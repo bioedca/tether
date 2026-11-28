@@ -72,6 +72,13 @@ CONTEXT = LABEL = "merge-queue"  # the commit status context and the label
 MAX_PASSES = 20  # a pass that merges or removes builds the train again; each pass changes one
 
 _SHA = re.compile(r"[0-9a-f]{40}")
+#: A closing line of a squash message: only closing keywords and ``#N`` references, at the start of
+#: a line, as ``Closes #12`` or ``Fixes #12, closes #13``. A keyword inside a sentence is not one.
+_KEYWORD = r"(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)"
+_CLOSING_LINE = re.compile(
+    rf"[ \t]*{_KEYWORD}:?[ \t]+#\d+(?:[ \t]*,?[ \t]*(?:(?:and|{_KEYWORD}:?)[ \t]+)?#\d+)*[ \t]*\.?",
+    re.IGNORECASE,
+)
 _NAME, _EMAIL = "tether-merge-queue", "tether-merge-queue@users.noreply.github.com"
 
 #: ``(method, url, json body or None) -> (status, body bytes)``
@@ -635,6 +642,53 @@ def removal_comment(step: Step, failed: Sequence[tuple[str, str, str]] = (), sai
     return f"The merge queue removed this pull request: {why}\n\n" + REJOIN.format(pr=step.pr)
 
 
+def closing_issues(message: str) -> list[int]:
+    """Return the issues that the closing lines of a squash message name, in order, once each.
+
+    GitHub records these references when the queue's App merges, but it does not close the
+    issues (#1529). Only a whole closing line counts, so a sentence that says what this change does
+    *not* close names nothing.
+    """
+    found: list[int] = []
+    for line in message.splitlines():
+        if not _CLOSING_LINE.fullmatch(line):
+            continue
+        for number in map(int, re.findall(r"#(\d+)", line)):
+            if number not in found:
+                found.append(number)
+    return found
+
+
+CLOSE_BY_HAND = (
+    "The merge queue merged this pull request. Its squash message names these issues with a "
+    "closing keyword, and GitHub does not close them when the queue's App makes the merge "
+    "(#1529). Close each one by hand, with the reason *completed*:\n\n{issues}"
+)
+
+
+def _close_by_hand(github: GitHub, pending: Pending) -> dict[str, Any]:
+    """Comment once on a merged pull request with the issues a person must close.
+
+    Return the report fields: ``close_by_hand``, the issues, and ``close_by_hand_error`` when the
+    comment could not be read or written. That failure is never fatal: the merge has landed, so the
+    run goes on to the tree comparison and the rest of the train, and the step summary names the
+    issues and the failure. The tag names the pending commit, so a run that finishes this merge
+    again, after a run that stopped before its pending ref was deleted, writes no second comment.
+    """
+    issues = closing_issues(pending.request.message)
+    if not issues:
+        return {}
+    note: dict[str, Any] = {"close_by_hand": issues}
+    tag = f"<!-- merge-queue close-by-hand {pending.commit} -->"
+    try:
+        if not github.commented(pending.pr, tag):
+            listed = "\n".join(f"- #{n}" for n in issues)
+            github.comment(pending.pr, CLOSE_BY_HAND.format(issues=listed) + f"\n\n{tag}")
+    except (QueueError, OSError, http.client.HTTPException) as error:
+        note["close_by_hand_error"] = str(error) or type(error).__name__
+    return note
+
+
 def _marker(git: Git, request: Request, action: str, comment: str) -> str:
     """Make the commit of a pending ref: the request commit as parent, the action and comment."""
     message = f"merge-queue {action} #{request.pr}" + (f"\n\n{comment}" if comment else "")
@@ -672,18 +726,21 @@ def _clear(git: Git, github: GitHub, pending: Pending) -> None:
         raise QueueError(f"{PENDING_PREFIX}{pending.pr} changed while this run held it")
 
 
-def finish(git: Git, github: GitHub, pending: Pending) -> None:
+def finish(git: Git, github: GitHub, pending: Pending) -> dict[str, Any]:
     """Finish a take. Every step may run again; the comment is written once, found by its tag.
 
     A removal writes the ``failure`` status and its comment, unless that comment is there
     already: a run that stopped after the POST, or whose POST reply was lost, wrote it. A merge
-    that did not happen goes back to the queue.
+    that did not happen goes back to the queue; one that did gets its close-by-hand comment.
+    Return the report fields of that comment (see ``_close_by_hand``), or none.
     """
+    close: dict[str, Any] = {}
     if pending.action == MERGE:
         pull = github.pull(pending.pr)
         if not (pull and pull.get("merged") is True):
             _restore(git, pending)
-            return
+            return close
+        close = _close_by_hand(github, pending)
     elif pending.comment:
         said = "removed from the merge queue; see the comment"
         github.set_status(pending.request.head, "failure", said)
@@ -691,6 +748,7 @@ def finish(git: Git, github: GitHub, pending: Pending) -> None:
         if not github.commented(pending.pr, tag):
             github.comment(pending.pr, f"{pending.comment}\n\n{tag}")
     _clear(git, github, pending)
+    return close
 
 
 def remove(git: Git, github: GitHub, step: Step, comment: str | None, request: Request) -> bool:
@@ -716,8 +774,9 @@ def _pass(
         raise QueueError(f"the remote has no {BASE}")
     unfinished = read_pending(git)
     for pending in unfinished:  # a run that stopped halfway; nothing else is written before
-        finish(git, github, pending)
-        report["finished"].append({"pr": pending.pr, "action": pending.action})
+        close = finish(git, github, pending)
+        done = {"pr": pending.pr, "action": pending.action}
+        report["finished"].append(done | close)
     if unfinished:
         return True
     requests = read_requests(git)
@@ -773,8 +832,9 @@ def _pass(
         finish(git, github, Pending(front.pr, REMOVE, marker, request, comment))
         report["removed"].append({"pr": front.pr, "reason": "merge-refused"})
         return True
+    close = _close_by_hand(github, taken)
     _clear(git, github, taken)
-    report["merged"].append({"pr": front.pr, "commit": merged})
+    report["merged"].append({"pr": front.pr, "commit": merged, **close})
     landed = github.tree_of(merged)
     if landed != front.tree:
         said = (
@@ -820,6 +880,14 @@ def _summary(report: Mapping[str, Any]) -> str:
         if key in report:
             done = ", ".join(f"#{item['pr']}" for item in report[key]) or "none"
             lines.append(f"\n{key.capitalize()}: {done}")
+    done = [*report.get("finished", []), *report.get("merged", [])]
+    owed = [n for item in done for n in item.get("close_by_hand", [])]
+    if owed:
+        lines.append("\nIssues to close by hand: " + ", ".join(f"#{n}" for n in owed))
+    for item in done:
+        if "close_by_hand_error" in item:
+            failed = item["close_by_hand_error"]
+            lines.append(f"\nThe close-by-hand comment on #{item['pr']} failed: {failed}")
     return "\n".join(lines) + "\n"
 
 
