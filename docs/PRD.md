@@ -1866,7 +1866,8 @@ The queue refuses a join at any other head, tests each pull request on top of th
 with the API's `sha` pinned to that head, so the binding to the reviewed head holds and every commit of `main` has
 passed the required checks before it lands. `main` carries no strict up-to-date rule: the queue's candidate is what
 is tested. The ruleset requires the commit status **`merge-queue`**, accepted only from the queue's GitHub App, so
-GitHub refuses a direct merge for everyone; the maintainer adds that rule after ADR-0159 merges. A pull request the
+GitHub refuses for everyone a direct merge of a head the queue has not passed; the maintainer adds that rule after
+ADR-0159 merges. Until #1565, a head the queue passed but did not merge can keep that status (ADR-0159). A pull request the
 queue removes for a conflict or a failed check is fixed by its own worker, re-reviewed on the new head, and rejoins
 under the go-ahead it already had; one that failed for a cause outside it rejoins at the same head.
 **No standing "include administrators / bypass" exemption** — a rare genuine emergency uses a deliberate, logged

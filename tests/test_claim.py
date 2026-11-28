@@ -5512,6 +5512,49 @@ def test_doctor_reports_an_unreadable_queue_or_rule_rather_than_dropping_it(
     }
 
 
+def test_doctor_reports_a_transport_failure_on_one_pr_and_keeps_the_report(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A `ClaimError` from one pull request's reads is that entry's `unreadable`, not a crash.
+
+    `_request` raises `ClaimError` on a timeout or an unparseable body. Uncaught, it escaped
+    `_doctor_unarmed` and `doctor` printed nothing at all, the `ready` and `blocked` sections
+    with it (CodeRabbit on #1535).
+    """
+    stale = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 3600))
+    pr = {
+        "number": 97,
+        "draft": False,
+        "state": "open",
+        "mergeable_state": "clean",
+        "updated_at": stale,
+        "head": {"sha": HEAD},
+    }
+    routes = dict(DOCTOR_ROUTES)
+    routes.update(
+        {
+            ("GET", "/repos/bioedca/tether/pulls?state=open"): (200, [pr, {**pr, "number": 98}]),
+            ("GET", "/repos/bioedca/tether/pulls/97"): (200, pr),
+            ("GET", "/repos/bioedca/tether/pulls/98"): (200, {**pr, "number": 98}),
+        }
+    )
+    routes.update(NOT_QUEUED)
+    fake = Fake(routes)
+
+    def flaky(method: str, path: str, body: Any = None) -> tuple[int, Any]:
+        if path.endswith("/git/ref/merge-queue/pr-97"):
+            raise claim.ClaimError("the GitHub API answer could not be read (TimeoutError)")
+        return fake(method, path, body)
+
+    _install(monkeypatch, fake)
+    monkeypatch.setattr(claim, "_request", flaky)
+    claim._cmd_doctor(_args(owner="bioedca"))
+    report = json.loads(capsys.readouterr().out)
+    assert "ready" in report and "blocked" in report
+    by_pr = {u["pr"]: u.get("unreadable") for u in report["unarmed"]}
+    assert by_pr == {97: "the GitHub API answer could not be read (TimeoutError)", 98: None}
+
+
 def test_doctor_reports_a_pull_request_it_could_not_read_rather_than_dropping_it(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

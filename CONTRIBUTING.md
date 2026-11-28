@@ -574,7 +574,8 @@ gh workflow run merge-queue.yml --ref main -f action=join -f pr=<PR> -f sha=<SHA
 
 `<SHA>` is the 40-hex head that the clean review read. Take it from that review, not from the PR.
 The queue refuses a join at any other head. Only the queue's App sets the status `merge-queue`.
-Once the ruleset requires it, GitHub refuses a direct merge for everyone (ADR-0159).
+Once the ruleset requires it, GitHub refuses for everyone a direct merge of a head the queue has
+not passed (ADR-0159).
 
 The queue can remove your PR for a conflict or a failed check. Then merge `main` and fix the PR.
 Meet the review lane on the new head and join again. The go-ahead to merge still holds.

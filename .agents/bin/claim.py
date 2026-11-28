@@ -2605,48 +2605,56 @@ def _doctor_unarmed(now: float) -> list[dict[str, Any]]:
         return [{"collection": "open pull requests", "unreadable": str(exc)}]
     rules: list[list[str] | None] = []  # the rules of main, read once and only on first need
     for summary in summaries:
-        # No filtering from the summary at all - the detail response decides everything. Skipping
-        # here on the list's `draft` dropped a pull request marked ready since the list was built.
-        status, pr = _request("GET", f"/repos/{REPO}/pulls/{summary['number']}")
-        if status != 200 or not isinstance(pr, dict):
-            out.append({"pr": summary["number"], "unreadable": status})
-            continue
-        if pr.get("draft") or pr.get("state") != "open":
-            continue
-        state = pr.get("mergeable_state")
-        if state not in {"clean", "blocked"}:
-            continue
-        # `calendar.timegm`, not `time.mktime`: GitHub stamps UTC and `mktime` reads a struct as
-        # LOCAL time, which shifts every age by the machine's offset and can make a stale pull
-        # request look fresh. Found by the Mode C test on a UTC-negative machine.
-        updated = calendar.timegm(time.strptime(pr["updated_at"], "%Y-%m-%dT%H:%M:%SZ"))
-        idle = (now - updated) / 60
-        if idle < UNARMED_GRACE_MINUTES:
-            continue
-        entry: dict[str, Any] = {"pr": pr["number"], "idle_minutes": int(idle)}
-        entry["head"] = pr["head"]["sha"][:8]
-        queued = _queued(pr["number"])
-        if queued is True:
-            continue
-        if queued is not False:
-            out.append({**entry, "unreadable": f"queue request ({queued})"})
-            continue
-        if state == "blocked":
-            if not rules:
-                rules.append(_required_contexts())
-            required = rules[0]
-            if required is None:
-                out.append({**entry, "unreadable": "the rules of main"})
-                continue
-            waiting = _waits_only_on_the_queue(pr["head"]["sha"], required)
-            if waiting is False:
-                continue
-            if waiting is not True:
-                out.append({**entry, "unreadable": waiting})
-                continue
-            entry["threads"] = "not_read"
-        out.append(entry)
+        # A transport failure on one pull request is that entry's `unreadable`: uncaught, the
+        # `ClaimError` took the whole report down, `ready` and `blocked` with it (#1535).
+        try:
+            entry = _unarmed_entry(summary["number"], now, rules)
+        except ClaimError as exc:
+            entry = {"pr": summary["number"], "unreadable": str(exc)}
+        if entry is not None:
+            out.append(entry)
     return out
+
+
+def _unarmed_entry(number: int, now: float, rules: list[list[str] | None]) -> dict[str, Any] | None:
+    """The `unarmed` entry for pull request ``number``, or None when it is not stranded."""
+    # No filtering from the summary at all - the detail response decides everything. Skipping
+    # here on the list's `draft` dropped a pull request marked ready since the list was built.
+    status, pr = _request("GET", f"/repos/{REPO}/pulls/{number}")
+    if status != 200 or not isinstance(pr, dict):
+        return {"pr": number, "unreadable": status}
+    if pr.get("draft") or pr.get("state") != "open":
+        return None
+    state = pr.get("mergeable_state")
+    if state not in {"clean", "blocked"}:
+        return None
+    # `calendar.timegm`, not `time.mktime`: GitHub stamps UTC and `mktime` reads a struct as
+    # LOCAL time, which shifts every age by the machine's offset and can make a stale pull
+    # request look fresh. Found by the Mode C test on a UTC-negative machine.
+    updated = calendar.timegm(time.strptime(pr["updated_at"], "%Y-%m-%dT%H:%M:%SZ"))
+    idle = (now - updated) / 60
+    if idle < UNARMED_GRACE_MINUTES:
+        return None
+    entry: dict[str, Any] = {"pr": pr["number"], "idle_minutes": int(idle)}
+    entry["head"] = pr["head"]["sha"][:8]
+    queued = _queued(pr["number"])
+    if queued is True:
+        return None
+    if queued is not False:
+        return {**entry, "unreadable": f"queue request ({queued})"}
+    if state == "blocked":
+        if not rules:
+            rules.append(_required_contexts())
+        required = rules[0]
+        if required is None:
+            return {**entry, "unreadable": "the rules of main"}
+        waiting = _waits_only_on_the_queue(pr["head"]["sha"], required)
+        if waiting is False:
+            return None
+        if waiting is not True:
+            return {**entry, "unreadable": waiting}
+        entry["threads"] = "not_read"
+    return entry
 
 
 def _cmd_doctor(args: argparse.Namespace) -> None:

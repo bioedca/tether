@@ -115,7 +115,8 @@ gh workflow run merge-queue.yml --ref main -f action=join -f pr=N -f sha=<SHA> -
 `<SHA>` is the 40-hex head the clean review read, and you supply it from that review. Re-reading it
 from the pull request while joining compares the head against itself and binds nothing. The queue
 refuses a join at any other head, tests the pull request on top of the ones ahead of it, and merges
-it; once `main` requires the queue's `merge-queue` status, GitHub refuses a direct merge (ADR-0159).
+it; once `main` requires the queue's `merge-queue` status, GitHub refuses a direct merge of a head
+the queue has not passed (ADR-0159).
 
 If the queue removes your pull request for a conflict or a failed check, it is still yours: merge
 `main`, fix it, meet `AGENTS.md` §Review on the new head and join again under the go-ahead you

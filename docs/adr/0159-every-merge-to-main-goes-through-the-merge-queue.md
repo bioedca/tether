@@ -49,10 +49,17 @@ Chosen option: **2**, by the maintainer on 2026-11-19 (#1269).
   that `--match-head-commit` gave is kept. The command is the same in WSL bash and in native
   PowerShell.
 - **The required status.** The queue sets `merge-queue` to `success` on the pinned head just before
-  it merges. With the status required and bound to the App, a direct merge, an auto-merge and a
-  status that someone else posts are all refused, for every person and every agent. This also
-  closes the base window, since nothing else can merge in that instant. The maintainer adds the
-  rule after this record merges; the pull request carries the commands.
+  it merges. With the status required and bound to the App, a status that someone else posts does
+  not count, and a direct merge or an auto-merge of a head that does not carry the queue's
+  `success` is refused, for every person and every agent. The maintainer adds the rule after this
+  record merges; the pull request carries the commands.
+- **What the status does not yet refuse.** The queue writes `success` before it re-reads `main`.
+  When `main` moved, or the run stops on an error before the merge call, the queue returns the
+  request without merging and the `success` stays on that head until a later pass overwrites it.
+  In that interval an actor who already has merge permission can merge that one head outside the
+  queue, onto a `main` it was not tested against. So the base window of ADR-0135 is narrowed to a
+  head the queue just passed, not closed. #1565 makes every path that does not merge leave a
+  status other than `success`; the contract does not claim more until it lands.
 - **A removed pull request.** Its worker merges `main`, fixes it, meets the review rules on the new
   head and rejoins under the go-ahead already given. It asks the maintainer only when the fix lies
   outside its item. A candidate that failed for a cause outside the pull request (a runner fault,
@@ -70,9 +77,13 @@ the queue pinned and tested.
 
 ### Consequences
 
-- Good: every commit of `main` passed the required checks before it landed, and the base window of
-  ADR-0135 is closed once the rule is added.
-- Good: the contract has one merge command, and GitHub enforces it.
+- Good: once the rule is added, GitHub refuses a merge of any head the queue has not passed, so a
+  tree that skipped the queue cannot land on `main`.
+- Good: the contract has one merge command, and GitHub enforces it for every head but one the queue
+  just passed.
+- Bad: until #1565, a head left with `success` by a pass that did not merge can be merged directly
+  by an actor with merge permission. The commit that lands is then the one the queue tested, but on
+  a `main` it was not tested against, and the queue's post-merge tree check does not see it.
 - Bad: a merge now needs the queue running. When the queue is stopped (`MERGE_QUEUE_MODE=off`),
   nothing merges until the maintainer removes the rule; the pull request gives that command too.
 - Bad: on a `blocked` pull request `doctor` cannot tell an unresolved thread from the missing
