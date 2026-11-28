@@ -1781,8 +1781,36 @@ class TetherShell:
             window=self._window,
             use_movie=use_movie,
             write_blocked=self._idealization_blocks_write,
+            frame_time_changed=self._refresh_frame_times,
         )
         return self._import_page.widget
+
+    def _refresh_frame_times(self) -> None:
+        """Give the loaded traces each movie's frame time again, after a change (#1517).
+
+        The Import dock calls this after it gives or confirms a frame time. Each trace
+        takes its movie's verified value (``_movie_frame_times``); the shown trace keeps
+        its idealization overlay and window, only its time scale changes.
+        """
+        from dataclasses import replace
+
+        if self._project_path is None or not self._traces:
+            return
+        frame_times = _movie_frame_times(self._project_path)
+        for i, trace in enumerate(self._traces):
+            if trace.movie_id is None:
+                continue
+            frame_time = frame_times.get(trace.movie_id)
+            if frame_time == trace.frame_time:
+                continue
+            self._traces[i] = replace(trace, frame_time=frame_time)
+            shown = self._trace_dock.trace
+            if (
+                i == self._current_index
+                and shown is not None
+                and shown.molecule_key == trace.molecule_key
+            ):
+                self._trace_dock.set_frame_time(frame_time)
 
     @property
     def import_page(self) -> Any:
@@ -6612,34 +6640,36 @@ def make_store_handoff(
 
 
 def _movie_frame_times(path: str | PathLike[str]) -> dict[str, float | None]:
-    """Map each ``/movies`` ``movie_id`` to its per-frame time (seconds), ``None`` unknown.
+    """Map each ``/movies`` ``movie_id`` to its verified frame time (seconds), else ``None``.
 
-    Reads ``/movies/table`` directly (there is no ``read_movies`` helper) to fill each
-    [`TraceView`][tether.gui.trace_dock.TraceView]'s ``frame_time``. A stored ``0.0`` (the
-    extractor's "TIFF interval unknown" sentinel) maps to ``None`` — a frame-index-only
-    axis — because [`TraceView`][] rejects a non-positive ``frame_time``. An
-    analysis-only import (movie-less, no ``/movies`` group) yields an empty map, so every
-    trace falls back to ``None``.
+    Reads the #911 record
+    ([`read_frame_times`][tether.services.movie_import.read_frame_times]) to fill
+    each [`TraceView`][tether.gui.trace_dock.TraceView]'s ``frame_time``, so a frame time
+    given and confirmed on the Import dock reaches the seconds axis while the frozen
+    ``/movies/table.frame_time`` keeps the file's value (#1517). Only a **verified** frame
+    time drives a seconds axis (PRD §7.4, #941): the file's own, or a user's after the
+    separate confirm. A given but unconfirmed value, and an unknown one (``0.0``), map to
+    ``None`` — a frame-index-only axis — and the Import dock shows the value as not
+    verified. An analysis-only import (movie-less, no ``/movies`` group) yields an empty
+    map, so every trace falls back to ``None``.
     """
-    import h5py
+    import math
 
-    from tether.io.schema import TABLE
+    from tether.services import movie_import
+    from tether.services.base import ServiceError
 
-    out: dict[str, float | None] = {}
     try:
-        with h5py.File(Path(path), "r") as handle:
-            group = handle.get("movies")
-            if group is None or TABLE not in group:
-                return out
-            table = group[TABLE][:]
-    except OSError:
-        return out
-    for row in table:
-        movie_id = row["movie_id"]
-        movie_id = movie_id.decode() if isinstance(movie_id, bytes) else str(movie_id)
-        frame_time = float(row["frame_time"])
-        out[movie_id] = frame_time if frame_time > 0.0 else None
-    return out
+        records = movie_import.read_frame_times(path)
+    except ServiceError:
+        return {}
+    return {
+        record.movie_id: (
+            float(record.seconds)
+            if record.verified and math.isfinite(record.seconds) and record.seconds > 0.0
+            else None
+        )
+        for record in records
+    }
 
 
 def traces_from_store(
@@ -6658,7 +6688,8 @@ def traces_from_store(
     (unlike analysis, which narrows to the ``analysis_window``). ``frame_range`` unset
     ``[0, 0]`` falls back to the full row extent. Each [`TraceView`][] carries its
     decoded ``molecule_key`` (so the idealize / overlap seams resolve the store row) and
-    its ``frame_time`` from the linked ``/movies`` row (``0.0``/movie-less → ``None``).
+    its ``frame_time``: the linked movie's verified frame time from the #911 record
+    (``_movie_frame_times``); unknown, not verified or movie-less → ``None``.
 
     Rejected molecules are **included** (a curator revisits rejects); the Analyze
     section's plots still exclude them by their own default. ``intensity_quantity`` selects
@@ -6726,6 +6757,7 @@ def traces_from_store(
                 acceptor=acceptor,
                 frame_time=frame_times.get(_decode(movie_col[i])),
                 molecule_key=_decode(key_col[i]),
+                movie_id=_decode(movie_col[i]),
                 analysis_window=_relative_window(lo, int(donor.size), window),
                 frame_offset=lo,
                 calibration_window=_relative_window(
