@@ -12,9 +12,10 @@ the repository. Users do not need this page. The decision is
 The tree that lands on `main` passes every required check first, and one bad pull request delays
 only the ones behind it. In `observe` mode the queue tests candidates and prints a plan, and writes
 no status, comment, label or merge. In `on` mode it also judges the candidates, merges the front of
-the train and removes a pull request that cannot merge. **Every pull request reaches `main` through the
-queue** (ADR-0159). Once the ruleset requires the status `merge-queue`, a direct merge of a head the
-queue has not passed is refused. The queue tolerates a `main` that
+the train and removes a pull request that cannot merge. **The contract sends every pull request to `main`
+through the queue** (ADR-0159). Once the ruleset requires the status `merge-queue`, a direct merge
+of a head the queue has not passed is refused. A head that carries the queue's `success` can still
+be merged directly, as the ADR explains. The queue tolerates a `main` that
 moves without it, and builds the train again from the new `main`.
 
 ## Join and leave
