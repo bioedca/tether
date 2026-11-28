@@ -1129,6 +1129,7 @@ Map map:3f2a9c0d6e1b47a8b5c4d3e2f1a0b9c8 can register movie.tif
   are the differences:
     - frames that cannot hold the channel geometry of the map,
     - a map with no channel geometry,
+    - a map made for a movie pair, which an extraction of one movie refuses,
     - another pixel size,
     - another optics text without `--confirm-optics`.
 - `2`: bad command-line arguments or frame steps, or a map or a movie that Tether cannot read.

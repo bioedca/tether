@@ -700,3 +700,21 @@ def test_the_report_names_its_png_and_resume_requires_it(tmp_path) -> None:
     assert [s.state for s in resumed.steps] == ["failed"]
     assert "its PNG" in resumed.steps[0].message
     assert read_approvals(tmp / "exp.tether") == []
+
+
+def test_map_check_refuses_a_movie_pair_map_for_one_movie(tmp_path, monkeypatch) -> None:
+    """A pair map's channels are two files; ``extract --map`` refuses it for one movie
+    (Codex closing review on #1533)."""
+    from tether.imaging import map_asset
+
+    output = _create(tmp_path)
+    asset = load_map_asset(output)
+    reg = asset.registration_map
+    pair = dataclasses.replace(reg, moving_geometry=reg.reference_geometry)
+    monkeypatch.setattr(
+        map_asset, "load_map_asset", lambda path: dataclasses.replace(asset, registration_map=pair)
+    )
+    _fake_movie(monkeypatch, None)
+    result = maps.run_check(maps.MapCheckRequest(map_path=str(output), movie="movie.tif"))
+    assert not result.usable
+    assert any("made for a movie pair" in r for r in result.refusals)

@@ -694,6 +694,7 @@ def run_check(request: MapCheckRequest) -> MapCheckResult:
         frame_view_shape,
     )
     from tether.io.frames import open_extraction_movie  # noqa: PLC0415
+    from tether.project.extract import _is_pair_geometry  # noqa: PLC0415, PLC2701
 
     try:
         steps = None if request.frame_steps is None else ChannelRecipe.parse(request.frame_steps)
@@ -720,6 +721,12 @@ def run_check(request: MapCheckRequest) -> MapCheckResult:
     geometry = asset.geometry
     if geometry is None:
         refusals.append("the map has no channel geometry, so it cannot split the movie")
+    elif _is_pair_geometry(*geometry):
+        # Extraction refuses this map for one movie: its channels are two files (#909).
+        refusals.append(
+            "the map was made for a movie pair (donor and acceptor in two files) and this "
+            "is one movie"
+        )
     else:
         try:
             if steps is not None:
