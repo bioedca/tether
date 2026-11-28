@@ -1048,9 +1048,8 @@ When a person accepts the map, `tether run
 RECIPE --resume` goes on with the map that is already there: it does not fit it again. Tether
 takes that map only when the same request made it. The bead file, the frames, the settings, the
 report and its PNG must all match it, or the step fails as `output exists`. A step with
-`overwrite: true` fits the map again on a new run, but `--resume` of the attempt that stopped at
-`map.accept` goes on with the map that it stopped at, so the map a person reviewed is not
-replaced.
+`overwrite: true` fits the map again on a new run. A `--resume` of the attempt that stopped at
+`map.accept` goes on with the map it stopped at. The map a person reviewed is not replaced.
 
 The step stores its job in its `project`. **Save as recipe** keeps the step, and `tether approve`
 of the map that a recipe stopped at records the sha256 and the version of that recipe.
@@ -1109,10 +1108,12 @@ Check whether a map file may register a movie, before an extraction with it. Tet
 checks that `tether extract --map` runs. The frames of the movie, after their
 [frame steps](#frame-steps-turn-the-frame-before-the-split), must hold the channel geometry of
 the map. Then the [reuse check](#reuse-a-map-file) compares the pixel size of the movie, which
-it reads from the movie file, with the map's. The check reads only the movie's metadata and frame
-size, never its frames, so an ND2 or CZI movie is not copied to a temporary file. A movie that
-extraction does not read is refused as extraction refuses it. It also compares the optics text of the movie
+it reads from the movie file, with the map's. It also compares the optics text of the movie
 (`--optics`) with the map's.
+
+The check reads only the movie's metadata and frame size, never its frames. So an ND2 or CZI movie
+is not copied to a temporary file. A movie that extraction does not read is refused, as extraction
+refuses it.
 
 A field that the map or the movie does not give is not compared, and the command lists it. The
 movie gives no channel layout of its own, so the layout is never compared. The date of the map is
