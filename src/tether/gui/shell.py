@@ -1794,29 +1794,13 @@ class TetherShell:
         """
         from dataclasses import replace
 
-        from tether.imaging.extract import read_molecules
-
         if self._project_path is None or not self._traces:
             return
-        try:
-            molecules = read_molecules(self._project_path)
-        except (OSError, KeyError, ValueError) as exc:
-            self._status(f"Frame times not read again: {exc}")
-            return
         frame_times = _movie_frame_times(self._project_path)
-
-        def _decode(value: object) -> str:
-            return value.decode() if isinstance(value, bytes) else str(value)
-
-        movie_of = {
-            _decode(key): _decode(movie)
-            for key, movie in zip(molecules["molecule_key"], molecules["movie_id"], strict=True)
-        }
         for i, trace in enumerate(self._traces):
-            movie_id = movie_of.get(trace.molecule_key or "")
-            if movie_id is None:
+            if trace.movie_id is None:
                 continue
-            frame_time = frame_times.get(movie_id)
+            frame_time = frame_times.get(trace.movie_id)
             if frame_time == trace.frame_time:
                 continue
             self._traces[i] = replace(trace, frame_time=frame_time)
@@ -6659,7 +6643,7 @@ def _movie_frame_times(path: str | PathLike[str]) -> dict[str, float | None]:
     """Map each ``/movies`` ``movie_id`` to its verified frame time (seconds), else ``None``.
 
     Reads the #911 record
-    ([`read_movie_metadata`][tether.project.movie_metadata.read_movie_metadata]) to fill
+    ([`read_frame_times`][tether.services.movie_import.read_frame_times]) to fill
     each [`TraceView`][tether.gui.trace_dock.TraceView]'s ``frame_time``, so a frame time
     given and confirmed on the Import dock reaches the seconds axis while the frozen
     ``/movies/table.frame_time`` keeps the file's value (#1517). Only a **verified** frame
@@ -6671,21 +6655,20 @@ def _movie_frame_times(path: str | PathLike[str]) -> dict[str, float | None]:
     """
     import math
 
-    from tether.project.movie_metadata import read_movie_metadata
+    from tether.services import movie_import
+    from tether.services.base import ServiceError
 
     try:
-        records = read_movie_metadata(path)
-    except (OSError, KeyError):
+        records = movie_import.read_frame_times(path)
+    except ServiceError:
         return {}
     return {
-        movie_id: (
-            float(record.frame_time)
-            if record.frame_time_verified
-            and math.isfinite(record.frame_time)
-            and record.frame_time > 0.0
+        record.movie_id: (
+            float(record.seconds)
+            if record.verified and math.isfinite(record.seconds) and record.seconds > 0.0
             else None
         )
-        for movie_id, record in records.items()
+        for record in records
     }
 
 
@@ -6774,6 +6757,7 @@ def traces_from_store(
                 acceptor=acceptor,
                 frame_time=frame_times.get(_decode(movie_col[i])),
                 molecule_key=_decode(key_col[i]),
+                movie_id=_decode(movie_col[i]),
                 analysis_window=_relative_window(lo, int(donor.size), window),
                 frame_offset=lo,
                 calibration_window=_relative_window(

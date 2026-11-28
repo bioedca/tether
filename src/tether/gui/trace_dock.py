@@ -131,6 +131,10 @@ class TraceView:
         molecule's stored ``frame_range`` (§5.1). Trace frame ``i`` is movie frame
         ``frame_offset + i``, the mapping the trace↔movie frame link uses (#366).
         ``0`` (the default) for a trace that starts at the movie's first frame.
+    movie_id
+        Optional ``/movies`` identity of the molecule's movie. Carried so the shell can
+        give the trace its movie's frame time again after it changes (#1517); ``None``
+        for a trace with no backing movie.
     """
 
     donor: np.ndarray
@@ -141,6 +145,7 @@ class TraceView:
     analysis_window: tuple[int, int] | None = None
     frame_offset: int = 0
     calibration_window: tuple[int, int] | None = None
+    movie_id: str | None = None
 
     def __post_init__(self) -> None:
         # Defensive copies (``np.array`` always copies), so the stored arrays never
