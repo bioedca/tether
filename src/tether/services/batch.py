@@ -152,10 +152,11 @@ class PlannedMovie:
 class BatchPlan:
     """What a ``batch`` request would do, found without writing a file.
 
-    No movie is read, except that with ``into`` a movie is hashed when another movie has
-    its size: a movie the project already holds, to find out whether it is already in the
+    No movie is read, except that a movie is hashed when another movie has its size: with
+    ``into``, a movie the project already holds, to find out whether it is already in the
     project, or an earlier movie of the run, to find out whether it is the same as that
-    movie.
+    movie; without it, the movie an existing output project records, to find out whether
+    that checkpoint was made from this movie (#1549).
     """
 
     movies: tuple[PlannedMovie, ...]
@@ -173,7 +174,8 @@ class BatchPlan:
         if self.into is None:
             header = (
                 f"Batch plan (dry run): {len(self.movies)} movie(s) into {self.out_dir}; "
-                "no movie was read and nothing was written"
+                "nothing was written (a movie is read only to hash it, when its existing "
+                "output project records a movie of its size)"
             )
         else:
             header = (
@@ -401,7 +403,9 @@ def plan(request: BatchRequest) -> BatchPlan:
     that [`run`][] refuses. An existing output project is opened read-only to read its
     checkpoint; the output directory is not created. With ``into``, a movie is hashed to
     find out whether it is already in the project, or the same as an earlier movie of the
-    run, but only when the project or that earlier movie has its size.
+    run, but only when the project or that earlier movie has its size. Without it, a
+    movie is hashed to check that its existing output project was extracted from it, by
+    the run's own identity check, but only when that project records a movie of its size.
     """
     from tether.project.batch_inputs import (
         describe_appends,
@@ -424,6 +428,7 @@ def plan(request: BatchRequest) -> BatchPlan:
                     policy=request.policy,
                     overwrite=request.overwrite,
                     idealize=request.idealize,
+                    movie=job.movie_path,
                 ),
             )
             for job in jobs
