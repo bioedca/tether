@@ -736,22 +736,29 @@ def _untested(github: GitHub, pending: Pending, merged: str) -> str | None:
 
     When they differ, comment once on the merged pull request: the tag names the pending commit, so
     a run that finishes this merge again writes no second comment. A pending merge that records no
-    candidate is an error, never a pass: nothing could be compared.
+    candidate, as an earlier revision of this script wrote it, is never a pass: nothing could be
+    compared, so it is reported the same way. The caller still clears it, so it fails one run and
+    does not stop every run after it.
     """
     tested = _TESTED.fullmatch(pending.comment)
     if tested is None:
-        raise QueueError(f"{PENDING_PREFIX}{pending.pr} records no tested candidate tree")
-    candidate, tree = tested.groups()
-    landed = github.tree_of(merged)
-    if landed == tree:
-        return None
-    said = (
-        f"the tree of {BASE} commit {merged} is {landed}, but candidate {candidate} of "
-        f"#{pending.pr} has {tree}"
-    )
+        said = (
+            f"{PENDING_PREFIX}{pending.pr} records no tested candidate tree, so the tree of "
+            f"{BASE} commit {merged} was not compared"
+        )
+        body = f"The merge queue could not check the tree it merged: {said}."
+    else:
+        candidate, tree = tested.groups()
+        landed = github.tree_of(merged)
+        if landed == tree:
+            return None
+        said = (
+            f"the tree of {BASE} commit {merged} is {landed}, but candidate {candidate} of "
+            f"#{pending.pr} has {tree}"
+        )
+        body = f"The merge queue merged a tree it did not test: {said}."
     tag = f"<!-- merge-queue untested {pending.commit} -->"
     if not github.commented(pending.pr, tag):
-        body = f"The merge queue merged a tree it did not test: {said}."
         github.comment(pending.pr, f"{body}\n\n{tag}")
     return said
 

@@ -1260,7 +1260,7 @@ def test_a_merge_that_a_later_run_finishes_still_compares_the_landed_tree(
     assert world.origin_ref("refs/merge-queue/pending/pr-1") is None, "finished"
 
 
-def test_a_pending_merge_that_records_no_candidate_is_an_error_and_not_a_pass(
+def test_a_pending_merge_that_records_no_candidate_fails_once_and_does_not_stall(
     world: World,
 ) -> None:
     world.join(1, {"a.txt": "a\n"})
@@ -1269,8 +1269,19 @@ def test_a_pending_merge_that_records_no_candidate_is_an_error_and_not_a_pass(
     assert mq.take(world.git, request, mq.MERGE), "a take that names no tested candidate"
     main = world.origin_ref("refs/heads/main")
     world.pulls[1] |= {"state": "closed", "merged": True, "merge_commit_sha": main}
+    world.join(2, {"b.txt": "b\n"})
 
-    with pytest.raises(mq.QueueError, match="records no tested candidate tree"):
+    with pytest.raises(mq.QueueError, match="records no tested candidate") as error:
         run_on(world)
-    assert world.origin_ref("refs/merge-queue/pending/pr-1"), "left for a person to look at"
-    assert not world.comments
+    assert "merging nothing more" in str(error.value) and main in str(error.value)
+    assert not world.merged, "nothing merges in the run that could not check the tree"
+    ((number, body),) = world.comments  # never a pass: a person reads why it was not checked
+    assert number == 1 and "could not check" in body and main in body
+    assert world.origin_ref("refs/merge-queue/pending/pr-1") is None, "it does not stall"
+
+    run_on(world)
+    world.pass_candidates()
+    run_on(world)
+
+    assert [number for number, _, _ in world.merged] == [2], "the next runs go on"
+    assert len(world.comments) == 1

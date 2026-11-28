@@ -150,8 +150,14 @@ pending ref. The next run then compares the trees, comments and fails in the sam
 ends with a hidden tag that names the pending commit, so it is written once, however many runs
 finish the merge.
 
-A pending merge that records no candidate fails the run and is left for a
-person. The queue cannot tell what was tested, so it does not finish it.
+An earlier revision of the queue wrote pending merges that record no candidate. For such a merge,
+the queue cannot tell what was tested, so it does not count the merge as checked. It writes one
+comment on the merged pull request, deletes the pending ref and fails that run. The next run goes on.
+
+**Before a rollback, finish the pending merges.** An earlier revision of the queue finishes a
+pending merge without comparing the trees. So before the workflow runs an earlier revision of the
+script, check that no `refs/merge-queue/pending/pr-N` holds a merge. If one does, let a run of this
+revision finish it first.
 
 **The base window stays open until #1269.** `main` can still move in the instant between the
 last read of `main` and `PUT /pulls/N/merge`, because the merge API does not pin the base. Then an
