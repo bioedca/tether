@@ -57,9 +57,11 @@ Chosen option: **2**, by the maintainer on 2026-11-19 (#1269).
   When `main` moved, or the run stops on an error before the merge call, the queue returns the
   request without merging and the `success` stays on that head until a later pass overwrites it.
   In that interval an actor who already has merge permission can merge that one head outside the
-  queue, onto a `main` it was not tested against. So the base window of ADR-0135 is narrowed to a
-  head the queue just passed, not closed. #1565 makes every path that does not merge leave a
-  status other than `success`; the contract does not claim more until it lands.
+  queue, onto a `main` it was not tested against. The same is true, more briefly, in the instant
+  between the status and the queue's own merge call on every pass. So the base window of ADR-0135
+  is narrowed to a head the queue just passed, not closed. #1565 makes every path that does not
+  merge leave a status other than `success`. That shortens the interval to that instant but does
+  not remove it: the status binds who may *post* it, not who merges. The contract claims no more.
 - **A removed pull request.** Its worker merges `main`, fixes it, meets the review rules on the new
   head and rejoins under the go-ahead already given. It asks the maintainer only when the fix lies
   outside its item. A candidate that failed for a cause outside the pull request (a runner fault,
@@ -77,12 +79,14 @@ the queue pinned and tested.
 
 ### Consequences
 
-- Good: once the rule is added, GitHub refuses a merge of any head the queue has not passed, so a
-  tree that skipped the queue cannot land on `main`.
+- Good: once the rule is added, GitHub refuses a merge of any head the queue has not passed. A
+  head that never joined, or that the queue failed or removed, cannot land on `main`. A head the
+  queue just passed can still be merged directly onto a `main` that moved, as the next entries say.
 - Good: the contract has one merge command, and GitHub enforces it for every head but one the queue
   just passed.
-- Bad: until #1565, a head left with `success` by a pass that did not merge can be merged directly
-  by an actor with merge permission. The commit that lands is then the one the queue tested, but on
+- Bad: a head carrying the queue's `success` can be merged directly by an actor with merge
+  permission: until #1565 for as long as a pass that did not merge leaves it, and after #1565 only
+  in the instant before the queue's merge call. The commit that lands is then the one the queue tested, but on
   a `main` it was not tested against, and the queue's post-merge tree check does not see it.
 - Bad: a merge now needs the queue running. When the queue is stopped (`MERGE_QUEUE_MODE=off`),
   nothing merges until the maintainer removes the rule; the pull request gives that command too.
