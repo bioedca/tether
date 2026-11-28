@@ -534,3 +534,61 @@ def test_a_movie_linked_again_that_moved_once_more_keeps_its_reason(tmp_path) ->
     (movie,) = read_project_movies(path).movies
 
     assert movie.unavailable == "file missing"
+
+
+def _registered_elsewhere(tmp_path: Path) -> tuple[Path, Path]:
+    """A project whose movie is gone, with a second movie record that no relink made.
+
+    The record names a file with the movie's size and modification time, so the fast
+    signature alone would accept it; ``register_source`` stores no checksum (#1515 review).
+    """
+    import os
+    import shutil
+
+    from _movie_locate_store import project_with_movies
+    from tether.project.core import Project
+    from tether.project.sources import register_source
+
+    movie = _tiff(tmp_path / "raw" / "moved.tif", 1515)
+    path = project_with_movies(tmp_path, [movie])
+    other = tmp_path / "elsewhere" / "other.tif"
+    other.parent.mkdir()
+    shutil.copyfile(movie, other)
+    st = movie.stat()
+    os.utime(other, ns=(st.st_atime_ns, st.st_mtime_ns))
+    movie.unlink()
+    project = Project.open(path)
+    with project.write_lock():
+        register_source(project, other, role="movie", movie_id="mov-1")
+    return path, other
+
+
+def test_a_movie_record_with_no_checksum_is_not_followed(tmp_path) -> None:
+    # Only a record whose checksum is known can have been linked again (relink_source
+    # always stores one); a record without one is not proof of where the movie is.
+    path, _other = _registered_elsewhere(tmp_path)
+
+    (movie,) = read_project_movies(path).movies
+
+    assert movie.unavailable == "file missing"
+
+
+def test_a_movie_record_whose_checksum_is_not_the_movies_is_not_followed(tmp_path) -> None:
+    from tether.io.schema import TABLE
+
+    path, other = _registered_elsewhere(tmp_path)
+    with h5py.File(path, "r+") as handle:
+        table = handle["sources"][TABLE][:]
+        for i, row in enumerate(table):
+            if _text(row["relative_path"]).endswith("other.tif"):
+                table["sha256"][i] = "0" * 64
+        handle["sources"][TABLE][:] = table
+
+    (movie,) = read_project_movies(path).movies
+
+    assert movie.unavailable == "file missing"
+    assert movie.path != other
+
+
+def _text(value: object) -> str:
+    return value.decode("utf-8") if isinstance(value, bytes) else str(value)

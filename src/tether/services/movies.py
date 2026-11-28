@@ -53,11 +53,14 @@ with a reason that names the pair (#1405), and [`open_project_movie`][] refuses 
 again ([`tether.project.sources.relink_source`][], #912) keeps its old ``uri``; the new path
 is in the movie's source record. When the file the ``uri`` names cannot be shown, and the
 movie's stored record names another file, that file is used instead (#1515), unless it is
-missing too. It is checked against the same fast signature, the size and modification time
-``/movies`` recorded (PRD §5.4): the registry records no modification time of its own. A
-file moved with its time kept is shown; a copy, which has a new time, is flagged
-``"file changed since extraction"``, and **Locate movie…**
-([`tether.services.movie_locations`][]) can then remember it after its checksum is read.
+missing too. Only a record that holds the movie's checksum is followed: the one
+``/movies`` recorded, where it records one. A relink always stores the checksum it
+compared, so a record without one was not linked again. The file is checked against the
+same fast signature, the size and modification time ``/movies`` recorded (PRD §5.4): the
+registry records no modification time of its own. A file moved with its time kept is
+shown; a copy, which has a new time, is flagged ``"file changed since extraction"``, and
+**Locate movie…** ([`tether.services.movie_locations`][]) can then remember it after its
+checksum is read.
 """
 
 from __future__ import annotations
@@ -367,16 +370,19 @@ def _pair_partners(project_path: Path) -> dict[str, str]:
     return partners
 
 
-def _relinked_paths(project_path: Path) -> dict[str, Path]:
-    """Return ``{movie_id: path}`` of each movie's stored source record (#1515).
+def _relinked_paths(project_path: Path) -> dict[str, tuple[Path, str]]:
+    """Return ``{movie_id: (path, sha256)}`` of each movie's linked-again record (#1515).
 
-    Only a record the registry holds (``stored``) is returned, not one made from the
-    ``/movies`` row. A movie with more than one movie record (a movie pair, #909) is left
-    out. Reads the source registry only, never a movie file.
+    Only a record the registry holds (``stored``) and whose checksum is known is returned:
+    [`relink_source`][tether.project.sources.relink_source] always stores the checksum it
+    compared, so a record without one was not linked again and is no proof of where the
+    movie is. A record made from the ``/movies`` row, and a movie with more than one movie
+    record (a movie pair, #909), are left out. Reads the source registry only, never a
+    movie file.
     """
     from tether.project.sources import read_sources
 
-    found: dict[str, Path] = {}
+    found: dict[str, tuple[Path, str]] = {}
     seen: set[str] = set()
     for record in read_sources(project_path):
         if record.role != "movie" or not record.movie_id or not record.relative_path:
@@ -385,8 +391,8 @@ def _relinked_paths(project_path: Path) -> dict[str, Path]:
             found.pop(record.movie_id, None)
             continue
         seen.add(record.movie_id)
-        if record.stored:
-            found[record.movie_id] = record.resolve(project_path)
+        if record.stored and record.sha256:
+            found[record.movie_id] = (record.resolve(project_path), record.sha256.lower())
     return found
 
 
@@ -449,11 +455,14 @@ def read_project_movies(path: str | PathLike[str]) -> ProjectMovies:
         reason = _unavailable(resolved, file_size, mtime)
         if reason is not None and movie_id in relinked:
             # A movie linked again (#1515): its stored record names where the file is now.
-            new_path = relinked[movie_id]
+            new_path, new_sha256 = relinked[movie_id]
+            recorded = _to_str(row["sha256"]).strip().lower()
             new_reason = _unavailable(new_path, file_size, mtime)
-            # The new place is taken unless its file is gone too; a file there that cannot
-            # be shown (changed, not on this disk) is listed with its own reason.
-            if new_path != resolved and new_reason != "file missing":
+            # The new place is taken only for the movie /movies recorded (the same checksum,
+            # where it records one), and unless its file is gone too; a file there that
+            # cannot be shown (changed, not on this disk) is listed with its own reason.
+            same_movie = not recorded or recorded == new_sha256
+            if same_movie and new_path != resolved and new_reason != "file missing":
                 resolved, reason = new_path, new_reason
         mine = mol_movie == movie_id
         donor = donor_all[mine]
