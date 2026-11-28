@@ -1863,8 +1863,10 @@ organization-owned repository, so the queue runs on GitHub Actions. Under explic
 joins it with the full 40-character head the clean review read and the squash message (the command is in
 `AGENTS.md` §Review).
 The queue refuses a join at any other head, tests each pull request on top of the ones ahead of it, and squash-merges
-with the API's `sha` pinned to that head, so the binding to the reviewed head holds and every commit of `main` has
-passed the required checks before it lands. `main` carries no strict up-to-date rule: the queue's candidate is what
+with the API's `sha` pinned to that head, so the binding to the reviewed head holds. A commit the queue merges onto
+the `main` it tested has passed the required checks before it lands; one merged onto a `main` that moved, by the queue
+in the instant before its call or directly while the head carries `success`, has not, and the queue reports its own
+case after the merge (ADR-0135). `main` carries no strict up-to-date rule: the queue's candidate is what
 is tested. The ruleset requires the commit status **`merge-queue`**, accepted only from the queue's GitHub App, so
 GitHub refuses for everyone a direct merge of a head the queue has not passed; the maintainer adds that rule after
 ADR-0159 merges. A head the queue has just passed carries that status, so it can still be merged directly onto a

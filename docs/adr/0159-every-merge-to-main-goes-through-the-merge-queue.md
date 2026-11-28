@@ -89,7 +89,9 @@ the queue pinned and tested.
   in the instant before the queue's merge call. The commit that lands is then the one the queue tested, but on
   a `main` it was not tested against, and the queue's post-merge tree check does not see it.
 - Bad: a merge now needs the queue running. When the queue is stopped (`MERGE_QUEUE_MODE=off`),
-  nothing merges until the maintainer removes the rule; the pull request gives that command too.
+  no new head can merge until the maintainer removes the rule; the pull request gives that command
+  too. A stopped queue clears no status, so a head that already carries its `success` can still be
+  merged directly while it is off.
 - Bad: on a `blocked` pull request `doctor` cannot tell an unresolved thread from the missing
   status through REST, so it flags such an entry as `"threads": "not_read"`.
 - Follow-up: `tests/test_agent_contract_is_runnable.py` pins the join on every page that merges and
