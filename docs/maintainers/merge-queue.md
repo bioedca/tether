@@ -98,11 +98,13 @@ after the join makes GitHub refuse. The commit of the pending ref records the ca
 and its tree, as `candidate <commit> tree <tree>` (#1564).
 
 Then the queue writes the close-by-hand comment below and compares the trees (see below). Last, it
-deletes the candidate, takes the label off and deletes the pending ref. When the
-merge call fails with an error, the queue cannot tell whether GitHub merged, so the pending ref stays.
+deletes the candidate, takes the label off and deletes the pending ref.
+
+When the merge call fails with an error, the queue cannot tell whether GitHub merged, so the
+pending ref stays.
 The next run asks GitHub whether the pull request merged. If it did not, the run puts the request
-back in its place in the train. If it did, the run finishes the merge the same way: the comment,
-the tree comparison, and then the deletes, with the merge commit that GitHub reports.
+back in its place in the train. If it did, the run finishes the merge the same way. It uses the
+merge commit that GitHub reports: the comment, the tree comparison, and then the deletes.
 
 **The linked issue stays open, and a person closes it.** GitHub closes an issue that a closing
 keyword names in a commit message when the commit reaches the default branch. A queue merge does
@@ -144,10 +146,12 @@ on, so several passed candidates at the front merge in order in one run.
 
 **A merge that a later run finishes is compared too** (#1564). The comparison comes before the
 pending ref is deleted. So a run that stops after the merge and before the comparison leaves the
-pending ref, and the next run compares the trees, comments and fails in the same way. The comment
+pending ref. The next run then compares the trees, comments and fails in the same way. The comment
 ends with a hidden tag that names the pending commit, so it is written once, however many runs
-finish the merge. A pending merge that records no candidate fails the run and is left for a
-person: the queue cannot tell what was tested, so it does not finish it.
+finish the merge.
+
+A pending merge that records no candidate fails the run and is left for a
+person. The queue cannot tell what was tested, so it does not finish it.
 
 **The base window stays open until #1269.** `main` can still move in the instant between the
 last read of `main` and `PUT /pulls/N/merge`, because the merge API does not pin the base. Then an
