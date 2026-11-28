@@ -33,7 +33,7 @@ If your movies are in a vendor container (`.avi`), export them to uncompressed T
 first, and Tether reads them. Tether reads a ZEISS `.czi` movie of one channel, a cellSens
 `.vsi` movie, an Andor `.sif` movie of raw counts and a MASH-FRET `.sira` movie. It extracts each
 as it extracts a TIFF (see [Movie containers](reference/movie-containers.md)). Tether opens an
-uncompressed 8-bit gray `.avi` movie. Extraction does not read AVI yet.
+uncompressed 8-bit or 16-bit gray `.avi` movie. Extraction does not read AVI yet.
 Tether reads a current ND2 movie with its own reader, and it extracts the movie as it extracts a
 TIFF (see [ND2 movies](#nd2-movies)).
 
@@ -41,7 +41,7 @@ TIFF (see [ND2 movies](#nd2-movies)).
 
 | Requirement | Detail |
 |---|---|
-| Container | multi-page TIFF. A ZEISS `.czi` movie of one channel, a current `.nd2` movie, a cellSens `.vsi` movie, an Andor `.sif` movie of raw counts and a MASH-FRET `.sira` movie extract too; an uncompressed 8-bit gray `.avi` movie opens but is not extracted yet ([Movie containers](reference/movie-containers.md)); the rows below are for TIFF |
+| Container | multi-page TIFF. A ZEISS `.czi` movie of one channel, a current `.nd2` movie, a cellSens `.vsi` movie, an Andor `.sif` movie of raw counts and a MASH-FRET `.sira` movie extract too; an uncompressed 8-bit or 16-bit gray `.avi` movie opens but is not extracted yet ([Movie containers](reference/movie-containers.md)); the rows below are for TIFF |
 | Compression | **none**. The movie must be uncompressed and contiguous |
 | Dimensions | exactly 3-D: `(frames, height, width)` |
 | Codecs that can be lossy | **refused by name** (JPEG, JPEG 2000, JPEG XR, JPEG XL, WebP, LERC). The TIFF tags do not show whether a file used a lossless mode, so Tether refuses these codecs rather than guess. Export again from the original acquisition |
