@@ -796,8 +796,9 @@ earlier file is in.
 ### Check a batch before it runs (`--dry-run`)
 
 `--dry-run` prints the plan and exits `0`. It creates no folder and writes no file. It reads a
-movie only to hash it: when the movie's output project already exists and records a movie of
-the same size, or [with `--into`](#every-movie-into-one-project-into). It prints these lines:
+movie only to hash it. It does so when the output project of the movie exists and records a
+movie of the same size, and [with `--into`](#every-movie-into-one-project-into). It prints
+these lines:
 
 - one line for each movie, with its output project and what the run would do with it,
 - the settings,
@@ -835,7 +836,7 @@ read-only:
 | `exists, extracted from <movie>: will fail` | holds the extraction of another movie, such as `x.tif` when the movie is `x.sif`; the run refuses it with or without `--overwrite` |
 
 The plan makes the same checksum comparison as the run
-([output names](#output-names-when-two-movies-have-the-same-file-name)), so it never promises
+([output names](#output-names-when-two-movies-have-the-same-file-name)). So it never promises
 to skip or resume a checkpoint that the run refuses. The same movie moved to another folder
 keeps its plan.
 
