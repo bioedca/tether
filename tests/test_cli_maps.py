@@ -203,13 +203,7 @@ def test_a_recipe_cannot_accept_for_a_person(tmp_path) -> None:
 
 
 def _fake_movie(monkeypatch, pixel_size_um: float | None, shape=(4, *_SHAPE)) -> None:
-    from tether.io import frames
-
-    @contextlib.contextmanager
-    def opened(_path):
-        yield SimpleNamespace(pixel_size_um=pixel_size_um, data=np.zeros(shape, dtype=np.uint16))
-
-    monkeypatch.setattr(frames, "open_extraction_movie", opened)
+    monkeypatch.setattr(maps, "_movie_facts", lambda _path: (pixel_size_um, *shape[-2:]))
 
 
 def test_map_check_exits_0_for_a_map_that_can_be_used(tmp_path, capsys) -> None:
@@ -718,3 +712,103 @@ def test_map_check_refuses_a_movie_pair_map_for_one_movie(tmp_path, monkeypatch)
     result = maps.run_check(maps.MapCheckRequest(map_path=str(output), movie="movie.tif"))
     assert not result.usable
     assert any("made for a movie pair" in r for r in result.refusals)
+
+
+# --- #1536: the project job, resume with overwrite, a metadata-only check ----------
+
+
+def _approve(tmp_path: Path, map_id: str) -> None:
+    project, report = str(tmp_path / "exp.tether"), str(tmp_path / "beads.json")
+    assert main(["approve", project, "map.accept", "--subject", map_id, "--report", report]) == 0
+
+
+def test_a_recipe_map_step_stores_its_job_in_the_project(tmp_path) -> None:
+    """The job is stored, the approval names the recipe, and Save as recipe keeps the step."""
+    run = _run(tmp_path, None)
+    assert [s.state for s in run.steps] == ["stopped"]
+    project = tmp_path / "exp.tether"
+    assert rc.stopped_recipe(project, step="map.accept", subject=run.stop.subject) == (
+        run.recipe.sha256,
+        run.recipe.version,
+    )
+    _approve(tmp_path, run.stop.subject)
+    (approval,) = read_approvals(project)
+    assert (approval.recipe_sha256, approval.recipe_version) == (run.recipe.sha256, 1)
+    (tmp_path / "recipe.done").touch()  # _run resumes
+    assert [s.state for s in _run(tmp_path, None).steps] == ["done"]
+    (saved,) = rc.recipe_from_project(project)
+    assert isinstance(saved, maps.MapCreateRequest)
+    assert Path(saved.output).name == "beads.npz" and Path(saved.project) == project
+
+
+def _run_overwrite(tmp_path: Path, *, resume: bool) -> rc.RecipeRun:
+    fields = {"source": "beads.tif", "output": "beads.npz", "project": "exp.tether"}
+    step = {"command": "map", "version": 1, "fields": {**fields, "overwrite": True}}
+    path = tmp_path / "recipe.json"
+    path.write_text(json.dumps({"format": "tether-recipe", "version": 1, "steps": [step]}))
+    return rc.run_recipe(rc.read_recipe(path), resume=resume)
+
+
+def test_resume_with_overwrite_goes_on_with_the_approved_map(tmp_path) -> None:
+    _beads(tmp_path / "beads.tif")
+    Project.create(tmp_path / "exp.tether")
+    run = _run_overwrite(tmp_path, resume=False)
+    assert [s.state for s in run.steps] == ["stopped"]
+    output = tmp_path / "beads.npz"
+    map_id, digest = run.stop.subject, _sha256(output)
+    _approve(tmp_path, map_id)
+    resumed = _run_overwrite(tmp_path, resume=True)
+    assert [s.state for s in resumed.steps] == ["done"]
+    assert load_map_asset(output).map_id == map_id and _sha256(output) == digest  # not refitted
+
+
+def test_resume_with_overwrite_and_no_approval_stops_at_the_same_map(tmp_path) -> None:
+    _beads(tmp_path / "beads.tif")
+    Project.create(tmp_path / "exp.tether")
+    map_id = _run_overwrite(tmp_path, resume=False).stop.subject
+    again = _run_overwrite(tmp_path, resume=True)
+    assert [s.state for s in again.steps] == ["stopped"] and again.stop.subject == map_id
+
+
+def test_a_new_run_with_overwrite_fits_again(tmp_path) -> None:
+    """Only the stopped attempt goes on from its map; a run that is not resumed refits."""
+    _beads(tmp_path / "beads.tif")
+    Project.create(tmp_path / "exp.tether")
+    map_id = _run_overwrite(tmp_path, resume=False).stop.subject
+    _approve(tmp_path, map_id)
+    fresh = _run_overwrite(tmp_path, resume=False)
+    assert [s.state for s in fresh.steps] == ["stopped"]
+    assert fresh.stop.subject != map_id
+
+
+def test_map_check_reads_no_frame_of_a_non_tiff_container(tmp_path, capsys, monkeypatch) -> None:
+    """A SIF movie is checked from its header: no frame is read and nothing is spooled."""
+    from _sif_synth import write_sif
+    from tether.io import frames
+    from tether.io.sif import SifMovie
+
+    output = _create(tmp_path)
+    capsys.readouterr()
+    stack = np.broadcast_to(_frame(1.0), (4, *_SHAPE)).astype(np.uint16)
+    movie = write_sif(tmp_path / "movie.sif", stack)
+
+    def refuse(*_args, **_kwargs):
+        raise AssertionError("map check read the movie's frames")
+
+    monkeypatch.setattr(SifMovie, "read_frames", refuse)
+    monkeypatch.setattr(frames, "spool_frames", refuse)
+    assert main(["map", "check", str(output), str(movie)]) == 0
+    assert "not compared: channel layout" in capsys.readouterr().out
+
+
+def test_map_check_refuses_a_container_extraction_does_not_read(
+    tmp_path, capsys, monkeypatch
+) -> None:
+    """The check still refuses what extraction refuses, before it opens the movie."""
+    from tether.io import movie
+
+    output = _create(tmp_path)
+    capsys.readouterr()
+    monkeypatch.setattr(movie, "EXTRACTED_CONTAINERS", ("ND2",))
+    assert main(["map", "check", str(output), str(_movie(tmp_path / "movie.tif"))]) == 2
+    assert "extraction does not read" in capsys.readouterr().err

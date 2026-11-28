@@ -744,9 +744,30 @@ class ApprovalGate:
     [`record`][]; a policy that does not approve records nothing.
     """
 
-    def __init__(self, recipe: Recipe, step: RecipeStep) -> None:
+    def __init__(self, recipe: Recipe, step: RecipeStep, *, part: str | None = None) -> None:
         self.recipe = recipe
         self.step = step
+        self.part = part
+
+    def stopped_at(self, project: str, step: str, subject: str) -> bool:
+        """Whether this attempt of the step was stored stopped at ``step`` for ``subject``.
+
+        ``part`` names the attempt ([`recipe_part`][]): a ``--resume`` goes on with the
+        attempt that stopped, while a new run makes a new one, so only a resumed run finds
+        its stopped job (#1536).
+        """
+        from tether.project.jobs import JobState, read_jobs  # noqa: PLC0415
+
+        if self.part is None or not Path(project).is_file():
+            return False
+        context = {"approval_step": step, "approval_subject": subject}
+        job = next((j for j in reversed(read_jobs(project)) if j.parts == (self.part,)), None)
+        if job is None or job.stored_state is not JobState.CANCELLED:
+            return False
+        try:
+            return bool(json.loads(job.error) == context)
+        except json.JSONDecodeError:
+            return False
 
     def decide(self, step: str, subject: str, *, project: str, report: str = "") -> Policy | None:
         """Return ``None`` when the step is approved already, else the policy to apply.
@@ -846,7 +867,8 @@ def _run_step(
         except _STORE_ERRORS as exc:
             message = f"cannot store the job of the step in {project}: {exc}"
             return StepOutcome(step.number, request.COMMAND, "failed", message), None
-    observers = {"approvals": ApprovalGate(recipe, step)} if entry.approval_steps else {}
+    gate = ApprovalGate(recipe, step, part=part)
+    observers = {"approvals": gate} if entry.approval_steps else {}
     stop: ApprovalStop | None = None
     deferred = False
     try:
