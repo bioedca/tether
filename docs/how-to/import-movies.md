@@ -107,3 +107,8 @@ To give a missing frame time:
 
 After step 2 the origin is *from you, not verified*. After step 4 it is *from you, confirmed*.
 A rate in s⁻¹ is only as correct as the frame time behind it.
+
+The trace view shows a seconds axis only for a verified frame time: one from the file, or
+one you confirmed. After step 2 the traces of that movie keep the frame-index axis. After
+step 4 they offer the seconds axis at once, with no need to open the project again. When you
+give a new value later, the seconds axis goes away until you confirm the new value.
