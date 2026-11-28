@@ -11,7 +11,9 @@ Before it merges or removes, the reconcile *takes* the request (#1480): one atom
 request ref, if it still holds the request the pass read, and creates a pending ref that records
 what the run is doing. A ``leave`` or a rejoin that lands first makes the push fail, so the run
 writes nothing; one that lands later finds no request to change. A run that stops halfway leaves
-the pending ref, and the next run finishes it, writing the removal comment exactly once.
+the pending ref, and the next run finishes it, writing the removal comment exactly once. A merge
+records the candidate it tested in its pending ref, so the run that finishes it compares the landed
+tree with that candidate's, whichever run made the merge (#1564).
 """
 
 from __future__ import annotations
@@ -72,6 +74,8 @@ CONTEXT = LABEL = "merge-queue"  # the commit status context and the label
 MAX_PASSES = 20  # a pass that merges or removes builds the train again; each pass changes one
 
 _SHA = re.compile(r"[0-9a-f]{40}")
+#: The body of a pending merge: the candidate commit that passed and its tree (#1564).
+_TESTED = re.compile(r"candidate ([0-9a-f]{40}) tree ([0-9a-f]{40})")
 #: A closing line of a squash message: only closing keywords and ``#N`` references, at the start of
 #: a line, as ``Closes #12`` or ``Fixes #12, closes #13``. A keyword inside a sentence is not one.
 _KEYWORD = r"(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)"
@@ -107,7 +111,8 @@ class Request:
 @dataclass(frozen=True)
 class Pending:
     """A taken request: the ref ``PENDING_PREFIX + pr`` holds ``commit``, whose one parent is the
-    request commit. ``comment`` is the removal comment still to write, or empty."""
+    request commit. ``comment`` is the removal comment still to write, or empty; for a merge it
+    names the candidate that was tested and its tree, as ``candidate <commit> tree <tree>``."""
 
     pr: int
     action: str  # MERGE or REMOVE
@@ -726,29 +731,69 @@ def _clear(git: Git, github: GitHub, pending: Pending) -> None:
         raise QueueError(f"{PENDING_PREFIX}{pending.pr} changed while this run held it")
 
 
+def _untested(github: GitHub, pending: Pending, merged: str) -> str | None:
+    """Compare the tree of ``merged`` with the tested candidate's; say how they differ, or ``None``.
+
+    When they differ, comment once on the merged pull request: the tag names the pending commit, so
+    a run that finishes this merge again writes no second comment. A pending merge that records no
+    candidate is an error, never a pass: nothing could be compared.
+    """
+    tested = _TESTED.fullmatch(pending.comment)
+    if tested is None:
+        raise QueueError(f"{PENDING_PREFIX}{pending.pr} records no tested candidate tree")
+    candidate, tree = tested.groups()
+    landed = github.tree_of(merged)
+    if landed == tree:
+        return None
+    said = (
+        f"the tree of {BASE} commit {merged} is {landed}, but candidate {candidate} of "
+        f"#{pending.pr} has {tree}"
+    )
+    tag = f"<!-- merge-queue untested {pending.commit} -->"
+    if not github.commented(pending.pr, tag):
+        body = f"The merge queue merged a tree it did not test: {said}."
+        github.comment(pending.pr, f"{body}\n\n{tag}")
+    return said
+
+
+def _landed(git: Git, github: GitHub, pending: Pending, merged: str) -> dict[str, Any]:
+    """Finish a merge that landed as ``merged``: comment, compare the tree, then clear.
+
+    Return the close-by-hand fields and, when the landed tree is not the tested one, ``untested``
+    with what differs; the caller then fails the run, merging nothing more. The comparison comes
+    before the clear, so a run that stops before it leaves the pending ref for the next run.
+    """
+    close = _close_by_hand(github, pending)
+    said = _untested(github, pending, merged)
+    _clear(git, github, pending)
+    return close | ({"untested": said} if said else {})
+
+
 def finish(git: Git, github: GitHub, pending: Pending) -> dict[str, Any]:
-    """Finish a take. Every step may run again; the comment is written once, found by its tag.
+    """Finish a take. Every step may run again; each comment is written once, found by its tag.
 
     A removal writes the ``failure`` status and its comment, unless that comment is there
     already: a run that stopped after the POST, or whose POST reply was lost, wrote it. A merge
-    that did not happen goes back to the queue; one that did gets its close-by-hand comment.
-    Return the report fields of that comment (see ``_close_by_hand``), or none.
+    that did not happen goes back to the queue; one that did is finished by ``_landed``, which
+    compares the landed tree with the tested one (#1564). Return the report fields of that.
     """
-    close: dict[str, Any] = {}
     if pending.action == MERGE:
         pull = github.pull(pending.pr)
         if not (pull and pull.get("merged") is True):
             _restore(git, pending)
-            return close
-        close = _close_by_hand(github, pending)
-    elif pending.comment:
+            return {}
+        merged = pull.get("merge_commit_sha")
+        if not isinstance(merged, str) or not _SHA.fullmatch(merged):
+            raise QueueError(f"GitHub reports #{pending.pr} merged but names no merge commit")
+        return _landed(git, github, pending, merged)
+    if pending.comment:
         said = "removed from the merge queue; see the comment"
         github.set_status(pending.request.head, "failure", said)
         tag = f"<!-- merge-queue removal {pending.commit} -->"
         if not github.commented(pending.pr, tag):
             github.comment(pending.pr, f"{pending.comment}\n\n{tag}")
     _clear(git, github, pending)
-    return close
+    return {}
 
 
 def remove(git: Git, github: GitHub, step: Step, comment: str | None, request: Request) -> bool:
@@ -777,6 +822,8 @@ def _pass(
         close = finish(git, github, pending)
         done = {"pr": pending.pr, "action": pending.action}
         report["finished"].append(done | close)
+        if "untested" in close:
+            raise QueueError(f"{close['untested']}; merging nothing more in this run")
     if unfinished:
         return True
     requests = read_requests(git)
@@ -815,7 +862,7 @@ def _pass(
         if remove(git, github, front, removal_comment(front, failed=raw[0][1]), request):
             report["removed"].append({"pr": front.pr, "reason": "failed-checks"})
         return True
-    taken = take(git, request, MERGE)
+    taken = take(git, request, MERGE, f"candidate {tips[front.pr]} tree {front.tree}")
     if taken is None:
         return True  # it left or rejoined after this pass read the requests; build again
     github.set_status(front.head, "success", "its candidate passed every required check")
@@ -832,18 +879,10 @@ def _pass(
         finish(git, github, Pending(front.pr, REMOVE, marker, request, comment))
         report["removed"].append({"pr": front.pr, "reason": "merge-refused"})
         return True
-    close = _close_by_hand(github, taken)
-    _clear(git, github, taken)
+    close = _landed(git, github, taken, merged)
     report["merged"].append({"pr": front.pr, "commit": merged, **close})
-    landed = github.tree_of(merged)
-    if landed != front.tree:
-        said = (
-            f"the tree of {BASE} commit {merged} is {landed}, but candidate {tips[front.pr]} of "
-            f"#{front.pr} has {front.tree}"
-        )
-        # `main` can still move in the instant between the check above and the merge call.
-        github.comment(front.pr, f"The merge queue merged a tree it did not test: {said}.")
-        raise QueueError(f"{said}; merging nothing more in this run")
+    if "untested" in close:  # `main` can still move between the check above and the merge call
+        raise QueueError(f"{close['untested']}; merging nothing more in this run")
     return True
 
 

@@ -150,7 +150,7 @@ class World:
         message = f"{payload['commit_title']}\n\n{payload['commit_message']}"
         commit = _git(self.origin, "commit-tree", tree, "-p", main, "-m", message)
         _git(self.origin, "update-ref", "refs/heads/main", commit)
-        pull["state"], pull["merged"] = "closed", True
+        pull["state"], pull["merged"], pull["merge_commit_sha"] = "closed", True, commit
         self.merged.append((number, commit, payload))
         return 200, json.dumps({"merged": True, "sha": commit}).encode()
 
@@ -1223,3 +1223,54 @@ def test_a_merge_that_a_later_run_finishes_writes_the_comment_once(
     ((number, body),) = world.comments
     assert number == 1 and "- #42" in body
     assert not _git(world.origin, "for-each-ref", "refs/merge-queue", "refs/heads/mq")
+
+
+@pytest.mark.parametrize("stop", ["clear", "tree"])
+def test_a_merge_that_a_later_run_finishes_still_compares_the_landed_tree(
+    world: World, monkeypatch: pytest.MonkeyPatch, stop: str
+) -> None:
+    world.join(1, {"a.txt": "a\n"})
+    world.join(2, {"b.txt": "b\n"})
+    run_on(world)
+    candidate = world.origin_ref("refs/heads/mq/pr-1")
+    tree = _git(world.runner, "rev-parse", f"{candidate}^{{tree}}")
+    world.pass_candidates()
+    world.skew = True  # `main` gets a tree that differs from the candidate's
+    name = "tree_of" if stop == "tree" else "remove_label"
+    real, calls = getattr(world.github, name), []
+
+    def fail_once(*args: object) -> object:  # the run stops after the merge, before the clear
+        if world.merged and not calls:
+            calls.append(args)
+            raise mq.QueueError(f"{name} failed")
+        return real(*args)
+
+    monkeypatch.setattr(world.github, name, fail_once)
+    with pytest.raises(mq.QueueError, match=f"{name} failed"):
+        run_on(world)
+    (merged,) = [commit for _, commit, _ in world.merged]
+    assert world.origin_ref("refs/merge-queue/pending/pr-1"), "the merge is still to finish"
+
+    with pytest.raises(mq.QueueError, match="merging nothing more") as error:
+        run_on(world)
+    assert merged in str(error.value) and candidate in str(error.value) and tree in str(error.value)
+    assert len(world.merged) == 1 and world.origin_ref("refs/merge-queue/pr-2"), "#2 waits"
+    ((number, body),) = world.comments  # once, however many runs finish it
+    assert number == 1 and "merged a tree it did not test" in body and tree in body
+    assert world.origin_ref("refs/merge-queue/pending/pr-1") is None, "finished"
+
+
+def test_a_pending_merge_that_records_no_candidate_is_an_error_and_not_a_pass(
+    world: World,
+) -> None:
+    world.join(1, {"a.txt": "a\n"})
+    world.git.fetch()
+    (request,) = mq.read_requests(world.git)
+    assert mq.take(world.git, request, mq.MERGE), "a take that names no tested candidate"
+    main = world.origin_ref("refs/heads/main")
+    world.pulls[1] |= {"state": "closed", "merged": True, "merge_commit_sha": main}
+
+    with pytest.raises(mq.QueueError, match="records no tested candidate tree"):
+        run_on(world)
+    assert world.origin_ref("refs/merge-queue/pending/pr-1"), "left for a person to look at"
+    assert not world.comments
