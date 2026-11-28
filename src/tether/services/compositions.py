@@ -305,6 +305,11 @@ class _Busy(Exception):
     """The destination is an empty reservation that a running save still holds (#1543)."""
 
 
+#: How many times a forced save looks at the destination again after an entry appears
+#: there between its look and its publish (`_replace_unless_reserved`).
+_GUARD_ATTEMPTS = 3
+
+
 def _lock(fd: int) -> bool:
     """Take an exclusive advisory lock on ``fd`` without waiting; say whether no save holds it.
 
@@ -429,29 +434,43 @@ def _create_new(tmp: Path, path: Path) -> None:
             os.close(fd)  # releases the lock, after the replace
 
 
-def _replace_unless_reserved(tmp: Path, path: Path) -> None:
+def _replace_unless_reserved(tmp: Path, path: Path) -> bool:
     """Replace ``path`` with ``tmp``, unless it is a reservation a running save holds.
 
     An empty regular file at ``path`` is replaced only while this call holds its lock
     (`_lock`); a lock another save holds is `_Busy`, and ``path`` is left as it is.
-    Anything else is replaced as before. Windows has no such locks, and keeps no
-    descriptor open on ``path`` (that would make the replace fail there).
+    Anything else is replaced as before. Where ``path`` is absent, the publish is
+    exclusive (`_publish_new`), so a reservation that appears after the look is never
+    replaced: the next attempt looks at it through the guard (CodeRabbit on PR #1552).
+    Windows has no such locks, and keeps no descriptor open on ``path`` (that would make
+    the replace fail there).
+
+    Returns whether ``tmp`` is still a name of the published file: only a hard-link
+    publish leaves one, for the caller to remove (`_discard`).
     """
     if fcntl is None:
         os.replace(tmp, path)
-        return
-    try:
-        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_NOFOLLOW", 0))
-    except OSError:  # no entry, a link, or an entry this process cannot open: none to guard
-        os.replace(tmp, path)
-        return
-    try:
-        held = os.fstat(fd)
-        if stat.S_ISREG(held.st_mode) and held.st_size == 0 and not _lock(fd):
-            raise _Busy
-        os.replace(tmp, path)
-    finally:
-        os.close(fd)
+        return False
+    for _ in range(_GUARD_ATTEMPTS):
+        try:
+            fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_NOFOLLOW", 0))
+        except FileNotFoundError:
+            try:
+                return _publish_new(tmp, path)
+            except _Exists:  # an entry appeared after the look: guard it like any other
+                continue
+        except OSError:  # a link, or an entry this process cannot open: none to guard
+            os.replace(tmp, path)
+            return False
+        try:
+            held = os.fstat(fd)
+            if stat.S_ISREG(held.st_mode) and held.st_size == 0 and not _lock(fd):
+                raise _Busy
+            os.replace(tmp, path)
+        finally:
+            os.close(fd)
+        return False
+    raise _Busy  # entries keep appearing and going: other saves are writing the name
 
 
 def _write(path: Path, text: str, *, overwrite: bool) -> None:
@@ -495,11 +514,8 @@ def _write(path: Path, text: str, *, overwrite: bool) -> None:
         # Not the file this call wrote: publish nothing, and leave that entry alone.
         raise OSError(f"its temporary file {tmp.name} was replaced before the save published it")
     try:
-        if overwrite:
-            _replace_unless_reserved(tmp, path)
-            linked = False  # the replace moved the name
-        else:
-            linked = _publish_new(tmp, path)
+        publish = _replace_unless_reserved if overwrite else _publish_new
+        linked = publish(tmp, path)
     except BaseException:
         tmp.unlink(missing_ok=True)
         raise

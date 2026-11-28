@@ -475,10 +475,16 @@ def test_a_failed_write_leaves_no_temporary_file(modelled, tmp_path, monkeypatch
     def refuse(*_args, **_kwargs):
         raise OSError("disk full")
 
+    # A forced save replaces an existing composition; an absent name is published
+    # exclusively instead (CodeRabbit on PR #1552), so the replace needs an entry to replace.
+    _save(tmp_path / "c.json", project, ["all"])
+    before = (tmp_path / "c.json").read_bytes()
     monkeypatch.setattr(os, "replace", refuse)
     with pytest.raises(CommandFailed, match="disk full"):
         _save(tmp_path / "c.json", project, ["all"], overwrite=True)
     assert [p for p in os.listdir(tmp_path) if p.endswith(".tmp")] == []
+    assert (tmp_path / "c.json").read_bytes() == before
+    (tmp_path / "c.json").unlink()
     # Without overwrite and without hard links, a POSIX save reserves the new name and
     # replaces the reservation; when that fails, no temporary file stays, and the empty
     # reservation is left rather than removed by name (#1523).
@@ -1133,3 +1139,80 @@ def test_a_forced_save_over_a_link_replaces_the_link_and_not_its_target(modelled
     _save(link, project, ["all"], overwrite=True)
     assert not os.path.islink(link)
     assert target.read_bytes() == before
+
+
+@_posix_locks
+@pytest.mark.parametrize("hard_links", [True, False])
+def test_a_forced_save_to_an_absent_name_never_replaces_a_reservation_made_meanwhile(
+    modelled, tmp_path, monkeypatch, hard_links
+) -> None:
+    """CodeRabbit on PR #1552: a reservation appears after the forced save found no entry.
+
+    The running save has reserved the name and holds its lock, between its identity check
+    and its replace. The forced save must not publish over it: it is refused, and the
+    reservation is left to the save that holds it.
+    """
+    import fcntl
+    import os
+
+    project, _keys = modelled
+    out = tmp_path / "c.json"
+    if not hard_links:
+        _no_hard_links(monkeypatch)
+    real_open = os.open
+    held: list = []
+
+    def reserved_just_after_the_look(file, flags, *args, **kwargs):
+        if os.fspath(file) == os.fspath(out) and not held and not flags & os.O_CREAT:
+            try:
+                return real_open(file, flags, *args, **kwargs)
+            except FileNotFoundError:
+                # The running save reserves the name and locks it, as `_create_new` does.
+                fd = real_open(out, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                held.append(fd)
+                raise
+        return real_open(file, flags, *args, **kwargs)
+
+    monkeypatch.setattr(os, "open", reserved_just_after_the_look)
+    try:
+        with pytest.raises(RequestRefused, match="is being written by another save"):
+            _save(out, project, ["all"], overwrite=True)
+        assert held and out.read_bytes() == b""  # the running save's reservation, untouched
+        assert os.path.samestat(os.fstat(held[0]), os.lstat(out))
+    finally:
+        for fd in held:
+            os.close(fd)
+    assert [p for p in os.listdir(tmp_path) if p.endswith(".tmp")] == []
+
+
+@_posix_locks
+def test_a_forced_save_gives_up_when_entries_keep_appearing(
+    modelled, tmp_path, monkeypatch
+) -> None:
+    """The guard looks again a bounded number of times, then refuses rather than spin."""
+    import os
+
+    from tether.services import compositions
+
+    project, _keys = modelled
+    out = tmp_path / "c.json"
+    real_open = os.open
+    attempts: list = []
+
+    def always_absent(file, flags, *args, **kwargs):
+        if os.fspath(file) == os.fspath(out) and not flags & os.O_CREAT:
+            raise FileNotFoundError(file)
+        return real_open(file, flags, *args, **kwargs)
+
+    def always_taken(_tmp, _path):
+        attempts.append(None)
+        raise compositions._Exists
+
+    monkeypatch.setattr(os, "open", always_absent)
+    monkeypatch.setattr(compositions, "_publish_new", always_taken)
+    with pytest.raises(RequestRefused, match="is being written by another save"):
+        _save(out, project, ["all"], overwrite=True)
+    assert len(attempts) == compositions._GUARD_ATTEMPTS
+    assert not os.path.lexists(out)
+    assert [p for p in os.listdir(tmp_path) if p.endswith(".tmp")] == []
