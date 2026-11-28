@@ -73,12 +73,16 @@ def test_a_failed_write_step_leaves_the_project_byte_identical(
     movie = _movie_b(tmp_path)
     original = project.read_bytes()
 
-    seen = _fail_after(monkeypatch, step)
-    with (
-        lock.publish_lock(project) as guard,
-        pytest.raises(ExtractionError, match=f"{step} failed"),
-    ):
-        add_movie_to_project(project, movie, options=_options(), publish_guard=guard)
+    # The injection is scoped to its own context: undoing the test's ``monkeypatch``
+    # would also undo the conftest's private user-state directory, and the retry's
+    # lock would then be taken in the real user profile.
+    with monkeypatch.context() as injected:
+        seen = _fail_after(injected, step)
+        with (
+            lock.publish_lock(project) as guard,
+            pytest.raises(ExtractionError, match=f"{step} failed"),
+        ):
+            add_movie_to_project(project, movie, options=_options(), publish_guard=guard)
 
     assert seen, f"{step} was never reached"
     assert all(Path(path) != project for path in seen), "the step wrote into the canonical file"
@@ -86,7 +90,6 @@ def test_a_failed_write_step_leaves_the_project_byte_identical(
     assert _staged_copies(project) == [], "a staged copy was left beside the project"
 
     # The failure left nothing behind, so the same call appends the movie in full.
-    monkeypatch.undo()
     with lock.publish_lock(project) as guard:
         summary = add_movie_to_project(project, movie, options=_options(), publish_guard=guard)
     generation = active_generation(project, summary.movie_id).generation_id
