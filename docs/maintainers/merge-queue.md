@@ -12,9 +12,12 @@ the repository. Users do not need this page. The decision is
 The tree that lands on `main` passes every required check first, and one bad pull request delays
 only the ones behind it. In `observe` mode the queue tests candidates and prints a plan, and writes
 no status, comment, label or merge. In `on` mode it also judges the candidates, merges the front of
-the train and removes a pull request that cannot merge. **Until #1269, a pull request takes the queue only
-when the maintainer says so**, and the direct merge still works. The queue tolerates a `main` that
+the train and removes a pull request that cannot merge. The queue tolerates a `main` that
 moves without it, and builds the train again from the new `main`.
+
+**The contract sends every pull request to `main` through the queue** (ADR-0159). Once the ruleset
+requires the status `merge-queue`, a direct merge of a head the queue has not passed is refused. A
+head that carries the queue's `success` can still be merged directly, as the ADR explains.
 
 ## Join and leave
 
@@ -98,6 +101,38 @@ merge call fails with an error, the queue cannot tell whether GitHub merged, so 
 The next run asks GitHub whether the pull request merged. If it did not, the run puts the request
 back in its place in the train.
 
+**The linked issue stays open, and a person closes it.** GitHub closes an issue that a closing
+keyword names in a commit message when the commit reaches the default branch. A queue merge does
+not close it (#1529).
+
+The 2026-11-27 trial shows why. Each squash message ended with its closing line. On each issue,
+GitHub recorded a `referenced` event for the merge commit, made by `tether-merge-queue[bot]`. No
+issue had a `closed` event until the coordinator closed it by hand. A direct squash merge by the
+maintainer that day closed its issue three seconds after the merge, as the maintainer. Neither
+kind of pull request body held a closing keyword, so the body is not the difference.
+
+GitHub closes the issue as the actor who merged, and the App has no Issues permission (see
+[App permissions](#app-permissions)). GitHub's documentation does not name that condition, so
+the cause is inferred from these events.
+
+So before it deletes the pending ref of a merge, the queue writes **one** comment on the merged
+pull request. The comment lists each issue that a closing line of the squash message names. It
+asks a person to close each one with the reason *completed*, and the step summary lists them too.
+
+A closing line holds only closing keywords and `#N` references, such as `Closes #12` or
+`Fixes #12, closes #13`. A keyword inside a sentence or a reference to another repository names
+no issue. The queue does not close the issue itself, because that needs the Issues permission
+(`PATCH /issues/N`), which the App does not have.
+
+The comment is not allowed to stop the queue. When GitHub refuses it or the call fails, the merge
+has landed all the same. The run goes on to the tree comparison below and to the pull requests
+behind, and the step summary names the issues and the failure. Then nothing writes the comment
+again, so a person reads the summary.
+
+The comment ends with a hidden tag that names the pending
+commit. A run that stops before it deletes the pending ref leaves the merge to the next run. That
+run writes the comment only when no comment has that tag.
+
 After a merge, the queue compares the tree of the new `main` commit with the
 tree of the candidate. When they differ, because `main` moved in the instant before the merge,
 the queue comments on the merged pull request. The run then fails with an error that names both
@@ -153,6 +188,25 @@ The comment gives the command.
 | removed | `failure`, and one comment | removed |
 
 The label goes when the pull request leaves, by any route.
+
+## A pull request that is not queued
+
+The maintainer adds the status `merge-queue` to the required checks of `main`
+([ADR-0159](../adr/0159-every-merge-to-main-goes-through-the-merge-queue.md)). After that, this is
+what you see on a pull request that has not joined the queue:
+
+- The checks list shows `merge-queue` as **Expected — Waiting for status to be reported**. That is
+  normal. Only the queue's App sets this status, and only on a pull request that joined.
+- The merge box says that merging is blocked, even when the other checks are green. The **Squash
+  and merge** button and `gh pr merge` are refused, for the maintainer too.
+- A `merge-queue` status that someone else posts does not unblock it. The rule accepts the status
+  only from the queue's App.
+- Auto-merge does not help. It waits for the same status.
+
+To merge, join the queue with the join command in [Join and leave](#join-and-leave). Join only
+under the go-ahead for that pull request. The status then turns `pending`, with the place of the
+pull request in the train. A pull request that the queue removed shows the status `failure`. It
+also gets one comment that gives the reason.
 
 ## When it runs, and the mode
 
