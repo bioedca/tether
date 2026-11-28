@@ -15,6 +15,7 @@ by the rule of #1388, and a SIRA file that the reader refuses fails with the rea
 
 from __future__ import annotations
 
+import struct
 from pathlib import Path
 
 import numpy as np
@@ -25,7 +26,7 @@ pytest.importorskip("skimage")
 pytest.importorskip("h5py")
 tifffile = pytest.importorskip("tifffile")
 
-from _sira_synth import write_sira  # noqa: E402
+from _sira_synth import HEADER, write_sira  # noqa: E402
 from tether.cli import main  # noqa: E402
 from tether.imaging.calibrate import read_calibration, save_map  # noqa: E402
 from tether.imaging.extract import read_molecules, read_traces  # noqa: E402
@@ -51,15 +52,20 @@ _REFUSED = {"dims": (64.0, 2.5, 4.0)}
 _REFUSAL = "has a damaged header"
 
 
-@pytest.fixture(scope="module")
-def frames() -> np.ndarray:
+@pytest.fixture(scope="module", params=["non-negative", "negative"])
+def frames(request: pytest.FixtureRequest) -> np.ndarray:
     """Whole counts as MASH-FRET stores them: little-endian 32-bit floats.
 
-    The counts are 0 or more, so each frame's stored offset is 0 and the frames the reader
-    returns are the frames written, bit for bit.
+    With counts of 0 or more, each frame's stored offset is 0. With negative counts, MASH-FRET
+    stores each frame plus a positive offset and the reader takes it off again; whole counts
+    of this size are exact in 32-bit floats, so either way the reader returns the frames
+    written, bit for bit.
     """
     rng = np.random.default_rng(1498)
-    return rng.integers(0, 16000, size=(_N_FRAMES, *_SHAPE)).astype("<f4")
+    low = 0 if request.param == "non-negative" else -8000
+    counts = rng.integers(low, 16000, size=(_N_FRAMES, *_SHAPE)).astype("<f4")
+    assert (counts.min() < 0) == (request.param == "negative")
+    return counts
 
 
 @pytest.fixture(scope="module")
@@ -123,6 +129,18 @@ def test_a_sira_name_and_its_tiff_name_give_one_condition() -> None:
     assert sira.condition_id == tif.condition_id
     assert sira.stem == tif.stem == _NAME
     assert sira.video_index == tif.video_index == "010"
+
+
+def test_a_frame_with_negative_counts_is_stored_with_an_offset(
+    original: Path, frames: np.ndarray
+) -> None:
+    """The negative case goes through the reader's offset arithmetic, not around it."""
+    header = len(HEADER) + 1 + struct.calcsize("<dfff")
+    frame_bytes = frames[0].size * 4
+    raw = original.read_bytes()
+    (offset,) = struct.unpack("<f", raw[header + frame_bytes : header + frame_bytes + 4])
+    assert offset == max(0.0, -float(frames[0].min()))
+    assert (offset > 0) == bool(frames[0].min() < 0)
 
 
 def test_extraction_reads_the_sira_frames_through_read_frames(
