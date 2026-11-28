@@ -1126,11 +1126,12 @@ def test_the_comment_lookup_reads_every_page(world: World, count: int, tagged: i
     [
         ("Body.\n\nCloses #1485", [1485]),
         ("Body.\n\nfixes #3, closes #4 and #5.\nResolved: #3", [3, 4, 5]),
+        ("Fixes #6, closes #6", [6]),  # once each, within a line too
         ("This does not close #7; #8 stays open.\nRefs #9", []),  # a sentence names nothing
         ("Closes #10 because it is done", []),  # a closing line holds only references
         ("Fixes other/repo#11", []),  # another repository's issue is not the queue's to name
     ],
-    ids=["trailer", "several", "negated", "sentence", "other-repo"],
+    ids=["trailer", "several", "same-line", "negated", "sentence", "other-repo"],
 )
 def test_the_closing_lines_of_a_squash_message_name_the_issues(message: str, expected) -> None:
     assert mq.closing_issues(message) == expected
@@ -1171,7 +1172,8 @@ def test_a_merge_that_a_later_run_finishes_writes_the_comment_once(world: World)
     report = run_on(world)
     run_on(world)
 
-    assert report["finished"] == [{"pr": 1, "action": "merge"}]
+    assert report["finished"] == [{"pr": 1, "action": "merge", "close_by_hand": [42]}]
+    assert "Issues to close by hand: #42" in mq._summary(report), "the recovered run lists it"
     ((number, body),) = world.comments
     assert number == 1 and "- #42" in body
     assert not _git(world.origin, "for-each-ref", "refs/merge-queue", "refs/heads/mq")

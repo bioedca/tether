@@ -651,8 +651,11 @@ def closing_issues(message: str) -> list[int]:
     """
     found: list[int] = []
     for line in message.splitlines():
-        if _CLOSING_LINE.fullmatch(line):
-            found += [n for n in map(int, re.findall(r"#(\d+)", line)) if n not in found]
+        if not _CLOSING_LINE.fullmatch(line):
+            continue
+        for number in map(int, re.findall(r"#(\d+)", line)):
+            if number not in found:
+                found.append(number)
     return found
 
 
@@ -714,19 +717,21 @@ def _clear(git: Git, github: GitHub, pending: Pending) -> None:
         raise QueueError(f"{PENDING_PREFIX}{pending.pr} changed while this run held it")
 
 
-def finish(git: Git, github: GitHub, pending: Pending) -> None:
+def finish(git: Git, github: GitHub, pending: Pending) -> list[int]:
     """Finish a take. Every step may run again; the comment is written once, found by its tag.
 
     A removal writes the ``failure`` status and its comment, unless that comment is there
     already: a run that stopped after the POST, or whose POST reply was lost, wrote it. A merge
     that did not happen goes back to the queue; one that did gets its close-by-hand comment.
+    Return the issues that comment names, or an empty list.
     """
+    close: list[int] = []
     if pending.action == MERGE:
         pull = github.pull(pending.pr)
         if not (pull and pull.get("merged") is True):
             _restore(git, pending)
-            return
-        _close_by_hand(github, pending)
+            return close
+        close = _close_by_hand(github, pending)
     elif pending.comment:
         said = "removed from the merge queue; see the comment"
         github.set_status(pending.request.head, "failure", said)
@@ -734,6 +739,7 @@ def finish(git: Git, github: GitHub, pending: Pending) -> None:
         if not github.commented(pending.pr, tag):
             github.comment(pending.pr, f"{pending.comment}\n\n{tag}")
     _clear(git, github, pending)
+    return close
 
 
 def remove(git: Git, github: GitHub, step: Step, comment: str | None, request: Request) -> bool:
@@ -759,8 +765,9 @@ def _pass(
         raise QueueError(f"the remote has no {BASE}")
     unfinished = read_pending(git)
     for pending in unfinished:  # a run that stopped halfway; nothing else is written before
-        finish(git, github, pending)
-        report["finished"].append({"pr": pending.pr, "action": pending.action})
+        close = finish(git, github, pending)
+        done = {"pr": pending.pr, "action": pending.action}
+        report["finished"].append(done | ({"close_by_hand": close} if close else {}))
     if unfinished:
         return True
     requests = read_requests(git)
@@ -864,7 +871,8 @@ def _summary(report: Mapping[str, Any]) -> str:
         if key in report:
             done = ", ".join(f"#{item['pr']}" for item in report[key]) or "none"
             lines.append(f"\n{key.capitalize()}: {done}")
-    owed = [n for item in report.get("merged", []) for n in item.get("close_by_hand", [])]
+    done = [*report.get("finished", []), *report.get("merged", [])]
+    owed = [n for item in done for n in item.get("close_by_hand", [])]
     if owed:
         lines.append("\nIssues to close by hand: " + ", ".join(f"#{n}" for n in owed))
     return "\n".join(lines) + "\n"
