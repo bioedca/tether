@@ -260,6 +260,12 @@ def _check_acceptance(request: MapCreateRequest, approvals: ApprovalGate | None)
     """Refuse an acceptance that cannot be recorded, before any work; return the person."""
     if request.accept and approvals is not None:
         raise RequestRefused("a recipe accepts a map only with a map.accept policy, not 'accept'")
+    policy = getattr(getattr(approvals, "step", None), "policy", None)
+    if not request.project and getattr(policy, "step", None) == MAP_ACCEPT:
+        # The policy would have nowhere to record its approval; never drop it silently.
+        raise RequestRefused(
+            "a map.accept policy needs the step's project, which records the acceptance"
+        )
     if request.accept and not request.project:
         raise RequestRefused("an acceptance needs the project that records it (--accept PROJECT)")
     if request.project and not request.accept and approvals is None:
@@ -303,8 +309,9 @@ def _accept(
     subject = asset.map_id
     if gate is not None:
         policy = gate.decide(MAP_ACCEPT, subject, project=project, report=str(report))
-        if policy is None:
-            return ""  # accepted already, by a person or an earlier run's policy
+        if policy is None:  # accepted already, by a person or an earlier run's policy
+            _check_recorded(project, subject, Path(request.output), report, map_sha256)
+            return ""
         rms = float(asset.registration_map.rms_residual)
         gate_px = float(policy.values["gate_px"])
         if not math.isfinite(rms):
@@ -324,6 +331,33 @@ def _accept(
     return "policy" if gate is not None else "person"
 
 
+def _check_recorded(
+    project: str, subject: str, output: Path, report: Path, map_sha256: str
+) -> None:
+    """Refuse to go on from an approval whose recorded evidence is not the report now there.
+
+    An approval names the report files it was given with their sha256; the map at
+    ``output`` and its report must still be those files, checked under the output's lock.
+    """
+    from tether.project.approvals import find_approval, report_files  # noqa: PLC0415
+
+    approval = find_approval(project, MAP_ACCEPT, subject)
+    recorded = {} if approval is None else dict(approval.report)
+    with _bound(output, report, map_sha256):
+        try:
+            current = report_files(report)
+        except ValueError as exc:  # pragma: no cover - _bound has just read the report
+            raise CommandFailed(f"the approved report cannot be read: {exc}") from exc
+    changed = sorted(
+        name for name in set(recorded) | set(current) if recorded.get(name) != current.get(name)
+    )
+    if changed:
+        raise CommandFailed(
+            f"the map {subject} was approved on other evidence: {', '.join(changed)} "
+            "changed since; approve it again on the report now there"
+        )
+
+
 @contextlib.contextmanager
 def _bound(output: Path, report: Path, map_sha256: str) -> Iterator[None]:
     """Hold ``output``'s writer lock while the map and its report are still this snapshot.
@@ -337,7 +371,11 @@ def _bound(output: Path, report: Path, map_sha256: str) -> Iterator[None]:
     try:
         with publish_lock(output) as guard:
             guard()
-            if _sha256(output) != map_sha256 or _report_map_sha256(report) != map_sha256:
+            if (
+                _sha256(output) != map_sha256
+                or _report_map_sha256(report) != map_sha256
+                or _png_differs(report)
+            ):
                 raise CommandFailed(
                     f"the map at {output} or its report {report} is no longer the one this "
                     "run checked; another session replaced it, so the acceptance is not "
@@ -348,13 +386,27 @@ def _bound(output: Path, report: Path, map_sha256: str) -> Iterator[None]:
         raise CommandFailed(f"cannot hold the map {output} for the acceptance: {exc}") from exc
 
 
-def _report_map_sha256(report: Path) -> str | None:
-    """Return the ``map_sha256`` a map report names, or ``None`` when it cannot be read."""
+def _report_value(report: Path, key: str) -> str | None:
+    """Return the text ``key`` of a map report, or ``None`` when it cannot be read."""
     try:
-        value = json.loads(report.read_text(encoding="utf-8")).get("map_sha256")
+        value = json.loads(report.read_text(encoding="utf-8")).get(key)
     except (OSError, ValueError, AttributeError):
         return None
     return value if isinstance(value, str) else None
+
+
+def _report_map_sha256(report: Path) -> str | None:
+    """Return the ``map_sha256`` a map report names, or ``None`` when it cannot be read."""
+    return _report_value(report, "map_sha256")
+
+
+def _png_differs(report: Path) -> bool:
+    """Whether the PNG beside ``report`` is missing or is not the one the report names."""
+    png = report.with_suffix(".png")
+    try:
+        return _report_value(report, "png_sha256") != _sha256(png)
+    except OSError:
+        return True
 
 
 def _differs(asset: MapAsset, request: MapCreateRequest, output: Path, report: Path) -> str:
@@ -393,6 +445,7 @@ def _differs(asset: MapAsset, request: MapCreateRequest, output: Path, report: P
         (asset.pixel_size_um != request.pixel_size_um, "the pixel size differs"),
         (str(asset.frame_steps) != str(steps), "the frame steps differ"),
         (_report_map_sha256(report) != _sha256(output), "its report does not name it"),
+        (_png_differs(report), "its PNG is missing or is not the one its report names"),
     )
     return "; ".join(reason for failed, reason in checks if failed)
 
@@ -493,9 +546,6 @@ def _write_report(
     from matplotlib.figure import Figure  # noqa: PLC0415
 
     summary = map_summary(asset)
-    data = {"report": "tether-map", "version": 1, "map_file": name, "map_sha256": map_sha256}
-    data.update(summary)
-    json_path.write_text(json.dumps(data, indent=2, allow_nan=False) + "\n", encoding="utf-8")
 
     figure = Figure(figsize=(9.0, 3.6), dpi=100)
     left, right = figure.subplots(1, 2, width_ratios=(2, 1))
@@ -519,6 +569,17 @@ def _write_report(
     right.tick_params(labelsize=7)
     figure.tight_layout()
     figure.savefig(png_path, format="png", metadata={"Software": None})
+    # The JSON names the map and the PNG by their bytes, so the three are one generation.
+    data = {
+        "report": "tether-map",
+        "version": 1,
+        "map_file": name,
+        "map_sha256": map_sha256,
+        "png_file": Path(name).with_suffix(".png").name,
+        "png_sha256": _sha256(png_path),
+    }
+    data.update(summary)
+    json_path.write_text(json.dumps(data, indent=2, allow_nan=False) + "\n", encoding="utf-8")
 
 
 def _publish(written: Path, output: Path, *, overwrite: bool) -> None:

@@ -646,3 +646,57 @@ def test_a_map_held_by_another_writer_is_not_accepted(tmp_path, capsys, monkeypa
     assert main(argv) == 1
     assert "cannot hold the map" in capsys.readouterr().err
     assert read_approvals(project) == []
+
+
+# --- CodeRabbit retained concerns on #1533 --------------------------------------------
+
+
+def test_a_map_accept_policy_without_a_project_is_refused(tmp_path) -> None:
+    """A recipe's map.accept policy is never silently dropped (retained concern 1)."""
+    _beads(tmp_path / "beads.tif")
+    fields = {"source": "beads.tif", "output": "beads.npz"}
+    step = {
+        "command": "map",
+        "version": 1,
+        "fields": fields,
+        "policy": {**_GATE, "otherwise": "flag"},
+    }
+    path = tmp_path / "recipe.json"
+    path.write_text(json.dumps({"format": "tether-recipe", "version": 1, "steps": [step]}))
+    run = rc.run_recipe(rc.read_recipe(path))
+    assert [s.state for s in run.steps] == ["failed"]
+    assert "a map.accept policy needs the step's project" in run.steps[0].message
+    assert not (tmp_path / "beads.npz").exists()
+
+
+def test_a_resumed_run_refuses_a_report_changed_since_its_approval(tmp_path) -> None:
+    """An approval holds only for the evidence it recorded (retained concern 3)."""
+    _run(tmp_path, None)
+    map_id = load_map_asset(tmp_path / "beads.npz").map_id
+    project, report = str(tmp_path / "exp.tether"), str(tmp_path / "beads.json")
+    assert main(["approve", project, "map.accept", "--subject", map_id, "--report", report]) == 0
+    # The report is edited after the approval; it still names the same map and PNG.
+    data = json.loads((tmp_path / "beads.json").read_text(encoding="utf-8"))
+    data["optics"] = "edited after the approval"
+    (tmp_path / "beads.json").write_text(json.dumps(data), encoding="utf-8")
+    (tmp_path / "recipe.done").touch()
+    resumed = _run(tmp_path, None)
+    assert [s.state for s in resumed.steps] == ["failed"]
+    assert "approved on other evidence: beads.json changed" in resumed.steps[0].message
+
+
+def test_the_report_names_its_png_and_resume_requires_it(tmp_path) -> None:
+    """The JSON binds the PNG; a missing or stale PNG is not the stopped run's (concern 4)."""
+    _create(tmp_path)
+    data = json.loads((tmp_path / "beads.json").read_text(encoding="utf-8"))
+    assert data["png_file"] == "beads.png"
+    assert data["png_sha256"] == _sha256(tmp_path / "beads.png")
+    tmp = tmp_path / "r"
+    tmp.mkdir()
+    _run(tmp, None)
+    (tmp / "beads.png").unlink()
+    (tmp / "recipe.done").touch()
+    resumed = _run(tmp, {**_GATE, "otherwise": "flag"})
+    assert [s.state for s in resumed.steps] == ["failed"]
+    assert "its PNG" in resumed.steps[0].message
+    assert read_approvals(tmp / "exp.tether") == []

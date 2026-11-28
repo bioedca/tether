@@ -1019,7 +1019,8 @@ Tether flags the map low-confidence. It tags every molecule extracted with the m
 `low-confidence-registration`.
 
 The report holds what [`tether map show --json`](#tether-map-show) prints. It adds the name of the
-map file and its sha256. The PNG shows the bead image and a histogram of the residual of each
+map file and its sha256, and the name of the PNG and its sha256. So the JSON names the exact map
+and PNG that it reports on. The PNG shows the bead image and a histogram of the residual of each
 bead pair, with the gate.
 
 **Accept the map.** A map that a person checked is *accepted*
@@ -1030,15 +1031,20 @@ login name), the time, and the sha256 of the report's JSON and PNG. `tether appr
 map.accept --subject MAP_ID --report NAME.json` records the same acceptance later.
 
 In a recipe, the `map` step accepts the map only with a `map.accept` policy, and only when the
-step names its `project`. The rule `rms-gate` accepts a map with an RMS residual at or below
+step names its `project`. A step with a `map.accept` policy and no `project` fails before it
+reads the beads, because the policy would have nowhere to record its approval. The rule `rms-gate` accepts a map with an RMS residual at or below
 `gate_px`. Above it, `otherwise` decides: `flag` accepts it, `fail` fails the step and `stop`
 stops the run with [exit code `4`](#exit-code-4-a-person-must-approve-a-step). A step with no
 policy stops after it wrote the map and its report.
 
 When a person accepts the map, `tether run
 RECIPE --resume` goes on with the map that is already there: it does not fit it again. Tether
-takes that map only when the same request made it. The bead file, the frames, the settings and
-the report must all match it, or the step fails as `output exists`. `flag`
+takes that map only when the same request made it. The bead file, the frames, the settings, the
+report and its PNG must all match it, or the step fails as `output exists`.
+
+The approval holds
+only for the evidence that it recorded. If the report or the PNG changed since, the step fails.
+A person then approves the map again. `flag`
 accepts the map, but only the map's own `--rms-gate` decides whether its molecules are tagged
 `low-confidence-registration`.
 
