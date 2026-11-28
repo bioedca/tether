@@ -610,6 +610,15 @@ def _run_extract(args: argparse.Namespace) -> int:
             map_file=None if request.map_path is None else os.path.basename(request.map_path),
             channel_layout=summary.channel_layout,
         )
+        if check.swapped and request.acceptor_movie is not None:
+            # A pair takes no --donor-side and no layout: its channels are its two files,
+            # so the remedy is to exchange them (#914).
+            note = (
+                f"{check.n_swapped} of {check.n_events} bleach events are consistent with "
+                "swapped donor and acceptor files; extract the pair again with the two files "
+                f"exchanged ({os.path.basename(request.acceptor_movie)} as the movie and "
+                f"{os.path.basename(request.movie)} as --acceptor-movie)"
+            )
         if check.swapped:
             print(f"  warning: {note}.", file=sys.stderr)
         else:

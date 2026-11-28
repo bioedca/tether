@@ -11,6 +11,7 @@ same two channel images must give the same traces as the default split.
 
 from __future__ import annotations
 
+import dataclasses
 from pathlib import Path
 
 import pytest
@@ -198,6 +199,28 @@ def test_a_movie_pair_gives_the_traces_of_the_one_file_movie(tmp_path, channels,
     _same_traces(reference, project)
     roles = sorted((r.acquisition.get("pair_role"), r.original_name) for r in read_sources(project))
     assert roles == [("acceptor", "cam2.tif"), ("donor", "cam1.tif")]
+
+
+def test_a_swapped_pair_is_told_to_exchange_its_two_files(tmp_path, channels, monkeypatch, capsys):
+    # A pair takes no --donor-side, so the remedy names the two files (Codex on #1611).
+    from tether.imaging.side_check import VERDICT_SWAPPED, DonorSideCheck
+
+    swapped = DonorSideCheck(verdict=VERDICT_SWAPPED, n_molecules=9, n_consistent=1, n_swapped=8)
+    real = cli.run_service
+
+    def with_swapped_check(request, **kwargs):
+        result = real(request, **kwargs)
+        summary = dataclasses.replace(result.summary, donor_side_check=swapped)
+        return dataclasses.replace(result, summary=summary)
+
+    monkeypatch.setattr(cli, "run_service", with_swapped_check)
+    d = _write(tmp_path / "cam1.tif", channels[0])
+    a = _write(tmp_path / "cam2.tif", channels[1])
+    assert _extract(str(d), "--acceptor-movie", str(a), "-o", str(tmp_path / "p.tether")) == 0
+    err = capsys.readouterr().err
+    assert "8 of 9 bleach events are consistent with swapped donor and acceptor files" in err
+    assert "cam2.tif as the movie and cam1.tif as --acceptor-movie" in err
+    assert "--donor-side" not in err
 
 
 def test_a_movie_pair_is_refused_with_count_only(tmp_path, channels, capsys) -> None:
