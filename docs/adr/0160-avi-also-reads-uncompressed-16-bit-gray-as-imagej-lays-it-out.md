@@ -5,14 +5,13 @@ SPDX-License-Identifier: GPL-3.0-or-later
 
 # 0160 — AVI also reads uncompressed 16-bit gray, laid out as ImageJ reads it
 
-- **Status:** proposed; amends the 16-bit gray refusal of
+- **Status:** accepted; amends the 16-bit gray refusal of
   [ADR-0154](0154-tether-reads-avi-with-its-own-reader-and-only-uncompressed-8-bit-gray.md), whose
   other decisions govern unchanged
-- **Pending:** the maintainer chose the form on 2026-11-27. The row order below is the worker's
-  recommendation, and it awaits his confirmation.
 - **Date:** 2026-11-28
 - **Deciders:** bioedca (Decision Desk card `decide-1500`, 2026-11-27 15:17Z, option "16-bit gray,
-  uncompressed only")
+  uncompressed only"; for the row order, card `decide-1500-rows`, 2026-11-28 18:32Z, option "Follow
+  ImageJ (bottom-up, 4-byte padded rows)", with no Fiji check required; recorded on #1500)
 - **PRD anchor:** §7.1 FR-EXTRACT, Appendix A (input formats), FR-WORKFLOW-8
 - **Issue:** [#1500](https://github.com/bioedca/tether/issues/1500)
 - **Builds on:** [ADR-0154](0154-tether-reads-avi-with-its-own-reader-and-only-uncompressed-8-bit-gray.md)
@@ -63,8 +62,9 @@ which byte order, row order and row padding, does Tether read?
 ## Considered options
 
 1. **`Y16` and `MIL`, little-endian, rows bottom-up and padded to 4 bytes, as ImageJ reads them,
-   and a negative height refused** (chosen, pending the maintainer's confirmation of the row
-   order).
+   and a negative height refused** (chosen; the maintainer chose the ImageJ row order on card
+   `decide-1500-rows`, 2026-11-28, over options 2 and the other choices on that card: the ImageJ
+   order with a Fiji check, and refusing 16-bit gray for now).
 2. **`Y16` and `MIL`, top-down and unpadded**, the rule for FourCC formats that Tether already
    applies to `Y800` (ADR-0154). Every frame of a file that ImageJ shows the right way up would
    be shown upside down to the ImageJ user, and the other way round.
@@ -105,7 +105,7 @@ Chosen option: **1**.
   writer agreeing with Tether's reader, a test also reads the file's bytes without the adapter
   and checks them against ImageJ's layout (little-endian, first stored row the bottom one,
   2 bytes of padding a row). A read of the committed file in Fiji would give an independent
-  reader's check; it has not been run.
+  reader's check; it has not been run, and the maintainer did not require it (`decide-1500-rows`).
 - `tests/fixtures/avi/gray16le_rgb555.avi`, written by FFmpeg 6.1.1 from `gray16le`: refused as
   16-bit color.
 
