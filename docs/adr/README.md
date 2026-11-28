@@ -213,6 +213,7 @@ else would make it a worse historical record in exchange for a working link.
 | [0157](0157-frame-steps-run-on-the-whole-frame-before-the-split.md) | Frame steps run on the whole frame before the split, and a movie's own replace the map's default | accepted | §7.1 (FR-EXTRACT), Appendix E stages 1 and 10, §5 (data model) |
 | [0158](0158-leakage-and-gamma-are-estimated-per-condition-inside-the-project.md) | Leakage and gamma are estimated per condition inside the project | accepted | §7.2 FR-CORRECT, §5.1 (conditions), §11.2 |
 | [0159](0159-every-merge-to-main-goes-through-the-merge-queue.md) | Every merge to main goes through the merge queue | accepted | §12.3 (branch protection and how a merge is bound), §12.4 (pull requests) |
+| [0160](0160-avi-also-reads-uncompressed-16-bit-gray-as-imagej-lays-it-out.md) | AVI also reads uncompressed 16-bit gray, laid out as ImageJ reads it | proposed; amends the 16-bit gray refusal of [ADR-0154](0154-tether-reads-avi-with-its-own-reader-and-only-uncompressed-8-bit-gray.md), whose other decisions govern unchanged | §7.1 FR-EXTRACT, Appendix A (input formats), FR-WORKFLOW-8 |
 
 <!-- gen:adr-index end -->
 
