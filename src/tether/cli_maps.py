@@ -227,8 +227,10 @@ def add_map_check_parser(subparsers: argparse._SubParsersAction, summary: str) -
         "check",
         help=summary,
         description=(
-            "Run the reuse check that 'tether extract --map' runs: the movie's pixel size, "
-            "read from its file, and its optics text (--optics) against the map's. Exit "
+            "Run the checks that 'tether extract --map' runs: the movie's frames, after "
+            "their frame steps, must hold the map's channel geometry, and the movie's pixel "
+            "size, read from its file, and its optics text (--optics) are compared with the "
+            "map's. Exit "
             "codes: 0 the map may register the movie, 1 it may not (the reason is on "
             "stderr), 2 bad arguments or a map or movie that cannot be read."
         ),
@@ -246,6 +248,15 @@ def add_map_check_parser(subparsers: argparse._SubParsersAction, summary: str) -
         action="store_true",
         help="accept an optics text that differs from the map's, as 'tether extract' does",
     )
+    check.add_argument(
+        "--frame-steps",
+        default=None,
+        metavar="STEPS",
+        help=(
+            "the movie's own frame steps, as 'tether extract --frame-steps' gives them "
+            "(default: the map's default steps)"
+        ),
+    )
     check.set_defaults(**{MAP_ROUTE: "map check"})
 
 
@@ -256,6 +267,7 @@ def map_check_request(args: argparse.Namespace) -> MapCheckRequest:
         movie=args.movie,
         optics=args.optics,
         confirm_optics=args.confirm_optics,
+        frame_steps=args.frame_steps,
     )
 
 

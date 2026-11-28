@@ -25,6 +25,7 @@ imported.
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import hashlib
 import json
@@ -36,6 +37,8 @@ from typing import TYPE_CHECKING, Any, ClassVar
 from tether.services.base import CommandFailed, Request, RequestRefused
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
+
     import numpy as np
 
     from tether.imaging.map_asset import MapAsset
@@ -169,8 +172,9 @@ def run(request: MapCreateRequest, *, approvals: Any = None) -> MapCreateResult:
         if gate is None:
             raise CommandFailed(f"output exists: {output} (use --overwrite)")
         try:  # a resumed recipe run: the map of the stopped run is at output
-            asset = load_map_asset(output)
-        except MapFileError as exc:
+            content = output.read_bytes()
+            asset = load_map_asset(output, content=content)
+        except (MapFileError, OSError) as exc:
             raise CommandFailed(f"output exists: {output}: {exc}") from exc
         # Only a map this very request made, with its own report, is the stopped run's.
         differs = _differs(asset, request, output, report)
@@ -179,7 +183,8 @@ def run(request: MapCreateRequest, *, approvals: Any = None) -> MapCreateResult:
                 f"output exists: {output} (use --overwrite); it is not the map of this "
                 f"request: {differs}"
             )
-        accepted = _accept(request, asset, report, gate=gate, actor=actor)
+        digest = hashlib.sha256(content).hexdigest()
+        accepted = _accept(request, asset, report, gate=gate, actor=actor, map_sha256=digest)
         return _result(asset, output, report, png, accepted)
     for path in (report, png):
         if path.exists() and not request.overwrite:
@@ -222,7 +227,8 @@ def run(request: MapCreateRequest, *, approvals: Any = None) -> MapCreateResult:
             frame_steps=frame_steps,
         )
         written = save_map_asset(asset, tmp)
-        _write_report(asset, written, output.name, result.image, tmp_report, tmp_png)
+        digest = _sha256(written)
+        _write_report(asset, digest, output.name, result.image, tmp_report, tmp_png)
         if request.overwrite:
             # One writer lock over the map and its report, so two replacing sessions
             # cannot leave one session's map beside the other's report.
@@ -246,7 +252,7 @@ def run(request: MapCreateRequest, *, approvals: Any = None) -> MapCreateResult:
     finally:
         for path in (tmp, tmp_report, tmp_png):
             path.unlink(missing_ok=True)
-    accepted = _accept(request, asset, report, gate=gate, actor=actor)
+    accepted = _accept(request, asset, report, gate=gate, actor=actor, map_sha256=digest)
     return _result(asset, output, report, png, accepted)
 
 
@@ -279,19 +285,22 @@ def _accept(
     *,
     gate: ApprovalGate | None,
     actor: str,
+    map_sha256: str,
 ) -> str:
-    """Record the map's acceptance as ``request`` asks; return ``person``, ``policy`` or ``""``."""
+    """Record the map's acceptance as ``request`` asks; return ``person``, ``policy`` or ``""``.
+
+    ``map_sha256`` is the sha256 of the bytes ``asset`` was read from or written as. The
+    subject and the residual a policy reads come from ``asset``, so the approval is
+    recorded only while the map at the output is still those very bytes and its report
+    names them, checked and recorded under the output's writer lock, which every
+    replacing ``map create`` takes (``_bound``).
+    """
     from tether.services.recipe import ApprovalStop  # noqa: PLC0415
 
     project = request.project
     if not project or (gate is None and not request.accept):
         return ""
     subject = asset.map_id
-    if _report_map_sha256(report) != _sha256(Path(request.output)):
-        raise CommandFailed(
-            f"the report {report} does not name the map now at {request.output}; "
-            "another session replaced one of them, so the acceptance is not recorded"
-        )
     if gate is not None:
         policy = gate.decide(MAP_ACCEPT, subject, project=project, report=str(report))
         if policy is None:
@@ -310,8 +319,33 @@ def _accept(
             raise ApprovalStop(
                 MAP_ACCEPT, subject, project=project, report=str(report), reason=found
             )
-    _record(project, subject, report, gate=gate, actor=actor)
+    with _bound(Path(request.output), report, map_sha256):
+        _record(project, subject, report, gate=gate, actor=actor)
     return "policy" if gate is not None else "person"
+
+
+@contextlib.contextmanager
+def _bound(output: Path, report: Path, map_sha256: str) -> Iterator[None]:
+    """Hold ``output``'s writer lock while the map and its report are still this snapshot.
+
+    Raises [`CommandFailed`][tether.services.base.CommandFailed] when the lock is held by
+    another writer, or when the map at ``output`` is not the bytes ``map_sha256`` names
+    or its report names other bytes: another session replaced one of them.
+    """
+    from tether.project.lock import LockError, publish_lock  # noqa: PLC0415
+
+    try:
+        with publish_lock(output) as guard:
+            guard()
+            if _sha256(output) != map_sha256 or _report_map_sha256(report) != map_sha256:
+                raise CommandFailed(
+                    f"the map at {output} or its report {report} is no longer the one this "
+                    "run checked; another session replaced it, so the acceptance is not "
+                    "recorded"
+                )
+            yield
+    except (LockError, OSError) as exc:
+        raise CommandFailed(f"cannot hold the map {output} for the acceptance: {exc}") from exc
 
 
 def _report_map_sha256(report: Path) -> str | None:
@@ -452,14 +486,14 @@ def _sha256(path: Path) -> str:
 
 
 def _write_report(
-    asset: MapAsset, written: Path, name: str, image: np.ndarray, json_path: Path, png_path: Path
+    asset: MapAsset, map_sha256: str, name: str, image: np.ndarray, json_path: Path, png_path: Path
 ) -> None:
     """Write the map's JSON report and its PNG: the bead image and the pair residuals."""
     import numpy as np  # noqa: PLC0415
     from matplotlib.figure import Figure  # noqa: PLC0415
 
     summary = map_summary(asset)
-    data = {"report": "tether-map", "version": 1, "map_file": name, "map_sha256": _sha256(written)}
+    data = {"report": "tether-map", "version": 1, "map_file": name, "map_sha256": map_sha256}
     data.update(summary)
     json_path.write_text(json.dumps(data, indent=2, allow_nan=False) + "\n", encoding="utf-8")
 
@@ -546,10 +580,14 @@ def _unlink_if_made(output: Path, made: os.stat_result) -> None:
 class MapCheckRequest(Request):
     """Check whether the map file ``map_path`` may register ``movie`` (the reuse check, #916).
 
-    The check is the one ``tether extract --map`` runs: the movie's pixel size, read from
-    its file, against the map's, and ``optics`` (the movie's optics text, as
-    ``--optics`` of ``tether extract``) against the map's. ``confirm_optics`` confirms an
-    optics text that differs, as ``--confirm-optics`` does.
+    The checks are the ones ``tether extract --map`` runs: the movie's frames, after its
+    frame steps, must hold the map's channel geometry
+    ([`check_frame_fits`][tether.imaging.recipe.check_frame_fits]); the movie's pixel size,
+    read from its file, is compared with the map's, and ``optics`` (the movie's optics
+    text, as ``--optics`` of ``tether extract``) with the map's. ``confirm_optics``
+    confirms an optics text that differs, as ``--confirm-optics`` does. ``frame_steps``
+    is the movie's own frame steps in their text form, as ``tether extract
+    --frame-steps`` gives them; ``None`` uses the map's default steps, as extraction does.
     """
 
     COMMAND: ClassVar[str] = "map check"
@@ -560,6 +598,7 @@ class MapCheckRequest(Request):
     movie: str
     optics: str | None = None
     confirm_optics: bool = False
+    frame_steps: str | None = None
 
 
 @dataclasses.dataclass(frozen=True)
@@ -587,8 +626,18 @@ def run_check(request: MapCheckRequest) -> MapCheckResult:
     """
     from tether.imaging.calibrate import MapFileError  # noqa: PLC0415
     from tether.imaging.map_asset import MapFacts, check_map_reuse, load_map_asset  # noqa: PLC0415
+    from tether.imaging.recipe import (  # noqa: PLC0415
+        ChannelRecipe,
+        ChannelRecipeError,
+        check_frame_fits,
+        frame_view_shape,
+    )
     from tether.io.frames import open_extraction_movie  # noqa: PLC0415
 
+    try:
+        steps = None if request.frame_steps is None else ChannelRecipe.parse(request.frame_steps)
+    except ChannelRecipeError as exc:
+        raise CommandFailed(f"--frame-steps {request.frame_steps!r}: {exc}") from exc
     try:
         asset = load_map_asset(request.map_path)
     except MapFileError as exc:
@@ -596,17 +645,32 @@ def run_check(request: MapCheckRequest) -> MapCheckResult:
     try:
         with open_extraction_movie(request.movie) as movie:
             pixel_size = movie.pixel_size_um
+            height, width = (int(n) for n in movie.data.shape[-2:])
     except Exception as exc:  # noqa: BLE001 - any reader refusal is "cannot be read"
         raise CommandFailed(f"cannot read the movie {request.movie}: {exc}") from exc
     # The movie carries no layout or geometry of its own: extraction splits it with the map's.
     check = check_map_reuse(
         asset.facts(), MapFacts(pixel_size_um=pixel_size, optics=request.optics or "")
     )
+    refusals = list(check.refusals)
+    # Extraction splits the frames after their steps (the movie's own, else the map's
+    # default) at the map's geometry, and refuses frames that cannot hold it (#887, #910).
+    steps = steps if steps is not None else asset.frame_steps
+    geometry = asset.geometry
+    if geometry is None:
+        refusals.append("the map has no channel geometry, so it cannot split the movie")
+    else:
+        try:
+            if steps is not None:
+                height, width = frame_view_shape(steps, height, width)
+            check_frame_fits(height, width, *geometry)
+        except ChannelRecipeError as exc:
+            refusals.append(f"frame size: {exc}")
     confirmed = bool(check.warnings) and request.confirm_optics
     return MapCheckResult(
         map_id=asset.map_id,
-        usable=not check.refused and (not check.warnings or confirmed),
-        refusals=check.refusals,
+        usable=not refusals and (not check.warnings or confirmed),
+        refusals=tuple(refusals),
         warnings=check.warnings,
         not_compared=check.not_compared,
         optics_confirmed=confirmed,

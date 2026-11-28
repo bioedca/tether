@@ -1087,16 +1087,19 @@ records this version rule.
 ## `tether map check`
 
 Check whether a map file may register a movie, before an extraction with it. Tether runs the
-[reuse check](#reuse-a-map-file) that `tether extract --map` runs. It compares the pixel size
-of the movie, which it reads from the movie file, with the map's. It also compares the optics
-text of the movie (`--optics`) with the map's.
+checks that `tether extract --map` runs. The frames of the movie, after their
+[frame steps](#frame-steps-turn-the-frame-before-the-split), must hold the channel geometry of
+the map. Then the [reuse check](#reuse-a-map-file) compares the pixel size of the movie, which
+it reads from the movie file, with the map's. It also compares the optics text of the movie
+(`--optics`) with the map's.
 
 A field that the map or the movie does not give is not compared, and the command lists it. The
 movie gives no channel layout of its own, so the layout is never compared. The date of the map is
 never compared.
 
 ```text
-tether map check [-h] [--optics TEXT] [--confirm-optics] map movie
+tether map check [-h] [--optics TEXT] [--confirm-optics] [--frame-steps STEPS]
+                 map movie
 ```
 
 | Argument | Default | Meaning |
@@ -1105,6 +1108,7 @@ tether map check [-h] [--optics TEXT] [--confirm-optics] map movie
 | `movie` | required | The movie that the map would register. |
 | `--optics TEXT` | none | The optics text of the movie, as `tether extract --optics` gives it. |
 | `--confirm-optics` | off | Accept an optics text that differs from the map's, as `tether extract --confirm-optics` does. |
+| `--frame-steps STEPS` | the map's | The frame steps of the movie, as `tether extract --frame-steps` gives them. Without it, Tether uses the default frame steps of the map, as an extraction does. |
 
 ```console
 $ tether map check beads.npz movie.tif --optics "60x TIRF, Cy3/Cy5, EMCCD 1x1"
@@ -1115,9 +1119,13 @@ Map map:3f2a9c0d6e1b47a8b5c4d3e2f1a0b9c8 can register movie.tif
 **Exit codes:**
 
 - `0`: the map may register the movie.
-- `1`: the map may not register the movie. One line on stderr names each difference: another
-  pixel size, or another optics text without `--confirm-optics`.
-- `2`: bad command-line arguments, or a map or a movie that Tether cannot read.
+- `1`: the map may not register the movie. One line on stderr names each difference. These
+  are the differences:
+    - frames that cannot hold the channel geometry of the map,
+    - a map with no channel geometry,
+    - another pixel size,
+    - another optics text without `--confirm-optics`.
+- `2`: bad command-line arguments or frame steps, or a map or a movie that Tether cannot read.
 
 ## `tether map show`
 

@@ -202,12 +202,12 @@ def test_a_recipe_cannot_accept_for_a_person(tmp_path) -> None:
 # --- map check --------------------------------------------------------------------
 
 
-def _fake_movie(monkeypatch, pixel_size_um: float | None) -> None:
+def _fake_movie(monkeypatch, pixel_size_um: float | None, shape=(4, *_SHAPE)) -> None:
     from tether.io import frames
 
     @contextlib.contextmanager
     def opened(_path):
-        yield SimpleNamespace(pixel_size_um=pixel_size_um)
+        yield SimpleNamespace(pixel_size_um=pixel_size_um, data=np.zeros(shape, dtype=np.uint16))
 
     monkeypatch.setattr(frames, "open_extraction_movie", opened)
 
@@ -369,12 +369,16 @@ def test_no_residual_decides_a_map_without_a_residual(tmp_path, no_residual, acc
     output = str(tmp_path / "beads.npz")
     request = maps.MapCreateRequest(source="b.tif", output=output, project=str(project))
     report = tmp_path / "beads.json"
+    digest = _sha256(tmp_path / "beads.npz")
     if accepted is None:
         with pytest.raises(rc.ApprovalStop, match="no measured RMS residual"):
-            maps._accept(request, nan_asset, report, gate=gate, actor="")
+            maps._accept(request, nan_asset, report, gate=gate, actor="", map_sha256=digest)
         assert recorded == []
     else:
-        assert maps._accept(request, nan_asset, report, gate=gate, actor="") == accepted
+        assert (
+            maps._accept(request, nan_asset, report, gate=gate, actor="", map_sha256=digest)
+            == accepted
+        )
         assert recorded == [asset.map_id]
 
 
@@ -436,7 +440,7 @@ def test_an_acceptance_needs_a_report_that_names_the_map(tmp_path, capsys, monke
     beads = _beads(tmp_path / "beads.tif")
     argv = ["map", "create", str(beads), "-o", str(tmp_path / "m.npz"), "--accept", str(project)]
     assert main(argv) == 1
-    assert "does not name the map now at" in capsys.readouterr().err
+    assert "is no longer the one this run checked" in capsys.readouterr().err
     assert read_approvals(project) == []
 
 
@@ -517,3 +521,128 @@ def test_a_store_that_refuses_the_row_fails_the_command(tmp_path, capsys, monkey
     argv = ["map", "create", str(beads), "-o", str(tmp_path / "m.npz"), "--accept", str(project)]
     assert main(argv) == 1
     assert "the store refused the row" in capsys.readouterr().err
+
+
+# --- CodeRabbit findings on #1533 ---------------------------------------------------
+
+
+def test_an_acceptance_is_bound_to_the_map_this_run_wrote(tmp_path, capsys, monkeypatch) -> None:
+    """Another session's map and report, published between write and record, are never
+    recorded under this run's decision (CodeRabbit, Major)."""
+    project = tmp_path / "exp.tether"
+    Project.create(project)
+    other = tmp_path / "other"
+    other.mkdir()
+    _create(other)  # another session's complete map and report
+    real = maps._record
+
+    def replaced_before_record(*args, **kwargs):  # pragma: no cover - must not be reached
+        real(*args, **kwargs)
+
+    real_bound = maps._bound
+
+    @contextlib.contextmanager
+    def another_session_replaces_first(output, report, map_sha256):
+        for name in ("m.npz", "m.json", "m.png"):
+            src = other / name.replace("m.", "beads.")
+            (tmp_path / name).write_bytes(src.read_bytes())
+        with real_bound(output, report, map_sha256):
+            yield
+
+    monkeypatch.setattr(maps, "_record", replaced_before_record)
+    monkeypatch.setattr(maps, "_bound", another_session_replaces_first)
+    beads = _beads(tmp_path / "beads.tif")
+    argv = ["map", "create", str(beads), "-o", str(tmp_path / "m.npz"), "--accept", str(project)]
+    assert main(argv) == 1
+    assert "is no longer the one this run checked" in capsys.readouterr().err
+    assert read_approvals(project) == []
+
+
+def test_the_acceptance_is_recorded_under_the_maps_writer_lock(tmp_path, monkeypatch) -> None:
+    from tether.project import lock
+
+    project = tmp_path / "exp.tether"
+    Project.create(project)
+    events: list[str] = []
+    real_lock, real_record = lock.publish_lock, maps._record
+
+    @contextlib.contextmanager
+    def watched(path, **kwargs):
+        with real_lock(path, **kwargs) as guard:
+            events.append(f"lock {Path(path).name}")
+            yield guard
+        events.append(f"unlock {Path(path).name}")
+
+    def record(*args, **kwargs):
+        events.append("record")
+        real_record(*args, **kwargs)
+
+    monkeypatch.setattr(lock, "publish_lock", watched)
+    monkeypatch.setattr(maps, "_record", record)
+    _create(tmp_path, "--accept", str(project))
+    assert events == ["lock beads.npz", "record", "unlock beads.npz"]
+    assert len(read_approvals(project)) == 1
+
+
+def test_map_check_exits_1_for_a_movie_smaller_than_the_map(tmp_path, capsys, monkeypatch) -> None:
+    """``map check`` refuses what ``tether extract --map`` refuses (CodeRabbit, Minor)."""
+    output = _create(tmp_path)
+    capsys.readouterr()
+    _fake_movie(monkeypatch, None, shape=(4, 32, 48))
+    assert main(["map", "check", str(output), "movie.tif"]) == 1
+    err = capsys.readouterr().err
+    assert "frame size: the movie's frames (32 x 48 px" in err
+
+
+def test_map_check_applies_the_frame_steps_before_the_fit(tmp_path, capsys, monkeypatch) -> None:
+    output = _create(tmp_path)
+    capsys.readouterr()
+    _fake_movie(monkeypatch, None, shape=(4, _SHAPE[1], _SHAPE[0]))  # turned by 90 degrees
+    assert main(["map", "check", str(output), "movie.tif"]) == 1
+    assert "frame size" in capsys.readouterr().err
+    assert main(["map", "check", str(output), "movie.tif", "--frame-steps", "rotate 90"]) == 0
+    assert main(["map", "check", str(output), "movie.tif", "--frame-steps", "spin 7"]) == 2
+    assert "--frame-steps 'spin 7'" in capsys.readouterr().err
+
+
+def test_map_check_uses_the_maps_default_frame_steps(tmp_path, capsys, monkeypatch) -> None:
+    output = _create(tmp_path, "--frame-steps", "rotate 90")
+    capsys.readouterr()
+    _fake_movie(monkeypatch, None, shape=(4, _SHAPE[1], _SHAPE[0]))
+    assert main(["map", "check", str(output), "movie.tif"]) == 0
+
+
+def test_map_check_refuses_a_map_without_channel_geometry(tmp_path, monkeypatch) -> None:
+    output = _create(tmp_path)
+    asset = load_map_asset(output)
+    reg_map = dataclasses.replace(
+        asset.registration_map, reference_geometry=None, moving_geometry=None
+    )
+    from tether.imaging import map_asset
+
+    monkeypatch.setattr(
+        map_asset,
+        "load_map_asset",
+        lambda path: dataclasses.replace(asset, registration_map=reg_map),
+    )
+    _fake_movie(monkeypatch, None)
+    result = maps.run_check(maps.MapCheckRequest(map_path=str(output), movie="movie.tif"))
+    assert not result.usable
+    assert "no channel geometry" in result.refusals[-1]
+
+
+def test_a_map_held_by_another_writer_is_not_accepted(tmp_path, capsys, monkeypatch) -> None:
+    from tether.project import lock
+
+    project = tmp_path / "exp.tether"
+    Project.create(project)
+
+    def held(path, **kwargs):
+        raise lock.LockError(f"{path} is held by another writer")
+
+    monkeypatch.setattr(lock, "publish_lock", held)
+    beads = _beads(tmp_path / "beads.tif")
+    argv = ["map", "create", str(beads), "-o", str(tmp_path / "m.npz"), "--accept", str(project)]
+    assert main(argv) == 1
+    assert "cannot hold the map" in capsys.readouterr().err
+    assert read_approvals(project) == []
