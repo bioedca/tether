@@ -34,18 +34,19 @@ Tether has no settings dialog. You set a value in one of these ways:
   [extraction profile](../cli.md#extraction-profiles). A profile is a JSON file that
   `tether extract --profile` and `tether batch --profile` read. A field that the file leaves out
   keeps the default in the table.
-- **A `tether extract` flag.** Eleven of the nineteen fields also have a flag: `--donor-side`,
+- **A `tether extract` flag.** Twelve of the nineteen fields also have a flag: `--donor-side`,
   `--detection-mode`, `--detection-threshold`, `--detection-block`, `--min-separation`,
-  `--window`, `--prealign`, `--pair-tol`, `--rms-gate`, `--coloc-distance` and
-  `--colocalization`. A profile replaces these flags, and you cannot use the two together.
-- **A profile or Python only.** The other eight fields have no flag and no GUI control. They are
-  the channel layout (`channel_layout`), the aperture group (`disk_radius`, `ring_inner`,
-  `ring_outer`, `bg_window`) and the prealign group (`prealign_upsample`, `prealign_low_sigma`,
-  `prealign_high_sigma`).
-- **A `tether batch` flag.** `tether batch` has a flag for one field, `--colocalization`. A profile
-  replaces it in the same way. Every movie in a batch is extracted with the values of the profile.
-  Without a profile, every movie is extracted at the `ExtractOptions` defaults and the rule that
-  you name. The `--tdat` option is the one exception, and the
+  `--window`, `--prealign`, `--pair-tol`, `--rms-gate`, `--coloc-distance`,
+  `--colocalization` and `--channel-layout`. The channel layout takes three more options,
+  `--layout-donor`, `--donor-rect` and `--acceptor-rect`. A profile replaces these flags, and
+  you cannot use the two together.
+- **A profile or Python only.** The other seven fields have no flag and no GUI control. They are
+  the aperture group (`disk_radius`, `ring_inner`, `ring_outer`, `bg_window`) and the prealign
+  group (`prealign_upsample`, `prealign_low_sigma`, `prealign_high_sigma`).
+- **A `tether batch` flag.** `tether batch` has a flag for two fields, `--colocalization` and
+  `--channel-layout` with its three options. A profile replaces them in the same way. Every movie
+  in a batch is extracted with the values of the profile. Without a profile, every movie is
+  extracted at the `ExtractOptions` defaults and the rule and layout that you name. The `--tdat` option is the one exception, and the
   [Detection and extraction](#detection-and-extraction) section tells what it does.
 - **A keyword argument from Python.** Python drives the downstream stages: photobleaching,
   corrections, idealization and analysis. Their "Set via" cells name the keyword argument of the
@@ -109,7 +110,7 @@ integration parameters of the later movie against the record, and does not recor
 | Parameter | Default | Type and unit | Meaning | Set via | Recorded in `.tether` |
 | --- | --- | --- | --- | --- | --- |
 | <a id="param-donor-side"></a>`donor_side`<br>`tether.project.extract` | `left` | enum `left`/`right` | Which horizontal half of the frame is the donor channel (note 1). | `tether extract --donor-side` or a [profile](../cli.md#extraction-profiles) (`tether extract --profile`, `tether batch --profile`) | `/settings/extraction` |
-| <a id="param-channel-layout"></a>`channel_layout`<br>`tether.project.extract` | `None` | a `ChannelLayout` (`tether.imaging.layout`): kind `side-by-side`/`top-bottom`/`rectangles` | Where the donor channel and the acceptor channel are in the frame (note 2). | a [profile](../cli.md#extraction-profiles) (`tether extract --profile`, `tether batch --profile`), in its four `channel_layout` fields, or `ExtractOptions(channel_layout=…)` from Python — no flag of its own, no GUI control | `/settings/extraction`; the layout each movie was split by is also stored as `/movies/layouts/<movie_id>` |
+| <a id="param-channel-layout"></a>`channel_layout`<br>`tether.project.extract` | `None` | a `ChannelLayout` (`tether.imaging.layout`): kind `side-by-side`/`top-bottom`/`rectangles` | Where the donor channel and the acceptor channel are in the frame (note 2). | `tether extract --channel-layout`, `tether batch --channel-layout` with `--layout-donor`, `--donor-rect` and `--acceptor-rect`, a [profile](../cli.md#extraction-profiles) (`tether extract --profile`, `tether batch --profile`) in its four `channel_layout` fields, or `ExtractOptions(channel_layout=…)` from Python | `/settings/extraction`; the layout each movie was split by is also stored as `/movies/layouts/<movie_id>` |
 | <a id="param-detection-mode"></a>`detection_mode`<br>`tether.project.extract` | `wavelet` | enum `wavelet`/`intensity`/`bandpass`/`zmw` | Which particle finder runs (note 3). | `tether extract --detection-mode` or a [profile](../cli.md#extraction-profiles) (`tether extract --profile`, `tether batch --profile`); supplied automatically by `--tdat` | `/settings/extraction` |
 | <a id="param-detection-threshold"></a>`detection_threshold`<br>`tether.project.extract` | `None` (per-mode: `0.5` intensity, `0.98` bandpass, `0.5` zmw) | dimensionless fraction of the detection-image maximum | How bright a pixel must be to survive (note 4). **Recorded but inert under `wavelet`.** | `tether extract --detection-threshold` or a [profile](../cli.md#extraction-profiles) (`tether extract --profile`, `tether batch --profile`); supplied automatically by `--tdat` | `/settings/extraction` |
 | `detection_block`<br>`tether.project.extract` | `50` | frames | Block size of the moving-average max-projection that the detector runs on (note 5). | `tether extract --detection-block` or a [profile](../cli.md#extraction-profiles) (`tether extract --profile`, `tether batch --profile`) | `/settings/extraction` |

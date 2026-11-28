@@ -1295,6 +1295,7 @@ _EXTRACT_FLAG_FIELDS = {
     "--rms-gate": "rms_gate",
     "--coloc-distance": "coloc_distance",
     "--colocalization": "colocalization",
+    "--channel-layout": "channel_layout",
 }
 
 
