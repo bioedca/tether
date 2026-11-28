@@ -118,9 +118,17 @@ asks a person to close each one with the reason *completed*, and the step summar
 
 A closing line holds only closing keywords and `#N` references, such as `Closes #12` or
 `Fixes #12, closes #13`. A keyword inside a sentence or a reference to another repository names
-no issue. Like the removal comment, the comment ends with a hidden tag that names the pending
-commit. So a run that finishes the merge later writes it once. The queue does not close the issue
-itself, because that needs the Issues permission (`PATCH /issues/N`), which the App does not have.
+no issue. The queue does not close the issue itself, because that needs the Issues permission
+(`PATCH /issues/N`), which the App does not have.
+
+The comment is not allowed to stop the queue. When GitHub refuses it or the call fails, the merge
+has landed all the same. The run goes on to the tree comparison below and to the pull requests
+behind, and the step summary names the issues and the failure. Then nothing writes the comment
+again, so a person reads the summary.
+
+The comment ends with a hidden tag that names the pending
+commit. A run that stops before it deletes the pending ref leaves the merge to the next run. That
+run writes the comment only when no comment has that tag.
 
 After a merge, the queue compares the tree of the new `main` commit with the
 tree of the candidate. When they differ, because `main` moved in the instant before the merge,

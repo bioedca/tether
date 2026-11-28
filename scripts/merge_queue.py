@@ -666,18 +666,27 @@ CLOSE_BY_HAND = (
 )
 
 
-def _close_by_hand(github: GitHub, pending: Pending) -> list[int]:
-    """Comment once on a merged pull request with the issues a person must close; return them.
+def _close_by_hand(github: GitHub, pending: Pending) -> dict[str, Any]:
+    """Comment once on a merged pull request with the issues a person must close.
 
-    The tag names the pending commit, so a run that finishes this merge again writes no second
-    comment, and a run that stopped before the comment writes it.
+    Return the report fields: ``close_by_hand``, the issues, and ``close_by_hand_error`` when the
+    comment could not be read or written. That failure is never fatal: the merge has landed, so the
+    run goes on to the tree comparison and the rest of the train, and the step summary names the
+    issues and the failure. The tag names the pending commit, so a run that finishes this merge
+    again, after a run that stopped before its pending ref was deleted, writes no second comment.
     """
     issues = closing_issues(pending.request.message)
+    if not issues:
+        return {}
+    note: dict[str, Any] = {"close_by_hand": issues}
     tag = f"<!-- merge-queue close-by-hand {pending.commit} -->"
-    if issues and not github.commented(pending.pr, tag):
-        listed = "\n".join(f"- #{n}" for n in issues)
-        github.comment(pending.pr, CLOSE_BY_HAND.format(issues=listed) + f"\n\n{tag}")
-    return issues
+    try:
+        if not github.commented(pending.pr, tag):
+            listed = "\n".join(f"- #{n}" for n in issues)
+            github.comment(pending.pr, CLOSE_BY_HAND.format(issues=listed) + f"\n\n{tag}")
+    except (QueueError, OSError, http.client.HTTPException) as error:
+        note["close_by_hand_error"] = str(error) or type(error).__name__
+    return note
 
 
 def _marker(git: Git, request: Request, action: str, comment: str) -> str:
@@ -717,15 +726,15 @@ def _clear(git: Git, github: GitHub, pending: Pending) -> None:
         raise QueueError(f"{PENDING_PREFIX}{pending.pr} changed while this run held it")
 
 
-def finish(git: Git, github: GitHub, pending: Pending) -> list[int]:
+def finish(git: Git, github: GitHub, pending: Pending) -> dict[str, Any]:
     """Finish a take. Every step may run again; the comment is written once, found by its tag.
 
     A removal writes the ``failure`` status and its comment, unless that comment is there
     already: a run that stopped after the POST, or whose POST reply was lost, wrote it. A merge
     that did not happen goes back to the queue; one that did gets its close-by-hand comment.
-    Return the issues that comment names, or an empty list.
+    Return the report fields of that comment (see ``_close_by_hand``), or none.
     """
-    close: list[int] = []
+    close: dict[str, Any] = {}
     if pending.action == MERGE:
         pull = github.pull(pending.pr)
         if not (pull and pull.get("merged") is True):
@@ -767,7 +776,7 @@ def _pass(
     for pending in unfinished:  # a run that stopped halfway; nothing else is written before
         close = finish(git, github, pending)
         done = {"pr": pending.pr, "action": pending.action}
-        report["finished"].append(done | ({"close_by_hand": close} if close else {}))
+        report["finished"].append(done | close)
     if unfinished:
         return True
     requests = read_requests(git)
@@ -825,7 +834,7 @@ def _pass(
         return True
     close = _close_by_hand(github, taken)
     _clear(git, github, taken)
-    report["merged"].append({"pr": front.pr, "commit": merged, "close_by_hand": close})
+    report["merged"].append({"pr": front.pr, "commit": merged, **close})
     landed = github.tree_of(merged)
     if landed != front.tree:
         said = (
@@ -875,6 +884,10 @@ def _summary(report: Mapping[str, Any]) -> str:
     owed = [n for item in done for n in item.get("close_by_hand", [])]
     if owed:
         lines.append("\nIssues to close by hand: " + ", ".join(f"#{n}" for n in owed))
+    for item in done:
+        if "close_by_hand_error" in item:
+            failed = item["close_by_hand_error"]
+            lines.append(f"\nThe close-by-hand comment on #{item['pr']} failed: {failed}")
     return "\n".join(lines) + "\n"
 
 

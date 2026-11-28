@@ -1158,14 +1158,60 @@ def test_a_merge_comments_once_with_the_issues_its_message_closes(
     assert not [p for m, p in world.calls if p.startswith("/issues/1485")], "no Issues permission"
 
 
-def test_a_merge_that_a_later_run_finishes_writes_the_comment_once(world: World) -> None:
-    head = world.pull(1, {"a.txt": "a\n"})
-    mq.join(world.github, 1, head, "Body.\n\nFixes #42")
+def _join_closing(world: World, number: int, closes: int) -> None:
+    head = world.pull(number, {f"{number}.txt": f"{number}\n"})
+    mq.join(world.github, number, head, f"Body.\n\nFixes #{closes}")
+
+
+@pytest.mark.parametrize("failure", ["fail", "lost"])
+def test_a_failed_close_by_hand_comment_does_not_stop_the_queue(world: World, failure: str) -> None:
+    _join_closing(world, 1, 42)
+    world.join(2, {"b.txt": "b\n"})
     run_on(world)
     world.pass_candidates()
-    world.comment_failures = ["lost"]  # the comment lands, but its reply fails
+    world.comment_failures = [failure]  # "lost": the comment lands, but its reply fails
 
-    with pytest.raises(mq.QueueError, match="HTTP 502"):
+    report = run_on(world)
+
+    assert [number for number, _, _ in world.merged] == [1, 2], "the train behind goes on"
+    (first, _) = report["merged"]
+    assert first["close_by_hand"] == [42] and "HTTP 502" in first["close_by_hand_error"]
+    summary = mq._summary(report)
+    assert "Issues to close by hand: #42" in summary
+    assert "The close-by-hand comment on #1 failed" in summary
+    assert len(world.comments) == (failure == "lost")
+    assert not _git(world.origin, "for-each-ref", "refs/merge-queue", "refs/heads/mq")
+
+
+def test_a_failed_close_by_hand_comment_still_compares_the_landed_tree(world: World) -> None:
+    _join_closing(world, 1, 42)
+    run_on(world)
+    world.pass_candidates()
+    world.comment_failures = ["fail"]
+    world.skew = True
+
+    with pytest.raises(mq.QueueError, match="merging nothing more"):
+        run_on(world)
+    ((number, body),) = world.comments
+    assert number == 1 and "merged a tree it did not test" in body
+
+
+def test_a_merge_that_a_later_run_finishes_writes_the_comment_once(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _join_closing(world, 1, 42)
+    run_on(world)
+    world.pass_candidates()
+    remove, calls = world.github.remove_label, []
+
+    def fail_once(number: int) -> None:  # the run stops after the comment, before the clear
+        calls.append(number)
+        if len(calls) == 1:
+            raise mq.QueueError("label delete failed")
+        remove(number)
+
+    monkeypatch.setattr(world.github, "remove_label", fail_once)
+    with pytest.raises(mq.QueueError, match="label delete failed"):
         run_on(world)
     assert world.merged and world.origin_ref("refs/merge-queue/pending/pr-1"), "still owed"
 
