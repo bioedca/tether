@@ -1048,6 +1048,114 @@ The end-of-run summary goes to stdout. The JSONL log goes to `projects/batch-log
 you give another path with `--log`. Later, run the same command without `--no-idealize`. Only the
 idealization stage runs, and Tether skips everything that already has a checkpoint.
 
+## `tether import`
+
+Add movies to a project from the command line, as the import page of the application does. Each
+movie is extracted into the project and appended to it, as with
+[`tether batch --into`](#every-movie-into-one-project-into). Tether then prints the
+record of each file it added in the source registry, the `/sources` table of the project. A
+record holds the file name, its size, the reader that opened it, its checksum and its path. A
+source is a movie file of the project, and a movie pair has two.
+
+```text
+tether import [-h] --into PROJECT.tether [--acceptor-movie PATH] [--adapter NAME]
+              [--donor-side {left,right}]
+              [--channel-layout {side-by-side,top-bottom,rectangles}]
+              [--layout-donor {left,right,top,bottom}] [--donor-rect Y1,X1,Y2,X2]
+              [--acceptor-rect Y1,X1,Y2,X2]
+              [--colocalization {partner-in-both,donor-anchored}] [--tmap PATH]
+              [--map PATH] [--optics TEXT] [--confirm-optics] [--tdat PATH]
+              [--profile PATH] [--frame-steps STEPS] [--map-frame-steps STEPS]
+              [--frame-time SECONDS] [--json]
+              movies [movies ...]
+```
+
+| Argument | Default | Meaning |
+|---|---|---|
+| `movies` | *(required, one or more)* | The movies to append, in this order. TIFF, CZI, ND2 or cellSens `.vsi`. |
+| `--into PROJECT.tether` | *(required)* | The project to append to. The first movie creates it when it does not exist. |
+| `--acceptor-movie PATH` | none | The acceptor movie of a [movie pair](#channel-layout-movie-pairs-and-the-reader). Give exactly one movie, the donor movie. Tether records both files, with their roles (note 1). |
+| `--adapter NAME` | none | The reader that must open every movie. See [`tether extract`](#channel-layout-movie-pairs-and-the-reader). |
+| `--donor-side {left,right}` | `left` | Which horizontal half is the donor channel. See [`tether extract`](#get-donor-side-right-and-read-the-donor-side-check). |
+| `--channel-layout {side-by-side,top-bottom,rectangles}` | none | One [channel layout](#channel-layout-movie-pairs-and-the-reader) for every movie. None is the split that `--donor-side` gives. |
+| `--layout-donor {left,right,top,bottom}` | the first half | With `side-by-side` or `top-bottom`: the donor half of every movie. |
+| `--donor-rect Y1,X1,Y2,X2` | none | With `rectangles`: the donor rectangle of every movie. |
+| `--acceptor-rect Y1,X1,Y2,X2` | none | With `rectangles`: the acceptor rectangle of every movie. |
+| `--colocalization {partner-in-both,donor-anchored}` | `partner-in-both` | The [colocalization rule](#choose-the-colocalization-rule) of each extraction. |
+| `--tmap PATH` | none | An imported Deep-LASI `.tmap`, applied to every movie. |
+| `--map PATH` | none | A Tether `.npz` [map file](#reuse-a-map-file), applied to every movie. You cannot give it with `--tmap`. |
+| `--optics TEXT` | none | With `--map`: the optics text of the movies, as for `tether extract`. |
+| `--confirm-optics` | off | With `--map`: use the map although its optics text differs. |
+| `--tdat PATH` | none | A Deep-LASI `.tdat` detection configuration, applied to every movie. See [the rule](#detection-settings-pick-one-source). |
+| `--profile PATH` | none | Read every extraction option from an [extraction profile](#extraction-profiles). You cannot give it with `--donor-side`, `--colocalization` or a layout option. |
+| `--frame-steps STEPS` | the map's default | One value of [frame steps](#frame-steps-turn-the-frame-before-the-split) for every movie. |
+| `--map-frame-steps STEPS` | none | With `--tmap`: the default frame steps of the `.tmap`. |
+| `--frame-time SECONDS` | none | The frame time of each movie whose file records none (note 2). |
+| `--json` | off | Print the result as JSON instead of text. |
+
+**Notes**
+
+1. The two sources of a pair have the role `movie`, and their `pair_role` is `donor` or
+   `acceptor`. A pair takes no `--donor-side` and no layout, because each file is one whole
+   channel.
+2. Tether records the value with the origin `user`, and it is **not verified**. Verify it with
+   a separate [`tether metadata --confirm-frame-time`](#tether-metadata) call. A movie whose file
+   records a frame time keeps it, and the output says so in a `note:` line.
+3. A request cannot start for these reasons:
+    - no movie,
+    - `--acceptor-movie` with more than one movie,
+    - a `--frame-time` that is not a finite number above zero,
+    - an extraction option or frame steps that do not read,
+    - a `--profile` that cannot be used, or a detection choice beside `--tdat`.
+
+Each movie goes in on its own. A movie that cannot be appended leaves the project as it was, and
+Tether goes on with the next one. A movie whose content is already in the project
+is not appended, so Tether never appends a movie twice. Every movie must use the aperture window, the radii and the
+background window of the first movie of the project.
+
+`tether import` only extracts. It does not correct or idealize. Each append marks the correction
+and the idealization of the project unfinished. So a later `tether batch --into` over the project
+runs them again over every movie.
+
+The exit codes are these:
+
+- `0`: every movie was appended.
+- `1`: at least one movie was not appended, or the `--adapter` reader does not open a movie.
+- `2`: bad arguments, or a request that cannot start. Exit code `2` reads no movie and writes
+  nothing (note 3).
+
+### Example — two movies, then a movie pair, into one project
+
+```bash
+tether import day1/movie_010.tif day1/movie_011.tif --into experiment.tether --frame-time 0.1
+tether import cam1/movie_020.tif --acceptor-movie cam2/movie_020.tif --into experiment.tether
+```
+
+The first command creates the project and prints one block for each movie:
+
+```text
+Imported movie_010.tif -> experiment.tether as movie mov-838cd2ef-b611-4013-98f1-6ac316e95947 (148 molecule(s); created the project)
+  source movie:mov-838cd2ef-b611-4013-98f1-6ac316e95947: movie, movie_010.tif, 52428800 bytes, reader unknown, checksum not calculated, path day1/movie_010.tif
+  frame time: 0.1 s, from you, not verified
+```
+
+A pair prints two `source` lines, one `donor` and one `acceptor`, each with its checksum. The
+registry may hold no row of its own yet for a single movie. Its record is then made from the
+`/movies` row of the movie, and its reader and checksum read `unknown` and `not calculated`.
+
+With `--json`, the output is one object with three keys:
+
+- `project` is the project.
+- `imported` has one entry for each appended movie. It holds `movie`, `movie_id`, `n_molecules`,
+  `created_project`, `sources`, `frame_time` and `note`. `frame_time` holds `seconds`, `origin`
+  and `verified`.
+- `failed` has one `{"movie", "error"}` entry for each movie that was not appended.
+
+Each entry of `sources` holds `pair_role` and the fields of the registry record. These are
+`source_id`, `relative_path`, `original_name`, `file_size`, `sha256`, `adapter`,
+`adapter_version`, `role`, `acquisition`, `movie_id`, `derived_from`, `recipe`, `created_utc` and
+`stored`. `stored` is `false` for a record made from a `/movies` row.
+
 ## `tether map create`
 
 Make a channel map file from a bead-slide video or from one bead image. Later movies can then be
@@ -2160,7 +2268,8 @@ the same text in the Browser when you open the project.
 
 ## Service commands
 
-`tether extract`, `tether reextract`, `tether batch`, `tether idealize`, `tether map create`,
+`tether extract`, `tether reextract`, `tether batch`, `tether import`, `tether idealize`,
+`tether map create`,
 `tether map check`, `tether map show`, `tether approve`, `tether save-composition` and
 `tether open-composition` are each the
 command-line route of one *service command*
@@ -2177,6 +2286,7 @@ The table comes from the registry in `tether.services.registry`. A test fails if
 | `tether extract` | `tether.services.extract.ExtractRequest` (version 1) | `tether.services.extract.ExtractResult` | extract traces from a dual-channel movie into a .tether project |
 | `tether reextract` | `tether.services.reextract.ReextractRequest` (version 1) | `tether.services.reextract.ReextractResult` | extract a movie of a .tether project again, as a new trace generation |
 | `tether batch` | `tether.services.batch.BatchRequest` (version 1) | `tether.services.batch.BatchResult` | run the extract -> correct -> idealize pipeline over many movies |
+| `tether import` | `tether.services.import_movies.ImportRequest` (version 1) | `tether.services.import_movies.ImportResult` | append movies to a .tether project with extraction, and print their sources |
 | `tether idealize` | `tether.services.idealize.IdealizeRequest` (version 1) | `tether.services.idealize.IdealizeResult` | fit the molecules of a .tether project, or refit its stale models |
 | `tether map` | `tether.services.maps.MapCreateRequest` (version 1) | `tether.services.maps.MapCreateResult` | make a channel map file (.npz) from a bead video or image, with its report |
 | `tether map check` | `tether.services.maps.MapCheckRequest` (version 1) | `tether.services.maps.MapCheckResult` | check whether a map file may register a movie (the reuse check) |

@@ -1,0 +1,197 @@
+# SPDX-FileCopyrightText: 2026 The Tether Authors <bioedca@u.northwestern.edu>
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""``tether import``: movies appended to one project with extraction (#1610, part 3 of #914).
+
+The import appends each movie with extraction, as ``tether batch --into`` does, and prints
+the source registry record (#912) of each file it added: one for a movie, two with their
+roles for a movie pair (#909). A frame time given with ``--frame-time`` is recorded with
+origin ``user`` and not verified (#911). The movies are synthetic: one frame of Gaussian
+spots repeated, the acceptor copy one pixel to the right of each donor spot.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+pytest.importorskip("numpy")
+pytest.importorskip("scipy")
+pytest.importorskip("skimage")
+pytest.importorskip("h5py")
+pytest.importorskip("tifffile")
+
+import h5py  # noqa: E402
+import numpy as np  # noqa: E402
+import tifffile  # noqa: E402
+
+from tether import cli  # noqa: E402
+from tether.project.movie_metadata import read_movie_metadata  # noqa: E402
+from tether.project.sources import read_sources  # noqa: E402
+from tether.services import (  # noqa: E402
+    ImportRequest,
+    ImportResult,
+    RequestRefused,
+    command,
+    request_from_text,
+    request_to_text,
+)
+from tether.services import run as run_service  # noqa: E402
+
+_HALF = (64, 48)
+_DONOR = np.array([[12.0, 12.0], [24.0, 40.0], [16.0, 52.0]])  # [x, y] in the channel
+
+
+def _channel(centers: np.ndarray, *, gain: float = 400.0) -> np.ndarray:
+    rows, cols = np.mgrid[0 : _HALF[0], 0 : _HALF[1]]
+    frame = np.full(_HALF, 80.0)
+    for x, y in centers:
+        frame += gain * np.exp(-((rows - y) ** 2 + (cols - x) ** 2) / (2.0 * 1.5**2))
+    return frame
+
+
+def _write(path: Path, frame: np.ndarray) -> Path:
+    stack = np.ascontiguousarray(np.broadcast_to(frame, (12, *frame.shape)), dtype=">u2")
+    tifffile.imwrite(path, stack, photometric="minisblack", byteorder=">")
+    return path
+
+
+def _movie(path: Path, *, gain: float = 400.0) -> Path:
+    """A side-by-side movie; ``gain`` makes two movies of different content."""
+    donor, acceptor = _channel(_DONOR, gain=gain), _channel(_DONOR + [1.0, 0.0], gain=gain)
+    return _write(path, np.hstack([donor, acceptor]))
+
+
+def _pair(tmp_path: Path) -> tuple[Path, Path]:
+    donor = _write(tmp_path / "donor.tif", _channel(_DONOR))
+    acceptor = _write(tmp_path / "acceptor.tif", _channel(_DONOR + [1.0, 0.0]))
+    return donor, acceptor
+
+
+def _import(*argv: str) -> int:
+    return cli.main(["import", *argv])
+
+
+def _movie_ids(project: Path) -> list[str]:
+    with h5py.File(project, "r") as f:
+        return [
+            v.decode() if isinstance(v, bytes) else str(v) for v in f["movies/table"]["movie_id"]
+        ]
+
+
+def test_import_is_a_registered_service_command_with_a_route() -> None:
+    entry = command("import")
+    assert entry.request_type is ImportRequest
+    assert entry.result_type is ImportResult
+    assert "import" not in cli.unrouted_commands()
+    request = ImportRequest(movies=("a.tif", "b.tif"), into="p.tether", frame_time=0.05)
+    assert request_from_text(request_to_text(request)) == request
+
+
+def test_two_movies_are_appended_and_each_source_is_printed(tmp_path: Path, capsys) -> None:
+    first, second = _movie(tmp_path / "a.tif"), _movie(tmp_path / "b.tif", gain=300.0)
+    project = tmp_path / "exp.tether"
+    assert _import(str(first), str(second), "--into", str(project)) == 0
+    out = capsys.readouterr().out
+    ids = _movie_ids(project)
+    assert len(ids) == 2
+    assert f"Imported a.tif -> {project} as movie {ids[0]}" in out
+    assert "created the project" in out.splitlines()[0]
+    assert f"Imported b.tif -> {project} as movie {ids[1]}" in out
+    for record in read_sources(project):
+        assert f"source {record.source_id}:" in out
+    assert out.count("  source ") == 2
+    assert "frame time: 0 s, unknown" in out
+
+
+def test_json_gives_the_registry_record_of_each_source(tmp_path: Path, capsys) -> None:
+    movie = _movie(tmp_path / "a.tif")
+    project = tmp_path / "exp.tether"
+    assert _import(str(movie), "--into", str(project), "--json") == 0
+    data = json.loads(capsys.readouterr().out)
+    (imported,) = data["imported"]
+    (record,) = read_sources(project)
+    (source,) = imported["sources"]
+    assert source["source_id"] == record.source_id
+    assert source["movie_id"] == imported["movie_id"] == record.movie_id
+    assert source["original_name"] == "a.tif"
+    assert imported["created_project"] is True
+    assert imported["frame_time"] == {"seconds": 0.0, "origin": "unknown", "verified": False}
+    assert data["failed"] == []
+
+
+def test_a_movie_pair_is_recorded_as_two_sources_with_their_roles(tmp_path: Path, capsys) -> None:
+    donor, acceptor = _pair(tmp_path)
+    project = tmp_path / "pair.tether"
+    code = _import(str(donor), "--acceptor-movie", str(acceptor), "--into", str(project), "--json")
+    assert code == 0
+    (imported,) = json.loads(capsys.readouterr().out)["imported"]
+    roles = [(s["original_name"], s["pair_role"]) for s in imported["sources"]]
+    assert roles == [("donor.tif", "donor"), ("acceptor.tif", "acceptor")]
+    stored = [r.acquisition.get("pair_role") for r in read_sources(project)]
+    assert stored == ["donor", "acceptor"]
+
+
+def test_a_frame_time_is_recorded_from_you_and_not_verified(tmp_path: Path, capsys) -> None:
+    movie = _movie(tmp_path / "a.tif")
+    project = tmp_path / "exp.tether"
+    assert _import(str(movie), "--into", str(project), "--frame-time", "0.05") == 0
+    assert "frame time: 0.05 s, from you, not verified" in capsys.readouterr().out
+    (record,) = read_movie_metadata(project).values()
+    assert (record.frame_time, record.frame_time_origin, record.frame_time_verified) == (
+        0.05,
+        "user",
+        False,
+    )
+
+
+def test_a_movie_already_in_the_project_fails_and_the_next_is_appended(
+    tmp_path: Path, capsys
+) -> None:
+    first, second = _movie(tmp_path / "a.tif"), _movie(tmp_path / "b.tif", gain=300.0)
+    project = tmp_path / "exp.tether"
+    assert _import(str(first), "--into", str(project)) == 0
+    capsys.readouterr()
+    assert _import(str(first), str(second), "--into", str(project)) == 1
+    out = capsys.readouterr().out
+    assert "Not imported a.tif:" in out and "already in" in out
+    assert "Imported b.tif" in out
+    assert len(_movie_ids(project)) == 2
+
+
+@pytest.mark.parametrize(
+    ("extra", "message"),
+    [
+        (["--frame-time", "-1"], "--frame-time"),
+        (["--frame-time", "nan"], "--frame-time"),
+        (["--acceptor-movie", "x.tif", "b.tif"], "exactly one movie"),
+        (["--layout-donor", "left"], "channel_layout"),
+    ],
+)
+def test_a_request_that_cannot_start_exits_2_and_writes_nothing(
+    tmp_path: Path, capsys, extra: list[str], message: str
+) -> None:
+    movie = _movie(tmp_path / "a.tif")
+    project = tmp_path / "exp.tether"
+    # The options go first, so a second movie in them sits beside the first.
+    assert _import(*extra, str(movie), "--into", str(project)) == 2
+    assert message in capsys.readouterr().err
+    assert not project.exists()
+
+
+def test_a_profile_cannot_be_combined_with_an_extraction_flag(tmp_path: Path, capsys) -> None:
+    movie = _movie(tmp_path / "a.tif")
+    profile = tmp_path / "p.json"
+    profile.write_text("{}", encoding="utf-8")
+    code = _import(
+        str(movie), "--into", str(tmp_path / "x.tether"), "--profile", str(profile),
+        "--colocalization", "donor-anchored",
+    )  # fmt: skip
+    assert code == 2
+    assert "--profile cannot be combined with --colocalization" in capsys.readouterr().err
+
+
+def test_the_service_refuses_an_empty_movie_list() -> None:
+    with pytest.raises(RequestRefused, match="at least one movie"):
+        run_service(ImportRequest(movies=(), into="p.tether"))

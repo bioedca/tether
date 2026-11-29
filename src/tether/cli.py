@@ -74,6 +74,8 @@ from tether.services import (
     ExtractResult,
     IdealizeRequest,
     IdealizeResult,
+    ImportRequest,
+    ImportResult,
     OpenCompositionRequest,
     OpenCompositionResult,
     ReextractRequest,
@@ -1017,6 +1019,212 @@ def _run_batch(args: argparse.Namespace) -> int:
     return code
 
 
+def _add_import_parser(subparsers: argparse._SubParsersAction, summary: str) -> None:
+    """Register the ``import`` subcommand (movies appended to one project, #1610)."""
+    imp = subparsers.add_parser(
+        "import",
+        help=summary,
+        description=(
+            "Append each movie to one .tether project with extraction, as tether batch "
+            "--into does, and print the source registry record of each file it added. "
+            "The first movie creates the project when it does not exist; a movie that "
+            "cannot be appended leaves the project as it was, and the next one is tried."
+        ),
+    )
+    imp.add_argument(
+        "movies",
+        nargs="+",
+        help="the movies to append, in order (TIFF, CZI, ND2 or cellSens .vsi)",
+    )
+    imp.add_argument(
+        "--into",
+        required=True,
+        metavar="PROJECT.tether",
+        help="the project to append to (created by the first movie if absent)",
+    )
+    imp.add_argument(
+        "--acceptor-movie",
+        default=None,
+        metavar="PATH",
+        help=(
+            "the acceptor movie of a movie pair: give exactly one MOVIE, the donor movie; "
+            "both files are recorded as sources with their roles"
+        ),
+    )
+    imp.add_argument(
+        "--adapter",
+        default=None,
+        metavar="NAME",
+        help="the reader that must open every movie; see tether extract --adapter",
+    )
+    imp.add_argument(
+        "--donor-side",
+        action=_ExplicitStore,
+        default="left",
+        choices=DONOR_SIDES,
+        help="which horizontal half is the donor channel (default: left)",
+    )
+    _add_layout_arguments(imp)
+    imp.add_argument(
+        "--colocalization",
+        action=_ExplicitStore,
+        default=DEFAULT_COLOCALIZATION_POLICY,
+        choices=COLOCALIZATION_POLICIES,
+        help="which molecules to keep; see tether extract --colocalization",
+    )
+    imp.add_argument(
+        "--tmap", default=None, metavar="PATH", help="a Deep-LASI .tmap applied to every movie"
+    )
+    imp.add_argument(
+        "--map",
+        dest="map_path",
+        default=None,
+        metavar="PATH",
+        help="a Tether .npz map file applied to every movie; cannot be combined with --tmap",
+    )
+    imp.add_argument(
+        "--optics", dest="map_optics", default=None, metavar="TEXT", help="as tether extract"
+    )
+    imp.add_argument("--confirm-optics", action="store_true", help="as tether extract")
+    imp.add_argument(
+        "--tdat",
+        default=None,
+        metavar="PATH",
+        help=f"a Deep-LASI .tdat detection config applied to every movie; {_TDAT_RULE}",
+    )
+    imp.add_argument(
+        "--profile",
+        default=None,
+        metavar="PATH",
+        help=(
+            "read every extraction option from an extraction profile (see docs/cli.md); "
+            "it cannot be combined with --donor-side, --colocalization or a layout option"
+        ),
+    )
+    _add_frame_steps_arguments(imp, batch=True)
+    imp.add_argument(
+        "--frame-time",
+        type=float,
+        default=None,
+        metavar="SECONDS",
+        help=(
+            "seconds per frame for each movie whose file records none, recorded with "
+            "origin user and not verified (tether metadata --confirm-frame-time "
+            "verifies it); a movie whose file records one keeps it"
+        ),
+    )
+    imp.add_argument("--json", action="store_true", help="print the result as JSON")
+
+
+def _import_request(args: argparse.Namespace) -> ImportRequest:
+    """Build the ``import`` request from the parsed options or the ``--profile``.
+
+    Raises [`_ProfileRefused`][] for a ``--profile`` that cannot be used.
+    """
+    values = _profile_values(args)
+    if values is None:
+        values = {
+            **_layout_values(args),
+            "donor_side": args.donor_side,
+            "colocalization": args.colocalization,
+        }
+    return ImportRequest(
+        movies=tuple(args.movies),
+        into=args.into,
+        acceptor_movie=args.acceptor_movie,
+        tmap=args.tmap,
+        tdat=args.tdat,
+        map_path=args.map_path,
+        map_optics=args.map_optics,
+        confirm_optics=args.confirm_optics,
+        frame_steps=args.frame_steps,
+        map_frame_steps=args.map_frame_steps,
+        adapter=args.adapter,
+        frame_time=args.frame_time,
+        **values,  # type: ignore[arg-type]
+    )
+
+
+def _source_role(record: object) -> str:
+    """The role of a source record: a pair file's donor or acceptor, else its own role."""
+    acquisition = getattr(record, "acquisition", {}) or {}
+    return str(acquisition.get("pair_role") or getattr(record, "role", ""))
+
+
+def _import_json(result: ImportResult) -> dict[str, object]:
+    """The result of ``tether import`` as plain JSON data."""
+    movies = []
+    for movie in result.imported:
+        time = movie.frame_time
+        movies.append(
+            {
+                "movie": movie.movie,
+                "movie_id": movie.movie_id,
+                "n_molecules": movie.n_molecules,
+                "created_project": movie.created,
+                "sources": [
+                    {**dataclasses.asdict(r), "pair_role": _source_role(r)} for r in movie.sources
+                ],
+                "frame_time": None
+                if time is None
+                else {"seconds": time.seconds, "origin": time.origin, "verified": time.verified},
+                "note": movie.note,
+            }
+        )
+    return {
+        "project": result.project,
+        "imported": movies,
+        "failed": [{"movie": f.movie, "error": f.error} for f in result.failed],
+    }
+
+
+def _format_import(result: ImportResult) -> str:
+    """The text report of ``tether import``: each movie, its sources and its frame time."""
+    lines = []
+    for movie in result.imported:
+        made = "; created the project" if movie.created else ""
+        lines.append(
+            f"Imported {os.path.basename(movie.movie)} -> {result.project} as movie "
+            f"{movie.movie_id} ({movie.n_molecules} molecule(s){made})"
+        )
+        for r in movie.sources:
+            checksum = r.sha256 or "not calculated"
+            lines.append(
+                f"  source {r.source_id}: {_source_role(r)}, "
+                f"{r.original_name or os.path.basename(r.relative_path)}, "
+                f"{r.file_size} bytes, reader {r.adapter or 'unknown'}, checksum {checksum}, "
+                f"path {r.relative_path}"
+            )
+        if movie.frame_time is not None:
+            lines.append(f"  frame time: {movie.frame_time.seconds:g} s, {movie.frame_time.state}")
+        if movie.note:
+            lines.append(f"  note: {movie.note}")
+    for failure in result.failed:
+        lines.append(f"Not imported {os.path.basename(failure.movie)}: {failure.error}")
+    return "\n".join(lines)
+
+
+def _run_import(args: argparse.Namespace) -> int:
+    """Handle ``tether import``; exit 2 if it refused to start, 1 if a movie failed."""
+    try:
+        result: ImportResult = run_service(_import_request(args))
+    except (RequestRefused, _ProfileRefused) as exc:
+        print(f"tether import: {exc}", file=sys.stderr)
+        return 2
+    except CommandFailed as exc:
+        print(f"tether import: {exc}", file=sys.stderr)
+        return 1
+    if args.json:
+        import json  # noqa: PLC0415
+
+        print(json.dumps(_import_json(result), indent=2, default=str))
+    else:
+        print(_format_import(result))
+    if result.imported:
+        _warn_conflict_copies(result.project)
+    return 0 if result.ok else 1
+
+
 #: ``tether idealize`` exit code when the sidecar cannot start (#657); 1 and 2 are the
 #: shared "failed" and "usage" codes.
 EXIT_SIDECAR_UNAVAILABLE = 3
@@ -1524,6 +1732,7 @@ _ROUTES: dict[str, _Route] = {
     "extract": _Route(_add_extract_parser, _extract_request, _run_extract),
     "reextract": _Route(_add_reextract_parser, _reextract_request, _run_reextract),
     "batch": _Route(_add_batch_parser, _batch_request, _run_batch),
+    "import": _Route(_add_import_parser, _import_request, _run_import),
     "idealize": _Route(_add_idealize_parser, _idealize_request, _run_idealize),
     "map": _Route(add_map_create_parser, map_create_request, run_map_create),
     "map check": _Route(add_map_check_parser, map_check_request, run_map_check),
