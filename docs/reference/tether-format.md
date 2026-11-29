@@ -675,6 +675,33 @@ re-key ([ADR-0033](../adr/0033-condition-identity-and-rekey.md)).
    whose conditions came from filename parsing alone, these three fields are `""` or `NaN`. They
    change only through the conditions editor, by a re-key that `/settings/condition_audit` logs.
 
+### A stored condition id after a filename-parser change
+
+A fix to `tether.io.filename` can change the id that a filename parses to. A project written
+under the earlier parser keeps the earlier id in `/molecules.condition_id` and
+`/molecules.condition_id_provisional`. A rollback to the earlier parser has the same effect in
+the other direction.
+
+`sync_conditions` (`src/tether/project/conditions.py`) creates a `/conditions` row for a
+stored id only when a molecule's `source_filename` still parses back to that id. If no row
+exists for the earlier id and no source filename still parses to it, `sync_conditions` cannot
+create the row. It counts the id in `n_unresolved` and leaves it as it is. Tether never
+rewrites a stored id on its own.
+
+To find and repair such an id:
+
+1. Call `validate_conditions(path)`. The earlier id appears in `dangling`, with the
+   `molecule_key` of each molecule that still refers to it.
+2. Build the correct `ConditionKey`. For example, take the key that `parse_filename` now
+   gives for one of those molecules' `source_filename`.
+3. Call `preview_rekey(path, earlier_id, key)` to see which molecules move, and whether the
+   move merges into a condition that already has molecules.
+4. Call `rekey_condition(path, earlier_id, key)`. Pass `confirm=True` if the preview reported a
+   merge, and give a `reason` such as `"filename parser change"`.
+
+The re-key moves `condition_id` and logs one row in `/settings/condition_audit`.
+`condition_id_provisional` keeps the earlier id, as a record of what the filename first gave.
+
 The group also holds an additive child, `/conditions/categories/<condition_id>`. It is one
 resizable 1-D vlen-UTF-8 dataset for each condition, with that condition's ordered, editable
 category names
