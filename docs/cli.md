@@ -128,6 +128,9 @@ and integrate.
 
 ```text
 tether extract [-h] -o OUTPUT [--overwrite] [--donor-side {left,right}]
+               [--channel-layout {side-by-side,top-bottom,rectangles}]
+               [--layout-donor {left,right,top,bottom}] [--donor-rect Y1,X1,Y2,X2]
+               [--acceptor-rect Y1,X1,Y2,X2] [--acceptor-movie PATH] [--adapter NAME]
                [--detection-mode {wavelet,intensity,bandpass,zmw}]
                [--detection-threshold FRAC] [--window WINDOW]
                [--min-separation MIN_SEPARATION]
@@ -152,6 +155,12 @@ tether extract [-h] -o OUTPUT [--overwrite] [--donor-side {left,right}]
 | `-o OUTPUT`, `--output OUTPUT` | *(required)* | Path to the `.tether` project to create. |
 | `--overwrite` | off | Replace an existing output project. Tether refuses a project that another writer has open (note 1). |
 | `--donor-side {left,right}` | `left` | Which horizontal half of the frame is the donor channel. |
+| `--channel-layout {side-by-side,top-bottom,rectangles}` | none | Where the two channels are in each frame. None is the left and right split that `--donor-side` gives (note 9). |
+| `--layout-donor {left,right,top,bottom}` | the first half | With `side-by-side` or `top-bottom`: the donor half (note 9). |
+| `--donor-rect Y1,X1,Y2,X2` | none | With `rectangles`: the donor rectangle, 1-based and inclusive (note 9). |
+| `--acceptor-rect Y1,X1,Y2,X2` | none | With `rectangles`: the acceptor rectangle, 1-based and inclusive (note 9). |
+| `--acceptor-movie PATH` | none | The acceptor movie of a movie pair. `movie` is then the donor movie (note 10). |
+| `--adapter NAME` | any reader | The reader that must open the movie, such as `TIFF` or `ND2`. Tether refuses a movie that another reader opens (note 11). |
 | `--detection-mode {wavelet,intensity,bandpass,zmw}` | `wavelet` | The particle-detection method, which is the Deep-LASI `findPart` mode. You cannot give it with `--tdat` (note 2). |
 | `--detection-threshold FRAC` | each mode's own — intensity `0.5`, bandpass `0.98`, zmw `0.5` | The detection threshold, as a fraction of the detection-image maximum, in `[0, 1)`. You cannot give it with `--tdat` (note 2). |
 | `--window WINDOW` | `21` | The side length of the aperture window (the crop box), in pixels. It must be odd. |
@@ -187,10 +196,18 @@ tether extract [-h] -o OUTPUT [--overwrite] [--donor-side {left,right}]
    `detection_mode` and `detection_threshold`. Tether refuses it beside `--detection-mode`,
    `--detection-threshold` or a `--profile` that sets either. See
    [the rule](#detection-settings-pick-one-source).
-6. You cannot give `--profile` with an option flag, from `--donor-side` to `--rms-gate`.
+6. You cannot give `--profile` with an option flag, from `--donor-side` to `--rms-gate`. The
+   four layout options count as option flags.
 7. Tether refuses a map whose own optics text differs, unless you give `--confirm-optics`. See
    [Reuse a map file](#reuse-a-map-file).
 8. See [Frame steps: turn the frame before the split](#frame-steps-turn-the-frame-before-the-split).
+9. See [Channel layout, movie pairs and the reader](#channel-layout-movie-pairs-and-the-reader).
+   The four layout options are the four layout fields of an
+   [extraction profile](#extraction-profiles).
+10. Each file of a pair is one whole channel, so no layout and no `--donor-side` applies. Tether
+    refuses `--acceptor-movie` with `--count-only`.
+11. The content of the file picks the reader. `--adapter` checks that choice. It never makes
+    another reader open the file.
 
 ### Get `--donor-side` right, and read the donor-side check
 
@@ -396,6 +413,50 @@ map's default gives way to the default of a new map, if the new one has its own.
 steps that leave the frame too small for the channels of the map or the layout. The message names the size of the movie's frames
 and their size after the steps.
 
+### Channel layout, movie pairs and the reader
+
+**The channel layout** says where the donor and the acceptor channels are in each frame. Without
+a layout, the donor is the half that `--donor-side` names, and the acceptor is the other half.
+
+- `--channel-layout side-by-side` cuts each frame into a left and a right half. `--layout-donor`
+  names the donor half, `left` or `right`.
+- `--channel-layout top-bottom` cuts each frame into a top and a bottom half. `--layout-donor`
+  names the donor half, `top` or `bottom`.
+- `--channel-layout rectangles` reads each channel from its own rectangle. Give both
+  `--donor-rect` and `--acceptor-rect`, each as `Y1,X1,Y2,X2`: the first row, the first column,
+  the last row and the last column, 1-based and inclusive. The two rectangles must be the same
+  size.
+
+Tether refuses a layout beside a `--donor-side` other than `left`, and beside `--tmap` or
+`--map`, which split each frame at their own geometry. The layout is read in the frame after the
+[frame steps](#frame-steps-turn-the-frame-before-the-split). An extraction profile gives the same
+four values as its fields `channel_layout`, `channel_layout_donor`, `channel_layout_donor_rect`
+and `channel_layout_acceptor_rect`.
+
+```sh
+tether extract movie.tif -o movie.tether --channel-layout top-bottom --layout-donor bottom
+tether extract movie.tif -o movie.tether --channel-layout rectangles \
+    --donor-rect 1,1,256,256 --acceptor-rect 1,257,256,512
+```
+
+**A movie pair** is two files of one acquisition, one for each camera. Give the donor file as
+`movie` and the acceptor file with `--acceptor-movie`. Tether refuses the pair when the frame
+count, the frame time, the pixel type or the frame size differ.
+
+A map file for a pair must be one made from a bead file pair. The project records both files in
+its source registry, with their roles. `tether reextract --acceptor-movie` extracts a pair again.
+`tether batch` does not take a pair yet.
+
+```sh
+tether extract donor.tif --acceptor-movie acceptor.tif -o pair.tether
+```
+
+**The reader.** The content of the file picks the reader, and the extension only breaks a tie.
+`--adapter NAME` checks that choice before anything is read. Tether refuses a movie that another
+reader opens and names both readers. The names are `TIFF`, `CZI`, `ND2`, `SIF`,
+`cellSens VSI`, `SIRA` and `AVI`, without regard to case. With a pair, both files must open with
+that reader.
+
 ### Extraction profiles
 
 An *extraction profile* is a JSON file that holds every extraction option. So one file describes
@@ -421,7 +482,8 @@ form is the form of a [service-command request](#service-commands), with
   `[y1, x1, y2, x2]`, with 1-based inclusive bounds.
 
   Tether refuses a layout beside a `donor_side` other than `left`, and beside `--tmap` or
-  `--map`. An example of a layout follows this list.
+  `--map`. An example of a layout follows this list. The options `--channel-layout`,
+  `--layout-donor`, `--donor-rect` and `--acceptor-rect` give the same four values.
 - **Tether checks the profile before it reads a movie.** The command stops when the profile has
   an unknown field, a value of the wrong type or a value that extraction refuses. Its message
   names the file. An even `window` and a `ring_outer` that does not fit in the aperture
@@ -511,8 +573,8 @@ map, the channel geometry or an extraction option of a movie that you curated ch
 never overwrites the earlier extraction. It stays readable in the project, with its labels.
 
 ```text
-tether reextract [-h] [--map PATH] [--tmap PATH] [--tdat PATH] [--profile PATH]
-                 [--match-px PX] [--frame-steps STEPS] [--map-frame-steps STEPS]
+tether reextract [-h] [--acceptor-movie PATH] [--map PATH] [--tmap PATH] [--tdat PATH]
+                 [--profile PATH] [--match-px PX] [--frame-steps STEPS] [--map-frame-steps STEPS]
                  project movie
 ```
 
@@ -520,6 +582,7 @@ tether reextract [-h] [--map PATH] [--tmap PATH] [--tdat PATH] [--profile PATH]
 |---|---|---|
 | `project` | *(required)* | The `.tether` project that holds the movie. |
 | `movie` | *(required)* | The movie file, with the bytes that the project recorded. |
+| `--acceptor-movie PATH` | none | The acceptor file, when the project holds `movie` as the donor of a [movie pair](#channel-layout-movie-pairs-and-the-reader). The project records the checksum of the two files together, so both files are needed. |
 | `--map PATH` | none | Apply a saved Tether `.npz` map file in place of a native fit. You cannot give it with `--tmap`. |
 | `--tmap PATH` | none | Apply an imported Deep-LASI `.tmap` in place of a native fit. |
 | `--tdat PATH` | none | Apply the particle-detection mode of a Deep-LASI `.tdat`, as for `tether extract`. |
@@ -579,7 +642,10 @@ run the same command again, it does only the stages that are not complete.
 tether batch [-h] [--recursive] [--dry-run] (-d OUT_DIR | --into PROJECT.tether)
              [--tmap PATH] [--tdat PATH] [--frame-steps STEPS]
              [--map-frame-steps STEPS] [--profile PATH] [--policy {warn,fail}]
-             [--colocalization {partner-in-both,donor-anchored}] [--no-idealize]
+             [--colocalization {partner-in-both,donor-anchored}]
+             [--channel-layout {side-by-side,top-bottom,rectangles}]
+             [--layout-donor {left,right,top,bottom}] [--donor-rect Y1,X1,Y2,X2]
+             [--acceptor-rect Y1,X1,Y2,X2] [--no-idealize]
              [--overwrite] [--log PATH] [--max-restarts N] [--sidecar-timeout SECONDS]
              [--sidecar-python PATH] [--no-defer] [--quiet | --verbose]
              movies [movies ...]
@@ -596,9 +662,13 @@ tether batch [-h] [--recursive] [--dry-run] (-d OUT_DIR | --into PROJECT.tether)
 | `--tdat PATH` | none | A shared Deep-LASI `.tdat` detection configuration, applied to every movie. It sets only the detection mode and the detection threshold (note 3). |
 | `--frame-steps STEPS` | the map's default | One value of [frame steps](#frame-steps-turn-the-frame-before-the-split) for every movie. It replaces the default of the map, and `none` is no steps. |
 | `--map-frame-steps STEPS` | none | With `--tmap`: the default frame steps of the `.tmap`. |
-| `--profile PATH` | none | Extract every movie with the options of an [extraction profile](#extraction-profiles). You cannot give it with `--colocalization` (note 4). |
+| `--profile PATH` | none | Extract every movie with the options of an [extraction profile](#extraction-profiles). You cannot give it with `--colocalization` or a layout option (note 4). |
 | `--policy {warn,fail}` | `warn` | The over-gate registration policy. `warn` keeps an over-gate movie with a flag, and `fail` records its extract stage as failed (note 5). |
 | `--colocalization {partner-in-both,donor-anchored}` | `partner-in-both` | The colocalization rule of the extraction of each movie. See [`tether extract`](#choose-the-colocalization-rule). |
+| `--channel-layout {side-by-side,top-bottom,rectangles}` | none | One [channel layout](#channel-layout-movie-pairs-and-the-reader) for every movie. None is the left and right split. |
+| `--layout-donor {left,right,top,bottom}` | the first half | With `side-by-side` or `top-bottom`: the donor half of every movie. |
+| `--donor-rect Y1,X1,Y2,X2` | none | With `rectangles`: the donor rectangle of every movie. |
+| `--acceptor-rect Y1,X1,Y2,X2` | none | With `rectangles`: the acceptor rectangle of every movie. |
 | `--no-idealize` | off | Skip the idealization stage, so the run only extracts and corrects. |
 | `--overwrite` | off | Extract an incomplete output again, or a completed extraction that the current `fail` policy rejects. You cannot give it with `--into` (note 6). |
 | `--log PATH` | `<out-dir>/batch-log.jsonl`, or `<project>-batch-log.jsonl` beside the `--into` project | Write a JSONL structured log to this path. |
@@ -618,7 +688,7 @@ tether batch [-h] [--recursive] [--dry-run] (-d OUT_DIR | --into PROJECT.tether)
 3. A `.tdat` sets `detection_mode` and `detection_threshold`. Tether refuses it with a
    `--profile` that sets either. See [the rule](#detection-settings-pick-one-source).
 4. An option that the file leaves out keeps its default. Without a profile, every option except
-   `--colocalization` is at its default.
+   `--colocalization` and the four layout options is at its default.
 5. Under `fail`, Tether still writes the project file, so you can inspect it. On a resumed run,
    Tether evaluates the saved residual again. See
    [How policy `fail` behaves on resume](#how-policy-fail-behaves-on-resume).
@@ -797,9 +867,10 @@ earlier file is in.
 
 ### Check a batch before it runs (`--dry-run`)
 
-`--dry-run` prints the plan and exits `0`. It reads no movie, creates no folder and writes no
-file. [With `--into`](#every-movie-into-one-project-into), it can read a movie to hash it. It
-prints these lines:
+`--dry-run` prints the plan and exits `0`. It creates no folder and writes no file. It reads a
+movie only to hash it. It does so when the output project of the movie exists and records a
+movie of the same size, and [with `--into`](#every-movie-into-one-project-into). It prints
+these lines:
 
 - one line for each movie, with its output project and what the run would do with it,
 - the settings,
@@ -807,7 +878,7 @@ prints these lines:
 - whether a sidecar interpreter was found.
 
 ```text
-Batch plan (dry run): 3 movie(s) into projects; no movie was read and nothing was written
+Batch plan (dry run): 3 movie(s) into projects; nothing was written (a movie is read only to hash it, when its existing output project records a movie of its size)
   data/day1/movie_010.tif -> projects/day1__movie_010.tether  [new]
   data/day1/movie_011.tif -> projects/movie_011.tether  [exists, complete: will be skipped]
   data/day2/movie_010.tif -> projects/day2__movie_010.tether  [exists: will resume at idealize]
@@ -834,6 +905,12 @@ read-only:
 | `exists: will resume at` a stage | holds some stages, and the run does the others |
 | `exists, incomplete:` | holds no finished extraction, and only `--overwrite` replaces it |
 | `exists, over the gate:` | holds an extraction that `--policy fail` rejects |
+| `exists, extracted from <movie>: will fail` | holds the extraction of another movie, such as `x.tif` when the movie is `x.sif`; the run refuses it with or without `--overwrite`, unless `--policy fail` rejects it first (then the line says `exists, over the gate:`) |
+
+The plan makes the same checksum comparison as the run
+([output names](#output-names-when-two-movies-have-the-same-file-name)). So it never promises
+to skip or resume a checkpoint that the run refuses. The same movie moved to another folder
+keeps its plan.
 
 The dry run reports a refusal to start as the run would, with exit code `2`. A movie argument
 that gives no movie is one refusal. A profile `channel_layout` beside `--tmap` is another,
@@ -1047,7 +1124,12 @@ policy stops after it wrote the map and its report.
 When a person accepts the map, `tether run
 RECIPE --resume` goes on with the map that is already there: it does not fit it again. Tether
 takes that map only when the same request made it. The bead file, the frames, the settings, the
-report and its PNG must all match it, or the step fails as `output exists`.
+report and its PNG must all match it, or the step fails as `output exists`. A step with
+`overwrite: true` fits the map again on a new run. A `--resume` of the attempt that stopped at
+`map.accept` goes on with the map it stopped at. The map a person reviewed is not replaced.
+
+The step stores its job in its `project`. **Save as recipe** keeps the step, and `tether approve`
+of the map that a recipe stopped at records the sha256 and the version of that recipe.
 
 The approval holds
 only for the evidence that it recorded. If the report or the PNG changed since, the step fails.
@@ -1105,6 +1187,10 @@ checks that `tether extract --map` runs. The frames of the movie, after their
 the map. Then the [reuse check](#reuse-a-map-file) compares the pixel size of the movie, which
 it reads from the movie file, with the map's. It also compares the optics text of the movie
 (`--optics`) with the map's.
+
+The check reads only the movie's metadata and frame size, never its frames. So an ND2 or CZI movie
+is not copied to a temporary file. A movie that extraction does not read is refused, as extraction
+refuses it.
 
 A field that the map or the movie does not give is not compared, and the command lists it. The
 movie gives no channel layout of its own, so the layout is never compared. The date of the map is
@@ -1190,13 +1276,13 @@ tether run [-h] [--dry-run] [--resume] recipe
 as a job stored in the project that the step writes:
 
 - the `output` of `extract`,
-- the `project` of `reextract` and of `idealize`,
+- the `project` of `reextract`, of `idealize` and of `map`,
 - the `into` of `batch`.
 
 The one part of the job names the recipe by the SHA-256 of its text, and the step by its number.
 Tether also records progress in its per-user state, for the path and the contents of the recipe.
-This includes the successful steps that write no single project, such as `map`, or `batch`
-without `into`. The run stops at the first failed step. A count-only extraction records progress
+This includes the successful steps that write no single project, such as `map` without
+`project`, or `batch` without `into`. The run stops at the first failed step. A count-only extraction records progress
 in the recipe checkpoint, and does not change the named project.
 
 **How `--resume` continues.** A run without `--resume` starts a new checkpoint. `--resume` tries
@@ -1319,11 +1405,18 @@ tether save-composition [-h] --project PROJECT --plot PLOT --series SPEC [--mode
 | `--series SPEC` | required | A series. Give it once for each series, in drawing order (note 1). |
 | `--model MODEL` | none | The idealization model that a model-derived plot reads. |
 | `--state NAME=K` | none | A state option of the plot: `state`, `init_state` or `final_state`. Give it once for each option. |
-| `--force` | off | Replace a file that exists. |
+| `--force` | off | Replace a file that exists (note 2). |
 
 1. A `SPEC` is `all`, for every molecule of the project, or a preset: `condition=VALUE`,
    `movie=VALUE` or `source_file=VALUE`. Tether freezes the molecules of a preset when the command
    runs. A later change of the project does not change which molecules the file names.
+2. `--force` replaces a plot composition or an empty file, such as one that a killed save left.
+   It never replaces an empty file that another save is still writing: that save holds a lock on
+   it, and the forced save is refused. On Windows, and on a file system with no file locks,
+   there is no such lock to check.
+
+The saved file has the mode of any new file under your umask, such as 0644 under umask 022 and
+0600 under umask 077.
 
 **Exit codes:**
 
@@ -1332,7 +1425,8 @@ tether save-composition [-h] --project PROJECT --plot PLOT --series SPEC [--mode
 - `2`: Tether refused before any write. The file exists and `--force` is not given, or the
   project cannot be found. Or the plot, a preset value or a state option is unknown to the plot.
   Or two series have one name. Tether never replaces the project, or a file that is neither a
-  plot composition nor empty, also with `--force`.
+  plot composition nor empty, also with `--force`. Or, with `--force`, the file is empty and
+  another save is still writing it, or it is empty and Tether cannot open it to check.
 
 ### Example — save a dwell-time plot of every molecule
 
@@ -2098,7 +2192,7 @@ movie.tether` sends this request. The text form is one line. It is broken here t
 A break between two parts of JSON does not change it:
 
 ```json
-{"command":"extract","fields":{"bg_window":10,"channel_layout":null,
+{"command":"extract","fields":{"acceptor_movie":null,"adapter":null,"bg_window":10,"channel_layout":null,
 "channel_layout_acceptor_rect":null,"channel_layout_donor":null,
 "channel_layout_donor_rect":null,"coloc_distance":3.0,"colocalization":"partner-in-both",
 "confirm_optics":false,"count_only":false,"detection_block":50,"detection_mode":null,"detection_threshold":null,
