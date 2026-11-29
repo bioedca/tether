@@ -714,6 +714,16 @@ def take(git: Git, request: Request, action: str, comment: str = "") -> Pending 
     return Pending(request.pr, action, marker, request, comment) if git.update_refs(moves) else None
 
 
+def _withdraw(github: GitHub, head: str, why: str) -> None:
+    """Write ``pending`` over a ``success`` this queue wrote on ``head`` and did not merge (#1565).
+
+    While ``head`` reads ``success`` the required ``merge-queue`` status passes, so a direct merge
+    of it is not refused. Every path that writes ``success`` and returns without a merge calls this
+    before it gives the request back, so a run that stops after it leaves no ``success`` behind.
+    """
+    github.set_status(head, "pending", f"not merged: {why}; it waits for the next verdict")
+
+
 def _restore(git: Git, pending: Pending) -> None:
     """Give a taken merge back to the queue: the request again, unless a rejoin replaced it."""
     ref, mark = f"{REQUEST_PREFIX}{pending.pr}", f"{PENDING_PREFIX}{pending.pr}"
@@ -781,12 +791,14 @@ def finish(git: Git, github: GitHub, pending: Pending) -> dict[str, Any]:
 
     A removal writes the ``failure`` status and its comment, unless that comment is there
     already: a run that stopped after the POST, or whose POST reply was lost, wrote it. A merge
-    that did not happen goes back to the queue; one that did is finished by ``_landed``, which
-    compares the landed tree with the tested one (#1564). Return the report fields of that.
+    that did not happen goes back to the queue, its ``success`` withdrawn first (#1565); one that
+    did is finished by ``_landed``, which compares the landed tree with the tested one (#1564).
+    Return the report fields of that.
     """
     if pending.action == MERGE:
         pull = github.pull(pending.pr)
         if not (pull and pull.get("merged") is True):
+            _withdraw(github, pending.request.head, "a run stopped before its merge call")
             _restore(git, pending)
             return {}
         merged = pull.get("merge_commit_sha")
@@ -873,11 +885,25 @@ def _pass(
     if taken is None:
         return True  # it left or rejoined after this pass read the requests; build again
     github.set_status(front.head, "success", "its candidate passed every required check")
-    if github.main_commit() != base:
+    # From here every return without a merge withdraws that `success` first (#1565). The instant
+    # between this write and the merge call stays open: the status binds who posts, not who merges.
+    title = f"{(pulls[front.pr] or {}).get('title') or 'merge queue'} (#{front.pr})"
+    try:
+        moved = github.main_commit() != base
+        if not moved:
+            merged, said = github.merge(front.pr, front.head, title, request.message)
+    except (QueueError, OSError, http.client.HTTPException) as error:
+        try:
+            _withdraw(github, front.head, "an error at or before its merge call")
+        except (QueueError, OSError, http.client.HTTPException) as also:
+            raise QueueError(
+                f"{error}; and the success on {front.head} could not be withdrawn: {also}"
+            ) from error
+        raise
+    if moved:
+        _withdraw(github, front.head, f"{BASE} moved after the verdict")
         _restore(git, taken)
         return True  # `main` moved after the verdict: the candidate was not tested on it
-    title = f"{(pulls[front.pr] or {}).get('title') or 'merge queue'} (#{front.pr})"
-    merged, said = github.merge(front.pr, front.head, title, request.message)
     if merged is None:
         comment = removal_comment(front, said=said)
         marker = _marker(git, request, REMOVE, comment)
