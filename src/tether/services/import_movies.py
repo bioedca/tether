@@ -94,11 +94,14 @@ class ImportRequest(ExtractionFields, Request):
 
 @dataclasses.dataclass(frozen=True)
 class ImportedMovie:
-    """One movie the command appended.
+    """One movie that is in the project after the command: appended, or already there.
 
     ``sources`` are the registry records of its files (#912): one, or two for a movie
     pair, the donor first. ``frame_time`` is its frame time with the origin (#911).
-    ``created`` is true for the movie that created the project. ``note`` says why a
+    ``created`` is true for the movie that created the project. ``skipped`` is true for a
+    movie whose content the project already held, which is not appended again (as
+    ``tether batch --into``), so running the same import again, or resuming a recipe,
+    finishes rather than fails; ``n_molecules`` is then ``0``. ``note`` says why a
     requested frame time was not applied, or is empty.
     """
 
@@ -109,6 +112,7 @@ class ImportedMovie:
     sources: tuple[SourceRecord, ...]
     frame_time: FrameTime | None
     note: str = ""
+    skipped: bool = False
 
 
 @dataclasses.dataclass(frozen=True)
@@ -129,8 +133,13 @@ class ImportResult:
 
     @property
     def ok(self) -> bool:
-        """Whether every movie was appended."""
+        """Whether every movie is in the project."""
         return not self.failed
+
+    @property
+    def n_failed(self) -> int:
+        """The number of movies that are not in the project; a recipe step fails on any."""
+        return len(self.failed)
 
 
 def _check(request: ImportRequest) -> None:
@@ -178,6 +187,43 @@ def _append(request: ImportRequest, movie: str, settings: dict[str, Any]) -> tup
         return add_movie_to_project(project, movie, publish_guard=guard, **kwargs), False
 
 
+def _present(request: ImportRequest, movie: str) -> str | None:
+    """Return the ``movie_id`` of the project's movie with ``movie``'s content, or ``None``.
+
+    The content is what the core's duplicate check compares (the ``/movies.sha256`` of the
+    movie, or of the pair, #909). A movie is hashed only when the project holds a movie of
+    its file size, as ``tether batch --into`` does (#1151).
+    """
+    import h5py  # noqa: PLC0415
+
+    from tether.io.pair import pair_sha256  # noqa: PLC0415
+    from tether.io.schema import TABLE  # noqa: PLC0415
+
+    # The core's own content identity, which tether.project.batch_inputs also reads.
+    from tether.project.extract import _hash_movie  # noqa: PLC0415, PLC2701
+
+    project = Path(request.into)
+    if not os.path.lexists(project):
+        return None
+    with h5py.File(project, "r") as f:
+        table = f["movies"][TABLE][:]
+    size = Path(movie).stat().st_size
+    rows = [row for row in table if int(row["file_size"]) in (size, 0)]
+    if not rows:
+        return None
+    sha256 = _hash_movie(Path(movie))[0]
+    if request.acceptor_movie is not None:
+        sha256 = pair_sha256(sha256, _hash_movie(Path(request.acceptor_movie))[0])
+
+    def text(value: object) -> str:
+        return value.decode("utf-8") if isinstance(value, bytes) else str(value)
+
+    for row in rows:
+        if text(row["sha256"]).lower() == sha256.lower():
+            return text(row["movie_id"])
+    return None
+
+
 def _give_frame_time(project: Path, movie_id: str, seconds: float) -> tuple[FrameTime, str]:
     """Record ``seconds`` for a movie whose file records no frame time (#911).
 
@@ -212,9 +258,13 @@ def _import_one(request: ImportRequest, movie: str, settings: dict[str, Any]) ->
     from tether.project.sources import read_sources  # noqa: PLC0415
     from tether.services.movie_import import read_frame_times  # noqa: PLC0415
 
-    summary, created = _append(request, movie, settings)
     project = Path(request.into)
-    movie_id = str(summary.movie_id)
+    existing = _present(request, movie)
+    if existing is None:
+        summary, created = _append(request, movie, settings)
+        movie_id, n_molecules = str(summary.movie_id), int(summary.n_molecules)
+    else:
+        movie_id, n_molecules, created = existing, 0, False
     note = ""
     if request.frame_time is not None:
         frame_time, note = _give_frame_time(project, movie_id, request.frame_time)
@@ -224,11 +274,12 @@ def _import_one(request: ImportRequest, movie: str, settings: dict[str, Any]) ->
     return ImportedMovie(
         movie=movie,
         movie_id=movie_id,
-        n_molecules=int(summary.n_molecules),
+        n_molecules=n_molecules,
         created=created,
         sources=sources,
         frame_time=frame_time,
         note=note,
+        skipped=existing is not None,
     )
 
 
@@ -238,8 +289,8 @@ def run(request: ImportRequest) -> ImportResult:
     Raises [`RequestRefused`][tether.services.base.RequestRefused] for a request that cannot
     start, and [`CommandFailed`][tether.services.base.CommandFailed] for a reader that
     ``adapter`` does not name. A movie that cannot be appended (an extraction error, a
-    movie already in the project, a lost lock) is an [`ImportFailure`][] and leaves the
-    project as it was.
+    lost lock, an unreadable file) is an [`ImportFailure`][] and leaves the project as it
+    was; a movie already in the project is skipped, not appended again.
     """
     from tether.project.extract import ExtractionError  # noqa: PLC0415
     from tether.project.lock import LockError  # noqa: PLC0415

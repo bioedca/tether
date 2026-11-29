@@ -1109,8 +1109,11 @@ tether import [-h] --into PROJECT.tether [--acceptor-movie PATH] [--adapter NAME
     - a `--profile` that cannot be used, or a detection choice beside `--tdat`.
 
 Each movie goes in on its own. A movie that cannot be appended leaves the project as it was, and
-Tether goes on with the next one. A movie whose content is already in the project
-is not appended, so Tether never appends a movie twice. Every movie must use the aperture window, the radii and the
+Tether goes on with the next one.
+
+Tether knows a movie by its content, as `tether batch --into` does. A movie whose content is already in the project is skipped and not appended again. Its
+output line starts with `Skipped`, and its records are still printed. So the same command run
+again, or a resumed [recipe](#tether-run), finishes. Every movie must use the aperture window, the radii and the
 background window of the first movie of the project.
 
 `tether import` only extracts. It does not correct or idealize. Each append marks the correction
@@ -1119,8 +1122,9 @@ runs them again over every movie.
 
 The exit codes are these:
 
-- `0`: every movie was appended.
-- `1`: at least one movie was not appended, or the `--adapter` reader does not open a movie.
+- `0`: every movie is in the project, appended now or skipped.
+- `1`: at least one movie was not appended, or the `--adapter` reader does not open a movie. A
+  recipe step that runs `import` then fails, so `tether run --resume` runs it again.
 - `2`: bad arguments, or a request that cannot start. Exit code `2` reads no movie and writes
   nothing (note 3).
 
@@ -1146,8 +1150,9 @@ registry may hold no row of its own yet for a single movie. Its record is then m
 With `--json`, the output is one object with three keys:
 
 - `project` is the project.
-- `imported` has one entry for each appended movie. It holds `movie`, `movie_id`, `n_molecules`,
-  `created_project`, `sources`, `frame_time` and `note`. `frame_time` holds `seconds`, `origin`
+- `imported` has one entry for each movie in the project. It holds `movie`, `movie_id`,
+  `n_molecules`, `created_project`, `skipped`, `sources`, `frame_time` and `note`. A skipped
+  movie has `n_molecules` `0`. `frame_time` holds `seconds`, `origin`
   and `verified`.
 - `failed` has one `{"movie", "error"}` entry for each movie that was not appended.
 

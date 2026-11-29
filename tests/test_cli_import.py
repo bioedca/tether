@@ -38,6 +38,7 @@ from tether.services import (  # noqa: E402
     request_to_text,
 )
 from tether.services import run as run_service  # noqa: E402
+from tether.services.import_movies import ImportFailure  # noqa: E402
 
 _HALF = (64, 48)
 _DONOR = np.array([[12.0, 12.0], [24.0, 40.0], [16.0, 52.0]])  # [x, y] in the channel
@@ -146,18 +147,52 @@ def test_a_frame_time_is_recorded_from_you_and_not_verified(tmp_path: Path, caps
     )
 
 
-def test_a_movie_already_in_the_project_fails_and_the_next_is_appended(
+def test_a_movie_already_in_the_project_is_skipped_so_a_rerun_finishes(
     tmp_path: Path, capsys
 ) -> None:
     first, second = _movie(tmp_path / "a.tif"), _movie(tmp_path / "b.tif", gain=300.0)
     project = tmp_path / "exp.tether"
     assert _import(str(first), "--into", str(project)) == 0
+    (first_id,) = _movie_ids(project)
     capsys.readouterr()
-    assert _import(str(first), str(second), "--into", str(project)) == 1
+    assert _import(str(first), str(second), "--into", str(project)) == 0
     out = capsys.readouterr().out
-    assert "Not imported a.tif:" in out and "already in" in out
+    assert f"Skipped a.tif: already in {project} as movie {first_id}" in out
     assert "Imported b.tif" in out
     assert len(_movie_ids(project)) == 2
+
+
+def test_a_pair_already_in_the_project_is_skipped(tmp_path: Path, capsys) -> None:
+    donor, acceptor = _pair(tmp_path)
+    project = tmp_path / "pair.tether"
+    argv = (str(donor), "--acceptor-movie", str(acceptor), "--into", str(project), "--json")
+    assert _import(*argv) == 0
+    capsys.readouterr()
+    assert _import(*argv) == 0
+    (imported,) = json.loads(capsys.readouterr().out)["imported"]
+    assert imported["skipped"] is True
+    assert [s["pair_role"] for s in imported["sources"]] == ["donor", "acceptor"]
+    assert len(_movie_ids(project)) == 1
+
+
+def test_a_movie_that_fails_is_reported_and_the_next_is_appended(tmp_path: Path, capsys) -> None:
+    bad = tmp_path / "bad.tif"
+    bad.write_bytes(b"not a movie")
+    good = _movie(tmp_path / "b.tif")
+    project = tmp_path / "exp.tether"
+    assert _import(str(bad), str(good), "--into", str(project)) == 1
+    out = capsys.readouterr().out
+    assert "Not imported bad.tif:" in out
+    assert "Imported b.tif" in out
+    assert len(_movie_ids(project)) == 1
+
+
+def test_a_recipe_step_whose_import_failed_is_a_failed_step(tmp_path: Path) -> None:
+    from tether.services.recipe import _result_outcome
+
+    failed = ImportResult(project="p.tether", imported=(), failed=(ImportFailure("m", "x"),))
+    assert _result_outcome(failed) == ("1 movie(s) had a failed stage", False)
+    assert _result_outcome(ImportResult(project="p.tether", imported=(), failed=())) == ("", False)
 
 
 @pytest.mark.parametrize(

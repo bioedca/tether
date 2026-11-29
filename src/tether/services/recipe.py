@@ -872,9 +872,13 @@ _DEFERRED = "a stage was deferred; run the recipe again with --resume to finish 
 
 
 def _result_outcome(result: Any) -> tuple[str, bool]:
-    """``(failure text, deferred)`` from a command's result (a ``batch`` summary)."""
+    """``(failure text, deferred)`` from a command's result.
+
+    A ``batch`` result counts its failed movies in its summary; an ``import`` result counts
+    them itself (#1610). A command that finishes with a movie failed has failed.
+    """
     summary = getattr(result, "summary", None)
-    failed = int(getattr(summary, "n_failed", 0) or 0)
+    failed = int(getattr(summary, "n_failed", 0) or getattr(result, "n_failed", 0) or 0)
     deferred = int(getattr(summary, "n_deferred", 0) or 0) > 0
     return (f"{failed} movie(s) had a failed stage" if failed else ""), deferred
 

@@ -1162,6 +1162,7 @@ def _import_json(result: ImportResult) -> dict[str, object]:
                 "movie_id": movie.movie_id,
                 "n_molecules": movie.n_molecules,
                 "created_project": movie.created,
+                "skipped": movie.skipped,
                 "sources": [
                     {**dataclasses.asdict(r), "pair_role": _source_role(r)} for r in movie.sources
                 ],
@@ -1182,11 +1183,18 @@ def _format_import(result: ImportResult) -> str:
     """The text report of ``tether import``: each movie, its sources and its frame time."""
     lines = []
     for movie in result.imported:
-        made = "; created the project" if movie.created else ""
-        lines.append(
-            f"Imported {os.path.basename(movie.movie)} -> {result.project} as movie "
-            f"{movie.movie_id} ({movie.n_molecules} molecule(s){made})"
-        )
+        name = os.path.basename(movie.movie)
+        if movie.skipped:
+            lines.append(
+                f"Skipped {name}: already in {result.project} as movie {movie.movie_id} "
+                "(same content; a movie is appended once)"
+            )
+        else:
+            made = "; created the project" if movie.created else ""
+            lines.append(
+                f"Imported {name} -> {result.project} as movie "
+                f"{movie.movie_id} ({movie.n_molecules} molecule(s){made})"
+            )
         for r in movie.sources:
             checksum = r.sha256 or "not calculated"
             lines.append(
