@@ -305,6 +305,10 @@ class _Busy(Exception):
     """The destination is an empty reservation that a running save still holds (#1543)."""
 
 
+class _Unchecked(Exception):
+    """The destination is an empty file whose lock this process cannot check (#1543)."""
+
+
 #: The errors of ``flock`` that mean the file system has no such locks, so a save goes
 #: on without the guard (`_lock`); any other error is raised.
 _NO_LOCKS = frozenset(
@@ -469,10 +473,12 @@ def _replace_unless_reserved(tmp: Path, path: Path) -> bool:
     """Replace ``path`` with ``tmp``, unless it is a reservation a running save holds.
 
     An empty regular file at ``path`` is replaced only while this call holds its lock
-    (`_lock`); a lock another save holds is `_Busy`, and ``path`` is left as it is.
-    Anything else is replaced as before. Where ``path`` is absent, the publish is
-    exclusive (`_publish_new`), so a reservation that appears after the look is never
-    replaced: the next attempt looks at it through the guard (CodeRabbit on PR #1552).
+    (`_lock`); a lock another save holds is `_Busy`, and ``path`` is left as it is. An
+    empty file this process cannot open at all is `_Unchecked`, and left as well, since
+    its lock cannot be checked. Anything else is replaced as before. Where ``path`` is
+    absent, the publish is exclusive (`_publish_new`), so a reservation that appears
+    after the look is never replaced: the next attempt looks at it through the guard
+    (CodeRabbit on PR #1552).
     Windows has no such locks, and keeps no descriptor open on ``path`` (that would make
     the replace fail there).
 
@@ -490,8 +496,13 @@ def _replace_unless_reserved(tmp: Path, path: Path) -> bool:
                 return _publish_new(tmp, path)
             except _Exists:  # an entry appeared after the look: guard it like any other
                 continue
-        except OSError:  # a link, or an entry this process cannot open: none to guard
-            os.replace(tmp, path)
+        except OSError:
+            if _is_empty_file(path):
+                # An empty file this process may neither read nor write, such as another
+                # user's reservation: its lock cannot be checked, so fail closed (Codex on
+                # PR #1552) rather than replace a save that may still be running.
+                raise _Unchecked from None
+            os.replace(tmp, path)  # a link or another entry: none to guard, as before
             return False
         try:
             held = os.fstat(fd)
@@ -601,6 +612,11 @@ def run_save(request: SaveCompositionRequest) -> SaveCompositionResult:
     except _Busy:
         raise RequestRefused(
             f"{request.path} is being written by another save; try again when it is done"
+        ) from None
+    except _Unchecked:
+        raise RequestRefused(
+            f"{request.path} is an empty file that this process cannot open, so whether "
+            "another save is still writing it cannot be checked; it is not replaced"
         ) from None
     except OSError as exc:
         raise CommandFailed(f"cannot write {request.path}: {exc}") from exc

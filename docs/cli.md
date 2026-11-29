@@ -1340,7 +1340,7 @@ The saved file has the mode of any new file under your umask, such as 0644 under
   project cannot be found. Or the plot, a preset value or a state option is unknown to the plot.
   Or two series have one name. Tether never replaces the project, or a file that is neither a
   plot composition nor empty, also with `--force`. Or, with `--force`, the file is empty and
-  another save is still writing it.
+  another save is still writing it, or it is empty and Tether cannot open it to check.
 
 ### Example — save a dwell-time plot of every molecule
 

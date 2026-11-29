@@ -1323,3 +1323,31 @@ def test_a_reservation_this_process_may_not_write_is_still_guarded(
     finally:
         os.close(holder)
     assert refused and out.read_bytes() == b""
+
+
+@_posix_locks
+def test_an_empty_file_this_process_cannot_open_is_never_replaced(
+    modelled, tmp_path, monkeypatch
+) -> None:
+    """Codex on PR #1552: another user's live reservation may be neither readable nor writable.
+
+    Its lock cannot be checked, so a forced save fails closed and leaves it alone, rather
+    than take the refused open for an entry with nothing to guard.
+    """
+    import os
+
+    project, _keys = modelled
+    out = tmp_path / "c.json"
+    out.write_bytes(b"")  # created by another user under umask 077, say
+    real_open = os.open
+
+    def not_ours(file, flags, *args, **kwargs):
+        if os.fspath(file) == os.fspath(out) and not flags & os.O_CREAT:
+            raise PermissionError(13, "Permission denied", os.fspath(file))
+        return real_open(file, flags, *args, **kwargs)
+
+    monkeypatch.setattr(os, "open", not_ours)
+    with pytest.raises(RequestRefused, match="cannot be checked"):
+        _save(out, project, ["all"], overwrite=True)
+    assert out.read_bytes() == b""
+    assert [p for p in os.listdir(tmp_path) if p.endswith(".tmp")] == []
