@@ -154,3 +154,30 @@ def test_unrecognized_name_never_raises() -> None:
     assert parsed.condition_id.startswith("cond-")
     # Tokens it could not classify are preserved for provenance.
     assert parsed.unparsed_tokens
+
+
+@pytest.mark.parametrize(
+    ("name", "stem"),
+    [
+        # #1537: a token that only begins with an extension's letters keeps them.
+        (
+            "Bla_UCKOPSB.sift_T-box_35pM_tRNA_600nM_010.tif",
+            "Bla_UCKOPSB.sift_T-box_35pM_tRNA_600nM_010",
+        ),
+        ("run.matrix_600nM_010.tif", "run.matrix_600nM_010"),
+        ("run.txtfoo_010.TIF", "run.txtfoo_010"),
+        ("run.CZIX_010.tiff", "run.CZIX_010"),
+    ],
+)
+def test_extension_letters_inside_a_token_are_kept(name: str, stem: str) -> None:
+    assert parse_filename(name).stem == stem
+
+
+def test_glued_and_stacked_extensions_still_strip() -> None:
+    # A Deep-LASI name glues ``.tif`` before a timestamp; one extension may also
+    # sit before another. Both stay container extensions (#1537 keeps them).
+    glued = parse_filename(UCKOPSB_TDAT)
+    assert glued.stem == "Bla_UCKOPSB_T-box_35pM_tRNA_600nM_010"
+    assert glued.date == "2025-07-21"
+    assert parse_filename("Bla_UCKOPSB_T-box_35pM_tRNA_600nM_010.tif.tdat").stem == glued.stem
+    assert glued.condition_id == parse_filename(UCKOPSB_TIF).condition_id
