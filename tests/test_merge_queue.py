@@ -1285,3 +1285,102 @@ def test_a_pending_merge_that_records_no_candidate_fails_once_and_does_not_stall
 
     assert [number for number, _, _ in world.merged] == [2], "the next runs go on"
     assert len(world.comments) == 1
+
+
+def _last_status(world: World, head: str) -> str:
+    """The state of the last ``merge-queue`` status written on ``head``."""
+    return [state for commit, state, _ in world.statuses if commit == head][-1]
+
+
+def test_main_that_moved_after_the_verdict_does_not_leave_success_on_the_head(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    head = world.join(1, {"a.txt": "a\n"})
+    run_on(world)
+    world.pass_candidates()
+    write = world.github.set_status
+
+    def move_main_then_write(commit: str, state: str, description: str) -> None:
+        write(commit, state, description)
+        if state == "success":  # a direct merge lands after the verdict was written
+            world.commit("main", {"README": "moved on\n"})
+            monkeypatch.setattr(world.github, "set_status", write)
+
+    monkeypatch.setattr(world.github, "set_status", move_main_then_write)
+    restore, seen = mq._restore, []
+
+    def restore_and_stop(git: mq.Git, pending: mq.Pending) -> None:
+        seen.append(_last_status(world, head))
+        restore(git, pending)
+        raise SystemExit("the run stops right after the restore")
+
+    monkeypatch.setattr(mq, "_restore", restore_and_stop)
+    with pytest.raises(SystemExit):
+        run_on(world)
+
+    assert not world.merged and seen == ["pending"], "withdrawn before the request went back"
+    assert _last_status(world, head) == "pending"
+
+
+@pytest.mark.parametrize("where", ["main", "merge"])
+def test_a_call_that_raises_after_the_verdict_does_not_leave_success_on_the_head(
+    world: World, monkeypatch: pytest.MonkeyPatch, where: str
+) -> None:
+    head = world.join(1, {"a.txt": "a\n"})
+    run_on(world)
+    world.pass_candidates()
+    if where == "merge":
+        world.refusal = (502, "bad gateway")
+    else:
+        monkeypatch.setattr(world.github, "main_commit", Mock(side_effect=mq.QueueError("lost")))
+
+    with pytest.raises(mq.QueueError):
+        run_on(world)
+
+    assert "success" in [state for commit, state, _ in world.statuses if commit == head]
+    assert _last_status(world, head) == "pending" and not world.merged
+    assert world.origin_ref("refs/merge-queue/pending/pr-1"), "the next run finishes the take"
+
+
+def test_a_failed_withdrawal_names_both_errors(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world.join(1, {"a.txt": "a\n"})
+    run_on(world)
+    world.pass_candidates()
+    world.refusal = (502, "bad gateway")
+    write = world.github.set_status
+
+    def fail_after_success(commit: str, state: str, description: str) -> None:
+        if state != "success":
+            raise mq.QueueError("POST /statuses returned HTTP 502")
+        write(commit, state, description)
+
+    monkeypatch.setattr(world.github, "set_status", fail_after_success)
+    with pytest.raises(mq.QueueError, match=r"merge returned HTTP 502.*could not be withdrawn"):
+        run_on(world)
+
+
+def test_a_later_run_that_puts_a_merge_back_withdraws_its_success_first(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    head = world.join(1, {"a.txt": "a\n"})
+    run_on(world)
+    world.pass_candidates()
+    monkeypatch.setattr(world.github, "main_commit", Mock(side_effect=SystemExit("killed")))
+    with pytest.raises(SystemExit):  # the run dies between the success and the merge call
+        run_on(world)
+    assert _last_status(world, head) == "success"
+    monkeypatch.undo()
+    restore, seen = mq._restore, []
+
+    def restore_and_stop(git: mq.Git, pending: mq.Pending) -> None:
+        seen.append(_last_status(world, head))
+        restore(git, pending)
+        raise SystemExit("the later run stops right after the restore")
+
+    monkeypatch.setattr(mq, "_restore", restore_and_stop)
+    with pytest.raises(SystemExit):
+        run_on(world)
+
+    assert seen == ["pending"] and not world.merged

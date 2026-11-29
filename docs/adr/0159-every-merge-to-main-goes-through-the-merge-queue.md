@@ -53,15 +53,15 @@ Chosen option: **2**, by the maintainer on 2026-11-19 (#1269).
   not count, and a direct merge or an auto-merge of a head that does not carry the queue's
   `success` is refused, for every person and every agent. The maintainer adds the rule after this
   record merges; the pull request carries the commands.
-- **What the status does not yet refuse.** The queue writes `success` before it re-reads `main`.
-  When `main` moved, or the run stops on an error before the merge call, the queue returns the
-  request without merging and the `success` stays on that head until a later pass overwrites it.
-  In that interval an actor who already has merge permission can merge that one head outside the
-  queue, onto a `main` it was not tested against. The same is true, more briefly, in the instant
-  between the status and the queue's own merge call on every pass. So the base window of ADR-0135
-  is narrowed to a head the queue just passed, not closed. #1565 makes every path that does not
-  merge leave a status other than `success`. That shortens the interval to that instant but does
-  not remove it: the status binds who may *post* it, not who merges. The contract claims no more.
+- **What the status does not refuse.** The queue writes `success` before it re-reads `main` and
+  calls the merge. When `main` moved, or the run stops on an error before or at the merge call,
+  the queue writes `pending` over that `success` before it gives the request back (#1565), and a
+  later run that finds the take unfinished does the same. In the instant between the `success`
+  and the queue's own merge call, an actor who already has merge permission can still merge that
+  one head outside the queue, onto a `main` it was not tested against. A run killed in that
+  instant leaves the `success` until the next run. So the base window of ADR-0135 is narrowed to
+  that instant on a head the queue just passed, not closed: the status binds who may *post* it,
+  not who merges. The contract claims no more.
 - **A removed pull request.** Its worker merges `main`, fixes it, meets the review rules on the new
   head and rejoins under the go-ahead already given. It asks the maintainer only when the fix lies
   outside its item. A candidate that failed for a cause outside the pull request (a runner fault,
@@ -85,8 +85,7 @@ the queue pinned and tested.
 - Good: the contract has one merge command, and GitHub enforces it for every head but one the queue
   just passed.
 - Bad: a head carrying the queue's `success` can be merged directly by an actor with merge
-  permission: until #1565 for as long as a pass that did not merge leaves it, and after #1565 only
-  in the instant before the queue's merge call. The commit that lands is then the one the queue tested, but on
+  permission in the instant before the queue's merge call. The commit that lands is then the one the queue tested, but on
   a `main` it was not tested against, and the queue's post-merge tree check does not see it.
 - Bad: a merge now needs the queue running. When the queue is stopped (`MERGE_QUEUE_MODE=off`),
   no new head can merge until the maintainer removes the rule; the pull request gives that command

@@ -9,8 +9,10 @@ and the maintainer, who sets up the App and the mode. To join or leave, you need
 the repository. Users do not need this page. The decision is
 [ADR-0135](../adr/0135-a-merge-queue-of-our-own-tests-each-pull-request-on-the-ones-ahead-of-it.md).
 
-The tree that lands on `main` passes every required check first, and one bad pull request delays
-only the ones behind it. In `observe` mode the queue tests candidates and prints a plan, and writes
+When the queue merges a head onto the `main` it tested, the tree that lands passes every required
+check first. That does not hold for a head merged directly while it carries the queue's `success`,
+or merged onto a `main` that moved before the merge call (see [the merge](#the-merge)). One bad
+pull request delays only the ones behind it. In `observe` mode the queue tests candidates and prints a plan, and writes
 no status, comment, label or merge. In `on` mode it also judges the candidates, merges the front of
 the train and removes a pull request that cannot merge. The queue tolerates a `main` that
 moves without it, and builds the train again from the new `main`.
@@ -90,8 +92,11 @@ come from a pull request ahead. Until then it is `pending`.
 
 When the front candidate passed, the queue takes the request (see
 [the take](#join-and-leave)) and sets the status `merge-queue` to `success` on the pinned head. It
-reads `main` again, and when `main` moved after the verdict, it puts the request back and builds
-the train again instead of merging. Otherwise it squash-merges the pull request through the API with `sha` equal to
+reads `main` again, and when `main` moved after the verdict, it sets the status back to `pending`,
+puts the request back and builds the train again instead of merging. When reading `main` or the
+merge call fails, it sets `pending` too before the run stops, and a later run that finds the take
+unfinished and the pull request not merged does the same before it puts the request back (#1565).
+So a head carries the queue's `success` only in the instant before the merge call. Otherwise it squash-merges the pull request through the API with `sha` equal to
 the pinned head. The
 title is `<pull request title> (#N)` and the message is the squash message of the join. A push
 after the join makes GitHub refuse. The commit of the pending ref records the candidate that passed
@@ -159,12 +164,15 @@ pending merge without comparing the trees. So before the workflow runs an earlie
 script, check that no `refs/merge-queue/pending/pr-N` holds a merge. If one does, let a run of this
 revision finish it first.
 
-**The base window stays open until #1269.** `main` can still move in the instant between the
-last read of `main` and `PUT /pulls/N/merge`, because the merge API does not pin the base. Then an
-untested tree lands on `main`. The queue detects it after the merge, as above, but cannot stop it.
-The maintainer decided (2026-11-27, #1480) that the queue's code does not close this window.
-Issue #1269 closes it: when every merge to `main` goes through the queue, no direct merge can land
-in that instant.
+**The base window is narrowed to one instant, not closed.** `main` can still move in the instant
+between the last read of `main` and `PUT /pulls/N/merge`, because the merge API does not pin the
+base. Then an untested tree lands on `main`. The queue detects it after the merge, as above, but
+cannot stop it. The maintainer decided (2026-11-27, #1480) that the queue's code does not close
+this window. The required `merge-queue` status (#1269, ADR-0159) refuses a direct merge of any
+head that does not carry the queue's `success`, and #1565 leaves that `success` only in the same
+instant. In that instant an actor who already has merge permission can still merge the head
+directly, because the status binds who posts it and not who merges. A run killed in that instant
+leaves the `success` until the next run.
 
 ## A removal and the rejoin
 
