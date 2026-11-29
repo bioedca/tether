@@ -687,11 +687,15 @@ def _series_movies(
     """Return the movies each series reads: its selected, accepted (and fresh) molecules'.
 
     A molecule counts when the series selects it and curation does not reject it (the
-    default of every population function, §7.5); a plot that reads a model also leaves out
-    the molecules whose fit is stale unless the series includes them, with the population
-    functions' one freshness rule (``fresh_selection``, ADR-0109). A molecule with no linked
-    movie (an analysis-only import) names none.
+    default of every population function, §7.5). A plot that reads a model counts only the
+    molecules the model was fitted on — the rows its ``molecule_ids`` name, the join the
+    model-derived population functions read — and leaves out those whose fit is stale unless
+    the series includes them, with the population functions' one freshness rule
+    (``fresh_selection``, ADR-0109). A molecule with no linked movie (an analysis-only
+    import) names none.
     """
+    import numpy as np  # noqa: PLC0415
+
     from tether.analysis._store import fresh_selection  # noqa: PLC0415
     from tether.analysis.selection import resolve_selection  # noqa: PLC0415
     from tether.imaging.extract import read_molecules  # noqa: PLC0415
@@ -701,6 +705,11 @@ def _series_movies(
     proj = Project.open(project)
     molecules = read_molecules(proj.path)
     keep = curation_filter_mask(molecules)
+    if model_name is not None:
+        from tether.project.idealize import read_idealization  # noqa: PLC0415
+
+        fitted = {_text(m) for m in read_idealization(proj, model_name).molecule_ids}
+        keep = keep & np.array([_text(m) in fitted for m in molecules["molecule_id"]], dtype=bool)
     keys = [_text(k) for k in molecules["molecule_key"][keep]]
     movies = [_text(m) for m in molecules["movie_id"][keep]]
     out: list[tuple[str, ...]] = []
@@ -761,6 +770,28 @@ def _resolve_frame_times(
             "and one figure has one time axis. Draw each frame time in its own plot."
         )
     return tuple(resolved), None
+
+
+#: The frame-axis labels the renderers draw when ``dt == 1.0``, and their seconds words.
+_SECONDS_LABELS: Mapping[str, str] = {
+    "Frame": "Time (s)",
+    "Dwell time (frames)": "Dwell time (s)",
+    "Frames from transition": "Time from transition (s)",
+}
+
+
+def _label_seconds(figure: Figure) -> None:
+    """Relabel a frame axis in seconds: a verified frame time of exactly ``1.0`` s.
+
+    The renderers tell seconds from frames by ``dt != 1.0``, so a verified one-second frame
+    time would be drawn with a frame axis whose numbers are seconds. The numbers are the
+    same either way; only the words are put right, on the figure the preview shows and an
+    export writes.
+    """
+    for ax in figure.axes:
+        label = _SECONDS_LABELS.get(ax.get_xlabel())
+        if label is not None:
+            ax.set_xlabel(label)
 
 
 def _frame_warnings(frame_times: Sequence[SeriesFrameTime]) -> tuple[str, ...]:
@@ -870,6 +901,8 @@ def compose_plot(
         return PlotOutcome(
             plot_id, missing=f"{spec.title} cannot be drawn: {reason}", staleness=staleness
         )
+    if dt == 1.0:
+        _label_seconds(figure)
     return PlotOutcome(
         plot_id,
         figure=figure,

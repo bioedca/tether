@@ -245,3 +245,59 @@ def test_a_plot_with_no_time_axis_is_not_refused_for_mixed_frame_times(two_movie
     assert outcome.drawn, outcome.missing
     assert outcome.frame_times == ()
     assert outcome.export_parameters() == {}
+
+
+@pytest.mark.parametrize("plot_id", sorted(TIME_PLOTS))
+def test_a_verified_one_second_frame_time_is_labelled_in_seconds(two_movies, plot_id) -> None:
+    # The renderers tell seconds from frames by dt != 1.0 (Codex review of fb28842).
+    path, _keys = two_movies
+    outcome = compose_plot(
+        path,
+        plot_id,
+        [PlotSeries(ALL_MOLECULES, None)],
+        model_name=MODEL,
+        frame_times={"mov-1": 1.0, "mov-2": 1.0},
+    )
+    assert outcome.drawn, outcome.missing
+    assert outcome.frame_times[0].dt == 1.0
+    labels = _xlabels(outcome.figure)
+    assert any("(s)" in label for label in labels), labels
+    assert not any("frame" in label.lower() for label in labels), labels
+
+
+@pytest.fixture
+def half_fitted(tmp_path):
+    """The two-movie store whose model holds only the ``mov-1`` molecules (rows 0-2)."""
+    import h5py
+
+    from _analysis_store import build_store_with_model
+
+    n, t = 6, 60
+    states = np.array([[(j // (5 + i)) % 2 for j in range(t)] for i in range(n)])
+    project, keys = build_store_with_model(tmp_path, states, np.array([0.2, 0.8]), model_name=MODEL)
+    with h5py.File(project.path, "r+") as handle:
+        table = handle["molecules"]["table"][:]
+        table["movie_id"][3:] = b"mov-2"
+        # Rows 3-5 get identities the model never saw: they are not in its fit.
+        table["molecule_id"][3:] = [b"unfitted-3", b"unfitted-4", b"unfitted-5"]
+        handle["molecules"]["table"][:] = table
+    return project.path, keys
+
+
+@pytest.mark.parametrize("include_stale", [False, True])
+def test_a_model_plot_reads_only_the_movies_of_the_fitted_molecules(
+    half_fitted, include_stale
+) -> None:
+    # An unfitted movie with another frame time contributes nothing, so it refuses nothing
+    # (Codex review of fb28842).
+    path, _keys = half_fitted
+    outcome = compose_plot(
+        path,
+        DWELL,
+        [PlotSeries(ALL_MOLECULES, None, include_stale)],
+        model_name=MODEL,
+        frame_times={"mov-1": 0.1, "mov-2": 0.05},
+    )
+    assert outcome.drawn, outcome.missing
+    assert outcome.frame_times[0].movie_ids == ("mov-1",)
+    assert outcome.frame_times[0].dt == 0.1
