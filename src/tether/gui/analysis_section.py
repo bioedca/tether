@@ -37,6 +37,13 @@ a series with stale members is drawn with a warning above the figure: its curves
 model's own fit, stale molecules included. The choice is not saved in a composition file
 (version 1); an opened composition draws every series with its stale fits left out.
 
+**Frame time** (#376, ADR-0124). A plot with a time axis or a rate takes each series' ``dt``
+from the verified frame times of its movies, read with the shell's ``_movie_frame_times``
+(the #911 record), never from the ``1.0`` default. A series with no verified frame time is
+drawn in frames — its axis says so — with a warning above the figure; a series whose movies
+have different frame times is refused with the reason. The status line names each series'
+frame time, and an export's provenance records the ``dt`` and its source.
+
 When the plot cannot be drawn the preview shows why — no project, no series, no
 idealization model, a state the model does not have, or the refusal of the population
 function or the renderer — and never a placeholder result. A refusal that comes after the
@@ -75,7 +82,7 @@ from tether.services.plots import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Mapping
     from os import PathLike
 
     from matplotlib.figure import Figure
@@ -121,15 +128,22 @@ def _n_molecules(result: Any) -> int | None:
 def _drawn_message(outcome: PlotOutcome) -> str:
     """Return the status line after a draw: the plot, then each series with its N if known.
 
-    A series that left out stale fits, or drew them, says so beside its N (#375).
+    A series that left out stale fits, or drew them, says so beside its N (#375), and a
+    series of a time plot names its frame time, or that it is in frames (#376).
     """
     badges = {entry.label: entry.badge() for entry in outcome.staleness}
+    units = {
+        entry.label: "in frames" if entry.dt is None else f"{entry.dt:g} s per frame"
+        for entry in outcome.frame_times
+    }
     parts = []
     for label, result in outcome.results:
         n = _n_molecules(result)
         part = label if n is None else f"{label}: {n} molecule(s)"
-        badge = badges.get(label)
-        parts.append(part if badge is None else f"{part}, {badge}")
+        for extra in (badges.get(label), units.get(label)):
+            if extra is not None:
+                part = f"{part}, {extra}"
+        parts.append(part)
     return f"{plot_spec(outcome.plot_id).title} — {'; '.join(parts)}"
 
 
@@ -137,13 +151,21 @@ class AnalysisSection:
     """The Analyze section's page: plot choice, layer list and one Matplotlib preview.
 
     ``status`` receives a one-line message after each draw (the shell's status bar).
+    ``frame_times`` reads a project's verified frame time for each ``movie_id`` (``None``
+    where there is none); the default is the shell's ``_movie_frame_times`` (#376).
     Use as a context manager or call [`close`][].
     """
 
-    def __init__(self, *, status: Callable[[str], None] | None = None) -> None:
+    def __init__(
+        self,
+        *,
+        status: Callable[[str], None] | None = None,
+        frame_times: Callable[[Path], Mapping[str, float | None]] | None = None,
+    ) -> None:
         from pyqtgraph.Qt import QtCore, QtWidgets
 
         self._status = status
+        self._frame_times = frame_times
         self._project: Path | None = None
         self._series: list[PlotSeries] = []
         self._outcome: PlotOutcome = PlotOutcome(PLOTS[0].id, missing="")
@@ -595,11 +617,23 @@ class AnalysisSection:
                 self._series,
                 model_name=self.model_name,
                 states=states,
+                frame_times=self._read_frame_times() if spec.time_keyword else None,
             )
         except Exception as exc:  # noqa: BLE001 - keep the GUI alive, show the cause
             outcome = PlotOutcome(spec.id, missing=f"{spec.title} cannot be drawn: {exc}")
         self._show(outcome, announce=announce)
         return outcome
+
+    def _read_frame_times(self) -> Mapping[str, float | None] | None:
+        """Read the open project's verified frame time for each movie (#376)."""
+        if self._project is None:
+            return None
+        reader = self._frame_times
+        if reader is None:
+            from tether.gui.shell import _movie_frame_times  # noqa: PLC0415 - one rule, #1517
+
+            reader = _movie_frame_times
+        return reader(self._project)
 
     def _show(self, outcome: PlotOutcome, *, announce: bool = True) -> None:
         previous = self._canvas
