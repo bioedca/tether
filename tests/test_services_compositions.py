@@ -475,10 +475,16 @@ def test_a_failed_write_leaves_no_temporary_file(modelled, tmp_path, monkeypatch
     def refuse(*_args, **_kwargs):
         raise OSError("disk full")
 
+    # A forced save replaces an existing composition; an absent name is published
+    # exclusively instead (CodeRabbit on PR #1552), so the replace needs an entry to replace.
+    _save(tmp_path / "c.json", project, ["all"])
+    before = (tmp_path / "c.json").read_bytes()
     monkeypatch.setattr(os, "replace", refuse)
     with pytest.raises(CommandFailed, match="disk full"):
         _save(tmp_path / "c.json", project, ["all"], overwrite=True)
     assert [p for p in os.listdir(tmp_path) if p.endswith(".tmp")] == []
+    assert (tmp_path / "c.json").read_bytes() == before
+    (tmp_path / "c.json").unlink()
     # Without overwrite and without hard links, a POSIX save reserves the new name and
     # replaces the reservation; when that fails, no temporary file stays, and the empty
     # reservation is left rather than removed by name (#1523).
@@ -499,35 +505,67 @@ def test_a_failed_write_leaves_no_temporary_file(modelled, tmp_path, monkeypatch
 
 
 def test_a_saved_composition_is_readable_like_any_new_file(modelled, tmp_path) -> None:
-    import os
     import stat
 
     project, _keys = modelled
     out = tmp_path / "c.json"
     _save(out, project, ["all"])
     mode = stat.S_IMODE(out.stat().st_mode)
-    if hasattr(os, "fchmod"):
-        assert mode == 0o644  # not mkstemp's private 0600
-    else:  # Windows: no fchmod, and the file keeps its ordinary read-write default
-        assert mode & stat.S_IREAD and mode & stat.S_IWRITE
+    # Readable and writable by its owner on every platform; the POSIX mode bits are the
+    # umask test's (#1543), and Windows keeps only a read-only bit.
+    assert mode & stat.S_IREAD and mode & stat.S_IWRITE
+
+
+@pytest.mark.parametrize("umask", [0o077, 0o022, 0o002])
+@pytest.mark.parametrize("route", ["link", "rename", "reservation", "overwrite"])
+def test_a_saved_composition_has_the_mode_the_umask_gives_on_every_route(
+    modelled, tmp_path, monkeypatch, route, umask
+) -> None:
+    """#1543 concern 2: 0666 masked by the process umask, never a fixed 0644."""
+    import os
+    import stat
+
+    from tether.services import compositions
+
+    project, _keys = modelled
+    out = tmp_path / "c.json"
+    if route == "overwrite":
+        _save(out, project, ["all"])
+        os.chmod(out, 0o644)  # the mode of the file it replaces does not carry over
+    elif route != "link":
+        _no_hard_links(monkeypatch)
+        monkeypatch.setattr(compositions, "_RENAME_REFUSES_EXISTING", route == "rename")
+    ordinary = tmp_path / "ordinary.txt"
+    old = os.umask(umask)
+    try:
+        _save(out, project, ["all"], overwrite=route == "overwrite")
+        ordinary.write_text("", encoding="utf-8")  # an ordinary new file, for comparison
+    finally:
+        os.umask(old)
+    mode = stat.S_IMODE(os.lstat(out).st_mode)
+    assert mode == stat.S_IMODE(os.lstat(ordinary).st_mode)
+    if os.name != "nt":  # Windows keeps only a read-only bit, which the comparison covers
+        assert mode == 0o666 & ~umask
 
 
 # --- #1470: publish exclusively, and only the file the save wrote ------------------
 
 
 def _record_temporary(monkeypatch) -> list:
-    """Make ``tempfile.mkstemp`` record each name it makes, and return that list."""
-    import tempfile
+    """Make the save record each temporary name it makes, and return that list."""
+    import os
+
+    from tether.services import compositions
 
     names: list = []
-    real = tempfile.mkstemp
+    real = compositions._temporary
 
-    def mkstemp(*args, **kwargs):
-        fd, name = real(*args, **kwargs)
-        names.append(name)
-        return fd, name
+    def temporary(*args, **kwargs):
+        fd, tmp = real(*args, **kwargs)
+        names.append(os.fspath(tmp))
+        return fd, tmp
 
-    monkeypatch.setattr(tempfile, "mkstemp", mkstemp)
+    monkeypatch.setattr(compositions, "_temporary", temporary)
     return names
 
 
@@ -905,3 +943,411 @@ def test_a_route_that_moved_the_temporary_name_never_removes_it_afterwards(
     assert json.loads(out.read_text(encoding="utf-8"))["format"] == "tether-plot-composition"
     with open(names[-1], encoding="utf-8") as f:
         assert f.read() == '{"theirs": true}'
+
+
+# --- #1543: a forced save never replaces a reservation a running save holds ---------
+
+
+_posix_locks = pytest.mark.skipif(
+    __import__("os").name == "nt", reason="the reservation route and its lock are POSIX only"
+)
+
+
+@_posix_locks
+def test_without_hard_links_a_forced_save_never_replaces_a_live_reservation(
+    modelled, tmp_path, monkeypatch
+) -> None:
+    """Concern 1: a forced save lands between the reservation check and its replace."""
+    import os
+
+    project, keys = modelled
+    out = tmp_path / "c.json"
+    late, early = _two(project, keys)
+    _no_hard_links(monkeypatch)
+    real_replace = os.replace
+    forced: list = []
+
+    def forced_save_lands_first(src, dst, *args, **kwargs):
+        if not forced and os.fspath(dst) == os.fspath(out):
+            assert out.read_bytes() == b""  # the running save's live reservation
+            forced.append("ran")
+            try:
+                _save(out, project, [early], overwrite=True)
+            except RequestRefused as exc:
+                forced.append(exc)
+        return real_replace(src, dst, *args, **kwargs)
+
+    monkeypatch.setattr(os, "replace", forced_save_lands_first)
+    saved = _save(out, project, [late])
+    # The forced save is told, rather than reporting a success the running save undoes.
+    assert len(forced) == 2 and "is being written by another save" in str(forced[1])
+    assert saved.path == out
+    assert [s["label"] for s in json.loads(out.read_text(encoding="utf-8"))["series"]] == ["late"]
+    assert [p for p in os.listdir(tmp_path) if p.endswith(".tmp")] == []
+
+
+@_posix_locks
+def test_without_hard_links_a_forced_save_that_locks_first_fails_the_running_save(
+    modelled, tmp_path, monkeypatch
+) -> None:
+    """Concern 1, the other order: the forced save takes the reservation before its lock."""
+    import os
+
+    from tether.services import CommandFailed, compositions
+
+    project, keys = modelled
+    out = tmp_path / "c.json"
+    late, early = _two(project, keys)
+    _no_hard_links(monkeypatch)
+    real_lock = compositions._lock
+    forced: list = []
+
+    def forced_save_locks_first(fd):
+        if not forced:  # the running save, between its exclusive create and its lock
+            forced.append("ran")
+            forced.append(_save(out, project, [early], overwrite=True))
+        return real_lock(fd)
+
+    monkeypatch.setattr(compositions, "_lock", forced_save_locks_first)
+    with pytest.raises(CommandFailed, match="was replaced while the save reserved it"):
+        _save(out, project, [late])
+    # The forced save succeeded, and its composition is the one that stays.
+    assert len(forced) == 2 and forced[1].path == out
+    assert [s["label"] for s in json.loads(out.read_text(encoding="utf-8"))["series"]] == ["early"]
+    assert [p for p in os.listdir(tmp_path) if p.endswith(".tmp")] == []
+
+
+def test_a_forced_save_still_replaces_an_abandoned_reservation(modelled, tmp_path) -> None:
+    """An empty file nobody holds, such as one a killed save left, is still replaced."""
+    project, _keys = modelled
+    out = tmp_path / "c.json"
+    out.write_bytes(b"")
+    with pytest.raises(RequestRefused, match="exists; give --force to replace it"):
+        _save(out, project, ["all"])
+    assert out.read_bytes() == b""
+    _save(out, project, ["all"], overwrite=True)
+    assert json.loads(out.read_text(encoding="utf-8"))["format"] == "tether-plot-composition"
+
+
+@pytest.mark.parametrize("overwrite", [False, True])
+def test_without_advisory_locks_a_save_publishes_as_before(
+    modelled, tmp_path, monkeypatch, overwrite
+) -> None:
+    """Windows has no ``fcntl``: nothing is locked, and both routes still publish."""
+    from tether.services import compositions
+
+    project, _keys = modelled
+    out = tmp_path / "c.json"
+    out.write_bytes(b"")  # an empty file: the one case a lock would guard
+    if not overwrite:
+        out.unlink()
+    monkeypatch.setattr(compositions, "fcntl", None)
+    _no_hard_links(monkeypatch)
+    _save(out, project, ["all"], overwrite=overwrite)
+    assert json.loads(out.read_text(encoding="utf-8"))["format"] == "tether-plot-composition"
+
+
+@_posix_locks
+def test_a_file_system_that_refuses_locks_still_saves(modelled, tmp_path, monkeypatch) -> None:
+    """ENOLCK is no lock to honour, so the save goes on as it did before #1543."""
+    import errno
+
+    from tether.services import compositions
+
+    project, _keys = modelled
+
+    class NoLocks:
+        LOCK_EX, LOCK_NB = compositions.fcntl.LOCK_EX, compositions.fcntl.LOCK_NB
+
+        @staticmethod
+        def flock(_fd, _op):
+            raise OSError(errno.ENOLCK, "no locks available")
+
+    monkeypatch.setattr(compositions, "fcntl", NoLocks)
+    _no_hard_links(monkeypatch)
+    out = tmp_path / "c.json"
+    _save(out, project, ["all"])
+    out.write_bytes(b"")
+    _save(out, project, ["all"], overwrite=True)
+    assert json.loads(out.read_text(encoding="utf-8"))["format"] == "tether-plot-composition"
+
+
+@_posix_locks
+def test_a_reservation_locked_by_another_save_fails_the_running_save(
+    modelled, tmp_path, monkeypatch
+) -> None:
+    """A forced save holding the reservation's lock makes the running save stop, not wait."""
+    import fcntl
+    import os
+
+    from tether.services import CommandFailed, compositions
+
+    project, _keys = modelled
+    out = tmp_path / "c.json"
+    _no_hard_links(monkeypatch)
+    real_lock = compositions._lock
+    held: list = []
+
+    def another_save_holds_it(fd):
+        other = os.open(out, os.O_RDONLY)
+        fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        held.append(other)
+        return real_lock(fd)
+
+    monkeypatch.setattr(compositions, "_lock", another_save_holds_it)
+    try:
+        with pytest.raises(CommandFailed, match="is being replaced by another save"):
+            _save(out, project, ["all"])
+    finally:
+        for fd in held:
+            os.close(fd)
+    assert out.read_bytes() == b""  # left to the save that holds it
+    assert [p for p in os.listdir(tmp_path) if p.endswith(".tmp")] == []
+
+
+def test_a_temporary_name_in_use_is_never_reused(tmp_path, monkeypatch) -> None:
+    """``_temporary`` draws another name on a collision, and gives up after many."""
+    import secrets
+
+    from tether.services import compositions
+
+    dest = tmp_path / "c.json"
+    taken = tmp_path / ".c.json.taken.tmp"
+    taken.write_text("theirs", encoding="utf-8")
+    draws = iter(["taken", "fresh"])
+    monkeypatch.setattr(secrets, "token_hex", lambda _n: next(draws))
+    fd, tmp = compositions._temporary(dest)
+    __import__("os").close(fd)
+    assert tmp.name == ".c.json.fresh.tmp"
+    assert taken.read_text(encoding="utf-8") == "theirs"
+    monkeypatch.setattr(secrets, "token_hex", lambda _n: "taken")
+    with pytest.raises(FileExistsError, match="no unused temporary name"):
+        compositions._temporary(dest)
+
+
+@_posix_locks
+def test_a_forced_save_over_a_link_replaces_the_link_and_not_its_target(modelled, tmp_path) -> None:
+    """The guard never opens through a link; the replace swaps the entry, as before."""
+    import os
+
+    project, _keys = modelled
+    target = tmp_path / "target.json"
+    _save(target, project, ["all"])
+    before = target.read_bytes()
+    link = tmp_path / "link.json"
+    link.symlink_to(target)
+    _save(link, project, ["all"], overwrite=True)
+    assert not os.path.islink(link)
+    assert target.read_bytes() == before
+
+
+@_posix_locks
+@pytest.mark.parametrize("hard_links", [True, False])
+def test_a_forced_save_to_an_absent_name_never_replaces_a_reservation_made_meanwhile(
+    modelled, tmp_path, monkeypatch, hard_links
+) -> None:
+    """CodeRabbit on PR #1552: a reservation appears after the forced save found no entry.
+
+    The running save has reserved the name and holds its lock, between its identity check
+    and its replace. The forced save must not publish over it: it is refused, and the
+    reservation is left to the save that holds it.
+    """
+    import fcntl
+    import os
+
+    project, _keys = modelled
+    out = tmp_path / "c.json"
+    if not hard_links:
+        _no_hard_links(monkeypatch)
+    real_open = os.open
+    held: list = []
+
+    def reserved_just_after_the_look(file, flags, *args, **kwargs):
+        if os.fspath(file) == os.fspath(out) and not held and not flags & os.O_CREAT:
+            try:
+                return real_open(file, flags, *args, **kwargs)
+            except FileNotFoundError:
+                # The running save reserves the name and locks it, as `_create_new` does.
+                fd = real_open(out, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                held.append(fd)
+                raise
+        return real_open(file, flags, *args, **kwargs)
+
+    monkeypatch.setattr(os, "open", reserved_just_after_the_look)
+    try:
+        with pytest.raises(RequestRefused, match="is being written by another save"):
+            _save(out, project, ["all"], overwrite=True)
+        assert held and out.read_bytes() == b""  # the running save's reservation, untouched
+        assert os.path.samestat(os.fstat(held[0]), os.lstat(out))
+    finally:
+        for fd in held:
+            os.close(fd)
+    assert [p for p in os.listdir(tmp_path) if p.endswith(".tmp")] == []
+
+
+@_posix_locks
+def test_a_forced_save_gives_up_when_entries_keep_appearing(
+    modelled, tmp_path, monkeypatch
+) -> None:
+    """The guard looks again a bounded number of times, then refuses rather than spin."""
+    import os
+
+    from tether.services import compositions
+
+    project, _keys = modelled
+    out = tmp_path / "c.json"
+    real_open = os.open
+    attempts: list = []
+
+    def always_absent(file, flags, *args, **kwargs):
+        if os.fspath(file) == os.fspath(out) and not flags & os.O_CREAT:
+            raise FileNotFoundError(file)
+        return real_open(file, flags, *args, **kwargs)
+
+    def always_taken(_tmp, _path):
+        attempts.append(None)
+        raise compositions._Exists
+
+    monkeypatch.setattr(os, "open", always_absent)
+    monkeypatch.setattr(compositions, "_publish_new", always_taken)
+    with pytest.raises(RequestRefused, match="is being written by another save"):
+        _save(out, project, ["all"], overwrite=True)
+    assert len(attempts) == compositions._GUARD_ATTEMPTS
+    assert not os.path.lexists(out)
+    assert [p for p in os.listdir(tmp_path) if p.endswith(".tmp")] == []
+
+
+@_posix_locks
+def test_where_locks_need_a_writable_descriptor_a_forced_save_still_sees_the_lock(
+    modelled, tmp_path, monkeypatch
+) -> None:
+    """Codex on PR #1552: on NFS, flock() is a byte-range lock and refuses a read-only fd.
+
+    The emulation below refuses an exclusive lock on a read-only descriptor with EBADF, as
+    Linux does where flock() is emulated with fcntl() locks. The forced save must still see
+    the running save's lock, rather than take EBADF for a file system without locks.
+    """
+    import errno
+    import fcntl
+    import os
+
+    from tether.services import compositions
+
+    class WritableOnly:
+        LOCK_EX, LOCK_NB = fcntl.LOCK_EX, fcntl.LOCK_NB
+
+        @staticmethod
+        def flock(fd, op):
+            if fcntl.fcntl(fd, fcntl.F_GETFL) & os.O_ACCMODE == os.O_RDONLY:
+                raise OSError(errno.EBADF, "Bad file descriptor")
+            return fcntl.flock(fd, op)
+
+    project, keys = modelled
+    out = tmp_path / "c.json"
+    late, early = _two(project, keys)
+    _no_hard_links(monkeypatch)
+    monkeypatch.setattr(compositions, "fcntl", WritableOnly)
+    real_replace = os.replace
+    forced: list = []
+
+    def forced_save_lands_first(src, dst, *args, **kwargs):
+        if not forced and os.fspath(dst) == os.fspath(out):
+            forced.append("ran")
+            try:
+                _save(out, project, [early], overwrite=True)
+            except RequestRefused as exc:
+                forced.append(exc)
+        return real_replace(src, dst, *args, **kwargs)
+
+    monkeypatch.setattr(os, "replace", forced_save_lands_first)
+    _save(out, project, [late])
+    assert len(forced) == 2 and "is being written by another save" in str(forced[1])
+    assert [s["label"] for s in json.loads(out.read_text(encoding="utf-8"))["series"]] == ["late"]
+
+
+def test_an_unexpected_lock_error_is_not_taken_for_a_file_system_without_locks(
+    monkeypatch, tmp_path
+) -> None:
+    """Only the errors that mean "no locks here" let a save go on unguarded."""
+    import errno
+    import os
+
+    from tether.services import compositions
+
+    class Refuses:
+        LOCK_EX, LOCK_NB = 2, 4
+
+        def __init__(self, code) -> None:
+            self.code = code
+
+        def flock(self, _fd, _op):
+            raise OSError(self.code, os.strerror(self.code))
+
+    fd = os.open(tmp_path / "f", os.O_WRONLY | os.O_CREAT, 0o644)
+    try:
+        monkeypatch.setattr(compositions, "fcntl", Refuses(errno.ENOLCK))
+        assert compositions._lock(fd)
+        monkeypatch.setattr(compositions, "fcntl", Refuses(errno.EBADF))
+        with pytest.raises(OSError, match="Bad file descriptor"):
+            compositions._lock(fd)
+    finally:
+        os.close(fd)
+
+
+@_posix_locks
+def test_a_reservation_this_process_may_not_write_is_still_guarded(
+    modelled, tmp_path, monkeypatch
+) -> None:
+    """The guard opens read-only where it may not write, and still sees a held lock."""
+    import fcntl
+    import os
+
+    project, _keys = modelled
+    out = tmp_path / "c.json"
+    holder = os.open(out, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)  # a running save
+    fcntl.flock(holder, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    real_open = os.open
+    refused: list = []
+
+    def not_writable(file, flags, *args, **kwargs):
+        if os.fspath(file) == os.fspath(out) and flags & os.O_ACCMODE == os.O_WRONLY:
+            refused.append(flags)
+            raise PermissionError(13, "Permission denied", os.fspath(file))
+        return real_open(file, flags, *args, **kwargs)
+
+    monkeypatch.setattr(os, "open", not_writable)
+    try:
+        with pytest.raises(RequestRefused, match="is being written by another save"):
+            _save(out, project, ["all"], overwrite=True)
+    finally:
+        os.close(holder)
+    assert refused and out.read_bytes() == b""
+
+
+@_posix_locks
+def test_an_empty_file_this_process_cannot_open_is_never_replaced(
+    modelled, tmp_path, monkeypatch
+) -> None:
+    """Codex on PR #1552: another user's live reservation may be neither readable nor writable.
+
+    Its lock cannot be checked, so a forced save fails closed and leaves it alone, rather
+    than take the refused open for an entry with nothing to guard.
+    """
+    import os
+
+    project, _keys = modelled
+    out = tmp_path / "c.json"
+    out.write_bytes(b"")  # created by another user under umask 077, say
+    real_open = os.open
+
+    def not_ours(file, flags, *args, **kwargs):
+        if os.fspath(file) == os.fspath(out) and not flags & os.O_CREAT:
+            raise PermissionError(13, "Permission denied", os.fspath(file))
+        return real_open(file, flags, *args, **kwargs)
+
+    monkeypatch.setattr(os, "open", not_ours)
+    with pytest.raises(RequestRefused, match="cannot be checked"):
+        _save(out, project, ["all"], overwrite=True)
+    assert out.read_bytes() == b""
+    assert [p for p in os.listdir(tmp_path) if p.endswith(".tmp")] == []

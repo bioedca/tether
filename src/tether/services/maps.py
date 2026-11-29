@@ -87,6 +87,9 @@ class MapCreateRequest(Request):
     COMMAND: ClassVar[str] = "map"
     VERSION: ClassVar[int] = 1
     PATH_FIELDS: ClassVar[tuple[str, ...]] = ("source", "output", "project")
+    # A recipe run stores the step's job in the project that records the acceptance, so
+    # Save as recipe keeps the step and an approval of its stop names the recipe (#1536).
+    PROJECT_FIELD: ClassVar[str | None] = "project"
 
     source: str
     output: str
@@ -149,7 +152,8 @@ def run(request: MapCreateRequest, *, approvals: Any = None) -> MapCreateResult:
     step's ``map.accept`` policy decides, and with no policy the run stops
     ([`ApprovalStop`][tether.services.recipe.ApprovalStop]) once the map and its report
     are written. A resumed run finds the map at ``output`` and goes on from it, without
-    fitting again, once it is accepted.
+    fitting again, once it is accepted; with ``overwrite`` too, when the run resumes the
+    attempt that stopped at that map (``ApprovalGate.stopped_at``, #1536).
     """
     import warnings
     from uuid import uuid4
@@ -168,7 +172,7 @@ def run(request: MapCreateRequest, *, approvals: Any = None) -> MapCreateResult:
         raise CommandFailed(f"the map file must end in .npz, got {output.name!r}")
     gate = approvals if request.project else None
     actor = _check_acceptance(request, approvals)
-    if output.exists() and not request.overwrite:
+    if output.exists() and (not request.overwrite or _resumes_stop(request, gate, output)):
         if gate is None:
             raise CommandFailed(f"output exists: {output} (use --overwrite)")
         try:  # a resumed recipe run: the map of the stopped run is at output
@@ -254,6 +258,26 @@ def run(request: MapCreateRequest, *, approvals: Any = None) -> MapCreateResult:
             path.unlink(missing_ok=True)
     accepted = _accept(request, asset, report, gate=gate, actor=actor, map_sha256=digest)
     return _result(asset, output, report, png, accepted)
+
+
+def _resumes_stop(request: MapCreateRequest, gate: ApprovalGate | None, output: Path) -> bool:
+    """Whether this run resumes the step's attempt that stopped at the map now at ``output``.
+
+    An ``overwrite`` step fits again, except when ``--resume`` goes on with the attempt
+    that stopped at ``map.accept`` for that very map: fitting again would give a new map
+    id and replace the evidence a person was asked to review (#1536).
+    """
+    from tether.imaging.calibrate import MapFileError  # noqa: PLC0415
+    from tether.imaging.map_asset import load_map_asset  # noqa: PLC0415
+
+    stopped_at = getattr(gate, "stopped_at", None)
+    if stopped_at is None or not request.project:
+        return False
+    try:
+        subject = load_map_asset(output).map_id
+    except (MapFileError, OSError):
+        return False  # not a map this run can go on from; overwrite replaces it
+    return bool(stopped_at(request.project, MAP_ACCEPT, subject))
 
 
 def _check_acceptance(request: MapCreateRequest, approvals: ApprovalGate | None) -> str:
@@ -693,7 +717,6 @@ def run_check(request: MapCheckRequest) -> MapCheckResult:
         check_frame_fits,
         frame_view_shape,
     )
-    from tether.io.frames import open_extraction_movie  # noqa: PLC0415
     from tether.project.extract import _is_pair_geometry  # noqa: PLC0415, PLC2701
 
     try:
@@ -705,9 +728,7 @@ def run_check(request: MapCheckRequest) -> MapCheckResult:
     except MapFileError as exc:
         raise CommandFailed(str(exc)) from exc
     try:
-        with open_extraction_movie(request.movie) as movie:
-            pixel_size = movie.pixel_size_um
-            height, width = (int(n) for n in movie.data.shape[-2:])
+        pixel_size, height, width = _movie_facts(request.movie)
     except Exception as exc:  # noqa: BLE001 - any reader refusal is "cannot be read"
         raise CommandFailed(f"cannot read the movie {request.movie}: {exc}") from exc
     # The movie carries no layout or geometry of its own: extraction splits it with the map's.
@@ -744,6 +765,36 @@ def run_check(request: MapCheckRequest) -> MapCheckResult:
         optics_confirmed=confirmed,
         movie_pixel_size_um=pixel_size,
     )
+
+
+def _movie_facts(path: str) -> tuple[float | None, int, int]:
+    """Return the pixel size and the frame height and width of the movie at ``path``.
+
+    They come from the movie's adapter, as
+    [`open_extraction_movie`][tether.io.frames.open_extraction_movie] reads them, but no
+    frame is read: the reuse check needs only the metadata and the frame shape, so a
+    container that extraction would copy to a temporary file (ND2, CZI) is not copied
+    (#1536). A movie of a container that extraction does not read is refused, as
+    extraction refuses it.
+    """
+    from tether.io.adapters import UnsupportedContainerError, select_adapter  # noqa: PLC0415
+    from tether.io.movie import EXTRACTED_CONTAINERS, MovieReader  # noqa: PLC0415
+
+    movie = Path(path)
+    adapter = select_adapter(movie)
+    if adapter.name not in EXTRACTED_CONTAINERS:
+        raise UnsupportedContainerError(
+            f"{movie}: this {adapter.name} movie opens, but extraction does not "
+            f"read {adapter.name} yet; export the movie to uncompressed TIFF."
+        )
+    with contextlib.closing(adapter.open(movie)) as source:
+        # The TIFF reader's own property, as extraction reads it; else the metadata.
+        if isinstance(source, MovieReader):
+            pixel_size = source.pixel_size_um
+        else:
+            pixel_size = source.metadata.pixel_size.value
+        height, width = (int(n) for n in source.shape[-2:])
+    return pixel_size, height, width
 
 
 @dataclasses.dataclass(frozen=True, kw_only=True)

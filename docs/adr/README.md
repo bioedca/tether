@@ -207,12 +207,13 @@ else would make it a worse historical record in exchange for a working link.
 | [0151](0151-a-movie-pair-is-one-movies-row-named-by-the-checksum-of-both-files.md) | A movie pair is one /movies row named by the checksum of both files | accepted | §5 (data model), §7.1 FR-EXTRACT, Appendix E stage 1 |
 | [0152](0152-tether-reads-sira-with-its-own-reader-and-only-the-current-layout.md) | Tether reads SIRA with its own reader, and only the current layout | accepted | §7.1 FR-EXTRACT, Appendix A (input formats) |
 | [0153](0153-a-cellsens-vsi-movie-s-checksum-covers-its-frame-files.md) | A cellSens .vsi movie's checksum covers its frame files | accepted | §5 (data model, `/movies.sha256`), §7.1 FR-EXTRACT, Appendix A (input formats) |
-| [0154](0154-tether-reads-avi-with-its-own-reader-and-only-uncompressed-8-bit-gray.md) | Tether reads AVI with its own reader, and only uncompressed 8-bit gray | accepted | §7.1 FR-EXTRACT, Appendix A (input formats) |
+| [0154](0154-tether-reads-avi-with-its-own-reader-and-only-uncompressed-8-bit-gray.md) | Tether reads AVI with its own reader, and only uncompressed 8-bit gray | accepted; its 16-bit gray refusal is amended by [ADR-0160](0160-avi-also-reads-uncompressed-16-bit-gray-as-imagej-lays-it-out.md) | §7.1 FR-EXTRACT, Appendix A (input formats) |
 | [0155](0155-the-release-set-of-validation-evidence.md) | The release set of validation evidence lives beside the tag, and its one-commit rule runs only in the release workflow | accepted | §9.3 Stable release acceptance, §9.5 (the validation suite), §12.7 |
 | [0156](0156-a-trace-s-calibration-window-is-stored-apart-from-its-analysis-window.md) | A trace's calibration window is stored apart from its analysis window | accepted | §5 (data model), §7.2 FR-CORRECT (G03), §7.6 FR-ANNOTATE |
 | [0157](0157-frame-steps-run-on-the-whole-frame-before-the-split.md) | Frame steps run on the whole frame before the split, and a movie's own replace the map's default | accepted | §7.1 (FR-EXTRACT), Appendix E stages 1 and 10, §5 (data model) |
 | [0158](0158-leakage-and-gamma-are-estimated-per-condition-inside-the-project.md) | Leakage and gamma are estimated per condition inside the project | accepted | §7.2 FR-CORRECT, §5.1 (conditions), §11.2 |
 | [0159](0159-every-merge-to-main-goes-through-the-merge-queue.md) | Every merge to main goes through the merge queue | accepted | §12.3 (branch protection and how a merge is bound), §12.4 (pull requests) |
+| [0160](0160-avi-also-reads-uncompressed-16-bit-gray-as-imagej-lays-it-out.md) | AVI also reads uncompressed 16-bit gray, laid out as ImageJ reads it | accepted; amends the 16-bit gray refusal of [ADR-0154](0154-tether-reads-avi-with-its-own-reader-and-only-uncompressed-8-bit-gray.md), whose other decisions govern unchanged | §7.1 FR-EXTRACT, Appendix A (input formats), FR-WORKFLOW-8 |
 
 <!-- gen:adr-index end -->
 

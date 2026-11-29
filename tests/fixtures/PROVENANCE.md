@@ -1251,7 +1251,7 @@ paths agree. The frames are Tether's, so the file keeps the REUSE blanket licenc
 committed. It writes the layout of `writeSiraFile.m`, offsets included. **License:**
 `GPL-3.0-or-later` (REUSE blanket).
 
-## AVI movies for the AVI adapter (#906, ADR-0154) — Tether's own frames
+## AVI movies for the AVI adapter (#906, #1500; ADR-0154, ADR-0160) — Tether's own frames
 
 Every file is made by `python scripts/make_avi_fixtures.py tests/fixtures/avi` from seeded frames
 (`frames()` of the script: NumPy `default_rng(906)`, 8 x 23 x 37 `uint8`; the refusal files
@@ -1279,6 +1279,20 @@ for byte.
 | `tests/fixtures/avi/mjpeg.avi` | written by FFmpeg (`mjpeg`, `yuvj420p`): refused, a codec that can be lossy | 6,392 B | `aa717995dff428259a8ed4aa3974333e3d5f54fe6fe07046e693bb1ce1f506d9` |
 | `tests/fixtures/avi/pal8_rgb332.avi` | written by FFmpeg (`rawvideo`, `pal8` from `gray`): an 8-bit DIB whose color table is the RGB 3-3-2 palette, refused | 7,014 B | `8875b7ffc939d1fce808d5d5bfc979a246dd652b9e4d89bb6ab60cc0897e8232` |
 | `tests/fixtures/avi/bgr24.avi` | written by FFmpeg (`rawvideo`, `bgr24`): 24-bit color, refused | 6,502 B | `04dae789e9e4b43c5c06ebd48fb85b807235cd7774e28b9a25e7c63589066b9c` |
+| `tests/fixtures/avi/gray16le_rgb555.avi` | written by FFmpeg (`rawvideo`, `gray16le`): FFmpeg stores it as a 16-bit `BI_RGB` DIB, which is RGB 5-5-5 color, so it is refused (#1500) | 6,246 B | `69c51d0c9654883ca7c6722e339213c33d9228f3f9eb6419ca1b62cf4575995a` |
+| `tests/fixtures/avi/gray_y16_37x23x8.avi` | written by `tests/_avi_synth.py` (#1500, ADR-0160): FourCC `Y16`, 8 frames of 37 x 23, 16-bit little-endian gray, rows bottom-up and padded to 76 bytes, as ImageJ's AVI reader reads `Y16` | 14,408 B | `bc28839bf0a84a0bd705c9cdaf8882bfb9d9b66ea03c0eca86681eaaf212e4d5` |
+| `tests/fixtures/avi/gray_y16_37x23x8_reference.tif` | the seeded frames that the movie was written from, an uncompressed `uint16` TYX TIFF (no second reader decodes a 16-bit gray AVI here; see below) | 15,034 B | `97d15e4e12b578780acc46663d7463f5343f1f16ec5c778e425929339bf66bff` |
+
+**The 16-bit gray movie (#1500, ADR-0160)** was added on 2026-11-28 with the same FFmpeg, tifffile
+and NumPy, and every earlier file was reproduced byte for byte. Its frames are `frames16()` of the
+script (`default_rng(1500)`, 8 x 23 x 37 `uint16`, the first two pixels set to 0 and 65535). No
+second reader was available for its reference: FFmpeg 6.1.1 neither writes a `Y16` AVI (asked for
+`gray16le` `rawvideo` it writes the RGB 5-5-5 DIB above and warns that the file will be unreadable)
+nor decodes one (it reports the codec as unknown). Its layout is the one ImageJ's `AVI_Reader`
+reads for `Y16` (GitHub `imagej/ImageJ`, `master`, read on 2026-11-28): little-endian, rows
+bottom-up, each padded to 4 bytes. The reference is therefore the frames themselves, and
+`tests/test_movie_avi.py` checks the stored bytes of the file against that layout separately. A
+read of the movie in Fiji would supply the independent check; it has not been run.
 
 `tests/_avi_synth.py` writes the conformance movie and each other variant at test time. The frames
 are Tether's own, so every file keeps the REUSE blanket licence (`GPL-3.0-or-later`); FFmpeg's
