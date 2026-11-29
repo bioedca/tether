@@ -111,8 +111,10 @@ class ImportPage:
     extraction**, or is ``None`` to hide that button. ``write_blocked(feature)`` answers
     whether another background writer owns the project now (the shell's fit or correction
     pass), and reports it; the page asks it before each write, because such a writer
-    replaces the whole file when it finishes and would drop the change. Create this on the
-    main thread, after the ``QApplication``. The page is [`widget`][].
+    replaces the whole file when it finishes and would drop the change.
+    ``frame_time_changed`` is called after a frame time is given or confirmed, so the
+    shell gives its loaded traces the new value (#1517). Create this on the main thread,
+    after the ``QApplication``. The page is [`widget`][].
     """
 
     def __init__(
@@ -122,6 +124,7 @@ class ImportPage:
         window: Any = None,
         use_movie: Callable[[Path, dict[str, str]], None] | None = None,
         write_blocked: Callable[[str], bool] | None = None,
+        frame_time_changed: Callable[[], None] | None = None,
     ) -> None:
         from tether.gui.task_service import TaskService
 
@@ -129,6 +132,7 @@ class ImportPage:
         self._window = window
         self._use_movie = use_movie
         self._write_blocked = write_blocked
+        self._frame_time_changed = frame_time_changed
         self._relinking = False
         self._tasks = TaskService(poll_ms=_POLL_MS)
         self._entries: list[ImportEntry] = []
@@ -843,6 +847,8 @@ class ImportPage:
             self._say(f"Frame time not changed: {exc}")
             return False
         self._show_project()
+        if self._frame_time_changed is not None:
+            self._frame_time_changed()
         self._say(f"Frame time of {record.movie_id}: {record.seconds:g} s, {record.state}")
         return True
 

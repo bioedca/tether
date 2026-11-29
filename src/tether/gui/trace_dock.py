@@ -9,8 +9,8 @@ reimagined as Tether's curation surface, so it keeps the familiar conventions �
 **donor green / acceptor red / FRET blue** (the ``classic`` data colours of
 [`tether.gui.theme`][], which also colours the plots for the light or dark theme
 and redraws them when the theme changes), the FRET axis fixed to ``0–1``, the
-x-axis in **seconds** (from the linked ``/movies`` row's ``frame_time``, when the
-movie declares one) with a **frame-index toggle**, an idealization **step
+x-axis in **seconds** (from the movie's verified frame time in the #911 record,
+when it has one) with a **frame-index toggle**, an idealization **step
 overlay** drawn over the FRET panel, and a per-trace donor–acceptor
 **cross-correlation** panel (#363) — the curve
 [`tether.analysis.crosscorr.cross_correlation`][] returns for the displayed trace,
@@ -37,7 +37,7 @@ or ``pyqtgraph.mkQApp`` provides one).
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, Literal
 
 import numpy as np
@@ -131,6 +131,10 @@ class TraceView:
         molecule's stored ``frame_range`` (§5.1). Trace frame ``i`` is movie frame
         ``frame_offset + i``, the mapping the trace↔movie frame link uses (#366).
         ``0`` (the default) for a trace that starts at the movie's first frame.
+    movie_id
+        Optional ``/movies`` identity of the molecule's movie. Carried so the shell can
+        give the trace its movie's frame time again after it changes (#1517); ``None``
+        for a trace with no backing movie.
     """
 
     donor: np.ndarray
@@ -141,6 +145,7 @@ class TraceView:
     analysis_window: tuple[int, int] | None = None
     frame_offset: int = 0
     calibration_window: tuple[int, int] | None = None
+    movie_id: str | None = None
 
     def __post_init__(self) -> None:
         # Defensive copies (``np.array`` always copies), so the stored arrays never
@@ -682,6 +687,22 @@ class TraceDock:
 
         last = trace.n_frames - 1
         self._cursor_frame = 0 if self._cursor_frame is None else min(self._cursor_frame, last)
+        self._render()
+
+    def set_frame_time(self, frame_time: float | None) -> None:
+        """Give the shown trace a new ``frame_time`` and re-render (#1517).
+
+        Unlike [`set_trace`][], this keeps the idealization overlay and the windows: only
+        the time scale changes. ``None`` leaves the frame-index axis. Raises if no trace is
+        shown, or as [`TraceView`][] for a ``frame_time`` that is not finite and positive.
+        """
+        if self._trace is None:
+            raise RuntimeError("set_trace before its frame time")
+        self._trace = replace(self._trace, frame_time=frame_time)
+        self._time_checkbox.blockSignals(True)
+        self._time_checkbox.setEnabled(frame_time is not None)
+        self._time_checkbox.setChecked(self.time_mode == "seconds")
+        self._time_checkbox.blockSignals(False)
         self._render()
 
     def set_frame_cursor(self, frame: int) -> None:
