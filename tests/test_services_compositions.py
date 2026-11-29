@@ -1216,3 +1216,110 @@ def test_a_forced_save_gives_up_when_entries_keep_appearing(
     assert len(attempts) == compositions._GUARD_ATTEMPTS
     assert not os.path.lexists(out)
     assert [p for p in os.listdir(tmp_path) if p.endswith(".tmp")] == []
+
+
+@_posix_locks
+def test_where_locks_need_a_writable_descriptor_a_forced_save_still_sees_the_lock(
+    modelled, tmp_path, monkeypatch
+) -> None:
+    """Codex on PR #1552: on NFS, flock() is a byte-range lock and refuses a read-only fd.
+
+    The emulation below refuses an exclusive lock on a read-only descriptor with EBADF, as
+    Linux does where flock() is emulated with fcntl() locks. The forced save must still see
+    the running save's lock, rather than take EBADF for a file system without locks.
+    """
+    import errno
+    import fcntl
+    import os
+
+    from tether.services import compositions
+
+    class WritableOnly:
+        LOCK_EX, LOCK_NB = fcntl.LOCK_EX, fcntl.LOCK_NB
+
+        @staticmethod
+        def flock(fd, op):
+            if fcntl.fcntl(fd, fcntl.F_GETFL) & os.O_ACCMODE == os.O_RDONLY:
+                raise OSError(errno.EBADF, "Bad file descriptor")
+            return fcntl.flock(fd, op)
+
+    project, keys = modelled
+    out = tmp_path / "c.json"
+    late, early = _two(project, keys)
+    _no_hard_links(monkeypatch)
+    monkeypatch.setattr(compositions, "fcntl", WritableOnly)
+    real_replace = os.replace
+    forced: list = []
+
+    def forced_save_lands_first(src, dst, *args, **kwargs):
+        if not forced and os.fspath(dst) == os.fspath(out):
+            forced.append("ran")
+            try:
+                _save(out, project, [early], overwrite=True)
+            except RequestRefused as exc:
+                forced.append(exc)
+        return real_replace(src, dst, *args, **kwargs)
+
+    monkeypatch.setattr(os, "replace", forced_save_lands_first)
+    _save(out, project, [late])
+    assert len(forced) == 2 and "is being written by another save" in str(forced[1])
+    assert [s["label"] for s in json.loads(out.read_text(encoding="utf-8"))["series"]] == ["late"]
+
+
+def test_an_unexpected_lock_error_is_not_taken_for_a_file_system_without_locks(
+    monkeypatch, tmp_path
+) -> None:
+    """Only the errors that mean "no locks here" let a save go on unguarded."""
+    import errno
+    import os
+
+    from tether.services import compositions
+
+    class Refuses:
+        LOCK_EX, LOCK_NB = 2, 4
+
+        def __init__(self, code) -> None:
+            self.code = code
+
+        def flock(self, _fd, _op):
+            raise OSError(self.code, os.strerror(self.code))
+
+    fd = os.open(tmp_path / "f", os.O_WRONLY | os.O_CREAT, 0o644)
+    try:
+        monkeypatch.setattr(compositions, "fcntl", Refuses(errno.ENOLCK))
+        assert compositions._lock(fd)
+        monkeypatch.setattr(compositions, "fcntl", Refuses(errno.EBADF))
+        with pytest.raises(OSError, match="Bad file descriptor"):
+            compositions._lock(fd)
+    finally:
+        os.close(fd)
+
+
+@_posix_locks
+def test_a_reservation_this_process_may_not_write_is_still_guarded(
+    modelled, tmp_path, monkeypatch
+) -> None:
+    """The guard opens read-only where it may not write, and still sees a held lock."""
+    import fcntl
+    import os
+
+    project, _keys = modelled
+    out = tmp_path / "c.json"
+    holder = os.open(out, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)  # a running save
+    fcntl.flock(holder, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    real_open = os.open
+    refused: list = []
+
+    def not_writable(file, flags, *args, **kwargs):
+        if os.fspath(file) == os.fspath(out) and flags & os.O_ACCMODE == os.O_WRONLY:
+            refused.append(flags)
+            raise PermissionError(13, "Permission denied", os.fspath(file))
+        return real_open(file, flags, *args, **kwargs)
+
+    monkeypatch.setattr(os, "open", not_writable)
+    try:
+        with pytest.raises(RequestRefused, match="is being written by another save"):
+            _save(out, project, ["all"], overwrite=True)
+    finally:
+        os.close(holder)
+    assert refused and out.read_bytes() == b""

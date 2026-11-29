@@ -41,8 +41,8 @@ max_skipped = 77
 [jobs."test (windows-latest)"]
 min_collected = 4011
 # main's 53, plus two source-registry tests that replace an open file (#1356).
-# 63: plus the eight composition-save lock tests of #1543, which are POSIX only.
-max_skipped = 63
+# 65: plus the ten composition-save lock tests of #1543, which are POSIX only.
+max_skipped = 65
 
 [jobs."sidecar / parity"]
 min_collected = 26

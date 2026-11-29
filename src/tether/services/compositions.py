@@ -305,6 +305,16 @@ class _Busy(Exception):
     """The destination is an empty reservation that a running save still holds (#1543)."""
 
 
+#: The errors of ``flock`` that mean the file system has no such locks, so a save goes
+#: on without the guard (`_lock`); any other error is raised.
+_NO_LOCKS = frozenset(
+    code
+    for code in (
+        getattr(errno, name, None) for name in ("ENOLCK", "EOPNOTSUPP", "ENOTSUP", "ENOSYS")
+    )
+    if code is not None
+)
+
 #: How many times a forced save looks at the destination again after an entry appears
 #: there between its look and its publish (`_replace_unless_reserved`).
 _GUARD_ATTEMPTS = 3
@@ -316,7 +326,11 @@ def _lock(fd: int) -> bool:
     The lock is what tells a live reservation from an abandoned one: the save that made
     it holds the lock until its replace is done, and the kernel releases it when that
     process ends, however it ends. Where there are no such locks (Windows, or a file
-    system that refuses them) no lock is taken and the answer is ``True``, as before #1543.
+    system that refuses them: `_NO_LOCKS`) no lock is taken and the answer is ``True``,
+    as before #1543. Any other error is raised rather than read as "no locks", so a
+    lock the call could not take is never mistaken for one nobody holds (Codex on
+    PR #1552: on NFS, where ``flock`` is a byte-range lock, a read-only descriptor
+    gets ``EBADF``).
     """
     if fcntl is None:
         return True
@@ -324,9 +338,26 @@ def _lock(fd: int) -> bool:
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:  # another descriptor holds it
         return False
-    except OSError:  # no lock support on this file system
-        return True
+    except OSError as exc:
+        if exc.errno in _NO_LOCKS:  # no lock support on this file system
+            return True
+        raise
     return True
+
+
+def _open_to_lock(path: Path) -> int:
+    """Open ``path`` without following a link, writable where possible, to lock it.
+
+    Where ``flock`` is emulated with byte-range locks (NFS on Linux), an exclusive lock
+    needs a descriptor open for writing. Opening for writing changes nothing in the
+    file (no truncation); read-only is the fallback for a file this process may not
+    write, where the lock works on a local file system.
+    """
+    flags = os.O_NONBLOCK | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        return os.open(path, os.O_WRONLY | flags)
+    except PermissionError:
+        return os.open(path, os.O_RDONLY | flags)
 
 
 def _temporary(path: Path) -> tuple[int, Path]:
@@ -453,7 +484,7 @@ def _replace_unless_reserved(tmp: Path, path: Path) -> bool:
         return False
     for _ in range(_GUARD_ATTEMPTS):
         try:
-            fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_NOFOLLOW", 0))
+            fd = _open_to_lock(path)
         except FileNotFoundError:
             try:
                 return _publish_new(tmp, path)
