@@ -296,7 +296,13 @@ a fork.
    first line of its commit message says which. For a removal, the rest of the message is the
    comment, if it has one. Check that the comment is on the pull request before you delete the
    ref, because nothing writes it once the ref is gone. For a merge, check whether the pull
-   request merged. If it did not, you can join it again after you delete the ref.
+   request merged. If it did not, its pinned head may still carry the queue's `success`. A
+   direct merge of that head would then pass the required status (#1565). Check the `merge-queue`
+   status on that head before you delete the ref. While it reads `success`, keep the ref. A run
+   in mode `on` writes `pending` on the head before it gives the request back, and it keeps the
+   ref while that write fails. Where no such run can happen, push a commit to the pull request
+   first: the new head carries no status of the queue. After you delete the ref, you can join the
+   pull request again.
 
 ## Maintainer setup
 

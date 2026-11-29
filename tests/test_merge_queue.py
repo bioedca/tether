@@ -1384,3 +1384,32 @@ def test_a_later_run_that_puts_a_merge_back_withdraws_its_success_first(
         run_on(world)
 
     assert seen == ["pending"] and not world.merged
+
+
+def test_a_status_write_that_keeps_failing_keeps_the_take_until_it_succeeds(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    head = world.join(1, {"a.txt": "a\n"})
+    run_on(world)
+    world.pass_candidates()
+    monkeypatch.setattr(world.github, "main_commit", Mock(side_effect=SystemExit("killed")))
+    with pytest.raises(SystemExit):  # the run dies between the success and the merge call
+        run_on(world)
+    monkeypatch.undo()
+    monkeypatch.setattr(
+        world.github, "set_status", Mock(side_effect=mq.QueueError("POST /statuses failed"))
+    )
+
+    for _ in range(2):  # GitHub keeps refusing: the take stays, nothing merges or goes back
+        with pytest.raises(mq.QueueError, match="POST /statuses failed"):
+            run_on(world)
+        assert world.origin_ref("refs/merge-queue/pending/pr-1") and not world.merged
+        assert world.origin_ref("refs/merge-queue/pr-1") is None
+    assert _last_status(world, head) == "success", "nothing could withdraw it"
+    monkeypatch.undo()
+    before = len(world.statuses)
+
+    run_on(world)
+
+    after = [state for commit, state, _ in world.statuses[before:] if commit == head]
+    assert after[0] == "pending" and world.merged, "withdrawn first, then judged and merged"
