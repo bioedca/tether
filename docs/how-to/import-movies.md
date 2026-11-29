@@ -97,8 +97,8 @@ To link a moved file again:
 Tether reads the whole file and compares its checksum with the checksum that the project
 holds. Tether links the file only when the two are equal. A large movie takes some time to
 read, and the window stays live while Tether reads it.
-When Tether links a movie again, the movie list of **Curate and correct** shows the movie from
-its new place at once. This is also true when **Curate and correct** shows beside the Import dock.
+When Tether links a movie again, **Curate and correct** lists the movie from its new place at
+once. This is also true when **Curate and correct** shows beside the Import dock.
 
 To give a missing frame time:
 
