@@ -9,8 +9,12 @@ and the maintainer, who sets up the App and the mode. To join or leave, you need
 the repository. Users do not need this page. The decision is
 [ADR-0135](../adr/0135-a-merge-queue-of-our-own-tests-each-pull-request-on-the-ones-ahead-of-it.md).
 
-The tree that lands on `main` passes every required check first, and one bad pull request delays
-only the ones behind it. In `observe` mode the queue tests candidates and prints a plan, and writes
+When the queue merges a head onto the `main` it tested, the tree that lands passes every required
+check first. A head merged directly while it carries the queue's `success` is not covered by that.
+Nor is a head merged onto a `main` that moved before the merge call (see [the merge](#the-merge)).
+One bad pull request delays only the ones behind it.
+
+In `observe` mode the queue tests candidates and prints a plan, and writes
 no status, comment, label or merge. In `on` mode it also judges the candidates, merges the front of
 the train and removes a pull request that cannot merge. The queue tolerates a `main` that
 moves without it, and builds the train again from the new `main`.
@@ -89,9 +93,19 @@ come from a pull request ahead. Until then it is `pending`.
 ## The merge
 
 When the front candidate passed, the queue takes the request (see
-[the take](#join-and-leave)) and sets the status `merge-queue` to `success` on the pinned head. It
-reads `main` again, and when `main` moved after the verdict, it puts the request back and builds
-the train again instead of merging. Otherwise it squash-merges the pull request through the API with `sha` equal to
+[the take](#join-and-leave)) and sets the status `merge-queue` to `success` on the pinned head.
+Then it reads `main` again. When `main` moved after the verdict, the queue sets the status back to
+`pending` first. It then puts the request back and builds the train again instead of merging.
+
+When reading `main` or the merge call fails, the queue also sets `pending` before the run stops.
+A later run may find the take unfinished and the pull request not merged. That run also sets
+`pending` before it puts the request back (#1565). So a head normally carries the queue's
+`success` only in the instant before the merge call. A run killed in that instant, or one whose
+`pending` write also fails, leaves the `success` until a later run withdraws it. A failed
+`pending` write fails the run, and after a failed read of `main` or merge call its error names
+both failures.
+
+Otherwise the queue squash-merges the pull request through the API with `sha` equal to
 the pinned head. The
 title is `<pull request title> (#N)` and the message is the squash message of the join. A push
 after the join makes GitHub refuse. The commit of the pending ref records the candidate that passed
@@ -159,12 +173,17 @@ pending merge without comparing the trees. So before the workflow runs an earlie
 script, check that no `refs/merge-queue/pending/pr-N` holds a merge. If one does, let a run of this
 revision finish it first.
 
-**The base window stays open until #1269.** `main` can still move in the instant between the
-last read of `main` and `PUT /pulls/N/merge`, because the merge API does not pin the base. Then an
-untested tree lands on `main`. The queue detects it after the merge, as above, but cannot stop it.
-The maintainer decided (2026-11-27, #1480) that the queue's code does not close this window.
-Issue #1269 closes it: when every merge to `main` goes through the queue, no direct merge can land
-in that instant.
+**The base window is narrowed to one instant, not closed.** `main` can still move in the instant
+between the last read of `main` and `PUT /pulls/N/merge`, because the merge API does not pin the
+base. Then an untested tree lands on `main`. The queue detects it after the merge, as above, but
+cannot stop it. The maintainer decided (2026-11-27, #1480) that the queue's code does not close
+this window.
+
+The required `merge-queue` status (#1269, ADR-0159) refuses a direct merge of any head without the
+queue's `success`. After #1565 that `success` normally stays on a head only in the same instant.
+A run killed there, or one whose `pending` write also fails, leaves it until a later run withdraws
+it. In that instant an actor who already has merge permission can still merge the head directly.
+The status binds who posts it, not who merges.
 
 ## A removal and the rejoin
 
@@ -278,7 +297,13 @@ a fork.
    first line of its commit message says which. For a removal, the rest of the message is the
    comment, if it has one. Check that the comment is on the pull request before you delete the
    ref, because nothing writes it once the ref is gone. For a merge, check whether the pull
-   request merged. If it did not, you can join it again after you delete the ref.
+   request merged. If it did not, its pinned head may still carry the queue's `success`. A
+   direct merge of that head would then pass the required status (#1565). Check the `merge-queue`
+   status on that head before you delete the ref. While it reads `success`, keep the ref. A run
+   in mode `on` writes `pending` on the head before it gives the request back, and it keeps the
+   ref while that write fails. Where no such run can happen, push a commit to the pull request
+   first: the new head carries no status of the queue. After you delete the ref, you can join the
+   pull request again.
 
 ## Maintainer setup
 
