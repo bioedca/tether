@@ -11,6 +11,7 @@ spots repeated, the acceptor copy one pixel to the right of each donor spot.
 
 from __future__ import annotations
 
+import dataclasses
 import json
 from pathlib import Path
 
@@ -254,3 +255,80 @@ def test_an_unknown_adapter_name_is_refused_before_any_movie_is_read(
     assert _import(str(movie), "--into", str(project), "--adapter", "NOPE") == 1
     assert "no such reader" in capsys.readouterr().err
     assert not project.exists()
+
+
+def test_a_tdat_beside_a_detection_choice_is_refused() -> None:
+    request = ImportRequest(
+        movies=("a.tif",), into="p.tether", tdat="x.tdat", detection_mode="wavelet"
+    )
+    with pytest.raises(RequestRefused, match="--tdat"):
+        run_service(request)
+
+
+def test_a_movie_of_a_new_size_is_appended_without_hashing_the_project(
+    tmp_path: Path, capsys
+) -> None:
+    project = tmp_path / "exp.tether"
+    assert _import(str(_movie(tmp_path / "a.tif")), "--into", str(project)) == 0
+    donor, acceptor = _channel(_DONOR), _channel(_DONOR + [1.0, 0.0])
+    other = tmp_path / "long.tif"
+    stack = np.ascontiguousarray(
+        np.broadcast_to(np.hstack([donor, acceptor]), (16, *_HALF[:1], 2 * _HALF[1])),
+        dtype=">u2",
+    )
+    tifffile.imwrite(other, stack, photometric="minisblack", byteorder=">")
+    capsys.readouterr()
+    assert _import(str(other), "--into", str(project)) == 0
+    assert "Imported long.tif" in capsys.readouterr().out
+    assert len(_movie_ids(project)) == 2
+
+
+def _frame_time_note(tmp_path: Path, capsys) -> str:
+    movie = _movie(tmp_path / "a.tif")
+    project = tmp_path / "exp.tether"
+    assert _import(str(movie), "--into", str(project), "--frame-time", "0.05", "--json") == 0
+    (imported,) = json.loads(capsys.readouterr().out)["imported"]
+    return imported["note"]
+
+
+def test_a_frame_time_the_file_records_is_kept(tmp_path: Path, capsys, monkeypatch) -> None:
+    from tether.services import movie_import
+
+    real = movie_import.read_frame_times
+
+    def from_the_file(project):
+        return tuple(
+            dataclasses.replace(t, seconds=0.1, origin="file", verified=True) for t in real(project)
+        )
+
+    monkeypatch.setattr(movie_import, "read_frame_times", from_the_file)
+    assert "the file records a frame time of 0.1 s, which is kept" in _frame_time_note(
+        tmp_path, capsys
+    )
+
+
+def test_a_frame_time_that_cannot_take_the_lock_is_a_note(
+    tmp_path: Path, capsys, monkeypatch
+) -> None:
+    from tether.project.core import Project
+    from tether.project.lock import LockError
+
+    def held(self, **_kwargs):
+        raise LockError("another writer holds the project")
+
+    monkeypatch.setattr(Project, "acquire_lock", held)
+    note = _frame_time_note(tmp_path, capsys)
+    assert note == "--frame-time was not recorded: another writer holds the project"
+
+
+def test_a_frame_time_the_store_refuses_is_a_note(tmp_path: Path, capsys, monkeypatch) -> None:
+    from tether.services import movie_import
+    from tether.services.base import CommandFailed
+
+    def refused(_project, _movie_id, _seconds):
+        raise CommandFailed("the store refused it")
+
+    monkeypatch.setattr(movie_import, "give_frame_time", refused)
+    assert (
+        _frame_time_note(tmp_path, capsys) == "--frame-time was not recorded: the store refused it"
+    )
