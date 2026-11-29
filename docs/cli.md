@@ -833,7 +833,7 @@ read-only:
 | `exists: will resume at` a stage | holds some stages, and the run does the others |
 | `exists, incomplete:` | holds no finished extraction, and only `--overwrite` replaces it |
 | `exists, over the gate:` | holds an extraction that `--policy fail` rejects |
-| `exists, extracted from <movie>: will fail` | holds the extraction of another movie, such as `x.tif` when the movie is `x.sif`; the run refuses it with or without `--overwrite` |
+| `exists, extracted from <movie>: will fail` | holds the extraction of another movie, such as `x.tif` when the movie is `x.sif`; the run refuses it with or without `--overwrite`, unless `--policy fail` rejects it first (then the line says `exists, over the gate:`) |
 
 The plan makes the same checksum comparison as the run
 ([output names](#output-names-when-two-movies-have-the-same-file-name)). So it never promises

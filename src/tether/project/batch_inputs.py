@@ -409,9 +409,12 @@ def describe_checkpoint(
     With ``movie``, a saved extraction counts only when it was made from that movie,
     decided by the run's own identity check (the content checksum in ``/movies/table``,
     #1538): one recorded from another movie of the same stem fails, with or without
-    ``--overwrite``, and the line names the recorded movie (#1549). The project file is
-    opened read-only. ``movie`` is hashed only when the project records a movie of its
-    size; without ``movie`` no movie is read and no identity is checked.
+    ``--overwrite``, and the line names the recorded movie (#1549). As in the run, this
+    applies to an extraction the gate accepts: under ``policy="fail"`` an extraction over
+    its gate is never identity-checked, so it fails again by the gate, or is extracted
+    again with ``--overwrite``. The project file is opened read-only. ``movie`` is hashed
+    only when the project records a movie of its size; without ``movie`` no movie is read
+    and no identity is checked.
     """
     from tether.project import batch  # noqa: PLC0415 - h5py only when an output exists
 

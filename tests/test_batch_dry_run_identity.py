@@ -157,3 +157,27 @@ def test_an_unreadable_identity_plans_a_failure_not_a_skip(
 
     assert action.startswith("exists, will fail: cannot confirm which movie")
     assert "disk went away" in action
+
+
+@pytest.mark.parametrize(
+    ("overwrite", "expected"),
+    [
+        (False, "exists, over the gate: extract will fail again (policy=fail)"),
+        (True, "exists, over the gate: will be extracted again (--overwrite)"),
+    ],
+)
+def test_an_over_gate_checkpoint_under_policy_fail_plans_the_gate_not_the_identity(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, overwrite: bool, expected: str
+) -> None:
+    # As in the run, the gate decides first under --policy fail: a rejected checkpoint is
+    # never identity-checked, so --overwrite extracts it again whoever's it was.
+    _, out = _checkpoint(tmp_path)
+    other = _movie(tmp_path / "dir2", "x.sif", b"a different movie")
+    monkeypatch.setattr(batch, "_stored_extraction_is_over_gate", lambda _path: True)
+
+    def never(_path: Path, _selected: Path) -> str | None:
+        raise AssertionError("a checkpoint the gate rejects is not identity-checked")
+
+    monkeypatch.setattr(batch, "_checkpoint_movie_mismatch", never)
+
+    assert _action(other, out, policy="fail", overwrite=overwrite) == expected
