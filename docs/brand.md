@@ -50,8 +50,7 @@ type the word again in a font. Use the files.
 The small lockup puts the small mark to the left of the word TETHER. The small mark has five
 dots and two wavefronts. The word has the same size and the same position as in the lockup.
 
-Use the small lockup when the mark is 21 px to 32 px high. Use the lockup when the mark is
-larger than 32 px.
+Use the small lockup when the mark is 21 px to 32 px high.
 
 ## Small sizes
 
