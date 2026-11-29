@@ -15,7 +15,16 @@ import json
 from collections.abc import Callable
 from typing import Any
 
-from tether.services import approve, batch, compositions, extract, idealize, maps, reextract
+from tether.services import (
+    approve,
+    batch,
+    compositions,
+    extract,
+    idealize,
+    import_movies,
+    maps,
+    reextract,
+)
 from tether.services.base import Request, RequestError, request_from_mapping
 
 __all__ = [
@@ -76,6 +85,13 @@ COMMANDS: tuple[ServiceCommand, ...] = (
         result_type=batch.BatchResult,
         run=batch.run,
         summary="run the extract -> correct -> idealize pipeline over many movies",
+    ),
+    ServiceCommand(
+        name="import",
+        request_type=import_movies.ImportRequest,
+        result_type=import_movies.ImportResult,
+        run=import_movies.run,
+        summary="append movies to a .tether project with extraction, and print their sources",
     ),
     ServiceCommand(
         name="idealize",

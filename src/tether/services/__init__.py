@@ -37,6 +37,7 @@ from tether.services.compositions import (
 )
 from tether.services.extract import ExtractRequest, ExtractResult
 from tether.services.idealize import IdealizeRequest, IdealizeResult, SidecarUnavailable
+from tether.services.import_movies import ImportRequest, ImportResult
 from tether.services.maps import (
     MapCheckRequest,
     MapCheckResult,
@@ -73,6 +74,8 @@ __all__ = [
     "ExtractResult",
     "IdealizeRequest",
     "IdealizeResult",
+    "ImportRequest",
+    "ImportResult",
     "ExtractionFields",
     "ExtractionProfile",
     "MapCheckRequest",
