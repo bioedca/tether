@@ -153,7 +153,9 @@ def run(request: MapCreateRequest, *, approvals: Any = None) -> MapCreateResult:
     ([`ApprovalStop`][tether.services.recipe.ApprovalStop]) once the map and its report
     are written. A resumed run finds the map at ``output`` and goes on from it, without
     fitting again, once it is accepted; with ``overwrite`` too, when the run resumes the
-    attempt that stopped at that map (``ApprovalGate.stopped_at``, #1536).
+    attempt that stopped at that map (``ApprovalGate.stopped_at``, #1536). That check and
+    the resume use one read of ``output``, and a stopped map that was replaced since fails
+    the run rather than being fitted again (#1618).
     """
     import warnings
     from uuid import uuid4
@@ -172,14 +174,19 @@ def run(request: MapCreateRequest, *, approvals: Any = None) -> MapCreateResult:
         raise CommandFailed(f"the map file must end in .npz, got {output.name!r}")
     gate = approvals if request.project else None
     actor = _check_acceptance(request, approvals)
-    if output.exists() and (not request.overwrite or _resumes_stop(request, gate, output)):
+    # One read of the output both decides the resume and is what it goes on with (#1618).
+    stopped = _resumes_stop(request, gate, output) if request.overwrite else None
+    if output.exists() and (not request.overwrite or stopped is not None):
         if gate is None:
             raise CommandFailed(f"output exists: {output} (use --overwrite)")
-        try:  # a resumed recipe run: the map of the stopped run is at output
-            content = output.read_bytes()
-            asset = load_map_asset(output, content=content)
-        except (MapFileError, OSError) as exc:
-            raise CommandFailed(f"output exists: {output}: {exc}") from exc
+        if stopped is not None:
+            content, asset = stopped
+        else:
+            try:  # a resumed recipe run: the map of the stopped run is at output
+                content = output.read_bytes()
+                asset = load_map_asset(output, content=content)
+            except (MapFileError, OSError) as exc:
+                raise CommandFailed(f"output exists: {output}: {exc}") from exc
         # Only a map this very request made, with its own report, is the stopped run's.
         differs = _differs(asset, request, output, report)
         if differs:
@@ -260,24 +267,40 @@ def run(request: MapCreateRequest, *, approvals: Any = None) -> MapCreateResult:
     return _result(asset, output, report, png, accepted)
 
 
-def _resumes_stop(request: MapCreateRequest, gate: ApprovalGate | None, output: Path) -> bool:
-    """Whether this run resumes the step's attempt that stopped at the map now at ``output``.
+def _resumes_stop(
+    request: MapCreateRequest, gate: ApprovalGate | None, output: Path
+) -> tuple[bytes, MapAsset] | None:
+    """Return the read of ``output`` to go on from when this run resumes the stop at it.
 
     An ``overwrite`` step fits again, except when ``--resume`` goes on with the attempt
     that stopped at ``map.accept`` for that very map: fitting again would give a new map
-    id and replace the evidence a person was asked to review (#1536).
+    id and replace the evidence a person was asked to review (#1536). The output is read
+    once, and the stopped subject is checked against that read, which the resume then
+    goes on with: a second read could find a map another writer put there since (#1618).
+    When the run's checkpoint keeps a stop at ``map.accept`` for another map, the map at
+    ``output`` replaced the stopped one, and the run fails rather than fitting again.
+    Return ``None`` when the run does not resume a stop at the map at ``output``.
     """
     from tether.imaging.calibrate import MapFileError  # noqa: PLC0415
     from tether.imaging.map_asset import load_map_asset  # noqa: PLC0415
 
     stopped_at = getattr(gate, "stopped_at", None)
-    if stopped_at is None or not request.project:
-        return False
+    if stopped_at is None or not request.project or not output.exists():
+        return None
     try:
-        subject = load_map_asset(output).map_id
+        content = output.read_bytes()
+        asset = load_map_asset(output, content=content)
     except (MapFileError, OSError):
-        return False  # not a map this run can go on from; overwrite replaces it
-    return bool(stopped_at(request.project, MAP_ACCEPT, subject))
+        return None  # not a map this run can go on from; overwrite replaces it
+    if stopped_at(request.project, MAP_ACCEPT, asset.map_id):
+        return content, asset
+    stop = getattr(gate, "stopped", None)
+    if isinstance(stop, tuple) and len(stop) == 2 and stop[0] == MAP_ACCEPT:
+        raise CommandFailed(
+            f"the map at {output} is {asset.map_id}, not {stop[1]}, the map this run "
+            "stopped at; it was replaced since the stop, so the run does not fit again"
+        )
+    return None
 
 
 def _check_acceptance(request: MapCreateRequest, approvals: ApprovalGate | None) -> str:
