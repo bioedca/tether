@@ -113,7 +113,9 @@ class ImportPage:
     pass), and reports it; the page asks it before each write, because such a writer
     replaces the whole file when it finishes and would drop the change.
     ``frame_time_changed`` is called after a frame time is given or confirmed, so the
-    shell gives its loaded traces the new value (#1517). Create this on the main thread,
+    shell gives its loaded traces the new value (#1517). ``relinked`` is called after a
+    ``movie`` source is linked again and the registry holds its new path, so the shell
+    reads its movies again whatever section shows (#1562). Create this on the main thread,
     after the ``QApplication``. The page is [`widget`][].
     """
 
@@ -125,6 +127,7 @@ class ImportPage:
         use_movie: Callable[[Path, dict[str, str]], None] | None = None,
         write_blocked: Callable[[str], bool] | None = None,
         frame_time_changed: Callable[[], None] | None = None,
+        relinked: Callable[[], object] | None = None,
     ) -> None:
         from tether.gui.task_service import TaskService
 
@@ -133,6 +136,7 @@ class ImportPage:
         self._use_movie = use_movie
         self._write_blocked = write_blocked
         self._frame_time_changed = frame_time_changed
+        self._on_relinked = relinked
         self._relinking = False
         self._tasks = TaskService(poll_ms=_POLL_MS)
         self._entries: list[ImportEntry] = []
@@ -822,6 +826,12 @@ class ImportPage:
         else:
             self._say(f"Not linked: {outcome.error}")
         self._show_project()
+        if (
+            outcome.state is TaskState.DONE
+            and outcome.value.role == "movie"
+            and self._on_relinked is not None
+        ):
+            self._on_relinked()
 
     def give_frame_time(self, movie_id: str, seconds: float) -> bool:
         """Record ``seconds`` as the frame time of ``movie_id``: from you, not verified."""

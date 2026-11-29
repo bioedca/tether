@@ -610,6 +610,15 @@ def _is_extracted(path: Path) -> bool:
     return _group_present(path, f"/{_SETTINGS_GROUP}/{_EXTRACTION_SETTINGS}")
 
 
+def _printable(text: str) -> str:
+    """Escape each nonprinting character of ``text``; printable text is returned as is."""
+    if text.isprintable():
+        return text
+    return "".join(
+        ch if ch.isprintable() else ch.encode("unicode_escape").decode("ascii") for ch in text
+    )
+
+
 def _checkpoint_movie_mismatch(path: Path, movie: Path) -> str | None:
     """Name the movie an extraction checkpoint records when it is not ``movie`` (#1538).
 
@@ -620,6 +629,10 @@ def _checkpoint_movie_mismatch(path: Path, movie: Path) -> str | None:
     ``None`` when it does, or when no row records a checksum (nothing to compare, the
     pre-#1538 acceptance), else the recorded ``uri`` of the other movie(s). A read
     failure raises, so the caller never reads it as a hit.
+
+    The names are shown with any nonprinting character escaped (#1616): both the run's
+    extract error and the dry-run plan line print this text, and a stored ``uri`` holding
+    a line break or a terminal control sequence must not reach the terminal as is.
     """
     import h5py  # noqa: PLC0415
 
@@ -629,7 +642,7 @@ def _checkpoint_movie_mismatch(path: Path, movie: Path) -> str | None:
     with h5py.File(path, "r") as f:
         movies = f.get("movies")
         rows = movies[TABLE][:] if movies is not None and TABLE in movies else []
-    recorded = [_as_text(row["uri"]) or "?" for row in rows if _as_text(row["sha256"])]
+    recorded = [_printable(_as_text(row["uri"])) or "?" for row in rows if _as_text(row["sha256"])]
     if not recorded or _find_movie_in_project(path, movie) is not None:
         return None
     return ", ".join(recorded)
