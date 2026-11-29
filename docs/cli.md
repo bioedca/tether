@@ -797,9 +797,10 @@ earlier file is in.
 
 ### Check a batch before it runs (`--dry-run`)
 
-`--dry-run` prints the plan and exits `0`. It reads no movie, creates no folder and writes no
-file. [With `--into`](#every-movie-into-one-project-into), it can read a movie to hash it. It
-prints these lines:
+`--dry-run` prints the plan and exits `0`. It creates no folder and writes no file. It reads a
+movie only to hash it. It does so when the output project of the movie exists and records a
+movie of the same size, and [with `--into`](#every-movie-into-one-project-into). It prints
+these lines:
 
 - one line for each movie, with its output project and what the run would do with it,
 - the settings,
@@ -807,7 +808,7 @@ prints these lines:
 - whether a sidecar interpreter was found.
 
 ```text
-Batch plan (dry run): 3 movie(s) into projects; no movie was read and nothing was written
+Batch plan (dry run): 3 movie(s) into projects; nothing was written (a movie is read only to hash it, when its existing output project records a movie of its size)
   data/day1/movie_010.tif -> projects/day1__movie_010.tether  [new]
   data/day1/movie_011.tif -> projects/movie_011.tether  [exists, complete: will be skipped]
   data/day2/movie_010.tif -> projects/day2__movie_010.tether  [exists: will resume at idealize]
@@ -834,6 +835,12 @@ read-only:
 | `exists: will resume at` a stage | holds some stages, and the run does the others |
 | `exists, incomplete:` | holds no finished extraction, and only `--overwrite` replaces it |
 | `exists, over the gate:` | holds an extraction that `--policy fail` rejects |
+| `exists, extracted from <movie>: will fail` | holds the extraction of another movie, such as `x.tif` when the movie is `x.sif`; the run refuses it with or without `--overwrite`, unless `--policy fail` rejects it first (then the line says `exists, over the gate:`) |
+
+The plan makes the same checksum comparison as the run
+([output names](#output-names-when-two-movies-have-the-same-file-name)). So it never promises
+to skip or resume a checkpoint that the run refuses. The same movie moved to another folder
+keeps its plan.
 
 The dry run reports a refusal to start as the run would, with exit code `2`. A movie argument
 that gives no movie is one refusal. A profile `channel_layout` beside `--tmap` is another,
