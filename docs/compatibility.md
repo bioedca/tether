@@ -31,8 +31,8 @@ If that describes your setup, Tether fits. If any of *ALEX/PIE*, *stoichiometry*
 
 If your movies are in a vendor container (`.avi`), export them to uncompressed TIFF
 first, and Tether reads them. Tether reads a ZEISS `.czi` movie of one channel, a cellSens
-`.vsi` movie, an Andor `.sif` movie of raw counts, a MASH-FRET `.sira` movie and an uncompressed
-8-bit or 16-bit gray `.avi` movie. It extracts each as it extracts a TIFF (see
+`.vsi` movie, an Andor `.sif` movie of raw counts and a MASH-FRET `.sira` movie. It also reads an
+uncompressed 8-bit or 16-bit gray `.avi` movie. It extracts each as it extracts a TIFF (see
 [Movie containers](reference/movie-containers.md)).
 Tether reads a current ND2 movie with its own reader, and it extracts the movie as it extracts a
 TIFF (see [ND2 movies](#nd2-movies)).

@@ -33,9 +33,11 @@ Extraction (the application, `tether extract` and `tether batch`) reads TIFF, CZ
 cellSens VSI, SIF, SIRA and AVI ([ADR-0149](../adr/0149-extraction-reads-every-registered-reader-through-read-frames.md)).
 A CZI movie and the TIFF of the same frames extract to the same traces, bit for bit (#1390). So do
 a SIF movie and its TIFF (#1497). So do a SIRA movie of whole counts and its TIFF, with
-negative counts or without (#1498). So do an AVI movie and its TIFF, for each AVI file the reader
-reads: 8-bit gray frames in a DIB, stored bottom-up or top-down, or under the FourCC `Y800`, and
-16-bit gray frames under `Y16` (#1499).
+negative counts or without (#1498).
+
+An AVI movie and its TIFF extract to the same traces, bit for bit, too (#1499). This holds for each AVI
+file the reader reads. Those are 8-bit gray frames in a DIB, bottom-up or top-down, or under the
+FourCC `Y800`, and 16-bit gray frames under `Y16`.
 
 MASH-FRET stores a SIRA frame with negative values with an offset (see [SIRA](#sira)). Tether
 takes the offset off in 32-bit float arithmetic. For whole counts this gives back each value bit
