@@ -1054,7 +1054,12 @@ policy stops after it wrote the map and its report.
 When a person accepts the map, `tether run
 RECIPE --resume` goes on with the map that is already there: it does not fit it again. Tether
 takes that map only when the same request made it. The bead file, the frames, the settings, the
-report and its PNG must all match it, or the step fails as `output exists`.
+report and its PNG must all match it, or the step fails as `output exists`. A step with
+`overwrite: true` fits the map again on a new run. A `--resume` of the attempt that stopped at
+`map.accept` goes on with the map it stopped at. The map a person reviewed is not replaced.
+
+The step stores its job in its `project`. **Save as recipe** keeps the step, and `tether approve`
+of the map that a recipe stopped at records the sha256 and the version of that recipe.
 
 The approval holds
 only for the evidence that it recorded. If the report or the PNG changed since, the step fails.
@@ -1112,6 +1117,10 @@ checks that `tether extract --map` runs. The frames of the movie, after their
 the map. Then the [reuse check](#reuse-a-map-file) compares the pixel size of the movie, which
 it reads from the movie file, with the map's. It also compares the optics text of the movie
 (`--optics`) with the map's.
+
+The check reads only the movie's metadata and frame size, never its frames. So an ND2 or CZI movie
+is not copied to a temporary file. A movie that extraction does not read is refused, as extraction
+refuses it.
 
 A field that the map or the movie does not give is not compared, and the command lists it. The
 movie gives no channel layout of its own, so the layout is never compared. The date of the map is
@@ -1197,13 +1206,13 @@ tether run [-h] [--dry-run] [--resume] recipe
 as a job stored in the project that the step writes:
 
 - the `output` of `extract`,
-- the `project` of `reextract` and of `idealize`,
+- the `project` of `reextract`, of `idealize` and of `map`,
 - the `into` of `batch`.
 
 The one part of the job names the recipe by the SHA-256 of its text, and the step by its number.
 Tether also records progress in its per-user state, for the path and the contents of the recipe.
-This includes the successful steps that write no single project, such as `map`, or `batch`
-without `into`. The run stops at the first failed step. A count-only extraction records progress
+This includes the successful steps that write no single project, such as `map` without
+`project`, or `batch` without `into`. The run stops at the first failed step. A count-only extraction records progress
 in the recipe checkpoint, and does not change the named project.
 
 **How `--resume` continues.** A run without `--resume` starts a new checkpoint. `--resume` tries
