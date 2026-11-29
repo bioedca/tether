@@ -59,7 +59,7 @@ Chosen option: **2**, by the maintainer on 2026-11-19 (#1269).
   later run that finds the take unfinished does the same. In the instant between the `success`
   and the queue's own merge call, an actor who already has merge permission can still merge that
   one head outside the queue, onto a `main` it was not tested against. A run killed in that
-  instant, or one whose `pending` write also fails (that run then fails naming both errors),
+  instant, or one whose `pending` write also fails (that run then fails on the error),
   leaves the `success` until a later run withdraws it. So the base window of ADR-0135 is narrowed to
   that instant on a head the queue just passed, not closed: the status binds who may *post* it,
   not who merges. The contract claims no more.

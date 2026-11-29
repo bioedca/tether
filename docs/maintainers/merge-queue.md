@@ -102,7 +102,8 @@ A later run may find the take unfinished and the pull request not merged. That r
 `pending` before it puts the request back (#1565). So a head normally carries the queue's
 `success` only in the instant before the merge call. A run killed in that instant, or one whose
 `pending` write also fails, leaves the `success` until a later run withdraws it. A failed
-`pending` write fails the run with an error that names both failures.
+`pending` write fails the run, and after a failed read of `main` or merge call its error names
+both failures.
 
 Otherwise the queue squash-merges the pull request through the API with `sha` equal to
 the pinned head. The
