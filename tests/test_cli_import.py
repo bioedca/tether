@@ -230,3 +230,27 @@ def test_a_profile_cannot_be_combined_with_an_extraction_flag(tmp_path: Path, ca
 def test_the_service_refuses_an_empty_movie_list() -> None:
     with pytest.raises(RequestRefused, match="at least one movie"):
         run_service(ImportRequest(movies=(), into="p.tether"))
+
+
+def test_an_adapter_mismatch_fails_that_movie_and_the_next_is_appended(
+    tmp_path: Path, capsys
+) -> None:
+    bad = tmp_path / "bad.tif"
+    bad.write_bytes(b"not a movie")
+    good = _movie(tmp_path / "b.tif")
+    project = tmp_path / "exp.tether"
+    assert _import(str(bad), str(good), "--into", str(project), "--adapter", "TIFF") == 1
+    out = capsys.readouterr().out
+    assert "Not imported bad.tif:" in out
+    assert "Imported b.tif" in out
+    assert len(_movie_ids(project)) == 1
+
+
+def test_an_unknown_adapter_name_is_refused_before_any_movie_is_read(
+    tmp_path: Path, capsys
+) -> None:
+    movie = _movie(tmp_path / "a.tif")
+    project = tmp_path / "exp.tether"
+    assert _import(str(movie), "--into", str(project), "--adapter", "NOPE") == 1
+    assert "no such reader" in capsys.readouterr().err
+    assert not project.exists()

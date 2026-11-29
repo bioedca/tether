@@ -287,10 +287,11 @@ def run(request: ImportRequest) -> ImportResult:
     """Run *request*: append each movie in turn, and go on after one that fails.
 
     Raises [`RequestRefused`][tether.services.base.RequestRefused] for a request that cannot
-    start, and [`CommandFailed`][tether.services.base.CommandFailed] for a reader that
-    ``adapter`` does not name. A movie that cannot be appended (an extraction error, a
-    lost lock, an unreadable file) is an [`ImportFailure`][] and leaves the project as it
-    was; a movie already in the project is skipped, not appended again.
+    start, and [`CommandFailed`][tether.services.base.CommandFailed] for an ``adapter`` that
+    names no reader. A movie that cannot be appended (an extraction error, a lost lock, an
+    unreadable file, a file that the ``adapter`` reader does not open) is an
+    [`ImportFailure`][] and leaves the project as it was; a movie already in the project is
+    skipped, not appended again.
     """
     from tether.project.extract import ExtractionError  # noqa: PLC0415
     from tether.project.lock import LockError  # noqa: PLC0415
@@ -298,10 +299,9 @@ def run(request: ImportRequest) -> ImportResult:
 
     _check(request)
     if request.adapter is not None:
-        named = request.movies + (
-            (request.acceptor_movie,) if request.acceptor_movie is not None else ()
-        )
-        check_adapter(request.adapter, named)
+        # The name alone, once; each movie's reader is checked in the loop below, so a
+        # movie the reader does not open fails on its own and the next is still tried.
+        check_adapter(request.adapter, ())
     try:
         # Read once, so a value that every movie would refuse is refused before any is read.
         settings = {
@@ -314,6 +314,15 @@ def run(request: ImportRequest) -> ImportResult:
     imported: list[ImportedMovie] = []
     failed: list[ImportFailure] = []
     for movie in request.movies:
+        if request.adapter is not None:
+            files = (movie,) + (
+                (request.acceptor_movie,) if request.acceptor_movie is not None else ()
+            )
+            try:
+                check_adapter(request.adapter, files)
+            except CommandFailed as exc:
+                failed.append(ImportFailure(movie=movie, error=str(exc)))
+                continue
         try:
             imported.append(_import_one(request, movie, settings))
         except (ExtractionError, LockError, OSError) as exc:

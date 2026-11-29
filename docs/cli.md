@@ -1123,7 +1123,8 @@ runs them again over every movie.
 The exit codes are these:
 
 - `0`: every movie is in the project, appended now or skipped.
-- `1`: at least one movie was not appended, or the `--adapter` reader does not open a movie. A
+- `1`: at least one movie was not appended, or `--adapter` names no reader. A movie that the
+  `--adapter` reader does not open is one that was not appended. A
   recipe step that runs `import` then fails, so `tether run --resume` runs it again.
 - `2`: bad arguments, or a request that cannot start. Exit code `2` reads no movie and writes
   nothing (note 3).
