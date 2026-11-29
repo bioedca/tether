@@ -59,7 +59,8 @@ Chosen option: **2**, by the maintainer on 2026-11-19 (#1269).
   later run that finds the take unfinished does the same. In the instant between the `success`
   and the queue's own merge call, an actor who already has merge permission can still merge that
   one head outside the queue, onto a `main` it was not tested against. A run killed in that
-  instant leaves the `success` until the next run. So the base window of ADR-0135 is narrowed to
+  instant, or one whose `pending` write also fails (that run then fails naming both errors),
+  leaves the `success` until a later run withdraws it. So the base window of ADR-0135 is narrowed to
   that instant on a head the queue just passed, not closed: the status binds who may *post* it,
   not who merges. The contract claims no more.
 - **A removed pull request.** Its worker merges `main`, fixes it, meets the review rules on the new
@@ -85,7 +86,8 @@ the queue pinned and tested.
 - Good: the contract has one merge command, and GitHub enforces it for every head but one the queue
   just passed.
 - Bad: a head carrying the queue's `success` can be merged directly by an actor with merge
-  permission in the instant before the queue's merge call. The commit that lands is then the one the queue tested, but on
+  permission in the instant before the queue's merge call, and longer when a run is killed there
+  or its `pending` write fails. The commit that lands is then the one the queue tested, but on
   a `main` it was not tested against, and the queue's post-merge tree check does not see it.
 - Bad: a merge now needs the queue running. When the queue is stopped (`MERGE_QUEUE_MODE=off`),
   no new head can merge until the maintainer removes the rule; the pull request gives that command

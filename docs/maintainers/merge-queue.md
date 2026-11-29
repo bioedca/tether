@@ -99,8 +99,10 @@ Then it reads `main` again. When `main` moved after the verdict, the queue sets 
 
 When reading `main` or the merge call fails, the queue also sets `pending` before the run stops.
 A later run may find the take unfinished and the pull request not merged. That run also sets
-`pending` before it puts the request back (#1565). So a head carries the queue's `success` only in
-the instant before the merge call.
+`pending` before it puts the request back (#1565). So a head normally carries the queue's
+`success` only in the instant before the merge call. A run killed in that instant, or one whose
+`pending` write also fails, leaves the `success` until a later run withdraws it. A failed
+`pending` write fails the run with an error that names both failures.
 
 Otherwise the queue squash-merges the pull request through the API with `sha` equal to
 the pinned head. The
@@ -177,10 +179,10 @@ cannot stop it. The maintainer decided (2026-11-27, #1480) that the queue's code
 this window.
 
 The required `merge-queue` status (#1269, ADR-0159) refuses a direct merge of any head without the
-queue's `success`. After #1565 that `success` stays on a head only in the same instant. In that
-instant an actor who already has merge permission can still merge the head directly. The status
-binds who posts it, not who merges. A run killed in that instant leaves the `success` until the
-next run.
+queue's `success`. After #1565 that `success` normally stays on a head only in the same instant.
+A run killed there, or one whose `pending` write also fails, leaves it until a later run withdraws
+it. In that instant an actor who already has merge permission can still merge the head directly.
+The status binds who posts it, not who merges.
 
 ## A removal and the rejoin
 
