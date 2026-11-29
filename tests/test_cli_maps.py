@@ -862,3 +862,58 @@ def test_a_stop_the_checkpoint_cannot_keep_falls_back_to_the_job(tmp_path, monke
     resumed = _run_overwrite(tmp_path, resume=True)
     assert [s.state for s in resumed.steps] == ["done"]
     assert load_map_asset(tmp_path / "beads.npz").map_id == run.stop.subject
+
+
+# --- #1618: a resumed overwrite step reads the output once ------------------------
+
+
+def _refuse_a_fit(monkeypatch) -> None:
+    from tether.imaging import beadmap
+
+    def refuse(*_args, **_kwargs):
+        raise AssertionError("the resume fitted the map again")
+
+    monkeypatch.setattr(beadmap, "bead_map_from_file", refuse)
+
+
+def test_a_resume_goes_on_with_the_read_it_checked_the_stop_against(tmp_path, monkeypatch) -> None:
+    """A replacement published after the stop check is not taken for the stopped map."""
+    from tether.imaging import map_asset
+
+    _beads(tmp_path / "beads.tif")
+    Project.create(tmp_path / "exp.tether")
+    map_id = _run_overwrite(tmp_path, resume=False).stop.subject
+    output = tmp_path / "beads.npz"
+    stopped = load_map_asset(output)
+    replacement = dataclasses.replace(stopped, map_id="map:" + "b" * 32)
+    reads = []
+
+    def load(path, *, content=None):  # the first read is the stopped map, later ones are not
+        reads.append(path)
+        return stopped if len(reads) == 1 else replacement
+
+    _approve(tmp_path, map_id)
+    monkeypatch.setattr(map_asset, "load_map_asset", load)
+    _refuse_a_fit(monkeypatch)
+    resumed = _run_overwrite(tmp_path, resume=True)
+    assert [s.state for s in resumed.steps] == ["done"]
+    assert len(reads) == 1
+    (approval,) = read_approvals(tmp_path / "exp.tether")
+    assert approval.subject == map_id
+
+
+def test_a_resume_fails_when_the_stopped_map_was_replaced(tmp_path, monkeypatch) -> None:
+    """A map at the output that is not the stopped one fails the resume, with no new fit."""
+    _beads(tmp_path / "beads.tif")
+    Project.create(tmp_path / "exp.tether")
+    map_id = _run_overwrite(tmp_path, resume=False).stop.subject
+    output = tmp_path / "beads.npz"
+    beads = str(tmp_path / "beads.tif")
+    assert main(["map", "create", beads, "-o", str(output), "--overwrite"]) == 0
+    replaced = load_map_asset(output).map_id
+    assert replaced != map_id
+    _refuse_a_fit(monkeypatch)
+    resumed = _run_overwrite(tmp_path, resume=True)
+    assert [s.state for s in resumed.steps] == ["failed"]
+    assert map_id in resumed.steps[0].message and replaced in resumed.steps[0].message
+    assert load_map_asset(output).map_id == replaced
