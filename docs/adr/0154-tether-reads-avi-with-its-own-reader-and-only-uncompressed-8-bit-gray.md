@@ -5,7 +5,8 @@ SPDX-License-Identifier: GPL-3.0-or-later
 
 # 0154 — Tether reads AVI with its own reader, and only uncompressed 8-bit gray
 
-- **Status:** accepted
+- **Status:** accepted; its 16-bit gray refusal is amended by
+  [ADR-0160](0160-avi-also-reads-uncompressed-16-bit-gray-as-imagej-lays-it-out.md)
 - **Date:** 2026-11-26
 - **Deciders:** bioedca (the acceptance criteria of #906; card D2 option B, 2026-11-14, for the
   test files)
