@@ -201,6 +201,30 @@ def test_a_movie_pair_gives_the_traces_of_the_one_file_movie(tmp_path, channels,
     assert roles == [("acceptor", "cam2.tif"), ("donor", "cam1.tif")]
 
 
+def test_a_movie_pair_extracts_again_with_both_files(tmp_path, channels, capsys) -> None:
+    # A pair's /movies row holds the checksum of the two files together (ADR-0151), so
+    # re-extraction needs the acceptor file too (CodeRabbit on #1611).
+    d = _write(tmp_path / "cam1.tif", channels[0])
+    a = _write(tmp_path / "cam2.tif", channels[1])
+    project = tmp_path / "pair.tether"
+    assert _extract(str(d), "--acceptor-movie", str(a), "-o", str(project)) == 0
+    before = read_traces(project)
+    capsys.readouterr()
+    assert cli.main(["reextract", str(project), str(d), "--acceptor-movie", str(a)]) == 0
+    assert "generation" in capsys.readouterr().out
+    after = read_traces(project)
+    for name in before:
+        assert np.array_equal(after[name], before[name]), name
+
+
+def test_a_movie_pair_is_not_found_without_its_acceptor_file(tmp_path, channels, capsys) -> None:
+    d = _write(tmp_path / "cam1.tif", channels[0])
+    a = _write(tmp_path / "cam2.tif", channels[1])
+    project = tmp_path / "pair.tether"
+    assert _extract(str(d), "--acceptor-movie", str(a), "-o", str(project)) == 0
+    assert cli.main(["reextract", str(project), str(d)]) == 1
+
+
 def test_a_swapped_pair_is_told_to_exchange_its_two_files(tmp_path, channels, monkeypatch, capsys):
     # A pair takes no --donor-side, so the remedy names the two files (Codex on #1611).
     from tether.imaging.side_check import VERDICT_SWAPPED, DonorSideCheck

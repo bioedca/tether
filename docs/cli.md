@@ -441,9 +441,11 @@ tether extract movie.tif -o movie.tether --channel-layout rectangles \
 
 **A movie pair** is two files of one acquisition, one for each camera. Give the donor file as
 `movie` and the acceptor file with `--acceptor-movie`. Tether refuses the pair when the frame
-count, the frame time, the pixel type or the frame size differ. A map file for a pair must be one
-made from a bead file pair. The project records both files in its source registry, with their
-roles. `tether batch` does not take a pair yet.
+count, the frame time, the pixel type or the frame size differ.
+
+A map file for a pair must be one made from a bead file pair. The project records both files in
+its source registry, with their roles. `tether reextract --acceptor-movie` extracts a pair again.
+`tether batch` does not take a pair yet.
 
 ```sh
 tether extract donor.tif --acceptor-movie acceptor.tif -o pair.tether
@@ -571,8 +573,8 @@ map, the channel geometry or an extraction option of a movie that you curated ch
 never overwrites the earlier extraction. It stays readable in the project, with its labels.
 
 ```text
-tether reextract [-h] [--map PATH] [--tmap PATH] [--tdat PATH] [--profile PATH]
-                 [--match-px PX] [--frame-steps STEPS] [--map-frame-steps STEPS]
+tether reextract [-h] [--acceptor-movie PATH] [--map PATH] [--tmap PATH] [--tdat PATH]
+                 [--profile PATH] [--match-px PX] [--frame-steps STEPS] [--map-frame-steps STEPS]
                  project movie
 ```
 
@@ -580,6 +582,7 @@ tether reextract [-h] [--map PATH] [--tmap PATH] [--tdat PATH] [--profile PATH]
 |---|---|---|
 | `project` | *(required)* | The `.tether` project that holds the movie. |
 | `movie` | *(required)* | The movie file, with the bytes that the project recorded. |
+| `--acceptor-movie PATH` | none | The acceptor file, when the project holds `movie` as the donor of a [movie pair](#channel-layout-movie-pairs-and-the-reader). The project records the checksum of the two files together, so both files are needed. |
 | `--map PATH` | none | Apply a saved Tether `.npz` map file in place of a native fit. You cannot give it with `--tmap`. |
 | `--tmap PATH` | none | Apply an imported Deep-LASI `.tmap` in place of a native fit. |
 | `--tdat PATH` | none | Apply the particle-detection mode of a Deep-LASI `.tdat`, as for `tether extract`. |

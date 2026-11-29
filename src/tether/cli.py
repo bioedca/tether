@@ -645,6 +645,15 @@ def _add_reextract_parser(subparsers: argparse._SubParsersAction, summary: str) 
         "movie", help="the movie file; its bytes must be the ones the project recorded"
     )
     reextract.add_argument(
+        "--acceptor-movie",
+        default=None,
+        metavar="PATH",
+        help=(
+            "the acceptor movie, when the project holds movie as the donor of a movie pair; "
+            "both files must be the ones the project recorded"
+        ),
+    )
+    reextract.add_argument(
         "--map",
         dest="map_path",
         default=None,
@@ -697,6 +706,7 @@ def _reextract_request(args: argparse.Namespace) -> ReextractRequest:
         match_px=args.match_px,
         frame_steps=args.frame_steps,
         map_frame_steps=args.map_frame_steps,
+        acceptor_movie=args.acceptor_movie,
         **values,  # type: ignore[arg-type]
     )
 

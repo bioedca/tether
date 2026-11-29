@@ -51,7 +51,7 @@ PAGE = Path(__file__).resolve().parents[1] / "docs" / "cli.md"
 # it. Positionals (`movie`, `movies`) are checked separately below.
 _EXPECTED_OPTION_COUNTS = {
     "extract": 28,
-    "reextract": 7,
+    "reextract": 8,
     "batch": 24,
     "map create": 11,
     "map check": 3,
