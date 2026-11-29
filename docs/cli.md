@@ -797,9 +797,10 @@ earlier file is in.
 
 ### Check a batch before it runs (`--dry-run`)
 
-`--dry-run` prints the plan and exits `0`. It reads no movie, creates no folder and writes no
-file. [With `--into`](#every-movie-into-one-project-into), it can read a movie to hash it. It
-prints these lines:
+`--dry-run` prints the plan and exits `0`. It creates no folder and writes no file. It reads a
+movie only to hash it. It does so when the output project of the movie exists and records a
+movie of the same size, and [with `--into`](#every-movie-into-one-project-into). It prints
+these lines:
 
 - one line for each movie, with its output project and what the run would do with it,
 - the settings,
@@ -807,7 +808,7 @@ prints these lines:
 - whether a sidecar interpreter was found.
 
 ```text
-Batch plan (dry run): 3 movie(s) into projects; no movie was read and nothing was written
+Batch plan (dry run): 3 movie(s) into projects; nothing was written (a movie is read only to hash it, when its existing output project records a movie of its size)
   data/day1/movie_010.tif -> projects/day1__movie_010.tether  [new]
   data/day1/movie_011.tif -> projects/movie_011.tether  [exists, complete: will be skipped]
   data/day2/movie_010.tif -> projects/day2__movie_010.tether  [exists: will resume at idealize]
@@ -834,6 +835,12 @@ read-only:
 | `exists: will resume at` a stage | holds some stages, and the run does the others |
 | `exists, incomplete:` | holds no finished extraction, and only `--overwrite` replaces it |
 | `exists, over the gate:` | holds an extraction that `--policy fail` rejects |
+| `exists, extracted from <movie>: will fail` | holds the extraction of another movie, such as `x.tif` when the movie is `x.sif`; the run refuses it with or without `--overwrite`, unless `--policy fail` rejects it first (then the line says `exists, over the gate:`) |
+
+The plan makes the same checksum comparison as the run
+([output names](#output-names-when-two-movies-have-the-same-file-name)). So it never promises
+to skip or resume a checkpoint that the run refuses. The same movie moved to another folder
+keeps its plan.
 
 The dry run reports a refusal to start as the run would, with exit code `2`. A movie argument
 that gives no movie is one refusal. A profile `channel_layout` beside `--tmap` is another,
@@ -1047,7 +1054,12 @@ policy stops after it wrote the map and its report.
 When a person accepts the map, `tether run
 RECIPE --resume` goes on with the map that is already there: it does not fit it again. Tether
 takes that map only when the same request made it. The bead file, the frames, the settings, the
-report and its PNG must all match it, or the step fails as `output exists`.
+report and its PNG must all match it, or the step fails as `output exists`. A step with
+`overwrite: true` fits the map again on a new run. A `--resume` of the attempt that stopped at
+`map.accept` goes on with the map it stopped at. The map a person reviewed is not replaced.
+
+The step stores its job in its `project`. **Save as recipe** keeps the step, and `tether approve`
+of the map that a recipe stopped at records the sha256 and the version of that recipe.
 
 The approval holds
 only for the evidence that it recorded. If the report or the PNG changed since, the step fails.
@@ -1105,6 +1117,10 @@ checks that `tether extract --map` runs. The frames of the movie, after their
 the map. Then the [reuse check](#reuse-a-map-file) compares the pixel size of the movie, which
 it reads from the movie file, with the map's. It also compares the optics text of the movie
 (`--optics`) with the map's.
+
+The check reads only the movie's metadata and frame size, never its frames. So an ND2 or CZI movie
+is not copied to a temporary file. A movie that extraction does not read is refused, as extraction
+refuses it.
 
 A field that the map or the movie does not give is not compared, and the command lists it. The
 movie gives no channel layout of its own, so the layout is never compared. The date of the map is
@@ -1190,13 +1206,13 @@ tether run [-h] [--dry-run] [--resume] recipe
 as a job stored in the project that the step writes:
 
 - the `output` of `extract`,
-- the `project` of `reextract` and of `idealize`,
+- the `project` of `reextract`, of `idealize` and of `map`,
 - the `into` of `batch`.
 
 The one part of the job names the recipe by the SHA-256 of its text, and the step by its number.
 Tether also records progress in its per-user state, for the path and the contents of the recipe.
-This includes the successful steps that write no single project, such as `map`, or `batch`
-without `into`. The run stops at the first failed step. A count-only extraction records progress
+This includes the successful steps that write no single project, such as `map` without
+`project`, or `batch` without `into`. The run stops at the first failed step. A count-only extraction records progress
 in the recipe checkpoint, and does not change the named project.
 
 **How `--resume` continues.** A run without `--resume` starts a new checkpoint. `--resume` tries
