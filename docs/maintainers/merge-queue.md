@@ -10,9 +10,11 @@ the repository. Users do not need this page. The decision is
 [ADR-0135](../adr/0135-a-merge-queue-of-our-own-tests-each-pull-request-on-the-ones-ahead-of-it.md).
 
 When the queue merges a head onto the `main` it tested, the tree that lands passes every required
-check first. That does not hold for a head merged directly while it carries the queue's `success`,
-or merged onto a `main` that moved before the merge call (see [the merge](#the-merge)). One bad
-pull request delays only the ones behind it. In `observe` mode the queue tests candidates and prints a plan, and writes
+check first. A head merged directly while it carries the queue's `success` is not covered by that.
+Nor is a head merged onto a `main` that moved before the merge call (see [the merge](#the-merge)).
+One bad pull request delays only the ones behind it.
+
+In `observe` mode the queue tests candidates and prints a plan, and writes
 no status, comment, label or merge. In `on` mode it also judges the candidates, merges the front of
 the train and removes a pull request that cannot merge. The queue tolerates a `main` that
 moves without it, and builds the train again from the new `main`.
@@ -91,12 +93,16 @@ come from a pull request ahead. Until then it is `pending`.
 ## The merge
 
 When the front candidate passed, the queue takes the request (see
-[the take](#join-and-leave)) and sets the status `merge-queue` to `success` on the pinned head. It
-reads `main` again, and when `main` moved after the verdict, it sets the status back to `pending`,
-puts the request back and builds the train again instead of merging. When reading `main` or the
-merge call fails, it sets `pending` too before the run stops, and a later run that finds the take
-unfinished and the pull request not merged does the same before it puts the request back (#1565).
-So a head carries the queue's `success` only in the instant before the merge call. Otherwise it squash-merges the pull request through the API with `sha` equal to
+[the take](#join-and-leave)) and sets the status `merge-queue` to `success` on the pinned head.
+Then it reads `main` again. When `main` moved after the verdict, the queue sets the status back to
+`pending` first. It then puts the request back and builds the train again instead of merging.
+
+When reading `main` or the merge call fails, the queue also sets `pending` before the run stops.
+A later run may find the take unfinished and the pull request not merged. That run also sets
+`pending` before it puts the request back (#1565). So a head carries the queue's `success` only in
+the instant before the merge call.
+
+Otherwise the queue squash-merges the pull request through the API with `sha` equal to
 the pinned head. The
 title is `<pull request title> (#N)` and the message is the squash message of the join. A push
 after the join makes GitHub refuse. The commit of the pending ref records the candidate that passed
@@ -168,11 +174,13 @@ revision finish it first.
 between the last read of `main` and `PUT /pulls/N/merge`, because the merge API does not pin the
 base. Then an untested tree lands on `main`. The queue detects it after the merge, as above, but
 cannot stop it. The maintainer decided (2026-11-27, #1480) that the queue's code does not close
-this window. The required `merge-queue` status (#1269, ADR-0159) refuses a direct merge of any
-head that does not carry the queue's `success`, and #1565 leaves that `success` only in the same
-instant. In that instant an actor who already has merge permission can still merge the head
-directly, because the status binds who posts it and not who merges. A run killed in that instant
-leaves the `success` until the next run.
+this window.
+
+The required `merge-queue` status (#1269, ADR-0159) refuses a direct merge of any head without the
+queue's `success`. After #1565 that `success` stays on a head only in the same instant. In that
+instant an actor who already has merge permission can still merge the head directly. The status
+binds who posts it, not who merges. A run killed in that instant leaves the `success` until the
+next run.
 
 ## A removal and the rejoin
 
