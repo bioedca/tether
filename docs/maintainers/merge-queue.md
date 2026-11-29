@@ -94,12 +94,17 @@ reads `main` again, and when `main` moved after the verdict, it puts the request
 the train again instead of merging. Otherwise it squash-merges the pull request through the API with `sha` equal to
 the pinned head. The
 title is `<pull request title> (#N)` and the message is the squash message of the join. A push
-after the join makes GitHub refuse.
+after the join makes GitHub refuse. The commit of the pending ref records the candidate that passed
+and its tree, as `candidate <commit> tree <tree>` (#1564).
 
-Then the queue deletes the candidate, takes the label off and deletes the pending ref. When the
-merge call fails with an error, the queue cannot tell whether GitHub merged, so the pending ref stays.
+Then the queue writes the close-by-hand comment below and compares the trees (see below). Last, it
+deletes the candidate, takes the label off and deletes the pending ref.
+
+When the merge call fails with an error, the queue cannot tell whether GitHub merged, so the
+pending ref stays.
 The next run asks GitHub whether the pull request merged. If it did not, the run puts the request
-back in its place in the train.
+back in its place in the train. If it did, the run finishes the merge the same way. It uses the
+merge commit that GitHub reports: the comment, the tree comparison, and then the deletes.
 
 **The linked issue stays open, and a person closes it.** GitHub closes an issue that a closing
 keyword names in a commit message when the commit reaches the default branch. A queue merge does
@@ -133,11 +138,26 @@ The comment ends with a hidden tag that names the pending
 commit. A run that stops before it deletes the pending ref leaves the merge to the next run. That
 run writes the comment only when no comment has that tag.
 
-After a merge, the queue compares the tree of the new `main` commit with the
-tree of the candidate. When they differ, because `main` moved in the instant before the merge,
+After a merge, the queue compares the tree of the merge commit with the tree of the candidate that
+the pending ref records. When they differ, because `main` moved in the instant before the merge,
 the queue comments on the merged pull request. The run then fails with an error that names both
 trees, and it merges nothing more in that run. Otherwise the run builds the train again and goes
 on, so several passed candidates at the front merge in order in one run.
+
+**A merge that a later run finishes is compared too** (#1564). The comparison comes before the
+pending ref is deleted. So a run that stops after the merge and before the comparison leaves the
+pending ref. The next run then compares the trees, comments and fails in the same way. The comment
+ends with a hidden tag that names the pending commit, so it is written once, however many runs
+finish the merge.
+
+An earlier revision of the queue wrote pending merges that record no candidate. For such a merge,
+the queue cannot tell what was tested, so it does not count the merge as checked. It writes one
+comment on the merged pull request, deletes the pending ref and fails that run. The next run goes on.
+
+**Before a rollback, finish the pending merges.** An earlier revision of the queue finishes a
+pending merge without comparing the trees. So before the workflow runs an earlier revision of the
+script, check that no `refs/merge-queue/pending/pr-N` holds a merge. If one does, let a run of this
+revision finish it first.
 
 **The base window stays open until #1269.** `main` can still move in the instant between the
 last read of `main` and `PUT /pulls/N/merge`, because the merge API does not pin the base. Then an
