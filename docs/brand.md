@@ -42,6 +42,17 @@ The lockup puts the mark to the left of the word TETHER. Use it in a page header
 top of a document. The word is Red Hat Display Bold in capitals, converted to outlines. Do not
 type the word again in a font. Use the files.
 
+### The small lockup
+
+![The small Tether lockup in ink](assets/brand/lockup-small-light.svg#only-light)
+![The small Tether lockup in chalk](assets/brand/lockup-small-dark.svg#only-dark)
+
+The small lockup puts the small mark to the left of the word TETHER. The small mark has five
+dots and two wavefronts. The word has the same size and the same position as in the lockup.
+
+Use the small lockup when the mark is 21 px to 32 px high. Use the lockup when the mark is
+larger than 32 px.
+
 ## Small sizes
 
 A small icon cannot show all the detail of the mark. Use the version for the size:
@@ -122,4 +133,5 @@ All files are in the [Tether repository](https://github.com/bioedca/tether):
 | `src/tether/gui/assets/brand/` | The application icon in all sizes, the `.tether` document icon, the interface icons, the start-page and splash art, the color tokens (`tokens.json`) and the fonts |
 | `packaging/images/` | The installer images |
 | `docs/assets/brand/` | The files of this site: logo, favicon, lockups, social card |
+| `docs/assets/brand/icons/` | A copy of the twelve interface icons for the site, one folder for each theme (`light/`, `dark/`) |
 | `scripts/brand/` | The two scripts that make all brand files, and the record of their source |
