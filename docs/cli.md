@@ -1113,7 +1113,9 @@ Tether goes on with the next one.
 
 Tether knows a movie by its content, as `tether batch --into` does. A movie whose content is already in the project is skipped and not appended again. Its
 output line starts with `Skipped`, and its records are still printed. So the same command run
-again, or a resumed [recipe](#tether-run), finishes. Every movie must use the aperture window, the radii and the
+again, or a resumed [recipe](#tether-run), finishes. A movie that went in stays in the report
+when one of its records cannot be read back afterwards, and its `note:` line says which. Every
+movie must use the aperture window, the radii and the
 background window of the first movie of the project.
 
 `tether import` only extracts. It does not correct or idealize. Each append marks the correction

@@ -332,3 +332,40 @@ def test_a_frame_time_the_store_refuses_is_a_note(tmp_path: Path, capsys, monkey
     assert (
         _frame_time_note(tmp_path, capsys) == "--frame-time was not recorded: the store refused it"
     )
+
+
+def test_a_frame_time_read_back_that_fails_keeps_the_committed_movie(
+    tmp_path: Path, capsys, monkeypatch
+) -> None:
+    from tether.services import movie_import
+    from tether.services.base import CommandFailed
+
+    def unreadable(_project):
+        raise CommandFailed("exp.tether: the file could not be read")
+
+    monkeypatch.setattr(movie_import, "read_frame_times", unreadable)
+    first, second = _movie(tmp_path / "a.tif"), _movie(tmp_path / "b.tif", gain=300.0)
+    project = tmp_path / "exp.tether"
+    assert _import(str(first), str(second), "--into", str(project), "--json") == 0
+    data = json.loads(capsys.readouterr().out)
+    assert [m["movie"] for m in data["imported"]] == [str(first), str(second)]
+    assert all("could not be read" in m["note"] for m in data["imported"])
+    assert data["failed"] == []
+    assert len(_movie_ids(project)) == 2
+
+
+def test_a_source_read_back_that_fails_keeps_the_committed_movie(
+    tmp_path: Path, capsys, monkeypatch
+) -> None:
+    from tether.project import sources
+
+    def unreadable(_project):
+        raise OSError("the file could not be read")
+
+    monkeypatch.setattr(sources, "read_sources", unreadable)
+    project = tmp_path / "exp.tether"
+    assert _import(str(_movie(tmp_path / "a.tif")), "--into", str(project), "--json") == 0
+    (imported,) = json.loads(capsys.readouterr().out)["imported"]
+    assert imported["sources"] == []
+    assert "could not be read" in imported["note"]
+    assert len(_movie_ids(project)) == 1

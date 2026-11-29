@@ -102,7 +102,9 @@ class ImportedMovie:
     movie whose content the project already held, which is not appended again (as
     ``tether batch --into``), so running the same import again, or resuming a recipe,
     finishes rather than fails; ``n_molecules`` is then ``0``. ``note`` says why a
-    requested frame time was not applied, or is empty.
+    requested frame time was not applied, or that a record of the movie could not be read
+    back after it went in (``frame_time`` is then ``None``, or ``sources`` empty), or is
+    empty.
     """
 
     movie: str
@@ -265,12 +267,26 @@ def _import_one(request: ImportRequest, movie: str, settings: dict[str, Any]) ->
         movie_id, n_molecules = str(summary.movie_id), int(summary.n_molecules)
     else:
         movie_id, n_molecules, created = existing, 0, False
-    note = ""
-    if request.frame_time is not None:
-        frame_time, note = _give_frame_time(project, movie_id, request.frame_time)
-    else:
-        frame_time = next((t for t in read_frame_times(project) if t.movie_id == movie_id), None)
-    sources = tuple(r for r in read_sources(project) if r.movie_id == movie_id)
+    # The movie is in the project from here on: a read-back that fails is a note on it,
+    # never a failure of the import, and the next movie is still tried.
+    notes: list[str] = []
+    frame_time: FrameTime | None = None
+    try:
+        if request.frame_time is not None:
+            frame_time, note = _give_frame_time(project, movie_id, request.frame_time)
+            notes.append(note)
+        else:
+            frame_time = next(
+                (t for t in read_frame_times(project) if t.movie_id == movie_id), None
+            )
+    except CommandFailed as exc:
+        notes.append(f"the frame time could not be read back: {exc}")
+    try:
+        sources = tuple(r for r in read_sources(project) if r.movie_id == movie_id)
+    except OSError as exc:
+        sources = ()
+        notes.append(f"the source records could not be read back: {exc}")
+    note = "; ".join(n for n in notes if n)
     return ImportedMovie(
         movie=movie,
         movie_id=movie_id,
