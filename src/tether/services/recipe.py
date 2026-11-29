@@ -582,9 +582,18 @@ def _checkpoint_path(recipe: Recipe) -> Path:
 
 @dataclasses.dataclass(frozen=True)
 class _Checkpoint:
+    """How far a run got: the steps done, the run, the pending attempt and where it stopped.
+
+    ``stop_step`` and ``stop_subject`` are the approval the pending attempt stopped at. They
+    stay with the attempt until it completes, so a resume of that attempt that fails (a lock
+    held by another writer, a report file moved away) does not lose them (#1536).
+    """
+
     completed: int
     run_id: str | None = None
     attempt_id: str | None = None
+    stop_step: str | None = None
+    stop_subject: str | None = None
 
 
 def _recover_checkpoint(recipe: Recipe) -> _Checkpoint:
@@ -625,7 +634,8 @@ def _resume_checkpoint(recipe: Recipe, path: Path) -> _Checkpoint:
         saved = data["completed"]
         run_id = data.get("run_id")
         attempt_id = data.get("attempt_id")
-    except (ValueError, KeyError, TypeError) as exc:
+        stop = (data.get("stop_step"), data.get("stop_subject"))
+    except (ValueError, KeyError, TypeError, AttributeError) as exc:
         raise RecipeError("the recipe checkpoint is invalid") from exc
     if (
         not isinstance(saved, int)
@@ -633,6 +643,8 @@ def _resume_checkpoint(recipe: Recipe, path: Path) -> _Checkpoint:
         or not 0 <= saved <= len(recipe.steps)
         or (run_id is not None and (not isinstance(run_id, str) or not run_id))
         or (attempt_id is not None and (not isinstance(attempt_id, str) or not attempt_id))
+        or any(value is not None and not isinstance(value, str) for value in stop)
+        or (stop[0] is None) != (stop[1] is None)
     ):
         raise RecipeError("the recipe checkpoint is invalid")
 
@@ -658,7 +670,9 @@ def _resume_checkpoint(recipe: Recipe, path: Path) -> _Checkpoint:
             else:
                 completed = step.number - 1
 
-    return _Checkpoint(completed, run_id, attempt_id if completed == saved else None)
+    if completed != saved or attempt_id is None:
+        return _Checkpoint(completed, run_id)
+    return _Checkpoint(completed, run_id, attempt_id, *stop)
 
 
 def _save_checkpoint(path: Path, state: _Checkpoint) -> None:
@@ -744,20 +758,32 @@ class ApprovalGate:
     [`record`][]; a policy that does not approve records nothing.
     """
 
-    def __init__(self, recipe: Recipe, step: RecipeStep, *, part: str | None = None) -> None:
+    def __init__(
+        self,
+        recipe: Recipe,
+        step: RecipeStep,
+        *,
+        part: str | None = None,
+        stopped: tuple[str, str] | None = None,
+    ) -> None:
         self.recipe = recipe
         self.step = step
         self.part = part
+        self.stopped = stopped
 
     def stopped_at(self, project: str, step: str, subject: str) -> bool:
-        """Whether this attempt of the step was stored stopped at ``step`` for ``subject``.
+        """Whether this attempt of the step stopped at ``step`` for ``subject``.
 
-        ``part`` names the attempt ([`recipe_part`][]): a ``--resume`` goes on with the
-        attempt that stopped, while a new run makes a new one, so only a resumed run finds
-        its stopped job (#1536).
+        ``stopped`` is the stop the run's checkpoint keeps for the attempt, also across a
+        resume of it that failed. Without it, the attempt's job tells: ``part`` names the
+        attempt ([`recipe_part`][]), and only its stored stop counts. A ``--resume`` goes on
+        with the attempt that stopped, while a new run makes a new one, so only a resumed
+        run finds its stop (#1536).
         """
         from tether.project.jobs import JobState, read_jobs  # noqa: PLC0415
 
+        if self.stopped == (step, subject):
+            return True
         if self.part is None or not Path(project).is_file():
             return False
         context = {"approval_step": step, "approval_subject": subject}
@@ -867,7 +893,10 @@ def _run_step(
         except _STORE_ERRORS as exc:
             message = f"cannot store the job of the step in {project}: {exc}"
             return StepOutcome(step.number, request.COMMAND, "failed", message), None
-    gate = ApprovalGate(recipe, step, part=part)
+    stopped = None
+    if state.stop_step is not None and state.stop_subject is not None:
+        stopped = (state.stop_step, state.stop_subject)
+    gate = ApprovalGate(recipe, step, part=part, stopped=stopped)
     observers = {"approvals": gate} if entry.approval_steps else {}
     stop: ApprovalStop | None = None
     deferred = False
@@ -958,6 +987,14 @@ def _run_from_checkpoint(
                 )
             else:
                 outcome, stop = _run_step(recipe, step, state)
+            if stop is not None:
+                try:  # the attempt keeps its stop, also if a resume of it fails (#1536)
+                    state = dataclasses.replace(
+                        state, stop_step=stop.step, stop_subject=stop.subject
+                    )
+                    _save_checkpoint(checkpoint, state)
+                except OSError:
+                    pass  # the stopped job still records it, as before
             if outcome.state == "done" and not outcome.deferred:
                 try:
                     state = _Checkpoint(step.number, state.run_id)

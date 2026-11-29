@@ -812,3 +812,53 @@ def test_map_check_refuses_a_container_extraction_does_not_read(
     monkeypatch.setattr(movie, "EXTRACTED_CONTAINERS", ("ND2",))
     assert main(["map", "check", str(output), str(_movie(tmp_path / "movie.tif"))]) == 2
     assert "extraction does not read" in capsys.readouterr().err
+
+
+def test_a_failed_resume_keeps_the_stopped_map_of_an_overwrite_step(tmp_path) -> None:
+    """A resume that fails and is repaired still goes on with the approved map (#1613)."""
+    _beads(tmp_path / "beads.tif")
+    Project.create(tmp_path / "exp.tether")
+    map_id = _run_overwrite(tmp_path, resume=False).stop.subject
+    output = tmp_path / "beads.npz"
+    digest = _sha256(output)
+    _approve(tmp_path, map_id)
+    png = tmp_path / "beads.png"
+    kept = png.read_bytes()
+    png.unlink()  # a repairable failure: the report's PNG is missing
+    assert [s.state for s in _run_overwrite(tmp_path, resume=True).steps] == ["failed"]
+    png.write_bytes(kept)
+    resumed = _run_overwrite(tmp_path, resume=True)
+    assert [s.state for s in resumed.steps] == ["done"]
+    assert load_map_asset(output).map_id == map_id and _sha256(output) == digest
+
+
+def test_a_checkpoint_with_half_a_stop_is_invalid(tmp_path) -> None:
+    _beads(tmp_path / "beads.tif")
+    Project.create(tmp_path / "exp.tether")
+    run = _run_overwrite(tmp_path, resume=False)
+    path = rc._checkpoint_path(run.recipe)
+    data = json.loads(path.read_text(encoding="utf-8"))
+    assert (data["stop_step"], data["stop_subject"]) == ("map.accept", run.stop.subject)
+    path.write_text(json.dumps({**data, "stop_subject": None}), encoding="utf-8")
+    with pytest.raises(rc.RecipeError, match="checkpoint is invalid"):
+        _run_overwrite(tmp_path, resume=True)
+
+
+def test_a_stop_the_checkpoint_cannot_keep_falls_back_to_the_job(tmp_path, monkeypatch) -> None:
+    """Without the checkpoint's stop, the stopped job still lets the resume go on."""
+    _beads(tmp_path / "beads.tif")
+    Project.create(tmp_path / "exp.tether")
+    save = rc._save_checkpoint
+
+    def refuse_the_stop(path, state):
+        if state.stop_step is not None:
+            raise OSError("disk full")
+        save(path, state)
+
+    monkeypatch.setattr(rc, "_save_checkpoint", refuse_the_stop)
+    run = _run_overwrite(tmp_path, resume=False)
+    assert [s.state for s in run.steps] == ["stopped"]
+    _approve(tmp_path, run.stop.subject)
+    resumed = _run_overwrite(tmp_path, resume=True)
+    assert [s.state for s in resumed.steps] == ["done"]
+    assert load_map_asset(tmp_path / "beads.npz").map_id == run.stop.subject

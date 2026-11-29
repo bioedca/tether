@@ -1199,13 +1199,13 @@ tether run [-h] [--dry-run] [--resume] recipe
 as a job stored in the project that the step writes:
 
 - the `output` of `extract`,
-- the `project` of `reextract` and of `idealize`,
+- the `project` of `reextract`, of `idealize` and of `map`,
 - the `into` of `batch`.
 
 The one part of the job names the recipe by the SHA-256 of its text, and the step by its number.
 Tether also records progress in its per-user state, for the path and the contents of the recipe.
-This includes the successful steps that write no single project, such as `map`, or `batch`
-without `into`. The run stops at the first failed step. A count-only extraction records progress
+This includes the successful steps that write no single project, such as `map` without
+`project`, or `batch` without `into`. The run stops at the first failed step. A count-only extraction records progress
 in the recipe checkpoint, and does not change the named project.
 
 **How `--resume` continues.** A run without `--resume` starts a new checkpoint. `--resume` tries
