@@ -426,3 +426,52 @@ def test_reading_the_movies_again_changes_nothing_when_nothing_moved(
     assert not shell.refresh_movies()
     assert _labels(shell) == ["movie_1.tif (file missing)"]
     assert shell._movie_rows == panel_rows
+
+
+def test_a_movie_linked_again_while_curate_shows_is_shown_at_once(
+    section_shell, qtbot, tmp_path
+) -> None:
+    # #1562: the relink finishes in the Import dock while Curate is the current section
+    # (the dock floated beside it); the switcher shows the movie without a section change.
+    from tether.gui.shell import CURATE_SECTION
+
+    path, (movie,) = _project(tmp_path)
+    moved = tmp_path / "elsewhere" / "movie_1.tif"
+    moved.parent.mkdir()
+    movie.rename(moved)  # a move keeps the modification time the project recorded
+    shell = _open(section_shell, path)
+    shell.set_section(CURATE_SECTION)
+    assert _labels(shell) == ["movie_1.tif (file missing)"]
+    page = shell.import_page
+    assert page._project is not None  # the shell opened the project writable
+
+    assert page.relink("movie:mov-1", moved)
+    qtbot.waitUntil(lambda: not page.busy, timeout=10_000)
+
+    assert shell._section == CURATE_SECTION
+    assert _labels(shell) == ["movie_1.tif"]
+    assert shell.unavailable_movies() == []
+    assert shell._project_movies[0].path == moved
+
+
+def test_a_refused_relink_reads_the_movies_not_again(
+    section_shell, qtbot, tmp_path, monkeypatch
+) -> None:
+    from tether.gui.shell import CURATE_SECTION
+
+    path, (movie,) = _project(tmp_path)
+    wrong = _tiff(tmp_path / "elsewhere" / "other.tif", 9)
+    movie.unlink()
+    shell = _open(section_shell, path)
+    shell.set_section(CURATE_SECTION)
+    page = shell.import_page
+    assert page._project is not None  # the shell opened the project writable
+    reads: list[bool] = []
+    monkeypatch.setattr(page, "_on_relinked", lambda: reads.append(True))
+
+    assert page.relink("movie:mov-1", wrong)
+    qtbot.waitUntil(lambda: not page.busy, timeout=10_000)
+
+    assert "Not linked" in page.message
+    assert reads == []
+    assert _labels(shell) == ["movie_1.tif (file missing)"]

@@ -110,6 +110,18 @@ def _dimension(value: float) -> int | None:
     return int(value)
 
 
+def _shown(raw: bytes, *, quoted: bool = False) -> str:
+    """``raw`` for a message: printable ASCII as text, anything else as hex.
+
+    Header text comes from the file, so a control character in it (an ANSI escape, say)
+    would reach the terminal that prints the refusal. Shown as hex it cannot.
+    """
+    text = raw.decode("latin-1")
+    if raw.isascii() and text.isprintable():
+        return f"'{text}'" if quoted else text
+    return f"hex {raw.hex()}"
+
+
 def _find_layout(path: Path, fh: BinaryIO, size: int) -> _Layout:
     """Parse the header, check every frame's place and offset, or refuse the file."""
     head = fh.read(min(size, _LINE_LIMIT))
@@ -119,7 +131,7 @@ def _find_layout(path: Path, fh: BinaryIO, size: int) -> _Layout:
     if line.startswith(_OLDER):
         raise _refuse(
             path,
-            f"has the older header '{line.decode('latin-1')}', whose layout can hold 16-bit "
+            f"has the older header {_shown(line, quoted=True)}, whose layout can hold 16-bit "
             "pixels and no offsets",
         )
     if not line.startswith(_PREFIX):
@@ -131,8 +143,8 @@ def _find_layout(path: Path, fh: BinaryIO, size: int) -> _Layout:
     if old is not None and (old.group(1) is None or int(old.group(1)) < _FIRST_SINGLE_LAYOUT):
         raise _refuse(
             path,
-            f"has the MASH-FRET version {version}, whose layout can hold 16-bit pixels and "
-            "no offsets",
+            f"has the MASH-FRET version {_shown(line[len(_PREFIX) :].strip())}, whose layout "
+            "can hold 16-bit pixels and no offsets",
         )
     start = len(line) + 1 + _HEADER.size
     if size < start:

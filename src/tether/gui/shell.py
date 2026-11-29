@@ -1782,6 +1782,7 @@ class TetherShell:
             use_movie=use_movie,
             write_blocked=self._idealization_blocks_write,
             frame_time_changed=self._refresh_frame_times,
+            relinked=self.refresh_movies,
         )
         return self._import_page.widget
 
@@ -2724,7 +2725,9 @@ class TetherShell:
         to the source registry; this shows it from there without opening the project again.
         It runs when Curate is shown. Nothing is read when every movie is shown or a locate
         is running, and the panel is built again only when a movie's place or reason
-        changed. Reads the project only, never a movie file. Returns whether it changed.
+        changed. The Import dock also calls it after a movie is linked again, so a Curate
+        already shown beside the dock shows the movie at once (#1562). Reads the project
+        only, never a movie file. Returns whether it changed.
         """
         from tether.services.movies import read_project_movies
 
