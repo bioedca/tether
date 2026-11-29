@@ -1381,8 +1381,12 @@ def extract_movie(
     Parameters
     ----------
     movie_path:
-        An uncompressed (big-endian) dual-channel TIFF movie; where the two
-        channels are in the frame is ``options.channel_layout`` (#908), by default
+        A dual-channel movie in any container that
+        [`EXTRACTED_CONTAINERS`][tether.io.movie.EXTRACTED_CONTAINERS] names, read
+        through [`open_extraction_movie`][tether.io.frames.open_extraction_movie]
+        (ADR-0149; [Movie containers](../reference/movie-containers.md) gives what
+        each container must hold); a movie of any other container is refused. Where
+        the two channels are in the frame is ``options.channel_layout`` (#908), by default
         the left/right halves with the donor on ``options.donor_side``.
     output_path:
         Destination ``.tether`` project; created fresh (must not exist unless
