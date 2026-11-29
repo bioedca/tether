@@ -1500,7 +1500,10 @@ def _add_save_composition_parser(subparsers: argparse._SubParsersAction, summary
         action="append",
         required=True,
         metavar="SPEC",
-        help="a series, in drawing order: all, condition=VALUE, movie=VALUE or source_file=VALUE",
+        help=(
+            "a series, in drawing order: all, condition=VALUE, movie=VALUE or "
+            "source_file=VALUE; put stale: before it to include its stale fits"
+        ),
     )
     save.add_argument("--model", default=None, help="the idealization model the plot reads")
     save.add_argument(
@@ -1581,6 +1584,8 @@ def _run_open_composition(args: argparse.Namespace) -> int:
             if series.selection is None
             else f"{series.selection.n_molecules} molecule(s)"
         )
+        if series.include_stale:
+            n += ", stale fits included"
         note = f"  (missing: {gone[series.label]})" if series.label in gone else ""
         print(f"  series {series.label}: {n}{note}")
     if result.missing:

@@ -34,8 +34,8 @@ the selected series* is the explicit opt-out, one series at a time; the row then
 [`PlotOutcome.export_parameters`][tether.services.plots.PlotOutcome.export_parameters] records
 the choice for that series in an export's provenance. The model-Gaussian overlay over
 a series with stale members is drawn with a warning above the figure: its curves are the
-model's own fit, stale molecules included. The choice is not saved in a composition file
-(version 1); an opened composition draws every series with its stale fits left out.
+model's own fit, stale molecules included. A composition file keeps each series' choice
+(version 2, #1482); a version-1 file opens with every series leaving its stale fits out.
 
 **Frame time** (#376, ADR-0124). A plot with a time axis or a rate takes each series' ``dt``
 from the verified frame times of its movies, read with the shell's ``_movie_frame_times``
@@ -496,13 +496,7 @@ class AnalysisSection:
         except ServiceError as exc:
             self._notice.setText(f"The composition was not saved: {exc}")
             return None
-        message = f"Saved the composition to {result.path.name}."
-        if spec.needs_model and any(s.include_stale for s in self._series):
-            message += (
-                " The file does not keep the choice to include stale fits: "
-                "it opens with them left out."
-            )
-        self._notice.setText(message)
+        self._notice.setText(f"Saved the composition to {result.path.name}.")
         return result
 
     def open_composition(self, path: str | PathLike[str]) -> OpenCompositionResult | None:

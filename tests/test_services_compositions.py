@@ -124,8 +124,8 @@ def test_the_file_holds_no_trace_data(modelled, tmp_path) -> None:
     assert data["version"] == COMPOSITION_VERSION
     assert set(data["parameters"]) == {"model_name", "states"}
     for entry in data["series"]:
-        assert set(entry) == {"label", "selection"}
-    assert data["series"][2] == {"label": ALL_MOLECULES, "selection": None}
+        assert set(entry) == {"label", "selection", "include_stale"}
+    assert data["series"][2] == {"label": ALL_MOLECULES, "selection": None, "include_stale": False}
     # Names of molecules, never a number of a trace: every leaf is short text or a flag.
     assert out.stat().st_size < 4096
 
@@ -179,7 +179,7 @@ def test_a_missing_project_is_named_for_every_series(modelled, tmp_path) -> None
     assert opened.found == ()
 
 
-@pytest.mark.parametrize("version", [0, 2, "1", None, True])
+@pytest.mark.parametrize("version", [0, 3, "1", "2", None, True])
 def test_an_unknown_format_version_is_refused(modelled, tmp_path, version) -> None:
     project, keys = modelled
     out = tmp_path / "c.json"
@@ -254,6 +254,7 @@ def test_the_command_line_saves_and_opens_a_composition(modelled, tmp_path, caps
                 "molecule_keys": ["no-such-key"],
                 "filter": {},
             },
+            "include_stale": False,
         }
     )
     out.write_text(json.dumps(data), encoding="utf-8")
@@ -286,7 +287,8 @@ def _set(data: dict, path: tuple, value) -> dict:
         (("series",), {}, "'series' a list"),
         (("parameters", "states"), {"init_state": "1"}, "map each option to an integer"),
         (("parameters", "model_name"), 3, "'model_name' must be a string or null"),
-        (("series", 0), ["late"], "with 'label' and 'selection' only"),
+        (("series", 0), ["late"], "with 'label', 'selection' and 'include_stale' only"),
+        (("series", 0, "include_stale"), 1, "'include_stale' must be true or false"),
         (("series", 0, "selection"), "keys", "'selection' must be an object or null"),
         (("plot",), "population_nope", "bad.json: no plot 'population_nope' in the plot"),
     ],
@@ -1351,3 +1353,82 @@ def test_an_empty_file_this_process_cannot_open_is_never_replaced(
         _save(out, project, ["all"], overwrite=True)
     assert out.read_bytes() == b""
     assert [p for p in os.listdir(tmp_path) if p.endswith(".tmp")] == []
+
+
+# --- the include-stale choice of a series (#1482, format version 2) ---------------------
+
+
+def test_a_series_that_includes_its_stale_fits_opens_still_including_them(
+    modelled, tmp_path
+) -> None:
+    from dataclasses import replace
+
+    project, keys = modelled
+    late, early = _two(project, keys)
+    out = tmp_path / "stale.json"
+    saved = _save(out, project, [replace(late, include_stale=True), early], model=MODEL)
+    data = json.loads(out.read_text(encoding="utf-8"))
+    assert data["version"] == COMPOSITION_VERSION == 2
+    assert [s["include_stale"] for s in data["series"]] == [True, False]
+    opened = run(OpenCompositionRequest(path=str(out)))
+    assert opened.composition == saved.composition
+    assert [s.include_stale for s in opened.composition.series] == [True, False]
+    # A request item in the version-1 shape (no 'include_stale') leaves stale fits out.
+    item = json.dumps({"label": "every", "selection": None})
+    again = _save(tmp_path / "item.json", project, [item], model=MODEL)
+    assert [s.include_stale for s in again.composition.series] == [False]
+
+
+def test_a_version_1_file_opens_with_every_series_excluding_its_stale_fits(
+    modelled, tmp_path
+) -> None:
+    data = _saved_data(modelled, tmp_path)
+    data["version"] = 1
+    for entry in data["series"]:
+        del entry["include_stale"]
+    out = tmp_path / "v1.json"
+    out.write_text(json.dumps(data), encoding="utf-8")
+    opened = run(OpenCompositionRequest(path=str(out)))
+    assert [s.label for s in opened.composition.series] == ["late", "early"]
+    assert [s.include_stale for s in opened.composition.series] == [False, False]
+    assert opened.missing == ()
+
+
+def test_each_version_refuses_a_series_key_it_does_not_have(modelled, tmp_path) -> None:
+    import copy
+
+    out = tmp_path / "bad.json"
+    base = _saved_data(modelled, tmp_path)
+    # Version 1 has no 'include_stale': it is refused, never read past.
+    data = copy.deepcopy(base)
+    data["version"] = 1
+    out.write_text(json.dumps(data), encoding="utf-8")
+    with pytest.raises(RequestRefused, match="with 'label' and 'selection' only"):
+        run(OpenCompositionRequest(path=str(out)))
+    # Version 2 always has it, and has no other key.
+    data = copy.deepcopy(base)
+    del data["series"][0]["include_stale"]
+    out.write_text(json.dumps(data), encoding="utf-8")
+    with pytest.raises(RequestRefused, match="'selection' and 'include_stale' only"):
+        run(OpenCompositionRequest(path=str(out)))
+    data = copy.deepcopy(base)
+    data["series"][1]["frame_time"] = 0.1
+    out.write_text(json.dumps(data), encoding="utf-8")
+    with pytest.raises(RequestRefused, match="'selection' and 'include_stale' only"):
+        run(OpenCompositionRequest(path=str(out)))
+
+
+def test_the_command_line_carries_the_include_stale_choice(modelled, tmp_path, capsys) -> None:
+    from tether.cli import main
+
+    project, _keys = modelled
+    out = tmp_path / "cli.json"
+    argv = ["save-composition", str(out), "--project", str(project), "--plot", PLOT]
+    assert main([*argv, "--series", "stale:all", "--model", MODEL]) == 0
+    data = json.loads(out.read_text(encoding="utf-8"))
+    assert [s["include_stale"] for s in data["series"]] == [True]
+    assert main(["open-composition", str(out)]) == 0
+    printed = capsys.readouterr().out
+    assert f"series {ALL_MOLECULES}: all molecules, stale fits included" in printed
+    assert main([*argv, "--series", "stale:nope", "--force"]) == 2
+    assert "is not a preset" in capsys.readouterr().err
