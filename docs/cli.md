@@ -128,6 +128,9 @@ and integrate.
 
 ```text
 tether extract [-h] -o OUTPUT [--overwrite] [--donor-side {left,right}]
+               [--channel-layout {side-by-side,top-bottom,rectangles}]
+               [--layout-donor {left,right,top,bottom}] [--donor-rect Y1,X1,Y2,X2]
+               [--acceptor-rect Y1,X1,Y2,X2] [--acceptor-movie PATH] [--adapter NAME]
                [--detection-mode {wavelet,intensity,bandpass,zmw}]
                [--detection-threshold FRAC] [--window WINDOW]
                [--min-separation MIN_SEPARATION]
@@ -152,6 +155,12 @@ tether extract [-h] -o OUTPUT [--overwrite] [--donor-side {left,right}]
 | `-o OUTPUT`, `--output OUTPUT` | *(required)* | Path to the `.tether` project to create. |
 | `--overwrite` | off | Replace an existing output project. Tether refuses a project that another writer has open (note 1). |
 | `--donor-side {left,right}` | `left` | Which horizontal half of the frame is the donor channel. |
+| `--channel-layout {side-by-side,top-bottom,rectangles}` | none | Where the two channels are in each frame. None is the left and right split that `--donor-side` gives (note 9). |
+| `--layout-donor {left,right,top,bottom}` | the first half | With `side-by-side` or `top-bottom`: the donor half (note 9). |
+| `--donor-rect Y1,X1,Y2,X2` | none | With `rectangles`: the donor rectangle, 1-based and inclusive (note 9). |
+| `--acceptor-rect Y1,X1,Y2,X2` | none | With `rectangles`: the acceptor rectangle, 1-based and inclusive (note 9). |
+| `--acceptor-movie PATH` | none | The acceptor movie of a movie pair. `movie` is then the donor movie (note 10). |
+| `--adapter NAME` | any reader | The reader that must open the movie, such as `TIFF` or `ND2`. Tether refuses a movie that another reader opens (note 11). |
 | `--detection-mode {wavelet,intensity,bandpass,zmw}` | `wavelet` | The particle-detection method, which is the Deep-LASI `findPart` mode. You cannot give it with `--tdat` (note 2). |
 | `--detection-threshold FRAC` | each mode's own — intensity `0.5`, bandpass `0.98`, zmw `0.5` | The detection threshold, as a fraction of the detection-image maximum, in `[0, 1)`. You cannot give it with `--tdat` (note 2). |
 | `--window WINDOW` | `21` | The side length of the aperture window (the crop box), in pixels. It must be odd. |
@@ -187,10 +196,18 @@ tether extract [-h] -o OUTPUT [--overwrite] [--donor-side {left,right}]
    `detection_mode` and `detection_threshold`. Tether refuses it beside `--detection-mode`,
    `--detection-threshold` or a `--profile` that sets either. See
    [the rule](#detection-settings-pick-one-source).
-6. You cannot give `--profile` with an option flag, from `--donor-side` to `--rms-gate`.
+6. You cannot give `--profile` with an option flag, from `--donor-side` to `--rms-gate`. The
+   four layout options count as option flags.
 7. Tether refuses a map whose own optics text differs, unless you give `--confirm-optics`. See
    [Reuse a map file](#reuse-a-map-file).
 8. See [Frame steps: turn the frame before the split](#frame-steps-turn-the-frame-before-the-split).
+9. See [Channel layout, movie pairs and the reader](#channel-layout-movie-pairs-and-the-reader).
+   The four layout options are the four layout fields of an
+   [extraction profile](#extraction-profiles).
+10. Each file of a pair is one whole channel, so no layout and no `--donor-side` applies. Tether
+    refuses `--acceptor-movie` with `--count-only`.
+11. The content of the file picks the reader. `--adapter` checks that choice. It never makes
+    another reader open the file.
 
 ### Get `--donor-side` right, and read the donor-side check
 
@@ -396,6 +413,50 @@ map's default gives way to the default of a new map, if the new one has its own.
 steps that leave the frame too small for the channels of the map or the layout. The message names the size of the movie's frames
 and their size after the steps.
 
+### Channel layout, movie pairs and the reader
+
+**The channel layout** says where the donor and the acceptor channels are in each frame. Without
+a layout, the donor is the half that `--donor-side` names, and the acceptor is the other half.
+
+- `--channel-layout side-by-side` cuts each frame into a left and a right half. `--layout-donor`
+  names the donor half, `left` or `right`.
+- `--channel-layout top-bottom` cuts each frame into a top and a bottom half. `--layout-donor`
+  names the donor half, `top` or `bottom`.
+- `--channel-layout rectangles` reads each channel from its own rectangle. Give both
+  `--donor-rect` and `--acceptor-rect`, each as `Y1,X1,Y2,X2`: the first row, the first column,
+  the last row and the last column, 1-based and inclusive. The two rectangles must be the same
+  size.
+
+Tether refuses a layout beside a `--donor-side` other than `left`, and beside `--tmap` or
+`--map`, which split each frame at their own geometry. The layout is read in the frame after the
+[frame steps](#frame-steps-turn-the-frame-before-the-split). An extraction profile gives the same
+four values as its fields `channel_layout`, `channel_layout_donor`, `channel_layout_donor_rect`
+and `channel_layout_acceptor_rect`.
+
+```sh
+tether extract movie.tif -o movie.tether --channel-layout top-bottom --layout-donor bottom
+tether extract movie.tif -o movie.tether --channel-layout rectangles \
+    --donor-rect 1,1,256,256 --acceptor-rect 1,257,256,512
+```
+
+**A movie pair** is two files of one acquisition, one for each camera. Give the donor file as
+`movie` and the acceptor file with `--acceptor-movie`. Tether refuses the pair when the frame
+count, the frame time, the pixel type or the frame size differ.
+
+A map file for a pair must be one made from a bead file pair. The project records both files in
+its source registry, with their roles. `tether reextract --acceptor-movie` extracts a pair again.
+`tether batch` does not take a pair yet.
+
+```sh
+tether extract donor.tif --acceptor-movie acceptor.tif -o pair.tether
+```
+
+**The reader.** The content of the file picks the reader, and the extension only breaks a tie.
+`--adapter NAME` checks that choice before anything is read. Tether refuses a movie that another
+reader opens and names both readers. The names are `TIFF`, `CZI`, `ND2`, `SIF`,
+`cellSens VSI`, `SIRA` and `AVI`, without regard to case. With a pair, both files must open with
+that reader.
+
 ### Extraction profiles
 
 An *extraction profile* is a JSON file that holds every extraction option. So one file describes
@@ -421,7 +482,8 @@ form is the form of a [service-command request](#service-commands), with
   `[y1, x1, y2, x2]`, with 1-based inclusive bounds.
 
   Tether refuses a layout beside a `donor_side` other than `left`, and beside `--tmap` or
-  `--map`. An example of a layout follows this list.
+  `--map`. An example of a layout follows this list. The options `--channel-layout`,
+  `--layout-donor`, `--donor-rect` and `--acceptor-rect` give the same four values.
 - **Tether checks the profile before it reads a movie.** The command stops when the profile has
   an unknown field, a value of the wrong type or a value that extraction refuses. Its message
   names the file. An even `window` and a `ring_outer` that does not fit in the aperture
@@ -511,8 +573,8 @@ map, the channel geometry or an extraction option of a movie that you curated ch
 never overwrites the earlier extraction. It stays readable in the project, with its labels.
 
 ```text
-tether reextract [-h] [--map PATH] [--tmap PATH] [--tdat PATH] [--profile PATH]
-                 [--match-px PX] [--frame-steps STEPS] [--map-frame-steps STEPS]
+tether reextract [-h] [--acceptor-movie PATH] [--map PATH] [--tmap PATH] [--tdat PATH]
+                 [--profile PATH] [--match-px PX] [--frame-steps STEPS] [--map-frame-steps STEPS]
                  project movie
 ```
 
@@ -520,6 +582,7 @@ tether reextract [-h] [--map PATH] [--tmap PATH] [--tdat PATH] [--profile PATH]
 |---|---|---|
 | `project` | *(required)* | The `.tether` project that holds the movie. |
 | `movie` | *(required)* | The movie file, with the bytes that the project recorded. |
+| `--acceptor-movie PATH` | none | The acceptor file, when the project holds `movie` as the donor of a [movie pair](#channel-layout-movie-pairs-and-the-reader). The project records the checksum of the two files together, so both files are needed. |
 | `--map PATH` | none | Apply a saved Tether `.npz` map file in place of a native fit. You cannot give it with `--tmap`. |
 | `--tmap PATH` | none | Apply an imported Deep-LASI `.tmap` in place of a native fit. |
 | `--tdat PATH` | none | Apply the particle-detection mode of a Deep-LASI `.tdat`, as for `tether extract`. |
@@ -579,7 +642,10 @@ run the same command again, it does only the stages that are not complete.
 tether batch [-h] [--recursive] [--dry-run] (-d OUT_DIR | --into PROJECT.tether)
              [--tmap PATH] [--tdat PATH] [--frame-steps STEPS]
              [--map-frame-steps STEPS] [--profile PATH] [--policy {warn,fail}]
-             [--colocalization {partner-in-both,donor-anchored}] [--no-idealize]
+             [--colocalization {partner-in-both,donor-anchored}]
+             [--channel-layout {side-by-side,top-bottom,rectangles}]
+             [--layout-donor {left,right,top,bottom}] [--donor-rect Y1,X1,Y2,X2]
+             [--acceptor-rect Y1,X1,Y2,X2] [--no-idealize]
              [--overwrite] [--log PATH] [--max-restarts N] [--sidecar-timeout SECONDS]
              [--sidecar-python PATH] [--no-defer] [--quiet | --verbose]
              movies [movies ...]
@@ -596,9 +662,13 @@ tether batch [-h] [--recursive] [--dry-run] (-d OUT_DIR | --into PROJECT.tether)
 | `--tdat PATH` | none | A shared Deep-LASI `.tdat` detection configuration, applied to every movie. It sets only the detection mode and the detection threshold (note 3). |
 | `--frame-steps STEPS` | the map's default | One value of [frame steps](#frame-steps-turn-the-frame-before-the-split) for every movie. It replaces the default of the map, and `none` is no steps. |
 | `--map-frame-steps STEPS` | none | With `--tmap`: the default frame steps of the `.tmap`. |
-| `--profile PATH` | none | Extract every movie with the options of an [extraction profile](#extraction-profiles). You cannot give it with `--colocalization` (note 4). |
+| `--profile PATH` | none | Extract every movie with the options of an [extraction profile](#extraction-profiles). You cannot give it with `--colocalization` or a layout option (note 4). |
 | `--policy {warn,fail}` | `warn` | The over-gate registration policy. `warn` keeps an over-gate movie with a flag, and `fail` records its extract stage as failed (note 5). |
 | `--colocalization {partner-in-both,donor-anchored}` | `partner-in-both` | The colocalization rule of the extraction of each movie. See [`tether extract`](#choose-the-colocalization-rule). |
+| `--channel-layout {side-by-side,top-bottom,rectangles}` | none | One [channel layout](#channel-layout-movie-pairs-and-the-reader) for every movie. None is the left and right split. |
+| `--layout-donor {left,right,top,bottom}` | the first half | With `side-by-side` or `top-bottom`: the donor half of every movie. |
+| `--donor-rect Y1,X1,Y2,X2` | none | With `rectangles`: the donor rectangle of every movie. |
+| `--acceptor-rect Y1,X1,Y2,X2` | none | With `rectangles`: the acceptor rectangle of every movie. |
 | `--no-idealize` | off | Skip the idealization stage, so the run only extracts and corrects. |
 | `--overwrite` | off | Extract an incomplete output again, or a completed extraction that the current `fail` policy rejects. You cannot give it with `--into` (note 6). |
 | `--log PATH` | `<out-dir>/batch-log.jsonl`, or `<project>-batch-log.jsonl` beside the `--into` project | Write a JSONL structured log to this path. |
@@ -618,7 +688,7 @@ tether batch [-h] [--recursive] [--dry-run] (-d OUT_DIR | --into PROJECT.tether)
 3. A `.tdat` sets `detection_mode` and `detection_threshold`. Tether refuses it with a
    `--profile` that sets either. See [the rule](#detection-settings-pick-one-source).
 4. An option that the file leaves out keeps its default. Without a profile, every option except
-   `--colocalization` is at its default.
+   `--colocalization` and the four layout options is at its default.
 5. Under `fail`, Tether still writes the project file, so you can inspect it. On a resumed run,
    Tether evaluates the saved residual again. See
    [How policy `fail` behaves on resume](#how-policy-fail-behaves-on-resume).
@@ -2114,7 +2184,7 @@ movie.tether` sends this request. The text form is one line. It is broken here t
 A break between two parts of JSON does not change it:
 
 ```json
-{"command":"extract","fields":{"bg_window":10,"channel_layout":null,
+{"command":"extract","fields":{"acceptor_movie":null,"adapter":null,"bg_window":10,"channel_layout":null,
 "channel_layout_acceptor_rect":null,"channel_layout_donor":null,
 "channel_layout_donor_rect":null,"coloc_distance":3.0,"colocalization":"partner-in-both",
 "confirm_optics":false,"count_only":false,"detection_block":50,"detection_mode":null,"detection_threshold":null,

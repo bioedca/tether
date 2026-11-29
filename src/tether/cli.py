@@ -193,6 +193,76 @@ def _add_frame_steps_arguments(parser: argparse.ArgumentParser, *, batch: bool =
     )
 
 
+#: The channel layout kinds (#908) and the donor positions of a half layout, as
+#: [`tether.imaging.layout`][] names them; kept here so that the parser imports no imaging
+#: code, and a test checks that the two agree.
+_LAYOUT_KINDS = ("side-by-side", "top-bottom", "rectangles")
+_LAYOUT_DONORS = ("left", "right", "top", "bottom")
+
+
+def _rect(text: str) -> tuple[int, ...]:
+    """Parse ``Y1,X1,Y2,X2`` (commas or spaces) into the four integers of a rectangle."""
+    parts = text.replace(",", " ").split()
+    try:
+        values = tuple(int(part) for part in parts)
+    except ValueError:
+        values = ()
+    if len(values) != 4:
+        raise argparse.ArgumentTypeError(
+            f"{text!r} is not a rectangle: give four whole numbers Y1,X1,Y2,X2 (1-based, inclusive)"
+        )
+    return values
+
+
+def _add_layout_arguments(parser: argparse.ArgumentParser) -> None:
+    """Add the four channel layout options (#908, #914) to an extraction command.
+
+    They are the four layout fields of an extraction profile, so they are refused beside
+    ``--profile`` as the other extraction flags are.
+    """
+    parser.add_argument(
+        "--channel-layout",
+        action=_ExplicitStore,
+        default=None,
+        choices=_LAYOUT_KINDS,
+        help=(
+            "where the two channels are in each frame: 'side-by-side', 'top-bottom' or "
+            "'rectangles' (with --donor-rect and --acceptor-rect); unset is the left/right "
+            "split that --donor-side gives. Refused with --tmap or --map, which split at "
+            "their own geometry"
+        ),
+    )
+    parser.add_argument(
+        "--layout-donor",
+        dest="channel_layout_donor",
+        action=_ExplicitStore,
+        default=None,
+        choices=_LAYOUT_DONORS,
+        help=(
+            "with --channel-layout side-by-side or top-bottom: the donor half, left or "
+            "right, or top or bottom (default: the first)"
+        ),
+    )
+    parser.add_argument(
+        "--donor-rect",
+        dest="channel_layout_donor_rect",
+        action=_ExplicitStore,
+        type=_rect,
+        default=None,
+        metavar="Y1,X1,Y2,X2",
+        help="with --channel-layout rectangles: the donor rectangle, 1-based and inclusive",
+    )
+    parser.add_argument(
+        "--acceptor-rect",
+        dest="channel_layout_acceptor_rect",
+        action=_ExplicitStore,
+        type=_rect,
+        default=None,
+        metavar="Y1,X1,Y2,X2",
+        help="with --channel-layout rectangles: the acceptor rectangle, 1-based and inclusive",
+    )
+
+
 def _add_extract_parser(subparsers: argparse._SubParsersAction, summary: str) -> None:
     """Register the ``extract`` subcommand (movie -> ``.tether``)."""
     extract = subparsers.add_parser(
@@ -219,6 +289,27 @@ def _add_extract_parser(subparsers: argparse._SubParsersAction, summary: str) ->
         default="left",
         choices=DONOR_SIDES,
         help="which horizontal half is the donor channel (default: left)",
+    )
+    _add_layout_arguments(extract)
+    extract.add_argument(
+        "--acceptor-movie",
+        default=None,
+        metavar="PATH",
+        help=(
+            "the acceptor movie of a movie pair: movie is then the donor movie, and each "
+            "file is one whole channel of one acquisition, so no layout or --donor-side "
+            "applies; refused with --count-only"
+        ),
+    )
+    extract.add_argument(
+        "--adapter",
+        default=None,
+        metavar="NAME",
+        help=(
+            "the reader that must open the movie, such as TIFF, CZI, ND2, SIF, "
+            "'cellSens VSI', SIRA or AVI; a movie that another reader opens is refused. "
+            "The file's content picks the reader, so this checks it and never overrides it"
+        ),
     )
     extract.add_argument(
         "--detection-mode",
@@ -372,7 +463,8 @@ def _add_extract_parser(subparsers: argparse._SubParsersAction, summary: str) ->
         help=(
             "read every extraction option from an extraction profile (a JSON "
             "file; see docs/cli.md); an option the file leaves out keeps its default. "
-            "It cannot be combined with an option flag (--donor-side ... --rms-gate)"
+            "It cannot be combined with an option flag (--donor-side ... --rms-gate, "
+            "and the four layout options)"
         ),
     )
     _add_frame_steps_arguments(extract)
@@ -418,6 +510,7 @@ def _extract_request(args: argparse.Namespace) -> ExtractRequest:
     if values is None:
         # The seven fields with no flag keep their request defaults.
         values = {
+            **_layout_values(args),
             "donor_side": args.donor_side,
             "detection_mode": args.detection_mode,
             "detection_threshold": args.detection_threshold,
@@ -442,8 +535,20 @@ def _extract_request(args: argparse.Namespace) -> ExtractRequest:
         count_only=args.count_only,
         frame_steps=args.frame_steps,
         map_frame_steps=args.map_frame_steps,
+        acceptor_movie=args.acceptor_movie,
+        adapter=args.adapter,
         **values,  # type: ignore[arg-type]
     )
+
+
+def _layout_values(args: argparse.Namespace) -> dict[str, object]:
+    """The four channel layout fields from their options (``None`` for each one left out)."""
+    return {
+        "channel_layout": args.channel_layout,
+        "channel_layout_donor": args.channel_layout_donor,
+        "channel_layout_donor_rect": args.channel_layout_donor_rect,
+        "channel_layout_acceptor_rect": args.channel_layout_acceptor_rect,
+    }
 
 
 def _describe_rule_counts(chosen: str, counts: Mapping[str, int]) -> str:
@@ -474,6 +579,8 @@ def _run_extract(args: argparse.Namespace) -> int:
         return 0
     print(f"Extracted {summary.n_molecules} molecule(s) -> {summary.output_path}")
     print(f"  colocalization: {_describe_rule_counts(summary.colocalization, result.rule_counts)}")
+    if request.acceptor_movie is not None:
+        print(f"  movie pair: acceptor movie {os.path.basename(request.acceptor_movie)}")
     if summary.registration_source == "imported":
         print(f"  registration: imported from {request.tmap}")
     elif summary.registration_source == "map-file":
@@ -503,6 +610,15 @@ def _run_extract(args: argparse.Namespace) -> int:
             map_file=None if request.map_path is None else os.path.basename(request.map_path),
             channel_layout=summary.channel_layout,
         )
+        if check.swapped and request.acceptor_movie is not None:
+            # A pair takes no --donor-side and no layout: its channels are its two files,
+            # so the remedy is to exchange them (#914).
+            note = (
+                f"{check.n_swapped} of {check.n_events} bleach events are consistent with "
+                "swapped donor and acceptor files; extract the pair again with the two files "
+                f"exchanged ({os.path.basename(request.acceptor_movie)} as the movie and "
+                f"{os.path.basename(request.movie)} as --acceptor-movie)"
+            )
         if check.swapped:
             print(f"  warning: {note}.", file=sys.stderr)
         else:
@@ -527,6 +643,15 @@ def _add_reextract_parser(subparsers: argparse._SubParsersAction, summary: str) 
     reextract.add_argument("project", help="the .tether project that holds the movie")
     reextract.add_argument(
         "movie", help="the movie file; its bytes must be the ones the project recorded"
+    )
+    reextract.add_argument(
+        "--acceptor-movie",
+        default=None,
+        metavar="PATH",
+        help=(
+            "the acceptor movie, when the project holds movie as the donor of a movie pair; "
+            "both files must be the ones the project recorded"
+        ),
     )
     reextract.add_argument(
         "--map",
@@ -581,6 +706,7 @@ def _reextract_request(args: argparse.Namespace) -> ReextractRequest:
         match_px=args.match_px,
         frame_steps=args.frame_steps,
         map_frame_steps=args.map_frame_steps,
+        acceptor_movie=args.acceptor_movie,
         **values,  # type: ignore[arg-type]
     )
 
@@ -727,8 +853,9 @@ def _add_batch_parser(subparsers: argparse._SubParsersAction, summary: str) -> N
         help=(
             "extract every movie with the extraction options of an extraction "
             "profile (a JSON file; see docs/cli.md); an option the file leaves out keeps "
-            "its default, and without a profile every option but --colocalization is at "
-            "its default. It cannot be combined with --colocalization"
+            "its default, and without a profile every option but --colocalization and the "
+            "layout options is at its default. It cannot be combined with --colocalization "
+            "or a layout option"
         ),
     )
     batch.add_argument(
@@ -750,6 +877,8 @@ def _add_batch_parser(subparsers: argparse._SubParsersAction, summary: str) -> N
             "'donor-anchored'; see tether extract --colocalization"
         ),
     )
+    # One channel layout for every movie (#914); see tether extract --channel-layout.
+    _add_layout_arguments(batch)
     batch.add_argument(
         "--no-idealize",
         action="store_true",
@@ -825,8 +954,9 @@ def _batch_request(args: argparse.Namespace) -> BatchRequest:
     """
     values = _profile_values(args)
     if values is None:
-        # Without a profile, --colocalization is the one extraction field with a flag.
-        values = {"colocalization": args.colocalization}
+        # Without a profile, --colocalization and the four layout options are the
+        # extraction fields with a flag.
+        values = {"colocalization": args.colocalization, **_layout_values(args)}
     return BatchRequest(
         movies=tuple(args.movies),
         out_dir=args.out_dir,
