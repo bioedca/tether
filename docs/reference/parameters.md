@@ -653,9 +653,10 @@ row. It chooses which state's analysis comes back, and does not change the fit o
     - A centroid shows where the cloud is dense. It is not a state count, which comes from the model
       view.
 
-**Five rows say "no GUI control yet".** They are `per_molecule_equal_weight`, `include_rejected`,
-`dt` / `time_dt`, the dwell-fit `model` / `ci_level` and the kinetics `nstates`. `include_stale`
-has its control in the Analyze section.
+**Four rows say "no GUI control yet".** They are `per_molecule_equal_weight`, `include_rejected`,
+the dwell-fit `model` / `ci_level` and the kinetics `nstates`. `include_stale` has its control in
+the Analyze section. The Analyze section also sets `dt` / `time_dt` itself, from the verified frame
+times of the series' movies (#376).
 Until the plot builder ships, set these from Python, as the table says. The
 [Background](#the-planned-plot-builder) tells what the builder is planned to do.
 

@@ -33,6 +33,8 @@ It needs no write access to `bioedca/tether`.
 
 ::: tether.services.idealize
 
+::: tether.services.import_movies
+
 ::: tether.services.maps
 
 ::: tether.services.movie_import

@@ -58,9 +58,9 @@ _PREFIXES: tuple[str, ...] = (
 #: File extensions of the acquisition set (PRD Appendix A/D). Removed mid-name
 #: too (where they end a token, see ``_EXT_END``) because Deep-LASI glues a
 #: source ``.tif`` into ``.tdat`` names (e.g. ``..._010.tif2025-07-21_00-00.tdat``).
-#: ``.nd2``, ``.czi``, ``.vsi``, ``.sif`` and
-#: ``.sira`` are here because extraction reads ND2 (#1388), CZI (#1390), cellSens VSI (#1398),
-#: SIF (#1497) and SIRA (#1498): an original and its TIFF export must give one condition.
+#: ``.nd2``, ``.czi``, ``.vsi``, ``.sif``, ``.sira`` and ``.avi`` are here because extraction
+#: reads ND2 (#1388), CZI (#1390), cellSens VSI (#1398), SIF (#1497), SIRA (#1498) and AVI
+#: (#1499): an original and its TIFF export must give one condition.
 _EXTENSIONS: tuple[str, ...] = (
     ".tiff",
     ".tif",
@@ -69,6 +69,7 @@ _EXTENSIONS: tuple[str, ...] = (
     ".vsi",
     ".sif",
     ".sira",
+    ".avi",
     ".tdat",
     ".tmap",
     ".hdf5",
