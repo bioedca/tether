@@ -36,7 +36,8 @@ min_collected = 4011
 # 67 since #1354 added the two cmd.exe round-trip tests that run only on Windows (test_recipe.py).
 # 76 since #366 added nine frame-link tests behind needs_gl (two panel, seven shell).
 # 77: main's 76 plus the extraction page's real-viewer test of #350 (test_gui_extraction.py).
-max_skipped = 77
+# 79 since #1563 added two shell movie-panel rebuild tests behind needs_gl.
+max_skipped = 79
 
 [jobs."test (windows-latest)"]
 min_collected = 4011
