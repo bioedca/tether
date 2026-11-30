@@ -600,13 +600,15 @@ def read_frame_times_each(
     costs only its own movie: it is left out of the frame times and named in the mapping,
     so it is never taken for a verified value.
 
-    Raises [`CommandFailed`][tether.services.base.CommandFailed] when the project cannot be read.
+    Raises [`CommandFailed`][tether.services.base.CommandFailed] when the project cannot be read,
+    including when a ``/movies`` row's ``movie_id`` is not valid UTF-8: that row names no movie
+    to charge the damage to, so it fails the read rather than escaping as a bare error (#1661).
     """
     from tether.project.movie_metadata import read_movie_metadata_each  # noqa: PLC0415
 
     try:
         records, damaged = read_movie_metadata_each(project_path)
-    except (OSError, KeyError) as exc:
+    except (OSError, KeyError, UnicodeDecodeError) as exc:
         raise CommandFailed(f"{Path(project_path).name}: {exc}") from exc
     return tuple(_frame_time(r) for r in records.values()), damaged
 

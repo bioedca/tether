@@ -219,6 +219,10 @@ def read_movie_metadata_each(
         The file cannot be opened.
     KeyError
         The store has no ``/movies`` table.
+    UnicodeDecodeError
+        A ``/movies`` row's ``movie_id`` is not valid UTF-8. That row names no movie to
+        note the damage under, so it fails the whole read, as in
+        [`read_movie_metadata`][] (#1661).
 
     Examples
     --------
