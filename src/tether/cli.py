@@ -1177,9 +1177,10 @@ def _import_warnings(result: ImportResult) -> list[str]:
         reg = movie.registration
         if reg is not None and reg.low_confidence:
             rms = "unknown" if reg.rms_residual is None else f"{reg.rms_residual:.3f} px"
+            gate = "its" if reg.rms_gate is None else f"the {reg.rms_gate:g} px"
             lines.append(
-                f"warning: {name}: registration RMS {rms} exceeds the "
-                f"{reg.rms_gate:g} px gate ({reg.n_control_points} control points); "
+                f"warning: {name}: registration RMS {rms} exceeds {gate} gate "
+                f"({reg.n_control_points} control points); "
                 "molecules tagged 'low-confidence-registration'."
             )
         if movie.donor_side_swapped:

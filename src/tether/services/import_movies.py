@@ -111,13 +111,14 @@ class RegistrationCheck:
 
     ``rms_residual`` is the control-point RMS in pixels, or ``None`` when it is unknown
     (an imported ``.tmap`` measured at no control points), and ``rms_gate`` the gate it
-    was judged against: the request's ``rms_gate``, or a map file's own gate (#353).
+    was judged against: the request's ``rms_gate``, or a map file's own gate (#353), or
+    ``None`` when that gate is not a finite number, so the JSON report stays strict JSON.
     ``low_confidence`` is true when the RMS is over the gate; the core then tags every
     molecule of the movie ``low-confidence-registration``.
     """
 
     rms_residual: float | None
-    rms_gate: float
+    rms_gate: float | None
     n_control_points: int
     low_confidence: bool
 
@@ -329,6 +330,12 @@ def _kept(current: FrameTime) -> str:
     )
 
 
+def _finite(value: float) -> float | None:
+    """Return ``value`` as a float, or ``None`` when it is not a finite number."""
+    number = float(value)
+    return number if math.isfinite(number) else None
+
+
 def _verdicts(
     request: ImportRequest, movie: str, summary: Any
 ) -> tuple[DonorSideCheck | None, str, RegistrationCheck]:
@@ -337,11 +344,11 @@ def _verdicts(
     The sentence is the one ``tether extract`` prints for the same check (#1631).
     """
     gate = request.rms_gate if summary.rms_gate is None else summary.rms_gate
-    rms = float(summary.rms_residual)
     registration = RegistrationCheck(
-        # An imported .tmap without control points leaves the RMS unknown (NaN).
-        rms_residual=rms if math.isfinite(rms) else None,
-        rms_gate=float(gate),
+        # An imported .tmap without control points leaves the RMS unknown (NaN), and a
+        # map file's own gate is checked only to be above zero; neither is JSON.
+        rms_residual=_finite(summary.rms_residual),
+        rms_gate=_finite(gate),
         n_control_points=int(summary.n_control_points),
         low_confidence=bool(summary.low_confidence_registration),
     )

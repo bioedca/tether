@@ -567,3 +567,26 @@ def test_an_unknown_registration_rms_is_null_in_json(tmp_path: Path, capsys, mon
     (imported,) = json.loads(capsys.readouterr().out, parse_constant=refuse)["imported"]
     assert imported["registration"]["rms_residual"] is None
     assert imported["registration"]["low_confidence"] is False
+
+
+def test_an_infinite_registration_gate_is_null_in_json(tmp_path: Path, capsys, monkeypatch) -> None:
+    # A map file's own gate is checked only to be above zero when it loads, so it can be
+    # infinite; --json must stay strict JSON, so the gate is null there (CodeRabbit
+    # review of PR #1665).
+    from tether.project import extract
+
+    real = extract.extract_movie
+
+    def infinite_gate(*args, **kwargs):
+        return dataclasses.replace(real(*args, **kwargs), rms_gate=float("inf"))
+
+    monkeypatch.setattr(extract, "extract_movie", infinite_gate)
+    movie = _movie(tmp_path / "a.tif")
+    assert _import(str(movie), "--into", str(tmp_path / "exp.tether"), "--json") == 0
+
+    def refuse(constant: str) -> None:
+        raise ValueError(f"not strict JSON: {constant}")
+
+    (imported,) = json.loads(capsys.readouterr().out, parse_constant=refuse)["imported"]
+    assert imported["registration"]["rms_gate"] is None
+    assert imported["registration"]["low_confidence"] is False
