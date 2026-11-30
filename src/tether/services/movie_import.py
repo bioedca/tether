@@ -19,9 +19,9 @@ The functions fall into two groups:
   requests and a recipe file (#899).
 * **On the open project**: [`read_project_sources`][] lists the source registry (#912)
   with the sources whose file is missing, [`relink_source`][] links one again, and
-  [`read_frame_times`][], [`give_frame_time`][] and [`confirm_frame_time`][] record a
-  frame time the user gives, with origin ``user`` and not verified until a separate
-  confirm (#911).
+  [`read_frame_times`][] ([`read_frame_times_each`][] per movie), [`give_frame_time`][]
+  and [`confirm_frame_time`][] record a frame time the user gives, with origin ``user``
+  and not verified until a separate confirm (#911).
 
 Like [`tether.services.movies`][], these are plain functions and not registered service
 commands: none has a command-line subcommand. The command-line route of the same steps is
@@ -67,6 +67,7 @@ __all__ = [
     "inspect_movie",
     "read_first_frame",
     "read_frame_times",
+    "read_frame_times_each",
     "read_project_sources",
     "relink_source",
     "save_recipe",
@@ -576,15 +577,38 @@ def _frame_time(record: Any) -> FrameTime:
 def read_frame_times(project_path: str | PathLike[str]) -> tuple[FrameTime, ...]:
     """Return the frame time of each movie of the project, in ``/movies`` order.
 
-    Raises [`CommandFailed`][tether.services.base.CommandFailed] when the project cannot be read.
+    Raises [`CommandFailed`][tether.services.base.CommandFailed] when the project cannot be read,
+    including when one movie's stored record is damaged (an attribute missing, an origin outside
+    ``ORIGINS``): never a bare error out of the caller (#1612). [`read_frame_times_each`][]
+    reads the other movies past such a record.
     """
     from tether.project.movie_metadata import read_movie_metadata  # noqa: PLC0415
 
     try:
         records = read_movie_metadata(project_path)
-    except (OSError, KeyError) as exc:
+    except (OSError, KeyError, ValueError, TypeError) as exc:
         raise CommandFailed(f"{Path(project_path).name}: {exc}") from exc
     return tuple(_frame_time(r) for r in records.values())
+
+
+def read_frame_times_each(
+    project_path: str | PathLike[str],
+) -> tuple[tuple[FrameTime, ...], dict[str, str]]:
+    """Return each readable movie's frame time, and each damaged record with its reason (#1612).
+
+    As [`read_frame_times`][], except that one damaged ``/movies/metadata/<movie_id>`` record
+    costs only its own movie: it is left out of the frame times and named in the mapping,
+    so it is never taken for a verified value.
+
+    Raises [`CommandFailed`][tether.services.base.CommandFailed] when the project cannot be read.
+    """
+    from tether.project.movie_metadata import read_movie_metadata_each  # noqa: PLC0415
+
+    try:
+        records, damaged = read_movie_metadata_each(project_path)
+    except (OSError, KeyError) as exc:
+        raise CommandFailed(f"{Path(project_path).name}: {exc}") from exc
+    return tuple(_frame_time(r) for r in records.values()), damaged
 
 
 def _write(project: Project, change: Callable[[], Any]) -> FrameTime:
