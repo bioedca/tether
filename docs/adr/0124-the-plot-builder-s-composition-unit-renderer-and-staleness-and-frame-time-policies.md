@@ -191,7 +191,7 @@ The builder's save and open (#1438) need a file form of a whole composition, whi
 above does not fix. It is this:
 
 - A composition file is one JSON object with exactly six keys: `format`
-  (`"tether-plot-composition"`), `version` (an integer, `1` today), `plot` (the `id` of a registry
+  (`"tether-plot-composition"`), `version` (an integer, `2` today), `plot` (the `id` of a registry
   entry), `project_path` (the resolved project the plot reads), `series` and `parameters`. It
   holds no trace data. `series` is the layer list in drawing order; each entry is `label` and
   `selection`: the `SavedSelection` form above, or `null` for every molecule of the project.
@@ -199,6 +199,14 @@ above does not fix. It is this:
 - A reader refuses another `version`, an unknown key and a repeated label, with a message. A
   later field (#375's staleness choice, #376's frame time) is added with a new version, not
   read past.
+- **Version 2 (amended 2026-11-29, #1482)** keeps #375's staleness choice: each `series` entry
+  is `label`, `selection` and `include_stale` (a boolean, `false` leaving the series' stale fits
+  out). Tether writes version 2 and reads versions 1 and 2. A version-1 entry has no
+  `include_stale` and reads as `false`, the safe default, so a file saved before the choice was
+  kept opens as it was drawn by default. Each version refuses a series key it does not have: a
+  version-1 entry with `include_stale`, or a version-2 entry without it or with another key. On
+  the command line a preset series takes the prefix `stale:` (`stale:all`) to include its stale
+  fits.
 - Opening checks each series against the project: a series whose project cannot be found, or
   that names a molecule the project does not have, is named with what is missing and is left
   out of the layer list. It is never drawn from a guess. The builder reads one project, so a

@@ -209,6 +209,11 @@ omit = [
 minversion = "7.0"
 testpaths = ["tests"]
 addopts = "--strict-markers --strict-config"
+# A test still running after 10 minutes, fixtures included, gets the stack of every thread
+# printed, so a hung CI run shows where it stopped (#1643). The run continues; the test job's
+# timeout-minutes (90, .github/workflows/ci.yml) stops it. The slowest default-tier test measured
+# on CI took 90 s (tests/test_gui_theme.py::test_view_theme_recolours_the_open_window_and_plots, macOS).
+faulthandler_timeout = 600
 markers = [
   "gui: exercises the PySide6/napari/pyqtgraph GUI (run headless: QT_QPA_PLATFORM=offscreen).",
   "large: needs the gated large-fixture tier (never part of the default required matrix).",

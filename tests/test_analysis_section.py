@@ -639,14 +639,25 @@ def test_a_refused_overlay_keeps_each_rows_badge(section, stale_modelled) -> Non
     ]
 
 
-def test_saving_says_the_opt_out_is_not_kept(section, stale_modelled, tmp_path) -> None:
+def test_a_saved_opt_out_opens_again_with_the_same_numbers(
+    section, stale_modelled, tmp_path
+) -> None:
+    # #1482: the composition file (version 2) keeps each series' include-stale choice.
     path, keys = stale_modelled
     section.set_project(path)
     section.set_plot("population_state_number")
     section.add_series(_saved(path, "early", keys[:2]))
+    section.add_series(_saved(path, "late", keys[2:]))
     section.set_include_stale(0, True)
+    before = [r.n_molecules for _, r in section.outcome.results]
+    rows = _row_texts(section)
     out = tmp_path / "c.json"
     assert section.save_composition(out) is not None
-    assert "does not keep the choice to include stale fits" in section.notice_text
-    section.open_composition(out)
-    assert [s.include_stale for s in section.series] == [False]
+    assert section.notice_text == "Saved the composition to c.json."
+    section.set_include_stale(0, False)
+    assert section.open_composition(out) is not None
+    assert [s.include_stale for s in section.series] == [True, False]
+    assert [r.n_molecules for _, r in section.outcome.results] == before == [2, 1]
+    assert _row_texts(section) == rows
+    section.layers.setCurrentRow(0)
+    assert section.stale_box.isChecked()

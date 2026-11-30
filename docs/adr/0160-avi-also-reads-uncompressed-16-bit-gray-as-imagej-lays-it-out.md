@@ -13,6 +13,7 @@ SPDX-License-Identifier: GPL-3.0-or-later
   uncompressed only"; for the row order, card `decide-1500-rows`, 2026-11-28 18:32Z, option "Follow
   ImageJ (bottom-up, 4-byte padded rows)", with no Fiji check required; recorded on #1500)
 - **PRD anchor:** §7.1 FR-EXTRACT, Appendix A (input formats), FR-WORKFLOW-8
+- **Milestone:** M20
 - **Issue:** [#1500](https://github.com/bioedca/tether/issues/1500)
 - **Builds on:** [ADR-0154](0154-tether-reads-avi-with-its-own-reader-and-only-uncompressed-8-bit-gray.md)
 
