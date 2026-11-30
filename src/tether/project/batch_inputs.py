@@ -410,9 +410,9 @@ def describe_checkpoint(
     decided by the run's own identity check (the content checksum in ``/movies/table``,
     #1538): one recorded from another movie of the same stem fails, with or without
     ``--overwrite``, and the line names the recorded movie (#1549), with any nonprinting
-    character escaped (#1616). As in the run, this applies to an extraction the gate
-    accepts: under ``policy="fail"`` an extraction over its gate is never identity-checked,
-    and the line is the gate's, as above. The project file is opened read-only. ``movie``
+    character escaped (#1616). As in the run, the identity is checked before the gate, so
+    under ``policy="fail"`` another movie's extraction over its gate fails too, also with
+    ``--overwrite`` (#1617). The project file is opened read-only. ``movie``
     is hashed only when the project records a movie of its size; without ``movie`` no
     movie is read and no identity is checked.
     """
@@ -428,10 +428,6 @@ def describe_checkpoint(
         if overwrite:
             return "exists, incomplete: will be overwritten (--overwrite)"
         return "exists, incomplete: will fail; pass --overwrite to replace it"
-    if policy == batch.POLICY_FAIL and batch._stored_extraction_is_over_gate(output):
-        if overwrite:
-            return "exists, over the gate: will be extracted again (--overwrite)"
-        return "exists, over the gate: extract will fail again (policy=fail)"
     if movie is not None:
         try:
             other_movie = batch._checkpoint_movie_mismatch(output, movie)
@@ -445,6 +441,10 @@ def describe_checkpoint(
                 f"exists, extracted from {other_movie}: will fail "
                 "(choose another destination, or move the existing project)"
             )
+    if policy == batch.POLICY_FAIL and batch._stored_extraction_is_over_gate(output):
+        if overwrite:
+            return "exists, over the gate: will be extracted again (--overwrite)"
+        return "exists, over the gate: extract will fail again (policy=fail)"
     remaining = []
     if not batch._is_corrected(output):
         remaining.append(batch.STAGE_CORRECT)

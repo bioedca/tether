@@ -20,7 +20,8 @@ Design (ADR-0030):
   Presence normally means "already done" — ``/settings/extraction`` (extract),
   ``/settings/correction`` (correct), a non-empty ``/idealization`` (idealize).
   Under ``policy="fail"``, however, a saved over-gate extraction remains rejected on
-  resume; ``overwrite=True`` re-extracts it while holding the destination lock.
+  resume; ``overwrite=True`` re-extracts it while holding the destination lock, but only
+  when it was made from the same movie (#1617).
   Nothing new is written to the frozen §5 skeleton, so ``schema-guard`` stays green.
 * **The correct stage** runs the Appendix-B order photobleach → leakage α →
   γ → corrected-E. γ is skipped when leakage *withholds* the dataset α (an
@@ -1588,6 +1589,30 @@ def _do_extract(
         return rec.record(STAGE_EXTRACT, STATUS_FAILED, error=str(exc)).ok
     rejected_checkpoint = False
     if _is_extracted(job.output_path):
+        # Whose checkpoint this is comes first (#1538), before the gate verdict (#1617):
+        # a checkpoint the gate rejects is still another movie's project, and
+        # ``--overwrite`` must not re-extract into it.
+        try:
+            other_movie = _checkpoint_movie_mismatch(job.output_path, job.movie_path)
+        except Exception as exc:
+            # An identity that cannot be read is never a checkpoint hit, and a
+            # project that may be another movie's is not this job's to stamp.
+            rec.canonical_write_safe = False
+            return rec.record(
+                STAGE_EXTRACT,
+                STATUS_FAILED,
+                error=f"cannot confirm which movie {job.output_path.name} was "
+                f"extracted from: {exc}",
+            ).ok
+        if other_movie is not None:
+            rec.canonical_write_safe = False  # leave the other movie's project as is
+            return rec.record(
+                STAGE_EXTRACT,
+                STATUS_FAILED,
+                error=f"{job.output_path} was extracted from {other_movie}, not from "
+                f"{job.movie_path}; refusing to continue on another movie's data "
+                "(choose another destination, or move the existing project)",
+            ).ok
         rejected_checkpoint = policy == POLICY_FAIL and _stored_extraction_is_over_gate(
             job.output_path
         )
@@ -1607,27 +1632,6 @@ def _do_extract(
                 error="rejected extraction checkpoint changed before destination lock; retry",
             ).ok
         if not rejected_checkpoint:
-            try:
-                other_movie = _checkpoint_movie_mismatch(job.output_path, job.movie_path)
-            except Exception as exc:
-                # An identity that cannot be read is never a checkpoint hit, and a
-                # project that may be another movie's is not this job's to stamp.
-                rec.canonical_write_safe = False
-                return rec.record(
-                    STAGE_EXTRACT,
-                    STATUS_FAILED,
-                    error=f"cannot confirm which movie {job.output_path.name} was "
-                    f"extracted from: {exc}",
-                ).ok
-            if other_movie is not None:
-                rec.canonical_write_safe = False  # leave the other movie's project as is
-                return rec.record(
-                    STAGE_EXTRACT,
-                    STATUS_FAILED,
-                    error=f"{job.output_path} was extracted from {other_movie}, not from "
-                    f"{job.movie_path}; refusing to continue on another movie's data "
-                    "(choose another destination, or move the existing project)",
-                ).ok
             return rec.record(STAGE_EXTRACT, STATUS_SKIPPED, detail="already extracted").ok
         try:
             if _checkpoint_has_review_or_generation_history(job.output_path):
