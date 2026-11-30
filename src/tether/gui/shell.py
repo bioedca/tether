@@ -3728,7 +3728,26 @@ class TetherShell:
         # swallows a directory-listing failure, so this can never fail the open.
         self._set_conflict_copy_warning(conflict_copy_warning(proj_path))
         self._status(f"Opened {name}{mode_suffix} — {detail}")
+        if not analysis_only:
+            self._report_damaged_frame_times(proj_path)
         return project
+
+    def _report_damaged_frame_times(self, path: str | PathLike[str]) -> None:
+        """Warn of each movie whose frame-time record could not be read (#1612).
+
+        Such a movie's traces have no frame time (a frame-index axis); the warning says so
+        instead of dropping the damage silently, and names no movie whose record is sound.
+        """
+        from tether.gui.messages import Level
+
+        damaged = _read_movie_frame_times(path)[1]
+        if not damaged:
+            return
+        named = "; ".join(f"{movie_id} ({reason})" for movie_id, reason in damaged.items())
+        self._status(
+            f"Frame time not read for {len(damaged)} movie(s), shown on the frame index: {named}",
+            Level.WARNING,
+        )
 
     # --- lock recovery from the read-only banner (#626) -----------------------
 
@@ -6646,26 +6665,34 @@ def _movie_frame_times(path: str | PathLike[str]) -> dict[str, float | None]:
     """Map each ``/movies`` ``movie_id`` to its verified frame time (seconds), else ``None``.
 
     Reads the #911 record
-    ([`read_frame_times`][tether.services.movie_import.read_frame_times]) to fill
+    ([`read_frame_times_each`][tether.services.movie_import.read_frame_times_each]) to fill
     each [`TraceView`][tether.gui.trace_dock.TraceView]'s ``frame_time``, so a frame time
     given and confirmed on the Import dock reaches the seconds axis while the frozen
     ``/movies/table.frame_time`` keeps the file's value (#1517). Only a **verified** frame
     time drives a seconds axis (PRD §7.4, #941): the file's own, or a user's after the
     separate confirm. A given but unconfirmed value, and an unknown one (``0.0``), map to
     ``None`` — a frame-index-only axis — and the Import dock shows the value as not
-    verified. An analysis-only import (movie-less, no ``/movies`` group) yields an empty
-    map, so every trace falls back to ``None``.
+    verified. A movie whose record cannot be read maps to ``None`` too, and costs no other
+    movie its value (#1612). An analysis-only import (movie-less, no ``/movies`` group)
+    yields an empty map, so every trace falls back to ``None``.
     """
+    return _read_movie_frame_times(path)[0]
+
+
+def _read_movie_frame_times(
+    path: str | PathLike[str],
+) -> tuple[dict[str, float | None], dict[str, str]]:
+    """``_movie_frame_times`` and, apart, each damaged record's movie and reason (#1612)."""
     import math
 
     from tether.services import movie_import
     from tether.services.base import ServiceError
 
     try:
-        records = movie_import.read_frame_times(path)
+        records, damaged = movie_import.read_frame_times_each(path)
     except ServiceError:
-        return {}
-    return {
+        return {}, {}
+    times: dict[str, float | None] = {
         record.movie_id: (
             float(record.seconds)
             if record.verified and math.isfinite(record.seconds) and record.seconds > 0.0
@@ -6673,6 +6700,8 @@ def _movie_frame_times(path: str | PathLike[str]) -> dict[str, float | None]:
         )
         for record in records
     }
+    times.update(dict.fromkeys(damaged))
+    return times, damaged
 
 
 def traces_from_store(

@@ -39,6 +39,7 @@ __all__ = [
     "confirm_frame_time",
     "positive_value",
     "read_movie_metadata",
+    "read_movie_metadata_each",
     "set_frame_time",
     "set_pixel_size",
     "update_movie_metadata",
@@ -113,26 +114,35 @@ def _to_str(value: object) -> str:
     return value.decode("utf-8") if isinstance(value, bytes) else str(value)
 
 
-def _read_all(f: object) -> dict[str, MovieMetadataRecord]:
+def _read_all(f: object, damaged: dict[str, str] | None = None) -> dict[str, MovieMetadataRecord]:
+    """Read every ``/movies`` row's record; a damaged one raises, or is noted in ``damaged``."""
     movies = f["movies"]  # type: ignore[index]
     stored = movies.get(_GROUP, {})
     out: dict[str, MovieMetadataRecord] = {}
     for row in movies["table"][:]:
         movie_id = _to_str(row["movie_id"])
-        if movie_id in stored:
-            attrs = stored[movie_id].attrs
-            out[movie_id] = MovieMetadataRecord(
-                movie_id=movie_id,
-                frame_time=float(attrs["frame_time"]),
-                frame_time_origin=_to_str(attrs["frame_time_origin"]),
-                frame_time_verified=bool(attrs["frame_time_verified"]),
-                pixel_size_um=float(attrs["pixel_size_um"]),
-                pixel_size_origin=_to_str(attrs["pixel_size_origin"]),
-                channel_roles_origin=_to_str(attrs["channel_roles_origin"]),
-            )
-        else:
+        if movie_id not in stored:
             out[movie_id] = _legacy_record(row)
+            continue
+        try:
+            out[movie_id] = _stored_record(movie_id, stored[movie_id].attrs)
+        except (KeyError, ValueError, TypeError, OSError) as exc:
+            if damaged is None:
+                raise
+            damaged[movie_id] = f"{type(exc).__name__}: {exc}"
     return out
+
+
+def _stored_record(movie_id: str, attrs: object) -> MovieMetadataRecord:
+    return MovieMetadataRecord(
+        movie_id=movie_id,
+        frame_time=float(attrs["frame_time"]),  # type: ignore[index]
+        frame_time_origin=_to_str(attrs["frame_time_origin"]),  # type: ignore[index]
+        frame_time_verified=bool(attrs["frame_time_verified"]),  # type: ignore[index]
+        pixel_size_um=float(attrs["pixel_size_um"]),  # type: ignore[index]
+        pixel_size_origin=_to_str(attrs["pixel_size_origin"]),  # type: ignore[index]
+        channel_roles_origin=_to_str(attrs["channel_roles_origin"]),  # type: ignore[index]
+    )
 
 
 def read_movie_metadata(path: str | Path) -> dict[str, MovieMetadataRecord]:
@@ -178,6 +188,63 @@ def read_movie_metadata(path: str | Path) -> dict[str, MovieMetadataRecord]:
 
     with h5py.File(Path(path), "r") as f:
         return _read_all(f)
+
+
+def read_movie_metadata_each(
+    path: str | Path,
+) -> tuple[dict[str, MovieMetadataRecord], dict[str, str]]:
+    """Read each movie's record on its own, so a damaged one costs only its own movie (#1612).
+
+    [`read_movie_metadata`][] raises when any one stored record cannot be read (an
+    attribute missing, an origin outside ``ORIGINS``). This reader keeps going: a damaged
+    record is left out of the records and named, with its reason, in the second mapping.
+    A record is never repaired or guessed; the file is opened read-only.
+
+    Parameters
+    ----------
+    path : str or pathlib.Path
+        The ``.tether`` project to read.
+
+    Returns
+    -------
+    tuple of (dict of str to MovieMetadataRecord, dict of str to str)
+        The readable records, keyed by ``movie_id`` in row order, as
+        [`read_movie_metadata`][] returns them (``frame_time`` in seconds per frame,
+        ``pixel_size_um`` in micrometers per pixel, ``0.0`` meaning unknown); and, for
+        each damaged record, its ``movie_id`` and why it could not be read.
+
+    Raises
+    ------
+    OSError
+        The file cannot be opened.
+    KeyError
+        The store has no ``/movies`` table.
+
+    Examples
+    --------
+    >>> import tempfile
+    >>> from pathlib import Path
+    >>> import h5py
+    >>> from tether.project.core import Project
+    >>> from tether.project.movie_metadata import read_movie_metadata_each
+    >>> project = Project.create(Path(tempfile.mkdtemp()) / "demo.tether")
+    >>> with h5py.File(project.path, "r+") as f:  # one /movies row with a damaged record
+    ...     table = f["movies/table"]
+    ...     table.resize((1,))
+    ...     row = table[0]
+    ...     row["movie_id"] = "mov-1"
+    ...     table[0] = row
+    ...     f["movies"].require_group("metadata/mov-1").attrs["frame_time"] = 0.05
+    >>> records, damaged = read_movie_metadata_each(project.path)
+    >>> records, sorted(damaged)
+    ({}, ['mov-1'])
+    """
+    import h5py  # noqa: PLC0415
+
+    damaged: dict[str, str] = {}
+    with h5py.File(Path(path), "r") as f:
+        records = _read_all(f, damaged)
+    return records, damaged
 
 
 def update_movie_metadata(
