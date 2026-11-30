@@ -1847,8 +1847,9 @@ are exportable as JSON, version-history-tracked, and layer cleanly):
 - **Require a pull request before merging.** Required approvals = **0** in the solo model; CI, the §12.4
   self-review checklist, and its review lane are the agent merge gates. **Dismiss stale approvals on new
   commits** is pre-enabled for scale-up.
-- **Require status checks to pass** + **require branches up to date** before merging (required checks listed in
-  §12.6).
+- **Require status checks to pass** before merging (required checks listed in §12.6). Branches are **not**
+  required to be up to date: the merge queue tests each candidate on top of `main`, as **How the solo dev
+  merges** below explains.
 - **Require signed commits** — enforces the SSH-verified identity (§12.1) on everything landing on `main`.
 - **Require linear history** — pairs with squash-merge (§12.2).
 - **Require conversation resolution before merging** — even solo, this forces resolving every self-review thread
