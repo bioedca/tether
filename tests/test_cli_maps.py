@@ -917,3 +917,31 @@ def test_a_resume_fails_when_the_stopped_map_was_replaced(tmp_path, monkeypatch)
     assert [s.state for s in resumed.steps] == ["failed"]
     assert map_id in resumed.steps[0].message and replaced in resumed.steps[0].message
     assert load_map_asset(output).map_id == replaced
+
+
+# --- #1639: a stop check that found the stopped map decides the resume ---------------
+
+
+def test_a_resume_fails_when_the_stopped_map_is_removed_after_the_check(
+    tmp_path, monkeypatch
+) -> None:
+    """The stopped map was found, so its removal fails the resume rather than refitting."""
+    _beads(tmp_path / "beads.tif")
+    Project.create(tmp_path / "exp.tether")
+    map_id = _run_overwrite(tmp_path, resume=False).stop.subject
+    output = tmp_path / "beads.npz"
+    check = maps._resumes_stop
+
+    def check_then_remove(request, gate, path):  # another process removes it meanwhile
+        found = check(request, gate, path)
+        assert found is not None and found[1].map_id == map_id
+        path.unlink()
+        return found
+
+    monkeypatch.setattr(maps, "_resumes_stop", check_then_remove)
+    _refuse_a_fit(monkeypatch)
+    resumed = _run_overwrite(tmp_path, resume=True)
+    assert [s.state for s in resumed.steps] == ["failed"]
+    assert map_id in resumed.steps[0].message and "removed" in resumed.steps[0].message
+    assert not output.exists()
+    assert read_approvals(tmp_path / "exp.tether") == []

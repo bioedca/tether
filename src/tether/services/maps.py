@@ -155,7 +155,8 @@ def run(request: MapCreateRequest, *, approvals: Any = None) -> MapCreateResult:
     fitting again, once it is accepted; with ``overwrite`` too, when the run resumes the
     attempt that stopped at that map (``ApprovalGate.stopped_at``, #1536). That check and
     the resume use one read of ``output``, and a stopped map that was replaced since fails
-    the run rather than being fitted again (#1618).
+    the run rather than being fitted again (#1618), as does one removed after that check
+    (#1639).
     """
     import warnings
     from uuid import uuid4
@@ -176,7 +177,14 @@ def run(request: MapCreateRequest, *, approvals: Any = None) -> MapCreateResult:
     actor = _check_acceptance(request, approvals)
     # One read of the output both decides the resume and is what it goes on with (#1618).
     stopped = _resumes_stop(request, gate, output) if request.overwrite else None
-    if output.exists() and (not request.overwrite or stopped is not None):
+    if stopped is not None and not output.exists():
+        # The stopped map was found, so the run never fits again: a new fit would give a
+        # new map id in place of the one a person was asked to review (#1639).
+        raise CommandFailed(
+            f"the map at {output}, {stopped[1].map_id}, the map this run stopped at, was "
+            "removed since the stop check; the run does not fit again"
+        )
+    if stopped is not None or (output.exists() and not request.overwrite):
         if gate is None:
             raise CommandFailed(f"output exists: {output} (use --overwrite)")
         if stopped is not None:
