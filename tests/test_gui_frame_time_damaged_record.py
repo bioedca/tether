@@ -122,3 +122,39 @@ def test_opening_a_project_reports_the_damaged_record(section_shell, tmp_path, d
     warnings = [m.text for m in shell.messages.history if m.level is Level.WARNING]
     assert any(_BAD in text and "frame time" in text.lower() for text in warnings), warnings
     assert not any(_GOOD in text for text in warnings), warnings
+
+
+@needs_qt
+@pytest.mark.gui
+def test_opening_a_project_reads_the_frame_time_records_once(
+    section_shell, tmp_path, monkeypatch
+) -> None:
+    """The warning comes from the read the traces used, not a second one after install (#1644).
+
+    A second read could raise something other than a ``ServiceError`` after the project was
+    installed, so ``load_project`` would raise instead of returning it, and the file could
+    change in between, so the warning could disagree with the installed frame times.
+    """
+    from tether.gui.messages import Level
+    from tether.services import movie_import
+
+    project = _two_movie_project(tmp_path)
+    _damage(project.path, origin="bogus")
+    shell = section_shell("prepare", project=False)
+    real = movie_import.read_frame_times_each
+    calls: list[object] = []
+
+    def once_then_fail(path):
+        calls.append(path)
+        if len(calls) > 1:
+            raise RuntimeError("the frame-time records were read a second time")
+        return real(path)
+
+    monkeypatch.setattr(movie_import, "read_frame_times_each", once_then_fail)
+
+    assert shell.load_project(project.path) is not None
+    assert len(calls) == 1
+    assert _by_movie(shell._traces) == {_GOOD: [0.05] * 2, _BAD: [None] * 2}
+    warnings = [m.text for m in shell.messages.history if m.level is Level.WARNING]
+    assert any(_BAD in text and "frame time" in text.lower() for text in warnings), warnings
+    assert not any(_GOOD in text for text in warnings), warnings

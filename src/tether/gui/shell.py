@@ -3591,7 +3591,12 @@ class TetherShell:
                 project = opened_project
             marker = read_analysis_only_marker(proj_path)
             analysis_only = marker is not None
-            traces = traces_from_store(project, intensity_quantity=intensity_quantity)
+            # The frame-time records are read once, here with the other fallible reads: the
+            # traces' frame times and the damage warning come from this one read (#1644).
+            frame_times, damaged_frame_times = _read_movie_frame_times(proj_path)
+            traces = traces_from_store(
+                project, intensity_quantity=intensity_quantity, frame_times=frame_times
+            )
             overlap = None if analysis_only else make_store_overlap(project)
             # The movie panel's data (#356): the /movies rows with their spots, and the
             # stored aperture radius the overlap view uses too. An analysis-only project
@@ -3791,18 +3796,19 @@ class TetherShell:
         self._set_conflict_copy_warning(conflict_copy_warning(proj_path))
         self._status(f"Opened {name}{mode_suffix} — {detail}")
         if not analysis_only:
-            self._report_damaged_frame_times(proj_path)
+            self._report_damaged_frame_times(damaged_frame_times)
         return project
 
-    def _report_damaged_frame_times(self, path: str | PathLike[str]) -> None:
+    def _report_damaged_frame_times(self, damaged: Mapping[str, str]) -> None:
         """Warn of each movie whose frame-time record could not be read (#1612).
 
         Such a movie's traces have no frame time (a frame-index axis); the warning says so
         instead of dropping the damage silently, and names no movie whose record is sound.
+        ``damaged`` is the open's one read of the records (#1644), so the warning matches the
+        installed traces and nothing is read after the project is installed.
         """
         from tether.gui.messages import Level
 
-        damaged = _read_movie_frame_times(path)[1]
         if not damaged:
             return
         named = "; ".join(f"{movie_id} ({reason})" for movie_id, reason in damaged.items())
@@ -6770,6 +6776,7 @@ def traces_from_store(
     project: Project | str | PathLike[str],
     *,
     intensity_quantity: str = "corrected",
+    frame_times: Mapping[str, float | None] | None = None,
 ) -> list[TraceView]:
     """Read a ``.tether`` store's molecules into the shell's ``list[TraceView]``.
 
@@ -6783,7 +6790,9 @@ def traces_from_store(
     ``[0, 0]`` falls back to the full row extent. Each [`TraceView`][] carries its
     decoded ``molecule_key`` (so the idealize / overlap seams resolve the store row) and
     its ``frame_time``: the linked movie's verified frame time from the #911 record
-    (``_movie_frame_times``); unknown, not verified or movie-less → ``None``.
+    (``_movie_frame_times``); unknown, not verified or movie-less → ``None``. A caller that
+    has already read that record passes its map as ``frame_times``, and it is not read again
+    ([`TetherShell.load_project`][] does, so its warning matches the traces, #1644).
 
     Rejected molecules are **included** (a curator revisits rejects); the Analyze
     section's plots still exclude them by their own default. ``intensity_quantity`` selects
@@ -6829,7 +6838,8 @@ def traces_from_store(
     if max_t == 0:  # a store with molecules but zero-width traces — nothing to view
         return []
 
-    frame_times = _movie_frame_times(path)
+    if frame_times is None:
+        frame_times = _movie_frame_times(path)
     key_col = molecules["molecule_key"]
     movie_col = molecules["movie_id"]
     frame_range = molecules["frame_range"]
