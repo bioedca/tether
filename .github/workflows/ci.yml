@@ -199,6 +199,11 @@ jobs:
 
   test:
     name: test
+    # Without a limit a hung run holds the merge queue for GitHub's default 6 hours (#1643).
+    # Successful legs took up to 49 minutes (macOS and Windows) on 2026-11-28/29, after rising
+    # from 8-17 minutes two weeks before; 90 leaves room for that growth. pytest's
+    # faulthandler_timeout (pyproject.toml) prints a hung test's stack well before this stops it.
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
