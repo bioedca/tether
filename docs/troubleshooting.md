@@ -979,7 +979,10 @@ way. A routine open never downloads a cloud file.
 **To change the project itself**, link the movie again in **Prepare → Import**: select its
 source and choose **Link again…**. The same checksum rule decides. The new place is written to
 the project's source registry, so every computer where that path is valid finds it. The movie
-list shows the movie from its new place when you come back to **Curation**.
+list shows the movie from its new place when you come back to **Curation**. The movies that were
+already shown stay open while it does. A movie listed as `(cannot be opened)` whose file is
+there is opened again each time you come back to **Curation**, so one that failed once, for
+example on a share that was slow to answer, is shown without opening the project again.
 
 The file is checked against the size and modification time recorded at extraction, as every movie is. A file moved
 with its time kept is shown. A copy has a new time and is listed as
