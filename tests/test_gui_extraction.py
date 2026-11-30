@@ -536,7 +536,10 @@ def test_a_preview_passes_the_optics_to_the_shared_check(tmp_path) -> None:
 
 @pytest.mark.gui
 @needs_qt
-def test_a_map_of_another_pixel_size_is_refused_under_the_form(page, qtbot, tmp_path) -> None:
+@pytest.mark.parametrize("_repeat", range(40))  # TEMPORARY (#1650): more chances to hang on CI
+def test_a_map_of_another_pixel_size_is_refused_under_the_form(
+    page, qtbot, tmp_path, _repeat
+) -> None:
     from tether.project.extract import ExtractionError, extract_movie
 
     page.set_movie(_write_movie(tmp_path / "first.tif"))
