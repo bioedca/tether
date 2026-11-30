@@ -981,6 +981,10 @@ source and choose **Link again…**. The same checksum rule decides. The new pla
 the project's source registry, so every computer where that path is valid finds it. The movie
 list shows the movie from its new place when you come back to **Curation**.
 
+The movies that were already shown stay open while it does. A movie listed as `(cannot be opened)` whose file is
+there is tried again each time you come back to **Curation**. So a movie on a slow share that
+failed once is shown then, and you need not open the project again.
+
 The file is checked against the size and modification time recorded at extraction, as every movie is. A file moved
 with its time kept is shown. A copy has a new time and is listed as
 `file changed since extraction`, so use **Locate movie…** for it.
