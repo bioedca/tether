@@ -146,6 +146,7 @@ nav:
       - Stability policy: stability.md
       - Privacy policy: privacy.md
       - Brand: brand.md
+      - Design of the documentation site: maintainers/site-design.md
       - How AI tools are used: ai-use.md
       - Architecture overview: maintainers/architecture.md
       - Architecture decisions: adr/README.md
