@@ -91,6 +91,8 @@ The brand is monochrome. It has no accent color.
 The colors of data in plots are not brand colors. The application keeps them separate. For
 the light and dark themes of the window and the trace colors, see
 [Application window themes and trace colors](reference/gui-theme.md).
+For the colors and the type of the documentation site, see
+[Design of the documentation site](maintainers/site-design.md).
 
 ## Type
 
