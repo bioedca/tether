@@ -83,8 +83,9 @@ row then says `includes 3 stale`.
 
 The choice is per series. An export of the figure records it for each series in its provenance
 file. The keys are `include_stale`, `stale_excluded` and `stale_included`, so a figure drawn
-over stale fits says so. A composition file does not keep the choice: an opened composition
-leaves the stale molecules out again.
+over stale fits says so. A saved composition keeps the choice too, so the series opens again
+with its stale molecules drawn. A composition saved before Tether kept it (format version 1)
+opens with every series leaving its stale molecules out.
 
 The **FRET-efficiency histogram with model Gaussians (A1)** draws the model's own curves. They
 come from the fit of every molecule the model was fitted on, the stale ones too. So when a

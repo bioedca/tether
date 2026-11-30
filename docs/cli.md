@@ -1525,7 +1525,9 @@ tether save-composition [-h] --project PROJECT --plot PLOT --series SPEC [--mode
 
 1. A `SPEC` is `all`, for every molecule of the project, or a preset: `condition=VALUE`,
    `movie=VALUE` or `source_file=VALUE`. Tether freezes the molecules of a preset when the command
-   runs. A later change of the project does not change which molecules the file names.
+   runs. A later change of the project does not change which molecules the file names. A series
+   leaves its stale fits out of a model-derived plot. Put `stale:` before the `SPEC`, such as
+   `stale:all`, to include them. The file keeps the choice for each series.
 2. `--force` replaces a plot composition or an empty file, such as one that a killed save left.
    It never replaces an empty file that another save is still writing: that save holds a lock on
    it, and the forced save is refused. On Windows, and on a file system with no file locks,
@@ -1564,6 +1566,9 @@ tether open-composition [-h] path
 | Argument | Default | Meaning |
 |---|---|---|
 | `path` | required | The composition file to read. |
+
+Tether prints `stale fits included` beside each series that includes its stale fits. A file of
+format version 1 keeps no such choice, so each of its series leaves its stale fits out.
 
 Tether checks each series against the project. A series is missing when its project cannot be
 found or when a molecule that it names is not in the project. The application leaves a missing

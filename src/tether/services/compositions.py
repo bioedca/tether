@@ -16,12 +16,15 @@ Two service commands use it, each with a command-line route (the parity rule, AD
   of the request is either the JSON text of one saved series (what the application sends)
   or a preset — ``all``, ``condition=VALUE``, ``movie=VALUE`` or ``source_file=VALUE`` —
   that the command freezes against the project when it runs (what the command line sends).
+  A preset with the prefix ``stale:``, such as ``stale:all``, includes its stale fits.
 * ``open-composition`` ([`OpenCompositionRequest`][]) reads one back and checks each series
   against its project. A series whose project or molecules cannot be found is named in
   [`OpenCompositionResult.missing`][] with what is missing, and is never drawn from a guess.
 
-A file of another format version is refused. This module imports no Qt module, and the
-core loads only when a command runs.
+Version 2 (#1482) keeps each series' choice to include its stale fits, ``include_stale``;
+a version-1 file still opens, every series leaving its stale fits out. A file of any other
+format version is refused. This module imports no Qt module, and the core loads only when a
+command runs.
 """
 
 from __future__ import annotations
@@ -59,12 +62,22 @@ __all__ = [
 
 #: The ``format`` key of a composition file: what kind of file it is.
 COMPOSITION_FORMAT = "tether-plot-composition"
-#: The format version of a composition file this Tether writes and reads.
-COMPOSITION_VERSION = 1
+#: The format version of a composition file this Tether writes. Version 2 (#1482) adds
+#: each series' ``include_stale``; [`PlotComposition.from_dict`][] reads 1 and 2.
+COMPOSITION_VERSION = 2
+#: The format versions this Tether reads.
+_READ_VERSIONS = (1, 2)
+#: The keys of one series entry, by format version.
+_SERIES_KEYS = {
+    1: frozenset({"label", "selection"}),
+    2: frozenset({"label", "selection", "include_stale"}),
+}
 
 _TOP_KEYS = frozenset({"format", "version", "plot", "project_path", "series", "parameters"})
 _PARAMETER_KEYS = frozenset({"model_name", "states"})
 _PRESET_BYS = ("condition", "movie", "source_file")
+#: The prefix of a preset series that includes its stale fits (``stale:all``, #1482).
+_STALE_PREFIX = "stale:"
 #: How many missing molecule keys a message lists before it says how many more there are.
 _KEYS_SHOWN = 5
 
@@ -138,10 +151,10 @@ class PlotComposition:
         if not isinstance(data, Mapping) or data.get("format") != COMPOSITION_FORMAT:
             raise ValueError("the file is not a Tether plot composition")
         version = data.get("version")
-        if type(version) is not int or version != COMPOSITION_VERSION:
+        if type(version) is not int or version not in _READ_VERSIONS:
             raise ValueError(
                 f"plot composition version {version!r} is not supported "
-                f"(this Tether reads version {COMPOSITION_VERSION})"
+                f"(this Tether reads versions {', '.join(map(str, _READ_VERSIONS))})"
             )
         unknown = sorted(set(data) - _TOP_KEYS)
         if unknown:
@@ -168,7 +181,7 @@ class PlotComposition:
             return cls(
                 plot=plot,
                 project_path=project_path,
-                series=tuple(_series_from(entry) for entry in series),
+                series=tuple(_series_from(entry, version) for entry in series),
                 model_name=model,
                 states=tuple(states.items()),
             )
@@ -189,14 +202,25 @@ def _series_dict(series: PlotSeries) -> dict[str, Any]:
     selection = series.selection
     if selection is not None and not hasattr(selection, "to_dict"):
         raise TypeError(f"series {series.label!r}: its selection cannot be saved")
-    return {"label": series.label, "selection": None if selection is None else selection.to_dict()}
+    return {
+        "label": series.label,
+        "selection": None if selection is None else selection.to_dict(),
+        "include_stale": bool(series.include_stale),
+    }
 
 
-def _series_from(entry: Any) -> PlotSeries:
+def _series_from(entry: Any, version: int = COMPOSITION_VERSION) -> PlotSeries:
+    """Read one series entry of a file of ``version``; version 1 has no ``include_stale``."""
     from tether.analysis.saved_selection import SavedSelection  # noqa: PLC0415
 
-    if not isinstance(entry, Mapping) or set(entry) != {"label", "selection"}:
-        raise ValueError("each series must be an object with 'label' and 'selection' only")
+    keys = _SERIES_KEYS[version]
+    if not isinstance(entry, Mapping) or set(entry) != keys:
+        names = sorted(keys, key=["label", "selection", "include_stale"].index)
+        listed = f"{', '.join(map(repr, names[:-1]))} and {names[-1]!r}"
+        raise ValueError(f"each series must be an object with {listed} only")
+    include_stale = entry.get("include_stale", False)
+    if type(include_stale) is not bool:
+        raise ValueError(f"series {entry['label']!r}: 'include_stale' must be true or false")
     selection = entry["selection"]
     if selection is not None and not isinstance(selection, Mapping):
         raise ValueError(f"series {entry['label']!r}: 'selection' must be an object or null")
@@ -206,7 +230,7 @@ def _series_from(entry: Any) -> PlotSeries:
         raise ValueError(
             f"series {entry['label']!r}: its selection cannot be read: {exc}"
         ) from None
-    return PlotSeries(entry["label"], saved)
+    return PlotSeries(entry["label"], saved, include_stale=include_stale)
 
 
 def series_text(series: PlotSeries) -> str:
@@ -223,7 +247,8 @@ class SaveCompositionRequest(Request):
 
     Each item of ``series`` is the JSON text of one series ([`series_text`][]) or a preset:
     ``all`` (every molecule) or ``condition=VALUE``, ``movie=VALUE`` or
-    ``source_file=VALUE``, frozen against ``project`` when the command runs. ``states``
+    ``source_file=VALUE``, frozen against ``project`` when the command runs; a preset with
+    the prefix ``stale:``, such as ``stale:all``, includes its stale fits (#1482). ``states``
     holds ``NAME=VALUE`` items. An existing ``path`` is replaced only with ``overwrite``,
     including one that appears while the command runs (#1470).
     """
@@ -252,17 +277,19 @@ class SaveCompositionResult:
 def _preset(project: str, spec: str) -> PlotSeries:
     from tether.analysis.saved_selection import preset_selections  # noqa: PLC0415
 
+    include_stale = spec.startswith(_STALE_PREFIX)
+    spec = spec.removeprefix(_STALE_PREFIX)
     if spec == "all":
-        return PlotSeries(ALL_MOLECULES, None)
+        return PlotSeries(ALL_MOLECULES, None, include_stale=include_stale)
     by, sep, value = spec.partition("=")
     if not sep or by not in _PRESET_BYS:
         raise RequestRefused(
             f"series {spec!r} is not a preset: give all, or condition=, movie= or "
-            "source_file= and a value"
+            "source_file= and a value, each with stale: before it to include stale fits"
         )
     for selection in preset_selections(project, by):
         if selection.filter.group == (by, value):
-            return PlotSeries(selection.name, selection)
+            return PlotSeries(selection.name, selection, include_stale=include_stale)
     raise RequestRefused(f"series {spec!r}: the project has no {by.replace('_', ' ')} {value!r}")
 
 
@@ -589,7 +616,10 @@ def run_save(request: SaveCompositionRequest) -> SaveCompositionResult:
     try:
         for item in request.series:
             if item.lstrip().startswith("{"):
-                series.append(_series_from(json.loads(item)))
+                entry = json.loads(item)
+                # An item without 'include_stale' is the version-1 shape: stale fits left out.
+                shape = 2 if isinstance(entry, Mapping) and "include_stale" in entry else 1
+                series.append(_series_from(entry, shape))
             else:
                 series.append(_preset(request.project, item))
         composition = PlotComposition(
