@@ -166,8 +166,15 @@ def _check(request: ImportRequest) -> None:
         )
 
 
-def _append(request: ImportRequest, movie: str, settings: dict[str, Any]) -> tuple[Any, bool]:
-    """Extract ``movie`` into the project; return the summary and whether it created it."""
+def _append(
+    request: ImportRequest, movie: str, settings: dict[str, Any]
+) -> tuple[Any, bool, str | None]:
+    """Extract ``movie`` into the project, unless it is there once the writer lock is held.
+
+    Return the summary (``None`` when nothing was appended), whether the movie created
+    the project, and the ``movie_id`` of the project's movie with ``movie``'s content
+    when another writer appended it since the read before the lock (``None`` otherwise).
+    """
     from tether.project.extract import add_movie_to_project, extract_movie  # noqa: PLC0415
     from tether.project.lock import publish_lock  # noqa: PLC0415
 
@@ -184,9 +191,16 @@ def _append(request: ImportRequest, movie: str, settings: dict[str, Any]) -> tup
     if not os.path.lexists(project):
         # A new path is published only while it is still absent, so no lock is needed;
         # a project that appeared meanwhile is refused, never replaced (as batch --into).
-        return extract_movie(movie, project, **kwargs), True
+        return extract_movie(movie, project, **kwargs), True, None
     with publish_lock(project) as guard:
-        return add_movie_to_project(project, movie, publish_guard=guard, **kwargs), False
+        # Another writer may have appended this movie since the read before the lock;
+        # read again now that nobody else can, so it is a skip and not the core's
+        # duplicate refusal (as batch --into).
+        guard()
+        existing = _present(request, movie)
+        if existing is not None:
+            return None, False, existing
+        return add_movie_to_project(project, movie, publish_guard=guard, **kwargs), False, None
 
 
 def _present(request: ImportRequest, movie: str) -> str | None:
@@ -194,7 +208,8 @@ def _present(request: ImportRequest, movie: str) -> str | None:
 
     The content is what the core's duplicate check compares (the ``/movies.sha256`` of the
     movie, or of the pair, #909). A movie is hashed only when the project holds a movie of
-    its file size, as ``tether batch --into`` does (#1151).
+    its file size, as ``tether batch --into`` does (#1151). A file without the ``/movies``
+    table holds no movie, so this is ``None`` and the core's append refuses the file.
     """
     import h5py  # noqa: PLC0415
 
@@ -208,7 +223,10 @@ def _present(request: ImportRequest, movie: str) -> str | None:
     if not os.path.lexists(project):
         return None
     with h5py.File(project, "r") as f:
-        table = f["movies"][TABLE][:]
+        movies = f.get("movies")
+        if not isinstance(movies, h5py.Group) or not isinstance(movies.get(TABLE), h5py.Dataset):
+            return None
+        table = movies[TABLE][:]
     size = Path(movie).stat().st_size
     rows = [row for row in table if int(row["file_size"]) in (size, 0)]
     if not rows:
@@ -239,21 +257,32 @@ def _give_frame_time(project: Path, movie_id: str, seconds: float) -> tuple[Fram
 
     current = next(t for t in read_frame_times(project) if t.movie_id == movie_id)
     if current.origin != "unknown":
-        return current, (
-            f"the file records a frame time of {current.seconds:g} s, which is kept; "
-            "--frame-time was not applied (tether metadata --frame-time replaces it)"
-        )
+        return current, _kept(current)
     handle = Project.open(project)
     try:
         handle.acquire_lock()
     except (LockError, OSError) as exc:
         return current, f"--frame-time was not recorded: {exc}"
     try:
+        # Another writer may have recorded a frame time while this one waited for the
+        # lock; read it again now that nobody else can, and keep that value.
+        current = next(t for t in read_frame_times(project) if t.movie_id == movie_id)
+        if current.origin != "unknown":
+            return current, _kept(current)
         return give_frame_time(handle, movie_id, seconds), ""
     except CommandFailed as exc:
         return current, f"--frame-time was not recorded: {exc}"
     finally:
         handle.release_lock()
+
+
+def _kept(current: FrameTime) -> str:
+    """Return the note for a movie that records a frame time already, which is kept."""
+    where = "the file records" if current.origin == "file" else "the project records"
+    return (
+        f"{where} a frame time of {current.seconds:g} s, which is kept; "
+        "--frame-time was not applied (tether metadata --frame-time replaces it)"
+    )
 
 
 def _import_one(request: ImportRequest, movie: str, settings: dict[str, Any]) -> ImportedMovie:
@@ -263,7 +292,8 @@ def _import_one(request: ImportRequest, movie: str, settings: dict[str, Any]) ->
     project = Path(request.into)
     existing = _present(request, movie)
     if existing is None:
-        summary, created = _append(request, movie, settings)
+        summary, created, existing = _append(request, movie, settings)
+    if existing is None:
         movie_id, n_molecules = str(summary.movie_id), int(summary.n_molecules)
     else:
         movie_id, n_molecules, created = existing, 0, False

@@ -369,3 +369,68 @@ def test_a_source_read_back_that_fails_keeps_the_committed_movie(
     assert imported["sources"] == []
     assert "could not be read" in imported["note"]
     assert len(_movie_ids(project)) == 1
+
+
+def test_a_destination_that_is_not_a_project_is_a_one_line_failure(tmp_path: Path, capsys) -> None:
+    project = tmp_path / "other.h5"
+    with h5py.File(project, "w") as f:
+        f.create_group("elsewhere")
+    assert _import(str(_movie(tmp_path / "a.tif")), "--into", str(project)) == 1
+    captured = capsys.readouterr()
+    (line,) = [ln for ln in captured.out.splitlines() if ln.startswith("Not imported a.tif:")]
+    assert "Traceback" not in captured.out + captured.err
+    with h5py.File(project, "r") as f:
+        assert list(f) == ["elsewhere"]
+
+
+def test_a_frame_time_another_writer_records_while_the_import_waits_is_kept(
+    tmp_path: Path, capsys, monkeypatch
+) -> None:
+    from tether.project import movie_metadata
+    from tether.project.core import Project
+
+    real = Project.acquire_lock
+
+    def another_writer_first(self, **kwargs):
+        # Between the import's read of the origin and its lock, another writer records
+        # a frame time and confirms it.
+        (movie_id,) = read_movie_metadata(self.path)
+        movie_metadata.set_frame_time(self.path, movie_id, 0.2)
+        movie_metadata.confirm_frame_time(self.path, movie_id)
+        return real(self, **kwargs)
+
+    monkeypatch.setattr(Project, "acquire_lock", another_writer_first)
+    note = _frame_time_note(tmp_path, capsys)
+    assert "a frame time of 0.2 s, which is kept" in note
+    (record,) = read_movie_metadata(tmp_path / "exp.tether").values()
+    assert (record.frame_time, record.frame_time_origin, record.frame_time_verified) == (
+        0.2,
+        "user",
+        True,
+    )
+
+
+def test_a_movie_another_writer_appends_while_the_import_waits_is_skipped(
+    tmp_path: Path, capsys, monkeypatch
+) -> None:
+    from tether.services import import_movies
+
+    movie = _movie(tmp_path / "a.tif")
+    project = tmp_path / "exp.tether"
+    assert _import(str(movie), "--into", str(project)) == 0
+    (movie_id,) = _movie_ids(project)
+    capsys.readouterr()
+    real = import_movies._present
+    reads: list[str | None] = []
+
+    def not_yet_there(request, path):
+        # The read before the lock misses the movie another writer commits meanwhile.
+        reads.append(None if not reads else real(request, path))
+        return reads[-1]
+
+    monkeypatch.setattr(import_movies, "_present", not_yet_there)
+    assert _import(str(movie), "--into", str(project), "--json") == 0
+    (imported,) = json.loads(capsys.readouterr().out)["imported"]
+    assert (imported["skipped"], imported["movie_id"]) == (True, movie_id)
+    assert len(reads) == 2
+    assert _movie_ids(project) == [movie_id]

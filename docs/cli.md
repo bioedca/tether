@@ -1101,7 +1101,8 @@ tether import [-h] --into PROJECT.tether [--acceptor-movie PATH] [--adapter NAME
    channel.
 2. Tether records the value with the origin `user`, and it is **not verified**. Verify it with
    a separate [`tether metadata --confirm-frame-time`](#tether-metadata) call. A movie whose file
-   records a frame time keeps it, and the output says so in a `note:` line.
+   records a frame time keeps it, and the output says so in a `note:` line. So does a movie that
+   another writer gave a frame time while the import waited for the lock.
 3. A request cannot start for these reasons:
     - no movie,
     - `--acceptor-movie` with more than one movie,
@@ -1110,7 +1111,8 @@ tether import [-h] --into PROJECT.tether [--acceptor-movie PATH] [--adapter NAME
     - a `--profile` that cannot be used, or a detection choice beside `--tdat`.
 
 Each movie goes in on its own. A movie that cannot be appended leaves the project as it was, and
-Tether goes on with the next one.
+Tether goes on with the next one. An `--into` file that is not a project fails each movie with a
+`Not imported` line, and Tether does not change the file.
 
 Tether knows a movie by its content, as `tether batch --into` does. A movie whose content is already in the project is skipped and not appended again. Its
 output line starts with `Skipped`, and its records are still printed. So the same command run
@@ -1118,6 +1120,9 @@ again, or a resumed [recipe](#tether-run), finishes. A movie that went in stays 
 when one of its records cannot be read back afterwards, and its `note:` line says which. Every
 movie must use the aperture window, the radii and the
 background window of the first movie of the project.
+
+Tether checks for the movie again once it holds the lock of the project. So a movie that another
+writer adds meanwhile is skipped too.
 
 `tether import` only extracts. It does not correct or idealize. Each append marks the correction
 and the idealization of the project unfinished. So a later `tether batch --into` over the project
