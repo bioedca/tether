@@ -341,6 +341,101 @@ def test_reopening_builds_one_new_panel(section_shell, tmp_path) -> None:
     assert len(shell._movie_readers) == 1
 
 
+# --- a rebuild of the panel after one movie changed (#1563) ------------------------------
+
+
+def _shown_then_missing(tmp_path: Path) -> tuple[Path, Path, Path]:
+    """The two-movie store with mov-2's file moved away; return it, mov-2's file and its stash."""
+    second = _second_movie(tmp_path)
+    path = _store(tmp_path, second=second)
+    stash = tmp_path / "stash" / second.name
+    stash.parent.mkdir()
+    second.rename(stash)  # a move keeps the modification time the project recorded
+    return path, second, stash
+
+
+def _counting_opens(monkeypatch, fail: dict[str, int]) -> list[tuple[str, object]]:
+    """Record each ``open_project_movie``; raise for a movie id while ``fail`` counts it down."""
+    from tether.services import movies as movies_mod
+
+    real_open = movies_mod.open_project_movie
+    opened: list[tuple[str, object]] = []
+
+    def _open_movie(movie):
+        if fail.get(movie.movie_id, 0) > 0:
+            fail[movie.movie_id] -= 1
+            raise OSError("the share did not answer in time")
+        reader = real_open(movie)
+        opened.append((movie.movie_id, reader))
+        return reader
+
+    monkeypatch.setattr(movies_mod, "open_project_movie", _open_movie)
+    return opened
+
+
+@needs_napari
+@needs_gl
+def test_a_rebuild_keeps_the_reader_of_a_movie_whose_place_did_not_change(
+    section_shell, tmp_path, monkeypatch
+) -> None:
+    # mov-2 becomes showable, so the panel is built again. mov-1 was shown all along: its
+    # reader is kept, not closed and opened again, so an open that would fail now cannot
+    # take a movie off the switcher that was showing fine.
+    path, second, stash = _shown_then_missing(tmp_path)
+    fail: dict[str, int] = {}
+    opened = _counting_opens(monkeypatch, fail)
+    shell = _open(section_shell, path)
+    switcher = shell.movie_switcher
+    assert switcher.itemText(1) == f"{second.name} (file missing)"
+    ((first_id, first_reader),) = opened
+
+    stash.rename(second)
+    fail["mov-1"] = 1  # the next open of mov-1 fails, as a share that hesitates would
+    assert shell.refresh_movies()
+
+    assert first_id == "mov-1"
+    assert [movie_id for movie_id, _ in opened] == ["mov-1", "mov-2"]
+    assert not first_reader._closed
+    assert first_reader in shell._movie_readers
+    assert len(shell._movie_readers) == 2
+    assert [switcher.itemText(i) for i in range(2)] == [MOVIE_FIXTURE.name, second.name]
+    assert all(switcher.model().item(i).isEnabled() for i in range(2))
+    assert shell.movie_panel.n_movies == 2
+
+    assert shell.close_project()
+    assert all(reader._closed for _, reader in opened)
+
+
+@needs_napari
+@needs_gl
+def test_a_movie_whose_open_failed_in_a_rebuild_is_retried_by_the_next_refresh(
+    section_shell, tmp_path, monkeypatch
+) -> None:
+    # mov-2's file is back, but its first open fails. Its row says so, while the project
+    # reads it as available; the next refresh opens it again instead of reading "every
+    # movie is shown" and leaving the row disabled until the project is opened again.
+    path, second, stash = _shown_then_missing(tmp_path)
+    fail: dict[str, int] = {}
+    opened = _counting_opens(monkeypatch, fail)
+    shell = _open(section_shell, path)
+    switcher = shell.movie_switcher
+
+    stash.rename(second)
+    fail["mov-2"] = 1
+    assert shell.refresh_movies()
+    assert switcher.itemText(1) == f"{second.name} (cannot be opened)"
+    assert not switcher.model().item(1).isEnabled()
+    assert shell.unavailable_movies() == []  # the file is there: only its open failed
+
+    assert shell.refresh_movies()
+
+    assert switcher.itemText(1) == second.name
+    assert switcher.model().item(1).isEnabled()
+    assert shell.movie_panel.n_movies == 2
+    assert [movie_id for movie_id, _ in opened] == ["mov-1", "mov-2"]
+    assert not shell.refresh_movies()  # every movie is shown now: nothing is read again
+
+
 # --- the trace↔movie round-trip (#357, PRD §7.3, §9 M2) ----------------------------------
 #
 # The two-movie store: rows 0-2 of the molecule list are mov-1's molecules and rows 3-5

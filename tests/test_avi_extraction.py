@@ -33,6 +33,7 @@ from tether.cli import main  # noqa: E402
 from tether.imaging.calibrate import read_calibration, save_map  # noqa: E402
 from tether.imaging.extract import read_molecules, read_traces  # noqa: E402
 from tether.io.adapters import open_movie_source  # noqa: E402
+from tether.io.filename import ConditionKey  # noqa: E402
 from tether.io.frames import open_extraction_movie  # noqa: E402
 from tether.io.movie import EXTRACTED_CONTAINERS  # noqa: E402
 from tether.project.batch_inputs import expand_movie_arguments  # noqa: E402
@@ -42,6 +43,19 @@ AVI = Path(__file__).resolve().parent / "fixtures" / "avi"
 
 # A lab movie name, so the condition parsed from it is a real one (#1388's _NAME).
 _NAME = "Bla_UCKOPSB_T-box_35pM_tRNA_600nM_010"
+# The condition that name must parse to, built from its fields rather than from the
+# parser, so a parser change mapping both names to one wrong condition fails (#1641).
+# /molecules stores it as bytes.
+_CONDITION_ID = (
+    ConditionKey(
+        construct_variant="Bla UCKOPSB T-box",
+        ligand="tRNA",
+        ligand_concentration=600.0,
+        ligand_concentration_unit="nM",
+    )
+    .condition_id()
+    .encode()
+)
 # Two 32-px halves; 66 px wide so a DIB row (66 bytes) carries 2 bytes of padding.
 _SHAPE = (64, 66)
 _N_FRAMES = 32
@@ -108,8 +122,10 @@ def tiff_export(tmp_path: Path, frames: np.ndarray) -> Path:
 
 def _assert_same_extraction(a: Path, b: Path) -> None:
     traces_a, traces_b = read_traces(a), read_traces(b)
+    assert traces_a, "read_traces returned no datasets"
     assert sorted(traces_a) == sorted(traces_b)
     for name in traces_a:
+        assert traces_a[name].size > 0, name
         assert traces_a[name].dtype == traces_b[name].dtype, name
         np.testing.assert_array_equal(traces_a[name], traces_b[name], err_msg=name)
     mols_a, mols_b = read_molecules(a), read_molecules(b)
@@ -118,6 +134,7 @@ def _assert_same_extraction(a: Path, b: Path) -> None:
     # One condition, parsed from the movie's name with its container suffix stripped.
     assert set(mols_a["condition_id"]) == set(mols_b["condition_id"])
     assert len(set(mols_a["condition_id"])) == 1
+    assert set(mols_a["condition_id"]) == {_CONDITION_ID}
 
 
 # --- extraction: the AVI movie and its TIFF give the same traces ------------------------
