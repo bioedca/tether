@@ -1124,6 +1124,17 @@ background window of the first movie of the project.
 Tether checks for the movie again once it holds the lock of the project. So a movie that another
 writer adds meanwhile is skipped too.
 
+Tether reports two results of each extraction, as `tether extract` does. The first is the
+advisory [donor-side check](#get-donor-side-right-and-read-the-donor-side-check). The second is
+the registration RMS, which Tether compares with its gate. A skipped movie was not extracted, so it
+has neither result.
+
+Each problem gives a `warning:` line on stderr that names the movie. A movie whose halves look
+swapped gives the remedy. For a movie pair, the remedy is to extract the pair again with the two
+files exchanged. A registration over its gate names the RMS and the gate, and its molecules are
+tagged `low-confidence-registration`. The warnings go to stderr with `--json` too, and they do not
+change the exit code. Any other verdict of the check is a `donor side:` line in the report.
+
 `tether import` only extracts. It does not correct or idealize. Each append marks the correction
 and the idealization of the project unfinished. So a later `tether batch --into` over the project
 runs them again over every movie.
@@ -1160,10 +1171,20 @@ With `--json`, the output is one object with three keys:
 
 - `project` is the project.
 - `imported` has one entry for each movie in the project. It holds `movie`, `movie_id`,
-  `n_molecules`, `created_project`, `skipped`, `sources`, `frame_time` and `note`. A skipped
-  movie has `n_molecules` `0`. `frame_time` holds `seconds`, `origin`
+  `n_molecules`, `created_project`, `skipped`, `sources`, `frame_time`, `note`,
+  `donor_side_check` and `registration`. A skipped movie has `n_molecules` `0`, and its
+  `donor_side_check` and `registration` are `null`. `frame_time` holds `seconds`, `origin`
   and `verified`.
 - `failed` has one `{"movie", "error"}` entry for each movie that was not appended.
+
+The `donor_side_check` of an entry holds its `verdict` and `swapped`. Its `verdict` is
+`consistent`, `swapped`, `mixed`, `insufficient` or `not-run`. It also holds the counts
+`n_molecules`, `n_consistent`, `n_swapped`, `n_together` and `n_events`. The thresholds of the
+check, its `reason` and its `text` follow, and the `text` is the sentence of the report. It is
+`null` when the extraction ran no check.
+
+The `registration` of an entry holds `rms_residual` and `rms_gate` in pixels and
+`n_control_points`. Its `low_confidence` is `true` when the RMS is over the gate.
 
 Each entry of `sources` holds `pair_role` and the fields of the registry record. These are
 `source_id`, `relative_path`, `original_name`, `file_size`, `sha256`, `adapter`,

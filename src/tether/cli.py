@@ -95,6 +95,7 @@ if TYPE_CHECKING:
     from tether.project.batch import BatchSummary
     from tether.project.readiness import ProjectReadiness
     from tether.project.summary import CurationCounts, ProjectSummary
+    from tether.services.import_movies import ImportedMovie
 
 
 #: The attribute of the parsed namespace that names the extraction flags given on the
@@ -1151,6 +1152,40 @@ def _source_role(record: object) -> str:
     return str(acquisition.get("pair_role") or getattr(record, "role", ""))
 
 
+def _check_json(movie: ImportedMovie) -> dict[str, object] | None:
+    """The donor-side check of an imported movie as JSON data, or ``None`` (#1631)."""
+    check = movie.donor_side_check
+    if check is None:
+        return None
+    return {
+        **dataclasses.asdict(check),
+        "n_events": check.n_events,
+        "swapped": check.swapped,
+        "text": movie.donor_side_note,
+    }
+
+
+def _import_warnings(result: ImportResult) -> list[str]:
+    """The ``warning:`` lines of ``tether import`` for stderr (#1631).
+
+    One for each appended movie whose donor-side check reads swapped, and one for each
+    whose registration is over its gate, worded as ``tether extract`` words them.
+    """
+    lines = []
+    for movie in result.imported:
+        name = os.path.basename(movie.movie)
+        reg = movie.registration
+        if reg is not None and reg.low_confidence:
+            lines.append(
+                f"warning: {name}: registration RMS {reg.rms_residual:.3f} px exceeds the "
+                f"{reg.rms_gate:g} px gate ({reg.n_control_points} control points); "
+                "molecules tagged 'low-confidence-registration'."
+            )
+        if movie.donor_side_swapped:
+            lines.append(f"warning: {name}: {movie.donor_side_note}.")
+    return lines
+
+
 def _import_json(result: ImportResult) -> dict[str, object]:
     """The result of ``tether import`` as plain JSON data."""
     movies = []
@@ -1170,6 +1205,10 @@ def _import_json(result: ImportResult) -> dict[str, object]:
                 if time is None
                 else {"seconds": time.seconds, "origin": time.origin, "verified": time.verified},
                 "note": movie.note,
+                "donor_side_check": _check_json(movie),
+                "registration": None
+                if movie.registration is None
+                else dataclasses.asdict(movie.registration),
             }
         )
     return {
@@ -1205,6 +1244,9 @@ def _format_import(result: ImportResult) -> str:
             )
         if movie.frame_time is not None:
             lines.append(f"  frame time: {movie.frame_time.seconds:g} s, {movie.frame_time.state}")
+        if movie.donor_side_note and not movie.donor_side_swapped:
+            # A check that does not warn is one informational line, as tether extract.
+            lines.append(f"  donor side: {movie.donor_side_note}.")
         if movie.note:
             lines.append(f"  note: {movie.note}")
     for failure in result.failed:
@@ -1228,6 +1270,9 @@ def _run_import(args: argparse.Namespace) -> int:
         print(json.dumps(_import_json(result), indent=2, default=str))
     else:
         print(_format_import(result))
+    # On stderr in both modes, so stdout stays one JSON document with --json.
+    for line in _import_warnings(result):
+        print(line, file=sys.stderr)
     if result.imported:
         _warn_conflict_copies(result.project)
     return 0 if result.ok else 1
