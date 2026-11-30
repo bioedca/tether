@@ -121,11 +121,11 @@ def test_the_file_holds_no_trace_data(modelled, tmp_path) -> None:
     _save(out, project, [*_two(project, keys), "all"], model=MODEL)
     data = json.loads(out.read_text(encoding="utf-8"))
     assert set(data) == {"format", "version", "plot", "project_path", "series", "parameters"}
-    assert data["version"] == COMPOSITION_VERSION
+    assert data["version"] == 1  # no series includes its stale fits (#1649)
     assert set(data["parameters"]) == {"model_name", "states"}
     for entry in data["series"]:
-        assert set(entry) == {"label", "selection", "include_stale"}
-    assert data["series"][2] == {"label": ALL_MOLECULES, "selection": None, "include_stale": False}
+        assert set(entry) == {"label", "selection"}
+    assert data["series"][2] == {"label": ALL_MOLECULES, "selection": None}
     # Names of molecules, never a number of a trace: every leaf is short text or a flag.
     assert out.stat().st_size < 4096
 
@@ -254,7 +254,6 @@ def test_the_command_line_saves_and_opens_a_composition(modelled, tmp_path, caps
                 "molecule_keys": ["no-such-key"],
                 "filter": {},
             },
-            "include_stale": False,
         }
     )
     out.write_text(json.dumps(data), encoding="utf-8")
@@ -266,10 +265,20 @@ def test_the_command_line_saves_and_opens_a_composition(modelled, tmp_path, caps
 
 
 def _saved_data(modelled, tmp_path) -> dict:
+    """Return a saved composition of two series in the version-2 form, stale fits left out.
+
+    A save writes it as version 1 (#1649); the version-2 form of the same record is what a
+    Tether that wrote version 2 for every save left behind, and it still opens.
+    """
     project, keys = modelled
     out = tmp_path / "base.json"
     _save(out, project, [*_two(project, keys)], model=MODEL)
-    return json.loads(out.read_text(encoding="utf-8"))
+    data = json.loads(out.read_text(encoding="utf-8"))
+    assert data["version"] == 1
+    data["version"] = 2
+    for entry in data["series"]:
+        entry["include_stale"] = False
+    return data
 
 
 def _set(data: dict, path: tuple, value) -> dict:
@@ -1432,3 +1441,33 @@ def test_the_command_line_carries_the_include_stale_choice(modelled, tmp_path, c
     assert f"series {ALL_MOLECULES}: all molecules, stale fits included" in printed
     assert main([*argv, "--series", "stale:nope", "--force"]) == 2
     assert "is not a preset" in capsys.readouterr().err
+
+
+# --- the lowest format version that holds the composition (#1649) ----------------------
+
+
+def test_a_composition_with_no_stale_series_is_written_as_version_1(modelled, tmp_path) -> None:
+    """#1649: a file that needs nothing of version 2 stays readable by a version-1 Tether."""
+    project, keys = modelled
+    out = tmp_path / "v1.json"
+    saved = _save(out, project, [*_two(project, keys), "all"], model=MODEL)
+    data = json.loads(out.read_text(encoding="utf-8"))
+    assert data["version"] == 1
+    assert all(set(entry) == {"label", "selection"} for entry in data["series"])
+    opened = run(OpenCompositionRequest(path=str(out)))
+    assert opened.composition == saved.composition
+    assert opened.missing == ()
+    # Saving what was opened writes the same file again, still version 1.
+    assert opened.composition.to_text() == out.read_text(encoding="utf-8")
+
+
+def test_one_stale_series_makes_the_whole_file_version_2(modelled, tmp_path) -> None:
+    from dataclasses import replace
+
+    project, keys = modelled
+    late, early = _two(project, keys)
+    out = tmp_path / "v2.json"
+    _save(out, project, [late, replace(early, include_stale=True)], model=MODEL)
+    data = json.loads(out.read_text(encoding="utf-8"))
+    assert data["version"] == COMPOSITION_VERSION == 2
+    assert [entry["include_stale"] for entry in data["series"]] == [False, True]

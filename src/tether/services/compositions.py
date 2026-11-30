@@ -22,9 +22,11 @@ Two service commands use it, each with a command-line route (the parity rule, AD
   [`OpenCompositionResult.missing`][] with what is missing, and is never drawn from a guess.
 
 Version 2 (#1482) keeps each series' choice to include its stale fits, ``include_stale``;
-a version-1 file still opens, every series leaving its stale fits out. A file of any other
-format version is refused. This module imports no Qt module, and the core loads only when a
-command runs.
+a version-1 file still opens, every series leaving its stale fits out. A save writes the
+lowest version that holds the composition (#1649): version 1 when no series includes its
+stale fits, so a Tether that reads only version 1 still opens it, and version 2 otherwise.
+A file of any other format version is refused. This module imports no Qt module, and the
+core loads only when a command runs.
 """
 
 from __future__ import annotations
@@ -62,8 +64,9 @@ __all__ = [
 
 #: The ``format`` key of a composition file: what kind of file it is.
 COMPOSITION_FORMAT = "tether-plot-composition"
-#: The format version of a composition file this Tether writes. Version 2 (#1482) adds
-#: each series' ``include_stale``; [`PlotComposition.from_dict`][] reads 1 and 2.
+#: The newest format version of a composition file this Tether writes. Version 2 (#1482)
+#: adds each series' ``include_stale``; [`PlotComposition.from_dict`][] reads 1 and 2. A save
+#: writes version 1 when no series includes its stale fits (#1649).
 COMPOSITION_VERSION = 2
 #: The format versions this Tether reads.
 _READ_VERSIONS = (1, 2)
@@ -124,13 +127,19 @@ class PlotComposition:
         object.__setattr__(self, "states", tuple(sorted((str(k), int(v)) for k, v in self.states)))
 
     def to_dict(self) -> dict[str, Any]:
-        """Return the JSON-ready form; [`from_dict`][] reads it back to an equal record."""
+        """Return the JSON-ready form; [`from_dict`][] reads it back to an equal record.
+
+        The form is of the lowest format version that holds the record (#1649): version 1,
+        with no ``include_stale`` in any series entry, unless a series includes its stale
+        fits, and then version 2.
+        """
+        version = 2 if any(s.include_stale for s in self.series) else 1
         return {
             "format": COMPOSITION_FORMAT,
-            "version": COMPOSITION_VERSION,
+            "version": version,
             "plot": self.plot,
             "project_path": self.project_path,
-            "series": [_series_dict(s) for s in self.series],
+            "series": [_series_dict(s, version) for s in self.series],
             "parameters": {"model_name": self.model_name, "states": dict(self.states)},
         }
 
@@ -198,15 +207,18 @@ class PlotComposition:
         return cls.from_dict(data)
 
 
-def _series_dict(series: PlotSeries) -> dict[str, Any]:
+def _series_dict(series: PlotSeries, version: int = COMPOSITION_VERSION) -> dict[str, Any]:
+    """Return one series entry of a file of ``version``; version 1 has no ``include_stale``."""
     selection = series.selection
     if selection is not None and not hasattr(selection, "to_dict"):
         raise TypeError(f"series {series.label!r}: its selection cannot be saved")
-    return {
+    entry: dict[str, Any] = {
         "label": series.label,
         "selection": None if selection is None else selection.to_dict(),
-        "include_stale": bool(series.include_stale),
     }
+    if version >= 2:
+        entry["include_stale"] = bool(series.include_stale)
+    return entry
 
 
 def _series_from(entry: Any, version: int = COMPOSITION_VERSION) -> PlotSeries:
