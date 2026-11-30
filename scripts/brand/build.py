@@ -5,7 +5,7 @@
     python scripts/brand/build.py             # write build/brand-kit/, then install
     python scripts/brand/build.py --no-install --out DIR
 
-The full kit (129 files: both themes of every icon, the GitHub social preview, the light
+The full kit (131 files: both themes of every icon, the GitHub social preview, the light
 installer variants) goes to ``--out``. ``INSTALL`` below names the files that the repository
 keeps and where each one goes. CI does not run this script; ``README.md`` beside it gives the
 packages it needs and the versions that last reproduced the committed files.
@@ -16,6 +16,7 @@ from __future__ import annotations
 import argparse
 import io
 import json
+import math
 import os
 import shutil
 import sys
@@ -171,6 +172,54 @@ def lockup(ink: str, grid: bool = True) -> str:
     return svg(g + w, 560, 160, title="Tether")
 
 
+def _ink_box(dots, mol, mol_r, arcs, stroke, span=b.ARC_SPAN):
+    """(x0, y0, x1, y1) of the dots, the molecule and the arcs (round caps) of a mark.
+
+    The pixel grid of the full mark is not ink: it is a texture at opacity 0.38.
+    """
+    xs0, ys0, xs1, ys1 = [], [], [], []
+    for x, y, r in [*dots, (*mol, mol_r)]:
+        xs0.append(x - r), ys0.append(y - r), xs1.append(x + r), ys1.append(y + r)
+    h = stroke / 2
+    for r in arcs:  # each arc spans less than a half turn, centred straight up
+        dx, dy = r * math.sin(span), r * math.cos(span)
+        xs0.append(mol[0] - dx - h), xs1.append(mol[0] + dx + h)
+        ys0.append(mol[1] - r - h), ys1.append(mol[1] - dy + h)
+    return min(xs0), min(ys0), max(xs1), max(ys1)
+
+
+FULL_BOX = _ink_box(
+    [(x, b.DOT_Y, b.dot_r(x)) for x in b.DOT_X], b.MOL, b.MOL_R, b.ARC_R, b.ARC_STROKE
+)
+SMALL_BOX = _ink_box(
+    [(x, b.S_DOT_Y, r) for x, r in b.S_DOTS], b.S_MOL, b.S_MOL_R, b.S_ARC_R, b.S_ARC_STROKE
+)
+LOCKUP_SCALE, LOCKUP_SHIFT = 1.2, (14 - 1.2 * 37, 8 - 1.2 * 34)  # the transform in lockup()
+
+
+def lockup_small_xf() -> str:
+    """The transform that gives the ink box of the small mark the height and the left edge
+    that the ink box of the full mark has in the lockup (#1541)."""
+    x0, y0, _, y1 = FULL_BOX
+    lx, ly = LOCKUP_SHIFT[0] + LOCKUP_SCALE * x0, LOCKUP_SHIFT[1] + LOCKUP_SCALE * y0
+    k = LOCKUP_SCALE * (y1 - y0) / (SMALL_BOX[3] - SMALL_BOX[1])
+    k6 = f"{k:.6f}".rstrip("0")  # f() keeps 3 places: 0.05 units of height at this scale
+    return (
+        f"translate({f(lx)} {f(ly)}) scale({k6}) translate({f(-SMALL_BOX[0])} {f(-SMALL_BOX[1])})"
+    )
+
+
+def lockup_small(ink: str) -> str:
+    """The lockup with the small mark, for a mark 21 px to 32 px high (#1541). 560 x 160.
+
+    The word is the word of ``lockup()``, at the same size and position.
+    """
+    g = f'<g transform="{lockup_small_xf()}">{b.glyph_small(ink)}</g>'
+    full = lockup(ink)
+    word = full[full.index('<path fill="') : full.index("</svg>")]
+    return svg(g + word, 560, 160, title="Tether")
+
+
 def wordmark_only(ink: str) -> str:
     w = b.text_width("TETHER", 62, 22) - 22
     d = b.text_path("TETHER", 62, 0, 44, 22, "Bold")
@@ -182,6 +231,7 @@ def build_lockups() -> None:
         write(f"lockup/tether-lockup-{t}.svg", lockup(ink))
         write(f"lockup/tether-lockup-{t}-plain.svg", lockup(ink, grid=False))
         write(f"lockup/tether-wordmark-{t}.svg", wordmark_only(ink))
+        write(f"lockup/tether-lockup-small-{t}.svg", lockup_small(ink))
     # README header: one file per GitHub colour scheme
     shutil.copy(KIT / "lockup/tether-lockup-light.svg", KIT / "github/readme-header-light.svg")
     shutil.copy(KIT / "lockup/tether-lockup-dark.svg", KIT / "github/readme-header-dark.svg")
@@ -661,6 +711,7 @@ def _install_map() -> list[tuple[str, str]]:
     for t in THEMES:
         for name in sorted(ICONS):
             m.append((f"gui/icons/{t}/{name}.svg", f"{GUI}/icons/{t}/{name}.svg"))
+            m.append((f"gui/icons/{t}/{name}.svg", f"{DOCS}/icons/{t}/{name}.svg"))  # #1541
         m.append((f"gui/start-art-{t}.svg", f"{GUI}/start-art-{t}.svg"))
         for suffix in (".svg", "-640x360.png", "-1280x720.png"):
             m.append((f"gui/splash-{t}{suffix}", f"{GUI}/splash-{t}{suffix}"))
@@ -693,6 +744,7 @@ def _install_map() -> list[tuple[str, str]]:
         m.append((f"mark/tether-tile-{t}.svg", f"{DOCS}/tile-{t}.svg"))
         for kind in ("icon-small", "icon-tiny"):
             m.append((f"mark/tether-{kind}-{t}.svg", f"{DOCS}/{kind}-{t}.svg"))
+        m.append((f"lockup/tether-lockup-small-{t}.svg", f"{DOCS}/lockup-small-{t}.svg"))
     return m
 
 
@@ -704,6 +756,7 @@ INSTALL = _install_map()
 PAGE_PX = {
     f"{DOCS}/lockup-light.svg": 420,
     f"{DOCS}/lockup-dark.svg": 420,
+    **{f"{DOCS}/lockup-small-{t}.svg": 420 for t in THEMES},
     f"{DOCS}/mark-black.svg": 160,
     f"{DOCS}/mark-white.svg": 160,
     **{f"{DOCS}/tile-{t}.svg": 160 for t in THEMES},

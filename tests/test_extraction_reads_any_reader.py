@@ -32,6 +32,7 @@ from tether.io.adapters import (  # noqa: E402
     UnsupportedContainerError,
     open_movie_source,
 )
+from tether.io.filename import ConditionKey  # noqa: E402
 from tether.io.frames import (  # noqa: E402
     READ_BLOCK_FRAMES,
     FrameView,
@@ -66,6 +67,19 @@ def _movie_frames() -> np.ndarray:
 
 
 _NAME = "Bla_UCKOPSB_T-box_35pM_tRNA_600nM_010"
+# The condition that name must parse to, built from its fields rather than from the
+# parser, so a parser change mapping both names to one wrong condition fails (#1641).
+# /molecules stores it as bytes.
+_CONDITION_ID = (
+    ConditionKey(
+        construct_variant="Bla UCKOPSB T-box",
+        ligand="tRNA",
+        ligand_concentration=600.0,
+        ligand_concentration_unit="nM",
+    )
+    .condition_id()
+    .encode()
+)
 
 
 @pytest.fixture
@@ -84,8 +98,10 @@ def pair(tmp_path: Path) -> tuple[Path, Path]:
 
 def _assert_same_extraction(a: Path, b: Path) -> None:
     traces_a, traces_b = read_traces(a), read_traces(b)
+    assert traces_a, "read_traces returned no datasets"
     assert sorted(traces_a) == sorted(traces_b)
     for name in traces_a:
+        assert traces_a[name].size > 0, name
         assert traces_a[name].dtype == traces_b[name].dtype, name
         np.testing.assert_array_equal(traces_a[name], traces_b[name], err_msg=name)
     molecules_a, molecules_b = read_molecules(a), read_molecules(b)
@@ -93,6 +109,7 @@ def _assert_same_extraction(a: Path, b: Path) -> None:
     # One condition, parsed from the movie's name with its container suffix stripped.
     assert set(molecules_a["condition_id"]) == set(molecules_b["condition_id"])
     assert len(set(molecules_a["condition_id"])) == 1
+    assert set(molecules_a["condition_id"]) == {_CONDITION_ID}
 
 
 # --- extraction: the ND2 and its TIFF export give the same traces ------------------------

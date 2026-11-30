@@ -441,6 +441,11 @@ def _movie_panel_unavailable() -> str | None:
     return None
 
 
+def _movie_place(movie: Any) -> tuple[Any, ...]:
+    """Where ``movie``'s file is, with its fast signature; a kept reader is of this place."""
+    return (movie.path, movie.file_size, movie.mtime)
+
+
 def _new_movie_panel() -> Any:
     """A new headless [`NapariMoviePanel`][tether.gui.movie_panel.NapariMoviePanel] to dock."""
     from tether.gui.movie_panel import NapariMoviePanel
@@ -863,6 +868,12 @@ class TetherShell:
         self._movie_panel: Any | None = None
         self._movie_dock_widget: Any | None = None
         self._movie_readers: list[Any] = []
+        # The reader of each shown movie by ``movie_id``, with the place it was opened from,
+        # so a rebuild of the panel keeps the readers of the movies whose place did not
+        # change (#1563); and the movies whose open failed although their file is there, so
+        # the next ``refresh_movies`` opens them again.
+        self._movie_reader_of: dict[str, tuple[tuple[Any, ...], Any]] = {}
+        self._movie_open_failed: set[str] = set()
         self._project_movies: list[Any] = []
         self._movie_rows: dict[int, int] = {}
         self._movie_aperture_radius: float | None = None
@@ -2374,7 +2385,9 @@ class TetherShell:
 
     # --- the embedded napari movie panel (#356, PRD §7.3) -----------------------
 
-    def _wire_movies(self, movies: Any) -> str | None:
+    def _wire_movies(
+        self, movies: Any, kept: dict[str, tuple[tuple[Any, ...], Any]] | None = None
+    ) -> str | None:
         """Fill the movie switcher from ``movies`` and show the openable ones in a movie panel.
 
         ``movies`` is the project's [`ProjectMovies`][tether.services.movies.ProjectMovies]:
@@ -2391,6 +2404,10 @@ class TetherShell:
         empty records no file, so it is listed (disabled) without a note. A movie whose
         spots cannot be placed (no channel geometry recorded) is shown without spots, and
         its switcher entry says so.
+
+        ``kept`` holds readers of a panel that was just taken down, by ``movie_id``
+        (``_rewire_movies``): a movie opened from the same place is shown from its kept
+        reader instead of being opened again (#1563). The caller closes those not used.
         """
         from pyqtgraph.Qt import QtCore
 
@@ -2432,18 +2449,27 @@ class TetherShell:
                     switcher.setItemData(row, note, QtCore.Qt.ItemDataRole.ToolTipRole)
                     self._disable_movie_row(row)
             else:
-                not_shown += self._add_movies(panel, openable, movies.aperture_radius)
+                not_shown += self._add_movies(panel, openable, movies.aperture_radius, kept)
                 self._attach_movie_panel(panel)
         if not_shown:
             notes.insert(0, f"{len(not_shown)} of {len(recorded)} movie(s) not shown")
         return "; ".join(notes) or None
 
-    def _add_movies(self, panel: Any, rows: list[int], radius: float) -> list[Any]:
+    def _add_movies(
+        self,
+        panel: Any,
+        rows: list[int],
+        radius: float,
+        kept: dict[str, tuple[tuple[Any, ...], Any]] | None = None,
+    ) -> list[Any]:
         """Open the movie of each switcher row in ``rows`` into ``panel``; return the failures.
 
         A movie that does not open (a file the reader refuses) or that the panel cannot
         prepare (its first frame cannot be displayed) is disabled in the switcher with the
-        reason, its reader is closed, and the others are still shown.
+        reason, its reader is closed, and the others are still shown. Such a movie is
+        remembered as failed, so the next ``refresh_movies`` tries it again (#1563). A
+        movie with a reader in ``kept`` opened from the same place takes that reader, which
+        is removed from ``kept``.
         """
         from tether.gui.movie_panel import MovieOverlay
         from tether.services.movies import open_project_movie
@@ -2452,8 +2478,12 @@ class TetherShell:
         for row in rows:
             movie = self._project_movies[row]
             reader = None
+            place = _movie_place(movie)
             try:
-                reader = open_project_movie(movie)
+                if kept is not None and movie.movie_id in kept and kept[movie.movie_id][0] == place:
+                    reader = kept.pop(movie.movie_id)[1]
+                else:
+                    reader = open_project_movie(movie)
                 # A movie whose spots cannot be placed on the frame is shown without any.
                 overlay = (
                     None
@@ -2470,10 +2500,12 @@ class TetherShell:
                     with suppress(Exception):
                         reader.close()
                 failed.append(movie)
+                self._movie_open_failed.add(movie.movie_id)
                 self._movie_switcher.setItemText(row, f"{movie.name} (cannot be opened)")
                 self._disable_movie_row(row)
                 continue
             self._movie_readers.append(reader)
+            self._movie_reader_of[movie.movie_id] = (place, reader)
             self._movie_rows[row] = index
         return failed
 
@@ -2707,10 +2739,20 @@ class TetherShell:
         self._status(f"{feature}: " + "; ".join(parts))
 
     def _rewire_movies(self, movies: Any) -> str | None:
-        """Show ``movies`` in the switcher and the panel again, keeping the selected molecule."""
+        """Show ``movies`` in the switcher and the panel again, keeping the selected molecule.
+
+        The readers of the movies whose place did not change are kept and shown again, not
+        closed and opened again, so a rebuild cannot lose a movie that was showing (#1563);
+        the readers no movie took back are closed once the new panel is built.
+        """
         row = self._molecule_list.currentRow()
-        self._reset_movie_panel()
-        note = self._wire_movies(movies)
+        kept = self._reset_movie_panel(keep_readers=True)
+        try:
+            note = self._wire_movies(movies, kept)
+        finally:
+            for _place, reader in kept.values():
+                with suppress(Exception):
+                    reader.close()
         self._wire_roundtrip()
         if 0 <= row < len(self._traces):
             self._focus_movie(row)
@@ -2726,13 +2768,19 @@ class TetherShell:
         It runs when Curate is shown. Nothing is read when every movie is shown or a locate
         is running, and the panel is built again only when a movie's place or reason
         changed. The Import dock also calls it after a movie is linked again, so a Curate
-        already shown beside the dock shows the movie at once (#1562). Reads the project
-        only, never a movie file. Returns whether it changed.
+        already shown beside the dock shows the movie at once (#1562). A movie whose open
+        failed when the panel was last built is opened again here even when nothing moved,
+        since its file reads as there (#1563); the movies still shown keep their readers.
+        Reads the project only, and a movie file only to open one that failed. Returns
+        whether it changed.
         """
         from tether.services.movies import read_project_movies
 
         project_path = self._project_path
-        if project_path is None or self._movie_tasks.busy or not self.unavailable_movies():
+        failed = bool(self._movie_open_failed)
+        if project_path is None or self._movie_tasks.busy:
+            return False
+        if not failed and not self.unavailable_movies():
             return False
         try:
             movies = self._with_movie_locations(project_path, read_project_movies(project_path))
@@ -2743,7 +2791,8 @@ class TetherShell:
         def state(rows: Any) -> list[tuple[Any, ...]]:
             return [(m.movie_id, m.path, m.unavailable) for m in rows]
 
-        if state(movies.movies) == state(self._project_movies):
+        # A movie whose open failed is opened again even when nothing moved (#1563).
+        if not failed and state(movies.movies) == state(self._project_movies):
             return False
         note = self._rewire_movies(movies)
         shown = sum(movie.available for movie in movies.movies)
@@ -3054,8 +3103,15 @@ class TetherShell:
         if revealed:
             self._status(f"{self.status_message}; the filter now shows all molecules")
 
-    def _reset_movie_panel(self) -> None:
-        """Close the movie panel and its readers, remove its dock, and empty the switcher."""
+    def _reset_movie_panel(
+        self, *, keep_readers: bool = False
+    ) -> dict[str, tuple[tuple[Any, ...], Any]]:
+        """Close the movie panel and its readers, remove its dock, and empty the switcher.
+
+        With ``keep_readers`` the shown movies' readers are not closed but returned, by
+        ``movie_id`` with the place each was opened from, for ``_rewire_movies`` to show
+        again (#1563); the caller then owns them. Otherwise an empty mapping is returned.
+        """
         self._unwire_frame_link()
         panel, dock_widget = self._movie_panel, self._movie_dock_widget
         self._movie_panel = None
@@ -3075,16 +3131,22 @@ class TetherShell:
             panel.close()
         if dock_widget is not None:
             dock_widget.deleteLater()
+        kept = dict(self._movie_reader_of) if keep_readers else {}
+        held = {id(reader) for _place, reader in kept.values()}
         for reader in self._movie_readers:
-            with suppress(Exception):
-                reader.close()
+            if id(reader) not in held:
+                with suppress(Exception):
+                    reader.close()
         self._movie_readers.clear()
+        self._movie_reader_of.clear()
+        self._movie_open_failed.clear()
         self._movie_rows.clear()
         self._project_movies = []
         self._movie_switcher.blockSignals(True)
         self._movie_switcher.clear()
         self._movie_switcher.blockSignals(False)
         self._movie_switcher.setEnabled(False)
+        return kept
 
     # --- what this computer remembers between launches (#628, ADR-0122) -------
 
