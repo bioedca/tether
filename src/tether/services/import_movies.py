@@ -109,13 +109,14 @@ class ImportRequest(ExtractionFields, Request):
 class RegistrationCheck:
     """The registration of one appended movie, as its extraction summary gives it (#1631).
 
-    ``rms_residual`` is the control-point RMS in pixels and ``rms_gate`` the gate it was
-    judged against: the request's ``rms_gate``, or a map file's own gate (#353).
+    ``rms_residual`` is the control-point RMS in pixels, or ``None`` when it is unknown
+    (an imported ``.tmap`` measured at no control points), and ``rms_gate`` the gate it
+    was judged against: the request's ``rms_gate``, or a map file's own gate (#353).
     ``low_confidence`` is true when the RMS is over the gate; the core then tags every
     molecule of the movie ``low-confidence-registration``.
     """
 
-    rms_residual: float
+    rms_residual: float | None
     rms_gate: float
     n_control_points: int
     low_confidence: bool
@@ -336,8 +337,10 @@ def _verdicts(
     The sentence is the one ``tether extract`` prints for the same check (#1631).
     """
     gate = request.rms_gate if summary.rms_gate is None else summary.rms_gate
+    rms = float(summary.rms_residual)
     registration = RegistrationCheck(
-        rms_residual=float(summary.rms_residual),
+        # An imported .tmap without control points leaves the RMS unknown (NaN).
+        rms_residual=rms if math.isfinite(rms) else None,
         rms_gate=float(gate),
         n_control_points=int(summary.n_control_points),
         low_confidence=bool(summary.low_confidence_registration),

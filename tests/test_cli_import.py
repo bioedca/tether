@@ -542,3 +542,28 @@ def test_a_skipped_movie_has_no_new_verdict(tmp_path: Path, capsys, monkeypatch)
     assert imported["skipped"] is True
     assert (imported["donor_side_check"], imported["registration"]) == (None, None)
     assert "warning:" not in captured.err
+
+
+def test_an_unknown_registration_rms_is_null_in_json(tmp_path: Path, capsys, monkeypatch) -> None:
+    # An imported .tmap without control points leaves the RMS unknown (NaN); --json
+    # must stay strict JSON, so it is null there (Codex review of PR #1665).
+    from tether.project import extract
+
+    real = extract.extract_movie
+
+    def unknown_rms(*args, **kwargs):
+        summary = real(*args, **kwargs)
+        return dataclasses.replace(
+            summary, rms_residual=float("nan"), low_confidence_registration=False
+        )
+
+    monkeypatch.setattr(extract, "extract_movie", unknown_rms)
+    movie = _movie(tmp_path / "a.tif")
+    assert _import(str(movie), "--into", str(tmp_path / "exp.tether"), "--json") == 0
+
+    def refuse(constant: str) -> None:
+        raise ValueError(f"not strict JSON: {constant}")
+
+    (imported,) = json.loads(capsys.readouterr().out, parse_constant=refuse)["imported"]
+    assert imported["registration"]["rms_residual"] is None
+    assert imported["registration"]["low_confidence"] is False

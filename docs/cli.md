@@ -1184,7 +1184,8 @@ check, its `reason` and its `text` follow, and the `text` is the sentence of the
 `null` when the extraction ran no check.
 
 The `registration` of an entry holds `rms_residual` and `rms_gate` in pixels and
-`n_control_points`. Its `low_confidence` is `true` when the RMS is over the gate.
+`n_control_points`. Its `low_confidence` is `true` when the RMS is over the gate. The
+`rms_residual` is `null` when the RMS is unknown, as for a `.tmap` with no control points.
 
 Each entry of `sources` holds `pair_role` and the fields of the registry record. These are
 `source_id`, `relative_path`, `original_name`, `file_size`, `sha256`, `adapter`,
