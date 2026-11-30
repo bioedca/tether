@@ -809,7 +809,8 @@ The names are compared only within one run. A later run can give a different mov
 an earlier output, as `x.sif` after `x.tif` into the same `-d` folder. Tether then compares the
 checksum of the movie with the movie that the existing `.tether` records. If they differ, the
 extraction of that movie fails and names both movies, and Tether does not change the existing
-project. The same movie, also when you moved it to another folder, still resumes from its
+project. This holds also with `--policy fail --overwrite` when the existing extraction is over
+its gate. The same movie, also when you moved it to another folder, still resumes from its
 checkpoint.
 
 ### Every movie into one project (`--into`)
@@ -905,7 +906,7 @@ read-only:
 | `exists: will resume at` a stage | holds some stages, and the run does the others |
 | `exists, incomplete:` | holds no finished extraction, and only `--overwrite` replaces it |
 | `exists, over the gate:` | holds an extraction that `--policy fail` rejects |
-| `exists, extracted from <movie>: will fail` | holds the extraction of another movie, such as `x.tif` when the movie is `x.sif`; the run refuses it with or without `--overwrite`, unless `--policy fail` rejects it first (then the line says `exists, over the gate:`) |
+| `exists, extracted from <movie>: will fail` | holds the extraction of another movie, such as `x.tif` when the movie is `x.sif`; the run refuses it with or without `--overwrite`, also when `--policy fail` rejects it |
 
 The plan makes the same checksum comparison as the run
 ([output names](#output-names-when-two-movies-have-the-same-file-name)). So it never promises
