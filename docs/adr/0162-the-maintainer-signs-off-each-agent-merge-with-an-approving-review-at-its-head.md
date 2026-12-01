@@ -107,6 +107,9 @@ Chosen option: **1**, by the maintainer on 2026-12-01 (#1672). The machine accou
 - Bad: `bioedcam` can approve a pull request that `bioedca` authored, and GitHub's single
   approval would accept it. The queue's check, which counts only the owner's review, and the
   required `merge-queue` status close that route, so both must be in force.
+- Bad: a pull request that the queue removed no longer returns without the maintainer, as
+  ADR-0135 and ADR-0159 had it. Its new head needs a new approval before the rejoin, because an
+  approval of the old head signs off a diff that no longer merges.
 - Bad: each review provider (Codex, Greptile, CodeRabbit) must answer a request made by
   `bioedcam`. Seats and connections tied to `bioedca` may not. That is checked before the switch.
 - Bad: how a cloud session acts as `bioedcam` is through the claude.ai GitHub connection. That

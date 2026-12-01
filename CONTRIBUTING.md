@@ -584,7 +584,7 @@ Once the ruleset requires the status `merge-queue`, GitHub refuses for everyone 
 a head the queue has not passed (ADR-0159).
 
 The queue can remove your PR for a conflict or a failed check. Then merge `main` and fix the PR.
-Meet the review lane on the new head and join again. The go-ahead to merge still holds.
+Meet the review lane on the new head and join again once the maintainer approves that head.
 
 Ask the maintainer only when the fix lies outside the scope of the item. A PR can also fail for a cause
 outside it, such as a runner fault or a flaky test. It joins again at the same head.

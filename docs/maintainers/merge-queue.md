@@ -298,7 +298,7 @@ The train behind is built again without it, and the other pull requests go on.
 A pull request that closed (it merged the direct way, say) leaves quietly, with no status or comment.
 
 **The rejoin.** The thread of the removed pull request merges `main` and fixes the cause. It gets
-the closing review on the new head and joins again at that head, under the go-ahead it already had.
+the closing review on the new head and joins again at that head, once the maintainer approves it.
 The comment gives the command.
 
 ## Statuses and the label (mode `on`)

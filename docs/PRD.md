@@ -1879,7 +1879,7 @@ GitHub refuses for everyone a direct merge of a head the queue has not passed; t
 ADR-0159 merges. A head the queue has just passed carries that status, so it can still be merged directly onto a
 `main` that moved; until #1565, also when the queue passed it but did not merge it (ADR-0159). A pull request the
 queue removes for a conflict or a failed check is fixed by its own worker, re-reviewed on the new head, and rejoins
-under the go-ahead it already had; one that failed for a cause outside it rejoins at the same head.
+once the maintainer approves the new head (ADR-0162); one that failed for a cause outside it rejoins at the same head.
 **No standing "include administrators / bypass" exemption** — a rare genuine emergency uses a deliberate, logged
 temporary bypass, not a permanent admin exception.
 

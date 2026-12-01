@@ -675,11 +675,10 @@ def judge_train(raw: Sequence[str]) -> list[str]:
 
 
 REJOIN = (
-    "To rejoin, merge `main` into the branch, fix the cause, get the closing review on the new "
-    "head, then join again at that head with "
+    "To rejoin, merge `main` into the branch, fix the cause, get the closing review and the "
+    "maintainer's approval on the new head, then join again at that head with "
     "`gh workflow run merge-queue.yml --ref main -f action=join -f pr={pr} -f sha=<new head> "
-    '-f message="<squash message>"`. The go-ahead you had still stands, and the pull requests '
-    "behind this one go on without it."
+    '-f message="<squash message>"`. The pull requests behind this one go on without it.'
 )
 
 
@@ -695,10 +694,7 @@ def removal_comment(step: Step, failed: Sequence[tuple[str, str, str]] = (), sai
     elif step.reason == "head-moved":
         why = f"its head moved after the join, which pinned `{step.head}`"
     elif step.reason == "no-signoff":
-        why = (
-            f"the maintainer's latest review is no longer an approval of `{step.head}` "
-            "(ADR-0162). A rejoin needs the maintainer's approval of the head it names"
-        )
+        why = f"the maintainer's latest review is no longer an approval of `{step.head}` (ADR-0162)"
     else:
         why = {"retargeted": "it no longer targets `main`", "draft": "it became a draft"}.get(
             step.reason or "", "its head is not in this repository"

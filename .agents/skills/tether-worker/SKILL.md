@@ -119,8 +119,8 @@ it; once `main` requires the queue's `merge-queue` status, GitHub refuses a dire
 the queue has not passed (ADR-0159).
 
 If the queue removes your pull request for a conflict or a failed check, it is still yours: merge
-`main`, fix it, meet `AGENTS.md` §Review on the new head and join again under the go-ahead you
-already have. Ask the maintainer only when the fix lies outside your item. A candidate that failed
+`main`, fix it, meet `AGENTS.md` §Review on the new head and join again once the maintainer
+approves that head (ADR-0162). Ask the maintainer only when the fix lies outside your item. A candidate that failed
 for a cause outside the pull request (a runner fault, a flaky test) joins again at the same head.
 
 ## Maintainer-side commands
