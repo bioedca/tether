@@ -215,6 +215,7 @@ else would make it a worse historical record in exchange for a working link.
 | [0159](0159-every-merge-to-main-goes-through-the-merge-queue.md) | Every merge to main goes through the merge queue | accepted | §12.3 (branch protection and how a merge is bound), §12.4 (pull requests) |
 | [0160](0160-avi-also-reads-uncompressed-16-bit-gray-as-imagej-lays-it-out.md) | AVI also reads uncompressed 16-bit gray, laid out as ImageJ reads it | accepted; amends the 16-bit gray refusal of [ADR-0154](0154-tether-reads-avi-with-its-own-reader-and-only-uncompressed-8-bit-gray.md), whose other decisions govern unchanged | §7.1 FR-EXTRACT, Appendix A (input formats), FR-WORKFLOW-8 |
 | [0161](0161-zensical-builds-the-documentation-site.md) | Zensical builds the documentation site, under a contract of ten items | accepted | §4.1 (technology stack, the pinned docs toolchain), §12.3 (the required `docs-build` check), §12.7 (the docs deploy) |
+| [0162](0162-the-maintainer-signs-off-each-agent-merge-with-an-approving-review-at-its-head.md) | The maintainer signs off each agent merge with an approving review at its head | accepted | §12.1 (identity), §12.3 (branch protection and how a merge is bound) |
 
 <!-- gen:adr-index end -->
 

@@ -69,6 +69,8 @@ REMOVE = "remove"
 MERGE = "merge"  # the other action a pending ref records
 
 OBSERVE, ON = "observe", "on"
+#: ``--signoff``: ``on`` requires the maintainer's approving review at the pinned head (ADR-0162).
+SIGNOFF_ON, SIGNOFF_OFF = "on", "off"
 PASSED, FAILED, PENDING = "passed", "failed", "pending"
 CONTEXT = LABEL = "merge-queue"  # the commit status context and the label
 MAX_PASSES = 20  # a pass that merges or removes builds the train again; each pass changes one
@@ -201,6 +203,30 @@ class GitHub:
             }:
                 return pull
         raise QueueError(f"GitHub returned invalid pull request data for #{number}")
+
+    def reviews(self, number: int) -> list[dict[str, Any]]:
+        """Return every review of pull request ``number``, oldest first, all pages."""
+        found: list[dict[str, Any]] = []
+        page = 1
+        while True:
+            path = f"/pulls/{number}/reviews?per_page=100&page={page}"
+            listed = self._call("GET", path, expect=list)[1]
+            for review in listed:
+                match review:
+                    case {"user": {"login": str()}, "state": str(), "commit_id": str() | None}:
+                        found.append(review)
+                    case {"user": None}:
+                        pass  # a deleted account ("ghost"); it is never the owner
+                    case _:
+                        raise QueueError(f"GitHub returned an invalid review of #{number}")
+            if len(listed) < 100:
+                return found
+            page += 1
+
+    @property
+    def owner(self) -> str:
+        """The login that owns the repository: the maintainer whose approval is the sign-off."""
+        return self.repo.split("/", 1)[0]
 
     def tree_of(self, commit: str) -> str:
         """Return the tree of ``commit`` as GitHub has it."""
@@ -471,7 +497,26 @@ def read_pending(git: Git) -> list[Pending]:
     return sorted(found, key=lambda p: p.pr)
 
 
-def join(github: GitHub, number: int, head: str, message: str) -> None:
+def signed_off(reviews: Sequence[Mapping[str, Any]], owner: str, head: str) -> bool:
+    """Return whether ``owner``'s latest submitted review approves exactly ``head`` (ADR-0162).
+
+    Only the owner's reviews count, and only the latest one that is submitted (``PENDING`` is a
+    draft nobody else can see). It must be ``APPROVED`` and must name ``head`` as its
+    ``commit_id``. Any later review of the owner's, a comment included, replaces the approval: the
+    queue is stricter here than GitHub's own count, which keeps an approval through a comment,
+    because a refusal costs one more click and a false pass costs the sign-off.
+    """
+    latest = None
+    for review in reviews:
+        login = str((review.get("user") or {}).get("login") or "")
+        if login.casefold() == owner.casefold() and review.get("state") != "PENDING":
+            latest = review
+    return (
+        latest is not None and latest.get("state") == "APPROVED" and latest.get("commit_id") == head
+    )
+
+
+def join(github: GitHub, number: int, head: str, message: str, signoff: bool = True) -> None:
     """Record the pinned head and squash message, or raise ``Refused`` with the reason."""
     if not _SHA.fullmatch(head):
         raise Refused("the head must be the full 40-hex commit that the review read")
@@ -491,6 +536,11 @@ def join(github: GitHub, number: int, head: str, message: str) -> None:
         raise Refused(f"#{number} comes from a fork")
     if pull["head"]["sha"] != head:
         raise Refused(f"the head of #{number} is {pull['head']['sha']}, not {head}")
+    if signoff and not signed_off(github.reviews(number), github.owner, head):
+        raise Refused(
+            f"#{number} has no approving review from {github.owner} at {head}; the maintainer "
+            "signs off on the exact head that merges (ADR-0162)"
+        )
     if not github.create_request(number, head, message):
         raise Refused(f"#{number} already has a request")
 
@@ -513,6 +563,7 @@ def plan(
     requests: Sequence[Request],
     pulls: Mapping[int, Mapping[str, Any] | None],
     repo: str,
+    signoffs: Mapping[int, bool] | None = None,
 ) -> list[Step]:
     """Decide one state for each request, in train order.
 
@@ -522,8 +573,9 @@ def plan(
     A request is removed with one reason, checked in this order: ``closed`` (closed, or GitHub
     has no such pull request), ``retargeted`` (it no longer targets ``main``), ``fork`` (its head
     is not in this repository), ``draft`` (it was converted to a draft), ``head-moved`` (its head
-    is not the pinned head) and ``conflict-with-main``. The requests behind a removed one are
-    built without it.
+    is not the pinned head), ``no-signoff`` (``signoffs`` is given and says the maintainer's
+    approval at the pinned head is gone, ADR-0162) and ``conflict-with-main``. The requests behind
+    a removed one are built without it.
     """
     steps: list[Step] = []
     train: list[tuple[int, str]] = []  # the candidates so far: (pull request, commit)
@@ -543,6 +595,8 @@ def plan(
             step = Step(request.pr, REMOVE, request.head, reason="draft")
         elif pull["head"]["sha"] != request.head:
             step = Step(request.pr, REMOVE, request.head, reason="head-moved")
+        elif signoffs is not None and not signoffs.get(request.pr, False):
+            step = Step(request.pr, REMOVE, request.head, reason="no-signoff")
         else:
             tree, paths = git.merge_tree(tip, request.head)
             step = Step(request.pr, HELD, request.head, paths=paths)
@@ -640,6 +694,11 @@ def removal_comment(step: Step, failed: Sequence[tuple[str, str, str]] = (), sai
         why = "it conflicts with `main` in " + ", ".join(f"`{p}`" for p in step.paths)
     elif step.reason == "head-moved":
         why = f"its head moved after the join, which pinned `{step.head}`"
+    elif step.reason == "no-signoff":
+        why = (
+            f"the maintainer's latest review is no longer an approval of `{step.head}` "
+            "(ADR-0162). A rejoin needs the maintainer's approval of the head it names"
+        )
     else:
         why = {"retargeted": "it no longer targets `main`", "draft": "it became a draft"}.get(
             step.reason or "", "its head is not in this repository"
@@ -828,8 +887,18 @@ def remove(git: Git, github: GitHub, step: Step, comment: str | None, request: R
     return True
 
 
+def _signoffs(github: GitHub, requests: Sequence[Request]) -> dict[int, bool]:
+    """Whether each request still carries the maintainer's approval at its pinned head."""
+    return {r.pr: signed_off(github.reviews(r.pr), github.owner, r.head) for r in requests}
+
+
 def _pass(
-    git: Git, github: GitHub, contexts: Sequence[str], window: int, report: dict[str, Any]
+    git: Git,
+    github: GitHub,
+    contexts: Sequence[str],
+    window: int,
+    report: dict[str, Any],
+    signoff: bool = True,
 ) -> bool:
     """One pass of the ``on`` mode. Return whether it merged or removed, so the train changed."""
     git.fetch()
@@ -847,7 +916,8 @@ def _pass(
         return True
     requests = read_requests(git)
     pulls = {r.pr: github.pull(r.pr) for r in requests}
-    steps = plan(git, base, requests, pulls, github.repo)
+    signoffs = _signoffs(github, requests) if signoff else None
+    steps = plan(git, base, requests, pulls, github.repo, signoffs)
     report |= {"base": base, "steps": [asdict(s) for s in steps]}
     removals = [s for s in steps if s.state == REMOVE]
     by_pr = {r.pr: r for r in requests}
@@ -919,13 +989,13 @@ def _pass(
     return True
 
 
-def run_on(git: Git, github: GitHub, window: int) -> dict[str, Any]:
+def run_on(git: Git, github: GitHub, window: int, signoff: bool = True) -> dict[str, Any]:
     """Reconcile in ``on`` mode: judge, merge the front, remove, and build again until stable."""
     contexts = github.required_contexts()  # no contexts, no verdict: this raises first
     report: dict[str, Any] = {"mode": ON, "contexts": contexts, "merged": [], "removed": []}
     report["finished"] = []
     for _ in range(MAX_PASSES):
-        if not _pass(git, github, contexts, window, report):
+        if not _pass(git, github, contexts, window, report, signoff):
             break
     queued = {step["pr"] for step in report.get("steps", [])}
     for number in github.labelled():  # a pull request that left keeps no label
@@ -963,15 +1033,19 @@ def _summary(report: Mapping[str, Any]) -> str:
     return "\n".join(lines) + "\n"
 
 
-def _reconcile(git: Git, github: GitHub, window: int | None, mode: str) -> dict[str, Any]:
+def _reconcile(
+    git: Git, github: GitHub, window: int | None, mode: str, signoff: bool = True
+) -> dict[str, Any]:
     if mode == ON and window is not None:
-        return run_on(git, github, window)
+        return run_on(git, github, window, signoff)
     git.fetch()
     base = git.rev(f"refs/remotes/{git.remote}/{BASE}")
     if base is None:
         raise QueueError(f"the remote has no {BASE}")
     requests = read_requests(git)
-    steps = plan(git, base, requests, {r.pr: github.pull(r.pr) for r in requests}, github.repo)
+    pulls = {r.pr: github.pull(r.pr) for r in requests}
+    signoffs = _signoffs(github, requests) if signoff else None
+    steps = plan(git, base, requests, pulls, github.repo, signoffs)
     report: dict[str, Any] = {"base": base, "steps": [asdict(s) for s in steps]}
     if window is not None:
         report["built"] = build(git, github, steps, window)
@@ -984,6 +1058,12 @@ def main(
     """Run one command. Exit 0 on success, 2 on an error, 3 when ``join`` refuses."""
     parser = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
     parser.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY"))
+    parser.add_argument(
+        "--signoff",
+        choices=(SIGNOFF_ON, SIGNOFF_OFF),
+        default=SIGNOFF_ON,
+        help="on: a join and a merge need the owner's approval at the pinned head (ADR-0162)",
+    )
     commands = parser.add_subparsers(dest="command", required=True)
     joining = commands.add_parser("join", help="record a request")
     joining.add_argument("--pr", type=int, required=True)
@@ -1007,14 +1087,14 @@ def main(
             github = GitHub(args.repo, urllib_transport(token))
         if args.command == "join":
             message = Path(args.message_file).read_text(encoding="utf-8")
-            join(github, args.pr, args.sha, message.strip("\n"))
+            join(github, args.pr, args.sha, message.strip("\n"), args.signoff == SIGNOFF_ON)
             report: dict[str, Any] = {"joined": args.pr, "head": args.sha}
         elif args.command == "leave":
             report = {"left": args.pr, **leave(github, args.pr)}
         else:
             window = args.window if args.command == "build" else None
             mode = getattr(args, "mode", OBSERVE)
-            report = _reconcile(git or Git(), github, window, mode)
+            report = _reconcile(git or Git(), github, window, mode, args.signoff == SIGNOFF_ON)
             summary = os.environ.get("GITHUB_STEP_SUMMARY")
             if summary:
                 with open(summary, "a", encoding="utf-8") as handle:

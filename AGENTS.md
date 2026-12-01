@@ -309,7 +309,10 @@ validity turns on it being the right test — must satisfy both.
   where `<SHA>` is the 40-hex head the clean review read and **you supply it from that review**;
   re-reading it from the PR compares the head against itself and binds nothing. The queue refuses
   a join at any other head, and once `main` requires its `merge-queue` status a direct merge of a
-  head the queue has not passed is refused (ADR-0159). **A removed PR is its worker's**: merge `main`, fix it, meet §Review on the
+  head the queue has not passed is refused (ADR-0159). **The go-ahead is on the pull request**:
+  the queue also refuses a join, and removes a request, unless the maintainer's latest review is an
+  approval of exactly that head (ADR-0162). Agents act as their own account, never as the
+  maintainer's, so that approval is a sign-off no agent can give. **A removed PR is its worker's**: merge `main`, fix it, meet §Review on the
   new head and rejoin under the go-ahead already given, asking the maintainer only when the fix
   lies outside the item. One that failed for a cause outside the PR (a runner fault, a flaky
   test) rejoins at the same head.

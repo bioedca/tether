@@ -33,7 +33,8 @@ gh workflow run merge-queue.yml --ref main -f action=leave -f pr=N
 ```
 
 A `join` refuses a pull request that is closed, a draft, from a fork, not for `main`, or at
-another head. A `leave` deletes only the request. The reconcile that runs after it deletes the
+another head. It also refuses one whose head the maintainer has not approved: see
+[the sign-off](#the-sign-off). A `leave` deletes only the request. The reconcile that runs after it deletes the
 candidate and, in `on` mode, takes the label off. In observe mode, the request of a pull request
 that merged stays, as `remove`, until a `leave`. In `on` mode the reconcile deletes it.
 
@@ -57,6 +58,88 @@ step. Git applies both refs or neither.
 
 A server without atomic pushes makes the push fail, and the run fails with an error. It does not
 fall back to a write that is not atomic.
+
+## The sign-off
+
+An agent's pull request merges only with the maintainer's approval of its exact head
+([ADR-0162](../adr/0162-the-maintainer-signs-off-each-agent-merge-with-an-approving-review-at-its-head.md)).
+The agents act as their own account, `bioedcam`, so the maintainer, `bioedca`, can approve their
+pull requests. The approval is the sign-off.
+
+- **The rule.** The owner's latest submitted review must be **Approve**, given on the head that
+  joins. A later review of the owner's, a comment included, replaces it. A draft review does not
+  count until it is submitted.
+- **Where it is checked.** A `join` refuses a head without it. Every reconcile pass checks it again
+  before it builds the train, so before each merge. A request whose approval is gone is removed,
+  with a comment, and a rejoin needs the maintainer's approval of the new head.
+- **What GitHub adds.** The ruleset requires one approval, dismisses stale approvals and requires
+  approval of the most recent push. GitHub dismisses an approval only when the diff changes, so the
+  queue's check of the head is the binding one. The queue also merges with `sha` pinned to that
+  head.
+- **The switch.** The check is on unless the repository variable `MERGE_QUEUE_SIGNOFF` is `off`.
+  Any other value fails the run.
+
+To sign off, open the pull request, choose **Files changed**, then **Review changes**, then
+**Approve**. Check that the head you approve is the head the clean review read. The GitHub mobile
+app has the same button.
+
+### Maintainer setup for the sign-off
+
+Do these in order. Steps 1 to 6 change nothing for the agents, and can be done at any time.
+
+1. **Before this change merges,** set the repository variable `MERGE_QUEUE_SIGNOFF` to `off`.
+   Until the agents act as `bioedcam`, every agent pull request is authored by `bioedca`, who
+   cannot approve it, so the queue would refuse every join.
+2. Sign in as `bioedcam`. Turn on two-factor authentication. Under Settings, Emails, turn on
+   **Keep my email addresses private**. Use the account for agent work only: GitHub allows one free
+   machine account per person, for automated tasks.
+3. As `bioedca`, go to the repository's Settings, Collaborators, **Add people**, and add
+   `bioedcam`. A personal repository gives it write access. As `bioedcam`, accept the invitation.
+4. As `bioedcam`, go to Settings, Developer settings, Personal access tokens,
+   **Tokens (classic)**. Make a token with the scopes `repo` and `workflow` and an expiry of 90
+   days. A fine-grained token cannot contribute to a repository where its user is a collaborator.
+   Keep the token in a password manager. Never paste it in a chat, an issue or a file.
+5. Make an SSH signing key for each local lane, WSL and Windows:
+   `ssh-keygen -t ed25519 -C "bioedcam signing" -f ~/.ssh/bioedcam_signing`. Add each `.pub`
+   file to `bioedcam` under Settings, SSH and GPG keys, as a **Signing Key**. Unsigned commits on a
+   branch block its squash merge.
+6. Check that each review provider (Codex, Greptile, CodeRabbit) answers a request that
+   `bioedcam` makes on a draft test pull request. A seat or connection tied to `bioedca` may
+   not. Fix any that stays silent before step 8.
+7. Merge or close every open agent pull request. Each was opened by `bioedca`, so it could never
+   get an approval that counts.
+8. Move each lane to `bioedcam`. In WSL and in native PowerShell:
+
+   ```sh
+   gh auth login          # GitHub.com, HTTPS, paste the bioedcam token
+   gh auth setup-git
+   git config --global user.name bioedcam
+   git config --global user.email <the noreply address of bioedcam>
+   git config --global gpg.format ssh
+   git config --global user.signingkey ~/.ssh/bioedcam_signing.pub
+   git config --global commit.gpgsign true
+   gh auth logout -u bioedca
+   ```
+
+   `gh auth status` must show `bioedcam`. Check that `GH_TOKEN` and `GITHUB_TOKEN` are not set to
+   the old token, because they win over the `gh` login. `claim.py claim` refuses to run as
+   `bioedca`. Do your own approvals in the browser or the mobile app, so no lane holds `bioedca`.
+9. For cloud sessions, connect the claude.ai GitHub connection as `bioedcam`. The Claude GitHub
+   App stays installed on `bioedca/tether`. This step was not verified when ADR-0162 was written:
+   start a cloud session and check which account its comments appear under.
+10. Open Settings, Rules, Rulesets, `main-baseline`, and find **Require a pull request before
+    merging**. Set the required approvals to **1**. Keep **Dismiss stale pull request approvals**
+    on. Turn on **Require approval of the most recent reviewable push**. Under **Require status
+    checks to pass**, list the status `merge-queue` with `tether-merge-queue` as its source
+    (ADR-0159). Save.
+11. Delete the variable `MERGE_QUEUE_SIGNOFF`, or set it to `on`.
+12. Prove it on a test pull request, and record the result on #1672:
+    - With no approval, the join is refused and a direct merge is blocked.
+    - An approval followed by a push is refused.
+    - An approval at the head merges.
+
+When the `bioedcam` token expires, make a new one and repeat `gh auth login` in each lane. If it
+leaks, revoke it in the account's Developer settings.
 
 ## The train and a candidate
 
@@ -208,6 +291,7 @@ The comment gives the reason, which is one of these:
 - the reason GitHub gave when it refused the merge
 - the paths that conflict with `main`
 - that the head moved after the join
+- that the maintainer's latest review is no longer an approval of the pinned head
 
 The train behind is built again without it, and the other pull requests go on.
 
@@ -268,7 +352,7 @@ requests read.
 |---|---|---|
 | Contents | write | push and delete `mq/pr-N`; create and delete `refs/merge-queue/pr-N` (`POST /git/commits`, `POST /git/refs`, `DELETE /git/refs/...`); the take, a `git push` of `refs/merge-queue/pr-N` and `refs/merge-queue/pending/pr-N`; the merge (`PUT /pulls/N/merge`) |
 | Workflows | write | push a candidate whose tree changes a file under `.github/workflows/` |
-| Pull requests | write | read a pull request (`GET /pulls/N`); the comment (`POST /issues/N/comments`, and `GET /issues/N/comments` to find a comment already written); the label (`POST /issues/N/labels`, `DELETE /issues/N/labels/merge-queue`, `GET /issues?labels=merge-queue`) |
+| Pull requests | write | read a pull request (`GET /pulls/N`) and its reviews (`GET /pulls/N/reviews`, the sign-off); the comment (`POST /issues/N/comments`, and `GET /issues/N/comments` to find a comment already written); the label (`POST /issues/N/labels`, `DELETE /issues/N/labels/merge-queue`, `GET /issues?labels=merge-queue`) |
 | Commit statuses | write | the status `merge-queue` (`POST /statuses/SHA`) |
 | Checks | read | the runs of a candidate (`GET /commits/SHA/check-runs`) |
 | Metadata | read | the required checks (`GET /rules/branches/main`); every App has it |

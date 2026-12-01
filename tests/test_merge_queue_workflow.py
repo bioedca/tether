@@ -114,6 +114,21 @@ def test_the_app_token_writes_refs_only_and_more_only_in_mode_on() -> None:
     assert 'build --mode "$MODE"' in step["run"]
 
 
+def test_every_script_run_passes_the_signoff_and_it_is_on_unless_set_off() -> None:
+    """ADR-0162: the sign-off check is on by default; only `MERGE_QUEUE_SIGNOFF=off` stops it."""
+    runs = [
+        step
+        for job in JOBS.values()
+        for step in job["steps"]
+        if "merge_queue.py" in step.get("run", "")
+    ]
+    assert len(runs) == 2
+    for step in runs:
+        assert step["env"]["SIGNOFF"] == "${{ vars.MERGE_QUEUE_SIGNOFF || 'on' }}"
+        calls = re.findall(r"merge_queue\.py (.*?) --repo", step["run"])
+        assert calls and all(call == '--signoff "$SIGNOFF"' for call in calls), step["run"]
+
+
 def test_the_docs_page_lists_the_permissions_mode_on_asks_for() -> None:
     text = DOCS.read_text(encoding="utf-8")
     section = text.split("## App permissions", 1)[1].split("\n## ", 1)[0]
@@ -151,7 +166,9 @@ def test_the_steps_run_no_pull_request_code_and_no_interpolated_input() -> None:
     for job_id, job in JOBS.items():
         for step in job["steps"]:
             assert "${{" not in step.get("run", ""), f"{job_id}: pass values through env:"
-            commands += re.findall(r"merge_queue\.py --repo \S+ (\w+)", step.get("run", ""))
+            commands += re.findall(
+                r"merge_queue\.py (?:--signoff \S+ )?--repo \S+ (\w+)", step.get("run", "")
+            )
             if step.get("uses", "").startswith("actions/checkout@"):
                 assert step["with"]["persist-credentials"] is False, job_id
                 assert not {"ref", "repository", "token"} & set(step["with"]), job_id

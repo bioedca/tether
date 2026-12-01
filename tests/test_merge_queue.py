@@ -66,6 +66,7 @@ class World:
         self.comments: list[tuple[int, str]] = []
         self.comment_failures: list[str] = []  # how the next comment POSTs fail, in order
         self.labels: set[int] = set()
+        self.reviews: dict[int, list[dict]] = {}  # by pull request, oldest first
         self.refusal: tuple[int, str] | None = None  # the next merge answers this
         self.skew = False  # the fake merge lands the tree of `main`, not the candidate's
         self.github = mq.GitHub(REPO, self.transport)
@@ -88,7 +89,13 @@ class World:
         head = self.commit(f"pr-{number}", files)
         pull = {"state": "open", "draft": False, "base": {"ref": "main"}, "title": f"pr {number}"}
         self.pulls[number] = pull | {"head": {"sha": head, "repo": {"full_name": REPO}}}
+        self.approve(number, head)  # signed off by default; the ADR-0162 tests take it away
         return head
+
+    def approve(self, number: int, head: str, state: str = "APPROVED", login: str = "bioedca"):
+        """Add a submitted review of ``number`` at ``head`` (ADR-0162)."""
+        review = {"user": {"login": login}, "state": state, "commit_id": head}
+        self.reviews.setdefault(number, []).append(review)
 
     def join(self, number: int, files: dict[str, str]) -> str:
         head = self.pull(number, files)
@@ -198,6 +205,11 @@ class World:
             return 200, json.dumps([{"number": n} for n in sorted(self.labels)]).encode()
         if method == "PUT" and (found := re.fullmatch(r"/pulls/(\d+)/merge", path)):
             return self._merge(int(found[1]), payload)
+        if method == "GET" and (found := re.fullmatch(r"/pulls/(\d+)/reviews\?(.*)", path)):
+            query = dict(part.split("=", 1) for part in found[2].split("&"))
+            size, page = int(query["per_page"]), int(query["page"])
+            listed = self.reviews.get(int(found[1]), [])
+            return 200, json.dumps(listed[(page - 1) * size : page * size]).encode()
         if method == "GET" and (found := re.fullmatch(r"/pulls/(\d+)", path)):
             pull = self.pulls.get(int(found[1]))
             return (200, json.dumps(pull).encode()) if pull else (404, b"{}")
@@ -959,6 +971,7 @@ def test_a_rejoin_during_the_run_is_not_removed_for_the_old_candidate(
         if not raced:  # the author leaves and rejoins at a corrected head mid-pass
             raced.append(mq.leave(world.github, 1))
             world.pulls[1]["head"]["sha"] = world.commit("pr-1", {"a.txt": "fixed\n"})
+            world.approve(1, world.pulls[1]["head"]["sha"])  # signed off anew
             mq.join(world.github, 1, world.pulls[1]["head"]["sha"], "message")
         return read(commit)
 
@@ -1047,6 +1060,7 @@ def test_a_rejoin_just_before_a_removal_keeps_the_replacement_request(
     def rejoin() -> None:
         mq.leave(world.github, 1)
         world.pulls[1]["head"]["sha"] = world.commit("pr-1", {"a.txt": "fixed\n"})
+        world.approve(1, world.pulls[1]["head"]["sha"])  # signed off anew
         mq.join(world.github, 1, world.pulls[1]["head"]["sha"], "message")
 
     _race_the_take(world, monkeypatch, rejoin)
@@ -1413,3 +1427,129 @@ def test_a_status_write_that_keeps_failing_keeps_the_take_until_it_succeeds(
 
     after = [state for commit, state, _ in world.statuses[before:] if commit == head]
     assert after[0] == "pending" and world.merged, "withdrawn first, then judged and merged"
+
+
+# --- ADR-0162: the maintainer's approval at the pinned head is the sign-off ---------------------
+
+_HEAD, _OLD = "a" * 40, "b" * 40
+
+
+def _review(state: str, commit: str | None = _HEAD, login: str = "bioedca") -> dict:
+    return {"user": {"login": login}, "state": state, "commit_id": commit}
+
+
+@pytest.mark.parametrize(
+    ("reviews", "expected"),
+    [
+        ([_review("APPROVED")], True),
+        ([_review("APPROVED", _OLD)], False),  # approved at an earlier head
+        ([_review("APPROVED"), _review("CHANGES_REQUESTED")], False),
+        ([_review("APPROVED"), _review("COMMENTED")], False),  # stricter than GitHub's count
+        ([_review("APPROVED"), _review("DISMISSED")], False),
+        ([_review("APPROVED", login="bioedcam")], False),  # the agents' account
+        ([], False),
+        ([_review("APPROVED"), _review("PENDING", None)], True),  # a draft review is not given
+        ([_review("COMMENTED"), _review("APPROVED")], True),
+        ([_review("APPROVED", login="BioEdca")], True),  # logins compare without case
+        ([_review("APPROVED"), _review("COMMENTED", login="bioedcam")], True),
+    ],
+    ids=[
+        "approved",
+        "earlier-head",
+        "then-changes",
+        "then-comment",
+        "dismissed",
+        "other-login",
+        "none",
+        "then-draft",
+        "approved-last",
+        "case",
+        "other-login-after",
+    ],
+)
+def test_only_the_owners_latest_review_approving_the_head_signs_off(
+    reviews: list, expected: bool
+) -> None:
+    assert mq.signed_off(reviews, "bioedca", _HEAD) is expected
+
+
+@pytest.mark.parametrize(
+    "unsign",
+    [
+        lambda world, head: world.reviews.pop(7),
+        lambda world, head: world.reviews.update({7: [_review("APPROVED", "c" * 40)]}),
+        lambda world, head: world.approve(7, head, "CHANGES_REQUESTED"),
+        lambda world, head: world.reviews.update({7: [_review("APPROVED", head, "bioedcam")]}),
+    ],
+    ids=["no-review", "earlier-head", "then-changes", "other-login"],
+)
+def test_join_refuses_a_head_the_maintainer_has_not_approved(world: World, unsign) -> None:
+    head = world.pull(7, {"a.txt": "a\n"})
+    unsign(world, head)
+    with pytest.raises(mq.Refused, match=f"no approving review from bioedca at {head}"):
+        mq.join(world.github, 7, head, "message")
+    assert world.origin_ref("refs/merge-queue/pr-7") is None
+    assert not [call for call in world.calls if call[0] != "GET"]
+    mq.join(world.github, 7, head, "message", signoff=False)  # MERGE_QUEUE_SIGNOFF=off
+    assert world.origin_ref("refs/merge-queue/pr-7") is not None
+
+
+def test_the_command_line_signs_off_by_default_and_off_turns_it_off(
+    world: World, tmp_path: Path
+) -> None:
+    head = world.pull(7, {"a.txt": "a\n"})
+    world.reviews.pop(7)
+    message = tmp_path / "message"
+    message.write_text("feat: a\n", encoding="utf-8")
+    join = ("join", "--pr", "7", "--sha", head, "--message-file", str(message))
+    assert main_exit(world, *join) == 3
+    with pytest.raises(SystemExit):
+        main_exit(world, "--signoff", "maybe", *join)  # anything but on or off is refused
+    assert world.origin_ref("refs/merge-queue/pr-7") is None
+    assert main_exit(world, "--signoff", "off", *join) == 0
+
+
+def test_a_withdrawn_approval_removes_the_request_and_nothing_merges(world: World) -> None:
+    head = world.join(1, {"a.txt": "a\n"})
+    run_on(world)
+    world.pass_candidates()
+    world.approve(1, head, "CHANGES_REQUESTED")  # the maintainer takes the sign-off back
+    report = run_on(world)
+
+    assert report["removed"] == [{"pr": 1, "reason": "no-signoff"}]
+    assert not world.merged
+    assert "success" not in [state for _, state, _ in world.statuses]
+    ((number, body),) = world.comments
+    assert number == 1 and "approval of `" + head + "`" in body
+    assert world.origin_ref("refs/merge-queue/pr-1") is None
+
+
+def test_the_merge_waits_for_nothing_but_the_approval_it_joined_with(world: World) -> None:
+    world.join(1, {"a.txt": "a\n"})
+    run_on(world)
+    world.pass_candidates()
+    report = run_on(world)
+    assert [number for number, _, _ in world.merged] == [1]
+    assert report["removed"] == []
+
+
+def test_observe_reports_a_missing_signoff_and_off_does_not_read_reviews(world: World) -> None:
+    head = world.join(1, {"a.txt": "a\n"})
+    world.reviews[1] = [_review("APPROVED", "c" * 40)]
+    report = mq._reconcile(world.git, world.github, None, mq.OBSERVE)
+    assert [(s["pr"], s["reason"]) for s in report["steps"]] == [(1, "no-signoff")]
+    world.calls.clear()
+    report = mq._reconcile(world.git, world.github, None, mq.OBSERVE, signoff=False)
+    assert [(s["pr"], s["state"]) for s in report["steps"]] == [(1, mq.CANDIDATE)]
+    assert not [path for _, path in world.calls if "/reviews" in path]
+    assert head == world.pulls[1]["head"]["sha"]
+
+
+def test_every_page_of_reviews_is_read(world: World) -> None:
+    head = world.pull(7, {"a.txt": "a\n"})
+    world.reviews[7] = [_review("COMMENTED", head, "someone")] * 150 + [_review("APPROVED", head)]
+    assert len(world.github.reviews(7)) == 151
+    mq.join(world.github, 7, head, "message")
+    world.reviews[7].append({"user": {"login": "bioedca"}, "state": 3})
+    with pytest.raises(mq.QueueError, match="invalid review"):
+        world.github.reviews(7)

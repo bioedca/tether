@@ -88,6 +88,7 @@ def _routes(over: Routes | None = None) -> Routes:
         ("GET", "/repos/bioedca/tether/issues/7"): (200, _issue()),
         ("GET", "/repos/bioedca/tether/git/ref/heads/main"): (200, {"object": {"sha": HEAD}}),
         ("POST", "/repos/bioedca/tether/git/refs"): (201, {}),
+        ("GET", "/user"): (200, {"login": "bioedcam"}),
         ("GET", "/repos/bioedca/tether/activity"): (
             200,
             [{"id": 42, "activity_type": "branch_creation"}],
@@ -3971,6 +3972,8 @@ def test_approval_discovery_pages_past_the_first_hundred_comments(
             return 201, {}
         if "/activity" in path:
             return 200, [{"id": 42, "activity_type": "branch_creation"}]
+        if path == "/user":
+            return 200, {"login": "bioedcam"}
         return 200, None
 
     monkeypatch.setattr(claim, "_request", transport)
@@ -5700,3 +5703,51 @@ def test_the_exit_three_message_points_at_doctor(
     with pytest.raises(SystemExit):
         claim._cmd_claim(_args(issue=7))
     assert "doctor" in capsys.readouterr().err
+
+
+# ------------------------------------------------------------- ADR-0162: not as the maintainer
+
+
+@pytest.mark.parametrize(
+    ("answer", "said"),
+    [
+        ((200, {"login": "bioedca"}), "acts as bioedca, the maintainer"),
+        ((200, {"login": "BioEdca"}), "acts as BioEdca, the maintainer"),
+        ((403, {"message": "no"}), "could not read the login this token acts as (HTTP 403)"),
+        ((200, None), "could not read the login"),
+        ((200, {"login": ""}), "could not read the login"),
+    ],
+    ids=["owner", "owner-other-case", "refused", "no-body", "empty-login"],
+)
+def test_claim_refuses_to_take_the_mutex_as_the_maintainer(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    answer: tuple[int, Any],
+    said: str,
+) -> None:
+    fake = _install(monkeypatch, Fake(_routes({("GET", "/user"): answer})))
+    with pytest.raises(claim.ClaimError, match=re.escape(said)):
+        claim._cmd_claim(_args(issue=7))
+    assert not [c for c in fake.calls if c[0] == "POST"], "the mutex was taken as the maintainer"
+    assert capsys.readouterr().out == ""
+    # Through `main` it is "could not proceed" (2), never an ineligible verdict (3) about the issue.
+    monkeypatch.setattr(
+        claim.sys, "argv", ["claim.py", "claim", "--issue", "7", "--vendor", "claude"]
+    )
+    assert claim.main() == 2
+
+
+def test_an_ineligible_issue_is_still_called_ineligible_whoever_asks(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    routes = _routes(
+        {
+            ("GET", "/user"): (200, {"login": "bioedca"}),
+            ("GET", "/repos/bioedca/tether/issues/7"): (200, _issue(state="closed")),
+        }
+    )
+    fake = _install(monkeypatch, Fake(routes))
+    with pytest.raises(SystemExit) as exit_info:
+        claim._cmd_claim(_args(issue=7))
+    assert exit_info.value.code == claim.EXIT_INELIGIBLE
+    assert ("GET", "/user") not in fake.calls, "the verdict comes before the login check"

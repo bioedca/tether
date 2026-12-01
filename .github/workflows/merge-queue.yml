@@ -3,7 +3,8 @@
 # merge-queue (#1267, #1268, ADR-0135, docs/maintainers/merge-queue.md): MERGE_QUEUE_MODE off ends
 # the run in `mode`; observe builds the `mq/pr-N` candidates and writes no status, comment, label
 # or merge; on also judges the candidates, merges the front of the train and removes. The App
-# token writes, because an event GITHUB_TOKEN causes starts no run.
+# token writes, because an event GITHUB_TOKEN causes starts no run. MERGE_QUEUE_SIGNOFF (ADR-0162)
+# is on unless set to off: a join and a merge then need the owner's approval at the pinned head.
 name: merge-queue
 
 on:
@@ -94,13 +95,14 @@ jobs:
           PR: ${{ inputs.pr }}
           SHA: ${{ inputs.sha }}
           MESSAGE: ${{ inputs.message }}
+          SIGNOFF: ${{ vars.MERGE_QUEUE_SIGNOFF || 'on' }}
         run: |
           set -euo pipefail
           if [ "$ACTION" = "join" ]; then
             printf '%s\n' "$MESSAGE" > "$RUNNER_TEMP/message"
-            python3 scripts/merge_queue.py --repo "$GITHUB_REPOSITORY" join --pr "$PR" --sha "$SHA" --message-file "$RUNNER_TEMP/message"
+            python3 scripts/merge_queue.py --signoff "$SIGNOFF" --repo "$GITHUB_REPOSITORY" join --pr "$PR" --sha "$SHA" --message-file "$RUNNER_TEMP/message"
           else
-            python3 scripts/merge_queue.py --repo "$GITHUB_REPOSITORY" leave --pr "$PR"
+            python3 scripts/merge_queue.py --signoff "$SIGNOFF" --repo "$GITHUB_REPOSITORY" leave --pr "$PR"
           fi
 
   reconcile:
@@ -150,6 +152,7 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.app.outputs.token || steps.app_on.outputs.token }}
           MODE: ${{ needs.mode.outputs.mode }}
+          SIGNOFF: ${{ vars.MERGE_QUEUE_SIGNOFF || 'on' }}
         run: |
           set -euo pipefail
           # Git authenticates as the App through the environment, never through .git/config.
@@ -158,4 +161,4 @@ jobs:
           export GIT_CONFIG_COUNT=1
           export GIT_CONFIG_KEY_0="http.https://github.com/.extraheader"
           export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth"
-          python3 scripts/merge_queue.py --repo "$GITHUB_REPOSITORY" build --mode "$MODE"
+          python3 scripts/merge_queue.py --signoff "$SIGNOFF" --repo "$GITHUB_REPOSITORY" build --mode "$MODE"

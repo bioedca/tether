@@ -1768,6 +1768,9 @@ otherwise, every GitHub capability below is **free for this public repo**.
 - **Canonical identity.** The single authoritative commit-author/committer identity for this repo is
   `bioedca@u.northwestern.edu` — a convention introduced here in §12 (the PRD does not otherwise specify a
   commit-author email). The account's other address `bioedca@gmail.com` is **not** used for repo commits.
+  Agents commit as their own machine account, `bioedcam`, with its own signing key, so that the maintainer's
+  approval stays a sign-off no agent can give
+  ([ADR-0162](adr/0162-the-maintainer-signs-off-each-agent-merge-with-an-approving-review-at-its-head.md)).
 - **Signed commits — SSH signing.** Commits *and* tags are signed with an SSH key registered to the account as a
   *signing* key, so GitHub renders the **Verified** badge. Local config: `git config user.email
   bioedca@u.northwestern.edu`, `gpg.format ssh`, `user.signingkey <ssh-pubkey>`, `commit.gpgsign true`,
@@ -1844,9 +1847,11 @@ are exportable as JSON, version-history-tracked, and layer cleanly):
 
 - **No direct pushes** — every change via PR (the `push` event to `main` is blocked for everyone, the maintainer
   included; this is what makes CI the gate).
-- **Require a pull request before merging.** Required approvals = **0** in the solo model; CI, the §12.4
-  self-review checklist, and its review lane are the agent merge gates. **Dismiss stale approvals on new
-  commits** is pre-enabled for scale-up.
+- **Require a pull request before merging.** Required approvals = **1**, with **dismiss stale approvals on new
+  commits** and **require approval of the most recent reviewable push**. Agents act as their own account, so
+  for an agent's pull request that approval is the maintainer's sign-off; CI, the §12.4 self-review checklist
+  and its review lane are the other merge gates
+  ([ADR-0162](adr/0162-the-maintainer-signs-off-each-agent-merge-with-an-approving-review-at-its-head.md)).
 - **Require status checks to pass** before merging (required checks listed in §12.6). Branches are **not**
   required to be up to date: the merge queue tests each candidate on top of `main`, as **How the solo dev
   merges** below explains.
@@ -1863,7 +1868,8 @@ complete on the exact head SHA, and only through the repository's own **merge qu
 organization-owned repository, so the queue runs on GitHub Actions. Under explicit per-PR authority the merger
 joins it with the full 40-character head the clean review read and the squash message (the command is in
 `AGENTS.md` §Review).
-The queue refuses a join at any other head, tests each pull request on top of the ones ahead of it, and squash-merges
+The queue refuses a join at any other head, or at a head whose last review by the maintainer is not an approval of that
+head (ADR-0162), tests each pull request on top of the ones ahead of it, and squash-merges
 with the API's `sha` pinned to that head, so the binding to the reviewed head holds. A commit the queue merges onto
 the `main` it tested has passed the required checks before it lands; one merged onto a `main` that moved, by the queue
 in the instant before its call or directly while the head carries `success`, has not, and the queue reports its own
@@ -1877,7 +1883,7 @@ under the go-ahead it already had; one that failed for a cause outside it rejoin
 **No standing "include administrators / bypass" exemption** — a rare genuine emergency uses a deliberate, logged
 temporary bypass, not a permanent admin exception.
 
-**Scale-up path (documented, not active).** If contributors join: set **required approvals ≥ 1**, uncomment a
+**Scale-up path (documented, not active).** If contributors join: keep **required approvals ≥ 1**, uncomment a
 `CODEOWNERS` mapping §4.2 modules to owners (e.g. `/src/tether/idealize/ @bioedca`), enable **require review from
 Code Owners**, keep **dismiss-stale-approvals** on, and optionally add a **DCO** check. None of this changes branch
 names, commit convention, or CI jobs — only the approval count and the CODEOWNERS file flip.

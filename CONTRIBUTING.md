@@ -573,9 +573,15 @@ gh workflow run merge-queue.yml --ref main -f action=join -f pr=<PR> -f sha=<SHA
 ```
 
 `<SHA>` is the 40-hex head that the clean review read. Take it from that review, not from the PR.
-The queue refuses a join at any other head. Only the queue's App sets the status `merge-queue`.
-Once the ruleset requires it, GitHub refuses for everyone a direct merge of a head the queue has
-not passed (ADR-0159).
+The queue refuses a join at any other head. Only the queue's App sets the status
+`merge-queue`.
+
+The queue also refuses a head that the maintainer has not approved. The maintainer's latest review
+must be **Approve** on that exact head. Agents act as their own account, so no agent can give it
+(ADR-0162).
+
+Once the ruleset requires the status `merge-queue`, GitHub refuses for everyone a direct merge of
+a head the queue has not passed (ADR-0159).
 
 The queue can remove your PR for a conflict or a failed check. Then merge `main` and fix the PR.
 Meet the review lane on the new head and join again. The go-ahead to merge still holds.
@@ -607,8 +613,10 @@ Source: `docs/PRD.md` §12.2 and §12.6.
 `main` enforces the required CI checks. Complete the self-review checklist on every PR. The
 merger checks it during review. See the [review rules in `AGENTS.md`](AGENTS.md#review).
 
-The ruleset requires zero approvals. Load-bearing changes need the qualified human or domain
-judgment that `AGENTS.md` names. The model scales to required human reviews and `CODEOWNERS` as contributors join (PRD §12.3).
+The ruleset requires one approval, given after the last push. For an agent's PR, that approval
+is the maintainer's sign-off on its exact head (ADR-0162). Load-bearing changes also need the
+human or domain judgment that `AGENTS.md` names. The model scales to `CODEOWNERS` as contributors
+join (PRD §12.3).
 
 `main` is **always releasable and protected**. Never push to `main` directly. Never merge, release
 or declare a PR ready while the required checks are red or pending.
@@ -630,6 +638,8 @@ or declare a PR ready while the required checks are red or pending.
 
   The signing key must be registered to the account as a **Signing key**. The committer email
   must be on the list of verified emails of the account.
+- **Agents commit as their own account**, `bioedcam`. It has its own signing key and noreply
+  address, so no agent can give the maintainer's sign-off (ADR-0162).
 - **2FA is required** on the account.
 
 Source: `docs/PRD.md` §12.1.

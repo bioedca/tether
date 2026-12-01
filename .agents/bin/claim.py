@@ -2154,6 +2154,27 @@ def _unfenced_claim(branch: str) -> None:
     )
 
 
+def _refuse_the_owners_login(owner: str) -> None:
+    """Refuse to claim while logged in as the maintainer whose approval is the sign-off.
+
+    ADR-0162: agents act as their own account, and the maintainer's approving review at the head
+    is what lets a pull request merge. A lane still logged in as the maintainer could give that
+    approval to its own work, so it stops here, before the mutex, instead of quietly working on.
+    It runs after eligibility on purpose: an ineligible issue still gets its exit 3 verdict. A
+    login that cannot be read is an error (exit 2), never a pass - the check exists for the case
+    nobody noticed.
+    """
+    status, user = _request("GET", "/user")
+    login = user.get("login") if status == 200 and isinstance(user, dict) else None
+    if not isinstance(login, str) or not login:
+        raise ClaimError(f"could not read the login this token acts as (HTTP {status})")
+    if login.casefold() == owner.casefold():
+        raise ClaimError(
+            f"this token acts as {login}, the maintainer whose approval signs off a merge; "
+            "an agent works as its own account (ADR-0162)"
+        )
+
+
 def _cmd_claim(args: argparse.Namespace) -> None:
     number = args.issue
     try:
@@ -2165,6 +2186,8 @@ def _cmd_claim(args: argparse.Namespace) -> None:
         # stops, so a false verdict costs approved work (#315).
         print(f"ineligible: {exc}", file=sys.stderr)
         raise SystemExit(EXIT_INELIGIBLE) from None
+
+    _refuse_the_owners_login(args.owner)
 
     branch = f"{BRANCH_PREFIX}{number}"
     base = args.base or _default_sha()
