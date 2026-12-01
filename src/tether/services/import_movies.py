@@ -17,6 +17,11 @@ whose file records none, with origin ``user`` and **not** verified: only the sep
 confirm (``tether metadata --confirm-frame-time``) verifies it. A movie whose file records
 a frame time keeps it, and the result says so.
 
+Each appended movie keeps two verdicts of its extraction summary (#1631), as
+``tether extract`` reports them: the advisory donor-side check (#646, ADR-0070), with the
+sentence ``tether extract`` prints for it, and the registration RMS with the gate it was
+judged against, flagged when it is over that gate. A skipped movie has neither.
+
 The imaging and HDF5 stack is imported when the command runs (ADR-0100).
 """
 
@@ -32,10 +37,18 @@ from tether.services.base import CommandFailed, Request, RequestRefused
 from tether.services.profile import ExtractionFields, frame_steps_from_text
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
+    from tether.imaging.side_check import DonorSideCheck
     from tether.project.sources import SourceRecord
     from tether.services.movie_import import FrameTime
 
-__all__ = ["ImportFailure", "ImportRequest", "ImportResult", "ImportedMovie", "run"]
+__all__ = [
+    "ImportFailure",
+    "ImportRequest",
+    "ImportResult",
+    "ImportedMovie",
+    "RegistrationCheck",
+    "run",
+]
 
 
 @dataclasses.dataclass(frozen=True, kw_only=True)
@@ -93,6 +106,24 @@ class ImportRequest(ExtractionFields, Request):
 
 
 @dataclasses.dataclass(frozen=True)
+class RegistrationCheck:
+    """The registration of one appended movie, as its extraction summary gives it (#1631).
+
+    ``rms_residual`` is the control-point RMS in pixels, or ``None`` when it is unknown
+    (an imported ``.tmap`` measured at no control points), and ``rms_gate`` the gate it
+    was judged against: the request's ``rms_gate``, or a map file's own gate (#353), or
+    ``None`` when that gate is not a finite number, so the JSON report stays strict JSON.
+    ``low_confidence`` is true when the RMS is over the gate; the core then tags every
+    molecule of the movie ``low-confidence-registration``.
+    """
+
+    rms_residual: float | None
+    rms_gate: float | None
+    n_control_points: int
+    low_confidence: bool
+
+
+@dataclasses.dataclass(frozen=True)
 class ImportedMovie:
     """One movie that is in the project after the command: appended, or already there.
 
@@ -105,6 +136,12 @@ class ImportedMovie:
     requested frame time was not applied, or that a record of the movie could not be read
     back after it went in (``frame_time`` is then ``None``, or ``sources`` empty), or is
     empty.
+
+    ``donor_side_check`` is the advisory donor-side check of the extraction (#646), or
+    ``None``, and ``donor_side_note`` the sentence ``tether extract`` prints for it: the
+    evidence and, for swapped halves, the remedy, which for a movie pair is to exchange
+    the two files (#914). ``registration`` is the registration of the extraction. A
+    skipped movie was not extracted, so all three are empty (#1631).
     """
 
     movie: str
@@ -115,6 +152,14 @@ class ImportedMovie:
     frame_time: FrameTime | None
     note: str = ""
     skipped: bool = False
+    donor_side_check: DonorSideCheck | None = None
+    donor_side_note: str = ""
+    registration: RegistrationCheck | None = None
+
+    @property
+    def donor_side_swapped(self) -> bool:
+        """Whether the donor-side check warns that the halves (or files) look swapped."""
+        return self.donor_side_check is not None and self.donor_side_check.swapped
 
 
 @dataclasses.dataclass(frozen=True)
@@ -285,6 +330,51 @@ def _kept(current: FrameTime) -> str:
     )
 
 
+def _finite(value: float) -> float | None:
+    """Return ``value`` as a float, or ``None`` when it is not a finite number."""
+    number = float(value)
+    return number if math.isfinite(number) else None
+
+
+def _verdicts(
+    request: ImportRequest, movie: str, summary: Any
+) -> tuple[DonorSideCheck | None, str, RegistrationCheck]:
+    """Return the donor-side check, its sentence and the registration of ``summary``.
+
+    The sentence is the one ``tether extract`` prints for the same check (#1631).
+    """
+    gate = request.rms_gate if summary.rms_gate is None else summary.rms_gate
+    registration = RegistrationCheck(
+        # An imported .tmap without control points leaves the RMS unknown (NaN), and a
+        # map file's own gate is checked only to be above zero; neither is JSON.
+        rms_residual=_finite(summary.rms_residual),
+        rms_gate=_finite(gate),
+        n_control_points=int(summary.n_control_points),
+        low_confidence=bool(summary.low_confidence_registration),
+    )
+    check = summary.donor_side_check
+    if check is None:
+        return None, "", registration
+    if check.swapped and request.acceptor_movie is not None:
+        # A pair takes no --donor-side and no layout: its channels are its two files,
+        # so the remedy is to exchange them (#914), worded as tether extract words it.
+        note = (
+            f"{check.n_swapped} of {check.n_events} bleach events are consistent with "
+            "swapped donor and acceptor files; extract the pair again with the two files "
+            f"exchanged ({os.path.basename(request.acceptor_movie)} as the movie and "
+            f"{os.path.basename(movie)} as --acceptor-movie)"
+        )
+    else:
+        note = check.describe(
+            donor_side=request.donor_side,
+            # A .tmap or a map file sets the channel split, not --donor-side.
+            imported_map=summary.registration_source != "native",
+            map_file=None if request.map_path is None else os.path.basename(request.map_path),
+            channel_layout=summary.channel_layout,
+        )
+    return check, note, registration
+
+
 def _import_one(request: ImportRequest, movie: str, settings: dict[str, Any]) -> ImportedMovie:
     from tether.project.sources import read_sources  # noqa: PLC0415
     from tether.services.movie_import import read_frame_times  # noqa: PLC0415
@@ -293,8 +383,12 @@ def _import_one(request: ImportRequest, movie: str, settings: dict[str, Any]) ->
     existing = _present(request, movie)
     if existing is None:
         summary, created, existing = _append(request, movie, settings)
+    check: DonorSideCheck | None = None
+    check_note = ""
+    registration: RegistrationCheck | None = None
     if existing is None:
         movie_id, n_molecules = str(summary.movie_id), int(summary.n_molecules)
+        check, check_note, registration = _verdicts(request, movie, summary)
     else:
         movie_id, n_molecules, created = existing, 0, False
     # The movie is in the project from here on: a read-back that fails is a note on it,
@@ -326,6 +420,9 @@ def _import_one(request: ImportRequest, movie: str, settings: dict[str, Any]) ->
         frame_time=frame_time,
         note=note,
         skipped=existing is not None,
+        donor_side_check=check,
+        donor_side_note=check_note,
+        registration=registration,
     )
 
 

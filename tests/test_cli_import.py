@@ -434,3 +434,159 @@ def test_a_movie_another_writer_appends_while_the_import_waits_is_skipped(
     assert (imported["skipped"], imported["movie_id"]) == (True, movie_id)
     assert len(reads) == 2
     assert _movie_ids(project) == [movie_id]
+
+
+# The two verdicts of the extraction summary that the import keeps (#1631): the advisory
+# donor-side check (#646, ADR-0070) and a registration over its RMS gate. The synthetic
+# movies have no bleach events and register well, so a test sets them on the summary that
+# the core returns.
+
+
+def _with_verdicts(monkeypatch, *, swapped: bool = True, low_confidence: bool = True) -> None:
+    from tether.imaging.side_check import DonorSideCheck
+    from tether.project import extract
+
+    check = DonorSideCheck(
+        verdict="swapped" if swapped else "consistent",
+        n_molecules=12,
+        n_consistent=1 if swapped else 9,
+        n_swapped=9 if swapped else 1,
+    )
+
+    def verdicts(real):
+        def wrapped(*args, **kwargs):
+            summary = real(*args, **kwargs)
+            return dataclasses.replace(
+                summary,
+                donor_side_check=check,
+                low_confidence_registration=low_confidence,
+                rms_residual=0.812 if low_confidence else summary.rms_residual,
+                rms_gate=0.5,
+            )
+
+        return wrapped
+
+    monkeypatch.setattr(extract, "extract_movie", verdicts(extract.extract_movie))
+    monkeypatch.setattr(extract, "add_movie_to_project", verdicts(extract.add_movie_to_project))
+
+
+def test_a_movie_whose_halves_look_swapped_is_a_warning(
+    tmp_path: Path, capsys, monkeypatch
+) -> None:
+    _with_verdicts(monkeypatch, low_confidence=False)
+    movie = _movie(tmp_path / "a.tif")
+    assert _import(str(movie), "--into", str(tmp_path / "exp.tether"), "--donor-side", "right") == 0
+    err = capsys.readouterr().err
+    (line,) = [line for line in err.splitlines() if line.startswith("warning:")]
+    assert line.startswith("warning: a.tif: 9 of 10 bleach events are consistent with swapped")
+    assert "extract this movie again with --donor-side left" in line
+
+
+def test_a_swapped_movie_pair_names_the_pair_remedy(tmp_path: Path, capsys, monkeypatch) -> None:
+    _with_verdicts(monkeypatch, low_confidence=False)
+    donor, acceptor = _pair(tmp_path)
+    project = tmp_path / "pair.tether"
+    assert _import(str(donor), "--acceptor-movie", str(acceptor), "--into", str(project)) == 0
+    err = capsys.readouterr().err
+    (line,) = [line for line in err.splitlines() if line.startswith("warning:")]
+    assert "swapped donor and acceptor files" in line
+    assert "(acceptor.tif as the movie and donor.tif as --acceptor-movie)" in line
+    assert "--donor-side" not in line
+
+
+def test_a_registration_over_its_gate_is_a_warning(tmp_path: Path, capsys, monkeypatch) -> None:
+    _with_verdicts(monkeypatch, swapped=False)
+    movie = _movie(tmp_path / "a.tif")
+    assert _import(str(movie), "--into", str(tmp_path / "exp.tether")) == 0
+    captured = capsys.readouterr()
+    (line,) = [line for line in captured.err.splitlines() if line.startswith("warning:")]
+    assert line.startswith("warning: a.tif: registration RMS 0.812 px exceeds the 0.5 px gate")
+    assert "low-confidence-registration" in line
+    # A check that does not warn is one informational line of the report, as extract.
+    assert "  donor side: 9 of 10 bleach events agree with the donor side" in captured.out
+
+
+def test_json_gives_both_verdicts_of_each_imported_movie(
+    tmp_path: Path, capsys, monkeypatch
+) -> None:
+    _with_verdicts(monkeypatch)
+    movie = _movie(tmp_path / "a.tif")
+    assert _import(str(movie), "--into", str(tmp_path / "exp.tether"), "--json") == 0
+    captured = capsys.readouterr()
+    (imported,) = json.loads(captured.out)["imported"]
+    check = imported["donor_side_check"]
+    assert (check["verdict"], check["swapped"], check["n_swapped"], check["n_events"]) == (
+        "swapped",
+        True,
+        9,
+        10,
+    )
+    assert "extract this movie again with --donor-side right" in check["text"]
+    registration = imported["registration"]
+    assert registration["low_confidence"] is True
+    assert (registration["rms_residual"], registration["rms_gate"]) == (0.812, 0.5)
+    assert registration["n_control_points"] > 0
+    # The warnings go to stderr in --json too, so stdout stays one JSON document.
+    assert sum(line.startswith("warning:") for line in captured.err.splitlines()) == 2
+
+
+def test_a_skipped_movie_has_no_new_verdict(tmp_path: Path, capsys, monkeypatch) -> None:
+    movie = _movie(tmp_path / "a.tif")
+    project = tmp_path / "exp.tether"
+    assert _import(str(movie), "--into", str(project)) == 0
+    capsys.readouterr()
+    _with_verdicts(monkeypatch)
+    assert _import(str(movie), "--into", str(project), "--json") == 0
+    captured = capsys.readouterr()
+    (imported,) = json.loads(captured.out)["imported"]
+    assert imported["skipped"] is True
+    assert (imported["donor_side_check"], imported["registration"]) == (None, None)
+    assert "warning:" not in captured.err
+
+
+def test_an_unknown_registration_rms_is_null_in_json(tmp_path: Path, capsys, monkeypatch) -> None:
+    # An imported .tmap without control points leaves the RMS unknown (NaN); --json
+    # must stay strict JSON, so it is null there (Codex review of PR #1665).
+    from tether.project import extract
+
+    real = extract.extract_movie
+
+    def unknown_rms(*args, **kwargs):
+        summary = real(*args, **kwargs)
+        return dataclasses.replace(
+            summary, rms_residual=float("nan"), low_confidence_registration=False
+        )
+
+    monkeypatch.setattr(extract, "extract_movie", unknown_rms)
+    movie = _movie(tmp_path / "a.tif")
+    assert _import(str(movie), "--into", str(tmp_path / "exp.tether"), "--json") == 0
+
+    def refuse(constant: str) -> None:
+        raise ValueError(f"not strict JSON: {constant}")
+
+    (imported,) = json.loads(capsys.readouterr().out, parse_constant=refuse)["imported"]
+    assert imported["registration"]["rms_residual"] is None
+    assert imported["registration"]["low_confidence"] is False
+
+
+def test_an_infinite_registration_gate_is_null_in_json(tmp_path: Path, capsys, monkeypatch) -> None:
+    # A map file's own gate is checked only to be above zero when it loads, so it can be
+    # infinite; --json must stay strict JSON, so the gate is null there (CodeRabbit
+    # review of PR #1665).
+    from tether.project import extract
+
+    real = extract.extract_movie
+
+    def infinite_gate(*args, **kwargs):
+        return dataclasses.replace(real(*args, **kwargs), rms_gate=float("inf"))
+
+    monkeypatch.setattr(extract, "extract_movie", infinite_gate)
+    movie = _movie(tmp_path / "a.tif")
+    assert _import(str(movie), "--into", str(tmp_path / "exp.tether"), "--json") == 0
+
+    def refuse(constant: str) -> None:
+        raise ValueError(f"not strict JSON: {constant}")
+
+    (imported,) = json.loads(capsys.readouterr().out, parse_constant=refuse)["imported"]
+    assert imported["registration"]["rms_gate"] is None
+    assert imported["registration"]["low_confidence"] is False
