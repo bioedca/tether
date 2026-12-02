@@ -563,7 +563,8 @@ enforced, but not as a status check. It runs through code-scanning **default set
 separate `code_scanning` rule, so `.github/workflows/` has no `codeql.yml`.
 
 The maintainer merges, **squash-only**, with a linear history and the branch deleted on merge. An
-agent merges only with explicit merge authority for that one PR. A green lane does not give that
+agent merges only with explicit merge authority: for that one PR, or the standing authority of an
+approved sprint charter for a PR inside its fence (ADR-0163). A green lane does not give that
 authority. A PR reaches `main` only through the [merge queue](docs/maintainers/merge-queue.md).
 The queue tests it on top of the PRs ahead of it, then merges it. Join the queue only after the
 review lane is complete:
@@ -609,6 +610,13 @@ merger checks it during review. See the [review rules in `AGENTS.md`](AGENTS.md#
 
 The ruleset requires zero approvals. Load-bearing changes need the qualified human or domain
 judgment that `AGENTS.md` names. The model scales to required human reviews and `CODEOWNERS` as contributors join (PRD §12.3).
+
+Agents may work in **sprint projects**: one coordinator agent and at most two worker threads on a
+charter of approved issues and a path fence. The maintainer decides on the
+[Decision Desk](https://claude.ai/artifact/YFzeXtajmtyLiBcoeNPdjF). Every push, merge, comment and
+approval on the repository goes through `bioedca`, and only under the maintainer's authorization,
+given on the Decision Desk or in a chat session with him. `AGENTS.md` carries the rules
+([ADR-0163](docs/adr/0163-sprint-projects-run-with-a-coordinator-and-the-maintainer-decides-on-the-decision-desk.md)).
 
 `main` is **always releasable and protected**. Never push to `main` directly. Never merge, release
 or declare a PR ready while the required checks are red or pending.
@@ -689,7 +697,9 @@ Grooming confirms these things:
 - the related work and the file overlap,
 - a scope of one PR.
 
-After grooming, a maintainer approves the exact snapshot of the title and the body.
+After grooming, a maintainer approves the exact snapshot of the title and the body. He approves it
+in a comment on the issue, or on the Decision Desk. A desk answer is recorded on the issue as the
+same approval marker, posted by `bioedca` on his instruction.
 
 ## License of your contribution
 
