@@ -1,5 +1,5 @@
 ---
-description: "How the merge queue works: join and leave, the join by comment, the train, the verdict, the merge, a removal and the rejoin, the mode, the App permissions and the stop procedure."
+description: "How the merge queue works: join (by dispatch or comment) and leave, the train, the verdict, the merge, a removal, the mode, the App permissions and the stop."
 ---
 
 # The merge queue
@@ -79,16 +79,17 @@ as `AGENTS.md` says. It joins exactly as the dispatched `join` above does.
 
 **Only `bioedca` joins by comment.** The workflow checks both the login and the account id
 (131809205), since a login can be renamed and then taken. Any account can comment, so a token-free
-job, `screen`, checks the author first. For another account it fails and says why on the run page,
-and it writes no reply, so a stranger can never make the App write. Only then does the job that
-holds the App key run, and it checks the same identity again. A stranger's comment starts no
-reconcile either.
+job, `screen`, checks the author first. For another account it fails and says why on the run page.
+It writes no reply, so a stranger can never make the App write.
 
-For the maintainer's comment, the queue replies on the pull request with the outcome: the head it
-joined at, or the reason it refused, with a link to the run. A cloud session cannot read the run,
-so the reply is where it learns the outcome. The reasons are those of a `join`, such as a head
-other than the pull request's current head, and those of the comment itself: no head, a head that
-is not 40-hex, no fenced block, a block that is not closed, or an empty message.
+Only after `screen` passes does the job that holds the App key run. It checks the same identity
+again. A stranger's comment starts no reconcile either.
+
+For the maintainer's comment, the queue replies on the pull request with the outcome. The reply
+names the head it joined at, or the reason it refused and a link to the run. A cloud session cannot
+read the run, so the reply is where it learns the outcome. The reasons are those of a `join`, such
+as a head other than the current head of the pull request. The comment adds its own: no head or one
+that is not 40-hex, no fenced block or one not closed, or an empty message.
 
 ## The train and a candidate
 
@@ -281,12 +282,14 @@ also gets one comment that gives the reason.
 
 ## When it runs, and the mode
 
-It runs on a manual `join`, `leave` or `reconcile`, and on a join command in a pull request
-comment. Every other comment starts a run that ends in its first job. It also runs when a required workflow completes
+It runs on a manual `join`, `leave` or `reconcile`. It also runs when a required workflow completes
 on an `mq/**` branch, on a push to `main`, and once an hour. A `reconcile` builds the candidates and
 prints the plan in the step summary. It is never cancelled, and a newer waiting `reconcile` reads
 every request, so no request is lost. The repository variable `MERGE_QUEUE_MODE` is `off` (or not
 set), `observe` or `on`. Off ends the run before any write.
+
+A join command in a pull request comment starts a run too. Every other comment ends its run in the
+first job.
 
 The workflow never runs code from a pull request. It writes as a private GitHub App, because an
 event that `GITHUB_TOKEN` causes starts no run, and only `main` can read the App key.
