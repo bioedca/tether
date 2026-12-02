@@ -14,6 +14,9 @@ writes nothing; one that lands later finds no request to change. A run that stop
 the pending ref, and the next run finishes it, writing the removal comment exactly once. A merge
 records the candidate it tested in its pending ref, so the run that finishes it compares the landed
 tree with that candidate's, whichever run made the merge (#1564).
+
+A pull request comment from the maintainer can also join (#1679), because a cloud session cannot
+start a workflow: ``screen`` checks the author without a token, and ``comment`` joins and replies.
 """
 
 from __future__ import annotations
@@ -84,6 +87,14 @@ _CLOSING_LINE = re.compile(
     re.IGNORECASE,
 )
 _NAME, _EMAIL = "tether-merge-queue", "tether-merge-queue@users.noreply.github.com"
+#: The one account whose pull request comment joins the queue (#1679). Both must match, since a
+#: login can be renamed and then taken by someone else; the account id cannot.
+MAINTAINER_LOGIN, MAINTAINER_ID = "bioedca", 131809205
+#: The first line of a join comment. The squash message follows in a fenced code block, so that a
+#: footer or a note around the block never reaches the commit.
+COMMAND = "/merge-queue join"
+_COMMAND = re.compile(rf"{re.escape(COMMAND)}(?:[ \t]+(\S+))?[ \t]*")
+_FENCE = re.compile(r"[ \t]{0,3}(`{3,}|~{3,})[^`]*")
 
 #: ``(method, url, json body or None) -> (status, body bytes)``
 Transport = Callable[[str, str, bytes | None], tuple[int, bytes]]
@@ -505,6 +516,78 @@ def leave(github: GitHub, number: int) -> dict[str, bool]:
     is gone already, so a ``leave`` after the take finds nothing and the merge or removal goes on.
     """
     return {"request": github.delete_ref(f"{REQUEST_PREFIX}{number}")}
+
+
+def parse_command(body: str) -> tuple[str, str]:
+    """Return ``(head, squash message)`` from a join comment, or raise ``Refused`` with the reason.
+
+    The first line is ``/merge-queue join <head>``. The message is the content of the first fenced
+    code block after it, opened by three or more backticks or tildes and closed by at least as many
+    of the same. Text outside that block is ignored.
+    """
+    lines = body.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    first = lines[0].strip()
+    found = _COMMAND.fullmatch(first)
+    if not found:
+        raise Refused(f"the first line is not `{COMMAND} <head>`")
+    head = found[1] or ""
+    if not _SHA.fullmatch(head):
+        raise Refused("the head must be the full 40-hex commit that the review read")
+    for start, line in enumerate(lines[1:], 1):
+        if not (opening := _FENCE.fullmatch(line)):
+            continue
+        mark = opening[1]
+        closing = re.compile(rf"[ \t]{{0,3}}{re.escape(mark[0])}{{{len(mark)},}}[ \t]*")
+        for end in range(start + 1, len(lines)):
+            if closing.fullmatch(lines[end]):
+                message = "\n".join(lines[start + 1 : end]).strip("\n")
+                if not message.strip():
+                    raise Refused("the squash message is empty")
+                return head, message
+        raise Refused("the fenced block of the squash message is not closed")
+    raise Refused("there is no squash message: put it in a fenced code block after the first line")
+
+
+def screen(author: str, author_id: str) -> None:
+    """Refuse a join comment that the maintainer did not write. It makes no GitHub call: the job
+    that runs it for any account holds no token, so a stranger's comment never reaches the App key.
+    """
+    if author != MAINTAINER_LOGIN or author_id.strip() != str(MAINTAINER_ID):
+        raise Refused(
+            f"only {MAINTAINER_LOGIN} may join by comment, and this comment is {author}'s"
+        )
+
+
+def _reply(github: GitHub, number: int, body: str) -> bool:
+    """Write the answer to a join comment. A failed write does not undo the join or the refusal."""
+    try:
+        github.comment(number, body)
+    except QueueError:
+        return False
+    return True
+
+
+def join_by_comment(
+    github: GitHub, number: int, author: str, author_id: str, body: str
+) -> dict[str, Any]:
+    """Join pull request ``number`` from the maintainer's comment and answer on the pull request.
+
+    A refusal is answered there too, with the reason, and then raised: a cloud session that posted
+    the comment cannot read the workflow run, so the reply is where it learns the outcome. A comment
+    by anyone else gets no reply, so that no stranger can make the App write.
+    """
+    screen(author, author_id)
+    try:
+        head, message = parse_command(body)
+        join(github, number, head, message)
+    except Refused as refusal:
+        said = f"The merge queue refused this join: {refusal}."
+        if url := run_url():
+            said += f" [The run]({url})."
+        _reply(github, number, said)
+        raise
+    said = f"Joined the merge queue at `{head}`: the request is recorded for the reconcile."
+    return {"joined": number, "head": head, "replied": _reply(github, number, said)}
 
 
 def plan(
@@ -991,6 +1074,13 @@ def main(
     joining.add_argument("--message-file", required=True, help="the squash message")
     leaving = commands.add_parser("leave", help="delete a request and its candidate")
     leaving.add_argument("--pr", type=int, required=True)
+    screening = commands.add_parser("screen", help="check who wrote a join comment; no API call")
+    commenting = commands.add_parser("comment", help="join from a comment and answer it")
+    commenting.add_argument("--pr", type=int, required=True)
+    commenting.add_argument("--body-file", required=True, help="the comment body")
+    for sub in (screening, commenting):
+        sub.add_argument("--author", required=True, help="the login that wrote the comment")
+        sub.add_argument("--author-id", required=True, help="the account id that wrote it")
     commands.add_parser("plan", help="print the train; write nothing")
     building = commands.add_parser("build", help="plan, then push and delete candidates")
     building.add_argument("--window", type=int, default=DEFAULT_WINDOW)
@@ -999,28 +1089,38 @@ def main(
     )
     args = parser.parse_args(argv)
 
+    summary = os.environ.get("GITHUB_STEP_SUMMARY")
     try:
+        if args.command == "screen":
+            screen(args.author, args.author_id)
+            print(json.dumps({"author": args.author, "screened": True}, indent=2, sort_keys=True))
+            return 0
         if github is None:
             if not args.repo:
                 raise QueueError("no repository: pass --repo or set GITHUB_REPOSITORY")
             token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
             github = GitHub(args.repo, urllib_transport(token))
-        if args.command == "join":
+        if args.command == "comment":
+            body = Path(args.body_file).read_text(encoding="utf-8")
+            report = join_by_comment(github, args.pr, args.author, args.author_id, body)
+        elif args.command == "join":
             message = Path(args.message_file).read_text(encoding="utf-8")
             join(github, args.pr, args.sha, message.strip("\n"))
-            report: dict[str, Any] = {"joined": args.pr, "head": args.sha}
+            report = {"joined": args.pr, "head": args.sha}
         elif args.command == "leave":
             report = {"left": args.pr, **leave(github, args.pr)}
         else:
             window = args.window if args.command == "build" else None
             mode = getattr(args, "mode", OBSERVE)
             report = _reconcile(git or Git(), github, window, mode)
-            summary = os.environ.get("GITHUB_STEP_SUMMARY")
             if summary:
                 with open(summary, "a", encoding="utf-8") as handle:
                     handle.write(_summary(report))
     except Refused as refusal:
         print(f"refused: {refusal}", file=sys.stderr)
+        if summary:  # the run page says why, for an account that gets no reply
+            with open(summary, "a", encoding="utf-8") as handle:
+                handle.write(f"merge queue: {args.command} refused: {refusal}\n")
         return 3
     except QueueError as error:
         print(f"error: {error}", file=sys.stderr)
