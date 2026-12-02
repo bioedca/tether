@@ -1860,8 +1860,8 @@ are exportable as JSON, version-history-tracked, and layer cleanly):
 complete on the exact head SHA, and only through the repository's own **merge queue**
 ([ADR-0135](adr/0135-a-merge-queue-of-our-own-tests-each-pull-request-on-the-ones-ahead-of-it.md),
 [ADR-0159](adr/0159-every-merge-to-main-goes-through-the-merge-queue.md)). GitHub's merge queue needs an
-organization-owned repository, so the queue runs on GitHub Actions. Under explicit per-PR authority the merger
-joins it with the full 40-character head the clean review read and the squash message (the command is in
+organization-owned repository, so the queue runs on GitHub Actions. Under explicit merge authority (per PR, or the standing authority of an approved sprint charter,
+ADR-0163) the merger joins it with the full 40-character head the clean review read and the squash message (the command is in
 `AGENTS.md` §Review).
 The queue refuses a join at any other head, tests each pull request on top of the ones ahead of it, and squash-merges
 with the API's `sha` pinned to that head, so the binding to the reviewed head holds. A commit the queue merges onto
@@ -1899,8 +1899,9 @@ posted Codex review of the final head that reports nothing actionable is its gat
 that changes `AGENTS.md`, `CLAUDE.md` or this document — goes ready-for-review and takes **one standard Greptile review
 with no actionable comments, which is the metered gate before merge — and when that one-review cap is spent, a fresh
 posted Codex review of the final head closes the gate in its place, so a reviewed PR finishes on an unmetered read
-rather than on a maintainer (ADR-0065, as ADR-0069 and ADR-0142 amend it)**. Greptile has no queue. Tether's limit is
-its share of 45 credits a cycle plus what is left of a one-time grant of 50; when it is used, or cannot be read, a code
+rather than on a maintainer (ADR-0065, as ADR-0069 and ADR-0142 amend it)**. Greptile has no queue. Tether has priority on the
+whole seat of 50 credits a cycle, plus what is left of a one-time grant of 50 (ADR-0163, replacing ADR-0142's share
+of 45); when it is used, or cannot be read, a code
 pull request takes one CodeRabbit full review through the CodeRabbit queue instead, paced at one review an hour, until
 credits are added. Nothing stands in for a refused CodeRabbit, and Codex **shall not** stand in (ADR-0069). **`AGENTS.md` §Review is the operative statement of the conditions
 that close is subject to, and this document deliberately restates none of them** — `CONTRIBUTING.md`
@@ -2008,8 +2009,9 @@ tags, signing changes, and any new scientific claim or citation; everything else
 **All work is tracked as GitHub Issues**, linked by the `Closes #N` footer (§12.2) so the issue ↔ PR ↔ commit ↔
 FR/milestone chain is queryable.
 
-Concurrent automated work follows [ADR-0057](adr/0057-github-native-swarm-coordination.md): **GitHub is the
-coordinator and there is no coordinator agent.** New claims still originate only from authenticated
+Concurrent automated work follows [ADR-0057](adr/0057-github-native-swarm-coordination.md) as
+[ADR-0163](adr/0163-sprint-projects-run-with-a-coordinator-and-the-maintainer-decides-on-the-decision-desk.md)
+amends it: **GitHub is the source of truth for claims, queues and merges, and no agent bypasses it.** New claims still originate only from authenticated
 maintainer-approved `status:ready` scope, bound to the SHA-256 of the exact title/body snapshot approved — but the
 claim itself is one atomic `POST /git/refs` creating `agent/issue-N`, so ownership needs no election, no lease, no
 TTL and no heartbeat. Eligibility is a precondition of the claim, never a consequence of winning the race.
@@ -2019,14 +2021,25 @@ set), revalidated immediately before every authoritative write so a superseded w
 rather than silently applied. A scheduled CI reaper reclaims dead claims unattended — the failure mode that froze
 the ADR-0052 run was a lease that only a sleeping human could renew.
 
-Every agent is a peer: it claims one issue, works one isolated worktree/branch/PR, opens the review lane on a draft,
+Every worker is a peer: it claims one issue, works one isolated worktree/branch/PR, opens the review lane on a draft,
 and hands off. The join to the merge queue — bound to the reviewed head, §12.3 — is made at the **end** of that
 lane, never on the draft, since the mandatory review gate — CodeRabbit, or the Codex close
 when its cap is spent (ADR-0065) — is not a required check and nothing else would hold the merge. Completing the lane
 is **not** what authorises the arming: clearing the gate and having authority to merge are separate, the second is
-per-PR and explicit and is never inferred from the first, and a worker who finishes the lane without it records that
+per-PR or an approved charter's, explicit, and never inferred from the first, and a worker who finishes the lane without it records that
 the gate is satisfied and hands off. No agent waits on another, and no agent merges on another's
 behalf. ADR-0052's coordinator, leases, run records and guarded-merge monopoly are retired, not merely superseded.
+
+**Sprint projects** ([ADR-0163](adr/0163-sprint-projects-run-with-a-coordinator-and-the-maintainer-decides-on-the-decision-desk.md)).
+The maintainer may run the work as sprint projects: one coordinator agent and at most two worker threads on a
+charter of approved issues and a path fence, two sprints at a time with fences that do not overlap. The coordinator
+grooms, asks and dispatches; it never claims for a thread or bypasses a claim, a review or the queue. The maintainer
+decides on the [Decision Desk](https://claude.ai/artifact/YFzeXtajmtyLiBcoeNPdjF), and an answer binds to the exact
+issue hash or head its card names; the coordinator records an approved issue as the same approval marker above. An
+approved charter carries standing merge authority for its in-fence pull requests that clear the review lane, except
+a §5 schema change, a new ADR and the human sign-offs. Every push, merge, comment and approval on the repository goes
+through `bioedca` under the maintainer's authorization. `AGENTS.md` §Sprint projects and the Decision Desk is the
+operative statement.
 
 **Label taxonomy** (prefixed namespaces, so labels group and filter cleanly):
 
