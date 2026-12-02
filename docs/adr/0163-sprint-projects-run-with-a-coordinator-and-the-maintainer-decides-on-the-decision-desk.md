@@ -47,8 +47,8 @@ Two facts about accounts and credits are also decided here. Agents on either Cla
 GitHub as `bioedca`, and the rules must say whose authority that carries. And Greptile's 45-credit
 share for Tether (ADR-0142) leaves credits on the seat unused while Tether has the most open work.
 
-ADR-0064 closed the agent layer to capability changes except through a maintainer-opened issue.
-#1676 is that issue, and this record is its decision.
+ADR-0064 closed the agent layer to capability changes except through a maintainer-opened issue,
+and #1676 is that issue. This record is its decision.
 
 ## Decision drivers
 
@@ -167,8 +167,8 @@ marker; that is a binding mismatch and is asked again. `claim.py`'s eligibility 
 
 - `AGENTS.md` §Sprint projects and the Decision Desk carries the operative rules, and
   [`docs/agents/sprints.md`](../agents/sprints.md) the coordinator's procedure.
-- The plan this implements: https://claude.ai/artifact/Lt66U4SAuKDhjS5fzqU8Bz, section
-  "Sprint 0: projects kit".
+- The plan this implements: [Tether sprint projects plan](https://claude.ai/artifact/Lt66U4SAuKDhjS5fzqU8Bz),
+  section "Sprint 0: projects kit".
 - The number: ADR-0162 was reserved as `refs/adr-reservations/0162` by #1673 and never merged. This
   record took 0163. The cloud proxy refused the push of `refs/adr-reservations/0163` from the
   session that wrote it, and the cloud-safe reservation route is #1678.
