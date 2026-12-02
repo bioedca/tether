@@ -68,10 +68,11 @@ command below writes `<py>`; substitute yours. `gh` and `git` resolve from `PATH
   worktree. Use `agent/issue-<N>` — **no title slug** (ADR-0057) — or `type/advisory-ID-kebab-slug` under
   embargo. Never share a branch/worktree or edit another agent's checkout.
 - **Claim with `<py> .agents/bin/claim.py claim --issue N --vendor V`.** Creating the ref *is* the
-  mutex: `201` to the first writer, `422` to everyone after. Exit `3` is ineligible, `4` is lost; in
-  both cases stop, and never open a second branch or PR for that item. Eligibility is a *precondition*
-  of the claim, never a consequence — a claim on unapproved or since-edited scope is invalid whoever
-  won the race, so release the ref rather than work it.
+  mutex: it pushes a fresh claim commit leased on the ref not existing, so later claimants are
+  refused; never push the base itself. `--via api` uses `POST /git/refs`. Exit `3` is ineligible,
+  `4` is lost; in both cases stop, and never open a second branch or PR for that item. Eligibility
+  is a *precondition* of the claim, never a consequence — a claim on unapproved or since-edited
+  scope is invalid whoever won the race, so release the ref rather than work it.
 - **The issue's own `Execution autonomy` is part of that precondition**, and no label overrides it.
   Only `agent-can-do-alone` (or the older `agent can complete alone`, still accepted) may be
   claimed; **anything else exits `3` naming the value**, and **declaring nothing exits `3` saying
@@ -79,9 +80,10 @@ command below writes `<py>`; substitute yours. `gh` and `git` resolve from `PATH
   admitting ones sit beside it, wherever it sits. A `tether-grooming-v1` block supersedes the body
   whenever one is present, **including when it declares no autonomy** — the latest pass saying
   nothing is silence, not permission to fall back on what it dropped.
-- **No lease, no TTL, no heartbeat.** Each claim carries a server-assigned generation: revalidate with
-  `claim.py check` immediately before every authoritative write and stop writing on exit `5`, a
-  successor owns it. Release your own with `claim.py release` rather than abandoning it. The scheduled
+- **No lease, no TTL, no heartbeat.** Each claim carries a generation (the claim commit's SHA):
+  revalidate with `claim.py check` immediately before every authoritative write and stop writing on
+  exit `5`, a successor owns it. Release your own with `claim.py release` rather than abandoning it
+  (from cloud, the reaper must). The scheduled
   reaper (`agent-reaper.yml`) reclaims dead claims while everyone is asleep and is the only thing that
   may; never delete another owner's claim ref by hand.
 - **When the queue looks empty, ask why with `<py> .agents/bin/claim.py doctor`.** It **reports and
