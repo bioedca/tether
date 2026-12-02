@@ -48,7 +48,11 @@ command below writes `<py>`; substitute yours. `gh` and `git` resolve from `PATH
   agents and two refs for one issue would void the mutex — or `type/advisory-ID-kebab-slug` under
   embargo. Never share a branch/worktree or edit another agent's checkout.
 - **Claim with `<py> .agents/bin/claim.py claim --issue N --vendor V`.** Creating the ref *is* the
-  mutex: `201` to the first writer, `422` to everyone after. Exit `3` is ineligible, `4` is lost; in
+  mutex. It pushes a fresh claim commit on the base to `agent/issue-N`, leased on the ref not
+  existing, so the server's compare-and-swap refuses every later claimant; this works from a cloud
+  session, whose proxy refuses `POST /git/refs`. Never push the base itself as a claim: a second
+  identical push reports "up to date" and looks like a win. `--via api` keeps the `POST /git/refs`
+  route (`201` to the first writer, `422` after). Exit `3` is ineligible, `4` is lost; in
   both cases stop, and never open a second branch or PR for that item. Eligibility is a *precondition*
   of the claim, never a consequence — a claim on unapproved or since-edited scope is invalid whoever
   won the race, so release the ref rather than work it.
@@ -61,9 +65,10 @@ command below writes `<py>`; substitute yours. `gh` and `git` resolve from `PATH
   whenever one is present, **including when it declares no autonomy** — the latest pass saying
   nothing is silence, not permission to fall back on what it dropped. A label is applied *to* an
   issue; this is the issue's own statement about what finishing it requires.
-- **No lease, no TTL, no heartbeat.** Each claim carries a server-assigned generation: revalidate with
-  `claim.py check` immediately before every authoritative write and stop writing on exit `5`, a
-  successor owns it. Release your own with `claim.py release` rather than abandoning it. The scheduled
+- **No lease, no TTL, no heartbeat.** Each claim carries a generation — the claim commit's SHA, or
+  an activity id on the API route: revalidate with `claim.py check` immediately before every
+  authoritative write and stop writing on exit `5`, a successor owns it. Release your own with `claim.py release` rather than abandoning it; a cloud
+  session cannot delete a ref, so there it leaves the claim for the reaper. The scheduled
   reaper (`agent-reaper.yml`) reclaims dead claims while everyone is asleep and is the only thing that
   may; never delete another owner's claim ref by hand.
 - **When the queue looks empty, ask why with `<py> .agents/bin/claim.py doctor`.** It **reports and

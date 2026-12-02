@@ -33,6 +33,13 @@ Seven review rounds narrowed that window and none closed it; the fix was to stop
 
 Nothing is stranded by that choice: the claim survives, so the launcher's AMEND path continues the
 existing PR on the existing claim rather than discarding an increment.
+
+**Both claim routes look the same here** (#1678). A ``git push`` claim's generation is its claim
+commit's SHA and an API claim's is an activity id, but the sweep reads neither: it judges liveness
+from the ref's server-stamped activity, which a push-created ref records like any other. Deleting
+the ref is what supersedes either kind - ``claim.py check`` reads the later ``branch_deletion``.
+A cloud worker cannot delete its own ref (the proxy refuses it by push and by API), so this sweep is
+also how a push claim taken there is retired once nothing is open on it.
 """
 
 from __future__ import annotations

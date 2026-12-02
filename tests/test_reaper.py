@@ -984,6 +984,28 @@ def test_the_sweep_is_idempotent(monkeypatch: pytest.MonkeyPatch) -> None:
     assert not [c for c in fake.calls if c[0] in {"DELETE", "PATCH", "POST"}]
 
 
+def test_reaping_a_push_claim_supersedes_its_sha_generation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#1678: a push claim is swept on server time like any other, and the delete fences it."""
+    sha = "e" * 40
+    created = {"id": 1, "activity_type": "branch_creation", "after": sha}
+    routes = _routes()
+    routes[("GET", "/repos/bioedca/tether/activity")] = (
+        200,
+        [{**created, "timestamp": _ago(minutes=91)}],
+    )
+    fake = _install(monkeypatch, routes)
+    assert reaper.claim._current(7, sha) == sha
+    assert reaper.sweep(dry_run=False)[0]["action"] == "requeue"
+    assert fake.did("DELETE", "git/refs/heads/agent/issue-7")
+    routes[("GET", "/repos/bioedca/tether/activity")] = (
+        200,
+        [created, {"id": 2, "activity_type": "branch_deletion"}],
+    )
+    assert reaper.claim._current(7, sha) is None
+
+
 def test_staleness_never_reads_commit_metadata(monkeypatch: pytest.MonkeyPatch) -> None:
     """committedDate is client-written: keying on it lets a claim be pinned open or stolen."""
     routes = _routes()
