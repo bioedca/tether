@@ -315,11 +315,9 @@ validity turns on it being the right test — must satisfy both.
   merge queue. Then exit — never wait, never poll:
   `gh workflow run merge-queue.yml --ref main -f action=join -f pr=<PR> -f sha=<SHA> -f message="<squash message>"`,
   where `<SHA>` is the 40-hex head the clean review read and **you supply it from that review**;
-  re-reading it from the PR compares the head against itself and binds nothing. A cloud session,
-  which cannot dispatch, comments `/merge-queue join <SHA>` on the PR as `bioedca` instead, the
-  squash message in a fenced block after it; the queue replies with the outcome. The queue refuses
-  a join at any other head, and once `main` requires its `merge-queue` status a direct merge of a
-  head the queue has not passed is refused (ADR-0159). **A removed PR is its worker's**: merge `main`, fix it, meet §Review on the
+  re-reading it from the PR compares the head against itself and binds nothing. Cloud: comment
+  `/merge-queue join <SHA>`. The queue refuses a join at any other head, and once `main` requires
+  its `merge-queue` status a direct merge of a head the queue has not passed is refused (ADR-0159). **A removed PR is its worker's**: merge `main`, fix it, meet §Review on the
   new head and rejoin under the go-ahead already given, asking the maintainer only when the fix
   lies outside the item. One that failed for a cause outside the PR (a runner fault, a flaky
   test) rejoins at the same head.
