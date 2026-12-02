@@ -1,5 +1,5 @@
 ---
-description: "How the merge queue works: join and leave, the train, the verdict, the merge, a removal and the rejoin, the mode, the App permissions and the stop procedure."
+description: "How the merge queue works: join and leave, the join by comment, the train, the verdict, the merge, a removal and the rejoin, the mode, the App permissions and the stop procedure."
 ---
 
 # The merge queue
@@ -33,7 +33,8 @@ gh workflow run merge-queue.yml --ref main -f action=leave -f pr=N
 ```
 
 A `join` refuses a pull request that is closed, a draft, from a fork, not for `main`, or at
-another head. A `leave` deletes only the request. The reconcile that runs after it deletes the
+another head. A cloud session cannot start a workflow, so it joins by comment instead (see
+[the join by comment](#the-join-by-comment)). A `leave` deletes only the request. The reconcile that runs after it deletes the
 candidate and, in `on` mode, takes the label off. In observe mode, the request of a pull request
 that merged stays, as `remove`, until a `leave`. In `on` mode the reconcile deletes it.
 
@@ -57,6 +58,37 @@ step. Git applies both refs or neither.
 
 A server without atomic pushes makes the push fail, and the run fails with an error. It does not
 fall back to a write that is not atomic.
+
+## The join by comment
+
+A comment on the pull request joins it too (#1679). The first line is the command with the 40-hex
+head that the clean review read. The squash message is the first fenced code block after it:
+
+````markdown
+/merge-queue join <head>
+
+```text
+<squash message>
+```
+````
+
+Text outside the block, such as a footer, stays out of the commit. A comment carries no PR number,
+because it is the pull request it is posted on. Only `created` counts, so editing a comment joins
+nothing. Post it only under the go-ahead for that pull request and when the review gate is met,
+as `AGENTS.md` says. It joins exactly as the dispatched `join` above does.
+
+**Only `bioedca` joins by comment.** The workflow checks both the login and the account id
+(131809205), since a login can be renamed and then taken. Any account can comment, so a token-free
+job, `screen`, checks the author first. For another account it fails and says why on the run page,
+and it writes no reply, so a stranger can never make the App write. Only then does the job that
+holds the App key run, and it checks the same identity again. A stranger's comment starts no
+reconcile either.
+
+For the maintainer's comment, the queue replies on the pull request with the outcome: the head it
+joined at, or the reason it refused, with a link to the run. A cloud session cannot read the run,
+so the reply is where it learns the outcome. The reasons are those of a `join`, such as a head
+other than the pull request's current head, and those of the comment itself: no head, a head that
+is not 40-hex, no fenced block, a block that is not closed, or an empty message.
 
 ## The train and a candidate
 
@@ -249,7 +281,8 @@ also gets one comment that gives the reason.
 
 ## When it runs, and the mode
 
-It runs on a manual `join`, `leave` or `reconcile`. It also runs when a required workflow completes
+It runs on a manual `join`, `leave` or `reconcile`, and on a join command in a pull request
+comment. Every other comment starts a run that ends in its first job. It also runs when a required workflow completes
 on an `mq/**` branch, on a push to `main`, and once an hour. A `reconcile` builds the candidates and
 prints the plan in the step summary. It is never cancelled, and a newer waiting `reconcile` reads
 every request, so no request is lost. The repository variable `MERGE_QUEUE_MODE` is `off` (or not
@@ -262,7 +295,7 @@ event that `GITHUB_TOKEN` causes starts no run, and only `main` can read the App
 
 The App's install permissions are only what `on` mode needs. The token of each run asks for less.
 A `join`, a `leave` and every `observe` run ask only for Contents and Workflows write and Pull
-requests read.
+requests read. A join by comment asks for Pull requests write as well, for its reply.
 
 | Permission | Access | The calls that need it |
 |---|---|---|
