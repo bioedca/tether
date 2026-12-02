@@ -218,13 +218,13 @@ validity turns on it being the right test — must satisfy both.
   a lower count on Greptile's usage page governs. A standard review costs one credit, TREX three,
   so never ask TREX. **A quota refusal from any provider means the provider did not review, and never
   counts as a pass.** Copilot is advisory and satisfies nothing.
-- **CodeRabbit, the fallback, is asked once**, on its queue's `ASK` (refs on GitHub), with the
-  **full-review** command (the bare incremental one applies only where automatic reviews are
-  *paused*; they are *disabled* here, so it reviews nothing and says so in words that read like a
-  clean pass). Read its commit status before every ask — `pending` means one is running and a second
-  request destroys it. A fair-use refusal naming a retry time is a **wait**, and the time it names
-  is a floor rather than a guarantee; **never** accept its usage-based-billing offer, which is the
-  maintainer's spending decision. Nothing stands in for it.
+- **CodeRabbit, the fallback, is asked once**, on its queue's `ASK`, with the **full-review**
+  command (the bare incremental one applies only where automatic reviews are *paused*; they are
+  *disabled* here, so it reviews nothing and says so in words that read like a clean pass). Read its
+  commit status before every ask — `pending` means one is running and a second request destroys it.
+  A fair-use refusal naming a retry time is a **wait**, and the time it names is a floor, not a
+  guarantee; **never** accept its usage-based-billing offer, the maintainer's spending decision.
+  Nothing stands in for it.
 - **A spent cap closes on Codex rather than on a maintainer.** When a *completed* Greptile or
   CodeRabbit review stands on this PR — **submitted**, in state `COMMENTED` or `APPROVED`, carrying a body or
   inline findings of its own, or a clean summary or walkthrough at the head it read; a throttle, quota refusal, failed run, `PENDING` or `DISMISSED`
