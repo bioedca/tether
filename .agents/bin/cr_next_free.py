@@ -28,8 +28,9 @@ the route a cloud session's proxy allows (#1678):
 - `review-slot/<window>`: who holds one 10-minute window. The first push that creates it holds the
   window; every later one is refused by git's compare-and-swap and told who holds it.
 
-When a lane takes a window it also deletes, leased on each SHA, window refs older than a day and
-entries marked left; a cloud session cannot, and the next lane that can does it.
+When a lane leaves, or loses a window, it also deletes, leased on each SHA, window refs older than a
+day and entries marked left; a cloud session cannot, and the next lane that can does it. The lane
+that wins a window prunes nothing, because its window is running out.
 
 Each is a commit on the empty tree, so it carries no files and no workflow runs on it. The queue is
 read with `git fetch` into `refs/tether-review-queue/`, private to this script; never write either
@@ -239,6 +240,10 @@ def parse(ts: str) -> datetime:
     return datetime.strptime(ts, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
 
 
+def utcnow() -> datetime:
+    return datetime.now(UTC)
+
+
 def stamp(when: datetime) -> str:
     return when.strftime("%Y-%m-%dT%H:%M:%SZ")
 
@@ -292,7 +297,10 @@ def join(number: int, title: str) -> int:
     if held is None:
         raise QueueError(f"the push creating {ref} was refused and nothing holds it")
     if held != new:
-        print(f"already in   another lane wrote {ref} first; run --pr {number} to read it")
+        current = refresh().get(ref, (None, ""))
+        if current[0] != held or not _joined(current[1]):
+            raise QueueError(f"the push writing {ref} was refused and it holds no joined entry")
+        print(f"already in   {ENTRY.search(current[1]).group(0)}")
         return 0
     print(f"joined       {line}")
     print(LOCAL)
@@ -305,15 +313,15 @@ def leave(number: int) -> int:
     if sha is None or not _joined(message):
         print(f"not in queue #{number}")
         return 0
-    if push(ref, None, sha) is None:
-        print(f"left         #{number}")
-        return 0
-    # A cloud session cannot delete a ref, so the entry stays, marked left on top of itself; a lane
-    # that can delete refs removes it later (prune).
-    new = commit(f"review-queue: #{number} left", "", "tether-review-queue-v1 state=left", sha)
-    if push(ref, new, sha) != new:
-        raise QueueError(f"{ref} moved while #{number} was leaving; run --leave again")
+    if push(ref, None, sha) is not None:
+        # A cloud session cannot delete a ref, so the entry stays, marked left on top of itself; a
+        # lane that can delete refs removes it later (prune).
+        new = commit(f"review-queue: #{number} left", "", "tether-review-queue-v1 state=left", sha)
+        if push(ref, new, sha) != new:
+            raise QueueError(f"{ref} moved while #{number} was leaving; run --leave again")
     print(f"left         #{number}")
+    with contextlib.suppress(QueueError):  # cleanup only; the leave itself is done
+        prune(refresh(), utcnow())
     return 0
 
 
@@ -377,10 +385,10 @@ def take_window(open_at: datetime, k: int, mine: int, now: datetime) -> int:
     held = push(ref, new, None)  # leased on the ref not existing: one creator wins
     if held is None:
         raise QueueError(f"the push taking {ref} was refused and nothing holds it")
+    if held == new:
+        return mine  # no more pushes here: the holder's window is running out
     refs = refresh()
     prune(refs, now)
-    if held == new:
-        return mine
     match = SLOT_LINE.search(refs.get(ref, ("", ""))[1])
     return int(match.group(1)) if match else -1
 
@@ -606,6 +614,14 @@ def status(mine: int | None) -> int:
     except QueueError as exc:
         print(f"unknown: could not take the window ({exc})")
         return 2
+    # Taking the window is a push and can be slow, so the margin is read again on the clock: a window
+    # that ended meanwhile is never answered ASK (CodeRabbit on #1689). The next window is a new ref.
+    if holder == mine and ends - utcnow() < timedelta(minutes=2):
+        print(LOCAL)
+        print(
+            f"answer       WAIT. This window ended at {ends:%H:%M}Z while it was being taken. Run this script again."
+        )
+        return 1
     if holder != mine:
         print(LOCAL)
         print(

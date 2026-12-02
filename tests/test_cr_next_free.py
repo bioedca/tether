@@ -125,20 +125,18 @@ def test_a_window_push_refused_with_nothing_holding_it_is_unknown(
         queue.take_window(datetime(2026, 12, 2, tzinfo=UTC), 0, 23, datetime.now(UTC))
 
 
-def test_taking_a_window_prunes_dead_windows_and_left_entries(remote: Path) -> None:
-    now = datetime(2026, 12, 2, 15, 0, tzinfo=UTC)
+def test_a_leave_prunes_dead_windows_and_left_entries(remote: Path) -> None:
+    now = queue.utcnow().replace(microsecond=0)
     assert queue.take_window(now - timedelta(hours=30), 0, 24, now - timedelta(hours=30)) == 24
     assert queue.take_window(now - timedelta(hours=2), 0, 25, now - timedelta(hours=2)) == 25
     _git(remote, "config", "receive.denyDeletes", "true")
     queue.join(26, "leaving")
     queue.leave(26)
     _git(remote, "config", "receive.denyDeletes", "false")
-    assert queue.take_window(now, 0, 27, now) == 27
+    queue.join(27, "leaving where it can delete")
+    assert queue.leave(27) == 0
     windows = sorted(_refs(remote, queue.SLOT_DIR))
-    assert windows == [
-        f"{queue.SLOT_DIR}{now - timedelta(hours=2):%Y%m%dT%H%M%S}-w0",
-        f"{queue.SLOT_DIR}{now:%Y%m%dT%H%M%S}-w0",
-    ]
+    assert windows == [f"{queue.SLOT_DIR}{now - timedelta(hours=2):%Y%m%dT%H%M%S}-w0"]
     assert _refs(remote, queue.QUEUE_DIR) == {}
 
 
@@ -254,3 +252,37 @@ def test_a_refusal_older_than_the_pace_lookback_still_holds_its_named_wait(
     assert queue.status(51) == 1
     assert "answer       WAIT" in capsys.readouterr().out
     assert queue.parse(seen["since"]) <= datetime.now(UTC) - timedelta(hours=5)
+
+
+def test_a_refused_rejoin_of_a_left_entry_is_unknown_not_success(
+    remote: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """CodeRabbit on #1689: a refused push left the entry left, yet the join reported success."""
+    _git(remote, "config", "receive.denyDeletes", "true")
+    queue.join(14, "first")
+    queue.leave(14)
+    left = _refs(remote, queue.QUEUE_DIR)[f"{queue.QUEUE_DIR}pr-14"]
+    monkeypatch.setattr(queue, "push", lambda _ref, _new, lease: lease)  # refused, tip unchanged
+    with pytest.raises(queue.QueueError):
+        queue.join(14, "back again")
+    assert _refs(remote, queue.QUEUE_DIR)[f"{queue.QUEUE_DIR}pr-14"] == left
+
+
+def test_ask_is_never_given_for_a_window_that_ended_while_it_was_taken(
+    remote: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """CodeRabbit on #1689: the pushes that take a window can outlast the window itself."""
+    queue.join(28, "slow push")
+    _github(monkeypatch, [], {28: []})
+    real = queue.take_window
+
+    def slow(open_at: datetime, k: int, mine: int, now: datetime) -> int:
+        held = real(open_at, k, mine, now)
+        monkeypatch.setattr(queue, "utcnow", lambda: now + queue.TAKEOVER)
+        return held
+
+    monkeypatch.setattr(queue, "take_window", slow)
+    assert queue.status(28) == 1
+    out = capsys.readouterr().out
+    assert "answer       ASK" not in out
+    assert "answer       WAIT" in out
