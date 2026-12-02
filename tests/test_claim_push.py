@@ -154,6 +154,26 @@ def test_release_refuses_a_successors_ref_while_the_feed_still_names_ours(
     assert _tip(remote) == successor
 
 
+def test_a_branch_pushed_back_unchanged_after_a_reap_does_not_revive_the_claim(
+    repos: tuple[str, str], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Codex P1 on #1683: recreated at the same claim commit, the ref names the old SHA again."""
+    remote, base = repos
+    sha = claim._push_create(remote, REF, base, "claim: #7")
+    assert sha is not None
+    entries = [
+        {"id": 50, "activity_type": "branch_creation", "after": sha},
+        {"id": 60, "activity_type": "branch_deletion"},
+        {"id": 70, "activity_type": "branch_creation", "after": sha},
+    ]
+    monkeypatch.setattr(claim, "_request", lambda method, path, body=None: (200, entries))
+    for command in (claim._cmd_check, claim._cmd_release):
+        with pytest.raises(SystemExit) as refused:
+            command(_args(remote, base, generation=sha))
+        assert refused.value.code == claim.EXIT_SUPERSEDED
+    assert _tip(remote) == sha, "release must not delete the recreated ref"
+
+
 def test_reserve_adr_through_push_advances_past_both_namespaces(
     repos: tuple[str, str], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

@@ -2060,7 +2060,12 @@ def _live_creation(number: int) -> dict[str, Any] | None:
     newest = max(creations, key=lambda e: int(e["id"]))
     if any(int(e["id"]) > int(newest["id"]) for e in ids("branch_deletion")):
         return None
-    return newest
+    # A ref deleted and then recreated at the SAME commit - a reaped worker pushing back a branch
+    # still at its claim commit - names the old SHA again, so the push route's generation is the
+    # FIRST creation at that SHA, never a later one (Codex P1 on #1683).
+    again = any(e.get("after") == newest.get("after") and int(e["id"]) < int(newest["id"])
+                for e in creations)  # fmt: skip
+    return {**newest, "recreated": again}
 
 
 def _generation(number: int) -> int | None:
@@ -2073,13 +2078,17 @@ def _current(number: int, generation: int | str) -> int | str | None:
     """The live claim's generation, in the form ``generation`` was issued in.
 
     An activity id for an API claim; for a push claim, the SHA the ref was *created at*, which is
-    the claim commit and not the moving tip. A ref deleted and recreated by anyone - a successor,
-    or a superseded worker pushing its branch back - is a new creation at another SHA.
+    the claim commit and not the moving tip, and only from the first creation at it. A ref deleted
+    and recreated by anyone - a successor, or a superseded worker pushing its branch back, even
+    unchanged - never answers with the old generation.
     """
     if isinstance(generation, int):
         return _generation(number)
     entry = _live_creation(number)
-    return None if entry is None else str(entry.get("after", ""))
+    if entry is None:
+        return None
+    after = str(entry.get("after", ""))
+    return f"a re-creation at {after}" if entry["recreated"] else after
 
 
 def _generation_arg(value: str) -> int | str:
