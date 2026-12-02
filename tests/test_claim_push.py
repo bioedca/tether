@@ -154,6 +154,24 @@ def test_release_refuses_a_successors_ref_while_the_feed_still_names_ours(
     assert _tip(remote) == successor
 
 
+def test_release_refuses_a_successor_that_based_its_claim_on_ours(
+    repos: tuple[str, str], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """CodeRabbit on #1683: a successor claiming with `--base` set to our claim commit descends
+    from it, so ancestry alone would pass while the feed still lags on our creation."""
+    remote, base = repos
+    ours = claim._push_create(remote, REF, base, "claim: #7")
+    assert ours is not None
+    claim._git("push", f"--force-with-lease={REF}:{ours}", remote, f":{REF}")
+    successor = claim._push_create(remote, REF, ours, "claim: #7")
+    monkeypatch.setattr(claim, "_request", _transport(remote, after=ours))
+    with pytest.raises(SystemExit) as refused:
+        claim._cmd_release(_args(remote, base, generation=ours))
+    assert refused.value.code == claim.EXIT_SUPERSEDED
+    assert "successor" in capsys.readouterr().err
+    assert _tip(remote) == successor
+
+
 def test_a_branch_pushed_back_unchanged_after_a_reap_does_not_revive_the_claim(
     repos: tuple[str, str], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

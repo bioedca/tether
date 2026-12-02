@@ -2421,14 +2421,18 @@ def _cmd_release(args: argparse.Namespace) -> None:
 def _push_delete(args: argparse.Namespace, ref: str, tip: str | None) -> None:
     """Delete a push claim by compare-and-swap on ``tip``, which must still carry the claim commit.
 
-    The activity feed can lag a recreation, so the fence alone could pass on a successor's ref;
-    a successor's history never contains this claim's commit, so the ancestry test refuses it.
+    The activity feed can lag a recreation, so the fence alone could pass on a successor's ref. The
+    tip must descend from this claim's commit, and no OTHER claim commit for this ref may sit
+    between them: a successor that claimed with ``--base`` set to this claim's commit descends from
+    it too (CodeRabbit on #1683), but its own claim commit is in the way.
     """
     if tip is None:
         return
     try:
         _git("fetch", "--quiet", "--no-tags", args.remote, tip)
         _git("merge-base", "--is-ancestor", args.generation, tip)
+        if f"tether-claim-v1 ref={ref} " in _git("log", "--format=%B", f"{args.generation}..{tip}"):
+            raise ClaimError("a later claim commit sits on top of this one")
     except ClaimError:
         print(
             f"refusing: {ref} no longer descends from claim {args.generation}; "

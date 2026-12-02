@@ -67,8 +67,9 @@ Where a command takes `--vendor`, pass your own lane.
 
    Exit `5` means a reaper reclaimed the claim and a successor owns it. **Stop writing.** Your work
    is not lost; it is simply no longer authoritative.
-4. Work in your own worktree on `agent/issue-N` from the recorded base SHA. Never share a branch or
-   worktree, and never edit another worker's checkout.
+4. Work in your own worktree on `agent/issue-N`, starting from the claim commit (fetch the branch;
+   work started on the base is refused as a non-fast-forward push), or from the recorded base SHA
+   under `--via api`. Never share a branch or worktree, and never edit another worker's checkout.
 
 If you must abandon the work, release the claim rather than letting it rot:
 
