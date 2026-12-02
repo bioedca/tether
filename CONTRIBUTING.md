@@ -562,9 +562,10 @@ The `main-baseline` ruleset requires these **11** status checks: `lint` · `test
 enforced, but not as a status check. It runs through code-scanning **default setup** and a
 separate `code_scanning` rule, so `.github/workflows/` has no `codeql.yml`.
 
-The maintainer merges, **squash-only**, with a linear history and the branch deleted on merge. An
-agent merges only with explicit merge authority: for that one PR, or the standing authority of an
-approved sprint charter for a PR inside its fence (ADR-0163). A green lane does not give that
+The maintainer merges, **squash-only**, with a linear history and the branch deleted on merge.
+
+An agent merges only with explicit merge authority. That is a go-ahead for that one PR, or an
+approved sprint charter that covers it (ADR-0163). A green lane does not give that
 authority. A PR reaches `main` only through the [merge queue](docs/maintainers/merge-queue.md).
 The queue tests it on top of the PRs ahead of it, then merges it. Join the queue only after the
 review lane is complete:
@@ -611,11 +612,13 @@ merger checks it during review. See the [review rules in `AGENTS.md`](AGENTS.md#
 The ruleset requires zero approvals. Load-bearing changes need the qualified human or domain
 judgment that `AGENTS.md` names. The model scales to required human reviews and `CODEOWNERS` as contributors join (PRD §12.3).
 
-Agents may work in **sprint projects**: one coordinator agent and at most two worker threads on a
-charter of approved issues and a path fence. The maintainer decides on the
-[Decision Desk](https://claude.ai/artifact/YFzeXtajmtyLiBcoeNPdjF). Every push, merge, comment and
-approval on the repository goes through `bioedca`, and only under the maintainer's authorization,
-given on the Decision Desk or in a chat session with him. `AGENTS.md` carries the rules
+Agents may work in **sprint projects**. A sprint has one coordinator agent and at most two worker
+threads. It works a charter of approved issues inside a path fence. The maintainer decides on the
+[Decision Desk](https://claude.ai/artifact/YFzeXtajmtyLiBcoeNPdjF).
+
+Every push, merge, comment and
+approval on the repository goes through `bioedca`. Each needs the maintainer's authorization, given
+on the desk or in a chat session with him. `AGENTS.md` carries the rules
 ([ADR-0163](docs/adr/0163-sprint-projects-run-with-a-coordinator-and-the-maintainer-decides-on-the-decision-desk.md)).
 
 `main` is **always releasable and protected**. Never push to `main` directly. Never merge, release
