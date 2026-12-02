@@ -326,6 +326,144 @@ def test_a_rejected_request_write_is_an_error_and_not_a_duplicate(
     assert "#7 already has a request" in capsys.readouterr().err
 
 
+_HEAD = "0123456789abcdef0123456789abcdef01234567"
+_ME = ("bioedca", "131809205")
+
+
+def _command(
+    head: str = _HEAD, message: str = "feat: a (#7)\n\nCloses #1", fence: str = "```"
+) -> str:
+    return f"/merge-queue join {head}\n\n{fence}text\n{message}\n{fence}\n"
+
+
+@pytest.mark.parametrize(
+    ("body", "message"),
+    [
+        (_command(), "feat: a (#7)\n\nCloses #1"),
+        # A browser posts CRLF; a footer and a note around the block stay out of the commit.
+        (
+            _command().replace("\n", "\r\n") + "\r\n---\r\n_footer_\r\n",
+            "feat: a (#7)\r\n\r\nCloses #1",
+        ),
+        (
+            "/merge-queue join " + _HEAD + "  \nA note.\n~~~~\nfix: b\n```\nkept\n~~~~\n",
+            "fix: b\n```\nkept",
+        ),
+        ("/merge-queue join " + _HEAD + "\n````\nfix: c\n```\n````\nafter\n", "fix: c\n```"),
+    ],
+    ids=["plain", "crlf-and-footer", "tilde-holds-backticks", "longer-fence"],
+)
+def test_a_join_comment_names_the_head_and_the_fenced_squash_message(
+    body: str, message: str
+) -> None:
+    assert mq.parse_command(body) == (_HEAD, message.replace("\r\n", "\n"))
+
+
+@pytest.mark.parametrize(
+    ("body", "reason"),
+    [
+        ("please /merge-queue join " + _HEAD, "the first line is not `/merge-queue join <head>`"),
+        ("/merge-queue joined " + _HEAD, "the first line is not"),
+        ("/merge-queue join", "the full 40-hex commit"),
+        (_command(head=_HEAD[:12]), "the full 40-hex commit"),
+        (_command(head=_HEAD.upper()), "the full 40-hex commit"),
+        (_command(head=_HEAD + " extra"), "the first line is not"),
+        ("/merge-queue join " + _HEAD + "\nfeat: a\n", "there is no squash message"),
+        ("/merge-queue join " + _HEAD + "\n```\nfeat: a\n", "is not closed"),
+        ("/merge-queue join " + _HEAD + "\n````\nfeat: a\n```\n", "is not closed"),
+        (_command(message=" \n"), "the squash message is empty"),
+    ],
+    ids=[
+        "not-first",
+        "other-verb",
+        "no-head",
+        "short-head",
+        "upper-head",
+        "trailing-word",
+        "no-fence",
+        "unclosed",
+        "shorter-close",
+        "empty-message",
+    ],
+)
+def test_a_malformed_join_comment_is_refused_with_the_reason(body: str, reason: str) -> None:
+    with pytest.raises(mq.Refused, match=re.escape(reason)):
+        mq.parse_command(body)
+
+
+@pytest.mark.parametrize(
+    "author", [("someone", "131809205"), ("bioedca", "1"), ("someone", "1"), ("bioedca", "")]
+)
+def test_only_the_maintainers_login_and_account_id_pass_the_screen(author: tuple[str, str]) -> None:
+    mq.screen(*_ME)
+    with pytest.raises(mq.Refused, match=f"only bioedca may join by comment.*{author[0]}'s"):
+        mq.screen(*author)
+
+
+def test_the_maintainers_comment_joins_and_is_answered(world: World) -> None:
+    head = world.pull(7, {"a.txt": "a\n"})
+    report = mq.join_by_comment(world.github, 7, *_ME, _command(head=head))
+    assert report == {"joined": 7, "head": head, "replied": True}
+    request = world.origin_ref("refs/merge-queue/pr-7")
+    assert request and _git(world.origin, "show", "-s", "--format=%P", request) == head
+    assert _git(world.origin, "show", "-s", "--format=%B", request) == "feat: a (#7)\n\nCloses #1"
+    ((number, said),) = world.comments
+    assert number == 7 and said.startswith(f"Joined the merge queue at `{head}`")
+    assert not said.startswith("/merge-queue"), "the reply must not read as a command"
+
+
+def test_a_comment_naming_another_head_is_refused_and_says_why(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    head = world.pull(7, {"a.txt": "a\n"})
+    for key, value in [("GITHUB_SERVER_URL", "https://github.com"), ("GITHUB_RUN_ID", "9")]:
+        monkeypatch.setenv(key, value)
+    monkeypatch.setenv("GITHUB_REPOSITORY", REPO)
+    with pytest.raises(mq.Refused, match=f"the head of #7 is {head}, not {_HEAD}"):
+        mq.join_by_comment(world.github, 7, *_ME, _command())
+    assert world.origin_ref("refs/merge-queue/pr-7") is None
+    ((number, said),) = world.comments
+    assert number == 7 and f"refused this join: the head of #7 is {head}, not {_HEAD}." in said
+    assert f"(https://github.com/{REPO}/actions/runs/9)" in said
+
+
+def test_a_strangers_comment_gets_no_reply_and_no_call(world: World) -> None:
+    head = world.pull(7, {"a.txt": "a\n"})
+    world.calls.clear()
+    with pytest.raises(mq.Refused, match="only bioedca"):
+        mq.join_by_comment(world.github, 7, "someone", "42", _command(head=head))
+    assert world.calls == [] and world.comments == []
+
+
+def test_a_failed_reply_does_not_undo_the_join(world: World) -> None:
+    head = world.pull(7, {"a.txt": "a\n"})
+    world.comment_failures.append("fail")
+    report = mq.join_by_comment(world.github, 7, *_ME, _command(head=head))
+    assert report["replied"] is False and world.origin_ref("refs/merge-queue/pr-7")
+
+
+def test_screen_and_comment_exit_codes_and_the_summary_of_a_refusal(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    summary = tmp_path / "summary"
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+    # `screen` needs no repository and no GitHub: the job that runs it has neither.
+    assert mq.main(["screen", "--author", "bioedca", "--author-id", "131809205"]) == 0
+    assert mq.main(["screen", "--author", "someone", "--author-id", "42"]) == 3
+    said = summary.read_text(encoding="utf-8")
+    refused = "only bioedca may join by comment, and this comment is someone's"
+    assert said == f"merge queue: screen refused: {refused}\n"
+
+    head = world.pull(7, {"a.txt": "a\n"})
+    body = tmp_path / "body"
+    body.write_text(_command(head=head), encoding="utf-8")
+    asked = ["comment", "--pr", "7", "--author", "bioedca", "--author-id", "131809205"]
+    asked += ["--body-file", str(body)]
+    assert main_exit(world, *asked) == 0
+    assert main_exit(world, *asked) == 3  # the second join of the same pull request loses
+    assert "comment refused: #7 already has a request" in summary.read_text(encoding="utf-8")
+
+
 def test_leave_deletes_only_the_request_and_the_next_reconcile_the_candidate(world: World) -> None:
     world.join(7, {"a.txt": "a\n"})
     world.plan()
