@@ -1,6 +1,6 @@
 ---
 name: tether-worker
-description: Work one accepted Tether issue or private security advisory as a short-lived peer worker — claim it with the atomic ref mutex, implement it in an isolated worktree, open a draft pull request, get it reviewed, and finish with either a PR-ready handoff or an explicitly authorized merge — never infer merge authority. Use when an agent is asked to solve, resume, or hand off a single work item. There is no coordinator to ask.
+description: Work one accepted Tether issue or private security advisory as a short-lived peer worker — claim it with the atomic ref mutex, implement it in an isolated worktree, open a draft pull request, get it reviewed, and finish with either a PR-ready handoff or an explicitly authorized merge — never infer merge authority. Use when an agent is asked to solve, resume, or hand off a single work item, alone or as a thread a sprint coordinator started; the coordinator never claims or merges for you.
 ---
 
 # Tether worker
@@ -8,7 +8,9 @@ description: Work one accepted Tether issue or private security advisory as a sh
 Root `AGENTS.md` is the operational contract and `docs/PRD.md` the product detail. This skill adds
 only what is specific to being **one peer worker among several**; it never restates or relaxes them.
 
-**GitHub is the coordinator; there is no coordinator agent** (ADR-0057). Nothing serializes you and
+**GitHub is the source of truth for your claim, and nothing holds it for you** (ADR-0057). A sprint
+coordinator may start you on an issue (ADR-0163), but you claim it yourself under the same mutex, and
+the coordinator never claims, writes your branch or bypasses your claim. Nothing serializes you and
 nothing renews a lease for you. You are short-lived: claim, work, push, get reviewed, hand off or
 merge, exit.
 
@@ -86,7 +88,8 @@ successor's claim.
 ## Work
 
 Follow `AGENTS.md` §Agile execution: smallest complete increment, implementation and tests and docs
-and provenance in one PR, the local gates before review. Solve the claimed item and nothing else —
+and provenance in one PR, the local gates before review. Inside a sprint, edit only paths in the charter's fence; a file
+needed outside it goes to the coordinator as a desk question, never an edit. Solve the claimed item and nothing else —
 a reproducible unrelated finding becomes a separate templated issue, never extra scope here.
 
 Need an ADR? Reserve the number atomically instead of picking one:
@@ -114,7 +117,8 @@ You do not have to sit and watch it. A review takes as long as it takes, and a s
 that polls is spending tokens to wait — so **write the state into the PR body before you go**:
 which step it is on, what was asked, what is outstanding. A later session reads that and continues.
 
-Merge under explicit per-PR authority by joining the merge queue, then exit:
+Merge under explicit authority, per PR or an approved sprint charter's (`AGENTS.md` §Sprint projects
+and the Decision Desk), by joining the merge queue, then exit:
 
 ```sh
 gh workflow run merge-queue.yml --ref main -f action=join -f pr=N -f sha=<SHA> -f message="<squash message>"
