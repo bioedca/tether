@@ -48,14 +48,18 @@ Where a command takes `--vendor`, pass your own lane.
    claim, not a consequence: open, `status:ready`, no competing assignee, a body declaring
    `agent-can-do-alone` (or the older `agent can complete alone`, which `claim.py` still accepts),
    and a maintainer approval bound to the exact title/body snapshot you are about to act on.
-2. Take the mutex. One call decides it — `201` is yours, `422` means someone else got there first:
+2. Take the mutex. One call decides it — it pushes a fresh claim commit to `agent/issue-N`, and
+   the push that creates the ref is yours while every later one is refused:
 
    ```sh
    <py> .agents/bin/claim.py claim --issue N --vendor <your lane>
    ```
 
    Exit `3` is *ineligible* (do not work it), `4` is *lost* (stop; do not open a second branch or
-   PR for that issue). Success prints the branch, the base SHA, and your **generation**.
+   PR for that issue). Success prints the branch, the base SHA, and your **generation**: the claim
+   commit's SHA, or an activity id under `--via api`, the `POST /git/refs` route a cloud session's
+   proxy refuses. Work on top of the claim commit; never push the base itself as a claim, because a
+   second identical push answers "up to date" and reads as a win.
 3. Record the generation. Before every authoritative write — a push you intend to be merged, a PR
    state change — revalidate:
 
@@ -65,14 +69,18 @@ Where a command takes `--vendor`, pass your own lane.
 
    Exit `5` means a reaper reclaimed the claim and a successor owns it. **Stop writing.** Your work
    is not lost; it is simply no longer authoritative.
-4. Work in your own worktree on `agent/issue-N` from the recorded base SHA. Never share a branch or
-   worktree, and never edit another worker's checkout.
+4. Work in your own worktree on `agent/issue-N`, starting from the claim commit (fetch the branch;
+   work started on the base is refused as a non-fast-forward push), or from the recorded base SHA
+   under `--via api`. Never share a branch or worktree, and never edit another worker's checkout.
 
 If you must abandon the work, release the claim rather than letting it rot:
 
 ```sh
 <py> .agents/bin/claim.py release --issue N --generation G --vendor <your lane>
 ```
+
+A cloud session cannot delete a ref at all, so there `release` fails and leaves the claim for the
+reaper, which retires it once it has gone quiet with no open pull request.
 
 `release` refuses when the ref's generation is not yours, so a stale worker cannot delete a
 successor's claim.

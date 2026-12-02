@@ -20,6 +20,16 @@ strictly increasing ``id`` itself, and no request parameter sets either. That ``
 generation: a reclaim deletes and recreates the ref, so the successor's ``branch_creation`` carries
 a greater ``id``, and a superseded worker revalidating before a write is refused.
 
+**The default route is ``git push``, because a cloud session cannot use the API one** (#1678): its
+proxy answers ``POST /git/refs`` with 403 and accepts pushes only under ``refs/heads/``. Each
+claimant writes a *fresh* commit - the base's tree, the base as its only parent, a random nonce in
+the message - and pushes it with ``--force-with-lease=<ref>:``, an empty expectation that means
+"only if the ref does not exist". The receiving side updates the ref by compare-and-swap, so the
+second claimant is refused however the two interleave. Pushing the base itself is unsafe: the
+second identical push answers "up to date" and exits 0, which reads as a win. The fresh commit's
+SHA is the claim's generation; ``check`` accepts it when the ref's newest live ``branch_creation``
+activity records that SHA as its ``after``, the same server-recorded fence the activity id gives.
+
 This file is also the single home of the **frozen approval-scope normalization** (``_scope_hash``).
 It moved here from the withdrawn lease helper so that deleting that helper could not break the
 claim mutex, and so that the digest an agent recomputes and the digest a maintainer publishes come
@@ -71,7 +81,12 @@ ADR_NAMESPACE = "adr-reservations"
 VENDORS = ("claude", "codex", "copilot")
 READY_RE = re.compile(r"<!--\s*tether-agent-ready\s*(\{.*?\})\s*-->", re.DOTALL)
 HASH_RE = re.compile(r"^[0-9a-f]{64}$")
-ADR_REF_RE = re.compile(r"^refs/" + ADR_NAMESPACE + r"/(\d{4})$")
+#: Where the push route reserves, since a cloud proxy refuses pushes outside ``refs/heads/``. No
+#: workflow triggers on a push there: CI runs on pushes to ``main`` and ``mq/**`` only.
+ADR_PUSH_NAMESPACE = f"heads/{ADR_NAMESPACE}"
+ADR_REF_RE = re.compile(r"^refs/(?:heads/)?" + ADR_NAMESPACE + r"/(\d{4})$")
+SHA_RE = re.compile(r"^[0-9a-f]{40}$")
+ROUTES = ("push", "api")
 ADR_FILE_RE = re.compile(r"^(\d{4})-")
 REQUIRED_LABEL = "status:ready"
 
@@ -2013,8 +2028,10 @@ def _check_eligible(number: int, owner: str) -> dict[str, Any]:
     return issue
 
 
-def _generation(number: int) -> int | None:
-    """Server-assigned generation: the newest branch_creation activity id for this claim ref.
+def _live_creation(number: int) -> dict[str, Any] | None:
+    """The claim ref's newest ``branch_creation`` activity entry, unless a deletion followed it.
+
+    Its ``id`` is the API route's generation and its ``after`` the push route's.
 
     Never derived from commit metadata - see the module docstring.
 
@@ -2035,15 +2052,111 @@ def _generation(number: int) -> int | None:
         # cannot evict what we need, and the re-check means a silently-ignored query parameter
         # degrades to a correct answer rather than a wrong one.
         entries = _paginate(f"{base}&activity_type={kind}", "claim activity")
-        return [int(e["id"]) for e in entries if e.get("activity_type") == kind]
+        return [e for e in entries if e.get("activity_type") == kind]
 
     creations = ids("branch_creation")
     if not creations:
         return None
-    newest = max(creations)
-    if any(deletion > newest for deletion in ids("branch_deletion")):
+    newest = max(creations, key=lambda e: int(e["id"]))
+    if any(int(e["id"]) > int(newest["id"]) for e in ids("branch_deletion")):
         return None
-    return newest
+    # A ref deleted and then recreated at the SAME commit - a reaped worker pushing back a branch
+    # still at its claim commit - names the old SHA again, so the push route's generation is the
+    # FIRST creation at that SHA, never a later one (Codex P1 on #1683).
+    again = any(e.get("after") == newest.get("after") and int(e["id"]) < int(newest["id"])
+                for e in creations)  # fmt: skip
+    return {**newest, "recreated": again}
+
+
+def _generation(number: int) -> int | None:
+    """The live claim's activity id - the API route's generation. See ``_live_creation``."""
+    entry = _live_creation(number)
+    return None if entry is None else int(entry["id"])
+
+
+def _current(number: int, generation: int | str) -> int | str | None:
+    """The live claim's generation, in the form ``generation`` was issued in.
+
+    An activity id for an API claim; for a push claim, the SHA the ref was *created at*, which is
+    the claim commit and not the moving tip, and only from the first creation at it. A ref deleted
+    and recreated by anyone - a successor, or a superseded worker pushing its branch back, even
+    unchanged - never answers with the old generation.
+    """
+    if isinstance(generation, int):
+        return _generation(number)
+    entry = _live_creation(number)
+    if entry is None:
+        return None
+    after = str(entry.get("after", ""))
+    return f"a re-creation at {after}" if entry["recreated"] else after
+
+
+def _generation_arg(value: str) -> int | str:
+    """An activity id (API route) or a claim commit's 40-hex SHA (push route)."""
+    if value.isdigit():
+        return int(value)
+    if SHA_RE.match(value):
+        return value
+    raise argparse.ArgumentTypeError("expected an activity id or a 40-hex claim commit SHA")
+
+
+def _git(*args: str) -> str:
+    """Run git in the current checkout; any failure is a ``ClaimError``, never a verdict."""
+    # A claim commit needs an identity, and a fresh clone may have none; never a person's.
+    env = {
+        f"GIT_{who}_{part}": value
+        for who in ("AUTHOR", "COMMITTER")
+        for part, value in (("NAME", "tether-claim"), ("EMAIL", "tether-claim@invalid"))
+    }
+    env.update(os.environ)
+    try:
+        done = subprocess.run(  # noqa: S603 - fixed executable, arguments built here
+            ["git", *args], capture_output=True, text=True, timeout=120, check=False, env=env
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise ClaimError(f"git {args[0]} could not run ({type(exc).__name__})") from exc
+    if done.returncode != 0:
+        detail = (done.stderr.strip().splitlines() or ["no output"])[-1]
+        raise ClaimError(f"git {args[0]} failed: {detail}")
+    return done.stdout
+
+
+def _remote_tip(remote: str, ref: str) -> str | None:
+    """The ref's SHA on the remote right now, or ``None`` when it does not exist."""
+    for line in _git("ls-remote", remote, ref).splitlines():
+        sha, _, name = line.partition("\t")
+        if name == ref:
+            return sha
+    return None
+
+
+def _push_create(remote: str, ref: str, base: str, subject: str) -> str | None:
+    """Create ``ref`` at a fresh commit on ``base``. The SHA if this call created it, else ``None``.
+
+    The commit is unique (a random nonce), so "up to date" can never be mistaken for a win, and the
+    lease refuses even a fast-forward of a ref that already exists - a claim taken by the API route
+    sits at the base itself, which a commit on that base would otherwise fast-forward. Only ``*``
+    (new ref) wins. Any refusal is re-read from the remote: ``None`` only when someone else's ref is
+    there, because a refusal that left the ref absent was a failure to ask, not a lost race.
+    """
+    try:
+        _git("cat-file", "-e", f"{base}^{{commit}}")
+    except ClaimError:
+        _git("fetch", "--quiet", "--no-tags", remote, base)
+    message = f"{subject}\n\ntether-claim-v1 ref={ref} nonce={secrets.token_hex(16)}\n"
+    sha = _git("commit-tree", f"{base}^{{tree}}", "-p", base, "-m", message).strip()
+    try:
+        out = _git("push", "--porcelain", f"--force-with-lease={ref}:", remote, f"{sha}:{ref}")
+    except ClaimError:
+        out = ""
+    if f"*\t{sha}:{ref}\t" in out:
+        return sha
+    holder = _remote_tip(remote, ref)
+    if holder == sha:  # created, and only the report was lost: nobody else has this commit
+        return sha
+    if holder is None:
+        raise ClaimError(f"the push creating {ref} was refused and nothing holds it; not a claim")
+    return None
 
 
 def _ref_exists(number: int) -> bool:
@@ -2118,6 +2231,16 @@ def _await_generation(number: int) -> int | None:
     return None
 
 
+def _await_creation(number: int, sha: str) -> bool:
+    """Whether the live creation record names ``sha``, with the same bounded wait as above."""
+    for delay in GENERATION_ATTEMPTS:
+        if delay:
+            time.sleep(delay)
+        if _current(number, sha) == sha:
+            return True
+    return False
+
+
 def _unfenced_claim(branch: str) -> None:
     """Report a claim that exists but cannot be fenced. **Deliberately does not delete it.**
 
@@ -2168,16 +2291,26 @@ def _cmd_claim(args: argparse.Namespace) -> None:
 
     branch = f"{BRANCH_PREFIX}{number}"
     base = args.base or _default_sha()
-    status, _ = _request(
-        "POST", f"/repos/{REPO}/git/refs", {"ref": f"refs/heads/{branch}", "sha": base}
-    )
+    generation: int | str | None
+    if args.via == "push":
+        sha = _push_create(args.remote, f"refs/heads/{branch}", base, f"claim: #{number}")
+        status = 422 if sha is None else 201
+    else:
+        status, _ = _request(
+            "POST", f"/repos/{REPO}/git/refs", {"ref": f"refs/heads/{branch}", "sha": base}
+        )
     if status == 422:
         print(f"lost: {branch} already exists; another agent holds #{number}", file=sys.stderr)
         raise SystemExit(EXIT_LOST)
     if status != 201:
         raise ClaimError(f"claim ref creation failed with HTTP {status}")
 
-    generation = _await_generation(number)
+    if args.via == "push":
+        # The SHA is known at once, but `check` reads it back from the activity record, so the
+        # claim is usable only once that record names it.
+        generation = sha if _await_creation(number, sha) else None
+    else:
+        generation = _await_generation(number)
     if generation is None:
         _unfenced_claim(branch)
 
@@ -2238,7 +2371,7 @@ def _release_labels(args: argparse.Namespace) -> None:
 
 
 def _cmd_check(args: argparse.Namespace) -> None:
-    current = _generation(args.issue)
+    current = _current(args.issue, args.generation)
     if current is None:
         print(f"superseded: no claim ref for #{args.issue}", file=sys.stderr)
         raise SystemExit(EXIT_SUPERSEDED)
@@ -2258,7 +2391,11 @@ def _cmd_release(args: argparse.Namespace) -> None:
     # through. check() reads the same None as fail-closed; the destructive path must not be the
     # permissive one.
     exists = _ref_exists(args.issue)
-    current = _generation(args.issue)
+    ref = f"refs/heads/{BRANCH_PREFIX}{args.issue}"
+    # A push claim is deleted by a push leased on the tip read BEFORE the fence, so a ref
+    # recreated after that read is a different tip and the lease refuses the delete.
+    tip = _remote_tip(args.remote, ref) if exists and isinstance(args.generation, str) else None
+    current = _current(args.issue, args.generation)
     if not exists:
         _release_labels(args)
         print(json.dumps({"version": 1, "issue": args.issue, "released": True, "ref": "absent"}))
@@ -2271,11 +2408,54 @@ def _cmd_release(args: argparse.Namespace) -> None:
             file=sys.stderr,
         )
         raise SystemExit(EXIT_SUPERSEDED)
-    status, _ = _request("DELETE", f"/repos/{REPO}/git/refs/heads/{BRANCH_PREFIX}{args.issue}")
-    if status not in (204, 404):
-        raise ClaimError(f"claim ref deletion failed with HTTP {status}")
+    if isinstance(args.generation, str):
+        _push_delete(args, ref, tip)
+    else:
+        status, _ = _request("DELETE", f"/repos/{REPO}/git/refs/{ref.removeprefix('refs/')}")
+        if status not in (204, 404):
+            raise ClaimError(f"claim ref deletion failed with HTTP {status}")
     _release_labels(args)
     print(json.dumps({"version": 1, "issue": args.issue, "released": True, "ref": "deleted"}))
+
+
+def _push_delete(args: argparse.Namespace, ref: str, tip: str | None) -> None:
+    """Delete a push claim by compare-and-swap on ``tip``, which must still carry the claim commit.
+
+    The activity feed can lag a recreation, so the fence alone could pass on a successor's ref. The
+    tip must descend from this claim's commit, and no OTHER claim commit for this ref may sit
+    between them: a successor that claimed with ``--base`` set to this claim's commit descends from
+    it too (CodeRabbit on #1683), but its own claim commit is in the way.
+    """
+    if tip is None:
+        return
+    try:
+        _git("fetch", "--quiet", "--no-tags", args.remote, tip)
+        _git("merge-base", "--is-ancestor", args.generation, tip)
+        if f"tether-claim-v1 ref={ref} " in _git("log", "--format=%B", f"{args.generation}..{tip}"):
+            raise ClaimError("a later claim commit sits on top of this one")
+    except ClaimError:
+        print(
+            f"refusing: {ref} no longer descends from claim {args.generation}; "
+            "releasing would delete a successor's claim",
+            file=sys.stderr,
+        )
+        raise SystemExit(EXIT_SUPERSEDED) from None
+    try:
+        _git("push", "--porcelain", f"--force-with-lease={ref}:{tip}", args.remote, f":{ref}")
+    except ClaimError as exc:
+        # A cloud proxy refuses ref deletion by push and by API alike. Exiting without releasing
+        # is safe: the reaper retires the ref once it has gone quiet with no open pull request.
+        raise ClaimError(f"{exc}; {ref} is left in place for the reaper to retire") from exc
+
+
+def _reserved_in(namespace: str, number: int) -> bool:
+    """Whether ``refs/<namespace>/NNNN`` exists. Fails closed: an unreadable answer is an error."""
+    status, body = _request("GET", f"/repos/{REPO}/git/ref/{namespace}/{number:04d}")
+    if status == 404:
+        return False
+    if status == 200 and isinstance(body, dict):
+        return True
+    raise ClaimError(f"ADR reservation {number:04d} could not be read (HTTP {status})")
 
 
 def _next_adr_number() -> int:
@@ -2290,13 +2470,14 @@ def _next_adr_number() -> int:
     trusted must stop the reservation rather than silently narrow it.
     """
     reserved = set()
-    status, refs = _request("GET", f"/repos/{REPO}/git/matching-refs/{ADR_NAMESPACE}")
-    if status != 200 or not isinstance(refs, list):
-        raise ClaimError("ADR reservations could not be read; refusing to guess a number")
-    for ref in refs:
-        match = ADR_REF_RE.match(ref.get("ref", ""))
-        if match:
-            reserved.add(int(match.group(1)))
+    for namespace in (ADR_NAMESPACE, ADR_PUSH_NAMESPACE):
+        status, refs = _request("GET", f"/repos/{REPO}/git/matching-refs/{namespace}")
+        if status != 200 or not isinstance(refs, list):
+            raise ClaimError("ADR reservations could not be read; refusing to guess a number")
+        for ref in refs:
+            match = ADR_REF_RE.match(ref.get("ref", ""))
+            if match:
+                reserved.add(int(match.group(1)))
 
     status, entries = _request("GET", f"/repos/{REPO}/contents/docs/adr")
     if status != 200 or not isinstance(entries, list):
@@ -2314,20 +2495,27 @@ def _next_adr_number() -> int:
 def _cmd_reserve_adr(args: argparse.Namespace) -> None:
     base = _default_sha()
     candidate = _next_adr_number()
+    push = args.via == "push"
+    mine, other = ADR_PUSH_NAMESPACE, ADR_NAMESPACE
+    if not push:
+        mine, other = other, mine
     for _ in range(args.attempts):
         # Deliberately NOT refs/tags/: hatch-vcs derives the package version from tags, so a
         # non-version tag makes `pip install -e .` fail and turns main red. A custom namespace is
         # the same compare-and-swap on creation, and invisible to every tag consumer.
-        status, _ = _request(
-            "POST",
-            f"/repos/{REPO}/git/refs",
-            {"ref": f"refs/{ADR_NAMESPACE}/{candidate:04d}", "sha": base},
-        )
-        if status == 201:
+        ref = f"refs/{mine}/{candidate:04d}"
+        if push:
+            won = _push_create(args.remote, ref, base, f"reserve: ADR {candidate:04d}") is not None
+        else:
+            status, _ = _request("POST", f"/repos/{REPO}/git/refs", {"ref": ref, "sha": base})
+            if status not in (201, 422):
+                raise ClaimError(f"ADR reservation failed with HTTP {status}")
+            won = status == 201
+        # The two routes write different refs, so each re-reads the other's AFTER its own write:
+        # of two racing reservers, whichever reads last sees both and yields. Gaps are legal.
+        if won and not _reserved_in(other, candidate):
             print(json.dumps({"version": 1, "adr": f"{candidate:04d}", "reserved": True}))
             return
-        if status != 422:
-            raise ClaimError(f"ADR reservation failed with HTTP {status}")
         candidate += 1
     raise ClaimError(f"could not reserve an ADR number in {args.attempts} attempts")
 
@@ -2685,6 +2873,16 @@ def _cmd_doctor(args: argparse.Namespace) -> None:
     print(json.dumps(report, indent=2, sort_keys=True))
 
 
+def _route_arguments(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--via",
+        choices=ROUTES,
+        default="push",
+        help="push (default; works from a cloud session) or api (POST /git/refs)",
+    )
+    parser.add_argument("--remote", default="origin", help="git remote to push the claim to")
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Claim an issue by atomic ref creation.")
     subparsers = parser.add_subparsers(dest="command", required=True)
@@ -2704,21 +2902,24 @@ def _parser() -> argparse.ArgumentParser:
     claim.add_argument("--vendor", choices=VENDORS, required=True)
     claim.add_argument("--owner", default="bioedca", help="login whose approval counts")
     claim.add_argument("--base", help="base SHA; defaults to the current default-branch head")
+    _route_arguments(claim)
     claim.set_defaults(func=_cmd_claim)
 
     check = subparsers.add_parser("check", help="revalidate a claim before an authoritative write")
     check.add_argument("--issue", type=int, required=True)
-    check.add_argument("--generation", type=int, required=True)
+    check.add_argument("--generation", type=_generation_arg, required=True)
     check.set_defaults(func=_cmd_check)
 
     release = subparsers.add_parser("release", help="delete the claim ref and requeue the issue")
     release.add_argument("--issue", type=int, required=True)
-    release.add_argument("--generation", type=int, required=True)
+    release.add_argument("--generation", type=_generation_arg, required=True)
     release.add_argument("--vendor", choices=VENDORS, required=True)
+    release.add_argument("--remote", default="origin", help="git remote a push claim lives on")
     release.set_defaults(func=_cmd_release)
 
     reserve = subparsers.add_parser("reserve-adr", help="atomically reserve the next ADR number")
     reserve.add_argument("--attempts", type=int, default=16)
+    _route_arguments(reserve)
     reserve.set_defaults(func=_cmd_reserve_adr)
 
     doctor = subparsers.add_parser(
