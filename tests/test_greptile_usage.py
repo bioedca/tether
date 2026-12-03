@@ -549,7 +549,7 @@ def test_repo_counts_tether_alone_and_prints_no_seat_balance(
     )
     assert usage.main() == 0
     out = capsys.readouterr().out
-    assert f"(Tether share: 2/{usage.REPO_SHARE})" in out
+    assert f"(Tether share: 2/{usage.EARLIER_SHARE})" in out
     assert "remaining;" not in out and "remaining\n" not in out, "no seat balance from part of it"
     assert "NOT READ" in out
 
@@ -643,8 +643,8 @@ def test_tethers_own_spend_is_printed_against_its_share_of_the_seat(
     monkeypatch.setattr("sys.argv", ["greptile_usage.py", "--cycle", "2026-08"])
     assert usage.main() == 0
     out = capsys.readouterr().out
-    assert usage.REPO_SHARE == 45, "the maintainer set Tether's share at 45 a cycle (ADR-0099)"
-    assert f"(Tether share: 2/{usage.REPO_SHARE})" in out
+    assert usage.share("2026-08") == 45, "Tether's share was 45 a cycle before 2026-12 (ADR-0099)"
+    assert "(Tether share: 2/45)" in out
     assert f"used 3 of {usage.INCLUDED_CREDITS}" in out
 
 
@@ -752,7 +752,7 @@ def test_a_cycle_runs_from_the_17th_to_the_next_17th(
     assert usage.main() == 0
     out = capsys.readouterr().out
     assert "cycle 2026-08-17 to 2026-09-17" in out
-    assert f"(Tether share: {int(counted)}/{usage.REPO_SHARE})" in out
+    assert f"(Tether share: {int(counted)}/{usage.EARLIER_SHARE})" in out
 
 
 @pytest.mark.parametrize(
@@ -836,23 +836,87 @@ def test_fail_over_share_stops_at_the_share_plus_the_grant(
     assert _run(monkeypatch, "2026-11", "--fail-over-share") == code
 
 
-@pytest.mark.parametrize(("spent", "code"), [(44, 0), (45, 1)])
-def test_the_limit_is_forty_five_again_once_the_grant_is_used(
+@pytest.mark.parametrize(("spent", "code"), [(49, 0), (50, 1)])
+def test_the_limit_is_the_whole_seat_once_the_grant_is_used(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], spent: int, code: int
 ) -> None:
-    """95 in November uses the whole grant, so December's limit is the share of 45 alone."""
+    """95 in November uses the whole grant, so December's limit is the seat's 50 alone."""
     monkeypatch.setattr(usage, "_gh", _paged(*_tether({_NOV: 95, _DEC: spent})))
     assert _run(monkeypatch, "2026-12", "--fail-over-share") == code
-    assert "0 of 50 left; limit this cycle 45)" in capsys.readouterr().out
+    assert "0 of 50 left; limit this cycle 50)" in capsys.readouterr().out
 
 
 def test_what_an_earlier_cycle_left_of_the_grant_carries_forward(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """60 in November draws 15, so December may use 45 + 35 = 80."""
-    monkeypatch.setattr(usage, "_gh", _paged(*_tether({_NOV: 60, _DEC: 79})))
+    """60 in November draws 15 above its share of 45, so December may use 50 + 35 = 85."""
+    monkeypatch.setattr(usage, "_gh", _paged(*_tether({_NOV: 60, _DEC: 84})))
     assert _run(monkeypatch, "2026-12", "--fail-over-share") == 0
-    assert "34 used this cycle, 1 of 50 left; limit this cycle 80)" in capsys.readouterr().out
+    assert "34 used this cycle, 1 of 50 left; limit this cycle 85)" in capsys.readouterr().out
+
+
+# --- The whole seat as Tether's share from the 2026-12 cycle on (ADR-0163, #1685) ---
+
+
+@pytest.mark.parametrize(
+    ("month", "expected"),
+    [("2026-10", 45), ("2026-11", 45), ("2026-12", 50), ("2027-01", 50), ("2028-06", 50)],
+)
+def test_the_share_is_the_whole_seat_from_the_2026_12_cycle_on(month: str, expected: int) -> None:
+    assert usage.share(month) == expected
+    assert usage.REPO_SHARE == usage.INCLUDED_CREDITS == 50
+
+
+@pytest.mark.parametrize(("spent", "code"), [(50, 0), (51, 1)])
+def test_november_keeps_its_share_of_45_and_december_takes_the_whole_seat(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], spent: int, code: int
+) -> None:
+    """94 in November draws 49 above 45, as it always did; December's limit is then 50 + 1."""
+    monkeypatch.setattr(usage, "_gh", _paged(*_tether({_NOV: 94, _DEC: spent})))
+    assert _run(monkeypatch, "2026-12", "--fail-over-share") == code
+    out = capsys.readouterr().out
+    assert f"(Tether share: {spent}/50; one-time grant: " in out
+    assert f"{51 - spent} of 50 left; limit this cycle 51)" in out
+
+
+def test_november_still_draws_on_the_grant_above_45(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The cycle before the boundary is counted exactly as before: 50 in it draws 5."""
+    monkeypatch.setattr(usage, "_gh", _paged(*_tether({_NOV: 50})))
+    assert _run(monkeypatch, "2026-11", "--fail-over-share") == 0
+    out = capsys.readouterr().out
+    assert "(Tether share: 50/45; one-time grant: 5 used this cycle, 45 of 50 left;" in out
+    assert "limit this cycle 95)" in out
+
+
+def test_december_draws_on_the_grant_only_above_the_whole_seat(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """50 in December is within the seat, so it draws nothing where 45 would have drawn 5."""
+    monkeypatch.setattr(usage, "_gh", _paged(*_tether({_DEC: 50})))
+    assert _run(monkeypatch, "2026-12", "--fail-over-share") == 0
+    out = capsys.readouterr().out
+    assert "(Tether share: 50/50; one-time grant: 0 used this cycle, 50 of 50 left;" in out
+    assert "limit this cycle 100)" in out
+    assert "by what they spent;" in out, "from 2026-12 the share leaves the others nothing"
+
+
+def test_a_later_cycle_reads_each_earlier_cycle_at_its_own_share(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """January: November's 60 draws 15 (above 45) and December's 60 draws 10 (above 50)."""
+    jan = "2027-01-20T00:00:00Z"
+    monkeypatch.setattr(usage, "_gh", _paged(*_tether({_NOV: 60, _DEC: 60, jan: 1})))
+    assert _run(monkeypatch, "2027-01", "--fail-over-share") == 0
+    assert "0 used this cycle, 25 of 50 left; limit this cycle 75)" in capsys.readouterr().out
+
+
+def test_grant_draws_takes_one_base_for_each_cycle() -> None:
+    assert usage.grant_draws([50, 50], [45, 50]) == [5, 0]
+    assert usage.grant_draws([60, 60], 50) == [10, 10]
+    with pytest.raises(ValueError, match="one base for each cycle"):
+        usage.grant_draws([50, 50], [45])
 
 
 def test_a_cycle_before_the_grant_has_the_share_alone(
@@ -938,7 +1002,7 @@ def test_with_the_whole_seat_the_grant_is_drawn_by_the_seat(
     _others(prs, reviews, {_NOV: 20})
     monkeypatch.setattr(usage, "_gh", _paged(prs, reviews))
     assert _seat(monkeypatch, "2026-12") == 0
-    assert "40 of 50 left; limit this cycle 85)" in capsys.readouterr().out
+    assert "40 of 50 left; limit this cycle 90)" in capsys.readouterr().out
 
 
 def test_tether_alone_says_the_grant_left_can_read_high(
