@@ -46,11 +46,13 @@ TITLE = "Review dashboard"
 MARKER = "<!-- tether-review-dashboard -->"
 #: A charter issue carries this line in its body, and only `MAINTAINER`'s issues count.
 CHARTER_MARKER = "<!-- tether-sprint-charter -->"
+CHARTER_LINE = re.compile(rf"^[ \t]*{re.escape(CHARTER_MARKER)}[ \t]*$", re.M)
 BOT = "github-actions[bot]"
 BIN = Path(__file__).resolve().parent
 #: CodeRabbit's "Read permitted credit balances" (Context7 /websites/coderabbit_ai, 2026-12-03):
 #: `prepaid` and `legacyCli`, each `state` `available` with its figures, or `unavailable` with a
-#: `reason`, which is unknown, not zero.
+#: `reason`, which is unknown, not zero. Only numeric fields are shown: the issue is public, and a
+#: string field the API adds later is not published unread.
 CREDITS_URL = "https://api.coderabbit.ai/v1/credits"
 CREDIT_KINDS = (("prepaid", "prepaid"), ("legacyCli", "legacy CLI"))
 #: The Greptile count reads two API calls for each pull request Greptile touched this cycle, so it
@@ -149,7 +151,7 @@ def read_charters() -> dict:
                 {"number": it["number"], "title": it.get("title") or "", "body": it["body"]}
                 for it in items
                 if isinstance(it, dict) and "pull_request" not in it
-                if CHARTER_MARKER in (it.get("body") or "")
+                if CHARTER_LINE.search(it.get("body") or "")
             ]
             if len(items) < 100:
                 return {"charters": sorted(found, key=lambda it: it["number"])}
@@ -333,7 +335,7 @@ def render(inputs: dict) -> str:
             figures = [
                 f"{name} {value}"
                 for name, value in sorted(balance.items())
-                if name != "state" and isinstance(value, (int, float, str))
+                if isinstance(value, (int, float)) and not isinstance(value, bool)
             ]
             out.append(f"- {label}: {_text(', '.join(figures) or 'available, with no figures')}")
         elif isinstance(balance, dict) and balance.get("state") == "unavailable":

@@ -74,7 +74,7 @@ def _inputs(**overrides) -> dict:
         "greptile": {"lines": GREPTILE_LINES, "at": NOW},
         "credits": {
             "balances": {
-                "prepaid": {"state": "available", "remaining": 12, "granted": 50},
+                "prepaid": {"state": "available", "remaining": 12, "granted": 50, "org": "x@y"},
                 "legacyCli": {"state": "unavailable", "reason": "not_available"},
             }
         },
@@ -101,7 +101,7 @@ def test_the_body_shows_every_line_of_business_from_recorded_inputs() -> None:
     assert "<!-- greptile-counted 2026-12-03T04:07:02Z -->" in body
     assert "used 94 of 50 included plus 50 of the one-time grant; 6 remaining" in body
     # CodeRabbit's credits, available and not.
-    assert "- prepaid: granted 50, remaining 12" in body
+    assert "- prepaid: granted 50, remaining 12\n" in body, "numbers only: the issue is public"
     assert "- legacy CLI: unreadable (not_available)" in body
     # The open charters and their issues.
     assert "- #1690 Sprint A1: imaging. Issues: #1695, #1696" in body
@@ -125,6 +125,18 @@ def test_each_unreadable_source_says_so_and_the_rest_still_renders() -> None:
     assert "- legacy CLI: unreadable (the CODERABBIT_API_KEY secret is not set)" in body
     assert "Unreadable: the open issues could not be listed (502)" in body
     assert "None open." not in body
+
+
+def test_only_a_marker_on_a_line_of_its_own_makes_a_charter(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    issues = [
+        {"number": 1, "title": "a", "body": f"intro\n  {dash.CHARTER_MARKER}\n#5"},
+        {"number": 2, "title": "b", "body": f"Should charters carry {dash.CHARTER_MARKER}? #6"},
+        {"number": 3, "title": "c", "body": dash.CHARTER_MARKER, "pull_request": {}},
+    ]
+    monkeypatch.setattr(dash, "gh", lambda *a, **k: issues)
+    assert [c["number"] for c in dash.read_charters()["charters"]] == [1]
 
 
 def test_a_project_that_cannot_be_read_is_unreadable_not_none() -> None:
