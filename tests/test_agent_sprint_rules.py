@@ -34,8 +34,27 @@ RULE_FILES = sorted(
         *(_REPO / "docs" / "agents").rglob("*.md"),
         *(_REPO / ".agents").rglob("*.md"),
         *(_REPO / ".claude").rglob("*.md"),
+        *(_REPO / "docs" / "agents").rglob("*.txt"),
+        *(_REPO / ".agents").rglob("*.yaml"),
     }
 )
+
+#: The rule files that state the `bioedca` rule themselves (#1682's sweep). The rest point to these.
+STATES_THE_BIOEDCA_RULE = (
+    "AGENTS.md",
+    "CONTRIBUTING.md",
+    "docs/PRD.md",
+    "docs/agents/projects/README.md",
+    "docs/agents/projects/instructions.txt",
+)
+_BIOEDCA_RULE = re.compile(
+    r"every\s+push,\s+merge,\s+comment\s+and\s+approval\s+on\s+the\s+repository\s+goes\s+"
+    r"through\s+`?bioedca`?|everything\s+on\s+github\s+goes\s+through\s+bioedca",
+    re.IGNORECASE,
+)
+#: What the rule replaced: a separate agent account (#1673's `bioedcam`), and auto-merge armed by
+#: an agent rather than a merge-queue join under the maintainer's authority.
+_OTHER_ACTOR = re.compile(r"\bbioedcam\b|\barm(?:s|ed|ing)?\s+auto-?merge", re.IGNORECASE)
 
 #: The retired rule, in the spellings it was written in. Whitespace, including a line break, may
 #: fall anywhere between the words.
@@ -77,3 +96,18 @@ def test_the_pr_template_asks_once_for_the_merge_authority() -> None:
     template = (_REPO / ".github" / "pull_request_template.md").read_text(encoding="utf-8")
     bullets = re.findall(r"^- Merge authority:", template, flags=re.MULTILINE)
     assert len(bullets) == 1, f"expected one '- Merge authority:' field, found {len(bullets)}"
+
+
+def test_the_rule_files_that_state_the_bioedca_rule_still_state_it() -> None:
+    for name in STATES_THE_BIOEDCA_RULE:
+        text = (_REPO / name).read_text(encoding="utf-8")
+        assert _BIOEDCA_RULE.search(text), f"{name} no longer states the bioedca rule"
+
+
+def test_no_rule_file_asks_another_account_or_an_armed_auto_merge_to_act() -> None:
+    found = [
+        f"{path.relative_to(_REPO).as_posix()}: {match.group(0)!r}"
+        for path in RULE_FILES
+        for match in _OTHER_ACTOR.finditer(path.read_text(encoding="utf-8"))
+    ]
+    assert not found, f"these rule files ask someone other than bioedca to act: {found}"

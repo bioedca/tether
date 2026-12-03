@@ -1,0 +1,56 @@
+# SPDX-FileCopyrightText: 2026 The Tether Authors
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Fails when two open sprint charters overlap: their fences, the issues they list, or the files a
+# charter pull request touches inside the other charter's fence (#1682, ADR-0163). The logic is
+# .agents/bin/fence_check.py, tested offline in tests/test_fence_check.py. It runs on every pull
+# request and passes at once on one that closes no charter's issue, and on each charter issue as it
+# is opened or edited, so an overlapping fence is red before any thread claims under it. It writes
+# nothing and is not a required check.
+name: fence-check
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, edited]
+  issues:
+    types: [opened, reopened, edited]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fence-check-${{ github.event.pull_request.number || github.event.issue.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  fence-check:
+    name: fence-check
+    # An issue event runs only for a charter issue the maintainer opened.
+    if: >-
+      ${{ github.event_name != 'issues' || (github.event.issue.user.login == 'bioedca'
+      && contains(github.event.issue.body, '<!-- tether-sprint-charter -->')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # Least privilege, stated per scope:
+    #   contents: read        check out the script
+    #   issues: read          list the open charter issues
+    #   pull-requests: read   the pull request's body and changed files
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Check the charters for overlap
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR: ${{ github.event.pull_request.number }}
+        run: python .agents/bin/fence_check.py ${PR:+--pr "$PR"}
