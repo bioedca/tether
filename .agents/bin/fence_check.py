@@ -40,7 +40,10 @@ FENCE_HEADING = re.compile(r"^#{1,6}[ \t]+Fence\b.*$", re.M | re.I)
 NEXT_HEADING = re.compile(r"^#{1,6}[ \t]", re.M)
 GLOB_ITEM = re.compile(r"^[ \t]*[-*][ \t]+`([^`\s]+)`", re.M)
 ISSUE_REF = re.compile(r"(?<![\w/])#(\d+)\b")
-CLOSES = re.compile(r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?\s+#(\d+)\b", re.I)
+#: A closing keyword before `#N` or `bioedca/tether#N`; another repository's issue never matches.
+CLOSES = re.compile(
+    rf"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?\s+(?:{re.escape(REPO)})?#(\d+)\b", re.I
+)
 
 
 class Unreadable(RuntimeError):
@@ -182,14 +185,19 @@ def read_pr(number: int) -> dict:
     if not isinstance(pull, dict):
         raise Unreadable(f"pull request #{number} is not an object")
     files: list[str] = []
+    listed = 0
     for page in range(1, 31):
         batch = gh(f"repos/{REPO}/pulls/{number}/files?per_page=100&page={page}")
         if not isinstance(batch, list):
             raise Unreadable(f"the files of #{number} are not a list")
         # A rename touches both paths: moving a file out of a fence removes it from that fence.
         files += [p for f in batch for p in (f.get("previous_filename"), f["filename"]) if p]
+        listed += len(batch)
         if len(batch) < 100:
             break
+    if listed < pull.get("changed_files", 0):
+        # GitHub lists at most 3000 files; a partial list is unread, never a clean one.
+        raise Unreadable(f"#{number} changes {pull['changed_files']} files; {listed} were listed")
     closes = {int(n) for n in CLOSES.findall(pull.get("body") or "")}
     return {"number": number, "closes": closes, "files": files}
 

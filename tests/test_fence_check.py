@@ -82,7 +82,7 @@ def test_a_charter_pr_touching_the_other_fence_is_an_overlap() -> None:
 
 def test_a_rename_out_of_the_other_fence_is_an_overlap(monkeypatch) -> None:
     moved = {"filename": "src/tether/io/moved.py", "previous_filename": "src/tether/gui/shell.py"}
-    answers = {"repos/bioedca/tether/pulls/1901": {"body": "Closes #1662"}}
+    answers = {"repos/bioedca/tether/pulls/1901": {"body": "Closes #1662", "changed_files": 1}}
 
     def fake_gh(path: str) -> object:
         return answers.get(path, [moved])
@@ -93,6 +93,20 @@ def test_a_rename_out_of_the_other_fence_is_an_overlap(monkeypatch) -> None:
     assert fc.overlaps([GUI, IMPORT], pr) == [
         "PR #1901 (charter #1801) touches `src/tether/gui/shell.py`, inside charter #1800's fence"
     ]
+
+
+def test_a_closing_reference_qualified_by_this_repository_counts(monkeypatch) -> None:
+    body = "Fixes bioedca/tether#1504, fixes other/repo#1656, closes #1700"
+    monkeypatch.setattr(fc, "gh", lambda path: {"body": body} if path.endswith("/1902") else [])
+    assert fc.read_pr(1902)["closes"] == {1504, 1700}
+
+
+def test_a_truncated_file_list_is_unreadable(monkeypatch) -> None:
+    page = [{"filename": f"docs/f{i}.md"} for i in range(100)]
+    pull = {"body": "Closes #1504", "changed_files": 3001}
+    monkeypatch.setattr(fc, "gh", lambda path: pull if path.endswith("/1903") else page)
+    with pytest.raises(fc.Unreadable, match="changes 3001 files; 3000 were listed"):
+        fc.read_pr(1903)
 
 
 def test_a_fence_that_cannot_be_read_fails_closed() -> None:
