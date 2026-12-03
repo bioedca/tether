@@ -46,7 +46,7 @@ TITLE = "Review dashboard"
 MARKER = "<!-- tether-review-dashboard -->"
 #: A charter issue carries this line in its body, and only `MAINTAINER`'s issues count.
 CHARTER_MARKER = "<!-- tether-sprint-charter -->"
-CHARTER_LINE = re.compile(rf"^[ \t]*{re.escape(CHARTER_MARKER)}[ \t]*$", re.M)
+CHARTER_LINE = re.compile(rf"^[ \t]*{re.escape(CHARTER_MARKER)}[ \t]*\r?$", re.M)
 BOT = "github-actions[bot]"
 BIN = Path(__file__).resolve().parent
 #: CodeRabbit's "Read permitted credit balances" (Context7 /websites/coderabbit_ai, 2026-12-03):

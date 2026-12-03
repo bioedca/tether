@@ -134,9 +134,11 @@ def test_only_a_marker_on_a_line_of_its_own_makes_a_charter(
         {"number": 1, "title": "a", "body": f"intro\n  {dash.CHARTER_MARKER}\n#5"},
         {"number": 2, "title": "b", "body": f"Should charters carry {dash.CHARTER_MARKER}? #6"},
         {"number": 3, "title": "c", "body": dash.CHARTER_MARKER, "pull_request": {}},
+        # The web form saves CRLF (Codex P2 on #1690).
+        {"number": 4, "title": "d", "body": f"Intro\r\n{dash.CHARTER_MARKER}\r\nIssues: #123"},
     ]
     monkeypatch.setattr(dash, "gh", lambda *a, **k: issues)
-    assert [c["number"] for c in dash.read_charters()["charters"]] == [1]
+    assert [c["number"] for c in dash.read_charters()["charters"]] == [1, 4]
 
 
 def test_a_project_that_cannot_be_read_is_unreadable_not_none() -> None:
