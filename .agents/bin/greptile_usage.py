@@ -21,11 +21,13 @@ The count runs by **cycle**, not calendar month: a cycle starts on the 17th of a
 UTC and ends when the 17th of the next month starts (ADR-0099). ``--cycle 2026-11`` is the cycle
 that starts on 2026-11-17; the default is the cycle running now.
 
-Tether's limit in a cycle is its share of 45 plus what is left of a one-time grant of 50 (ADR-0142).
-Each cycle from the grant on draws on it what Tether used above 45, so a run counts the earlier
-cycles of the grant too. ``--fail-over-share`` exits 1 at that limit, and a worker then takes the
-CodeRabbit fallback. ``--kind PR`` prints whether a pull request is ``code``, which takes a Greptile
-review, or ``docs/test-only``, which a clean Codex review closes alone.
+Tether's limit in a cycle is its share plus what is left of a one-time grant of 50 (ADR-0142).
+Tether has priority on the whole seat (ADR-0163), so from the cycle ``2026-12`` on its share is all
+50 included credits; the cycles before it keep ADR-0142's share of 45, so the grant they drew is not
+recomputed. Each cycle from the grant on draws on it what Tether used above that cycle's share, so a
+run counts the earlier cycles of the grant too. ``--fail-over-share`` exits 1 at that limit, and a
+worker then takes the CodeRabbit fallback. ``--kind PR`` prints whether a pull request is ``code``,
+which takes a Greptile review, or ``docs/test-only``, which a clean Codex review closes alone.
 
 **This is a proxy, not an invoice**, and it is written to fail toward over-counting rather than
 under-counting, because the expensive mistake is believing there is budget left when there is not:
@@ -76,16 +78,26 @@ INCLUDED_CREDITS = 50
 #: every month on the 17th"; ADR-0099).
 CYCLE_DAY = 17
 
-#: Tether's share of the seat in one cycle, set by the maintainer (ADR-0099, which raised the 15 of
-#: ADR-0069). Every Greptile review on Tether draws on it. `--fail-over-share` exits 1 once it and
-#: what is left of `GRANT_CREDITS` are used; a worker `AGENTS.md` §Review sends here does not ask
-#: Greptile then, and takes the CodeRabbit fallback (ADR-0142).
-REPO_SHARE = 45
+#: Tether's share of the seat in one cycle from `WHOLE_SEAT_CYCLE` on: the whole seat, since Tether
+#: has priority on all of it (ADR-0163, which replaced the share ADR-0099 and ADR-0142 set). Every
+#: Greptile review on Tether draws on it. `--fail-over-share` exits 1 once it and what is left of
+#: `GRANT_CREDITS` are used; a worker `AGENTS.md` §Review sends here does not ask Greptile then, and
+#: takes the CodeRabbit fallback (ADR-0142). Where the whole seat is read, the seat's own balance
+#: still stops it first when the other repositories have spent some of the 50.
+REPO_SHARE = INCLUDED_CREDITS
+
+#: The first cycle with `REPO_SHARE`: the one that starts on 2026-12-17 (ADR-0163).
+WHOLE_SEAT_CYCLE = "2026-12"
+
+#: Tether's share in the cycles before `WHOLE_SEAT_CYCLE` (ADR-0099, ADR-0142). Kept so the grant
+#: those cycles drew, and so the grant left, is not recomputed for cycles already spent.
+EARLIER_SHARE = 45
 
 #: The one-time grant of Greptile reviews for Tether, outside its share (the maintainer, 2026-11-19
 #: 00:33Z: "We now have 50 new Greptile reviews, they all can be used on tether, separate from the
 #: usual 45 monthly quota"; one-time, #1316 decision 2). In each cycle from `GRANT_CYCLE` on,
-#: Tether's credits above `REPO_SHARE` draw on it; once it is used, the limit is `REPO_SHARE` again.
+#: Tether's credits above that cycle's `share` draw on it; once it is used, the limit is the share
+#: alone again.
 GRANT_CREDITS = 50
 
 #: The cycle the grant was made in: the one that starts on 2026-11-17 (ADR-0142).
@@ -208,19 +220,32 @@ def _next_month(month: str) -> str:
     return f"{year + 1:04d}-01" if number == 12 else f"{year:04d}-{number + 1:02d}"
 
 
-def grant_draws(used_by_cycle: list[int], base: int = REPO_SHARE) -> list[int]:
+def share(month: str) -> int:
+    """Tether's share of the seat in the cycle that starts in ``month`` (ADR-0163).
+
+    The whole seat from `WHOLE_SEAT_CYCLE` on, and `EARLIER_SHARE` before it, so a cycle already
+    spent keeps the arithmetic it was counted under.
+    """
+    return REPO_SHARE if month >= WHOLE_SEAT_CYCLE else EARLIER_SHARE
+
+
+def grant_draws(used_by_cycle: list[int], base: int | list[int]) -> list[int]:
     """What was drawn on the one-time grant in each cycle, from `GRANT_CYCLE` on, in order.
 
-    A cycle draws its credits above ``base``, and never more than the grant has left, so the draws
-    add up to `GRANT_CREDITS` at most and every cycle after that has the limit of 45 alone. With the
+    A cycle draws its credits above its ``base``, and never more than the grant has left, so the
+    draws add up to `GRANT_CREDITS` at most and every cycle after that has its share alone. With the
     whole seat read, ``base`` is the seat's `INCLUDED_CREDITS` and the counts are the seat's: on
     Greptile's usage page the grant is credit on the seat, drawn once the included 50 are used,
-    whichever repository spends it. With Tether alone, ``base`` is `REPO_SHARE`, which assumes the
-    other repositories keep within the 5 the share leaves them.
+    whichever repository spends it. With Tether alone, ``base`` lists each cycle's `share`, which
+    assumes the other repositories keep within what the share leaves them: 5 before
+    `WHOLE_SEAT_CYCLE`, and nothing from it on.
     """
+    bases = base if isinstance(base, list) else [base] * len(used_by_cycle)
+    if len(bases) != len(used_by_cycle):
+        raise ValueError("grant_draws needs one base for each cycle")
     left, draws = GRANT_CREDITS, []
-    for used in used_by_cycle:
-        draw = min(left, max(0, used - base))
+    for used, floor in zip(used_by_cycle, bases, strict=True):
+        draw = min(left, max(0, used - floor))
         draws.append(draw)
         left -= draw
     return draws
@@ -496,19 +521,22 @@ def main() -> int:
         return EXIT_UNKNOWN
 
     # The grant: what was drawn on it in the cycles before this one, each read whole like this one -
-    # the seat's credits above its 50 where the whole seat is read, Tether's above 45 where only
-    # Tether is. A past cycle can read low (ADR-0099: a summary edited later counts in the later
-    # cycle), and the dashboard settles it.
+    # the seat's credits above its 50 where the whole seat is read, Tether's above that cycle's
+    # share where only Tether is (45 before 2026-12, the whole 50 from it on; ADR-0163). A past
+    # cycle can read low (ADR-0099: a summary edited later counts in the later cycle), and the
+    # dashboard settles it.
     granted = month >= GRANT_CYCLE and TETHER in selected
     used = sum(per_repo.values())
     grant_before = drawn = 0
     if granted:
         earlier: list[int] = []
+        cycles: list[str] = []
         past = GRANT_CYCLE
         try:
             while past < month:
                 counted = REPOS if whole_seat else (TETHER,)
                 earlier.append(sum(_credits(repo, *_cycle(past))[0] for repo in counted))
+                cycles.append(past)
                 past = _next_month(past)
         except Unreadable as exc:
             print(f"error: cannot count the grant - {exc}", file=sys.stderr)
@@ -517,10 +545,11 @@ def main() -> int:
         if whole_seat:
             draws = grant_draws([*earlier, used], INCLUDED_CREDITS)
         else:
-            draws = grant_draws([*earlier, per_repo[TETHER]])
+            draws = grant_draws([*earlier, per_repo[TETHER]], [share(c) for c in [*cycles, month]])
         grant_before = GRANT_CREDITS - sum(draws[:-1])
         drawn = draws[-1]
-    limit = REPO_SHARE + grant_before
+    tether_share = share(month)
+    limit = tether_share + grant_before
 
     # The seat holds its included 50 and what is left of the grant (ADR-0142).
     left = INCLUDED_CREDITS + grant_before - used
@@ -537,23 +566,25 @@ def main() -> int:
         # unread repositories spent. The maintainer reconciles the seat in Settings -> Usage.
         print(f"  seat total NOT READ: counted {', '.join(selected)} only")
         if granted:
+            slack = INCLUDED_CREDITS - tether_share
+            past = f" past {slack}" if slack else ""
             print(
                 "  the other repositories draw on the grant too once the seat's 50 are used, so"
-                "\n  the grant left below reads HIGH by what they spent past 5; Settings -> Usage"
+                f"\n  the grant left below reads HIGH by what they spent{past}; Settings -> Usage"
                 "\n  shows the seat's credits left, and the lower figure governs"
             )
     print()
     for repo in selected:
-        share = ""
+        note = ""
         if repo == TETHER:
-            share = f"  (Tether share: {per_repo[repo]}/{REPO_SHARE})"
+            note = f"  (Tether share: {per_repo[repo]}/{tether_share})"
             if granted:
-                share = (
-                    f"  (Tether share: {per_repo[repo]}/{REPO_SHARE}; one-time grant: {drawn} "
+                note = (
+                    f"  (Tether share: {per_repo[repo]}/{tether_share}; one-time grant: {drawn} "
                     f"used this cycle, {grant_before - drawn} of {GRANT_CREDITS} left; "
                     f"limit this cycle {limit})"
                 )
-        print(f"  {repo:<26} {per_repo[repo]:>2} credit(s) over {prs[repo]} PR(s){share}")
+        print(f"  {repo:<26} {per_repo[repo]:>2} credit(s) over {prs[repo]} PR(s){note}")
 
     if detail:
         print("\n  spent on:")
