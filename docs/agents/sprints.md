@@ -84,3 +84,21 @@ An approved charter authorizes merging each pull request that closes one of its 
 inside the fence and clears §Review at the head being merged. Three kinds still need their own desk
 card at the head: a §5 schema change, a new ADR, and the human sign-offs in §Review. Outside a
 charter, merge authority is per pull request, as before.
+
+## The review dashboard
+
+`review-dashboard.yml` rewrites one pinned issue, titled `Review dashboard`, every 30 minutes,
+through `review_dashboard.py` beside the other agent tools. It shows the CodeRabbit queue in turn
+order with each pull request's project, the pace, allowance and next slot as `cr_next_free.py`
+reads them, Tether's Greptile credits and limit as `greptile_usage.py` counts them (recounted once
+an hour), the CodeRabbit account's credit balances, and the open charters. It is a view and decides
+nothing: the scripts it reads stay the answer, and a line that says unreadable is unknown, never
+zero.
+
+- **A charter is found by its marker.** An open issue that `bioedca` opened and whose body holds
+  the line `<!-- tether-sprint-charter -->` is a charter, and every `#N` in its body is one of its
+  issues. A queued pull request's project is the charter listing an issue it closes.
+- **CodeRabbit credits need the `CODERABBIT_API_KEY` Actions secret**, set by the maintainer from
+  a key whose role can read Subscription and Billing. Without it the line says the secret is
+  missing, and CodeRabbit's own `unavailable` answers show with their reason.
+- To see the body without writing it: `<py> .agents/bin/review_dashboard.py --dry-run`.

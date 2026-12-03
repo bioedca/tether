@@ -1,0 +1,71 @@
+# SPDX-FileCopyrightText: 2026 The Tether Authors
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Keeps one pinned issue, "Review dashboard", current with the CodeRabbit queue and each queued
+# pull request's sprint project, Tether's Greptile credits, CodeRabbit's pace, allowance and
+# account credits, and the open sprint charters (#1681). The logic is
+# .agents/bin/review_dashboard.py, tested offline in tests/test_review_dashboard.py; a source it
+# cannot read shows as unreadable on its own line, and only a failure to write the issue fails the
+# run, which the report job then raises.
+#
+# CODERABBIT_API_KEY is an Actions secret the maintainer adds. Without it the credits line says so.
+name: review-dashboard
+
+on:
+  schedule:
+    # Every 30 minutes, off the hour, which is when most scheduled jobs start.
+    - cron: "7,37 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  # Two runs would both open the issue when none exists yet. Never cancel a write mid-way.
+  group: review-dashboard
+  cancel-in-progress: false
+
+jobs:
+  review-dashboard:
+    name: review-dashboard
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # Least privilege, stated per scope:
+    #   contents: read        fetch the queue refs (review-queue/*, review-slot/*); nothing pushes
+    #   issues: write         open, rewrite and pin the dashboard issue; read the charters
+    #   pull-requests: read   the open pull requests and their bodies
+    #   checks: read          each open head's CodeRabbit check run
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: read
+      checks: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Rewrite the dashboard
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CODERABBIT_API_KEY: ${{ secrets.CODERABBIT_API_KEY }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: python .agents/bin/review_dashboard.py
+
+  report:
+    # A failed scheduled run opens or updates one issue, and the next pass says so (#697). The
+    # called workflow decides the event (never a pull request).
+    needs: review-dashboard
+    if: ${{ !cancelled() }}
+    permissions:
+      actions: read
+      contents: read
+      issues: write
+    uses: ./.github/workflows/scheduled-failure.yml
+    with:
+      job-name: review-dashboard
+      result: ${{ needs.review-dashboard.result }}
