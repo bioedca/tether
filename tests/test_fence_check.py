@@ -80,6 +80,21 @@ def test_a_charter_pr_touching_the_other_fence_is_an_overlap() -> None:
     ]
 
 
+def test_a_rename_out_of_the_other_fence_is_an_overlap(monkeypatch) -> None:
+    moved = {"filename": "src/tether/io/moved.py", "previous_filename": "src/tether/gui/shell.py"}
+    answers = {"repos/bioedca/tether/pulls/1901": {"body": "Closes #1662"}}
+
+    def fake_gh(path: str) -> object:
+        return answers.get(path, [moved])
+
+    monkeypatch.setattr(fc, "gh", fake_gh)
+    pr = fc.read_pr(1901)
+    assert pr["files"] == ["src/tether/gui/shell.py", "src/tether/io/moved.py"]
+    assert fc.overlaps([GUI, IMPORT], pr) == [
+        "PR #1901 (charter #1801) touches `src/tether/gui/shell.py`, inside charter #1800's fence"
+    ]
+
+
 def test_a_fence_that_cannot_be_read_fails_closed() -> None:
     with pytest.raises(fc.Unreadable, match="no Fence heading"):
         fc.fence_of("<!-- tether-sprint-charter -->\n\nIssues: #1\n")

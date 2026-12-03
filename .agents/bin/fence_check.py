@@ -186,7 +186,8 @@ def read_pr(number: int) -> dict:
         batch = gh(f"repos/{REPO}/pulls/{number}/files?per_page=100&page={page}")
         if not isinstance(batch, list):
             raise Unreadable(f"the files of #{number} are not a list")
-        files += [f["filename"] for f in batch]
+        # A rename touches both paths: moving a file out of a fence removes it from that fence.
+        files += [p for f in batch for p in (f.get("previous_filename"), f["filename"]) if p]
         if len(batch) < 100:
             break
     closes = {int(n) for n in CLOSES.findall(pull.get("body") or "")}
