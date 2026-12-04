@@ -404,6 +404,10 @@ def test_an_unknown_write_time_waits_the_whole_interval(monkeypatch: pytest.Monk
 
     monkeypatch.setattr(dash, "gh", refuse)
     assert dash.wait_for_interval(dash.fresh(stale), later) == dash.MIN_INTERVAL
+    # An answer that is not this issue is not a REST read of it (CodeRabbit on #1696).
+    for answer in ({}, [], {"number": 5, "updated_at": "2026-12-03T04:30:00Z"}):
+        monkeypatch.setattr(dash, "gh", lambda *a, answer=answer, **k: answer)
+        assert dash.wait_for_interval(dash.fresh(stale), later) == dash.MIN_INTERVAL, answer
     current = {"number": 4, "body": "new", "updated_at": "2026-12-03T04:30:00Z"}
     monkeypatch.setattr(dash, "gh", lambda *a, **k: current)
     assert dash.fresh(stale) is current

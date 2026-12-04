@@ -446,7 +446,7 @@ def fresh(issue: dict | None) -> dict | None:
         current = gh(f"repos/{REPO}/issues/{issue['number']}")
     except Unreadable:
         current = None
-    if isinstance(current, dict):
+    if isinstance(current, dict) and current.get("number") == issue.get("number"):
         return current
     return {key: value for key, value in issue.items() if key != "updated_at"}
 
