@@ -346,7 +346,7 @@ def test_a_native_fit_records_no_map_file(tmp_path) -> None:
 def test_save_map_writes_the_format_version(fitted) -> None:
     _reg_map, map_file = fitted
     with np.load(map_file, allow_pickle=False) as data:
-        assert int(data["format_version"]) == MAP_FORMAT_VERSION == 2
+        assert int(data["format_version"]) == MAP_FORMAT_VERSION == 3
 
 
 def _rewrite(src: Path, dst: Path, **changes) -> Path:
@@ -560,10 +560,15 @@ def test_map_create_writes_a_map_where_there_are_no_hard_links(monkeypatch, tmp_
         main(["map", "create", str(_write_beads(tmp_path / "beads.tif")), "-o", str(output)]) == 0
     )
     assert load_map(output).n_control_points == 9
+    # The report (#918) is published as the map is, under a writer lock of its own.
     assert sorted(p.name for p in tmp_path.iterdir()) == [
         "beads.tif",
+        "copied.json",
+        _GUARD("copied.json"),
         "copied.npz",
         _GUARD("copied.npz"),
+        "copied.png",
+        _GUARD("copied.png"),
     ]
 
 

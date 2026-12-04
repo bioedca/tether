@@ -1,8 +1,10 @@
 # SPDX-FileCopyrightText: 2026 The Tether Authors <bioedca@u.northwestern.edu>
 # SPDX-License-Identifier: GPL-3.0-or-later
-# merge-queue (#1267, ADR-0135, docs/maintainers/merge-queue.md): MERGE_QUEUE_MODE off ends the
-# run in `mode`; observe builds the `mq/pr-N` candidates and writes no status, comment, label or
-# merge. The App token writes, because an event GITHUB_TOKEN causes starts no run.
+# merge-queue (#1267, #1268, ADR-0135, docs/maintainers/merge-queue.md): MERGE_QUEUE_MODE off ends
+# the run in `mode`; observe builds the `mq/pr-N` candidates and writes no status, comment, label
+# or merge; on also judges the candidates, merges the front of the train and removes. The App
+# token writes, because an event GITHUB_TOKEN causes starts no run. A join can also come from a
+# pull request comment by the maintainer (#1679), since a cloud session cannot dispatch.
 name: merge-queue
 
 on:
@@ -18,6 +20,8 @@ on:
     branches: ["mq/**"]
   push:
     branches: [main]
+  issue_comment:
+    types: [created] # a join command; only `screen` runs for an account other than the maintainer
   schedule:
     - cron: "23 * * * *" # a safety net for a dropped event
 
@@ -29,6 +33,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}
+    # Every comment on every issue starts this workflow; only a join command on a pull request
+    # goes past here.
+    if: >-
+      ${{ github.event_name != 'issue_comment' || (github.event.issue.pull_request &&
+      startsWith(github.event.comment.body, '/merge-queue join')) }}
     outputs:
       mode: ${{ steps.mode.outputs.mode }}
     steps:
@@ -46,7 +55,6 @@ jobs:
           mode = env.get("MODE", "").strip() or "off"
           problems = {
               f"MERGE_QUEUE_MODE is {mode!r}; use off, observe or on": mode not in ("off", "observe", "on"),
-              "MERGE_QUEUE_MODE=on needs part 2 (#1268); use observe until it lands": mode == "on",
               f"the queue runs only from main, not {env.get('REF')!r}": env.get("REF") != "refs/heads/main",
           }
           # Off wins: a run that writes nothing may come from any ref.
@@ -59,18 +67,47 @@ jobs:
           with Path(env["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as output:
               output.write(f"mode={mode}\n")
 
-  record:
+  screen:
     needs: mode
+    # Any account can comment, so this job holds no secret, makes no token and calls no API. It
+    # refuses an author other than the maintainer, failing and saying why on the run page.
     if: >-
-      ${{ needs.mode.outputs.mode == 'observe' && github.event_name == 'workflow_dispatch' &&
-      (inputs.action == 'join' || inputs.action == 'leave') }}
+      ${{ (needs.mode.outputs.mode == 'observe' || needs.mode.outputs.mode == 'on') &&
+      github.event_name == 'issue_comment' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check the author
+        env:
+          AUTHOR: ${{ github.event.comment.user.login }}
+          AUTHOR_ID: ${{ github.event.comment.user.id }}
+        run: |
+          set -euo pipefail
+          python3 scripts/merge_queue.py --repo "$GITHUB_REPOSITORY" screen --author "$AUTHOR" --author-id "$AUTHOR_ID"
+
+  record:
+    needs: [mode, screen]
+    # A comment reaches the App key only after `screen` passed, and only from the maintainer's
+    # login and account id, checked here again so that this job never trusts the script alone.
+    if: >-
+      ${{ !cancelled() && needs.mode.result == 'success' &&
+      (needs.mode.outputs.mode == 'observe' || needs.mode.outputs.mode == 'on') &&
+      ((github.event_name == 'workflow_dispatch' &&
+      (inputs.action == 'join' || inputs.action == 'leave')) ||
+      (github.event_name == 'issue_comment' && needs.screen.result == 'success' &&
+      github.event.comment.user.login == 'bioedca' && github.event.comment.user.id == 131809205)) }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment: merge-queue
     permissions:
       contents: read
     concurrency:
-      group: merge-queue-pr-${{ inputs.pr }}
+      group: merge-queue-pr-${{ inputs.pr || github.event.issue.number }}
       cancel-in-progress: false
       queue: max # keep every waiting join and leave, in order
     steps:
@@ -79,6 +116,7 @@ jobs:
           persist-credentials: false
       - name: Make the App token
         id: app
+        if: ${{ github.event_name == 'workflow_dispatch' }}
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
         with:
           client-id: ${{ vars.MERGE_QUEUE_APP_CLIENT_ID }}
@@ -86,16 +124,33 @@ jobs:
           permission-contents: write
           permission-workflows: write
           permission-pull-requests: read
+      - name: Make the App token (comment)
+        id: app_comment
+        if: ${{ github.event_name == 'issue_comment' }}
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with:
+          client-id: ${{ vars.MERGE_QUEUE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.MERGE_QUEUE_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-workflows: write
+          permission-pull-requests: write # the reply to the comment
       - name: Join or leave
         env:
-          GH_TOKEN: ${{ steps.app.outputs.token }}
+          GH_TOKEN: ${{ steps.app.outputs.token || steps.app_comment.outputs.token }}
+          EVENT: ${{ github.event_name }}
           ACTION: ${{ inputs.action }}
-          PR: ${{ inputs.pr }}
+          PR: ${{ inputs.pr || github.event.issue.number }}
           SHA: ${{ inputs.sha }}
           MESSAGE: ${{ inputs.message }}
+          BODY: ${{ github.event.comment.body }}
+          AUTHOR: ${{ github.event.comment.user.login }}
+          AUTHOR_ID: ${{ github.event.comment.user.id }}
         run: |
           set -euo pipefail
-          if [ "$ACTION" = "join" ]; then
+          if [ "$EVENT" = "issue_comment" ]; then
+            printf '%s' "$BODY" > "$RUNNER_TEMP/body"
+            python3 scripts/merge_queue.py --repo "$GITHUB_REPOSITORY" comment --pr "$PR" --author "$AUTHOR" --author-id "$AUTHOR_ID" --body-file "$RUNNER_TEMP/body"
+          elif [ "$ACTION" = "join" ]; then
             printf '%s\n' "$MESSAGE" > "$RUNNER_TEMP/message"
             python3 scripts/merge_queue.py --repo "$GITHUB_REPOSITORY" join --pr "$PR" --sha "$SHA" --message-file "$RUNNER_TEMP/message"
           else
@@ -104,10 +159,13 @@ jobs:
 
   reconcile:
     needs: [mode, record]
-    # `record` is skipped on every event but a join or leave; a refused join changed nothing.
+    # `record` is skipped on every event but a join or leave; a refused join changed nothing. A
+    # comment that `record` skipped is a stranger's or refused, and makes no App token here either.
     if: >-
-      ${{ !cancelled() && needs.mode.result == 'success' && needs.mode.outputs.mode == 'observe' &&
-      (needs.record.result == 'success' || needs.record.result == 'skipped') }}
+      ${{ !cancelled() && needs.mode.result == 'success' &&
+      (needs.mode.outputs.mode == 'observe' || needs.mode.outputs.mode == 'on') &&
+      (needs.record.result == 'success' ||
+      (needs.record.result == 'skipped' && github.event_name != 'issue_comment')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment: merge-queue
@@ -122,8 +180,9 @@ jobs:
           persist-credentials: false
           # merge-tree needs the merge bases, so the history must be whole.
           fetch-depth: 0
-      - name: Make the App token
+      - name: Make the App token (observe)
         id: app
+        if: ${{ needs.mode.outputs.mode == 'observe' }}
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
         with:
           client-id: ${{ vars.MERGE_QUEUE_APP_CLIENT_ID }}
@@ -131,9 +190,22 @@ jobs:
           permission-contents: write
           permission-workflows: write
           permission-pull-requests: read
+      - name: Make the App token (on)
+        id: app_on
+        if: ${{ needs.mode.outputs.mode == 'on' }}
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with:
+          client-id: ${{ vars.MERGE_QUEUE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.MERGE_QUEUE_APP_PRIVATE_KEY }}
+          permission-contents: write # push and delete candidates, delete requests, merge
+          permission-workflows: write # push a candidate whose tree changes a workflow file
+          permission-pull-requests: write # read pull requests; the label and the comment
+          permission-statuses: write # the merge-queue commit status
+          permission-checks: read # the check runs of a candidate
       - name: Build the candidates and print the plan
         env:
-          GH_TOKEN: ${{ steps.app.outputs.token }}
+          GH_TOKEN: ${{ steps.app.outputs.token || steps.app_on.outputs.token }}
+          MODE: ${{ needs.mode.outputs.mode }}
         run: |
           set -euo pipefail
           # Git authenticates as the App through the environment, never through .git/config.
@@ -142,4 +214,4 @@ jobs:
           export GIT_CONFIG_COUNT=1
           export GIT_CONFIG_KEY_0="http.https://github.com/.extraheader"
           export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth"
-          python3 scripts/merge_queue.py --repo "$GITHUB_REPOSITORY" build
+          python3 scripts/merge_queue.py --repo "$GITHUB_REPOSITORY" build --mode "$MODE"

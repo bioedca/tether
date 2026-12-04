@@ -20,7 +20,8 @@ Design (ADR-0030):
   Presence normally means "already done" — ``/settings/extraction`` (extract),
   ``/settings/correction`` (correct), a non-empty ``/idealization`` (idealize).
   Under ``policy="fail"``, however, a saved over-gate extraction remains rejected on
-  resume; ``overwrite=True`` re-extracts it while holding the destination lock.
+  resume; ``overwrite=True`` re-extracts it while holding the destination lock, but only
+  when it was made from the same movie (#1617).
   Nothing new is written to the frozen §5 skeleton, so ``schema-guard`` stays green.
 * **The correct stage** runs the Appendix-B order photobleach → leakage α →
   γ → corrected-E. γ is skipped when leakage *withholds* the dataset α (an
@@ -148,7 +149,10 @@ class MovieJob:
     """One input movie and the ``.tether`` it extracts into.
 
     ``tmap`` / ``tdat`` are optional per-movie Deep-LASI imports (a condition
-    typically shares one ``.tmap``); paths are coerced to `Path`.
+    typically shares one ``.tmap``); paths are coerced to `Path`. ``frame_steps`` are the
+    movie's own frame steps and ``map_frame_steps`` the default of its ``.tmap`` (#1435),
+    each a [`ChannelRecipe`][tether.imaging.recipe.ChannelRecipe] or its text form;
+    ``None`` gives none, and the extraction then decides as without a batch.
     """
 
     movie_path: Path
@@ -158,14 +162,30 @@ class MovieJob:
     #: The job's name in the log and the summary; ``None`` is the output's stem. Jobs
     #: that share one output project (``tether batch --into``, #1151) each need one.
     name: str | None = None
+    frame_steps: Any = None
+    map_frame_steps: Any = None
 
     def __post_init__(self) -> None:
+        from tether.imaging.recipe import ChannelRecipe  # noqa: PLC0415
+
+        for name in ("frame_steps", "map_frame_steps"):
+            value = getattr(self, name)
+            if value is not None and not isinstance(value, ChannelRecipe):
+                object.__setattr__(self, name, ChannelRecipe.parse(str(value)))
         object.__setattr__(self, "movie_path", Path(self.movie_path))
         object.__setattr__(self, "output_path", Path(self.output_path))
         if self.tmap is not None:
             object.__setattr__(self, "tmap", Path(self.tmap))
         if self.tdat is not None:
             object.__setattr__(self, "tdat", Path(self.tdat))
+
+    def steps_kwargs(self) -> dict[str, Any]:
+        """Return the frame-step keywords of this job's extraction: only those given."""
+        return {
+            name: getattr(self, name)
+            for name in ("frame_steps", "map_frame_steps")
+            if getattr(self, name) is not None
+        }
 
     @property
     def label(self) -> str:
@@ -591,6 +611,44 @@ def _is_extracted(path: Path) -> bool:
     return _group_present(path, f"/{_SETTINGS_GROUP}/{_EXTRACTION_SETTINGS}")
 
 
+def _printable(text: str) -> str:
+    """Escape each nonprinting character of ``text``; printable text is returned as is."""
+    if text.isprintable():
+        return text
+    return "".join(
+        ch if ch.isprintable() else ch.encode("unicode_escape").decode("ascii") for ch in text
+    )
+
+
+def _checkpoint_movie_mismatch(path: Path, movie: Path) -> str | None:
+    """Name the movie an extraction checkpoint records when it is not ``movie`` (#1538).
+
+    The stem-derived output of two movies of one stem (``x.tif`` then ``x.sif``) is the
+    same path, so the provenance group alone cannot tell whose extraction it is. The
+    identity the project already records is the content checksum in ``/movies/table``:
+    a checkpoint counts only when a row carries the selected movie's checksum. Returns
+    ``None`` when it does, or when no row records a checksum (nothing to compare, the
+    pre-#1538 acceptance), else the recorded ``uri`` of the other movie(s). A read
+    failure raises, so the caller never reads it as a hit.
+
+    The names are shown with any nonprinting character escaped (#1616): both the run's
+    extract error and the dry-run plan line print this text, and a stored ``uri`` holding
+    a line break or a terminal control sequence must not reach the terminal as is.
+    """
+    import h5py  # noqa: PLC0415
+
+    from tether.io.schema import TABLE  # noqa: PLC0415
+    from tether.project.batch_inputs import _find_movie_in_project  # noqa: PLC0415
+
+    with h5py.File(path, "r") as f:
+        movies = f.get("movies")
+        rows = movies[TABLE][:] if movies is not None and TABLE in movies else []
+    recorded = [_printable(_as_text(row["uri"])) or "?" for row in rows if _as_text(row["sha256"])]
+    if not recorded or _find_movie_in_project(path, movie) is not None:
+        return None
+    return ", ".join(recorded)
+
+
 def _active_movie_profile_attribute(f: Any, movie_id: str | None = None) -> object:
     """Read a movie's saved profile from an open file, defaulting to its sole movie."""
     records = f[_SETTINGS_GROUP][_EXTRACTION_SETTINGS].get(_MOVIE_SETTINGS)
@@ -877,7 +935,9 @@ def run_correct_stage(
 ) -> str:
     """Run the ordered corrections on one extracted ``.tether`` (PRD §7.2, Appendix B).
 
-    photobleach → leakage α → **(γ only when α was applied)** → corrected FRET. γ is
+    photobleach → leakage α → **(γ only when α was applied)** → corrected FRET. With
+    several conditions α is estimated for each one (ADR-0158), γ runs when any of them
+    has α, and the detail names each condition's factors. γ is
     skipped when leakage *withholds* the dataset α: that is a deliberate
     "withhold rather than fabricate" outcome (fewer than ``min_qualifying_traces``
     donor-only tails), and [`compute_gamma`][tether.project.gamma.compute_gamma] would raise on
@@ -933,6 +993,27 @@ def run_correct_stage(
                     )
             else:
                 parts.append("γ withheld")
+        elif lk.applied:
+            # Several conditions, each with its own factors (#624, ADR-0158): no
+            # project-wide α exists, so γ runs on the conditions that have one.
+            gm = compute_gamma(write_path, write_guard=write_guard)
+            by_condition = {c.condition_id: c for c in gm.conditions}
+            entries = []
+            for c in lk.conditions:
+                factors = "α withheld" if c.alpha is None else f"α={c.alpha:.3f}"
+                g = by_condition.get(c.condition_id)
+                if c.alpha is not None:
+                    factors += (
+                        " γ withheld" if g is None or g.gamma is None else f" γ={g.gamma:.3f}"
+                    )
+                if g is not None and g.gamma is not None and g.few_clean_steps:
+                    # The condition's γ rests on few clean steps (ADR-0134).
+                    factors += (
+                        f" (γ from few clean steps: {g.n_step_clean} of "
+                        f"{g.n_step_evaluated} {_FLAG_MARK})"
+                    )
+                entries.append(f"{c.condition_id or '(no condition)'}: {factors}")
+            parts.append(", ".join(entries))
         else:
             parts.append("α withheld")
         cf = compute_corrected_fret(write_path, write_guard=write_guard)
@@ -1508,6 +1589,30 @@ def _do_extract(
         return rec.record(STAGE_EXTRACT, STATUS_FAILED, error=str(exc)).ok
     rejected_checkpoint = False
     if _is_extracted(job.output_path):
+        # Whose checkpoint this is comes first (#1538), before the gate verdict (#1617):
+        # a checkpoint the gate rejects is still another movie's project, and
+        # ``--overwrite`` must not re-extract into it.
+        try:
+            other_movie = _checkpoint_movie_mismatch(job.output_path, job.movie_path)
+        except Exception as exc:
+            # An identity that cannot be read is never a checkpoint hit, and a
+            # project that may be another movie's is not this job's to stamp.
+            rec.canonical_write_safe = False
+            return rec.record(
+                STAGE_EXTRACT,
+                STATUS_FAILED,
+                error=f"cannot confirm which movie {job.output_path.name} was "
+                f"extracted from: {exc}",
+            ).ok
+        if other_movie is not None:
+            rec.canonical_write_safe = False  # leave the other movie's project as is
+            return rec.record(
+                STAGE_EXTRACT,
+                STATUS_FAILED,
+                error=f"{job.output_path} was extracted from {other_movie}, not from "
+                f"{job.movie_path}; refusing to continue on another movie's data "
+                "(choose another destination, or move the existing project)",
+            ).ok
         rejected_checkpoint = policy == POLICY_FAIL and _stored_extraction_is_over_gate(
             job.output_path
         )
@@ -1564,6 +1669,7 @@ def _do_extract(
                 tmap=job.tmap,
                 tdat=job.tdat,
                 overwrite=overwrite,
+                **job.steps_kwargs(),
                 **runner_kwargs,
             )
         if ownership_guard is not None:
@@ -2018,6 +2124,7 @@ def _do_append(
                 tmap=job.tmap,
                 tdat=job.tdat,
                 refuse_over_gate=refuse,
+                **job.steps_kwargs(),
             )
         else:
             from tether.project.lock import publish_lock  # noqa: PLC0415
@@ -2039,6 +2146,7 @@ def _do_append(
                         tdat=job.tdat,
                         publish_guard=guard,
                         refuse_over_gate=refuse,
+                        **job.steps_kwargs(),
                     )
             if existing is not None:
                 return _skip_present(rec, project, existing)

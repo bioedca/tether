@@ -29,9 +29,23 @@ from tether.services.base import (
     request_to_text,
 )
 from tether.services.batch import BatchRequest, BatchResult
+from tether.services.compositions import (
+    OpenCompositionRequest,
+    OpenCompositionResult,
+    SaveCompositionRequest,
+    SaveCompositionResult,
+)
 from tether.services.extract import ExtractRequest, ExtractResult
 from tether.services.idealize import IdealizeRequest, IdealizeResult, SidecarUnavailable
-from tether.services.maps import MapCreateRequest, MapCreateResult
+from tether.services.import_movies import ImportRequest, ImportResult
+from tether.services.maps import (
+    MapCheckRequest,
+    MapCheckResult,
+    MapCreateRequest,
+    MapCreateResult,
+    MapShowRequest,
+    MapShowResult,
+)
 from tether.services.profile import (
     ExtractionFields,
     ExtractionProfile,
@@ -60,15 +74,25 @@ __all__ = [
     "ExtractResult",
     "IdealizeRequest",
     "IdealizeResult",
+    "ImportRequest",
+    "ImportResult",
     "ExtractionFields",
     "ExtractionProfile",
+    "MapCheckRequest",
+    "MapCheckResult",
     "MapCreateRequest",
     "MapCreateResult",
+    "MapShowRequest",
+    "MapShowResult",
+    "OpenCompositionRequest",
+    "OpenCompositionResult",
     "ReextractRequest",
     "ReextractResult",
     "Request",
     "RequestError",
     "RequestRefused",
+    "SaveCompositionRequest",
+    "SaveCompositionResult",
     "ServiceCommand",
     "ServiceError",
     "SidecarUnavailable",

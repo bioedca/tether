@@ -115,19 +115,6 @@ def test_the_registry_chooses_sira_by_its_header(tmp_path: Path) -> None:
         select_adapter(named)
 
 
-def test_extraction_does_not_read_sira_yet(tmp_path: Path) -> None:
-    from tether.io.frames import open_extraction_movie
-    from tether.io.movie import EXTRACTED_CONTAINERS
-
-    assert "SIRA" not in EXTRACTED_CONTAINERS
-    path = write_sira(tmp_path / "m.sira", _frames())
-    with (
-        pytest.raises(UnsupportedContainerError, match="extraction does not read SIRA yet"),
-        open_extraction_movie(path),
-    ):
-        pass
-
-
 # --- refusals ------------------------------------------------------------------------------
 
 
@@ -144,6 +131,33 @@ def test_an_older_layout_is_refused(tmp_path: Path, line: bytes, message: str) -
     path = write_sira(tmp_path / "m.sira", _frames(), line=line)
     with pytest.raises(UnsupportedContainerError, match=message):
         SiraMovie(path)
+
+
+@pytest.mark.parametrize(
+    ("line", "message"),
+    [
+        (b"SIRA exported binary graphic\x1b[2J", "older header hex 5349524120"),
+        (HEADER.replace(b"1.3.6", b"1.003\x1b[2J"), "version hex 312e3030331b5b324a,"),
+        (HEADER.replace(b"1.3.6", b"1.003.40 \xe9"), "version hex 312e3030332e343020e9,"),
+    ],
+)
+@pytest.mark.parametrize("folder", ["plain", "\u00e9t\u00e9"])
+def test_a_nonprinting_older_header_is_shown_as_hex(
+    tmp_path: Path, line: bytes, message: str, folder: str
+) -> None:
+    # The refusal starts with the path, which this test does not choose: a temporary folder
+    # can hold any character its user name does (#1634), so only the reader's own words are
+    # held to ASCII. The accented folder stands in for such a machine.
+    (tmp_path / folder).mkdir()
+    path = write_sira(tmp_path / folder / "m.sira", _frames(), line=line)
+    with pytest.raises(UnsupportedContainerError, match=message) as refused:
+        SiraMovie(path)
+    prefix = f"{path}: "
+    text = str(refused.value)
+    assert text.startswith(prefix)
+    words = text[len(prefix) :]
+    assert words.isascii()
+    assert words.isprintable()
 
 
 @pytest.mark.parametrize(

@@ -286,6 +286,7 @@ def test_cli_warns_about_a_onedrive_conflict_copy_on_stderr(tmp_path, capsys) ->
 _SECTIONS = ("Parameters", "Returns", "Raises", "Examples")
 _FUNCTIONS = (
     mm.read_movie_metadata,
+    mm.read_movie_metadata_each,
     mm.update_movie_metadata,
     mm.set_frame_time,
     mm.confirm_frame_time,

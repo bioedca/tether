@@ -17,12 +17,12 @@ from collections.abc import Mapping
 from typing import TYPE_CHECKING, ClassVar
 
 from tether.services.base import CommandFailed, Request
-from tether.services.profile import ExtractionFields
+from tether.services.profile import ExtractionFields, frame_steps_from_text
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from tether.project.extract import ExtractionSummary
 
-__all__ = ["ExtractRequest", "ExtractResult", "run"]
+__all__ = ["ExtractRequest", "ExtractResult", "check_adapter", "run"]
 
 
 @dataclasses.dataclass(frozen=True, kw_only=True)
@@ -31,9 +31,11 @@ class ExtractRequest(ExtractionFields, Request):
 
     The fields are the options of ``tether extract`` (``docs/cli.md``) under their ``argparse``
     destination names, with the same defaults, and the
-    [`ExtractionFields`][tether.services.profile.ExtractionFields]. The channel layout fields
-    and seven others have no flag of their own (``prealign_upsample``, ``prealign_low_sigma``,
-    ``prealign_high_sigma``, ``disk_radius``, ``ring_inner``, ``ring_outer``, ``bg_window``):
+    [`ExtractionFields`][tether.services.profile.ExtractionFields]. The four channel layout
+    fields have the flags ``--channel-layout``, ``--layout-donor``, ``--donor-rect`` and
+    ``--acceptor-rect`` (#914). Seven fields have no flag of their own
+    (``prealign_upsample``, ``prealign_low_sigma``, ``prealign_high_sigma``,
+    ``disk_radius``, ``ring_inner``, ``ring_outer``, ``bg_window``):
     ``tether extract --profile`` sets them. ``detection_mode=None`` means "no explicit choice":
     the library default applies, or the mode decoded from ``tdat``. ``count_only`` runs the
     stages up to colocalization, writes nothing and returns the molecule count of each
@@ -72,11 +74,35 @@ class ExtractRequest(ExtractionFields, Request):
         With ``map_path``: use the map although its optics text differs (``--confirm-optics``).
     count_only
         Count the molecules of each colocalization rule and write nothing.
+    frame_steps
+        The movie's own frame steps (``--frame-steps``, #1435), applied to every frame
+        before the channel split, such as ``"rotate 90"``; ``"none"`` is no steps and
+        still replaces the map's default. ``None`` uses the map's default.
+    map_frame_steps
+        With ``tmap``: the ``.tmap``'s default frame steps (``--map-frame-steps``), which
+        the project keeps with the map's record, or ``None``.
+    acceptor_movie
+        The acceptor movie of a movie pair (``--acceptor-movie``, #909): ``movie`` is then
+        the donor movie and each file one whole channel, or ``None`` for one movie with
+        both channels in each frame. Refused with ``count_only``.
+    adapter
+        The name of the reader that must open the movie (``--adapter``), compared without
+        regard to case with the reader that the file's content selects
+        ([`select_adapter`][tether.io.adapters.select_adapter]); a different reader is
+        refused before anything is read. It checks the choice and never overrides it.
+        ``None`` accepts any reader.
     """
 
     COMMAND: ClassVar[str] = "extract"
     VERSION: ClassVar[int] = 1
-    PATH_FIELDS: ClassVar[tuple[str, ...]] = ("movie", "output", "tmap", "tdat", "map_path")
+    PATH_FIELDS: ClassVar[tuple[str, ...]] = (
+        "movie",
+        "output",
+        "tmap",
+        "tdat",
+        "map_path",
+        "acceptor_movie",
+    )
     PROJECT_FIELD: ClassVar[str | None] = "output"
 
     movie: str
@@ -88,6 +114,10 @@ class ExtractRequest(ExtractionFields, Request):
     map_optics: str | None = None
     confirm_optics: bool = False
     count_only: bool = False
+    frame_steps: str | None = None
+    map_frame_steps: str | None = None
+    acceptor_movie: str | None = None
+    adapter: str | None = None
 
 
 @dataclasses.dataclass(frozen=True)
@@ -101,6 +131,40 @@ class ExtractResult:
 
     summary: ExtractionSummary | None
     rule_counts: Mapping[str, int] = dataclasses.field(default_factory=dict)
+
+
+def check_adapter(name: str, movies: tuple[str, ...]) -> None:
+    """Refuse each of ``movies`` that the reader called ``name`` does not open (#914).
+
+    The file's content selects the reader ([`select_adapter`][tether.io.adapters.select_adapter]),
+    so this compares that choice with ``name``, without regard to case, and never changes it.
+    Raises [`CommandFailed`][tether.services.base.CommandFailed] naming the movie and both
+    readers, an unknown ``name`` with the names of the registered readers, and a file no
+    reader opens with the reader's message.
+    """
+    from pathlib import Path
+
+    from tether.io.adapters import (
+        UnsupportedContainerError,
+        registered_adapters,
+        select_adapter,
+    )
+
+    names = [adapter.name for adapter in registered_adapters()]
+    if name.casefold() not in {n.casefold() for n in names}:
+        raise CommandFailed(
+            f"--adapter {name!r}: no such reader; the readers are {', '.join(names)}"
+        )
+    for movie in movies:
+        try:
+            chosen = select_adapter(movie)
+        except (UnsupportedContainerError, OSError) as exc:
+            raise CommandFailed(str(exc)) from exc
+        if chosen.name.casefold() != name.casefold():
+            raise CommandFailed(
+                f"{Path(movie).name} is opened by the {chosen.name} reader, not {name}; "
+                "the file's content picks the reader, so check the file or drop --adapter"
+            )
 
 
 def run(request: ExtractRequest) -> ExtractResult:
@@ -124,9 +188,23 @@ def run(request: ExtractRequest) -> ExtractResult:
                 "--detection-mode/--detection-threshold cannot be combined with --tdat "
                 "(the .tdat supplies the detection mode); pass one or the other"
             )
+        if request.count_only and request.acceptor_movie is not None:
+            raise ExtractionError(
+                "--count-only cannot count a movie pair yet (#1609); extract the pair "
+                "without --count-only"
+            )
+        if request.adapter is not None:
+            movies = (request.movie,)
+            if request.acceptor_movie is not None:
+                movies += (request.acceptor_movie,)
+            check_adapter(request.adapter, movies)
         # None tells "no explicit choice" from a choice; extract_options resolves it to
         # the library default. With a .tdat, extract_movie overrides it with the decoded mode.
         options = request.extract_options()
+        steps = {
+            "frame_steps": frame_steps_from_text(request.frame_steps),
+            "map_frame_steps": frame_steps_from_text(request.map_frame_steps, "map_frame_steps"),
+        }
         if request.count_only:
             counts = count_molecules_by_rule(
                 request.movie,
@@ -136,6 +214,7 @@ def run(request: ExtractRequest) -> ExtractResult:
                 map_path=request.map_path,
                 map_optics=request.map_optics,
                 confirm_optics=request.confirm_optics,
+                **steps,
             )
             return ExtractResult(summary=None, rule_counts=counts)
         # An overwrite replaces a project another writer may hold open, so it holds the
@@ -152,6 +231,8 @@ def run(request: ExtractRequest) -> ExtractResult:
                 map_optics=request.map_optics,
                 confirm_optics=request.confirm_optics,
                 publish_guard=guard,
+                acceptor_movie=request.acceptor_movie,
+                **steps,
             )
     except (ExtractionError, LockError, OSError) as exc:
         # OSError: publish_lock opens the destination's guard file before

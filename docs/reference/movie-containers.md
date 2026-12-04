@@ -27,18 +27,25 @@ Each metadata value has an origin: `file` (read from the movie), `user` (you gav
 | SIF (Andor Solis) | `.sif` | Tether ([ADR-0150](../adr/0150-tether-reads-sif-with-its-own-reader-and-only-raw-counts.md)) |
 | cellSens VSI (Olympus/Evident) | `.vsi` | Bio-Formats 8.0.0, in the optional Bio-Formats stack ([ADR-0147](../adr/0147-cellsens-vsi-movies-are-read-by-bio-formats-in-an-isolated-fourth-stack.md)) |
 | SIRA (MASH-FRET) | `.sira` | Tether ([ADR-0152](../adr/0152-tether-reads-sira-with-its-own-reader-and-only-the-current-layout.md)) |
-| AVI, uncompressed 8-bit gray | `.avi` | Tether ([ADR-0154](../adr/0154-tether-reads-avi-with-its-own-reader-and-only-uncompressed-8-bit-gray.md)) |
+| AVI, uncompressed 8-bit or 16-bit gray | `.avi` | Tether ([ADR-0154](../adr/0154-tether-reads-avi-with-its-own-reader-and-only-uncompressed-8-bit-gray.md), [ADR-0160](../adr/0160-avi-also-reads-uncompressed-16-bit-gray-as-imagej-lays-it-out.md)) |
 
-Extraction (the application, `tether extract` and `tether batch`) reads TIFF, CZI, ND2 and
-cellSens VSI ([ADR-0149](../adr/0149-extraction-reads-every-registered-reader-through-read-frames.md)).
-A CZI movie and the TIFF of the same frames extract to the same traces, bit for bit (#1390). A CZI
-that the reader refuses (for example, two channels) fails with the reader's own message. A `.vsi`
-movie needs the optional Bio-Formats stack. Without it, extraction fails with the message that
-says how to install it.
+Extraction (the application, `tether extract` and `tether batch`) reads TIFF, CZI, ND2,
+cellSens VSI, SIF, SIRA and AVI ([ADR-0149](../adr/0149-extraction-reads-every-registered-reader-through-read-frames.md)).
+A CZI movie and the TIFF of the same frames extract to the same traces, bit for bit (#1390). So do
+a SIF movie and its TIFF (#1497). So do a SIRA movie of whole counts and its TIFF, with
+negative counts or without (#1498).
 
-A SIF, SIRA or AVI movie opens through its reader, but extraction refuses it. The message is "this
-SIF movie opens, but extraction does not read SIF yet", or the same for SIRA or AVI. SIF, SIRA and
-AVI each need a change of their own. Until then, export the movie to uncompressed TIFF.
+An AVI movie and its TIFF extract to the same traces, bit for bit, too (#1499). This holds for each AVI
+file the reader reads. Those are 8-bit gray frames in a DIB, bottom-up or top-down, or under the
+FourCC `Y800`, and 16-bit gray frames under `Y16`.
+
+MASH-FRET stores a SIRA frame with negative values with an offset (see [SIRA](#sira)). Tether
+takes the offset off in 32-bit float arithmetic. For whole counts this gives back each value bit
+for bit. A value with a fraction can come back a little different.
+
+A CZI, SIF, SIRA or AVI file that the reader refuses fails with the reader's own message.
+Examples are a CZI of two channels and an AVI of compressed or color frames. A `.vsi` movie needs the optional Bio-Formats stack. Without it,
+extraction fails with the message that says how to install it.
 
 ## TIFF
 
@@ -138,6 +145,16 @@ movie to `tether batch --into`
 ([ADR-0153](../adr/0153-a-cellsens-vsi-movie-s-checksum-covers-its-frame-files.md)). To rename the
 movie, rename the file and the folder together. The checksum stays the same.
 
+**Orientation.** Tether reads a `.vsi` movie in the orientation that its `.ets` files store. The
+reader does not rotate, flip or transpose a frame. A TIFF made from the same `.vsi` in ImageJ can
+have another orientation. An ImageJ step that turns each frame with *Rotate 90 Degrees Right*
+gives a TIFF turned 90° clockwise.
+
+A map that you made on such TIFFs does not fit the `.vsi`. Tether extracts it without an error,
+but reads the wrong part of the frame. Give the turn as
+[frame steps](../cli.md#frame-steps-turn-the-frame-before-the-split): `--frame-steps "rotate 90"`
+for each `.vsi`, or the same steps as the map's default.
+
 Of the series in the file, Tether reads the one with the most time points, at full resolution. It
 refuses the file in these cases:
 
@@ -203,14 +220,21 @@ offsets gives back the frames that were written.
 
 An AVI file can hold its frames in many codecs. Most of them, such as Motion JPEG, MPEG-4 and
 H.264, can be lossy. Then the pixel values are not the values that the camera measured. So Tether
-reads an AVI file **only when its frames are not compressed and each pixel is one 8-bit gray
-level**. Two forms are read:
+reads an AVI file **only when its frames are not compressed and each pixel is one 8-bit or
+16-bit gray level**. Three forms are read:
 
 - An uncompressed 8-bit DIB (`BI_RGB`). ImageJ and most Windows programs write this form. Its
   color table must be the gray ramp, in which entry *i* is the gray level *i*.
 - The 8-bit gray FourCCs `Y800`, `Y8` and `GREY`. FFmpeg writes `Y800` for its `gray` format.
+- The 16-bit gray FourCCs `Y16` and `MIL` (Matrox Imaging Library). Each pixel is a little-endian
+  16-bit value. The rows are stored bottom-up, and each is padded to a multiple of 4 bytes, as
+  ImageJ reads these files ([ADR-0160](../adr/0160-avi-also-reads-uncompressed-16-bit-gray-as-imagej-lays-it-out.md)).
 
-Each pixel is the stored byte, so the pixel type is `|u1`. A DIB with a positive height stores its
+Each pixel is the stored value and is never scaled. The pixel type is `|u1` for 8-bit frames and
+`<u2` for 16-bit frames. A 12-bit camera that stores its counts in 16-bit words gives those
+counts.
+
+A DIB with a positive height stores its
 rows bottom-up. Tether turns them over, so frame row 0 is the top row of the picture. A movie
 larger than 1 GB holds its frames in OpenDML extensions (`RIFF AVIX`). Tether reads it whole.
 
@@ -220,13 +244,19 @@ Tether refuses these files, and the message names the reason:
   AV1, Cinepak, Indeo or DV. The message says "which can be lossy".
 - A lossless codec that Tether does not decode, such as FFV1, HuffYUV, Lagarith, PNG, Ut Video,
   MagicYUV, zlib or a run-length DIB. Any codec that Tether does not know is refused too.
-- Color pixels (a DIB of 16, 24 or 32 bits).
+- Color pixels (a DIB of 16, 24 or 32 bits). A 16-bit DIB is RGB 5-5-5 color and not gray.
+  FFmpeg writes one when it is asked for 16-bit gray (`gray16le`).
+- A `Y16` or `MIL` file with a negative height. The height says the rows are top-down, but
+  ImageJ reads them bottom-up, so the two programs would show the picture upside down to each
+  other.
 - An 8-bit DIB whose color table is not the gray ramp. Its pixels are table indices, not the
   stored intensities. FFmpeg's `pal8` export is one example.
 - A file whose header says that its index, not the order in the file, gives the order of the
   frames (`AVIF_MUSTUSEINDEX`). Tether reads the frames in file order.
 - Two or more video streams, or a color table that changes inside the movie. Tether leaves out an
   audio stream, and the audio does not stop the read.
+- A damaged video format header: one that declares other than one plane, or more bytes than its
+  chunk holds.
 - A frame of the wrong size, or a frame of no bytes. A frame of no bytes is a dropped frame, which
   a player shows as a repeat.
 - Fewer or more frames than the stream header declares, or a file that ends inside a chunk. An
@@ -240,7 +270,12 @@ Tether refuses these files, and the message names the reason:
 
 Give the frame time and the pixel size yourself. Tether then records them with the origin `user`.
 
-The AVI reader is checked on three committed movies of 8 frames of 37 x 23. FFmpeg 6.1.1 wrote a
-`Y800` movie and a top-down DIB. Tether's test writer wrote a bottom-up DIB. The frames of each
-equal, bit for bit, the frames that FFmpeg 6.1.1 decodes from the same file. Tether refuses each
-of four other files that FFmpeg wrote (FFV1, Motion JPEG, `pal8` and 24-bit color) by name.
+The AVI reader is checked on three committed 8-bit movies of 8 frames of 37 x 23. FFmpeg 6.1.1
+wrote a `Y800` movie and a top-down DIB. Tether's test writer wrote a bottom-up DIB. The frames of
+each equal, bit for bit, the frames that FFmpeg 6.1.1 decodes from the same file. Tether refuses
+each of five other files that FFmpeg wrote by name: FFV1, Motion JPEG, `pal8`, 24-bit color and
+16-bit `gray16le`.
+
+A committed 16-bit `Y16` movie of the same size equals its reference TIFF bit for bit. FFmpeg
+neither writes nor reads a 16-bit gray AVI. So that reference holds the frames that the test
+writer stored, and a separate test checks the bytes of the file against ImageJ's layout.

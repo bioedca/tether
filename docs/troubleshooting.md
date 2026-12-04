@@ -42,6 +42,7 @@ file, with the result that confirms the entry.
 | `run compute_photobleach() before …`, or a similar `ValueError` | [A correction step refuses: run something else first](#a-correction-step-refuses-run-something-else-first) |
 | A `key=` query or overlay that returns no molecules | [A condition query or per-condition overlay returns nothing](#a-condition-query-or-per-condition-overlay-returns-nothing) |
 | A plot with fewer molecules than you curated | [A plot shows fewer molecules than you curated](#a-plot-shows-fewer-molecules-than-you-curated) |
+| `Export the … failed: <msg>` in the status bar | [An export stops with a message](#an-export-stops-with-a-message) |
 | `Open project failed: <msg>` | [The project will not open](#the-project-will-not-open) |
 | `tether: command not found`, or *"is not recognized"* | [The terminal does not find `tether`](#the-terminal-does-not-find-tether) |
 | `SidecarError: no sidecar interpreter …` | [Idealization cannot find the sidecar interpreter](#idealization-cannot-find-the-sidecar-interpreter) |
@@ -51,6 +52,7 @@ file, with the result that confirms the entry.
 | `LockedError: … is locked`, or a read-only banner | [The project is locked by another user or machine](#the-project-is-locked-by-another-user-or-machine) |
 | `possible OneDrive/SharePoint conflict copies` | [A warning names a possible OneDrive/SharePoint conflict copy](#a-warning-names-a-possible-onedrivesharepoint-conflict-copy) |
 | `coordinates and patches absent; …` | [The spot and overlap views are unavailable](#the-spot-and-overlap-views-are-unavailable) |
+| `movie.tif (file missing)` or `(file not on this disk)` in the movie list | [The movie of a project is missing or not downloaded](#the-movie-of-a-project-is-missing-or-not-downloaded) |
 | *"Windows protected your PC"*, or *"Not Opened"* on macOS | [The installer is flagged as unsigned](#the-installer-is-flagged-as-unsigned) |
 | `torch.cuda.is_available()` is `False` | [The deep classifier does not see the GPU](#the-deep-classifier-does-not-see-the-gpu) |
 | A status bar message that went away before you read it | [A status bar message went away before you read it](#a-status-bar-message-went-away-before-you-read-it) |
@@ -370,7 +372,7 @@ the file is, and `tether.io.movie` reads the TIFF.
 | `…: series 0, 2 are each a movie of … frames, and Tether cannot tell which one to read` or `… has 2 channels and 1 focal planes …` | The `.vsi` holds two movies of the same length, or a movie of several channels or focal planes. | Export one movie of one channel from cellSens. |
 | `…: Tether reads a SIF file only as one movie of counts (…), and this file holds frames of the data type 'Counts (Bg Corrected)' …` | An Andor Solis file that Tether cannot read whole. Solis processed its stored frames (background correction, counts per second), or each frame has more than one image area, or frames are missing. The message names which. [Movie containers](reference/movie-containers.md#sif) lists what Tether reads. | Save the acquisition again from Solis as a kinetic series of raw counts with one image area. Or export it to an unscaled 16-bit or 32-bit TIFF. |
 | `…: Tether reads a SIRA file only when it can read all of it (…), and this file has the older header 'SIRA exported binary graphic' …` | A MASH-FRET movie that Tether cannot read whole. Its layout is older than MASH-FRET 1.003.41, or frames are missing, or an offset is damaged. The message names which. [Movie containers](reference/movie-containers.md#sira) lists what Tether reads. | Copy the file again if the copy is incomplete. Or open the movie in a current MASH-FRET and export it to `.sira` again. |
-| `…: the frames use Motion JPEG (MJPG), which can be lossy …` or `…: Tether reads an AVI file only when it can read all of it (…), and this file uses FFV1, a lossless codec that Tether does not decode …` | An AVI movie whose frames are compressed, or that Tether cannot read whole: color frames, a color table that is not the gray ramp, a dropped or missing frame, or an incomplete copy. The message names which. [Movie containers](reference/movie-containers.md#avi) lists what Tether reads. | Export the movie again as an uncompressed 8-bit grayscale AVI, or as an uncompressed TIFF. Copy the file again if the copy is incomplete. |
+| `…: the frames use Motion JPEG (MJPG), which can be lossy …` or `…: Tether reads an AVI file only when it can read all of it (…), and this file uses FFV1, a lossless codec that Tether does not decode …` | An AVI movie whose frames are compressed, or that Tether cannot read whole: color frames, a color table that is not the gray ramp, a dropped or missing frame, or an incomplete copy. The message names which. [Movie containers](reference/movie-containers.md#avi) lists what Tether reads. | Export the movie again as an uncompressed 8-bit or 16-bit grayscale AVI, or as an uncompressed TIFF. Copy the file again if the copy is incomplete. |
 | `movie changed during extraction: <path>` | The size or the modification time of the file changed during the run. Cloud sync, or an acquisition that is still writing, does this. | Copy the movie to a local disk, or wait until the acquisition finishes. |
 | `movie too narrow (1 px) to split into two channels` | The frame cannot be cut into two halves. | Open the dual-channel movie, not a single channel. |
 
@@ -554,6 +556,56 @@ window or its applied α or γ changed after the model fit.
 **Why.** `compute_leakage_alpha` fits one dataset median over every molecule that it can analyze,
 with no split by condition. A change of the γ median makes stale only the molecules that took
 the fallback. [Staleness](glossary.md#staleness-stale-fresh-live) explains the rules.
+
+### An export stops with a message
+
+**What you see.** After **File → Export**, the status bar names the export, then `failed:` and
+the message of the export function, unchanged. `tether export` and a Python script give the
+same message for the first four. The common ones:
+
+```text
+Export the traces for Deep-LASI failed: no molecules selected to export (empty selection, or every match rejected with include_rejected=False)
+Export the traces for Deep-LASI failed: selected molecules span multiple frame ranges [(0, 500), (0, 800)] (movies of differing length); a Deep-LASI .txt has a single shared frame axis — scope the export to one movie via molecule_keys
+Export a subset project failed: subset out_path …/movie.tether is the source project; refusing to overwrite
+Export a subset project failed: source /patches is missing the 'donor' channel; cannot export a curatable movie-less subset
+Export a subset project failed: …/shared.tether.lock is locked: held by …
+Export the traces for Deep-LASI failed: molecule_key(s) ['…'] of movie 'mov-2' also name molecules of another movie, so the trace file cannot hold this movie alone
+```
+
+**What it means.** After one of these messages from the menu, the destination is as it was:
+no new file and no new provenance file there. The menu writes under a temporary name beside
+the destination, and removes that file when it stops.
+
+A write can also fail part way, for example on a full disk. The menu then moves the file and
+its provenance file into place together. If either move fails, it puts the previous pair back.
+
+If putting a file back fails too, the previous file stays beside the destination under its
+temporary name. That name starts with a dot and the destination's name. While a subset moves
+into place, it holds the destination project's lock, so no other writer can take it then.
+
+`tether export` and a script call the function directly. If its write fails part way, the
+data file can be left without its provenance file.
+
+**What to do.**
+
+1. **`no molecules selected`.** Every molecule is rejected. Tick **Include rejected
+   molecules**, or accept some molecules first.
+2. **`span multiple frame ranges`.** Select a molecule of one movie, and tick **Only the movie
+   of the selected molecule**. Export each movie that way.
+3. **`is the source project`.** Choose another destination.
+4. **`/patches is missing`.** The project was imported for analysis only, so it has no image
+   crops. Export the molecule table and the traces instead
+   ([Export results](how-to/export-results.md#export-a-subset-project)).
+5. **`is locked`.** The destination is a project that is open, in this window or elsewhere.
+   Close it there, or choose another destination
+   ([The project is locked](#the-project-is-locked-by-another-user-or-machine)).
+6. **`also name molecules of another movie`.** Two movies share a `molecule_key`, so the trace
+   file cannot be limited to one of them. Export a subset project of that movie first, then
+   export its traces ([Export results](how-to/export-results.md#export-the-traces-for-deep-lasi)).
+
+**Why.** The menu calls the same function as `tether export`, so it refuses what the function
+refuses. It also refuses two cases of its own. It does not replace a project that another
+writer holds. It does not mix molecules of two movies into one trace file.
 
 ### The project will not open
 
@@ -884,6 +936,58 @@ molecule has the `round-trip-unavailable` tag
 ([ADR-0046](adr/0046-analysis-only-smd-import.md)). The
 [coordinate-availability matrix](io/legacy-import.md#coordinate-availability-matrix) shows
 which files give coordinates.
+
+### The movie of a project is missing or not downloaded
+
+**What you see.** A project opens and you can curate its traces, but the movie list names a
+movie with a reason, and that movie is not shown:
+
+```text
+movie_011.tif (file missing)
+movie_011.tif (file not on this disk)
+movie_011.tif (file changed since extraction)
+```
+
+**What it means.** A project records the path of each movie it was extracted from. On another
+computer that path is often wrong, and a movie on OneDrive can be a placeholder whose data is
+not on the disk. Tether checks each path when the project opens, without reading the file, and
+it never downloads a movie unless you ask. Only the movie panel and the jump to that movie's
+spots are off. Curation does not need the movie.
+
+**What to do.** In **Curation**:
+
+1. **Locate movie…** Choose the movie, then the file. Tether reads the file's checksum and
+   takes the file only when it is the checksum the project recorded at extraction. Another
+   file is refused, and nothing changes.
+2. **Locate movie folder…** Choose one folder. Tether looks under it, in every folder below,
+   for a file with each missing movie's name, and checks each one by its checksum. The status
+   bar says which movies it found and why it did not find the others. The search does not
+   follow links to other folders, and it stops after 200 000 files. For a very large folder,
+   or a movie behind a link, choose a narrower folder or the folder the link points to.
+3. **Download and open movie…** For a movie that is not on this disk. Tether names the file's
+   size and asks first. A file that you point to with **Locate movie…** and that is not on
+   this disk is asked about in the same way.
+
+**Why.** The project file is not changed. The new location is remembered for this computer,
+in the
+[preferences file](how-to/curate-traces.md#what-the-application-remembers-on-this-computer).
+So the project keeps one writer and its provenance.
+
+A file name or a size can match by chance, and a checksum cannot. A movie whose project records no checksum cannot be found again this
+way. A routine open never downloads a cloud file.
+
+**To change the project itself**, link the movie again in **Prepare → Import**: select its
+source and choose **Link again…**. The same checksum rule decides. The new place is written to
+the project's source registry, so every computer where that path is valid finds it. The movie
+list shows the movie from its new place when you come back to **Curation**.
+
+The movies that were already shown stay open while it does. A movie listed as `(cannot be opened)` whose file is
+there is tried again each time you come back to **Curation**. So a movie on a slow share that
+failed once is shown then, and you need not open the project again.
+
+The file is checked against the size and modification time recorded at extraction, as every movie is. A file moved
+with its time kept is shown. A copy has a new time and is listed as
+`file changed since extraction`, so use **Locate movie…** for it.
 
 ### The installer is flagged as unsigned
 

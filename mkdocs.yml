@@ -100,6 +100,7 @@ nav:
           - "Tutorial: your first analysis": tutorial.md
           - Installers &amp; offline bundle: packaging.md
       - How-to guides:
+          - Import movies and set their channels: how-to/import-movies.md
           - Extract traces from a dual-view movie: how-to/extract-traces.md
           - Curate traces: how-to/curate-traces.md
           - Correct for leakage and gamma: how-to/apply-corrections.md
@@ -145,6 +146,7 @@ nav:
       - Stability policy: stability.md
       - Privacy policy: privacy.md
       - Brand: brand.md
+      - Design of the documentation site: maintainers/site-design.md
       - How AI tools are used: ai-use.md
       - Architecture overview: maintainers/architecture.md
       - Architecture decisions: adr/README.md
@@ -171,7 +173,7 @@ exclude_docs: |
 
 not_in_nav: |
   adr/0*.md
-  agents/*.md
+  agents/**/*.md
 
 # Material's version selector reads mike's versions.json at deploy time; this is a
 # theme setting only — the required docs-build job needs no `mike` install to pass

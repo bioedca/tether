@@ -1,8 +1,22 @@
 # SPDX-FileCopyrightText: 2026 The Tether Authors <bioedca@u.northwestern.edu>
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Record merge-queue requests and build the train of candidates (issue #1266, ADR-0135).
+"""Record merge-queue requests, build the train of candidates and merge it (#1266, #1268).
 
-Part 1 runs on bare runner Python and writes only request refs and candidate branches.
+It runs on bare runner Python (ADR-0135). In ``observe`` mode it writes only request refs and
+candidate branches. In ``on`` mode the reconcile also judges the candidates, merges the front of
+the train, removes a pull request that cannot merge and writes the statuses, comments and label.
+The reconcile is the one owner of every write but the request ref: a ``leave`` deletes only that.
+
+Before it merges or removes, the reconcile *takes* the request (#1480): one atomic push deletes the
+request ref, if it still holds the request the pass read, and creates a pending ref that records
+what the run is doing. A ``leave`` or a rejoin that lands first makes the push fail, so the run
+writes nothing; one that lands later finds no request to change. A run that stops halfway leaves
+the pending ref, and the next run finishes it, writing the removal comment exactly once. A merge
+records the candidate it tested in its pending ref, so the run that finishes it compares the landed
+tree with that candidate's, whichever run made the merge (#1564).
+
+A pull request comment from the maintainer can also join (#1679), because a cloud session cannot
+start a workflow: ``screen`` checks the author without a token, and ``comment`` joins and replies.
 """
 
 from __future__ import annotations
@@ -17,12 +31,16 @@ import sys
 import urllib.error
 import urllib.request
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import verify_postmerge_checks as checks  # noqa: E402  (a sibling script, standard library only)
+
 BASE = "main"
 REQUEST_PREFIX = "refs/merge-queue/pr-"
+PENDING_PREFIX = "refs/merge-queue/pending/pr-"  # a taken request: a merge or a removal under way
 CANDIDATE_PREFIX = "mq/pr-"
 DEFAULT_WINDOW = 5
 TIMEOUT_SECONDS = 30
@@ -51,9 +69,32 @@ REPOSITORY_LOCATION_VARS = frozenset(
 CANDIDATE = "candidate"
 HELD = "held"
 REMOVE = "remove"
+MERGE = "merge"  # the other action a pending ref records
+
+OBSERVE, ON = "observe", "on"
+PASSED, FAILED, PENDING = "passed", "failed", "pending"
+CONTEXT = LABEL = "merge-queue"  # the commit status context and the label
+MAX_PASSES = 20  # a pass that merges or removes builds the train again; each pass changes one
 
 _SHA = re.compile(r"[0-9a-f]{40}")
+#: The body of a pending merge: the candidate commit that passed and its tree (#1564).
+_TESTED = re.compile(r"candidate ([0-9a-f]{40}) tree ([0-9a-f]{40})")
+#: A closing line of a squash message: only closing keywords and ``#N`` references, at the start of
+#: a line, as ``Closes #12`` or ``Fixes #12, closes #13``. A keyword inside a sentence is not one.
+_KEYWORD = r"(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)"
+_CLOSING_LINE = re.compile(
+    rf"[ \t]*{_KEYWORD}:?[ \t]+#\d+(?:[ \t]*,?[ \t]*(?:(?:and|{_KEYWORD}:?)[ \t]+)?#\d+)*[ \t]*\.?",
+    re.IGNORECASE,
+)
 _NAME, _EMAIL = "tether-merge-queue", "tether-merge-queue@users.noreply.github.com"
+#: The one account whose pull request comment joins the queue (#1679). Both must match, since a
+#: login can be renamed and then taken by someone else; the account id cannot.
+MAINTAINER_LOGIN, MAINTAINER_ID = "bioedca", 131809205
+#: The first line of a join comment. The squash message follows in a fenced code block, so that a
+#: footer or a note around the block never reaches the commit.
+COMMAND = "/merge-queue join"
+_COMMAND = re.compile(rf"{re.escape(COMMAND)}(?:[ \t]+(\S+))?[ \t]*")
+_FENCE = re.compile(r"[ \t]{0,3}(`{3,}|~{3,})[^`]*")
 
 #: ``(method, url, json body or None) -> (status, body bytes)``
 Transport = Callable[[str, str, bytes | None], tuple[int, bytes]]
@@ -75,6 +116,20 @@ class Request:
     head: str
     message: str
     joined: int  # the committer time of the request commit, in seconds since the epoch
+    commit: str = field(default="", compare=False)  # the request commit itself
+
+
+@dataclass(frozen=True)
+class Pending:
+    """A taken request: the ref ``PENDING_PREFIX + pr`` holds ``commit``, whose one parent is the
+    request commit. ``comment`` is the removal comment still to write, or empty; for a merge it
+    names the candidate that was tested and its tree, as ``candidate <commit> tree <tree>``."""
+
+    pr: int
+    action: str  # MERGE or REMOVE
+    commit: str
+    request: Request
+    comment: str = ""
 
 
 @dataclass(frozen=True)
@@ -91,6 +146,13 @@ class Step:
     paths: tuple[str, ...] = ()
 
 
+def run_url() -> str | None:
+    """Return the address of this workflow run, or ``None`` outside Actions."""
+    env = os.environ
+    parts = [env.get(k) for k in ("GITHUB_SERVER_URL", "GITHUB_REPOSITORY", "GITHUB_RUN_ID")]
+    return "{}/{}/actions/runs/{}".format(*parts) if all(parts) else None
+
+
 def urllib_transport(token: str | None) -> Transport:
     """Return the transport that calls the GitHub REST API with ``token``."""
 
@@ -104,7 +166,7 @@ def urllib_transport(token: str | None) -> Transport:
             with urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS) as response:  # noqa: S310
                 return response.status, response.read()
         except urllib.error.HTTPError as error:
-            return error.code, b""
+            return error.code, error.read()
         except urllib.error.URLError as error:
             raise QueueError(f"{method} {url} failed: {error.reason}") from error
 
@@ -151,12 +213,114 @@ class GitHub:
                 return pull
         raise QueueError(f"GitHub returned invalid pull request data for #{number}")
 
+    def tree_of(self, commit: str) -> str:
+        """Return the tree of ``commit`` as GitHub has it."""
+        tree = self._call("GET", f"/git/commits/{commit}")[1].get("tree")
+        if not isinstance(tree, dict) or not isinstance(tree.get("sha"), str):
+            raise QueueError(f"GitHub did not return a tree SHA for {commit}")
+        return tree["sha"]
+
+    def required_contexts(self) -> list[str]:
+        """Return the contexts the active rules of ``main`` require, without ``merge-queue``.
+
+        A failed read, or rules that require nothing, is an error: there is no verdict then.
+        """
+        rules = self._call("GET", f"/rules/branches/{BASE}?per_page=100", expect=list)[1]
+        contexts: list[str] = []
+        for rule in rules:
+            if not isinstance(rule, dict) or rule.get("type") != "required_status_checks":
+                continue
+            listed = (rule.get("parameters") or {}).get("required_status_checks")
+            if not isinstance(listed, list):
+                raise QueueError("GitHub returned an invalid required_status_checks rule")
+            for item in listed:
+                if not isinstance(item, dict) or not isinstance(item.get("context"), str):
+                    raise QueueError("GitHub returned an invalid required status check")
+                if item["context"] != CONTEXT and item["context"] not in contexts:
+                    contexts.append(item["context"])
+        if not contexts:
+            raise QueueError(f"the active rules of {BASE} require no check; refusing a verdict")
+        return contexts
+
+    def check_runs(self, commit: str) -> list[dict[str, Any]]:
+        """Return every check run at ``commit``, all pages."""
+        runs: list[dict[str, Any]] = []
+        for page in range(1, 11):  # 1000 runs; the endpoint itself stops at 1000 suites
+            path = f"/commits/{commit}/check-runs?per_page=100&page={page}"
+            listed = self._call("GET", path)[1].get("check_runs")
+            if not isinstance(listed, list):
+                raise QueueError(f"GitHub returned invalid check runs for {commit}")
+            runs += [run for run in listed if isinstance(run, dict)]
+            if len(listed) < 100:
+                break
+        return runs
+
+    def set_status(self, commit: str, state: str, description: str) -> None:
+        """Write the commit status ``merge-queue`` on ``commit``."""
+        payload = {"state": state, "context": CONTEXT, "description": description[:140]}
+        if url := run_url():
+            payload["target_url"] = url
+        self._call("POST", f"/statuses/{commit}", payload, accept=(201,))
+
+    def comment(self, number: int, body: str) -> None:
+        self._call("POST", f"/issues/{number}/comments", {"body": body}, accept=(201,))
+
+    def add_label(self, number: int) -> None:
+        self._call("POST", f"/issues/{number}/labels", {"labels": [LABEL]}, expect=list)
+
+    def remove_label(self, number: int) -> None:
+        """Take the label ``merge-queue`` off ``number``; one it does not carry is no error."""
+        self._call("DELETE", f"/issues/{number}/labels/{LABEL}", accept=(200, 404), expect=None)
+
+    def labelled(self) -> list[int]:
+        """Return the pull requests and issues that carry the label ``merge-queue``."""
+        path = f"/issues?labels={LABEL}&state=all&per_page=100"
+        found = self._call("GET", path, expect=list)[1]
+        if not all(isinstance(i, dict) and isinstance(i.get("number"), int) for i in found):
+            raise QueueError("GitHub returned invalid labelled issues")
+        return [item["number"] for item in found]
+
+    def main_commit(self) -> str:
+        """Return the commit ``main`` points at on GitHub now."""
+        sha = (self._call("GET", f"/git/ref/heads/{BASE}")[1].get("object") or {}).get("sha")
+        if not isinstance(sha, str):
+            raise QueueError(f"GitHub returned no commit for {BASE}")
+        return sha
+
+    def commented(self, number: int, text: str) -> bool:
+        """Return whether a comment on ``number`` contains ``text``, reading every page."""
+        page = 1
+        while True:
+            path = f"/issues/{number}/comments?per_page=100&page={page}"
+            listed = self._call("GET", path, expect=list)[1]
+            if any(isinstance(c, dict) and text in str(c.get("body") or "") for c in listed):
+                return True
+            if len(listed) < 100:
+                return False
+            page += 1
+
+    def merge(self, number: int, head: str, title: str, message: str) -> tuple[str | None, str]:
+        """Squash-merge ``number`` pinned to ``head``: ``(new main commit, "")``, or ``(None,
+        GitHub's message)`` when GitHub refuses."""
+        payload = {"merge_method": "squash", "sha": head}
+        payload |= {"commit_title": title, "commit_message": message}
+        status, data = self._transport(
+            "PUT", f"{self._base}/pulls/{number}/merge", json.dumps(payload).encode("utf-8")
+        )
+        try:
+            reply = json.loads(data)
+        except ValueError:
+            reply = None
+        reply = reply if isinstance(reply, dict) else {}
+        if status == 200 and reply.get("merged") is True and isinstance(reply.get("sha"), str):
+            return reply["sha"], ""
+        if status in (405, 409, 422):
+            return None, str(reply.get("message") or f"HTTP {status}")
+        raise QueueError(f"PUT /pulls/{number}/merge returned HTTP {status}")
+
     def create_request(self, number: int, head: str, message: str) -> bool:
         """Record the request of pull request ``number``. ``False`` means it already has one."""
-        tree = self._call("GET", f"/git/commits/{head}")[1].get("tree")
-        if not isinstance(tree, dict) or not isinstance(tree.get("sha"), str):
-            raise QueueError(f"GitHub did not return a tree SHA for {head}")
-        payload = {"message": message, "tree": tree["sha"], "parents": [head]}
+        payload = {"message": message, "tree": self.tree_of(head), "parents": [head]}
         commit = self._call("POST", "/git/commits", payload)[1].get("sha")
         if not isinstance(commit, str):
             raise QueueError("GitHub did not return a SHA for the request commit")
@@ -215,6 +379,7 @@ class Git:
         local = f"refs/remotes/{self.remote}"
         specs = [f"+refs/heads/{BASE}:{local}/{BASE}", f"+{REQUEST_PREFIX}*:{REQUEST_PREFIX}*"]
         specs.append(f"+refs/heads/{CANDIDATE_PREFIX}*:{local}/{CANDIDATE_PREFIX}*")
+        specs.append(f"+{PENDING_PREFIX}*:{PENDING_PREFIX}*")
         self.run("fetch", "--prune", "--no-tags", self.remote, *specs)
 
     def rev(self, name: str) -> str | None:
@@ -248,6 +413,24 @@ class Git:
         """Point ``branch`` on the remote at ``commit``."""
         self.run("push", "--force", self.remote, f"{commit}:refs/heads/{branch}")
 
+    def update_refs(self, moves: Mapping[str, tuple[str | None, str | None]]) -> bool:
+        """Apply ``{ref: (new, expected)}`` on the remote in one atomic push, or nothing.
+
+        ``new`` ``None`` deletes the ref; ``expected`` ``None`` means it must not exist. ``False``
+        means a ref no longer held what was expected, so nothing changed. Any other failure,
+        a server without atomic pushes included, raises ``QueueError``.
+        """
+        leases = [f"--force-with-lease={ref}:{old or ''}" for ref, (_, old) in moves.items()]
+        specs = [f"{new or ''}:{ref}" for ref, (new, _) in moves.items()]
+        done = self.run("push", "--atomic", "--porcelain", *leases, self.remote, *specs, ok=(0, 1))
+        if done.returncode == 0:
+            return True
+        listed = self.run("ls-remote", self.remote, *moves).stdout.splitlines()
+        now = {ref: commit for commit, ref in (line.split("\t", 1) for line in listed)}
+        if any(now.get(ref) != old for ref, (_, old) in moves.items()):
+            return False
+        raise QueueError(f"git push of {', '.join(moves)} failed: {done.stdout.strip()}")
+
     def candidates(self) -> dict[int, str]:
         """Return the candidate branches the last fetch saw, as ``{pull request: commit}``."""
         prefix = f"refs/remotes/{self.remote}/{CANDIDATE_PREFIX}"
@@ -263,18 +446,40 @@ class Git:
         return [(ref, commit) for ref, commit in pairs if ref.startswith(prefix)]
 
 
+def _commit(git: Git, ref: str, prefix: str, commit: str, kind: str) -> tuple[int, str, int, str]:
+    """Return ``(number, parent, committer time, message)`` of a one-parent queue commit."""
+    number = ref[len(prefix) :]
+    # `%ct` is seconds since the epoch. The text of `%cI` differs between git versions.
+    shown = git.run("show", "-s", "--format=%P%x00%ct%x00%B", commit).stdout
+    parents, joined, message = shown.split("\x00", 2)
+    if not number.isdigit() or len(parents.split()) != 1:
+        raise QueueError(f"{ref} is not a merge-queue {kind} (one parent, numeric name)")
+    return int(number), parents.strip(), int(joined), message.rstrip("\n")
+
+
+def _request(git: Git, ref: str, commit: str) -> Request:
+    number, head, joined, message = _commit(git, ref, REQUEST_PREFIX, commit, "request")
+    return Request(number, head, message, joined, commit)
+
+
 def read_requests(git: Git) -> list[Request]:
     """Return the recorded requests, the oldest first: the order of the train."""
-    requests: list[Request] = []
-    for ref, commit in git.refs(REQUEST_PREFIX):
-        number = ref[len(REQUEST_PREFIX) :]
-        # `%ct` is seconds since the epoch. The text of `%cI` differs between git versions.
-        shown = git.run("show", "-s", "--format=%P%x00%ct%x00%B", commit).stdout
-        parents, joined, message = shown.split("\x00", 2)
-        if not number.isdigit() or len(parents.split()) != 1:
-            raise QueueError(f"{ref} is not a merge-queue request (one parent, numeric name)")
-        requests.append(Request(int(number), parents.strip(), message.rstrip("\n"), int(joined)))
+    requests = [_request(git, ref, commit) for ref, commit in git.refs(REQUEST_PREFIX)]
     return sorted(requests, key=lambda r: (r.joined, r.pr))
+
+
+def read_pending(git: Git) -> list[Pending]:
+    """Return the taken requests that a run left unfinished, by pull request number."""
+    found: list[Pending] = []
+    for ref, commit in git.refs(PENDING_PREFIX):
+        number, parent, _, message = _commit(git, ref, PENDING_PREFIX, commit, "pending ref")
+        subject, _, comment = message.partition("\n\n")
+        action = subject.removeprefix("merge-queue ").removesuffix(f" #{number}")
+        if action not in (MERGE, REMOVE):
+            raise QueueError(f"{ref} is not a pending merge or removal")
+        request = _request(git, f"{REQUEST_PREFIX}{number}", parent)
+        found.append(Pending(number, action, commit, request, comment))
+    return sorted(found, key=lambda p: p.pr)
 
 
 def join(github: GitHub, number: int, head: str, message: str) -> None:
@@ -302,13 +507,95 @@ def join(github: GitHub, number: int, head: str, message: str) -> None:
 
 
 def leave(github: GitHub, number: int) -> dict[str, bool]:
-    """Delete the request and the candidate of pull request ``number``, if they exist."""
-    refs = {"request": REQUEST_PREFIX, "candidate": f"refs/heads/{CANDIDATE_PREFIX}"}
-    return {name: github.delete_ref(f"{prefix}{number}") for name, prefix in refs.items()}
+    """Delete the request of pull request ``number``, if it exists.
+
+    The candidate branch, its status and the label are the reconcile's: the reconcile that
+    follows every ``leave`` deletes them. One owner means that a reconcile which read the
+    requests before the ``leave`` is followed by one that reads after it, and the last writer of
+    ``mq/pr-N`` is always a reconcile that saw the ``leave``. A request the reconcile has taken
+    is gone already, so a ``leave`` after the take finds nothing and the merge or removal goes on.
+    """
+    return {"request": github.delete_ref(f"{REQUEST_PREFIX}{number}")}
+
+
+def parse_command(body: str) -> tuple[str, str]:
+    """Return ``(head, squash message)`` from a join comment, or raise ``Refused`` with the reason.
+
+    The first line is ``/merge-queue join <head>``. The message is the content of the first fenced
+    code block after it, opened by three or more backticks or tildes and closed by at least as many
+    of the same. Text outside that block is ignored.
+    """
+    lines = body.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    first = lines[0].strip()
+    found = _COMMAND.fullmatch(first)
+    if not found:
+        raise Refused(f"the first line is not `{COMMAND} <head>`")
+    head = found[1] or ""
+    if not _SHA.fullmatch(head):
+        raise Refused("the head must be the full 40-hex commit that the review read")
+    for start, line in enumerate(lines[1:], 1):
+        if not (opening := _FENCE.fullmatch(line)):
+            continue
+        mark = opening[1]
+        closing = re.compile(rf"[ \t]{{0,3}}{re.escape(mark[0])}{{{len(mark)},}}[ \t]*")
+        for end in range(start + 1, len(lines)):
+            if closing.fullmatch(lines[end]):
+                message = "\n".join(lines[start + 1 : end]).strip("\n")
+                if not message.strip():
+                    raise Refused("the squash message is empty")
+                return head, message
+        raise Refused("the fenced block of the squash message is not closed")
+    raise Refused("there is no squash message: put it in a fenced code block after the first line")
+
+
+def screen(author: str, author_id: str) -> None:
+    """Refuse a join comment that the maintainer did not write. It makes no GitHub call: the job
+    that runs it for any account holds no token, so a stranger's comment never reaches the App key.
+    """
+    if author != MAINTAINER_LOGIN or author_id.strip() != str(MAINTAINER_ID):
+        raise Refused(
+            f"only {MAINTAINER_LOGIN} may join by comment, and this comment is {author}'s"
+        )
+
+
+def _reply(github: GitHub, number: int, body: str) -> bool:
+    """Write the answer to a join comment. A failed write does not undo the join or the refusal."""
+    try:
+        github.comment(number, body)
+    except QueueError:
+        return False
+    return True
+
+
+def join_by_comment(
+    github: GitHub, number: int, author: str, author_id: str, body: str
+) -> dict[str, Any]:
+    """Join pull request ``number`` from the maintainer's comment and answer on the pull request.
+
+    A refusal is answered there too, with the reason, and then raised: a cloud session that posted
+    the comment cannot read the workflow run, so the reply is where it learns the outcome. A comment
+    by anyone else gets no reply, so that no stranger can make the App write.
+    """
+    screen(author, author_id)
+    try:
+        head, message = parse_command(body)
+        join(github, number, head, message)
+    except Refused as refusal:
+        said = f"The merge queue refused this join: {refusal}."
+        if url := run_url():
+            said += f" [The run]({url})."
+        _reply(github, number, said)
+        raise
+    said = f"Joined the merge queue at `{head}`: the request is recorded for the reconcile."
+    return {"joined": number, "head": head, "replied": _reply(github, number, said)}
 
 
 def plan(
-    git: Git, base: str, requests: Sequence[Request], pulls: Mapping[int, Mapping[str, Any] | None]
+    git: Git,
+    base: str,
+    requests: Sequence[Request],
+    pulls: Mapping[int, Mapping[str, Any] | None],
+    repo: str,
 ) -> list[Step]:
     """Decide one state for each request, in train order.
 
@@ -316,9 +603,10 @@ def plan(
     oldest first. ``pulls`` contains GitHub's response for each request, or ``None``.
 
     A request is removed with one reason, checked in this order: ``closed`` (closed, or GitHub
-    has no such pull request), ``retargeted`` (it no longer targets ``main``), ``draft`` (it was
-    converted to a draft), ``head-moved`` (its head is not the pinned head) and
-    ``conflict-with-main``. The requests behind a removed one are built without it.
+    has no such pull request), ``retargeted`` (it no longer targets ``main``), ``fork`` (its head
+    is not in this repository), ``draft`` (it was converted to a draft), ``head-moved`` (its head
+    is not the pinned head) and ``conflict-with-main``. The requests behind a removed one are
+    built without it.
     """
     steps: list[Step] = []
     train: list[tuple[int, str]] = []  # the candidates so far: (pull request, commit)
@@ -331,6 +619,9 @@ def plan(
         elif pull["base"]["ref"] != BASE:
             # A merge goes to the base branch, so a candidate of `main` is no evidence for it.
             step = Step(request.pr, REMOVE, request.head, reason="retargeted")
+        elif (pull["head"].get("repo") or {}).get("full_name") != repo:
+            # `join` checks this too; a candidate branch runs with this repository's rights.
+            step = Step(request.pr, REMOVE, request.head, reason="fork")
         elif pull.get("draft"):
             step = Step(request.pr, REMOVE, request.head, reason="draft")
         elif pull["head"]["sha"] != request.head:
@@ -355,10 +646,13 @@ def plan(
     return steps
 
 
-def build(git: Git, github: GitHub, steps: Sequence[Step], window: int) -> dict[str, list[int]]:
+def build(
+    git: Git, github: GitHub, steps: Sequence[Step], window: int, tips: dict[int, str] | None = None
+) -> dict[str, list[int]]:
     """Make the candidate branches match the first ``window`` candidates of the train.
 
     Keep branches whose trees match, with their runs, and remove branches outside the window.
+    ``tips``, when given, receives the commit each wanted branch holds now: its runs decide.
     """
     wanted = {s.pr: s for s in [s for s in steps if s.state == CANDIDATE][:window]}
     existing = git.candidates()
@@ -370,11 +664,357 @@ def build(git: Git, github: GitHub, steps: Sequence[Step], window: int) -> dict[
         elif step.commit is not None:
             git.push(step.commit, f"{CANDIDATE_PREFIX}{number}")
             built["pushed"].append(number)
+            tip = step.commit
+        if tips is not None and tip is not None:
+            tips[number] = tip
     for number in sorted(existing):
         if number not in wanted:
             github.delete_ref(f"refs/heads/{CANDIDATE_PREFIX}{number}")
             built["deleted"].append(number)
     return built
+
+
+def verdict(
+    runs: Sequence[Mapping[str, Any]], contexts: Sequence[str]
+) -> tuple[str, list[tuple[str, str, str]]]:
+    """Judge one candidate: ``(passed | failed | pending, [(context, conclusion, url)])``.
+
+    The deciding run and the ``commitlint`` exemption are ``verify_postmerge_checks``'s. A
+    context with no run, or whose deciding run has not finished, is pending, never passed.
+    """
+    failed: list[tuple[str, str, str]] = []
+    pending = False
+    for context in contexts:
+        run = checks.deciding_run([dict(r) for r in runs], context)
+        if run is None or run.get("status") != "completed":
+            pending = True
+        elif run.get("conclusion") not in checks.accepted(context):
+            failed.append((context, str(run.get("conclusion")), str(run.get("html_url") or "")))
+    return (FAILED if failed else PENDING if pending else PASSED), failed
+
+
+def judge_train(raw: Sequence[str]) -> list[str]:
+    """Apply the train rule to raw verdicts, front first: a failure counts only when every
+    candidate ahead of it passed, because a failure can come from a pull request ahead."""
+    judged, clear = [], True
+    for state in raw:
+        judged.append(PENDING if state == FAILED and not clear else state)
+        clear = clear and state == PASSED
+    return judged
+
+
+REJOIN = (
+    "To rejoin, merge `main` into the branch, fix the cause, get the closing review on the new "
+    "head, then join again at that head with "
+    "`gh workflow run merge-queue.yml --ref main -f action=join -f pr={pr} -f sha=<new head> "
+    '-f message="<squash message>"`. The go-ahead you had still stands, and the pull requests '
+    "behind this one go on without it."
+)
+
+
+def removal_comment(step: Step, failed: Sequence[tuple[str, str, str]] = (), said: str = "") -> str:
+    """The one comment a removal writes: the reason, then the way back."""
+    if failed:
+        lines = [f"- `{c}` concluded `{how}`" + (url and f": {url}") for c, how, url in failed]
+        why = "its candidate failed these required checks:\n\n" + "\n".join(lines)
+    elif said:
+        why = "GitHub refused the merge: \n\n> " + said.replace("\n", "\n> ")
+    elif step.reason == "conflict-with-main":
+        why = "it conflicts with `main` in " + ", ".join(f"`{p}`" for p in step.paths)
+    elif step.reason == "head-moved":
+        why = f"its head moved after the join, which pinned `{step.head}`"
+    else:
+        why = {"retargeted": "it no longer targets `main`", "draft": "it became a draft"}.get(
+            step.reason or "", "its head is not in this repository"
+        )
+    return f"The merge queue removed this pull request: {why}\n\n" + REJOIN.format(pr=step.pr)
+
+
+def closing_issues(message: str) -> list[int]:
+    """Return the issues that the closing lines of a squash message name, in order, once each.
+
+    GitHub records these references when the queue's App merges, but it does not close the
+    issues (#1529). Only a whole closing line counts, so a sentence that says what this change does
+    *not* close names nothing.
+    """
+    found: list[int] = []
+    for line in message.splitlines():
+        if not _CLOSING_LINE.fullmatch(line):
+            continue
+        for number in map(int, re.findall(r"#(\d+)", line)):
+            if number not in found:
+                found.append(number)
+    return found
+
+
+CLOSE_BY_HAND = (
+    "The merge queue merged this pull request. Its squash message names these issues with a "
+    "closing keyword, and GitHub does not close them when the queue's App makes the merge "
+    "(#1529). Close each one by hand, with the reason *completed*:\n\n{issues}"
+)
+
+
+def _close_by_hand(github: GitHub, pending: Pending) -> dict[str, Any]:
+    """Comment once on a merged pull request with the issues a person must close.
+
+    Return the report fields: ``close_by_hand``, the issues, and ``close_by_hand_error`` when the
+    comment could not be read or written. That failure is never fatal: the merge has landed, so the
+    run goes on to the tree comparison and the rest of the train, and the step summary names the
+    issues and the failure. The tag names the pending commit, so a run that finishes this merge
+    again, after a run that stopped before its pending ref was deleted, writes no second comment.
+    """
+    issues = closing_issues(pending.request.message)
+    if not issues:
+        return {}
+    note: dict[str, Any] = {"close_by_hand": issues}
+    tag = f"<!-- merge-queue close-by-hand {pending.commit} -->"
+    try:
+        if not github.commented(pending.pr, tag):
+            listed = "\n".join(f"- #{n}" for n in issues)
+            github.comment(pending.pr, CLOSE_BY_HAND.format(issues=listed) + f"\n\n{tag}")
+    except (QueueError, OSError, http.client.HTTPException) as error:
+        note["close_by_hand_error"] = str(error) or type(error).__name__
+    return note
+
+
+def _marker(git: Git, request: Request, action: str, comment: str) -> str:
+    """Make the commit of a pending ref: the request commit as parent, the action and comment."""
+    message = f"merge-queue {action} #{request.pr}" + (f"\n\n{comment}" if comment else "")
+    return git.commit_tree(git.tree(request.commit), request.commit, message, request.joined)
+
+
+def take(git: Git, request: Request, action: str, comment: str = "") -> Pending | None:
+    """Swap the request ref for a pending ref in one atomic push, before any other write.
+
+    ``None``, and no write, when the request ref no longer holds ``request``: a leave or a rejoin
+    landed after the pass read it, and the new request is judged on its own.
+    """
+    marker = _marker(git, request, action, comment)
+    moves = {
+        f"{REQUEST_PREFIX}{request.pr}": (None, request.commit),
+        f"{PENDING_PREFIX}{request.pr}": (marker, None),
+    }
+    return Pending(request.pr, action, marker, request, comment) if git.update_refs(moves) else None
+
+
+def _withdraw(github: GitHub, head: str, why: str) -> None:
+    """Write ``pending`` over a ``success`` this queue wrote on ``head`` and did not merge (#1565).
+
+    While ``head`` reads ``success`` the required ``merge-queue`` status passes, so a direct merge
+    of it is not refused. Every path that writes ``success`` and returns without a merge calls this
+    before it gives the request back, so a run that stops after it leaves no ``success`` behind.
+    """
+    github.set_status(head, "pending", f"not merged: {why}; it waits for the next verdict")
+
+
+def _restore(git: Git, pending: Pending) -> None:
+    """Give a taken merge back to the queue: the request again, unless a rejoin replaced it."""
+    ref, mark = f"{REQUEST_PREFIX}{pending.pr}", f"{PENDING_PREFIX}{pending.pr}"
+    if git.update_refs({ref: (pending.request.commit, None), mark: (None, pending.commit)}):
+        return
+    if not git.update_refs({mark: (None, pending.commit)}):
+        raise QueueError(f"{mark} changed while this run held it")
+
+
+def _clear(git: Git, github: GitHub, pending: Pending) -> None:
+    """Delete the candidate, the label and, last, the pending ref of a finished take."""
+    github.delete_ref(f"refs/heads/{CANDIDATE_PREFIX}{pending.pr}")
+    github.remove_label(pending.pr)
+    if not git.update_refs({f"{PENDING_PREFIX}{pending.pr}": (None, pending.commit)}):
+        raise QueueError(f"{PENDING_PREFIX}{pending.pr} changed while this run held it")
+
+
+def _untested(github: GitHub, pending: Pending, merged: str) -> str | None:
+    """Compare the tree of ``merged`` with the tested candidate's; say how they differ, or ``None``.
+
+    When they differ, comment once on the merged pull request: the tag names the pending commit, so
+    a run that finishes this merge again writes no second comment. A pending merge that records no
+    candidate, as an earlier revision of this script wrote it, is never a pass: nothing could be
+    compared, so it is reported the same way. The caller still clears it, so it fails one run and
+    does not stop every run after it.
+    """
+    tested = _TESTED.fullmatch(pending.comment)
+    if tested is None:
+        said = (
+            f"{PENDING_PREFIX}{pending.pr} records no tested candidate tree, so the tree of "
+            f"{BASE} commit {merged} was not compared"
+        )
+        body = f"The merge queue could not check the tree it merged: {said}."
+    else:
+        candidate, tree = tested.groups()
+        landed = github.tree_of(merged)
+        if landed == tree:
+            return None
+        said = (
+            f"the tree of {BASE} commit {merged} is {landed}, but candidate {candidate} of "
+            f"#{pending.pr} has {tree}"
+        )
+        body = f"The merge queue merged a tree it did not test: {said}."
+    tag = f"<!-- merge-queue untested {pending.commit} -->"
+    if not github.commented(pending.pr, tag):
+        github.comment(pending.pr, f"{body}\n\n{tag}")
+    return said
+
+
+def _landed(git: Git, github: GitHub, pending: Pending, merged: str) -> dict[str, Any]:
+    """Finish a merge that landed as ``merged``: comment, compare the tree, then clear.
+
+    Return the close-by-hand fields and, when the landed tree is not the tested one, ``untested``
+    with what differs; the caller then fails the run, merging nothing more. The comparison comes
+    before the clear, so a run that stops before it leaves the pending ref for the next run.
+    """
+    close = _close_by_hand(github, pending)
+    said = _untested(github, pending, merged)
+    _clear(git, github, pending)
+    return close | ({"untested": said} if said else {})
+
+
+def finish(git: Git, github: GitHub, pending: Pending) -> dict[str, Any]:
+    """Finish a take. Every step may run again; each comment is written once, found by its tag.
+
+    A removal writes the ``failure`` status and its comment, unless that comment is there
+    already: a run that stopped after the POST, or whose POST reply was lost, wrote it. A merge
+    that did not happen goes back to the queue, its ``success`` withdrawn first (#1565); one that
+    did is finished by ``_landed``, which compares the landed tree with the tested one (#1564).
+    Return the report fields of that.
+    """
+    if pending.action == MERGE:
+        pull = github.pull(pending.pr)
+        if not (pull and pull.get("merged") is True):
+            _withdraw(github, pending.request.head, "a run stopped before its merge call")
+            _restore(git, pending)
+            return {}
+        merged = pull.get("merge_commit_sha")
+        if not isinstance(merged, str) or not _SHA.fullmatch(merged):
+            raise QueueError(f"GitHub reports #{pending.pr} merged but names no merge commit")
+        return _landed(git, github, pending, merged)
+    if pending.comment:
+        said = "removed from the merge queue; see the comment"
+        github.set_status(pending.request.head, "failure", said)
+        tag = f"<!-- merge-queue removal {pending.commit} -->"
+        if not github.commented(pending.pr, tag):
+            github.comment(pending.pr, f"{pending.comment}\n\n{tag}")
+    _clear(git, github, pending)
+    return {}
+
+
+def remove(git: Git, github: GitHub, step: Step, comment: str | None, request: Request) -> bool:
+    """Remove ``step`` from the queue. ``comment`` is ``None`` for a closed pull request.
+
+    ``False``, and no write, when ``take`` finds the request changed. The pending ref keeps the
+    comment until it is written, so a run that fails to write it leaves the next run to.
+    """
+    pending = take(git, request, REMOVE, comment or "")
+    if pending is None:
+        return False
+    finish(git, github, pending)
+    return True
+
+
+def _pass(
+    git: Git, github: GitHub, contexts: Sequence[str], window: int, report: dict[str, Any]
+) -> bool:
+    """One pass of the ``on`` mode. Return whether it merged or removed, so the train changed."""
+    git.fetch()
+    base = git.rev(f"refs/remotes/{git.remote}/{BASE}")
+    if base is None:
+        raise QueueError(f"the remote has no {BASE}")
+    unfinished = read_pending(git)
+    for pending in unfinished:  # a run that stopped halfway; nothing else is written before
+        close = finish(git, github, pending)
+        done = {"pr": pending.pr, "action": pending.action}
+        report["finished"].append(done | close)
+        if "untested" in close:
+            raise QueueError(f"{close['untested']}; merging nothing more in this run")
+    if unfinished:
+        return True
+    requests = read_requests(git)
+    pulls = {r.pr: github.pull(r.pr) for r in requests}
+    steps = plan(git, base, requests, pulls, github.repo)
+    report |= {"base": base, "steps": [asdict(s) for s in steps]}
+    removals = [s for s in steps if s.state == REMOVE]
+    by_pr = {r.pr: r for r in requests}
+    for step in removals:
+        comment = None if step.reason == "closed" else removal_comment(step)
+        if remove(git, github, step, comment, by_pr[step.pr]):
+            report["removed"].append({"pr": step.pr, "reason": step.reason})
+    if removals:
+        return True
+    tips: dict[int, str] = {}
+    report["built"] = build(git, github, steps, window, tips)
+    train = [s for s in steps if s.state == CANDIDATE]
+    raw = [
+        verdict(github.check_runs(tips[s.pr]), contexts) if s.pr in tips else (PENDING, [])
+        for s in train
+    ]
+    judged = judge_train([state for state, _ in raw])
+    report["verdicts"] = {s.pr: state for s, state in zip(train, judged, strict=True)}
+    for place, step in enumerate(steps, start=1):
+        pull = pulls[step.pr] or {}
+        if LABEL not in [label.get("name") for label in pull.get("labels") or []]:
+            github.add_label(step.pr)
+        if step.state == HELD:
+            github.set_status(step.head, "pending", f"held: waits for #{step.blocked_by}")
+        elif not (train and step is train[0] and judged[0] != PENDING):
+            github.set_status(step.head, "pending", f"place {place} of {len(steps)} in the train")
+    if not train or judged[0] == PENDING:
+        return False
+    front, request = train[0], by_pr[train[0].pr]
+    if judged[0] == FAILED:
+        if remove(git, github, front, removal_comment(front, failed=raw[0][1]), request):
+            report["removed"].append({"pr": front.pr, "reason": "failed-checks"})
+        return True
+    taken = take(git, request, MERGE, f"candidate {tips[front.pr]} tree {front.tree}")
+    if taken is None:
+        return True  # it left or rejoined after this pass read the requests; build again
+    github.set_status(front.head, "success", "its candidate passed every required check")
+    # From here every return without a merge withdraws that `success` first (#1565). The instant
+    # between this write and the merge call stays open: the status binds who posts, not who merges.
+    title = f"{(pulls[front.pr] or {}).get('title') or 'merge queue'} (#{front.pr})"
+    try:
+        moved = github.main_commit() != base
+        if not moved:
+            merged, said = github.merge(front.pr, front.head, title, request.message)
+    except (QueueError, OSError, http.client.HTTPException) as error:
+        try:
+            _withdraw(github, front.head, "an error at or before its merge call")
+        except (QueueError, OSError, http.client.HTTPException) as also:
+            raise QueueError(
+                f"{error}; and the success on {front.head} could not be withdrawn: {also}"
+            ) from error
+        raise
+    if moved:
+        _withdraw(github, front.head, f"{BASE} moved after the verdict")
+        _restore(git, taken)
+        return True  # `main` moved after the verdict: the candidate was not tested on it
+    if merged is None:
+        comment = removal_comment(front, said=said)
+        marker = _marker(git, request, REMOVE, comment)
+        if not git.update_refs({f"{PENDING_PREFIX}{front.pr}": (marker, taken.commit)}):
+            raise QueueError(f"{PENDING_PREFIX}{front.pr} changed while this run held it")
+        finish(git, github, Pending(front.pr, REMOVE, marker, request, comment))
+        report["removed"].append({"pr": front.pr, "reason": "merge-refused"})
+        return True
+    close = _landed(git, github, taken, merged)
+    report["merged"].append({"pr": front.pr, "commit": merged, **close})
+    if "untested" in close:  # `main` can still move between the check above and the merge call
+        raise QueueError(f"{close['untested']}; merging nothing more in this run")
+    return True
+
+
+def run_on(git: Git, github: GitHub, window: int) -> dict[str, Any]:
+    """Reconcile in ``on`` mode: judge, merge the front, remove, and build again until stable."""
+    contexts = github.required_contexts()  # no contexts, no verdict: this raises first
+    report: dict[str, Any] = {"mode": ON, "contexts": contexts, "merged": [], "removed": []}
+    report["finished"] = []
+    for _ in range(MAX_PASSES):
+        if not _pass(git, github, contexts, window, report):
+            break
+    queued = {step["pr"] for step in report.get("steps", [])}
+    for number in github.labelled():  # a pull request that left keeps no label
+        if number not in queued:
+            github.remove_label(number)
+    return report
 
 
 def _summary(report: Mapping[str, Any]) -> str:
@@ -391,16 +1031,30 @@ def _summary(report: Mapping[str, Any]) -> str:
         lines.append(f"| #{step['pr']} | {step['state']} | {detail} |")
     for key, numbers in report.get("built", {}).items():
         lines.append(f"\nCandidates {key}: " + (", ".join(f"#{n}" for n in numbers) or "none"))
+    for key in ("merged", "removed"):
+        if key in report:
+            done = ", ".join(f"#{item['pr']}" for item in report[key]) or "none"
+            lines.append(f"\n{key.capitalize()}: {done}")
+    done = [*report.get("finished", []), *report.get("merged", [])]
+    owed = [n for item in done for n in item.get("close_by_hand", [])]
+    if owed:
+        lines.append("\nIssues to close by hand: " + ", ".join(f"#{n}" for n in owed))
+    for item in done:
+        if "close_by_hand_error" in item:
+            failed = item["close_by_hand_error"]
+            lines.append(f"\nThe close-by-hand comment on #{item['pr']} failed: {failed}")
     return "\n".join(lines) + "\n"
 
 
-def _reconcile(git: Git, github: GitHub, window: int | None) -> dict[str, Any]:
+def _reconcile(git: Git, github: GitHub, window: int | None, mode: str) -> dict[str, Any]:
+    if mode == ON and window is not None:
+        return run_on(git, github, window)
     git.fetch()
     base = git.rev(f"refs/remotes/{git.remote}/{BASE}")
     if base is None:
         raise QueueError(f"the remote has no {BASE}")
     requests = read_requests(git)
-    steps = plan(git, base, requests, {r.pr: github.pull(r.pr) for r in requests})
+    steps = plan(git, base, requests, {r.pr: github.pull(r.pr) for r in requests}, github.repo)
     report: dict[str, Any] = {"base": base, "steps": [asdict(s) for s in steps]}
     if window is not None:
         report["built"] = build(git, github, steps, window)
@@ -420,32 +1074,53 @@ def main(
     joining.add_argument("--message-file", required=True, help="the squash message")
     leaving = commands.add_parser("leave", help="delete a request and its candidate")
     leaving.add_argument("--pr", type=int, required=True)
+    screening = commands.add_parser("screen", help="check who wrote a join comment; no API call")
+    commenting = commands.add_parser("comment", help="join from a comment and answer it")
+    commenting.add_argument("--pr", type=int, required=True)
+    commenting.add_argument("--body-file", required=True, help="the comment body")
+    for sub in (screening, commenting):
+        sub.add_argument("--author", required=True, help="the login that wrote the comment")
+        sub.add_argument("--author-id", required=True, help="the account id that wrote it")
     commands.add_parser("plan", help="print the train; write nothing")
     building = commands.add_parser("build", help="plan, then push and delete candidates")
     building.add_argument("--window", type=int, default=DEFAULT_WINDOW)
+    building.add_argument(
+        "--mode", choices=(OBSERVE, ON), default=OBSERVE, help="on judges, merges and removes"
+    )
     args = parser.parse_args(argv)
 
+    summary = os.environ.get("GITHUB_STEP_SUMMARY")
     try:
+        if args.command == "screen":
+            screen(args.author, args.author_id)
+            print(json.dumps({"author": args.author, "screened": True}, indent=2, sort_keys=True))
+            return 0
         if github is None:
             if not args.repo:
                 raise QueueError("no repository: pass --repo or set GITHUB_REPOSITORY")
             token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
             github = GitHub(args.repo, urllib_transport(token))
-        if args.command == "join":
+        if args.command == "comment":
+            body = Path(args.body_file).read_text(encoding="utf-8")
+            report = join_by_comment(github, args.pr, args.author, args.author_id, body)
+        elif args.command == "join":
             message = Path(args.message_file).read_text(encoding="utf-8")
             join(github, args.pr, args.sha, message.strip("\n"))
-            report: dict[str, Any] = {"joined": args.pr, "head": args.sha}
+            report = {"joined": args.pr, "head": args.sha}
         elif args.command == "leave":
             report = {"left": args.pr, **leave(github, args.pr)}
         else:
             window = args.window if args.command == "build" else None
-            report = _reconcile(git or Git(), github, window)
-            summary = os.environ.get("GITHUB_STEP_SUMMARY")
+            mode = getattr(args, "mode", OBSERVE)
+            report = _reconcile(git or Git(), github, window, mode)
             if summary:
                 with open(summary, "a", encoding="utf-8") as handle:
                     handle.write(_summary(report))
     except Refused as refusal:
         print(f"refused: {refusal}", file=sys.stderr)
+        if summary:  # the run page says why, for an account that gets no reply
+            with open(summary, "a", encoding="utf-8") as handle:
+                handle.write(f"merge queue: {args.command} refused: {refusal}\n")
         return 3
     except QueueError as error:
         print(f"error: {error}", file=sys.stderr)

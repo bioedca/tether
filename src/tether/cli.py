@@ -11,8 +11,8 @@ builds the command's request from its options, runs the command, and prints the 
 [`tether.services.extract`][]; ``tether batch`` runs the extract -> correct -> idealize
 pipeline over many movies — see [`tether.services.batch`][]; ``tether idealize`` fits the
 molecules of one project, or refits its stale models — see [`tether.services.idealize`][];
-``tether map create`` makes a channel map file from a bead video or image for
-``tether extract --map`` — see [`tether.services.maps`][]. Their subcommands are made
+``tether map create``, ``check`` and ``show`` make, check and print a channel map file
+for ``tether extract --map`` — see [`tether.cli_maps`][]. Their subcommands are made
 from [`tether.services.registry.COMMANDS`][], and [`unrouted_commands`][] names any
 registered command that has no route here. ``tether info`` prints a read-only summary of
 what a project holds — see [`tether.project.summary`][]. ``tether metadata`` shows and
@@ -41,7 +41,20 @@ from collections.abc import Callable, Mapping, Sequence
 from typing import TYPE_CHECKING
 
 from tether import __version__
+from tether.cli_apertures import add_apertures_parser, run_apertures
 from tether.cli_export import add_export_parser, run_export
+from tether.cli_maps import (
+    MAP_ROUTE,
+    add_map_check_parser,
+    add_map_create_parser,
+    add_map_show_parser,
+    map_check_request,
+    map_create_request,
+    map_show_request,
+    run_map_check,
+    run_map_create,
+    run_map_show,
+)
 from tether.extract_choices import (
     COLOCALIZATION_POLICIES,
     DEFAULT_COLOCALIZATION_POLICY,
@@ -61,13 +74,17 @@ from tether.services import (
     ExtractResult,
     IdealizeRequest,
     IdealizeResult,
-    MapCreateRequest,
-    MapCreateResult,
+    ImportRequest,
+    ImportResult,
+    OpenCompositionRequest,
+    OpenCompositionResult,
     ReextractRequest,
     ReextractResult,
     Request,
     RequestError,
     RequestRefused,
+    SaveCompositionRequest,
+    SaveCompositionResult,
     SidecarUnavailable,
 )
 from tether.services import run as run_service
@@ -78,6 +95,7 @@ if TYPE_CHECKING:
     from tether.project.batch import BatchSummary
     from tether.project.readiness import ProjectReadiness
     from tether.project.summary import CurationCounts, ProjectSummary
+    from tether.services.import_movies import ImportedMovie
 
 
 #: The attribute of the parsed namespace that names the extraction flags given on the
@@ -132,6 +150,7 @@ def build_parser() -> argparse.ArgumentParser:
     _add_info_parser(subparsers)
     _add_metadata_parser(subparsers)
     add_export_parser(subparsers)
+    add_apertures_parser(subparsers)
     _add_status_parser(subparsers)
     return parser
 
@@ -148,6 +167,103 @@ def _warn_conflict_copies(project_path: str | os.PathLike[str]) -> None:
     warning = conflict_copy_warning(project_path)
     if warning is not None:
         print(f"  warning: {warning}.", file=sys.stderr)
+
+
+#: The ``--frame-steps`` help text of ``extract``, ``reextract`` and ``batch`` (#1435).
+_FRAME_STEPS_HELP = (
+    "steps applied to the whole of every frame before the channel split, in order, "
+    "separated by commas: 'rotate 90|180|270' (clockwise; 'rotate 90' is ImageJ's Rotate "
+    "90 Degrees Right), 'flip h|v|vh', 'translate DOWN RIGHT' (whole pixels) and 'crop "
+    "Y1 X1 Y2 X2' (1-based, inclusive); no pixel is resampled. The map's or layout's cut "
+    "is read in the frame after them. They replace the map's default; 'none' is no steps"
+)
+_MAP_FRAME_STEPS_HELP = (
+    "with --tmap: the .tmap's default frame steps (it holds none of its own), kept with "
+    "the map's record in the project; a movie's --frame-steps replaces it"
+)
+
+
+def _add_frame_steps_arguments(parser: argparse.ArgumentParser, *, batch: bool = False) -> None:
+    """Add ``--frame-steps`` and ``--map-frame-steps`` to an extraction command (#1435)."""
+    parser.add_argument(
+        "--frame-steps",
+        default=None,
+        metavar="STEPS",
+        help=_FRAME_STEPS_HELP + (" (one value for every movie)" if batch else ""),
+    )
+    parser.add_argument(
+        "--map-frame-steps", default=None, metavar="STEPS", help=_MAP_FRAME_STEPS_HELP
+    )
+
+
+#: The channel layout kinds (#908) and the donor positions of a half layout, as
+#: [`tether.imaging.layout`][] names them; kept here so that the parser imports no imaging
+#: code, and a test checks that the two agree.
+_LAYOUT_KINDS = ("side-by-side", "top-bottom", "rectangles")
+_LAYOUT_DONORS = ("left", "right", "top", "bottom")
+
+
+def _rect(text: str) -> tuple[int, ...]:
+    """Parse ``Y1,X1,Y2,X2`` (commas or spaces) into the four integers of a rectangle."""
+    parts = text.replace(",", " ").split()
+    try:
+        values = tuple(int(part) for part in parts)
+    except ValueError:
+        values = ()
+    if len(values) != 4:
+        raise argparse.ArgumentTypeError(
+            f"{text!r} is not a rectangle: give four whole numbers Y1,X1,Y2,X2 (1-based, inclusive)"
+        )
+    return values
+
+
+def _add_layout_arguments(parser: argparse.ArgumentParser) -> None:
+    """Add the four channel layout options (#908, #914) to an extraction command.
+
+    They are the four layout fields of an extraction profile, so they are refused beside
+    ``--profile`` as the other extraction flags are.
+    """
+    parser.add_argument(
+        "--channel-layout",
+        action=_ExplicitStore,
+        default=None,
+        choices=_LAYOUT_KINDS,
+        help=(
+            "where the two channels are in each frame: 'side-by-side', 'top-bottom' or "
+            "'rectangles' (with --donor-rect and --acceptor-rect); unset is the left/right "
+            "split that --donor-side gives. Refused with --tmap or --map, which split at "
+            "their own geometry"
+        ),
+    )
+    parser.add_argument(
+        "--layout-donor",
+        dest="channel_layout_donor",
+        action=_ExplicitStore,
+        default=None,
+        choices=_LAYOUT_DONORS,
+        help=(
+            "with --channel-layout side-by-side or top-bottom: the donor half, left or "
+            "right, or top or bottom (default: the first)"
+        ),
+    )
+    parser.add_argument(
+        "--donor-rect",
+        dest="channel_layout_donor_rect",
+        action=_ExplicitStore,
+        type=_rect,
+        default=None,
+        metavar="Y1,X1,Y2,X2",
+        help="with --channel-layout rectangles: the donor rectangle, 1-based and inclusive",
+    )
+    parser.add_argument(
+        "--acceptor-rect",
+        dest="channel_layout_acceptor_rect",
+        action=_ExplicitStore,
+        type=_rect,
+        default=None,
+        metavar="Y1,X1,Y2,X2",
+        help="with --channel-layout rectangles: the acceptor rectangle, 1-based and inclusive",
+    )
 
 
 def _add_extract_parser(subparsers: argparse._SubParsersAction, summary: str) -> None:
@@ -176,6 +292,27 @@ def _add_extract_parser(subparsers: argparse._SubParsersAction, summary: str) ->
         default="left",
         choices=DONOR_SIDES,
         help="which horizontal half is the donor channel (default: left)",
+    )
+    _add_layout_arguments(extract)
+    extract.add_argument(
+        "--acceptor-movie",
+        default=None,
+        metavar="PATH",
+        help=(
+            "the acceptor movie of a movie pair: movie is then the donor movie, and each "
+            "file is one whole channel of one acquisition, so no layout or --donor-side "
+            "applies; refused with --count-only"
+        ),
+    )
+    extract.add_argument(
+        "--adapter",
+        default=None,
+        metavar="NAME",
+        help=(
+            "the reader that must open the movie, such as TIFF, CZI, ND2, SIF, "
+            "'cellSens VSI', SIRA or AVI; a movie that another reader opens is refused. "
+            "The file's content picks the reader, so this checks it and never overrides it"
+        ),
     )
     extract.add_argument(
         "--detection-mode",
@@ -329,9 +466,11 @@ def _add_extract_parser(subparsers: argparse._SubParsersAction, summary: str) ->
         help=(
             "read every extraction option from an extraction profile (a JSON "
             "file; see docs/cli.md); an option the file leaves out keeps its default. "
-            "It cannot be combined with an option flag (--donor-side ... --rms-gate)"
+            "It cannot be combined with an option flag (--donor-side ... --rms-gate, "
+            "and the four layout options)"
         ),
     )
+    _add_frame_steps_arguments(extract)
 
 
 class _ProfileRefused(Exception):
@@ -374,6 +513,7 @@ def _extract_request(args: argparse.Namespace) -> ExtractRequest:
     if values is None:
         # The seven fields with no flag keep their request defaults.
         values = {
+            **_layout_values(args),
             "donor_side": args.donor_side,
             "detection_mode": args.detection_mode,
             "detection_threshold": args.detection_threshold,
@@ -396,8 +536,22 @@ def _extract_request(args: argparse.Namespace) -> ExtractRequest:
         map_optics=args.map_optics,
         confirm_optics=args.confirm_optics,
         count_only=args.count_only,
+        frame_steps=args.frame_steps,
+        map_frame_steps=args.map_frame_steps,
+        acceptor_movie=args.acceptor_movie,
+        adapter=args.adapter,
         **values,  # type: ignore[arg-type]
     )
+
+
+def _layout_values(args: argparse.Namespace) -> dict[str, object]:
+    """The four channel layout fields from their options (``None`` for each one left out)."""
+    return {
+        "channel_layout": args.channel_layout,
+        "channel_layout_donor": args.channel_layout_donor,
+        "channel_layout_donor_rect": args.channel_layout_donor_rect,
+        "channel_layout_acceptor_rect": args.channel_layout_acceptor_rect,
+    }
 
 
 def _describe_rule_counts(chosen: str, counts: Mapping[str, int]) -> str:
@@ -428,12 +582,16 @@ def _run_extract(args: argparse.Namespace) -> int:
         return 0
     print(f"Extracted {summary.n_molecules} molecule(s) -> {summary.output_path}")
     print(f"  colocalization: {_describe_rule_counts(summary.colocalization, result.rule_counts)}")
+    if request.acceptor_movie is not None:
+        print(f"  movie pair: acceptor movie {os.path.basename(request.acceptor_movie)}")
     if summary.registration_source == "imported":
         print(f"  registration: imported from {request.tmap}")
     elif summary.registration_source == "map-file":
         print(f"  registration: map file {request.map_path}")
     if request.tdat is not None:
         print(f"  detection: mode '{summary.detection_mode}' from {request.tdat}")
+    if summary.frame_steps_source is not None:
+        print(f"  frame steps: {summary.frame_steps} (from the {summary.frame_steps_source})")
     if summary.low_confidence_registration:
         # A map file is judged against its own gate, not --rms-gate (#353).
         gate = request.rms_gate if summary.rms_gate is None else summary.rms_gate
@@ -455,6 +613,15 @@ def _run_extract(args: argparse.Namespace) -> int:
             map_file=None if request.map_path is None else os.path.basename(request.map_path),
             channel_layout=summary.channel_layout,
         )
+        if check.swapped and request.acceptor_movie is not None:
+            # A pair takes no --donor-side and no layout: its channels are its two files,
+            # so the remedy is to exchange them (#914).
+            note = (
+                f"{check.n_swapped} of {check.n_events} bleach events are consistent with "
+                "swapped donor and acceptor files; extract the pair again with the two files "
+                f"exchanged ({os.path.basename(request.acceptor_movie)} as the movie and "
+                f"{os.path.basename(request.movie)} as --acceptor-movie)"
+            )
         if check.swapped:
             print(f"  warning: {note}.", file=sys.stderr)
         else:
@@ -479,6 +646,15 @@ def _add_reextract_parser(subparsers: argparse._SubParsersAction, summary: str) 
     reextract.add_argument("project", help="the .tether project that holds the movie")
     reextract.add_argument(
         "movie", help="the movie file; its bytes must be the ones the project recorded"
+    )
+    reextract.add_argument(
+        "--acceptor-movie",
+        default=None,
+        metavar="PATH",
+        help=(
+            "the acceptor movie, when the project holds movie as the donor of a movie pair; "
+            "both files must be the ones the project recorded"
+        ),
     )
     reextract.add_argument(
         "--map",
@@ -518,6 +694,7 @@ def _add_reextract_parser(subparsers: argparse._SubParsersAction, summary: str) 
         metavar="PX",
         help=('the "did not move" distance in pixels (default: GENERATION_MATCH_PX, 0.5)'),
     )
+    _add_frame_steps_arguments(reextract)
 
 
 def _reextract_request(args: argparse.Namespace) -> ReextractRequest:
@@ -530,6 +707,9 @@ def _reextract_request(args: argparse.Namespace) -> ReextractRequest:
         tdat=args.tdat,
         map_path=args.map_path,
         match_px=args.match_px,
+        frame_steps=args.frame_steps,
+        map_frame_steps=args.map_frame_steps,
+        acceptor_movie=args.acceptor_movie,
         **values,  # type: ignore[arg-type]
     )
 
@@ -668,6 +848,7 @@ def _add_batch_parser(subparsers: argparse._SubParsersAction, summary: str) -> N
         metavar="PATH",
         help=f"a shared Deep-LASI .tdat detection config applied to every movie; {_TDAT_RULE}",
     )
+    _add_frame_steps_arguments(batch, batch=True)
     batch.add_argument(
         "--profile",
         default=None,
@@ -675,8 +856,9 @@ def _add_batch_parser(subparsers: argparse._SubParsersAction, summary: str) -> N
         help=(
             "extract every movie with the extraction options of an extraction "
             "profile (a JSON file; see docs/cli.md); an option the file leaves out keeps "
-            "its default, and without a profile every option but --colocalization is at "
-            "its default. It cannot be combined with --colocalization"
+            "its default, and without a profile every option but --colocalization and the "
+            "layout options is at its default. It cannot be combined with --colocalization "
+            "or a layout option"
         ),
     )
     batch.add_argument(
@@ -698,6 +880,8 @@ def _add_batch_parser(subparsers: argparse._SubParsersAction, summary: str) -> N
             "'donor-anchored'; see tether extract --colocalization"
         ),
     )
+    # One channel layout for every movie (#914); see tether extract --channel-layout.
+    _add_layout_arguments(batch)
     batch.add_argument(
         "--no-idealize",
         action="store_true",
@@ -773,8 +957,9 @@ def _batch_request(args: argparse.Namespace) -> BatchRequest:
     """
     values = _profile_values(args)
     if values is None:
-        # Without a profile, --colocalization is the one extraction field with a flag.
-        values = {"colocalization": args.colocalization}
+        # Without a profile, --colocalization and the four layout options are the
+        # extraction fields with a flag.
+        values = {"colocalization": args.colocalization, **_layout_values(args)}
     return BatchRequest(
         movies=tuple(args.movies),
         out_dir=args.out_dir,
@@ -790,6 +975,8 @@ def _batch_request(args: argparse.Namespace) -> BatchRequest:
         sidecar_python=args.sidecar_python,
         defer_if_unavailable=not args.no_defer,
         recursive=args.recursive,
+        frame_steps=args.frame_steps,
+        map_frame_steps=args.map_frame_steps,
         **values,  # type: ignore[arg-type]
     )
 
@@ -831,6 +1018,266 @@ def _run_batch(args: argparse.Namespace) -> int:
         _warn_conflict_copies(movie_result.job.output_path)
     print(f"  structured log: {result.log_path}", file=sys.stderr)
     return code
+
+
+def _add_import_parser(subparsers: argparse._SubParsersAction, summary: str) -> None:
+    """Register the ``import`` subcommand (movies appended to one project, #1610)."""
+    imp = subparsers.add_parser(
+        "import",
+        help=summary,
+        description=(
+            "Append each movie to one .tether project with extraction, as tether batch "
+            "--into does, and print the source registry record of each file it added. "
+            "The first movie creates the project when it does not exist; a movie that "
+            "cannot be appended leaves the project as it was, and the next one is tried."
+        ),
+    )
+    imp.add_argument(
+        "movies",
+        nargs="+",
+        help="the movies to append, in order (TIFF, CZI, ND2 or cellSens .vsi)",
+    )
+    imp.add_argument(
+        "--into",
+        required=True,
+        metavar="PROJECT.tether",
+        help="the project to append to (created by the first movie if absent)",
+    )
+    imp.add_argument(
+        "--acceptor-movie",
+        default=None,
+        metavar="PATH",
+        help=(
+            "the acceptor movie of a movie pair: give exactly one MOVIE, the donor movie; "
+            "both files are recorded as sources with their roles"
+        ),
+    )
+    imp.add_argument(
+        "--adapter",
+        default=None,
+        metavar="NAME",
+        help="the reader that must open every movie; see tether extract --adapter",
+    )
+    imp.add_argument(
+        "--donor-side",
+        action=_ExplicitStore,
+        default="left",
+        choices=DONOR_SIDES,
+        help="which horizontal half is the donor channel (default: left)",
+    )
+    _add_layout_arguments(imp)
+    imp.add_argument(
+        "--colocalization",
+        action=_ExplicitStore,
+        default=DEFAULT_COLOCALIZATION_POLICY,
+        choices=COLOCALIZATION_POLICIES,
+        help="which molecules to keep; see tether extract --colocalization",
+    )
+    imp.add_argument(
+        "--tmap", default=None, metavar="PATH", help="a Deep-LASI .tmap applied to every movie"
+    )
+    imp.add_argument(
+        "--map",
+        dest="map_path",
+        default=None,
+        metavar="PATH",
+        help="a Tether .npz map file applied to every movie; cannot be combined with --tmap",
+    )
+    imp.add_argument(
+        "--optics", dest="map_optics", default=None, metavar="TEXT", help="as tether extract"
+    )
+    imp.add_argument("--confirm-optics", action="store_true", help="as tether extract")
+    imp.add_argument(
+        "--tdat",
+        default=None,
+        metavar="PATH",
+        help=f"a Deep-LASI .tdat detection config applied to every movie; {_TDAT_RULE}",
+    )
+    imp.add_argument(
+        "--profile",
+        default=None,
+        metavar="PATH",
+        help=(
+            "read every extraction option from an extraction profile (see docs/cli.md); "
+            "it cannot be combined with --donor-side, --colocalization or a layout option"
+        ),
+    )
+    _add_frame_steps_arguments(imp, batch=True)
+    imp.add_argument(
+        "--frame-time",
+        type=float,
+        default=None,
+        metavar="SECONDS",
+        help=(
+            "seconds per frame for each movie whose file records none, recorded with "
+            "origin user and not verified (tether metadata --confirm-frame-time "
+            "verifies it); a movie whose file records one keeps it"
+        ),
+    )
+    imp.add_argument("--json", action="store_true", help="print the result as JSON")
+
+
+def _import_request(args: argparse.Namespace) -> ImportRequest:
+    """Build the ``import`` request from the parsed options or the ``--profile``.
+
+    Raises [`_ProfileRefused`][] for a ``--profile`` that cannot be used.
+    """
+    values = _profile_values(args)
+    if values is None:
+        values = {
+            **_layout_values(args),
+            "donor_side": args.donor_side,
+            "colocalization": args.colocalization,
+        }
+    return ImportRequest(
+        movies=tuple(args.movies),
+        into=args.into,
+        acceptor_movie=args.acceptor_movie,
+        tmap=args.tmap,
+        tdat=args.tdat,
+        map_path=args.map_path,
+        map_optics=args.map_optics,
+        confirm_optics=args.confirm_optics,
+        frame_steps=args.frame_steps,
+        map_frame_steps=args.map_frame_steps,
+        adapter=args.adapter,
+        frame_time=args.frame_time,
+        **values,  # type: ignore[arg-type]
+    )
+
+
+def _source_role(record: object) -> str:
+    """The role of a source record: a pair file's donor or acceptor, else its own role."""
+    acquisition = getattr(record, "acquisition", {}) or {}
+    return str(acquisition.get("pair_role") or getattr(record, "role", ""))
+
+
+def _check_json(movie: ImportedMovie) -> dict[str, object] | None:
+    """The donor-side check of an imported movie as JSON data, or ``None`` (#1631)."""
+    check = movie.donor_side_check
+    if check is None:
+        return None
+    return {
+        **dataclasses.asdict(check),
+        "n_events": check.n_events,
+        "swapped": check.swapped,
+        "text": movie.donor_side_note,
+    }
+
+
+def _import_warnings(result: ImportResult) -> list[str]:
+    """The ``warning:`` lines of ``tether import`` for stderr (#1631).
+
+    One for each appended movie whose donor-side check reads swapped, and one for each
+    whose registration is over its gate, worded as ``tether extract`` words them.
+    """
+    lines = []
+    for movie in result.imported:
+        name = os.path.basename(movie.movie)
+        reg = movie.registration
+        if reg is not None and reg.low_confidence:
+            rms = "unknown" if reg.rms_residual is None else f"{reg.rms_residual:.3f} px"
+            gate = "its" if reg.rms_gate is None else f"the {reg.rms_gate:g} px"
+            lines.append(
+                f"warning: {name}: registration RMS {rms} exceeds {gate} gate "
+                f"({reg.n_control_points} control points); "
+                "molecules tagged 'low-confidence-registration'."
+            )
+        if movie.donor_side_swapped:
+            lines.append(f"warning: {name}: {movie.donor_side_note}.")
+    return lines
+
+
+def _import_json(result: ImportResult) -> dict[str, object]:
+    """The result of ``tether import`` as plain JSON data."""
+    movies = []
+    for movie in result.imported:
+        time = movie.frame_time
+        movies.append(
+            {
+                "movie": movie.movie,
+                "movie_id": movie.movie_id,
+                "n_molecules": movie.n_molecules,
+                "created_project": movie.created,
+                "skipped": movie.skipped,
+                "sources": [
+                    {**dataclasses.asdict(r), "pair_role": _source_role(r)} for r in movie.sources
+                ],
+                "frame_time": None
+                if time is None
+                else {"seconds": time.seconds, "origin": time.origin, "verified": time.verified},
+                "note": movie.note,
+                "donor_side_check": _check_json(movie),
+                "registration": None
+                if movie.registration is None
+                else dataclasses.asdict(movie.registration),
+            }
+        )
+    return {
+        "project": result.project,
+        "imported": movies,
+        "failed": [{"movie": f.movie, "error": f.error} for f in result.failed],
+    }
+
+
+def _format_import(result: ImportResult) -> str:
+    """The text report of ``tether import``: each movie, its sources and its frame time."""
+    lines = []
+    for movie in result.imported:
+        name = os.path.basename(movie.movie)
+        if movie.skipped:
+            lines.append(
+                f"Skipped {name}: already in {result.project} as movie {movie.movie_id} "
+                "(same content; a movie is appended once)"
+            )
+        else:
+            made = "; created the project" if movie.created else ""
+            lines.append(
+                f"Imported {name} -> {result.project} as movie "
+                f"{movie.movie_id} ({movie.n_molecules} molecule(s){made})"
+            )
+        for r in movie.sources:
+            checksum = r.sha256 or "not calculated"
+            lines.append(
+                f"  source {r.source_id}: {_source_role(r)}, "
+                f"{r.original_name or os.path.basename(r.relative_path)}, "
+                f"{r.file_size} bytes, reader {r.adapter or 'unknown'}, checksum {checksum}, "
+                f"path {r.relative_path}"
+            )
+        if movie.frame_time is not None:
+            lines.append(f"  frame time: {movie.frame_time.seconds:g} s, {movie.frame_time.state}")
+        if movie.donor_side_note and not movie.donor_side_swapped:
+            # A check that does not warn is one informational line, as tether extract.
+            lines.append(f"  donor side: {movie.donor_side_note}.")
+        if movie.note:
+            lines.append(f"  note: {movie.note}")
+    for failure in result.failed:
+        lines.append(f"Not imported {os.path.basename(failure.movie)}: {failure.error}")
+    return "\n".join(lines)
+
+
+def _run_import(args: argparse.Namespace) -> int:
+    """Handle ``tether import``; exit 2 if it refused to start, 1 if a movie failed."""
+    try:
+        result: ImportResult = run_service(_import_request(args))
+    except (RequestRefused, _ProfileRefused) as exc:
+        print(f"tether import: {exc}", file=sys.stderr)
+        return 2
+    except CommandFailed as exc:
+        print(f"tether import: {exc}", file=sys.stderr)
+        return 1
+    if args.json:
+        import json  # noqa: PLC0415
+
+        print(json.dumps(_import_json(result), indent=2, default=str))
+    else:
+        print(_format_import(result))
+    # On stderr in both modes, so stdout stays one JSON document with --json.
+    for line in _import_warnings(result):
+        print(line, file=sys.stderr)
+    if result.imported:
+        _warn_conflict_copies(result.project)
+    return 0 if result.ok else 1
 
 
 #: ``tether idealize`` exit code when the sidecar cannot start (#657); 1 and 2 are the
@@ -1018,120 +1465,6 @@ def _run_idealize(args: argparse.Namespace) -> int:
     return 0
 
 
-def _add_map_parser(subparsers: argparse._SubParsersAction, summary: str) -> None:
-    """Register the ``map`` subcommand and its one action, ``map create`` (#353)."""
-    map_parser = subparsers.add_parser(
-        "map",
-        help=summary,
-        description=(
-            "Channel map files: the saved donor<->acceptor registration that "
-            "'tether extract --map' applies to a later movie."
-        ),
-    )
-    actions = map_parser.add_subparsers(dest="map_action", metavar="<action>", required=True)
-    create = actions.add_parser(
-        "create",
-        help="make a map file from a bead video or one bead image",
-        description=(
-            "Detect the beads of both halves, pair them and fit the degree-2 map "
-            "(Stages 6-9), then save it as a .npz map file with its source id, its "
-            "projection settings and its quality record. A map over --rms-gate is still "
-            "saved, flagged low-confidence; the command then exits 0 and warns."
-        ),
-    )
-    create.add_argument("source", help="a bead TIFF: one image, or a video of frames")
-    create.add_argument(
-        "-o", "--output", required=True, help="the .npz map file to write (must end in .npz)"
-    )
-    create.add_argument("--overwrite", action="store_true", help="replace an existing map file")
-    create.add_argument(
-        "--frames",
-        nargs=2,
-        type=int,
-        default=None,
-        metavar=("START", "STOP"),
-        help="for a video: the 0-based half-open frame range to project (default: all)",
-    )
-    create.add_argument(
-        "--projection",
-        default="max",
-        choices=("max", "mean"),
-        help="for a video: how the frames are reduced to one image (default: max)",
-    )
-    create.add_argument(
-        "--donor-side",
-        default="left",
-        choices=DONOR_SIDES,
-        help="which half of the frame is the donor channel (default: left)",
-    )
-    create.add_argument(
-        "--rms-gate",
-        type=float,
-        default=0.5,
-        help="registration RMS-residual gate in px (default: 0.5)",
-    )
-    create.add_argument(
-        "--optics",
-        default=None,
-        metavar="TEXT",
-        help=(
-            "a text for the optics (objective, filters, camera, binning), kept in the map; "
-            "'tether extract --map --optics' compares it with a later movie's"
-        ),
-    )
-    create.add_argument(
-        "--pixel-size",
-        dest="pixel_size_um",
-        type=float,
-        default=None,
-        metavar="UM",
-        help=(
-            "the camera pixel size in micrometres, kept in the map; a movie with another "
-            "pixel size is refused (default: not known, not compared)"
-        ),
-    )
-
-
-def _map_request(args: argparse.Namespace) -> MapCreateRequest:
-    """Build the ``map`` request from the parsed options."""
-    start, stop = args.frames if args.frames is not None else (None, None)
-    return MapCreateRequest(
-        source=args.source,
-        output=args.output,
-        overwrite=args.overwrite,
-        frame_start=start,
-        frame_stop=stop,
-        projection=args.projection,
-        donor_side=args.donor_side,
-        rms_gate=args.rms_gate,
-        optics=args.optics or "",
-        pixel_size_um=args.pixel_size_um,
-    )
-
-
-def _run_map(args: argparse.Namespace) -> int:
-    """Handle ``tether map create``; a failed map is exit code 1."""
-    request = _map_request(args)
-    try:
-        result: MapCreateResult = run_service(request)
-    except CommandFailed as exc:
-        print(f"tether map create: {exc}", file=sys.stderr)
-        return 1
-    print(
-        f"Map -> {result.path}: RMS {result.rms_residual:.3f} px over {result.n_pairs} "
-        f"bead pair(s), {result.coverage:.0%} of the field covered"
-    )
-    print(f"  map id: {result.map_id}")
-    if result.low_confidence:
-        print(
-            f"  warning: the RMS residual exceeds the {request.rms_gate} px gate; the map is "
-            "flagged low-confidence and its molecules will be tagged "
-            "'low-confidence-registration'.",
-            file=sys.stderr,
-        )
-    return 0
-
-
 def _add_approve_parser(subparsers: argparse._SubParsersAction, summary: str) -> None:
     """Register the ``approve`` subcommand (a person approves an approval step, ADR-0102)."""
     from tether.services.recipe import APPROVAL_STEPS  # noqa: PLC0415
@@ -1191,6 +1524,120 @@ def _run_approve(args: argparse.Namespace) -> int:
     )
     if approval.recipe_sha256:
         print(f"  for the recipe {approval.recipe_sha256[:12]}; continue it with --resume")
+    return 0
+
+
+def _add_save_composition_parser(subparsers: argparse._SubParsersAction, summary: str) -> None:
+    """Register the ``save-composition`` subcommand (a plot composition to a file, #1438)."""
+    save = subparsers.add_parser(
+        "save-composition",
+        help=summary,
+        description=(
+            "Write a plot composition of the plot builder to a file: the plot, the project, "
+            "the series in order and the plot parameters, and no trace data. Each preset "
+            "series is frozen against the project now. Exit codes: 0 written, 1 the write "
+            "failed, 2 refused (nothing written)."
+        ),
+    )
+    save.add_argument("path", help="the composition file to write (.json)")
+    save.add_argument("--project", required=True, help="the .tether project the plot reads")
+    save.add_argument("--plot", required=True, help="the plot: the name of a population function")
+    save.add_argument(
+        "--series",
+        action="append",
+        required=True,
+        metavar="SPEC",
+        help=(
+            "a series, in drawing order: all, condition=VALUE, movie=VALUE or "
+            "source_file=VALUE; put stale: before it to include its stale fits"
+        ),
+    )
+    save.add_argument("--model", default=None, help="the idealization model the plot reads")
+    save.add_argument(
+        "--state",
+        action="append",
+        default=None,
+        metavar="NAME=K",
+        help="a state option of the plot: state, init_state or final_state",
+    )
+    save.add_argument("--force", action="store_true", help="replace an existing file")
+
+
+def _save_composition_request(args: argparse.Namespace) -> SaveCompositionRequest:
+    """Build the ``save-composition`` request from the parsed options."""
+    return SaveCompositionRequest(
+        path=args.path,
+        project=args.project,
+        plot=args.plot,
+        series=tuple(args.series),
+        model=args.model,
+        states=tuple(args.state or ()),
+        overwrite=args.force,
+    )
+
+
+def _run_save_composition(args: argparse.Namespace) -> int:
+    """Handle ``tether save-composition``; exit 2 on a refused request, 1 on a failed write."""
+    try:
+        result: SaveCompositionResult = run_service(_save_composition_request(args))
+    except RequestRefused as exc:
+        print(f"tether save-composition: {exc}", file=sys.stderr)
+        return 2
+    except CommandFailed as exc:
+        print(f"tether save-composition: {exc}", file=sys.stderr)
+        return 1
+    labels = ", ".join(s.label for s in result.composition.series)
+    print(f"{result.path}: {result.composition.plot} over {labels}")
+    return 0
+
+
+def _add_open_composition_parser(subparsers: argparse._SubParsersAction, summary: str) -> None:
+    """Register the ``open-composition`` subcommand (read a plot composition, #1438)."""
+    opened = subparsers.add_parser(
+        "open-composition",
+        help=summary,
+        description=(
+            "Read a plot composition file, print its plot, project, parameters and layer "
+            "list, and name each series whose project or molecules cannot be found. "
+            "Exit codes: 0 every series can be drawn, 1 at least one cannot, 2 the file "
+            "was refused (unreadable, not a composition, or of another format version)."
+        ),
+    )
+    opened.add_argument("path", help="the composition file to read")
+
+
+def _open_composition_request(args: argparse.Namespace) -> OpenCompositionRequest:
+    """Build the ``open-composition`` request from the parsed options."""
+    return OpenCompositionRequest(path=args.path)
+
+
+def _run_open_composition(args: argparse.Namespace) -> int:
+    """Handle ``tether open-composition``; exit 1 when a series cannot be drawn."""
+    try:
+        result: OpenCompositionResult = run_service(_open_composition_request(args))
+    except RequestRefused as exc:
+        print(f"tether open-composition: {exc}", file=sys.stderr)
+        return 2
+    composition = result.composition
+    print(f"{result.path}: {composition.plot} of {composition.project_path}")
+    if composition.model_name is not None:
+        print(f"  model: {composition.model_name}")
+    for name, value in composition.states:
+        print(f"  {name}: {value}")
+    gone = dict(result.missing)
+    for series in composition.series:
+        n = (
+            "all molecules"
+            if series.selection is None
+            else f"{series.selection.n_molecules} molecule(s)"
+        )
+        if series.include_stale:
+            n += ", stale fits included"
+        note = f"  (missing: {gone[series.label]})" if series.label in gone else ""
+        print(f"  series {series.label}: {n}{note}")
+    if result.missing:
+        print(f"tether open-composition: {result.message()}", file=sys.stderr)
+        return 1
     return 0
 
 
@@ -1345,9 +1792,18 @@ _ROUTES: dict[str, _Route] = {
     "extract": _Route(_add_extract_parser, _extract_request, _run_extract),
     "reextract": _Route(_add_reextract_parser, _reextract_request, _run_reextract),
     "batch": _Route(_add_batch_parser, _batch_request, _run_batch),
+    "import": _Route(_add_import_parser, _import_request, _run_import),
     "idealize": _Route(_add_idealize_parser, _idealize_request, _run_idealize),
-    "map": _Route(_add_map_parser, _map_request, _run_map),
+    "map": _Route(add_map_create_parser, map_create_request, run_map_create),
+    "map check": _Route(add_map_check_parser, map_check_request, run_map_check),
+    "map show": _Route(add_map_show_parser, map_show_request, run_map_show),
     "approve": _Route(_add_approve_parser, _approve_request, _run_approve),
+    "save-composition": _Route(
+        _add_save_composition_parser, _save_composition_request, _run_save_composition
+    ),
+    "open-composition": _Route(
+        _add_open_composition_parser, _open_composition_request, _run_open_composition
+    ),
 }
 
 
@@ -1700,7 +2156,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if command is None:
         parser.print_help()
         return 0
-    route = _ROUTES.get(command)
+    route = _ROUTES.get(getattr(args, MAP_ROUTE, None) or command)
     if route is not None:
         return route.invoke(args)
     if command == "run":
@@ -1711,6 +2167,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _run_metadata(args)
     if command == "export":
         return run_export(args)
+    if command == "apertures":
+        return run_apertures(args)
     if command == "status":
         return _run_status(args)
     parser.error(f"unknown command: {command}")  # pragma: no cover

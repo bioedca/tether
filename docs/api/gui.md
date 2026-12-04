@@ -19,6 +19,8 @@ It needs no write access to `bioedca/tether`.
 
 ::: tether.gui.app
 
+::: tether.gui.apertures
+
 ::: tether.gui.app_settings
 
 ::: tether.gui.calibration
@@ -39,6 +41,8 @@ It needs no write access to `bioedca/tether`.
 
 ::: tether.gui.env_path
 
+::: tether.gui.exports
+
 ::: tether.gui.extraction
 
 ::: tether.gui.file_type
@@ -49,6 +53,8 @@ It needs no write access to `bioedca/tether`.
 
 ::: tether.gui.identity
 
+::: tether.gui.import_page
+
 ::: tether.gui.indicators
 
 ::: tether.gui.keymap_editor
@@ -58,6 +64,8 @@ It needs no write access to `bioedca/tether`.
 ::: tether.gui.messages
 
 ::: tether.gui.molecule_list
+
+::: tether.gui.movie_locate
 
 ::: tether.gui.movie_panel
 

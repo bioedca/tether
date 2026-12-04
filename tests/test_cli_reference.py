@@ -50,11 +50,16 @@ PAGE = Path(__file__).resolve().parents[1] / "docs" / "cli.md"
 # an option without touching the page fails loudly rather than silently under-documenting
 # it. Positionals (`movie`, `movies`) are checked separately below.
 _EXPECTED_OPTION_COUNTS = {
-    "extract": 20,
-    "reextract": 5,
-    "batch": 18,
-    "map create": 8,
+    "extract": 28,
+    "reextract": 8,
+    "batch": 24,
+    "import": 19,
+    "map create": 11,
+    "map check": 3,
+    "map show": 1,
     "approve": 3,
+    "save-composition": 6,
+    "open-composition": 0,
     "run": 2,
     "info": 2,
     "status": 2,
@@ -63,6 +68,7 @@ _EXPECTED_OPTION_COUNTS = {
     "export table": 4,
     "export traces": 5,
     "export subset": 6,
+    "apertures": 11,
 }
 
 # The top-level subcommands, each a column of the exit-code table. `export` is one column:
@@ -237,8 +243,13 @@ def test_every_subcommand_is_documented() -> None:
         "extract",
         "reextract",
         "batch",
+        "import",
         "map create",
+        "map check",
+        "map show",
         "approve",
+        "save-composition",
+        "open-composition",
         "run",
         "info",
         "idealize",
@@ -247,6 +258,7 @@ def test_every_subcommand_is_documented() -> None:
         "export table",
         "export traces",
         "export subset",
+        "apertures",
     }
     assert names == expected, f"unexpected subcommand set: {sorted(names)}"
     for name in sorted(names):

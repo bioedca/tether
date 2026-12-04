@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 The Tether Authors <bioedca@u.northwestern.edu>
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Reader for uncompressed ``.avi`` movies (PRD §7.1 FR-EXTRACT, Appendix A; ADR-0154).
+"""Reader for uncompressed ``.avi`` movies (PRD §7.1 FR-EXTRACT, Appendix A; ADR-0154, ADR-0160).
 
 [`AVI_ADAPTER`][] opens an AVI file as a [`tether.io.adapters.MovieSource`][]. Tether
 reads the RIFF structure itself and needs no package. The open reads the headers and
@@ -8,23 +8,33 @@ the 8-byte header of each chunk, not the frames; a frame-range read seeks to the
 it returns and reads only those.
 
 **Tether reads an AVI file only when its frames are stored without compression and
-each pixel is one 8-bit gray level**, and it refuses every other file with a message
-that names the reason. It reads:
+each pixel is one 8-bit or 16-bit gray level**, and it refuses every other file with a
+message that names the reason. It reads:
 
 * uncompressed DIB frames (``BI_RGB``) of 8 bits a pixel whose color table is the gray
   ramp, entry *i* being red = green = blue = *i*, so the stored index is the gray level;
   rows bottom-up for a positive height and top-down for a negative one, each row padded
   to a multiple of 4 bytes, as the DIB format stores them;
-* the 8-bit gray FourCCs ``Y800``, ``Y8`` and ``GREY``: rows top-down and not padded.
+* the 8-bit gray FourCCs ``Y800``, ``Y8`` and ``GREY``: rows top-down and not padded;
+* the 16-bit gray FourCCs ``Y16`` and ``MIL`` (Matrox Imaging Library), each pixel a
+  little-endian 16-bit gray level (ADR-0160): rows bottom-up and padded to a multiple of 4
+  bytes, as ImageJ reads them. A negative height, which would declare the rows top-down, is
+  refused, since ImageJ reads such a file bottom-up and the two readers would show the
+  picture upside down to each other.
+
+The pixel type is ``'|u1'`` for 8-bit frames and ``'<u2'`` for 16-bit ones, each value the
+stored one, never scaled.
 
 It refuses, with [`tether.io.adapters.LossyCodecError`][], a codec that can be lossy
 (Motion JPEG, MPEG-4, H.264 and the like); with [`tether.io.adapters.InvalidPixelError`][],
-color pixels (16-, 24- or 32-bit DIBs) and a color table that is not the gray ramp;
+color pixels (16-, 24- or 32-bit DIBs: a 16-bit DIB is RGB 5-5-5 color, never gray) and a
+color table that is not the gray ramp;
 and with [`tether.io.adapters.UnsupportedContainerError`][], a lossless codec that Tether
 does not decode (FFV1, HuffYUV, Lagarith, PNG, run-length DIBs), a codec it does not
 know, two or more video streams, a file whose main header sets ``AVIF_MUSTUSEINDEX``
 (its index, not the file order, orders the frames), a color-table change inside the
-movie, a frame of the wrong size or of no bytes (a dropped frame), and a file that holds
+movie, a format header that declares other than one plane or more bytes than its chunk
+holds, a frame of the wrong size or of no bytes (a dropped frame), and a file that holds
 fewer or more frames than its stream header declares or that ends inside a chunk (an
 incomplete copy). A movie larger than 1 GB in the OpenDML layout (``RIFF AVIX``
 extensions) is read whole.
@@ -61,7 +71,8 @@ if TYPE_CHECKING:
 
 __all__ = ["AVI_ADAPTER", "AviMovie"]
 
-_DTYPE = np.dtype("u1")
+_U8 = np.dtype("u1")
+_U16 = np.dtype("<u2")
 _CHUNK = struct.Struct("<4sI")
 # AVISTREAMHEADER up to dwLength, and BITMAPINFOHEADER.
 _STRH = struct.Struct("<4s4sIHHIIIII")
@@ -71,6 +82,9 @@ _BI_RGB, _BI_RLE8, _BI_RLE4, _BI_BITFIELDS = 0, 1, 2, 3
 _AVIF_MUSTUSEINDEX = 0x20
 # The 8-bit gray FourCCs, rows top-down and not padded.
 _GREY = frozenset({b"Y800", b"Y8  ", b"GREY"})
+# The 16-bit gray FourCCs, little-endian; ImageJ's AVI reader reads their rows bottom-up and
+# padded to 4 bytes like a DIB's (ADR-0160).
+_GREY16 = frozenset({b"Y16 ", b"MIL "})
 # FourCCs of codecs that can be lossy, upper-cased; the name is for the message.
 _LOSSY = {
     b"MJPG": "Motion JPEG",
@@ -134,9 +148,9 @@ _SIDE_LIMIT = 1 << 16
 def _refuse(path: Path, why: str) -> UnsupportedContainerError:
     return UnsupportedContainerError(
         f"{path}: Tether reads an AVI file only when it can read all of it (one video "
-        f"stream of uncompressed 8-bit gray frames, every frame present), and this file "
-        f"{why}. Export the movie again as an uncompressed 8-bit grayscale AVI, or as an "
-        "uncompressed TIFF."
+        f"stream of uncompressed 8-bit or 16-bit gray frames, every frame present), and this "
+        f"file {why}. Export the movie again as an uncompressed 8-bit or 16-bit grayscale AVI, "
+        "or as an uncompressed TIFF."
     )
 
 
@@ -161,6 +175,7 @@ class _Layout:
     width: int
     stride: int
     bottom_up: bool
+    dtype: np.dtype
 
 
 @dataclass(frozen=True)
@@ -173,30 +188,55 @@ class _Stream:
     height: int
     stride: int
     bottom_up: bool
+    dtype: np.dtype
 
 
-def _read_exact(fh: BinaryIO, at: int, n: int) -> bytes:
+def _read_exact(path: Path, fh: BinaryIO, at: int, n: int) -> bytes:
+    """Read ``n`` bytes at ``at``, or refuse the file when fewer are there.
+
+    Every read is bounded by the file size taken at open, so only a file cut short while
+    it opens reads fewer bytes.
+    """
     fh.seek(at)
     data = fh.read(n)
-    return data if len(data) == n else b""
+    if len(data) != n:
+        raise _refuse(path, "ended while Tether read it (an incomplete copy)")
+    return data
 
 
-def _check_format(path: Path, bih: bytes) -> tuple[int, int, int, bool]:
-    """Check the BITMAPINFOHEADER; return ``(width, height, stride, bottom_up)`` or refuse."""
-    if len(bih) < _BIH.size:
+def _check_format(
+    path: Path, fh: BinaryIO, offset: int, chunk: int
+) -> tuple[int, int, int, bool, np.dtype]:
+    """Check the BITMAPINFOHEADER in the ``strf`` chunk at ``offset`` of ``chunk`` bytes.
+
+    Only the 40-byte header and the color table it declares are read. Return
+    ``(width, height, stride, bottom_up, dtype)``, ``stride`` in bytes, or refuse.
+    """
+    dtype = _U8
+    if chunk < _BIH.size:
         raise _refuse(path, "has a video format header cut short")
-    size, width, height, _, bits, compression, _, _, _, used, _ = _BIH.unpack_from(bih)
+    bih = _read_exact(path, fh, offset, _BIH.size)
+    size, width, height, planes, bits, compression, _, _, _, used, _ = _BIH.unpack(bih)
+    if planes != 1:
+        raise _refuse(path, f"has a video format header that declares {planes} planes, not 1")
+    if size > chunk:
+        raise _refuse(
+            path,
+            f"has a video format header that declares {size} bytes and its chunk holds {chunk}",
+        )
     if compression == _BI_RGB:
         if bits in (16, 24, 32):
             raise InvalidPixelError(
                 f"{path}: each pixel is a {bits}-bit color value, not one gray level. "
-                "Export the movie as 8-bit grayscale."
+                "Export the movie as 8-bit or 16-bit grayscale."
             )
         if bits != 8:
             raise _refuse(path, f"stores {bits}-bit pixels")
         # The color table follows the header; with biClrUsed 0 it has all 256 entries.
         count = used or 256
-        table = bih[size : size + 4 * count] if size >= _BIH.size else b""
+        # Read only the declared table, bounded by the chunk, and not the whole chunk.
+        n = min(4 * count, chunk - size) if size >= _BIH.size else 0
+        table = _read_exact(path, fh, offset + size, n) if n > 0 else b""
         ramp = np.repeat(np.arange(256, dtype="u1"), 3).reshape(256, 3)
         # A short or odd-sized table is refused here, before it is read as 4-byte entries.
         whole = count == 256 and len(table) == 4 * count
@@ -213,7 +253,7 @@ def _check_format(path: Path, bih: bytes) -> tuple[int, int, int, bool]:
     elif compression == _BI_BITFIELDS:
         raise InvalidPixelError(
             f"{path}: each pixel is a {bits}-bit color value, not one gray level. Export the "
-            "movie as 8-bit grayscale."
+            "movie as 8-bit or 16-bit grayscale."
         )
     else:
         code = struct.pack("<I", compression)
@@ -221,7 +261,17 @@ def _check_format(path: Path, bih: bytes) -> tuple[int, int, int, bool]:
         if upper in _GREY and bits == 8:
             # FourCC (YUV-family) frames are top-down whatever the sign of the height.
             stride, bottom_up = abs(width), False
-        elif upper in _GREY:
+        elif upper in _GREY16 and bits == 16:
+            if height < 0:
+                raise _refuse(
+                    path,
+                    f"declares its {_fourcc(code)} rows top-down (a negative height), which "
+                    "ImageJ reads bottom-up, so the two would show the picture upside down "
+                    "to each other",
+                )
+            # As ImageJ reads them: bottom-up, each row padded to 4 bytes (ADR-0160).
+            stride, bottom_up, dtype = (2 * abs(width) + 3) // 4 * 4, True, _U16
+        elif upper in _GREY or upper in _GREY16:
             raise _refuse(path, f"labels {bits}-bit pixels as {_fourcc(code)}")
         elif upper in _LOSSY:
             raise LossyCodecError(
@@ -244,7 +294,7 @@ def _check_format(path: Path, bih: bytes) -> tuple[int, int, int, bool]:
     width, height = abs(width), abs(height)
     if not (1 <= width <= _SIDE_LIMIT and 1 <= height <= _SIDE_LIMIT):
         raise _refuse(path, f"has a damaged frame size ({width} x {height})")
-    return width, height, stride, bottom_up
+    return width, height, stride, bottom_up, dtype
 
 
 def _children(path: Path, fh: BinaryIO, start: int, end: int) -> list[tuple[bytes, int, int]]:
@@ -254,7 +304,7 @@ def _children(path: Path, fh: BinaryIO, start: int, end: int) -> list[tuple[byte
     while at < end:
         if end - at < _CHUNK.size:
             raise _refuse(path, "ends inside a chunk header (an incomplete copy)")
-        cid, size = _CHUNK.unpack(_read_exact(fh, at, _CHUNK.size))
+        cid, size = _CHUNK.unpack(_read_exact(path, fh, at, _CHUNK.size))
         if at + _CHUNK.size + size > end:
             raise _refuse(path, f"ends inside its chunk {_fourcc(cid)} (an incomplete copy)")
         out.append((cid, at + _CHUNK.size, size))
@@ -263,8 +313,8 @@ def _children(path: Path, fh: BinaryIO, start: int, end: int) -> list[tuple[byte
     return out
 
 
-def _list_type(fh: BinaryIO, offset: int, size: int) -> bytes:
-    return _read_exact(fh, offset, 4) if size >= 4 else b""
+def _list_type(path: Path, fh: BinaryIO, offset: int, size: int) -> bytes:
+    return _read_exact(path, fh, offset, 4) if size >= 4 else b""
 
 
 def _find_stream(path: Path, fh: BinaryIO, hdrl: tuple[int, int]) -> _Stream:
@@ -273,7 +323,7 @@ def _find_stream(path: Path, fh: BinaryIO, hdrl: tuple[int, int]) -> _Stream:
     index = 0
     for cid, offset, size in _children(path, fh, hdrl[0] + 4, hdrl[0] + hdrl[1]):
         if cid == b"avih" and size >= 16:
-            (flags,) = struct.unpack("<I", _read_exact(fh, offset + 12, 4))
+            (flags,) = struct.unpack("<I", _read_exact(path, fh, offset + 12, 4))
             if flags & _AVIF_MUSTUSEINDEX:
                 raise _refuse(
                     path,
@@ -281,21 +331,21 @@ def _find_stream(path: Path, fh: BinaryIO, hdrl: tuple[int, int]) -> _Stream:
                     "the order of its frames, and Tether reads frames in file order",
                 )
             continue
-        if cid != b"LIST" or _list_type(fh, offset, size) != b"strl":
+        if cid != b"LIST" or _list_type(path, fh, offset, size) != b"strl":
             continue
         parts = {c: (o, s) for c, o, s in reversed(_children(path, fh, offset + 4, offset + size))}
         tag = b"%02d" % index
         index += 1
         if b"strh" not in parts or parts[b"strh"][1] < _STRH.size:
             raise _refuse(path, f"has a stream {tag.decode()} with no stream header")
-        strh = _STRH.unpack(_read_exact(fh, parts[b"strh"][0], _STRH.size))
+        strh = _STRH.unpack(_read_exact(path, fh, parts[b"strh"][0], _STRH.size))
         if strh[0] != b"vids":
             continue
         if b"strf" not in parts:
             raise _refuse(path, f"has a video stream {tag.decode()} with no format header")
         o, s = parts[b"strf"]
-        width, height, stride, bottom_up = _check_format(path, _read_exact(fh, o, s))
-        video.append(_Stream(tag, strh[-1], width, height, stride, bottom_up))
+        width, height, stride, bottom_up, dtype = _check_format(path, fh, o, s)
+        video.append(_Stream(tag, strh[-1], width, height, stride, bottom_up, dtype))
     if not video:
         raise _refuse(path, "has no video stream")
     if len(video) > 1:
@@ -321,7 +371,7 @@ def _collect_frames(
     frame_bytes = stream.stride * stream.height
     for cid, o, s in _children(path, fh, start, end):
         if cid == b"LIST":
-            if _list_type(fh, o, s) == b"rec ":
+            if _list_type(path, fh, o, s) == b"rec ":
                 if in_rec:
                     raise _refuse(path, "has a rec list inside another rec list")
                 _collect_frames(path, fh, stream, o + 4, o + s, offsets, in_rec=True)
@@ -356,13 +406,13 @@ def _find_layout(path: Path, fh: BinaryIO, size: int) -> _Layout:
     movis: list[tuple[int, int]] = []  # (offset, size) of each movi list
     hdrl = None
     for k, (cid, offset, length) in enumerate(riffs):
-        form = _list_type(fh, offset, length)
+        form = _list_type(path, fh, offset, length)
         if cid != b"RIFF" or form != (b"AVI " if k == 0 else b"AVIX"):
             raise _refuse(path, f"has the chunk {_fourcc(cid)} {_fourcc(form)} at the top level")
         for sub, o, s in _children(path, fh, offset + 4, offset + length):
             if sub != b"LIST":
                 continue
-            kind = _list_type(fh, o, s)
+            kind = _list_type(path, fh, o, s)
             if kind == b"hdrl" and k == 0 and hdrl is None:
                 hdrl = (o, s)
             elif kind == b"movi":
@@ -388,11 +438,12 @@ def _find_layout(path: Path, fh: BinaryIO, size: int) -> _Layout:
         stream.width,
         stream.stride,
         stream.bottom_up,
+        stream.dtype,
     )
 
 
 class AviMovie:
-    """An open uncompressed 8-bit gray AVI movie, row 0 at the top of the picture.
+    """An open uncompressed 8-bit or 16-bit gray AVI movie, row 0 at the top of the picture.
 
     Open with [`tether.io.adapters.open_movie_source`][] or directly. The constructor
     reads the headers and the chunk headers and refuses a file that it cannot read fully
@@ -431,8 +482,8 @@ class AviMovie:
 
     @property
     def pixel_type(self) -> str:
-        """``'|u1'``: one 8-bit gray level a pixel."""
-        return _DTYPE.str
+        """``'|u1'`` for 8-bit gray frames, ``'<u2'`` for 16-bit ones (ADR-0160)."""
+        return self._layout.dtype.str
 
     @property
     def metadata(self) -> MovieMetadata:
@@ -455,21 +506,27 @@ class AviMovie:
                 "(need 0 <= start <= stop <= n_frames)"
             )
         layout = self._layout
-        out = np.empty((stop - start, h, w), dtype=_DTYPE)
-        row = np.empty((h, layout.stride), dtype=_DTYPE)
+        out = np.empty((stop - start, h, w), dtype=layout.dtype)
+        row = np.empty((h, layout.stride), dtype=_U8)
+        # The bytes of a row's pixels, without the padding, seen as the pixel type.
+        pixels = row[:, : w * layout.dtype.itemsize].view(layout.dtype)
         with self._lock:
+            # Again under the lock: a close from another thread may have run since.
+            if self._closed:
+                raise ValueError(f"AviMovie for {self._path} is closed")
             for i, offset in enumerate(layout.offsets[start:stop]):
                 self._fh.seek(int(offset))
                 if _read_into(self._fh, memoryview(row).cast("B")) != row.nbytes:
                     raise _refuse(self._path, f"ended inside frame {start + i}")
-                out[i] = row[::-1, :w] if layout.bottom_up else row[:, :w]
+                out[i] = pixels[::-1] if layout.bottom_up else pixels
         return out
 
     def close(self) -> None:
-        """Close the file (idempotent)."""
-        if not self._closed:
-            self._closed = True
-            self._fh.close()
+        """Close the file (idempotent); a read in progress in another thread finishes first."""
+        with self._lock:
+            if not self._closed:
+                self._closed = True
+                self._fh.close()
 
     def __enter__(self) -> AviMovie:
         """Enter the context; return the source."""
@@ -489,7 +546,7 @@ class AviMovie:
         n, h, w = self.shape
         return (
             f"{type(self).__name__}({self._path.name!r}, frames={n}, "
-            f"height={h}, width={w}, dtype={_DTYPE.str!r})"
+            f"height={h}, width={w}, dtype={self.pixel_type!r})"
         )
 
 
@@ -515,4 +572,4 @@ AVI_ADAPTER = MovieAdapter(
     sniff=_is_avi,
     open=AviMovie,
 )
-"""The built-in adapter for uncompressed 8-bit gray ``.avi`` movies (ADR-0154)."""
+"""The built-in adapter for uncompressed 8- and 16-bit gray ``.avi`` movies (ADR-0154, ADR-0160)."""

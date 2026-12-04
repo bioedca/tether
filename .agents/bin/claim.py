@@ -20,6 +20,16 @@ strictly increasing ``id`` itself, and no request parameter sets either. That ``
 generation: a reclaim deletes and recreates the ref, so the successor's ``branch_creation`` carries
 a greater ``id``, and a superseded worker revalidating before a write is refused.
 
+**The default route is ``git push``, because a cloud session cannot use the API one** (#1678): its
+proxy answers ``POST /git/refs`` with 403 and accepts pushes only under ``refs/heads/``. Each
+claimant writes a *fresh* commit - the base's tree, the base as its only parent, a random nonce in
+the message - and pushes it with ``--force-with-lease=<ref>:``, an empty expectation that means
+"only if the ref does not exist". The receiving side updates the ref by compare-and-swap, so the
+second claimant is refused however the two interleave. Pushing the base itself is unsafe: the
+second identical push answers "up to date" and exits 0, which reads as a win. The fresh commit's
+SHA is the claim's generation; ``check`` accepts it when the ref's newest live ``branch_creation``
+activity records that SHA as its ``after``, the same server-recorded fence the activity id gives.
+
 This file is also the single home of the **frozen approval-scope normalization** (``_scope_hash``).
 It moved here from the withdrawn lease helper so that deleting that helper could not break the
 claim mutex, and so that the digest an agent recomputes and the digest a maintainer publishes come
@@ -71,7 +81,12 @@ ADR_NAMESPACE = "adr-reservations"
 VENDORS = ("claude", "codex", "copilot")
 READY_RE = re.compile(r"<!--\s*tether-agent-ready\s*(\{.*?\})\s*-->", re.DOTALL)
 HASH_RE = re.compile(r"^[0-9a-f]{64}$")
-ADR_REF_RE = re.compile(r"^refs/" + ADR_NAMESPACE + r"/(\d{4})$")
+#: Where the push route reserves, since a cloud proxy refuses pushes outside ``refs/heads/``. No
+#: workflow triggers on a push there: CI runs on pushes to ``main`` and ``mq/**`` only.
+ADR_PUSH_NAMESPACE = f"heads/{ADR_NAMESPACE}"
+ADR_REF_RE = re.compile(r"^refs/(?:heads/)?" + ADR_NAMESPACE + r"/(\d{4})$")
+SHA_RE = re.compile(r"^[0-9a-f]{40}$")
+ROUTES = ("push", "api")
 ADR_FILE_RE = re.compile(r"^(\d{4})-")
 REQUIRED_LABEL = "status:ready"
 
@@ -2013,8 +2028,10 @@ def _check_eligible(number: int, owner: str) -> dict[str, Any]:
     return issue
 
 
-def _generation(number: int) -> int | None:
-    """Server-assigned generation: the newest branch_creation activity id for this claim ref.
+def _live_creation(number: int) -> dict[str, Any] | None:
+    """The claim ref's newest ``branch_creation`` activity entry, unless a deletion followed it.
+
+    Its ``id`` is the API route's generation and its ``after`` the push route's.
 
     Never derived from commit metadata - see the module docstring.
 
@@ -2035,15 +2052,111 @@ def _generation(number: int) -> int | None:
         # cannot evict what we need, and the re-check means a silently-ignored query parameter
         # degrades to a correct answer rather than a wrong one.
         entries = _paginate(f"{base}&activity_type={kind}", "claim activity")
-        return [int(e["id"]) for e in entries if e.get("activity_type") == kind]
+        return [e for e in entries if e.get("activity_type") == kind]
 
     creations = ids("branch_creation")
     if not creations:
         return None
-    newest = max(creations)
-    if any(deletion > newest for deletion in ids("branch_deletion")):
+    newest = max(creations, key=lambda e: int(e["id"]))
+    if any(int(e["id"]) > int(newest["id"]) for e in ids("branch_deletion")):
         return None
-    return newest
+    # A ref deleted and then recreated at the SAME commit - a reaped worker pushing back a branch
+    # still at its claim commit - names the old SHA again, so the push route's generation is the
+    # FIRST creation at that SHA, never a later one (Codex P1 on #1683).
+    again = any(e.get("after") == newest.get("after") and int(e["id"]) < int(newest["id"])
+                for e in creations)  # fmt: skip
+    return {**newest, "recreated": again}
+
+
+def _generation(number: int) -> int | None:
+    """The live claim's activity id - the API route's generation. See ``_live_creation``."""
+    entry = _live_creation(number)
+    return None if entry is None else int(entry["id"])
+
+
+def _current(number: int, generation: int | str) -> int | str | None:
+    """The live claim's generation, in the form ``generation`` was issued in.
+
+    An activity id for an API claim; for a push claim, the SHA the ref was *created at*, which is
+    the claim commit and not the moving tip, and only from the first creation at it. A ref deleted
+    and recreated by anyone - a successor, or a superseded worker pushing its branch back, even
+    unchanged - never answers with the old generation.
+    """
+    if isinstance(generation, int):
+        return _generation(number)
+    entry = _live_creation(number)
+    if entry is None:
+        return None
+    after = str(entry.get("after", ""))
+    return f"a re-creation at {after}" if entry["recreated"] else after
+
+
+def _generation_arg(value: str) -> int | str:
+    """An activity id (API route) or a claim commit's 40-hex SHA (push route)."""
+    if value.isdigit():
+        return int(value)
+    if SHA_RE.match(value):
+        return value
+    raise argparse.ArgumentTypeError("expected an activity id or a 40-hex claim commit SHA")
+
+
+def _git(*args: str) -> str:
+    """Run git in the current checkout; any failure is a ``ClaimError``, never a verdict."""
+    # A claim commit needs an identity, and a fresh clone may have none; never a person's.
+    env = {
+        f"GIT_{who}_{part}": value
+        for who in ("AUTHOR", "COMMITTER")
+        for part, value in (("NAME", "tether-claim"), ("EMAIL", "tether-claim@invalid"))
+    }
+    env.update(os.environ)
+    try:
+        done = subprocess.run(  # noqa: S603 - fixed executable, arguments built here
+            ["git", *args], capture_output=True, text=True, timeout=120, check=False, env=env
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise ClaimError(f"git {args[0]} could not run ({type(exc).__name__})") from exc
+    if done.returncode != 0:
+        detail = (done.stderr.strip().splitlines() or ["no output"])[-1]
+        raise ClaimError(f"git {args[0]} failed: {detail}")
+    return done.stdout
+
+
+def _remote_tip(remote: str, ref: str) -> str | None:
+    """The ref's SHA on the remote right now, or ``None`` when it does not exist."""
+    for line in _git("ls-remote", remote, ref).splitlines():
+        sha, _, name = line.partition("\t")
+        if name == ref:
+            return sha
+    return None
+
+
+def _push_create(remote: str, ref: str, base: str, subject: str) -> str | None:
+    """Create ``ref`` at a fresh commit on ``base``. The SHA if this call created it, else ``None``.
+
+    The commit is unique (a random nonce), so "up to date" can never be mistaken for a win, and the
+    lease refuses even a fast-forward of a ref that already exists - a claim taken by the API route
+    sits at the base itself, which a commit on that base would otherwise fast-forward. Only ``*``
+    (new ref) wins. Any refusal is re-read from the remote: ``None`` only when someone else's ref is
+    there, because a refusal that left the ref absent was a failure to ask, not a lost race.
+    """
+    try:
+        _git("cat-file", "-e", f"{base}^{{commit}}")
+    except ClaimError:
+        _git("fetch", "--quiet", "--no-tags", remote, base)
+    message = f"{subject}\n\ntether-claim-v1 ref={ref} nonce={secrets.token_hex(16)}\n"
+    sha = _git("commit-tree", f"{base}^{{tree}}", "-p", base, "-m", message).strip()
+    try:
+        out = _git("push", "--porcelain", f"--force-with-lease={ref}:", remote, f"{sha}:{ref}")
+    except ClaimError:
+        out = ""
+    if f"*\t{sha}:{ref}\t" in out:
+        return sha
+    holder = _remote_tip(remote, ref)
+    if holder == sha:  # created, and only the report was lost: nobody else has this commit
+        return sha
+    if holder is None:
+        raise ClaimError(f"the push creating {ref} was refused and nothing holds it; not a claim")
+    return None
 
 
 def _ref_exists(number: int) -> bool:
@@ -2118,6 +2231,16 @@ def _await_generation(number: int) -> int | None:
     return None
 
 
+def _await_creation(number: int, sha: str) -> bool:
+    """Whether the live creation record names ``sha``, with the same bounded wait as above."""
+    for delay in GENERATION_ATTEMPTS:
+        if delay:
+            time.sleep(delay)
+        if _current(number, sha) == sha:
+            return True
+    return False
+
+
 def _unfenced_claim(branch: str) -> None:
     """Report a claim that exists but cannot be fenced. **Deliberately does not delete it.**
 
@@ -2168,16 +2291,26 @@ def _cmd_claim(args: argparse.Namespace) -> None:
 
     branch = f"{BRANCH_PREFIX}{number}"
     base = args.base or _default_sha()
-    status, _ = _request(
-        "POST", f"/repos/{REPO}/git/refs", {"ref": f"refs/heads/{branch}", "sha": base}
-    )
+    generation: int | str | None
+    if args.via == "push":
+        sha = _push_create(args.remote, f"refs/heads/{branch}", base, f"claim: #{number}")
+        status = 422 if sha is None else 201
+    else:
+        status, _ = _request(
+            "POST", f"/repos/{REPO}/git/refs", {"ref": f"refs/heads/{branch}", "sha": base}
+        )
     if status == 422:
         print(f"lost: {branch} already exists; another agent holds #{number}", file=sys.stderr)
         raise SystemExit(EXIT_LOST)
     if status != 201:
         raise ClaimError(f"claim ref creation failed with HTTP {status}")
 
-    generation = _await_generation(number)
+    if args.via == "push":
+        # The SHA is known at once, but `check` reads it back from the activity record, so the
+        # claim is usable only once that record names it.
+        generation = sha if _await_creation(number, sha) else None
+    else:
+        generation = _await_generation(number)
     if generation is None:
         _unfenced_claim(branch)
 
@@ -2238,7 +2371,7 @@ def _release_labels(args: argparse.Namespace) -> None:
 
 
 def _cmd_check(args: argparse.Namespace) -> None:
-    current = _generation(args.issue)
+    current = _current(args.issue, args.generation)
     if current is None:
         print(f"superseded: no claim ref for #{args.issue}", file=sys.stderr)
         raise SystemExit(EXIT_SUPERSEDED)
@@ -2258,7 +2391,11 @@ def _cmd_release(args: argparse.Namespace) -> None:
     # through. check() reads the same None as fail-closed; the destructive path must not be the
     # permissive one.
     exists = _ref_exists(args.issue)
-    current = _generation(args.issue)
+    ref = f"refs/heads/{BRANCH_PREFIX}{args.issue}"
+    # A push claim is deleted by a push leased on the tip read BEFORE the fence, so a ref
+    # recreated after that read is a different tip and the lease refuses the delete.
+    tip = _remote_tip(args.remote, ref) if exists and isinstance(args.generation, str) else None
+    current = _current(args.issue, args.generation)
     if not exists:
         _release_labels(args)
         print(json.dumps({"version": 1, "issue": args.issue, "released": True, "ref": "absent"}))
@@ -2271,11 +2408,54 @@ def _cmd_release(args: argparse.Namespace) -> None:
             file=sys.stderr,
         )
         raise SystemExit(EXIT_SUPERSEDED)
-    status, _ = _request("DELETE", f"/repos/{REPO}/git/refs/heads/{BRANCH_PREFIX}{args.issue}")
-    if status not in (204, 404):
-        raise ClaimError(f"claim ref deletion failed with HTTP {status}")
+    if isinstance(args.generation, str):
+        _push_delete(args, ref, tip)
+    else:
+        status, _ = _request("DELETE", f"/repos/{REPO}/git/refs/{ref.removeprefix('refs/')}")
+        if status not in (204, 404):
+            raise ClaimError(f"claim ref deletion failed with HTTP {status}")
     _release_labels(args)
     print(json.dumps({"version": 1, "issue": args.issue, "released": True, "ref": "deleted"}))
+
+
+def _push_delete(args: argparse.Namespace, ref: str, tip: str | None) -> None:
+    """Delete a push claim by compare-and-swap on ``tip``, which must still carry the claim commit.
+
+    The activity feed can lag a recreation, so the fence alone could pass on a successor's ref. The
+    tip must descend from this claim's commit, and no OTHER claim commit for this ref may sit
+    between them: a successor that claimed with ``--base`` set to this claim's commit descends from
+    it too (CodeRabbit on #1683), but its own claim commit is in the way.
+    """
+    if tip is None:
+        return
+    try:
+        _git("fetch", "--quiet", "--no-tags", args.remote, tip)
+        _git("merge-base", "--is-ancestor", args.generation, tip)
+        if f"tether-claim-v1 ref={ref} " in _git("log", "--format=%B", f"{args.generation}..{tip}"):
+            raise ClaimError("a later claim commit sits on top of this one")
+    except ClaimError:
+        print(
+            f"refusing: {ref} no longer descends from claim {args.generation}; "
+            "releasing would delete a successor's claim",
+            file=sys.stderr,
+        )
+        raise SystemExit(EXIT_SUPERSEDED) from None
+    try:
+        _git("push", "--porcelain", f"--force-with-lease={ref}:{tip}", args.remote, f":{ref}")
+    except ClaimError as exc:
+        # A cloud proxy refuses ref deletion by push and by API alike. Exiting without releasing
+        # is safe: the reaper retires the ref once it has gone quiet with no open pull request.
+        raise ClaimError(f"{exc}; {ref} is left in place for the reaper to retire") from exc
+
+
+def _reserved_in(namespace: str, number: int) -> bool:
+    """Whether ``refs/<namespace>/NNNN`` exists. Fails closed: an unreadable answer is an error."""
+    status, body = _request("GET", f"/repos/{REPO}/git/ref/{namespace}/{number:04d}")
+    if status == 404:
+        return False
+    if status == 200 and isinstance(body, dict):
+        return True
+    raise ClaimError(f"ADR reservation {number:04d} could not be read (HTTP {status})")
 
 
 def _next_adr_number() -> int:
@@ -2290,13 +2470,14 @@ def _next_adr_number() -> int:
     trusted must stop the reservation rather than silently narrow it.
     """
     reserved = set()
-    status, refs = _request("GET", f"/repos/{REPO}/git/matching-refs/{ADR_NAMESPACE}")
-    if status != 200 or not isinstance(refs, list):
-        raise ClaimError("ADR reservations could not be read; refusing to guess a number")
-    for ref in refs:
-        match = ADR_REF_RE.match(ref.get("ref", ""))
-        if match:
-            reserved.add(int(match.group(1)))
+    for namespace in (ADR_NAMESPACE, ADR_PUSH_NAMESPACE):
+        status, refs = _request("GET", f"/repos/{REPO}/git/matching-refs/{namespace}")
+        if status != 200 or not isinstance(refs, list):
+            raise ClaimError("ADR reservations could not be read; refusing to guess a number")
+        for ref in refs:
+            match = ADR_REF_RE.match(ref.get("ref", ""))
+            if match:
+                reserved.add(int(match.group(1)))
 
     status, entries = _request("GET", f"/repos/{REPO}/contents/docs/adr")
     if status != 200 or not isinstance(entries, list):
@@ -2314,20 +2495,27 @@ def _next_adr_number() -> int:
 def _cmd_reserve_adr(args: argparse.Namespace) -> None:
     base = _default_sha()
     candidate = _next_adr_number()
+    push = args.via == "push"
+    mine, other = ADR_PUSH_NAMESPACE, ADR_NAMESPACE
+    if not push:
+        mine, other = other, mine
     for _ in range(args.attempts):
         # Deliberately NOT refs/tags/: hatch-vcs derives the package version from tags, so a
         # non-version tag makes `pip install -e .` fail and turns main red. A custom namespace is
         # the same compare-and-swap on creation, and invisible to every tag consumer.
-        status, _ = _request(
-            "POST",
-            f"/repos/{REPO}/git/refs",
-            {"ref": f"refs/{ADR_NAMESPACE}/{candidate:04d}", "sha": base},
-        )
-        if status == 201:
+        ref = f"refs/{mine}/{candidate:04d}"
+        if push:
+            won = _push_create(args.remote, ref, base, f"reserve: ADR {candidate:04d}") is not None
+        else:
+            status, _ = _request("POST", f"/repos/{REPO}/git/refs", {"ref": ref, "sha": base})
+            if status not in (201, 422):
+                raise ClaimError(f"ADR reservation failed with HTTP {status}")
+            won = status == 201
+        # The two routes write different refs, so each re-reads the other's AFTER its own write:
+        # of two racing reservers, whichever reads last sees both and yields. Gaps are legal.
+        if won and not _reserved_in(other, candidate):
             print(json.dumps({"version": 1, "adr": f"{candidate:04d}", "reserved": True}))
             return
-        if status != 422:
-            raise ClaimError(f"ADR reservation failed with HTTP {status}")
         candidate += 1
     raise ClaimError(f"could not reserve an ADR number in {args.attempts} attempts")
 
@@ -2336,7 +2524,7 @@ def _cmd_reserve_adr(args: argparse.Namespace) -> None:
 #: can name dozens; anything past this is counted in `not_looked_up` rather than dropped silently.
 MENTION_CAP = 20
 
-#: How long a finished pull request may sit unarmed before `doctor` mentions it. A worker that has
+#: How long a finished pull request may sit unqueued before `doctor` mentions it. A worker that has
 #: just pushed is mid-flight, not stranded, and flagging it would teach a reader to ignore the list.
 UNARMED_GRACE_MINUTES = 45
 
@@ -2492,59 +2680,169 @@ def _doctor_blocked() -> list[dict[str, Any]]:
     return out
 
 
+#: The commit status the merge queue's App sets on a queued pull request's head (ADR-0159). Once
+#: `main-baseline` requires it, no unqueued pull request reads `clean`, so `doctor` looks past it.
+MERGE_QUEUE_CONTEXT = "merge-queue"
+
+#: Check-run conclusions GitHub counts as satisfying a required check.
+_PASSING_CONCLUSIONS = frozenset({"success", "neutral", "skipped"})
+
+
+def _queued(number: int) -> bool | int:
+    """Whether the merge queue holds a request for ``number``: True, False, or the failing status.
+
+    A request is the ref ``refs/merge-queue/pr-N``; a merge or removal a queue run has taken but not
+    finished is ``refs/merge-queue/pending/pr-N``. Either means something will act on the pull
+    request, so neither is stranded. ``GET /git/ref/...`` is an exact match, so ``pr-1`` never
+    answers for ``pr-12``.
+    """
+    for ref in (f"merge-queue/pr-{number}", f"merge-queue/pending/pr-{number}"):
+        status, _ = _request("GET", f"/repos/{REPO}/git/ref/{ref}")
+        if status == 200:
+            return True
+        if status != 404:
+            return status
+    return False
+
+
+def _required_contexts() -> list[str] | None:
+    """The contexts the rules of ``main`` require, without ``merge-queue``; None if unread."""
+    status, rules = _request("GET", f"/repos/{REPO}/rules/branches/main?per_page=100")
+    if status != 200 or not isinstance(rules, list):
+        return None
+    contexts: list[str] = []
+    for rule in rules:
+        if not isinstance(rule, dict) or rule.get("type") != "required_status_checks":
+            continue
+        for item in (rule.get("parameters") or {}).get("required_status_checks") or []:
+            context = item.get("context") if isinstance(item, dict) else None
+            if isinstance(context, str) and context != MERGE_QUEUE_CONTEXT:
+                contexts.append(context)
+    return contexts
+
+
+def _waits_only_on_the_queue(head: str, required: list[str]) -> bool | str:
+    """Whether every required context but ``merge-queue`` passed at ``head``, or what was unread.
+
+    Read from the head's check runs and its commit statuses. A context with no result, or whose
+    latest result has not passed, is not passed: a pull request still waiting on CI is not finished.
+    """
+    status, runs = _request("GET", f"/repos/{REPO}/commits/{head}/check-runs?per_page=100")
+    if status != 200 or not isinstance(runs, dict):
+        return f"check runs ({status})"
+    listed = runs.get("check_runs") or []
+    if runs.get("total_count", 0) > len(listed):
+        return "check runs (more than one page)"
+    status, combined = _request("GET", f"/repos/{REPO}/commits/{head}/status?per_page=100")
+    if status != 200 or not isinstance(combined, dict):
+        return f"commit statuses ({status})"
+    latest: dict[str, dict[str, Any]] = {}
+    for run in listed:
+        name = run.get("name") if isinstance(run, dict) else None
+        if isinstance(name, str) and run.get("id", 0) >= latest.get(name, {}).get("id", 0):
+            latest[name] = run
+    states = {
+        s["context"]: s.get("state")
+        for s in combined.get("statuses") or []
+        if isinstance(s, dict) and isinstance(s.get("context"), str)
+    }
+    for context in required:
+        run = latest.get(context)
+        if run is not None:
+            if run.get("conclusion") not in _PASSING_CONCLUSIONS:
+                return False
+        elif states.get(context) != "success":
+            return False
+    return True
+
+
 def _doctor_unarmed(now: float) -> list[dict[str, Any]]:
     """Open pull requests that are finished and that nothing will ever merge.
 
-    Mode C of #326. Every gate the merge asks for is satisfied - not a draft, mergeable, every check
-    passing, no auto-merge armed - and the contract's last step, arming it, did not happen. All four
-    fields are on the REST pull-request object, so this needs no GraphQL and no new transport.
+    Mode C of #326, rewritten for the merge queue (#1269, ADR-0159). A pull request reaches `main`
+    only through the queue, so the contract's last step is a *join*, and a finished pull request
+    with **no request in the queue** is the stranded one. Queued means the ref
+    ``refs/merge-queue/pr-N`` (or its ``pending/`` twin, a merge in flight) exists; ``auto_merge``
+    no longer says anything, since the queue merges and a direct merge is refused.
 
-    **A pull request whose detail call fails is reported, not dropped.** Silently skipping it makes
-    an unreadable pull request indistinguishable from an armed one, which is the same defect as
-    omitting an unreadable blocker in :func:`_doctor_blocked`: the report reads as *nothing is
-    wrong here* when the truth is *nobody looked*. The remedy differs too - a transport failure is
-    retried, a genuinely unarmed pull request is armed - so the two must not print alike.
+    *Finished* is not a draft, open, idle past :data:`UNARMED_GRACE_MINUTES`, and one of:
+
+    - ``mergeable_state == "clean"``: every gate GitHub knows of passed. That is the whole test
+      while the ruleset does not yet require ``merge-queue``, and it **proves the review
+      conversations are resolved**, because `main-baseline` sets
+      ``required_review_thread_resolution: true`` (verified live on #432: four unresolved threads,
+      ``mergeable=MERGEABLE``, ``mergeStateStatus=BLOCKED``).
+    - ``mergeable_state == "blocked"`` and every required check but ``merge-queue`` passed at the
+      head. Once the ruleset requires that status, no unqueued pull request is ``clean``, so
+      without this branch the section would report nothing and say nothing. REST cannot tell an
+      unresolved thread from the missing status here, and the doctor makes no GraphQL call (a POST),
+      so these entries carry ``"threads": "not_read"`` rather than claim a resolution nobody read.
+
+    **A pull request whose detail call fails is reported, not dropped**, and so is one whose queue
+    refs, rules or checks could not be read. Silently skipping it makes an unreadable pull request
+    indistinguishable from a queued one: the report reads as *nothing is wrong here* when the truth
+    is *nobody looked*. The remedies differ too, so the two must not print alike.
 
     **`draft` and `state` are re-read from the detail response**, not trusted from the list page.
-    The list is a snapshot that can be minutes old on a busy repository, so a pull request that has
-    since been closed or returned to draft would otherwise be reported as stranded.
-
-    **`mergeable_state == "clean"` is what proves the review conversations are resolved**, and that
-    is a property of this repository's ruleset rather than of GitHub. `main-baseline` sets
-    ``required_review_thread_resolution: true``, so an unresolved thread makes the state ``blocked``
-    even while ``mergeable`` still reads ``MERGEABLE`` - the two answer different questions, and
-    only the second is about conflicts. Verified live on #432: four unresolved threads,
-    ``mergeable=MERGEABLE``, ``mergeStateStatus=BLOCKED``. If that ruleset setting is ever turned
-    off this check stops carrying that meaning, which is why the dependency is written down here.
+    The list is a snapshot that can be minutes old on a busy repository.
     """
     out = []
     try:
         summaries = _paginate(f"/repos/{REPO}/pulls?state=open", "open pull requests")
     except ClaimError as exc:
         return [{"collection": "open pull requests", "unreadable": str(exc)}]
+    rules: list[list[str] | None] = []  # the rules of main, read once and only on first need
     for summary in summaries:
-        # No filtering from the summary at all - the detail response decides everything. Skipping
-        # here on the list's `draft` left the staleness only half closed: a pull request marked
-        # ready since the list was built was dropped before anything read its current state, so the
-        # very pull request most likely to be finished-and-stranded was the one never diagnosed.
-        # The cost is one detail call per open pull request, which is what a correct answer costs.
-        status, pr = _request("GET", f"/repos/{REPO}/pulls/{summary['number']}")
-        if status != 200 or not isinstance(pr, dict):
-            out.append({"pr": summary["number"], "unreadable": status})
-            continue
-        if pr.get("draft") or pr.get("state") != "open":
-            continue
-        if pr.get("auto_merge") or pr.get("mergeable_state") != "clean":
-            continue
-        # `calendar.timegm`, not `time.mktime`: GitHub stamps UTC and `mktime` reads a struct as
-        # LOCAL time, which shifts every age by the machine's offset and can make a stale pull
-        # request look fresh. Found by the Mode C test on a UTC-negative machine.
-        updated = calendar.timegm(time.strptime(pr["updated_at"], "%Y-%m-%dT%H:%M:%SZ"))
-        idle = (now - updated) / 60
-        if idle < UNARMED_GRACE_MINUTES:
-            continue
-        out.append({"pr": pr["number"], "idle_minutes": int(idle), "head": pr["head"]["sha"][:8]})
+        # A transport failure on one pull request is that entry's `unreadable`: uncaught, the
+        # `ClaimError` took the whole report down, `ready` and `blocked` with it (#1535).
+        try:
+            entry = _unarmed_entry(summary["number"], now, rules)
+        except ClaimError as exc:
+            entry = {"pr": summary["number"], "unreadable": str(exc)}
+        if entry is not None:
+            out.append(entry)
     return out
+
+
+def _unarmed_entry(number: int, now: float, rules: list[list[str] | None]) -> dict[str, Any] | None:
+    """The `unarmed` entry for pull request ``number``, or None when it is not stranded."""
+    # No filtering from the summary at all - the detail response decides everything. Skipping
+    # here on the list's `draft` dropped a pull request marked ready since the list was built.
+    status, pr = _request("GET", f"/repos/{REPO}/pulls/{number}")
+    if status != 200 or not isinstance(pr, dict):
+        return {"pr": number, "unreadable": status}
+    if pr.get("draft") or pr.get("state") != "open":
+        return None
+    state = pr.get("mergeable_state")
+    if state not in {"clean", "blocked"}:
+        return None
+    # `calendar.timegm`, not `time.mktime`: GitHub stamps UTC and `mktime` reads a struct as
+    # LOCAL time, which shifts every age by the machine's offset and can make a stale pull
+    # request look fresh. Found by the Mode C test on a UTC-negative machine.
+    updated = calendar.timegm(time.strptime(pr["updated_at"], "%Y-%m-%dT%H:%M:%SZ"))
+    idle = (now - updated) / 60
+    if idle < UNARMED_GRACE_MINUTES:
+        return None
+    entry: dict[str, Any] = {"pr": pr["number"], "idle_minutes": int(idle)}
+    entry["head"] = pr["head"]["sha"][:8]
+    queued = _queued(pr["number"])
+    if queued is True:
+        return None
+    if queued is not False:
+        return {**entry, "unreadable": f"queue request ({queued})"}
+    if state == "blocked":
+        if not rules:
+            rules.append(_required_contexts())
+        required = rules[0]
+        if required is None:
+            return {**entry, "unreadable": "the rules of main"}
+        waiting = _waits_only_on_the_queue(pr["head"]["sha"], required)
+        if waiting is False:
+            return None
+        if waiting is not True:
+            return {**entry, "unreadable": waiting}
+        entry["threads"] = "not_read"
+    return entry
 
 
 def _cmd_doctor(args: argparse.Namespace) -> None:
@@ -2555,9 +2853,10 @@ def _cmd_doctor(args: argparse.Namespace) -> None:
     over-blocked issue costs nothing visible, so nothing ever prompts a re-check.
 
     Filed as a scheduled workflow; built as a subcommand instead. Every remedy is maintainer
-    authority - posting an approval marker, promoting a label, arming someone else's merge - so
-    nothing acts while nobody is looking, and a report published thirty minutes ago into a
-    workflow summary is strictly worse, at the moment someone looks, than one that answers now.
+    authority - posting an approval marker, promoting a label, joining someone else's pull request
+    to the queue - so nothing acts while nobody is looking, and a report published thirty minutes
+    ago into a workflow summary is strictly worse, at the moment someone looks, than one that
+    answers now.
     It also adds no file, no workflow and no schedule to a layer being shrunk (ADR-0064).
 
     *Report, never act* is a property of this subcommand rather than of the module: `claim`,
@@ -2572,6 +2871,16 @@ def _cmd_doctor(args: argparse.Namespace) -> None:
         "unarmed": _doctor_unarmed(time.time()),
     }
     print(json.dumps(report, indent=2, sort_keys=True))
+
+
+def _route_arguments(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--via",
+        choices=ROUTES,
+        default="push",
+        help="push (default; works from a cloud session) or api (POST /git/refs)",
+    )
+    parser.add_argument("--remote", default="origin", help="git remote to push the claim to")
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -2593,21 +2902,24 @@ def _parser() -> argparse.ArgumentParser:
     claim.add_argument("--vendor", choices=VENDORS, required=True)
     claim.add_argument("--owner", default="bioedca", help="login whose approval counts")
     claim.add_argument("--base", help="base SHA; defaults to the current default-branch head")
+    _route_arguments(claim)
     claim.set_defaults(func=_cmd_claim)
 
     check = subparsers.add_parser("check", help="revalidate a claim before an authoritative write")
     check.add_argument("--issue", type=int, required=True)
-    check.add_argument("--generation", type=int, required=True)
+    check.add_argument("--generation", type=_generation_arg, required=True)
     check.set_defaults(func=_cmd_check)
 
     release = subparsers.add_parser("release", help="delete the claim ref and requeue the issue")
     release.add_argument("--issue", type=int, required=True)
-    release.add_argument("--generation", type=int, required=True)
+    release.add_argument("--generation", type=_generation_arg, required=True)
     release.add_argument("--vendor", choices=VENDORS, required=True)
+    release.add_argument("--remote", default="origin", help="git remote a push claim lives on")
     release.set_defaults(func=_cmd_release)
 
     reserve = subparsers.add_parser("reserve-adr", help="atomically reserve the next ADR number")
     reserve.add_argument("--attempts", type=int, default=16)
+    _route_arguments(reserve)
     reserve.set_defaults(func=_cmd_reserve_adr)
 
     doctor = subparsers.add_parser(

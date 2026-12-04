@@ -19,9 +19,36 @@ things:
   export's white background in a dark theme for the same reason.
 
 Each change of the plot, the model, a state or the layer list draws the plot again, once.
+*Save composition…* writes the plot, its project, the layer list and the plot parameters to
+a file through the ``save-composition`` service command, and *Open composition…* reads one
+back through ``open-composition`` to the same layer list (#1438,
+[`tether.services.compositions`][]). A series whose project or molecules cannot be found is
+named under the buttons and left out of the layer list; nothing is drawn from a guess.
+
+**Stale fits** (#375, ADR-0124). A plot that reads an idealization model leaves out each
+series' molecules whose fit is stale — whose inputs changed since the fit — by default. Each
+row of the layer list then carries a badge beside the series' name, *"2 stale excluded
+(inputs changed since the fit)"*, so a smaller N is never unexplained. *Include stale fits in
+the selected series* is the explicit opt-out, one series at a time; the row then says
+*"includes 2 stale"*, and
+[`PlotOutcome.export_parameters`][tether.services.plots.PlotOutcome.export_parameters] records
+the choice for that series in an export's provenance. The model-Gaussian overlay over
+a series with stale members is drawn with a warning above the figure: its curves are the
+model's own fit, stale molecules included. A composition file keeps each series' choice
+(version 2, #1482); a version-1 file opens with every series leaving its stale fits out.
+
+**Frame time** (#376, ADR-0124). A plot with a time axis or a rate takes each series' ``dt``
+from the verified frame times of its movies, read with the shell's ``_movie_frame_times``
+(the #911 record), never from the ``1.0`` default. A series with no verified frame time is
+drawn in frames — its axis says so — with a warning above the figure; a series whose movies
+have different frame times is refused with the reason. The status line names each series'
+frame time, and an export's provenance records the ``dt`` and its source.
+
 When the plot cannot be drawn the preview shows why — no project, no series, no
 idealization model, a state the model does not have, or the refusal of the population
-function or the renderer — and never a placeholder result.
+function or the renderer — and never a placeholder result. A refusal that comes after the
+stale fits were counted keeps each row's badge (#1485): a series whose molecules are all
+stale still says why the overlay has no fresh window for it.
 
 **Lazy imports.** Qt is imported in [`AnalysisSection.__init__`][] and Matplotlib's Qt
 canvas on the first draw, so importing this module costs neither. Constructing an
@@ -30,9 +57,18 @@ canvas on the first draw, so importing this module costs neither. Constructing a
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from tether.services.base import ServiceError
+from tether.services.compositions import (
+    OpenCompositionRequest,
+    OpenCompositionResult,
+    SaveCompositionRequest,
+    SaveCompositionResult,
+    series_text,
+)
 from tether.services.plots import (
     ALL_MOLECULES,
     PLOTS,
@@ -46,13 +82,16 @@ from tether.services.plots import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Mapping
     from os import PathLike
 
     from matplotlib.figure import Figure
     from pyqtgraph.Qt import QtWidgets
 
 __all__ = ["AnalysisSection"]
+
+#: The file filter of the composition dialogs.
+_COMPOSITION_FILTER = "Plot composition (*.json);;All files (*)"
 
 #: The words of each state option's spin box.
 _STATE_LABELS = {"state": "State", "init_state": "From state", "final_state": "To state"}
@@ -68,12 +107,43 @@ def _unique(label: str, taken: set[str]) -> str:
     return f"{label} ({k})"
 
 
+def _same_file(a: str | PathLike[str], b: str | PathLike[str]) -> bool:
+    """Say whether ``a`` and ``b`` name one file (by path when either cannot be read)."""
+    import os  # noqa: PLC0415
+
+    try:
+        return os.path.samefile(a, b)
+    except OSError:
+        return os.path.normcase(Path(a).resolve()) == os.path.normcase(Path(b).resolve())
+
+
+def _n_molecules(result: Any) -> int | None:
+    """Return the N of one series' result (the histogram's, under the model Gaussians), if known."""
+    if isinstance(result, tuple):
+        result = result[0]
+    n = getattr(result, "n_molecules", None)
+    return None if n is None else int(n)
+
+
 def _drawn_message(outcome: PlotOutcome) -> str:
-    """Return the status line after a draw: the plot, then each series with its N if known."""
+    """Return the status line after a draw: the plot, then each series with its N if known.
+
+    A series that left out stale fits, or drew them, says so beside its N (#375), and a
+    series of a time plot names its frame time, or that it is in frames (#376).
+    """
+    badges = {entry.label: entry.badge() for entry in outcome.staleness}
+    units = {
+        entry.label: "in frames" if entry.dt is None else f"{entry.dt:g} s per frame"
+        for entry in outcome.frame_times
+    }
     parts = []
     for label, result in outcome.results:
-        n = getattr(result, "n_molecules", None)
-        parts.append(label if n is None else f"{label}: {n} molecule(s)")
+        n = _n_molecules(result)
+        part = label if n is None else f"{label}: {n} molecule(s)"
+        for extra in (badges.get(label), units.get(label)):
+            if extra is not None:
+                part = f"{part}, {extra}"
+        parts.append(part)
     return f"{plot_spec(outcome.plot_id).title} — {'; '.join(parts)}"
 
 
@@ -81,18 +151,29 @@ class AnalysisSection:
     """The Analyze section's page: plot choice, layer list and one Matplotlib preview.
 
     ``status`` receives a one-line message after each draw (the shell's status bar).
+    ``frame_times`` reads a project's verified frame time for each ``movie_id`` (``None``
+    where there is none); the default is the shell's ``_movie_frame_times`` (#376).
     Use as a context manager or call [`close`][].
     """
 
-    def __init__(self, *, status: Callable[[str], None] | None = None) -> None:
+    def __init__(
+        self,
+        *,
+        status: Callable[[str], None] | None = None,
+        frame_times: Callable[[Path], Mapping[str, float | None]] | None = None,
+    ) -> None:
         from pyqtgraph.Qt import QtCore, QtWidgets
 
         self._status = status
+        self._frame_times = frame_times
         self._project: Path | None = None
         self._series: list[PlotSeries] = []
         self._outcome: PlotOutcome = PlotOutcome(PLOTS[0].id, missing="")
         self._canvas: Any | None = None
         self._closed = False
+        # The model an opened composition names (``None``: none), held until a person
+        # chooses one, so a rebuilt model list never picks a model in its place.
+        self._pinned_model: tuple[str | None] | None = None
 
         self._widget = QtWidgets.QWidget()
         self._widget.setObjectName("analysis-section")
@@ -141,8 +222,34 @@ class AnalysisSection:
         self._remove_button = QtWidgets.QPushButton("Remove")
         buttons.addWidget(self._remove_button)
         form.addLayout(buttons)
+        self._stale_box = QtWidgets.QCheckBox("Include stale fits in the selected series")
+        self._stale_box.setObjectName("analysis-include-stale")
+        self._stale_box.setToolTip(
+            "Stale fits are left out by default: their inputs changed since the fit. "
+            "Including them is recorded in the export's provenance."
+        )
+        form.addWidget(self._stale_box)
+
+        files = QtWidgets.QHBoxLayout()
+        self._save_button = QtWidgets.QPushButton("Save composition…")
+        files.addWidget(self._save_button)
+        self._open_button = QtWidgets.QPushButton("Open composition…")
+        files.addWidget(self._open_button)
+        form.addLayout(files)
+        self._notice = QtWidgets.QLabel()
+        self._notice.setObjectName("analysis-composition-notice")
+        self._notice.setWordWrap(True)
+        form.addWidget(self._notice)
         row.addWidget(controls)
 
+        figure_side = QtWidgets.QWidget()
+        figure_column = QtWidgets.QVBoxLayout(figure_side)
+        figure_column.setContentsMargins(0, 0, 0, 0)
+        self._stale_warning = QtWidgets.QLabel()
+        self._stale_warning.setObjectName("analysis-stale-warning")
+        self._stale_warning.setWordWrap(True)
+        self._stale_warning.setVisible(False)
+        figure_column.addWidget(self._stale_warning)
         self._preview = QtWidgets.QStackedWidget()
         self._empty = QtWidgets.QLabel()
         self._empty.setObjectName("analysis-empty")
@@ -153,14 +260,19 @@ class AnalysisSection:
         self._canvas_layout = QtWidgets.QVBoxLayout(self._canvas_host)
         self._canvas_layout.setContentsMargins(0, 0, 0, 0)
         self._preview.addWidget(self._canvas_host)
-        row.addWidget(self._preview, 1)
+        figure_column.addWidget(self._preview, 1)
+        row.addWidget(figure_side, 1)
 
         self._plot_combo.currentIndexChanged.connect(self._on_plot_changed)
         self._model_combo.currentIndexChanged.connect(lambda _i: self.refresh())
+        self._model_combo.activated.connect(self._unpin_model)
         for box in self._state_boxes.values():
             box.valueChanged.connect(lambda _v: self.refresh())
         self._remove_button.clicked.connect(self.remove_selected)
+        self._save_button.clicked.connect(lambda _c=False: self._ask_save())
+        self._open_button.clicked.connect(lambda _c=False: self._ask_open())
         self._layers.currentRowChanged.connect(lambda _r: self._sync_buttons())
+        self._stale_box.clicked.connect(self._on_stale_clicked)
         self._add_menu.aboutToShow.connect(self._rebuild_add_menu)
 
         self._sync_plot_controls()
@@ -208,6 +320,36 @@ class AnalysisSection:
     def remove_button(self) -> QtWidgets.QPushButton:
         """Removes the selected series from the layer list."""
         return self._remove_button
+
+    @property
+    def stale_box(self) -> QtWidgets.QCheckBox:
+        """*Include stale fits in the selected series*: the per-series opt-out (#375).
+
+        Shown for a plot that reads a model, and checked when the selected series draws its
+        stale fits. It stays enabled (no disabled control without a declared requirement,
+        #898): with no series selected, a click changes nothing and says to select one.
+        """
+        return self._stale_box
+
+    @property
+    def stale_warning_text(self) -> str | None:
+        """The warning above the figure (the overlay over stale fits), or ``None``."""
+        return self._stale_warning.text() if self._outcome.warnings else None
+
+    @property
+    def save_button(self) -> QtWidgets.QPushButton:
+        """*Save composition…*: without a project or a series it says which is missing."""
+        return self._save_button
+
+    @property
+    def open_button(self) -> QtWidgets.QPushButton:
+        """*Open composition…*: reads a composition file back to the layer list."""
+        return self._open_button
+
+    @property
+    def notice_text(self) -> str:
+        """What the last save or open said: the file, or each series that was left out."""
+        return self._notice.text()
 
     @property
     def project(self) -> Path | None:
@@ -264,6 +406,7 @@ class AnalysisSection:
         outside its own project (ADR-0124), so keeping them would draw empty series.
         """
         self._project = None if project is None else Path(project)
+        self._pinned_model = None
         self._series.clear()
         self._layers.clear()
         self._reload_models(reset_states=True)
@@ -280,6 +423,7 @@ class AnalysisSection:
         index = self._model_combo.findText(model_name)
         if index < 0:
             raise KeyError(f"the project has no idealization model {model_name!r}")
+        self._pinned_model = None
         self._model_combo.setCurrentIndex(index)
 
     def add_series(self, series: PlotSeries) -> PlotSeries:
@@ -289,7 +433,7 @@ class AnalysisSection:
         keeps a distinct name on the figure and in the export.
         """
         label = _unique(series.label, {s.label for s in self._series})
-        added = PlotSeries(label, series.selection)
+        added = replace(series, label=label)
         self._series.append(added)
         self._layers.addItem(label)
         self._layers.setCurrentRow(len(self._series) - 1)
@@ -303,12 +447,143 @@ class AnalysisSection:
         self.refresh()
         return removed
 
+    def set_include_stale(self, index: int, include: bool) -> PlotSeries:
+        """Draw the series at ``index`` with (``True``) or without its stale fits, and return it.
+
+        The opt-out of #375: the default leaves a series' stale fits out, and keeping them
+        is a choice of that one series, which an export's provenance records.
+        """
+        changed = replace(self._series[index], include_stale=bool(include))
+        self._series[index] = changed
+        self.refresh()
+        return changed
+
     def remove_selected(self) -> PlotSeries | None:
         """Take the selected series out (the *Remove* button); ``None`` when none is selected."""
         row = self._layers.currentRow()
         if not 0 <= row < len(self._series):
             return None
         return self.remove_series(row)
+
+    # --- saving and opening a composition ------------------------------------
+
+    def save_composition(self, path: str | PathLike[str]) -> SaveCompositionResult | None:
+        """Write the current composition to ``path`` (``save-composition``), replacing it.
+
+        Returns the result, or ``None`` when the command refused or failed; the notice
+        under the buttons says which.
+        """
+        from tether.services import run  # noqa: PLC0415
+
+        if self._project is None:
+            self._notice.setText("Open a project to save a composition.")
+            return None
+        if not self._series:
+            self._notice.setText("Add a selection to the layer list to save a composition.")
+            return None
+        spec = plot_spec(self.plot_id)
+        request = SaveCompositionRequest(
+            path=str(path),
+            project=str(self._project),
+            plot=spec.id,
+            series=tuple(series_text(s) for s in self._series),
+            model=self.model_name if spec.needs_model else None,
+            states=tuple(f"{n}={self._state_boxes[n].value()}" for n in spec.states),
+            overwrite=True,
+        )
+        try:
+            result: SaveCompositionResult = run(request)
+        except ServiceError as exc:
+            self._notice.setText(f"The composition was not saved: {exc}")
+            return None
+        self._notice.setText(f"Saved the composition to {result.path.name}.")
+        return result
+
+    def open_composition(self, path: str | PathLike[str]) -> OpenCompositionResult | None:
+        """Read ``path`` (``open-composition``) and show its plot and layer list.
+
+        The layer list is replaced by the series of the file, in their order and with their
+        names. A series whose project or molecules cannot be found is left out and named
+        in the notice; a composition of a project other than the open one changes nothing.
+        Returns the result, or ``None`` when the file was refused.
+        """
+        from tether.services import run  # noqa: PLC0415
+
+        try:
+            result: OpenCompositionResult = run(OpenCompositionRequest(path=str(path)))
+        except ServiceError as exc:
+            self._notice.setText(f"The composition was not opened: {exc}")
+            return None
+        composition = result.composition
+        if self._project is None or not _same_file(self._project, composition.project_path):
+            lines = [
+                f"{Path(path).name} reads the project {composition.project_path}; "
+                "open that project first.",
+            ]
+            if result.missing:
+                lines.append(result.message())
+            self._notice.setText("\n".join(lines))
+            return result
+        too_large = [
+            f"{name} {value}"
+            for name, value in composition.states
+            if value > self._state_boxes[name].maximum()
+        ]
+        if too_large:
+            # The spin box would clamp the value and draw another state: refuse instead.
+            self._notice.setText(
+                f"{Path(path).name} was not opened: the section cannot show {', '.join(too_large)}."
+            )
+            return None
+        lines = [f"Opened {Path(path).name}."]
+        lines.extend(f"Left out {label}: {reason}" for label, reason in result.missing)
+        spec = plot_spec(composition.plot)
+        blocked = [self._plot_combo, self._model_combo, *self._state_boxes.values()]
+        previous = [w.blockSignals(True) for w in blocked]
+        try:
+            self._plot_combo.setCurrentIndex(self._plot_combo.findData(spec.id))
+            self._sync_plot_controls()
+            self._reload_models(reset_states=True)
+            self._pinned_model = None
+            if spec.needs_model:
+                # A composition that names no model draws none: never the model left chosen.
+                name = composition.model_name
+                self._pinned_model = (name,)
+                index = -1 if name is None else self._model_combo.findText(name)
+                self._model_combo.setCurrentIndex(index)
+                if name is not None and index < 0:
+                    lines.append(
+                        f"The project has no idealization model {composition.model_name!r}."
+                    )
+            for name, value in composition.states:
+                self._state_boxes[name].setValue(value)
+        finally:
+            for widget, was in zip(blocked, previous, strict=True):
+                widget.blockSignals(was)
+        self._series = list(result.found)
+        self._layers.clear()
+        self._layers.addItems([s.label for s in self._series])
+        self.refresh()
+        self._notice.setText("\n".join(lines))
+        return result
+
+    def _ask_save(self) -> None:
+        from pyqtgraph.Qt import QtWidgets  # noqa: PLC0415
+
+        path, _ = QtWidgets.QFileDialog.getSaveFileName(
+            self._widget, "Save composition", "", _COMPOSITION_FILTER
+        )
+        if path:
+            self.save_composition(path)
+
+    def _ask_open(self) -> None:
+        from pyqtgraph.Qt import QtWidgets  # noqa: PLC0415
+
+        path, _ = QtWidgets.QFileDialog.getOpenFileName(
+            self._widget, "Open composition", "", _COMPOSITION_FILTER
+        )
+        if path:
+            self.open_composition(path)
 
     # --- drawing -------------------------------------------------------------
 
@@ -336,11 +611,23 @@ class AnalysisSection:
                 self._series,
                 model_name=self.model_name,
                 states=states,
+                frame_times=self._read_frame_times() if spec.time_keyword else None,
             )
         except Exception as exc:  # noqa: BLE001 - keep the GUI alive, show the cause
             outcome = PlotOutcome(spec.id, missing=f"{spec.title} cannot be drawn: {exc}")
         self._show(outcome, announce=announce)
         return outcome
+
+    def _read_frame_times(self) -> Mapping[str, float | None] | None:
+        """Read the open project's verified frame time for each movie (#376)."""
+        if self._project is None:
+            return None
+        reader = self._frame_times
+        if reader is None:
+            from tether.gui.shell import _movie_frame_times  # noqa: PLC0415 - one rule, #1517
+
+            reader = _movie_frame_times
+        return reader(self._project)
 
     def _show(self, outcome: PlotOutcome, *, announce: bool = True) -> None:
         previous = self._canvas
@@ -361,6 +648,9 @@ class AnalysisSection:
             previous.setParent(None)
             previous.deleteLater()
         self._outcome = outcome
+        self._stale_warning.setText("\n".join(outcome.warnings))
+        self._stale_warning.setVisible(bool(outcome.warnings))
+        self._sync_layer_texts()
         self._sync_buttons()
         if announce and self._status is not None and outcome.drawn:
             self._status(_drawn_message(outcome))
@@ -376,6 +666,7 @@ class AnalysisSection:
         spec = plot_spec(self.plot_id)
         self._model_label.setVisible(spec.needs_model)
         self._model_combo.setVisible(spec.needs_model)
+        self._stale_box.setVisible(spec.needs_model)
         defaults = spec.state_defaults()
         for name, box in self._state_boxes.items():
             shown = name in defaults
@@ -385,7 +676,36 @@ class AnalysisSection:
     def _sync_buttons(self) -> None:
         has_project = self._project is not None
         self._add_button.setEnabled(has_project)
-        self._remove_button.setEnabled(0 <= self._layers.currentRow() < len(self._series))
+        row = self._layers.currentRow()
+        selected = 0 <= row < len(self._series)
+        self._remove_button.setEnabled(selected)
+        blocker = self._stale_box.blockSignals(True)
+        self._stale_box.setChecked(selected and self._series[row].include_stale)
+        self._stale_box.blockSignals(blocker)
+
+    def _sync_layer_texts(self) -> None:
+        """Write each layer row: the series' name, then its stale badge when it has one."""
+        badges = {entry.label: entry.badge() for entry in self._outcome.staleness}
+        for row, series in enumerate(self._series):
+            item = self._layers.item(row)
+            if item is None:
+                continue
+            badge = badges.get(series.label)
+            item.setText(series.label if badge is None else f"{series.label} — {badge}")
+
+    def _on_stale_clicked(self, checked: bool) -> None:
+        row = self._layers.currentRow()
+        if 0 <= row < len(self._series):
+            self.set_include_stale(row, checked)
+            return
+        blocker = self._stale_box.blockSignals(True)
+        self._stale_box.setChecked(False)
+        self._stale_box.blockSignals(blocker)
+        self._notice.setText("Select a series in the layer list to include its stale fits.")
+
+    def _unpin_model(self, _index: int) -> None:
+        """Release the opened composition's model: a person chose one."""
+        self._pinned_model = None
 
     def _reload_models(self, *, reset_states: bool) -> None:
         models: list[str] = []
@@ -401,8 +721,18 @@ class AnalysisSection:
             try:
                 self._model_combo.clear()
                 self._model_combo.addItems(models)
-                if current in models:
+                if self._pinned_model is not None:
+                    # An opened composition's model: chosen when the project has it, and
+                    # otherwise no model, even when a model was added since (#1465 review).
+                    (pinned,) = self._pinned_model
+                    index = models.index(pinned) if pinned in models else -1
+                    self._model_combo.setCurrentIndex(index)
+                elif current in models:
                     self._model_combo.setCurrentIndex(models.index(current))
+                elif listed:
+                    # A list that held models had a choice, or none on purpose (a composition
+                    # that names no model): never let Qt pick the first model in its place.
+                    self._model_combo.setCurrentIndex(-1)
             finally:
                 self._model_combo.blockSignals(blocker)
         if not reset_states:
