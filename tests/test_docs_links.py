@@ -117,8 +117,9 @@ model does not track:
   pattern: inside a link or reference, the text of a node nested in it, and what follows
   a nested node or a code span up to the next one; in a heading, also inside emphasis,
   and after emphasis in a link's text;
-* emphasis markers in a heading that may nest or pair unevenly, where the 3.11.4 pass
-  can cut letters out of the slug or leave a placeholder's name in it (#1385);
+* emphasis markers in a heading that may nest or pair unevenly, where the 3.11.3 pass
+  could cut letters out of the slug or leave a placeholder's name in it (#1385; 3.11.4
+  fixes cases of this, #1694, and such headings stay outside the model's scope);
 * text after a comment that opens a line, on the same line, and a comment that opens a
   line with a setext underline after it;
 * an HTML start tag with ``<!--``, ``>`` or a block-level tag's start in a quoted
@@ -1397,10 +1398,12 @@ def _emphasis_pairs(scope: str, nested: bool = False) -> tuple[str | None, list[
     can open, three long at most, and closed by the next run of its token that can close,
     if that run is as long. A run that matches no side stays as text, and so does a closer
     with nothing of its token open, which the pass skips; so does an opener left open at
-    the end, as ``_`` in ``_a_b``. Anything else is refused: ``DelimiterProcessor``
-    (3.11.4) pairs both tokens in one pass and builds the elements from offsets it caches,
-    and for nested or uneven runs those offsets can cut letters and placeholders out of
-    the text or leave a placeholder's name in it: ``*a**b*`d``` slugs ``abklzzwxh0000``.
+    the end, as ``_`` in ``_a_b``. Anything else is refused. ``DelimiterProcessor``
+    (3.11.3) paired both tokens in one pass and built the elements from offsets it cached,
+    and for nested or uneven runs those offsets could cut letters and placeholders out of
+    the text or leave a placeholder's name in it: ``*a**b*`d``` slugged ``abklzzwxh0000``.
+    3.11.4 builds the elements before it returns the first and fixes that case (#1694), but
+    nested and uneven runs remain outside the model's scope.
     """
     paired: list[int] = []
     open_: tuple[str, int, int] | None = None  # the open run: its token and span
@@ -2352,7 +2355,7 @@ def test_raw_html_ids_do_not_seed_heading_deduplication(
     """``<a id="foo">`` plus two ``## Foo`` gives ``foo`` and ``foo_1``, as the site does.
 
     Checked with a real ``mkdocs build`` of this repository's ``mkdocs.yml`` (mkdocs 1.6.1,
-    mkdocs-material 9.8.1, Python-Markdown 3.11.4): the page rendered ``<h2 id="foo">``,
+    mkdocs-material 9.8.1, Python-Markdown 3.11.3): the page rendered ``<h2 id="foo">``,
     ``<h2 id="foo_1">``, ``<h2 id="bar">`` and ``<h2 id="baz-baz">``. Seeded ids would have
     made the headings ``foo_1``, ``foo_2`` and ``bar_1``. With ``attr_list`` off, ``{#baz}``
     is heading text.
