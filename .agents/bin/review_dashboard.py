@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import http.client
 import importlib.util
 import io
 import json
@@ -280,7 +281,7 @@ def refusal_code(exc: urllib.error.HTTPError) -> str | None:
     """The `error.code` of CodeRabbit's error body, when it carries a short one."""
     try:
         data = json.loads(exc.read(4096) or b"null")
-    except (OSError, ValueError, AttributeError):
+    except (OSError, ValueError, AttributeError, http.client.HTTPException):
         return None
     error = data.get("error") if isinstance(data, dict) else None
     return short_code(error.get("code")) if isinstance(error, dict) else None
@@ -453,7 +454,6 @@ def main(argv: list[str] | None = None) -> int:
     previous = GREPTILE_SECTION.search((issue or {}).get("body") or "")
     queue = read_queue()
     inputs = {
-        "now": now,
         "run_url": os.environ.get("RUN_URL"),
         "queue": queue,
         "pulls": read_pull_bodies(queued_numbers(queue)),
@@ -461,6 +461,9 @@ def main(argv: list[str] | None = None) -> int:
         "greptile": read_greptile(previous.group(1) if previous else None, now),
         "credits": read_credits(os.environ.get("CODERABBIT_API_KEY")),
     }
+    # Stamped when the reads are done, so the interval runs from the rewrite and not from the start
+    # of a slow run (CodeRabbit on #1696).
+    inputs["now"] = datetime.now(UTC).replace(microsecond=0)
     body = render(inputs)
     if args.dry_run:
         print(body, end="")

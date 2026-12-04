@@ -200,6 +200,18 @@ def test_a_403_shows_coderabbits_code_and_nothing_else(
     assert dash.read_credits("k") == {"unreadable": f"CodeRabbit answered HTTP 403{shown}"}
 
 
+def test_a_403_whose_body_cannot_be_read_keeps_the_status(monkeypatch: pytest.MonkeyPatch) -> None:
+    class Truncated(io.BytesIO):
+        def read(self, *args):
+            raise dash.http.client.IncompleteRead(b"{")
+
+    def refuse(request, timeout):
+        raise urllib.error.HTTPError(dash.CREDITS_URL, 403, "no", {}, Truncated())
+
+    monkeypatch.setattr(dash.urllib.request, "urlopen", refuse)
+    assert dash.read_credits("k") == {"unreadable": "CodeRabbit answered HTTP 403"}
+
+
 def test_an_unavailable_section_shows_its_reason_only_when_it_is_a_short_code() -> None:
     balances = {
         "prepaid": {"state": "unavailable", "reason": "forbidden"},
@@ -392,3 +404,33 @@ def test_a_waiting_run_sleeps_then_reads_the_issue_again(monkeypatch: pytest.Mon
     assert len(found) == 2 and len(slept) == 1
     assert 5 * 60 <= slept[0] <= 6 * 60 + 5
     assert written and dash.REWRITTEN.search(written[0]).group(1) > f"{recent:%Y-%m-%dT%H:%M:%SZ}"
+
+
+def test_the_interval_runs_from_the_rewrite_not_from_a_slow_read(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clock = [NOW]
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return clock[0]
+
+    def slow_queue():
+        clock[0] = NOW + timedelta(minutes=15)  # the reads take a quarter of an hour
+        return {"lines": []}
+
+    written: list[str] = []
+    monkeypatch.delenv("GITHUB_EVENT_NAME", raising=False)
+    monkeypatch.setattr(dash, "datetime", Clock)
+    monkeypatch.setattr(dash, "find_issue", lambda: None)
+    monkeypatch.setattr(dash, "read_queue", slow_queue)
+    monkeypatch.setattr(dash, "read_charters", lambda: {"charters": []})
+    monkeypatch.setattr(dash, "read_greptile", lambda previous, now: {"unreadable": "x"})
+    monkeypatch.setattr(dash, "read_credits", lambda key: {"unreadable": "x"})
+    monkeypatch.setattr(dash, "publish", lambda issue, text: written.append(text) or "opened #4")
+    assert dash.main([]) == 0
+    assert dash.REWRITTEN.search(written[0]).group(1) == "2026-12-03T04:22:02Z"
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "issue_comment")
+    soon = NOW + timedelta(minutes=16)
+    assert dash.wait_for_interval({"body": written[0]}, soon) == timedelta(minutes=9, seconds=0)
