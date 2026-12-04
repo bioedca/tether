@@ -51,7 +51,7 @@ SHARED_PAGES = [
     # metered credit. Left out of the first draft of this set because it is a template rather than a
     # page; Codex found the defect sitting in it (#390).
     _REPO / ".github" / "pull_request_template.md",
-    *sorted((_REPO / "docs" / "agents").glob("*.md")),
+    *sorted((_REPO / "docs" / "agents").rglob("*.md")),
 ]
 GUARDED_FILES = [*CONTRACT_FILES, *SHARED_PAGES]
 
@@ -441,8 +441,8 @@ def test_a_command_that_is_only_an_env_assignment_does_not_crash_the_guard() -> 
     """CodeRabbit on #390: the guard must report, not raise, on the shape that empties out.
 
     `_ENV_PREFIX`'s PowerShell branch ends `;\\s*`, so it can consume a whole command. No page
-    carries one today, and `SHARED_PAGES` globs `docs/agents/*.md`, so a new page can add one — at
-    which point the first-token rule would die with `IndexError` rather than assert. A guard that
+    carries one today, and `SHARED_PAGES` globs `docs/agents/**/*.md`, so a new page can add one —
+    at which point the first-token rule would die with `IndexError` rather than assert. A guard that
     crashes is worse than one that passes vacuously: the vacuous one at least reports green
     honestly, while this one reports a failure that says nothing about the contract.
 
@@ -540,7 +540,7 @@ def test_every_interpreter_and_cli_reference_is_a_bare_resolvable_name() -> None
     # branch ends `;\s*`, so it can consume a whole command: a fenced line reading
     # `$env:TETHER_ALLOW_NONSTRICT_X509=1;` strips to `""`, and `"".split()[0]` is an `IndexError`.
     # The fence branch of `_commands` takes any non-empty non-`#` line, so nothing filters that
-    # shape out, and `SHARED_PAGES` globs `docs/agents/*.md` — a new page can introduce one. The
+    # shape out, and `SHARED_PAGES` globs `docs/agents/**/*.md` — a new page can introduce one. The
     # guard would then die with an opaque traceback instead of reporting what it found, which is a
     # worse failure than the one it exists to catch (CodeRabbit on #390).
     bad = [

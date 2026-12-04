@@ -1,5 +1,5 @@
 ---
-description: "How the merge queue works: join and leave, the train, the verdict, the merge, a removal and the rejoin, the mode, the App permissions and the stop procedure."
+description: "How the merge queue works: join (by dispatch or comment) and leave, the train, the verdict, the merge, a removal, the mode, the App permissions and the stop."
 ---
 
 # The merge queue
@@ -33,7 +33,8 @@ gh workflow run merge-queue.yml --ref main -f action=leave -f pr=N
 ```
 
 A `join` refuses a pull request that is closed, a draft, from a fork, not for `main`, or at
-another head. A `leave` deletes only the request. The reconcile that runs after it deletes the
+another head. A cloud session cannot start a workflow, so it joins by comment instead (see
+[the join by comment](#the-join-by-comment)). A `leave` deletes only the request. The reconcile that runs after it deletes the
 candidate and, in `on` mode, takes the label off. In observe mode, the request of a pull request
 that merged stays, as `remove`, until a `leave`. In `on` mode the reconcile deletes it.
 
@@ -57,6 +58,38 @@ step. Git applies both refs or neither.
 
 A server without atomic pushes makes the push fail, and the run fails with an error. It does not
 fall back to a write that is not atomic.
+
+## The join by comment
+
+A comment on the pull request joins it too (#1679). The first line is the command with the 40-hex
+head that the clean review read. The squash message is the first fenced code block after it:
+
+````markdown
+/merge-queue join <head>
+
+```text
+<squash message>
+```
+````
+
+Text outside the block, such as a footer, stays out of the commit. A comment carries no PR number,
+because it is the pull request it is posted on. Only `created` counts, so editing a comment joins
+nothing. Post it only under the go-ahead for that pull request and when the review gate is met,
+as `AGENTS.md` says. It joins exactly as the dispatched `join` above does.
+
+**Only `bioedca` joins by comment.** The workflow checks both the login and the account id
+(131809205), since a login can be renamed and then taken. Any account can comment, so a token-free
+job, `screen`, checks the author first. For another account it fails and says why on the run page.
+It writes no reply, so a stranger can never make the App write.
+
+Only after `screen` passes does the job that holds the App key run. It checks the same identity
+again. A stranger's comment starts no reconcile either.
+
+For the maintainer's comment, the queue replies on the pull request with the outcome. The reply
+names the head it joined at, or the reason it refused and a link to the run. A cloud session cannot
+read the run, so the reply is where it learns the outcome. The reasons are those of a `join`, such
+as a head other than the current head of the pull request. The comment adds its own: no head or one
+that is not 40-hex, no fenced block or one not closed, or an empty message.
 
 ## The train and a candidate
 
@@ -255,6 +288,9 @@ prints the plan in the step summary. It is never cancelled, and a newer waiting 
 every request, so no request is lost. The repository variable `MERGE_QUEUE_MODE` is `off` (or not
 set), `observe` or `on`. Off ends the run before any write.
 
+A join command in a pull request comment starts a run too. Every other comment ends its run in the
+first job.
+
 The workflow never runs code from a pull request. It writes as a private GitHub App, because an
 event that `GITHUB_TOKEN` causes starts no run, and only `main` can read the App key.
 
@@ -262,7 +298,7 @@ event that `GITHUB_TOKEN` causes starts no run, and only `main` can read the App
 
 The App's install permissions are only what `on` mode needs. The token of each run asks for less.
 A `join`, a `leave` and every `observe` run ask only for Contents and Workflows write and Pull
-requests read.
+requests read. A join by comment asks for Pull requests write as well, for its reply.
 
 | Permission | Access | The calls that need it |
 |---|---|---|

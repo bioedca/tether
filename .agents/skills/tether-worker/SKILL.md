@@ -1,6 +1,6 @@
 ---
 name: tether-worker
-description: Work one accepted Tether issue or private security advisory as a short-lived peer worker — claim it with the atomic ref mutex, implement it in an isolated worktree, open a draft pull request, get it reviewed, and finish with either a PR-ready handoff or an explicitly authorized merge — never infer merge authority. Use when an agent is asked to solve, resume, or hand off a single work item. There is no coordinator to ask.
+description: Work one accepted Tether issue or private security advisory as a short-lived peer worker — claim it with the atomic ref mutex, implement it in an isolated worktree, open a draft pull request, get it reviewed, and finish with either a PR-ready handoff or an explicitly authorized merge — never infer merge authority. Use when an agent is asked to solve, resume, or hand off a single work item, alone or as a thread a sprint coordinator started; the coordinator never claims or merges for you.
 ---
 
 # Tether worker
@@ -8,7 +8,9 @@ description: Work one accepted Tether issue or private security advisory as a sh
 Root `AGENTS.md` is the operational contract and `docs/PRD.md` the product detail. This skill adds
 only what is specific to being **one peer worker among several**; it never restates or relaxes them.
 
-**GitHub is the coordinator; there is no coordinator agent** (ADR-0057). Nothing serializes you and
+**GitHub is the source of truth for your claim, and nothing holds it for you** (ADR-0057). A sprint
+coordinator may start you on an issue (ADR-0163), but you claim it yourself under the same mutex, and
+the coordinator never claims, writes your branch or bypasses your claim. Nothing serializes you and
 nothing renews a lease for you. You are short-lived: claim, work, push, get reviewed, hand off or
 merge, exit.
 
@@ -46,14 +48,18 @@ Where a command takes `--vendor`, pass your own lane.
    claim, not a consequence: open, `status:ready`, no competing assignee, a body declaring
    `agent-can-do-alone` (or the older `agent can complete alone`, which `claim.py` still accepts),
    and a maintainer approval bound to the exact title/body snapshot you are about to act on.
-2. Take the mutex. One call decides it — `201` is yours, `422` means someone else got there first:
+2. Take the mutex. One call decides it — it pushes a fresh claim commit to `agent/issue-N`, and
+   the push that creates the ref is yours while every later one is refused:
 
    ```sh
    <py> .agents/bin/claim.py claim --issue N --vendor <your lane>
    ```
 
    Exit `3` is *ineligible* (do not work it), `4` is *lost* (stop; do not open a second branch or
-   PR for that issue). Success prints the branch, the base SHA, and your **generation**.
+   PR for that issue). Success prints the branch, the base SHA, and your **generation**: the claim
+   commit's SHA, or an activity id under `--via api`, the `POST /git/refs` route a cloud session's
+   proxy refuses. Work on top of the claim commit; never push the base itself as a claim, because a
+   second identical push answers "up to date" and reads as a win.
 3. Record the generation. Before every authoritative write — a push you intend to be merged, a PR
    state change — revalidate:
 
@@ -63,8 +69,9 @@ Where a command takes `--vendor`, pass your own lane.
 
    Exit `5` means a reaper reclaimed the claim and a successor owns it. **Stop writing.** Your work
    is not lost; it is simply no longer authoritative.
-4. Work in your own worktree on `agent/issue-N` from the recorded base SHA. Never share a branch or
-   worktree, and never edit another worker's checkout.
+4. Work in your own worktree on `agent/issue-N`, starting from the claim commit (fetch the branch;
+   work started on the base is refused as a non-fast-forward push), or from the recorded base SHA
+   under `--via api`. Never share a branch or worktree, and never edit another worker's checkout.
 
 If you must abandon the work, release the claim rather than letting it rot:
 
@@ -72,13 +79,17 @@ If you must abandon the work, release the claim rather than letting it rot:
 <py> .agents/bin/claim.py release --issue N --generation G --vendor <your lane>
 ```
 
+A cloud session cannot delete a ref at all, so there `release` fails and leaves the claim for the
+reaper, which retires it once it has gone quiet with no open pull request.
+
 `release` refuses when the ref's generation is not yours, so a stale worker cannot delete a
 successor's claim.
 
 ## Work
 
 Follow `AGENTS.md` §Agile execution: smallest complete increment, implementation and tests and docs
-and provenance in one PR, the local gates before review. Solve the claimed item and nothing else —
+and provenance in one PR, the local gates before review. Inside a sprint, edit only paths in the charter's fence; a file
+needed outside it goes to the coordinator as a desk question, never an edit. Solve the claimed item and nothing else —
 a reproducible unrelated finding becomes a separate templated issue, never extra scope here.
 
 Need an ADR? Reserve the number atomically instead of picking one:
@@ -102,15 +113,35 @@ is waited on for it. Posted, because the closer has to name the head it read; a 
 satisfies no leg. §Review says how to read the kind of a PR and the Greptile budget, and this page
 states none of those conditions.
 
+A CodeRabbit turn comes from the queue, which lives in refs on GitHub (`review-queue/pr-N` for each
+entry, `review-slot/<window>` for who holds a window), written by `git push`, so every lane and
+either account reads the same one. Join once, ask only on `ASK`, and leave after the review:
+
+```sh
+<py> .agents/bin/cr_next_free.py --join N --title "<thread title>"
+<py> .agents/bin/cr_next_free.py --pr N
+<py> .agents/bin/cr_next_free.py --leave N
+```
+
+Two lanes reading `ASK` in the same window cannot both hold it: the push that creates the window's
+ref wins and the other is told who holds it. A cloud session cannot delete a ref, so its leave
+marks the entry left instead, and a lane that can delete refs prunes it later.
+
 You do not have to sit and watch it. A review takes as long as it takes, and a short-lived worker
 that polls is spending tokens to wait — so **write the state into the PR body before you go**:
 which step it is on, what was asked, what is outstanding. A later session reads that and continues.
 
-Merge under explicit per-PR authority by joining the merge queue, then exit:
+Merge under explicit authority, per PR or an approved sprint charter's (`AGENTS.md` §Sprint projects
+and the Decision Desk), by joining the merge queue, then exit:
 
 ```sh
 gh workflow run merge-queue.yml --ref main -f action=join -f pr=N -f sha=<SHA> -f message="<squash message>"
 ```
+
+A cloud session cannot start that workflow, so it joins by commenting on the pull request as
+`bioedca` instead: the first line is `/merge-queue join <SHA>`, and the squash message follows in
+a fenced code block. The queue replies there with the outcome or the reason it refused
+(`docs/maintainers/merge-queue.md`). Post it only under that same authority.
 
 `<SHA>` is the 40-hex head the clean review read, and you supply it from that review. Re-reading it
 from the pull request while joining compares the head against itself and binds nothing. The queue

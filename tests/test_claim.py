@@ -3719,7 +3719,9 @@ def test_a_failed_ref_creation_is_an_error_and_never_a_claim(
     # And through `main`: exit 2, the "could not ask" code, never 0 and never a verdict.
     fake.calls.clear()
     monkeypatch.setattr(
-        claim.sys, "argv", ["claim.py", "claim", "--issue", "7", "--vendor", "claude"]
+        claim.sys,
+        "argv",
+        ["claim.py", "claim", "--issue", "7", "--vendor", "claude", "--via", "api"],
     )
     assert claim.main() == 2
     captured = capsys.readouterr()
@@ -3991,7 +3993,7 @@ def test_reserve_adr_refuses_to_guess_when_discovery_fails(
     posted: list[str] = []
 
     def transport(method: str, path: str, body: Any = None) -> tuple[int, Any]:
-        if method == "GET" and path.endswith("/git/matching-refs/adr-reservations"):
+        if method == "GET" and path.endswith("/adr-reservations"):
             return 200, []
         if method == "GET" and path.endswith("/contents/docs/adr"):
             return status, None
@@ -4030,6 +4032,10 @@ def test_reserve_adr_skips_taken_numbers_and_never_uses_a_tag(
     def transport(method: str, path: str, body: Any = None) -> tuple[int, Any]:
         if method == "GET" and path.endswith("/git/matching-refs/adr-reservations"):
             return 200, [{"ref": "refs/adr-reservations/0058"}]
+        if method == "GET" and path.endswith("/git/matching-refs/heads/adr-reservations"):
+            return 200, [{"ref": "refs/heads/adr-reservations/0056"}]
+        if method == "GET" and "/git/ref/heads/adr-reservations/" in path:
+            return 404, None
         if method == "GET" and path.endswith("/contents/docs/adr"):
             return 200, [{"name": "0057-a.md"}, {"name": "0052-b.md"}]
         if method == "GET" and "git/ref/heads/main" in path:
@@ -4129,6 +4135,8 @@ def test_scope_hash_refuses_a_pull_request_number(monkeypatch: pytest.MonkeyPatc
 
 def _args(**values: Any) -> Any:
     defaults = {"vendor": "claude", "owner": "bioedca", "base": None, "attempts": 16}
+    # The API route: the push route is tested below against real repositories, not a fake.
+    defaults.update(via="api", remote="origin")
     defaults.update(values)
     return type("Args", (), defaults)()
 

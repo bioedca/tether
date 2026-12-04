@@ -26,6 +26,11 @@ TOKEN |= {"permission-pull-requests": "read"}
 #: docs page lists the same permissions with the call that needs each.
 TOKEN_ON = TOKEN | {"permission-pull-requests": "write", "permission-statuses": "write"}
 TOKEN_ON |= {"permission-checks": "read"}
+#: A join by comment (#1679) also writes its reply on the pull request.
+TOKEN_COMMENT = TOKEN | {"permission-pull-requests": "write"}
+MAINTAINER = (
+    "github.event.comment.user.login == 'bioedca' && github.event.comment.user.id == 131809205"
+)
 DOCS = WORKFLOWS.parents[1] / "docs" / "maintainers" / "merge-queue.md"
 
 
@@ -67,9 +72,10 @@ def test_the_required_workflows_and_no_advisory_one_run_on_a_candidate() -> None
             assert _pushes(workflow, "main") and "pull_request" in _on(workflow), path.name
 
 
-def test_the_queue_has_its_four_triggers_and_no_pull_request_one() -> None:
+def test_the_queue_has_its_five_triggers_and_no_pull_request_one() -> None:
     on = _on(QUEUE_DOC)
-    assert set(on) == {"workflow_dispatch", "workflow_run", "push", "schedule"}
+    assert set(on) == {"workflow_dispatch", "workflow_run", "push", "issue_comment", "schedule"}
+    assert on["issue_comment"] == {"types": ["created"]}, "an edited comment joins nothing"
     assert set(on["workflow_dispatch"]["inputs"]) == {"action", "pr", "sha", "message"}
     assert on["push"] == {"branches": ["main"]} and on["schedule"]
     run = on["workflow_run"]
@@ -79,7 +85,7 @@ def test_the_queue_has_its_four_triggers_and_no_pull_request_one() -> None:
 
 def test_every_action_is_pinned_to_a_commit_with_its_version() -> None:
     uses = re.findall(r"^\s*(?:- )?uses: (.*)$", QUEUE.read_text(encoding="utf-8"), re.M)
-    assert len(uses) == 5
+    assert len(uses) == 7
     for use in uses:
         assert re.fullmatch(r"[\w.-]+/[\w.-]+@[0-9a-f]{40} # v\d+(\.\d+)*", use), use
 
@@ -103,7 +109,15 @@ def _tokens(job: dict) -> list[tuple[str | None, dict]]:
 
 
 def test_the_app_token_writes_refs_only_and_more_only_in_mode_on() -> None:
-    assert _tokens(JOBS["record"]) == [(None, TOKEN)], "join and leave write only the request"
+    assert _tokens(JOBS["record"]) == [
+        ("${{ github.event_name == 'workflow_dispatch' }}", TOKEN),
+        ("${{ github.event_name == 'issue_comment' }}", TOKEN_COMMENT),
+    ], "join and leave write only the request, and a comment join also its reply"
+    (step,) = [s for s in JOBS["record"]["steps"] if "merge_queue.py" in s.get("run", "")]
+    assert (
+        step["env"]["GH_TOKEN"]
+        == "${{ steps.app.outputs.token || steps.app_comment.outputs.token }}"
+    )
     assert _tokens(JOBS["reconcile"]) == [
         ("${{ needs.mode.outputs.mode == 'observe' }}", TOKEN),
         ("${{ needs.mode.outputs.mode == 'on' }}", TOKEN_ON),
@@ -129,7 +143,8 @@ def test_reconcile_has_one_group_and_is_never_cancelled() -> None:
     reconcile, record = JOBS["reconcile"]["concurrency"], JOBS["record"]["concurrency"]
     assert reconcile == {"group": "merge-queue-reconcile", "cancel-in-progress": False}
     # A waiting join or leave is never replaced by a later one for the same pull request.
-    assert record == {**reconcile, "group": "merge-queue-pr-${{ inputs.pr }}", "queue": "max"}
+    group = "merge-queue-pr-${{ inputs.pr || github.event.issue.number }}"
+    assert record == {**reconcile, "group": group, "queue": "max"}
 
 
 def test_every_job_that_can_write_waits_for_observe_or_on() -> None:
@@ -155,7 +170,51 @@ def test_the_steps_run_no_pull_request_code_and_no_interpolated_input() -> None:
             if step.get("uses", "").startswith("actions/checkout@"):
                 assert step["with"]["persist-credentials"] is False, job_id
                 assert not {"ref", "repository", "token"} & set(step["with"]), job_id
-    assert sorted(commands) == ["build", "join", "leave"]
+    assert sorted(commands) == ["build", "comment", "join", "leave", "screen"]
+
+
+def _condition(job_id: str) -> str:
+    return " ".join(JOBS[job_id]["if"].split())
+
+
+def test_only_a_join_command_on_a_pull_request_gets_past_the_mode_job() -> None:
+    """Every comment on every issue starts the workflow (#1679); the mode job ends the rest."""
+    assert _condition("mode") == (
+        "${{ github.event_name != 'issue_comment' || (github.event.issue.pull_request && "
+        "startsWith(github.event.comment.body, '/merge-queue join')) }}"
+    )
+
+
+def test_a_comment_reaches_the_app_key_only_from_the_maintainer() -> None:
+    """Criterion of #1679: any other account is refused, by a job that holds nothing to steal."""
+    screen = JOBS["screen"]
+    assert screen["permissions"] == {"contents": "read"} and "environment" not in screen
+    assert "github.event_name == 'issue_comment'" in _condition("screen")
+    assert not _tokens(screen) and KEY not in yaml.safe_dump(screen)
+    (step,) = [s for s in screen["steps"] if "merge_queue.py" in s.get("run", "")]
+    assert set(step["env"]) == {"AUTHOR", "AUTHOR_ID"}, "screen never reads the body"
+    # The job with the key needs `screen` to pass and checks the identity itself as well.
+    record = _condition("record")
+    assert JOBS["record"]["needs"] == ["mode", "screen"]
+    assert "github.event_name == 'issue_comment' && needs.screen.result == 'success' && " in record
+    assert MAINTAINER in record
+    # A skipped `record` lets a reconcile run, except on a comment: a stranger starts no reconcile.
+    assert (
+        "(needs.record.result == 'success' || (needs.record.result == 'skipped' && "
+        "github.event_name != 'issue_comment'))"
+    ) in _condition("reconcile")
+
+
+def test_the_comment_join_passes_the_comment_through_the_environment() -> None:
+    (step,) = [s for s in JOBS["record"]["steps"] if "merge_queue.py" in s.get("run", "")]
+    env = step["env"]
+    assert env["BODY"] == "${{ github.event.comment.body }}"
+    assert env["PR"] == "${{ inputs.pr || github.event.issue.number }}"
+    assert (env["AUTHOR"], env["AUTHOR_ID"]) == (
+        "${{ github.event.comment.user.login }}",
+        "${{ github.event.comment.user.id }}",
+    )
+    assert 'comment --pr "$PR"' in step["run"] and '--body-file "$RUNNER_TEMP/body"' in step["run"]
 
 
 def _mode(tmp_path: Path, **env: str) -> tuple[int, str, str]:

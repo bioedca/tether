@@ -1,0 +1,96 @@
+# SPDX-FileCopyrightText: 2026 The Tether Authors
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Keeps one pinned issue, "Review dashboard", current with the CodeRabbit queue and each queued
+# pull request's sprint project, Tether's Greptile credits, CodeRabbit's pace, allowance and
+# account credits, and the open sprint charters (#1681). The logic is
+# .agents/bin/review_dashboard.py, tested offline in tests/test_review_dashboard.py; a source it
+# cannot read shows as unreadable on its own line, and only a failure to write the issue fails the
+# run, which the report job then raises.
+#
+# CODERABBIT_API_KEY is an Actions secret the maintainer adds. Without it the credits line says so.
+#
+# It also runs when the state it shows changes (#1695), because GitHub started the schedule about
+# once a day. Each trigger runs this file and the script as they are on `main`, never code from a
+# pull request:
+#   issue_comment   a comment on a pull request: a CodeRabbit or Codex request or result, a queue
+#                   join or its reply. The job is skipped for a comment on an issue.
+#   workflow_run    a finished `merge-queue` run, which joins, removes and merges pull requests.
+# Left out: a push to review-queue/** or review-slot/** (those commits are on the empty tree, so
+# no workflow file exists there to run), and pull_request_review (it runs the workflow file of
+# the pull request's merge commit, which is pull-request code). A submitted review shows on the
+# next comment or scheduled run.
+#
+# Bursts coalesce: the job's concurrency group holds one running and one waiting run, a newer event
+# replaces the waiting one, and a run started by an event first waits until 10 minutes have passed
+# since the last rewrite (review_dashboard.py, MIN_INTERVAL). So the issue is rewritten at most
+# once every 10 minutes from events, inside GITHUB_TOKEN's shared hourly budget, and the last event
+# of a burst is still shown.
+name: review-dashboard
+
+on:
+  schedule:
+    # Every 30 minutes, off the hour, which is when most scheduled jobs start. Now the fallback.
+    - cron: "7,37 * * * *"
+  workflow_dispatch:
+  issue_comment:
+    types: [created]
+  workflow_run:
+    workflows: [merge-queue]
+    types: [completed]
+
+permissions:
+  contents: read
+
+jobs:
+  review-dashboard:
+    name: review-dashboard
+    # A comment on an issue (not a pull request) changes nothing shown, and never enters the group.
+    if: ${{ github.event_name != 'issue_comment' || github.event.issue.pull_request }}
+    concurrency:
+      # Two runs would both open the issue when none exists yet. Never cancel a write mid-way. On
+      # the job, not the workflow, so a skipped run never replaces a waiting one.
+      group: review-dashboard
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    # Up to 10 minutes of waiting for the interval, then the reads.
+    timeout-minutes: 30
+    # Least privilege, stated per scope:
+    #   contents: read        fetch the queue refs (review-queue/*, review-slot/*); nothing pushes
+    #   issues: write         open, rewrite and pin the dashboard issue; read the charters
+    #   pull-requests: read   the open pull requests and their bodies
+    #   checks: read          each open head's CodeRabbit check run
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: read
+      checks: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Rewrite the dashboard
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CODERABBIT_API_KEY: ${{ secrets.CODERABBIT_API_KEY }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: python .agents/bin/review_dashboard.py
+
+  report:
+    # A failed scheduled run opens or updates one issue, and the next pass says so (#697). The
+    # called workflow decides the event (never a pull request).
+    needs: review-dashboard
+    if: ${{ !cancelled() }}
+    permissions:
+      actions: read
+      contents: read
+      issues: write
+    uses: ./.github/workflows/scheduled-failure.yml
+    with:
+      job-name: review-dashboard
+      result: ${{ needs.review-dashboard.result }}
