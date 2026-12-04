@@ -2,10 +2,12 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """The repository copy of the CodeRabbit queue script, tested on what it does.
 
-`.agents/bin/cr_next_free.py` is the repository copy of the CodeRabbit queue (ADR-0137). What is
-asserted is behaviour: where its state lives, that a join never replaces another entry, how the
-pace follows CodeRabbit's own words, and that it says ASK only when nothing is running and the
-window is free. GitHub is replaced by a stub; nothing here reaches it.
+`.agents/bin/cr_next_free.py` is the repository copy of the CodeRabbit queue (ADR-0137), and since
+#1680 it keeps the queue in refs on GitHub. What is asserted is behaviour: that a join never
+replaces another entry, that two writers taking one window are told apart by git's own
+compare-and-swap, how the pace follows CodeRabbit's own words, and that it says ASK only when
+nothing is running and the window is free. A local bare repository stands in for GitHub's refs and
+a stub for its API; nothing here reaches either.
 
 Stdlib only, so it runs on the base 3-OS `test` matrix.
 """
@@ -32,68 +34,110 @@ def _stamp(when: datetime) -> str:
     return when.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-@pytest.fixture
-def state(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """A fresh state folder, with the project folder made absent so it can never be touched."""
-    monkeypatch.setattr(queue, "PROJECT_FOLDER", tmp_path / "no-project-folder")
-    monkeypatch.delenv(queue.ENVIRONMENT, raising=False)
-    folder = tmp_path / "state"
-    queue.use_state(folder)
-    return folder
-
-
-def test_the_state_folder_is_resolved_in_the_documented_order(
-    state: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    assert queue.state_dir(str(tmp_path / "given")) == tmp_path / "given"
-    monkeypatch.setenv(queue.ENVIRONMENT, str(tmp_path / "from-env"))
-    assert queue.state_dir() == tmp_path / "from-env"
-    monkeypatch.delenv(queue.ENVIRONMENT)
-    mounted = tmp_path / "project"
-    mounted.mkdir()
-    monkeypatch.setattr(queue, "PROJECT_FOLDER", mounted)
-    assert queue.state_dir() == mounted
-    monkeypatch.setattr(queue, "PROJECT_FOLDER", tmp_path / "absent")
-    common = subprocess.run(
-        ["git", "rev-parse", "--path-format=absolute", "--git-common-dir"],
-        capture_output=True,
-        text=True,
-        check=True,
-        cwd=_REPO,
+def _git(cwd: Path, *args: str) -> str:
+    return subprocess.run(  # noqa: S603 - fixed executable
+        ["git", *args], cwd=cwd, capture_output=True, text=True, check=True
     ).stdout.strip()
-    monkeypatch.chdir(_REPO)
-    assert queue.state_dir() == Path(common) / "review-queue"
 
 
-def test_a_state_folder_priority_list_wins_over_the_tracked_copy(state: Path) -> None:
-    assert queue.PRIORITY == queue.TRACKED_PRIORITY
-    state.mkdir()
-    (state / "priority.md").write_text("# Order\n\n#7 | first\n#3 | second\n", encoding="utf-8")
-    queue.use_state(state)
-    assert queue.priority() == {7: 0, 3: 1}
+def _clone(tmp_path: Path, name: str) -> Path:
+    work = tmp_path / name
+    _git(tmp_path, "init", "--quiet", str(work))
+    return work
 
 
-def test_the_tracked_priority_list_reads_only_numbered_lines() -> None:
-    queue.use_state(Path("unused"))
+@pytest.fixture
+def remote(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A bare stand-in for GitHub's refs, and a clone of it as the working directory."""
+    bare = tmp_path / "remote.git"
+    _git(tmp_path, "init", "--quiet", "--bare", str(bare))
+    monkeypatch.chdir(_clone(tmp_path, "work"))
+    monkeypatch.setattr(queue, "REMOTE", str(bare))
+    return bare
+
+
+def _refs(bare: Path, prefix: str) -> dict[str, str]:
+    """Each ref under ``prefix`` on the stand-in remote, with its SHA."""
+    out = _git(bare, "for-each-ref", "--format=%(refname) %(objectname)", prefix)
+    return dict(line.split(" ", 1) for line in out.splitlines())
+
+
+def test_the_priority_list_is_the_one_tracked_on_main() -> None:
+    assert queue.PRIORITY == _REPO / ".agents" / "review-queue" / "priority.md"
     ranks = queue.priority()
-    lines = queue.TRACKED_PRIORITY.read_text(encoding="utf-8").splitlines()
+    lines = queue.PRIORITY.read_text(encoding="utf-8").splitlines()
     numbered = [line for line in lines if queue.RANKED.match(line.strip())]
     assert ranks, "the tracked priority list ranks nothing"
     assert len(ranks) == len(numbered), "a header line was read as a pull request"
 
 
 def test_a_join_never_replaces_an_entry_and_a_leave_removes_only_its_own(
-    state: Path, capsys: pytest.CaptureFixture[str]
+    remote: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     assert queue.join(11, "first title") == 0
-    entry = (state / "queue" / "11.md").read_text(encoding="utf-8")
+    entry = _refs(remote, queue.QUEUE_DIR)
+    assert list(entry) == [f"{queue.QUEUE_DIR}pr-11"]
     assert queue.join(11, "another title") == 0
-    assert (state / "queue" / "11.md").read_text(encoding="utf-8") == entry
+    assert _refs(remote, queue.QUEUE_DIR) == entry
     assert queue.join(12, "other") == 0
     assert queue.leave(11) == 0
-    assert sorted(p.name for p in (state / "queue").iterdir()) == ["12.md"]
-    assert [number for _when, number, _title in queue.entries()] == [12]
-    assert "already in" in capsys.readouterr().out
+    assert list(_refs(remote, queue.QUEUE_DIR)) == [f"{queue.QUEUE_DIR}pr-12"]
+    assert [number for _when, number, _title in queue.entries(queue.refresh())] == [12]
+    assert "already in   #11 |" in capsys.readouterr().out
+
+
+def test_where_deletion_is_refused_a_leave_marks_the_entry_left(
+    remote: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A cloud session's proxy refuses every ref deletion; the queue must still let it leave."""
+    _git(remote, "config", "receive.denyDeletes", "true")
+    queue.join(13, "cloud lane")
+    joined = _refs(remote, queue.QUEUE_DIR)
+    assert queue.leave(13) == 0
+    assert "left         #13" in capsys.readouterr().out
+    assert list(_refs(remote, queue.QUEUE_DIR)) == list(joined), "the entry stays, marked left"
+    assert queue.entries(queue.refresh()) == []
+    assert queue.leave(13) == 0
+    assert "not in queue #13" in capsys.readouterr().out
+    assert queue.join(13, "back again") == 0, "a left entry must take a new join on top of itself"
+    assert [n for _w, n, _t in queue.entries(queue.refresh())] == [13]
+
+
+def test_two_writers_taking_one_window_one_wins_and_the_other_is_told(
+    remote: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two clones stand for two accounts; the window ref is created by exactly one push."""
+    open_at = datetime(2026, 12, 2, 15, 0, tzinfo=UTC)
+    now = open_at + timedelta(minutes=1)
+    assert queue.take_window(open_at, 0, 21, now) == 21
+    held = _refs(remote, queue.SLOT_DIR)
+    monkeypatch.chdir(_clone(tmp_path, "other-account"))
+    assert queue.take_window(open_at, 0, 22, now) == 21, "the loser must be told who holds it"
+    assert _refs(remote, queue.SLOT_DIR) == held, "the loser must not move the winner's ref"
+    assert queue.take_window(open_at, 1, 22, now) == 22, "the next window is a new ref"
+
+
+def test_a_window_push_refused_with_nothing_holding_it_is_unknown(
+    remote: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(queue, "REMOTE", str(remote.parent / "absent.git"))
+    with pytest.raises(queue.QueueError):
+        queue.take_window(datetime(2026, 12, 2, tzinfo=UTC), 0, 23, datetime.now(UTC))
+
+
+def test_a_leave_prunes_dead_windows_and_left_entries(remote: Path) -> None:
+    now = queue.utcnow().replace(microsecond=0)
+    assert queue.take_window(now - timedelta(hours=30), 0, 24, now - timedelta(hours=30)) == 24
+    assert queue.take_window(now - timedelta(hours=2), 0, 25, now - timedelta(hours=2)) == 25
+    _git(remote, "config", "receive.denyDeletes", "true")
+    queue.join(26, "leaving")
+    queue.leave(26)
+    _git(remote, "config", "receive.denyDeletes", "false")
+    queue.join(27, "leaving where it can delete")
+    assert queue.leave(27) == 0
+    windows = sorted(_refs(remote, queue.SLOT_DIR))
+    assert windows == [f"{queue.SLOT_DIR}{now - timedelta(hours=2):%Y%m%dT%H%M%S}-w0"]
+    assert _refs(remote, queue.QUEUE_DIR) == {}
 
 
 def _bot(body: str, when: datetime) -> dict:
@@ -135,19 +179,19 @@ def _github(
 
 
 def test_ask_is_given_once_per_window(
-    state: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    remote: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     queue.join(21, "first")
     queue.join(22, "second")
     _github(monkeypatch, [], {21: [], 22: []})
     assert queue.status(21) == 0
     assert "answer       ASK" in capsys.readouterr().out
-    assert len(list((state / "slots").glob("*.lock"))) == 1
+    assert len(_refs(remote, queue.SLOT_DIR)) == 1
     assert queue.status(22) == 1, "a second pull request read ASK in the same window"
 
 
 def test_a_running_review_on_any_pull_request_means_wait(
-    state: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    remote: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     queue.join(31, "waiting")
     running = {
@@ -160,11 +204,11 @@ def test_a_running_review_on_any_pull_request_means_wait(
     assert queue.status(31) == 1
     out = capsys.readouterr().out
     assert "running      a CodeRabbit review is in progress on #32" in out
-    assert not (state / "slots").exists() or not list((state / "slots").glob("*.lock"))
+    assert _refs(remote, queue.SLOT_DIR) == {}
 
 
 def test_an_unanswered_request_holds_the_slot(
-    state: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    remote: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     queue.join(41, "waiting")
     request = {
@@ -180,7 +224,7 @@ def test_an_unanswered_request_holds_the_slot(
 
 
 def test_a_refusal_older_than_the_pace_lookback_still_holds_its_named_wait(
-    state: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    remote: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """Codex P1 on #1296: a 6-hour wait named 4 hours ago is still in force."""
     queue.join(51, "waiting")
@@ -208,3 +252,37 @@ def test_a_refusal_older_than_the_pace_lookback_still_holds_its_named_wait(
     assert queue.status(51) == 1
     assert "answer       WAIT" in capsys.readouterr().out
     assert queue.parse(seen["since"]) <= datetime.now(UTC) - timedelta(hours=5)
+
+
+def test_a_refused_rejoin_of_a_left_entry_is_unknown_not_success(
+    remote: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """CodeRabbit on #1689: a refused push left the entry left, yet the join reported success."""
+    _git(remote, "config", "receive.denyDeletes", "true")
+    queue.join(14, "first")
+    queue.leave(14)
+    left = _refs(remote, queue.QUEUE_DIR)[f"{queue.QUEUE_DIR}pr-14"]
+    monkeypatch.setattr(queue, "push", lambda _ref, _new, lease: lease)  # refused, tip unchanged
+    with pytest.raises(queue.QueueError):
+        queue.join(14, "back again")
+    assert _refs(remote, queue.QUEUE_DIR)[f"{queue.QUEUE_DIR}pr-14"] == left
+
+
+def test_ask_is_never_given_for_a_window_that_ended_while_it_was_taken(
+    remote: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """CodeRabbit on #1689: the pushes that take a window can outlast the window itself."""
+    queue.join(28, "slow push")
+    _github(monkeypatch, [], {28: []})
+    real = queue.take_window
+
+    def slow(open_at: datetime, k: int, mine: int, now: datetime) -> int:
+        held = real(open_at, k, mine, now)
+        monkeypatch.setattr(queue, "utcnow", lambda: now + queue.TAKEOVER)
+        return held
+
+    monkeypatch.setattr(queue, "take_window", slow)
+    assert queue.status(28) == 1
+    out = capsys.readouterr().out
+    assert "answer       ASK" not in out
+    assert "answer       WAIT" in out

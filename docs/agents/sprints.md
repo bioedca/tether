@@ -84,3 +84,30 @@ An approved charter authorizes merging each pull request that closes one of its 
 inside the fence and clears §Review at the head being merged. Three kinds still need their own desk
 card at the head: a §5 schema change, a new ADR, and the human sign-offs in §Review. Outside a
 charter, merge authority is per pull request, as before.
+
+## The review dashboard
+
+`review-dashboard.yml` rewrites one pinned issue, titled `Review dashboard`, through
+`review_dashboard.py` beside the other agent tools. It shows the CodeRabbit queue in turn
+order with each pull request's project, the pace, allowance and next slot as `cr_next_free.py`
+reads them, Tether's Greptile credits and limit as `greptile_usage.py` counts them (recounted once
+an hour), the CodeRabbit account's credit balances, and the open charters. It is a view and decides
+nothing: the scripts it reads stay the answer, and a line that says unreadable is unknown, never
+zero.
+
+- **A charter is found by its marker.** An open issue that `bioedca` opened and whose body holds
+  the line `<!-- tether-sprint-charter -->` is a charter, and every `#N` in its body is one of its
+  issues. A queued pull request's project is the charter listing an issue it closes.
+- **It refreshes when what it shows changes** (#1695): after a comment on a pull request (a
+  review request or result, a queue join or its reply) and after each `merge-queue` run, at most
+  once every 10 minutes, since a run started by an event waits out the interval first. The
+  30-minute schedule stays as the fallback, though GitHub has started it about once a day. A
+  submitted review alone shows on the next of these. To refresh now, run the workflow by hand.
+- **CodeRabbit credits need the `CODERABBIT_API_KEY` Actions secret**, set by the maintainer from
+  a key whose role can read Subscription and Billing. Without it the line says the secret is
+  missing. A refusal shows CodeRabbit's own short code and nothing else from its answer.
+  `HTTP 401` means CodeRabbit did not accept the key itself. `HTTP 403, code NOT_ADMIN` or
+  `code FORBIDDEN`, or a section `unavailable` with `forbidden`, means the key owner's role cannot
+  read Subscription and Billing, which an Admin role can. `not_supported` means the plan has no
+  such balance. Any other code is shown as CodeRabbit gave it.
+- To see the body without writing it: `<py> .agents/bin/review_dashboard.py --dry-run`.

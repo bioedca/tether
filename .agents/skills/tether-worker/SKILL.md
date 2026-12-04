@@ -113,6 +113,20 @@ is waited on for it. Posted, because the closer has to name the head it read; a 
 satisfies no leg. §Review says how to read the kind of a PR and the Greptile budget, and this page
 states none of those conditions.
 
+A CodeRabbit turn comes from the queue, which lives in refs on GitHub (`review-queue/pr-N` for each
+entry, `review-slot/<window>` for who holds a window), written by `git push`, so every lane and
+either account reads the same one. Join once, ask only on `ASK`, and leave after the review:
+
+```sh
+<py> .agents/bin/cr_next_free.py --join N --title "<thread title>"
+<py> .agents/bin/cr_next_free.py --pr N
+<py> .agents/bin/cr_next_free.py --leave N
+```
+
+Two lanes reading `ASK` in the same window cannot both hold it: the push that creates the window's
+ref wins and the other is told who holds it. A cloud session cannot delete a ref, so its leave
+marks the entry left instead, and a lane that can delete refs prunes it later.
+
 You do not have to sit and watch it. A review takes as long as it takes, and a short-lived worker
 that polls is spending tokens to wait — so **write the state into the PR body before you go**:
 which step it is on, what was asked, what is outstanding. A later session reads that and continues.
