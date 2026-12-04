@@ -365,25 +365,25 @@ def test_the_workflow_runs_on_state_changes_with_the_schedule_kept() -> None:
     (step,) = [s for s in job["steps"] if s.get("run")]
     assert step["run"] == "python .agents/bin/review_dashboard.py"
     assert step["env"]["CODERABBIT_API_KEY"] == "${{ secrets.CODERABBIT_API_KEY }}"
-    longest_wait = dash.MIN_INTERVAL + dash.WRITE_SLACK
-    assert job["timeout-minutes"] * 60 > longest_wait.total_seconds() + 15 * 60
+    assert job["timeout-minutes"] * 60 > dash.MIN_INTERVAL.total_seconds() + 15 * 60
 
 
 def test_a_run_started_by_an_event_waits_out_the_interval(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    issue = {"body": dash.render(_inputs())}
-    assert dash.REWRITTEN.search(issue["body"]).group(1) == "2026-12-03T04:07:02Z"
+    # `updated_at` is GitHub's time for when the last write landed (CodeRabbit on #1696).
+    issue = {"body": dash.render(_inputs()), "updated_at": "2026-12-03T04:07:02Z"}
     later = NOW + timedelta(minutes=3)
-    # The interval, plus the longest a write can take after its stamp (CodeRabbit on #1696).
-    full = dash.MIN_INTERVAL + dash.WRITE_SLACK
     for event in dash.EVENTS:
         monkeypatch.setenv("GITHUB_EVENT_NAME", event)
-        assert dash.wait_for_interval(issue, later) == full - timedelta(minutes=3)
-        assert dash.wait_for_interval(issue, NOW + full) == timedelta(0)
-        assert dash.wait_for_interval(None, later) == timedelta(0)
-        # A clock behind the last rewrite never waits longer than the full interval.
-        assert dash.wait_for_interval(issue, NOW - timedelta(hours=1)) == full
+        left = dash.MIN_INTERVAL - timedelta(minutes=3) + timedelta(seconds=1)
+        assert dash.wait_for_interval(issue, later) == left
+        assert dash.wait_for_interval(issue, NOW + dash.MIN_INTERVAL + timedelta(seconds=1)) == (
+            timedelta(0)
+        )
+        assert dash.wait_for_interval(None, later) == timedelta(0), "no issue yet: nothing to wait"
+        # A clock behind the last write never waits longer than the interval.
+        assert dash.wait_for_interval(issue, NOW - timedelta(hours=1)) == dash.MIN_INTERVAL
     for event in ("schedule", "workflow_dispatch"):
         monkeypatch.setenv("GITHUB_EVENT_NAME", event)
         assert dash.wait_for_interval(issue, later) == timedelta(0)
@@ -391,26 +391,22 @@ def test_a_run_started_by_an_event_waits_out_the_interval(
     assert dash.wait_for_interval(issue, later) == timedelta(0)
 
 
-def test_the_interval_runs_from_when_github_says_the_write_landed(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_an_unknown_write_time_waits_the_whole_interval(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("GITHUB_EVENT_NAME", "workflow_run")
-    body = dash.render(_inputs())  # stamped 04:07:02
-    # The write landed four minutes after its stamp (CodeRabbit on #1696): GitHub's time governs.
-    issue = {"body": body, "updated_at": "2026-12-03T04:11:02Z"}
-    later = NOW + timedelta(minutes=5)
-    left = timedelta(minutes=4, seconds=1) + dash.MIN_INTERVAL - timedelta(minutes=5)
-    assert dash.wait_for_interval(issue, later) == left
-    # A write that landed at once still waits out the stamp plus the slack.
-    issue["updated_at"] = "2026-12-03T04:07:03Z"
-    assert dash.wait_for_interval(issue, later) == dash.MIN_INTERVAL + dash.WRITE_SLACK - (
-        later - NOW
-    )
-    # No stamp (an older body): the write time alone; a malformed time: the stamp alone.
-    assert dash.wait_for_interval({"updated_at": "2026-12-03T04:11:02Z"}, later) == left
-    assert dash.wait_for_interval({"body": body, "updated_at": "soon"}, later) == (
-        dash.MIN_INTERVAL + dash.WRITE_SLACK - (later - NOW)
-    )
+    later = NOW + timedelta(minutes=30)
+    for issue in ({"number": 4}, {"updated_at": None}, {"updated_at": "soon"}, {"updated_at": 7}):
+        assert dash.wait_for_interval(issue, later) == dash.MIN_INTERVAL, issue
+    # REST unreadable: the search result's own `updated_at` may lag, so it is not trusted.
+    stale = {"number": 4, "body": "old", "updated_at": "2026-12-03T03:00:00Z"}
+
+    def refuse(*args, **kwargs):
+        raise dash.Unreadable("HTTP 502")
+
+    monkeypatch.setattr(dash, "gh", refuse)
+    assert dash.wait_for_interval(dash.fresh(stale), later) == dash.MIN_INTERVAL
+    current = {"number": 4, "body": "new", "updated_at": "2026-12-03T04:30:00Z"}
+    monkeypatch.setattr(dash, "gh", lambda *a, **k: current)
+    assert dash.fresh(stale) is current
 
 
 def test_a_waiting_run_sleeps_then_reads_the_issue_again(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -420,9 +416,8 @@ def test_a_waiting_run_sleeps_then_reads_the_issue_again(monkeypatch: pytest.Mon
     found, slept, written = [], [], []
     monkeypatch.setattr(dash, "find_issue", lambda: found.append(1) or {"number": 4, "body": body})
     refreshed: list[tuple] = []
-    monkeypatch.setattr(
-        dash, "gh", lambda *a, **k: refreshed.append(a) or {"number": 4, "body": body}
-    )
+    current = {"number": 4, "body": body, "updated_at": f"{recent:%Y-%m-%dT%H:%M:%SZ}"}
+    monkeypatch.setattr(dash, "gh", lambda *a, **k: refreshed.append(a) or current)
     monkeypatch.setattr(dash.time, "sleep", slept.append)
     monkeypatch.setattr(dash, "read_queue", lambda: {"lines": []})
     monkeypatch.setattr(dash, "read_charters", lambda: {"charters": []})
@@ -432,14 +427,12 @@ def test_a_waiting_run_sleeps_then_reads_the_issue_again(monkeypatch: pytest.Mon
     assert dash.main([]) == 0
     assert len(found) == 2 and len(slept) == 1
     assert refreshed == [("repos/bioedca/tether/issues/4",)], "read once by REST, not search"
-    expected = (dash.MIN_INTERVAL + dash.WRITE_SLACK - timedelta(minutes=4)).total_seconds()
-    assert expected - 65 <= slept[0] <= expected + 5
+    expected = (dash.MIN_INTERVAL - timedelta(minutes=4)).total_seconds()
+    assert expected - 5 <= slept[0] <= expected + 5
     assert written and dash.REWRITTEN.search(written[0]).group(1) > f"{recent:%Y-%m-%dT%H:%M:%SZ}"
 
 
-def test_the_interval_runs_from_the_rewrite_not_from_a_slow_read(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_the_shown_time_is_when_the_reads_were_done(monkeypatch: pytest.MonkeyPatch) -> None:
     clock = [NOW]
 
     class Clock(datetime):
@@ -462,7 +455,4 @@ def test_the_interval_runs_from_the_rewrite_not_from_a_slow_read(
     monkeypatch.setattr(dash, "publish", lambda issue, text: written.append(text) or "opened #4")
     assert dash.main([]) == 0
     assert dash.REWRITTEN.search(written[0]).group(1) == "2026-12-03T04:22:02Z"
-    monkeypatch.setenv("GITHUB_EVENT_NAME", "issue_comment")
-    soon = NOW + timedelta(minutes=16)
-    later = dash.MIN_INTERVAL + dash.WRITE_SLACK - timedelta(minutes=1)
-    assert dash.wait_for_interval({"body": written[0]}, soon) == later
+    assert "last at 2026-12-03 04:22Z" in written[0]

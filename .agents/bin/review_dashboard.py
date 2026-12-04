@@ -49,18 +49,15 @@ REPO = "bioedca/tether"
 MAINTAINER = "bioedca"
 TITLE = "Review dashboard"
 MARKER = "<!-- tether-review-dashboard -->"
-#: The second line of the body: when the run that wrote it started, to the second.
+#: The second line of the body: when the reads behind it were done, to the second.
 REWRITTEN = re.compile(r"<!-- rewritten (\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ) -->")
 #: The events that start a run on a state change (#1695). Such a run waits until this long after
-#: the last rewrite; the job's concurrency group keeps one run waiting and replaces an older
-#: waiting run with a newer one, so the last event of a burst is still the one shown.
+#: the issue's `updated_at`, which GitHub sets when the last write lands, as REST reads it; when
+#: that cannot be read it waits the whole interval. The job's concurrency group keeps one run
+#: waiting and replaces an older waiting run with a newer one, so the last event of a burst is
+#: still the one shown.
 EVENTS = ("issue_comment", "workflow_run")
 MIN_INTERVAL = timedelta(minutes=10)
-#: The longest one `gh api` call may take. The interval runs from the issue's own `updated_at`,
-#: which GitHub sets when the write lands; where that cannot be read, from the `rewritten` stamp,
-#: taken just before the write, plus this much, so it holds whatever the write's latency.
-GH_TIMEOUT = 120
-WRITE_SLACK = timedelta(seconds=GH_TIMEOUT)
 #: A charter issue carries this line in its body, and only `MAINTAINER`'s issues count.
 CHARTER_MARKER = "<!-- tether-sprint-charter -->"
 CHARTER_LINE = re.compile(rf"^[ \t]*{re.escape(CHARTER_MARKER)}[ \t]*\r?$", re.M)
@@ -103,7 +100,7 @@ def gh(*args: str, payload: dict | None = None) -> object:
             input=data,
             capture_output=True,
             text=True,
-            timeout=GH_TIMEOUT,
+            timeout=120,
         )
     except (OSError, subprocess.SubprocessError) as exc:
         raise Unreadable(f"cannot run gh ({type(exc).__name__})") from exc
@@ -430,26 +427,28 @@ def wait_for_interval(issue: dict | None, now: datetime) -> timedelta:
     """How long a run started by an event waits before reading, so bursts coalesce (#1695)."""
     if os.environ.get("GITHUB_EVENT_NAME") not in EVENTS:
         return timedelta(0)
-    stamp = REWRITTEN.search((issue or {}).get("body") or "")
-    landed = [datetime.fromisoformat(stamp.group(1)) + WRITE_SLACK] if stamp else []
-    with contextlib.suppress(AttributeError, ValueError):  # absent or malformed: the stamp alone
-        updated = datetime.fromisoformat((issue or {}).get("updated_at").replace("Z", "+00:00"))
-        landed.append(updated + timedelta(seconds=1))  # GitHub reports whole seconds
-    if not landed:
+    if not issue:
         return timedelta(0)
-    left = max(landed) + MIN_INTERVAL - now
-    return min(max(left, timedelta(0)), MIN_INTERVAL + WRITE_SLACK)
+    try:
+        landed = datetime.fromisoformat(issue["updated_at"].replace("Z", "+00:00"))
+    except (KeyError, AttributeError, ValueError):
+        return MIN_INTERVAL  # when the last write landed is unknown: wait the whole interval
+    left = landed + timedelta(seconds=1) + MIN_INTERVAL - now  # GitHub reports whole seconds
+    return min(max(left, timedelta(0)), MIN_INTERVAL)
 
 
 def fresh(issue: dict | None) -> dict | None:
-    """The issue as REST reads it now: a search result's `updated_at` and body can lag the write."""
+    """The issue as REST reads it now. A search result's body and `updated_at` can lag the last
+    write, so when REST cannot be read the result loses its `updated_at` and the run waits."""
     if not issue:
         return issue
     try:
         current = gh(f"repos/{REPO}/issues/{issue['number']}")
     except Unreadable:
-        return issue
-    return current if isinstance(current, dict) else issue
+        current = None
+    if isinstance(current, dict):
+        return current
+    return {key: value for key, value in issue.items() if key != "updated_at"}
 
 
 def main(argv: list[str] | None = None) -> int:
