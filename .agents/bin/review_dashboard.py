@@ -56,6 +56,10 @@ REWRITTEN = re.compile(r"<!-- rewritten (\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ) -->")
 #: waiting run with a newer one, so the last event of a burst is still the one shown.
 EVENTS = ("issue_comment", "workflow_run")
 MIN_INTERVAL = timedelta(minutes=10)
+#: The longest one `gh api` call may take. The `rewritten` time is stamped just before the write, so
+#: a run also waits this long, and the interval holds between writes whatever the write's latency.
+GH_TIMEOUT = 120
+WRITE_SLACK = timedelta(seconds=GH_TIMEOUT)
 #: A charter issue carries this line in its body, and only `MAINTAINER`'s issues count.
 CHARTER_MARKER = "<!-- tether-sprint-charter -->"
 CHARTER_LINE = re.compile(rf"^[ \t]*{re.escape(CHARTER_MARKER)}[ \t]*\r?$", re.M)
@@ -98,7 +102,7 @@ def gh(*args: str, payload: dict | None = None) -> object:
             input=data,
             capture_output=True,
             text=True,
-            timeout=120,
+            timeout=GH_TIMEOUT,
         )
     except (OSError, subprocess.SubprocessError) as exc:
         raise Unreadable(f"cannot run gh ({type(exc).__name__})") from exc
@@ -428,8 +432,8 @@ def wait_for_interval(issue: dict | None, now: datetime) -> timedelta:
     last = REWRITTEN.search((issue or {}).get("body") or "")
     if not last:
         return timedelta(0)
-    left = datetime.fromisoformat(last.group(1)) + MIN_INTERVAL - now
-    return min(max(left, timedelta(0)), MIN_INTERVAL)
+    left = datetime.fromisoformat(last.group(1)) + MIN_INTERVAL + WRITE_SLACK - now
+    return min(max(left, timedelta(0)), MIN_INTERVAL + WRITE_SLACK)
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -365,7 +365,8 @@ def test_the_workflow_runs_on_state_changes_with_the_schedule_kept() -> None:
     (step,) = [s for s in job["steps"] if s.get("run")]
     assert step["run"] == "python .agents/bin/review_dashboard.py"
     assert step["env"]["CODERABBIT_API_KEY"] == "${{ secrets.CODERABBIT_API_KEY }}"
-    assert job["timeout-minutes"] * 60 > dash.MIN_INTERVAL.total_seconds() + 15 * 60
+    longest_wait = dash.MIN_INTERVAL + dash.WRITE_SLACK
+    assert job["timeout-minutes"] * 60 > longest_wait.total_seconds() + 15 * 60
 
 
 def test_a_run_started_by_an_event_waits_out_the_interval(
@@ -374,13 +375,15 @@ def test_a_run_started_by_an_event_waits_out_the_interval(
     issue = {"body": dash.render(_inputs())}
     assert dash.REWRITTEN.search(issue["body"]).group(1) == "2026-12-03T04:07:02Z"
     later = NOW + timedelta(minutes=3)
+    # The interval, plus the longest a write can take after its stamp (CodeRabbit on #1696).
+    full = dash.MIN_INTERVAL + dash.WRITE_SLACK
     for event in dash.EVENTS:
         monkeypatch.setenv("GITHUB_EVENT_NAME", event)
-        assert dash.wait_for_interval(issue, later) == dash.MIN_INTERVAL - timedelta(minutes=3)
-        assert dash.wait_for_interval(issue, NOW + dash.MIN_INTERVAL) == timedelta(0)
+        assert dash.wait_for_interval(issue, later) == full - timedelta(minutes=3)
+        assert dash.wait_for_interval(issue, NOW + full) == timedelta(0)
         assert dash.wait_for_interval(None, later) == timedelta(0)
-        # A clock behind the last rewrite never waits longer than the interval.
-        assert dash.wait_for_interval(issue, NOW - timedelta(hours=1)) == dash.MIN_INTERVAL
+        # A clock behind the last rewrite never waits longer than the full interval.
+        assert dash.wait_for_interval(issue, NOW - timedelta(hours=1)) == full
     for event in ("schedule", "workflow_dispatch"):
         monkeypatch.setenv("GITHUB_EVENT_NAME", event)
         assert dash.wait_for_interval(issue, later) == timedelta(0)
@@ -402,7 +405,8 @@ def test_a_waiting_run_sleeps_then_reads_the_issue_again(monkeypatch: pytest.Mon
     monkeypatch.setattr(dash, "publish", lambda issue, text: written.append(text) or "rewrote #4")
     assert dash.main([]) == 0
     assert len(found) == 2 and len(slept) == 1
-    assert 5 * 60 <= slept[0] <= 6 * 60 + 5
+    expected = (dash.MIN_INTERVAL + dash.WRITE_SLACK - timedelta(minutes=4)).total_seconds()
+    assert expected - 65 <= slept[0] <= expected + 5
     assert written and dash.REWRITTEN.search(written[0]).group(1) > f"{recent:%Y-%m-%dT%H:%M:%SZ}"
 
 
@@ -433,4 +437,5 @@ def test_the_interval_runs_from_the_rewrite_not_from_a_slow_read(
     assert dash.REWRITTEN.search(written[0]).group(1) == "2026-12-03T04:22:02Z"
     monkeypatch.setenv("GITHUB_EVENT_NAME", "issue_comment")
     soon = NOW + timedelta(minutes=16)
-    assert dash.wait_for_interval({"body": written[0]}, soon) == timedelta(minutes=9, seconds=0)
+    later = dash.MIN_INTERVAL + dash.WRITE_SLACK - timedelta(minutes=1)
+    assert dash.wait_for_interval({"body": written[0]}, soon) == later
