@@ -34,18 +34,19 @@ Tether has no settings dialog. You set a value in one of these ways:
   [extraction profile](../cli.md#extraction-profiles). A profile is a JSON file that
   `tether extract --profile` and `tether batch --profile` read. A field that the file leaves out
   keeps the default in the table.
-- **A `tether extract` flag.** Eleven of the nineteen fields also have a flag: `--donor-side`,
+- **A `tether extract` flag.** Twelve of the nineteen fields also have a flag: `--donor-side`,
   `--detection-mode`, `--detection-threshold`, `--detection-block`, `--min-separation`,
-  `--window`, `--prealign`, `--pair-tol`, `--rms-gate`, `--coloc-distance` and
-  `--colocalization`. A profile replaces these flags, and you cannot use the two together.
-- **A profile or Python only.** The other eight fields have no flag and no GUI control. They are
-  the channel layout (`channel_layout`), the aperture group (`disk_radius`, `ring_inner`,
-  `ring_outer`, `bg_window`) and the prealign group (`prealign_upsample`, `prealign_low_sigma`,
-  `prealign_high_sigma`).
-- **A `tether batch` flag.** `tether batch` has a flag for one field, `--colocalization`. A profile
-  replaces it in the same way. Every movie in a batch is extracted with the values of the profile.
-  Without a profile, every movie is extracted at the `ExtractOptions` defaults and the rule that
-  you name. The `--tdat` option is the one exception, and the
+  `--window`, `--prealign`, `--pair-tol`, `--rms-gate`, `--coloc-distance`,
+  `--colocalization` and `--channel-layout`. The channel layout takes three more options,
+  `--layout-donor`, `--donor-rect` and `--acceptor-rect`. A profile replaces these flags, and
+  you cannot use the two together.
+- **A profile or Python only.** The other seven fields have no flag and no GUI control. They are
+  the aperture group (`disk_radius`, `ring_inner`, `ring_outer`, `bg_window`) and the prealign
+  group (`prealign_upsample`, `prealign_low_sigma`, `prealign_high_sigma`).
+- **A `tether batch` flag.** `tether batch` has a flag for two fields, `--colocalization` and
+  `--channel-layout` with its three options. A profile replaces them in the same way. Every movie
+  in a batch is extracted with the values of the profile. Without a profile, every movie is
+  extracted at the `ExtractOptions` defaults and the rule and layout that you name. The `--tdat` option is the one exception, and the
   [Detection and extraction](#detection-and-extraction) section tells what it does.
 - **A keyword argument from Python.** Python drives the downstream stages: photobleaching,
   corrections, idealization and analysis. Their "Set via" cells name the keyword argument of the
@@ -109,7 +110,7 @@ integration parameters of the later movie against the record, and does not recor
 | Parameter | Default | Type and unit | Meaning | Set via | Recorded in `.tether` |
 | --- | --- | --- | --- | --- | --- |
 | <a id="param-donor-side"></a>`donor_side`<br>`tether.project.extract` | `left` | enum `left`/`right` | Which horizontal half of the frame is the donor channel (note 1). | `tether extract --donor-side` or a [profile](../cli.md#extraction-profiles) (`tether extract --profile`, `tether batch --profile`) | `/settings/extraction` |
-| <a id="param-channel-layout"></a>`channel_layout`<br>`tether.project.extract` | `None` | a `ChannelLayout` (`tether.imaging.layout`): kind `side-by-side`/`top-bottom`/`rectangles` | Where the donor channel and the acceptor channel are in the frame (note 2). | a [profile](../cli.md#extraction-profiles) (`tether extract --profile`, `tether batch --profile`), in its four `channel_layout` fields, or `ExtractOptions(channel_layout=…)` from Python — no flag of its own, no GUI control | `/settings/extraction`; the layout each movie was split by is also stored as `/movies/layouts/<movie_id>` |
+| <a id="param-channel-layout"></a>`channel_layout`<br>`tether.project.extract` | `None` | a `ChannelLayout` (`tether.imaging.layout`): kind `side-by-side`/`top-bottom`/`rectangles` | Where the donor channel and the acceptor channel are in the frame (note 2). | `tether extract --channel-layout`, `tether batch --channel-layout` with `--layout-donor`, `--donor-rect` and `--acceptor-rect`, a [profile](../cli.md#extraction-profiles) (`tether extract --profile`, `tether batch --profile`) in its four `channel_layout` fields, or `ExtractOptions(channel_layout=…)` from Python | `/settings/extraction`; the layout each movie was split by is also stored as `/movies/layouts/<movie_id>` |
 | <a id="param-detection-mode"></a>`detection_mode`<br>`tether.project.extract` | `wavelet` | enum `wavelet`/`intensity`/`bandpass`/`zmw` | Which particle finder runs (note 3). | `tether extract --detection-mode` or a [profile](../cli.md#extraction-profiles) (`tether extract --profile`, `tether batch --profile`); supplied automatically by `--tdat` | `/settings/extraction` |
 | <a id="param-detection-threshold"></a>`detection_threshold`<br>`tether.project.extract` | `None` (per-mode: `0.5` intensity, `0.98` bandpass, `0.5` zmw) | dimensionless fraction of the detection-image maximum | How bright a pixel must be to survive (note 4). **Recorded but inert under `wavelet`.** | `tether extract --detection-threshold` or a [profile](../cli.md#extraction-profiles) (`tether extract --profile`, `tether batch --profile`); supplied automatically by `--tdat` | `/settings/extraction` |
 | `detection_block`<br>`tether.project.extract` | `50` | frames | Block size of the moving-average max-projection that the detector runs on (note 5). | `tether extract --detection-block` or a [profile](../cli.md#extraction-profiles) (`tether extract --profile`, `tether batch --profile`) | `/settings/extraction` |
@@ -492,8 +493,8 @@ row. It chooses which state's analysis comes back, and does not change the fit o
 | <a id="param-bootstrap-seed"></a>`seed`<br>`DEFAULT_SEED` in `tether.analysis.histogram` | `0` | seed | Fixes the resampling, so that the band is the same from run to run (note 5). | `bootstrap_histogram_ci(seed=…)` — no CLI flag, no GUI control | **no** |
 | `per_molecule_equal_weight`<br>`tether.analysis.histogram` | `False` | boolean | With the default, every *frame* contributes equally, so a long trace counts for more than a short one. Turn it on to give every *molecule* equal weight when trace lengths differ systematically between conditions. | `population_apparent_e_histogram(per_molecule_equal_weight=True)` — no CLI flag, no GUI control yet | **no** |
 | `include_rejected`<br>`tether.analysis` population functions | `False` | boolean | Whether curator-rejected molecules enter a population statistic. Turn it on only to audit the effect of curation, not to report a result. | `population_apparent_e_histogram(include_rejected=True)` and the equivalent argument on the other population functions — no CLI flag, no GUI control yet | **no** |
-| `include_stale`<br>the model-derived `tether.analysis` population functions | `False` | boolean | Whether molecules whose idealization is **stale** enter a statistic that is derived from the model (note 6). | `population_transition_density(include_stale=True)`, and the same argument on `population_dwell_times`, `population_transition_prob_histogram`, `population_state_number`, `population_transition_sync_histogram2d` and `population_model_gaussian_overlay` — no CLI flag, no GUI control yet | **no** |
-| <a id="param-dt"></a>`dt` / `time_dt`<br>`DEFAULT_DWELL_DT` in `tether.analysis.dwell`, `DEFAULT_TIME_DT` in `tether.analysis.histogram`, `DEFAULT_CLOUD_TIME_DT` in `tether.analysis.cloud` | `1.0` | seconds per frame | Converts frames to physical time. Read the warning above the table. | `population_dwell_times(dt=…)`, `time_signal_histogram2d(time_dt=…)`, `raw_fret_cloud(time_dt=…)` — no CLI flag, no GUI control yet | **no** |
+| `include_stale`<br>the model-derived `tether.analysis` population functions | `False` | boolean | Whether molecules whose idealization is **stale** enter a statistic that is derived from the model (note 6). | `population_transition_density(include_stale=True)`, and the same argument on `population_dwell_times`, `population_transition_prob_histogram`, `population_state_number`, `population_transition_sync_histogram2d` and `population_model_gaussian_overlay` — no CLI flag; in the application, **Include stale fits in the selected series** in the Analyze section, per series, recorded in the export's provenance ([how-to](../how-to/analyze.md#stale-fits)) | **no** |
+| <a id="param-dt"></a>`dt` / `time_dt`<br>`DEFAULT_DWELL_DT` in `tether.analysis.dwell`, `DEFAULT_TIME_DT` in `tether.analysis.histogram`, `DEFAULT_CLOUD_TIME_DT` in `tether.analysis.cloud` | `1.0` | seconds per frame | Converts frames to physical time. Read the warning above the table. | `population_dwell_times(dt=…)`, `time_signal_histogram2d(time_dt=…)`, `raw_fret_cloud(time_dt=…)` — no CLI flag. The Analyze section sets it itself for each plot with a time axis or a rate: it takes the verified frame time of the series' movies, refuses a series whose movies (or series whose frame times) differ, draws a series with no verified frame time in frames with a warning, and records the `dt` used and its source in an export's provenance (#376, ADR-0124) | **no** |
 | <a id="param-dwell-model"></a>`model` / `ci_level` (dwell fits)<br>`DEFAULT_DWELL_CI_LEVEL` in `tether.analysis.dwell` | `single`, `0.95` | model name, probability | Which survival form is fitted to the dwell-time distribution, and the coverage of the reported parameter intervals (note 7). | `population_dwell_times(model=…, ci_level=…)` — no CLI flag, no GUI control yet | **no** |
 | `nstates`<br>`tether.analysis.kinetics` | `2` | count | How many hidden states the shared-parameter Gaussian HMM for rate-constant estimation has (note 8). | `fit_gaussian_hmm(traces, nstates=…)` — no CLI flag, no GUI control yet. The convenience wrapper `two_state_rate_constants` hardcodes two states and takes no `nstates` argument, so a non-two-state model means calling `fit_gaussian_hmm` / `viterbi_paths` / `pooled_exit_rates` yourself. | **no** |
 | `n_iter` / `tol`<br>`DEFAULT_HMM_MAX_ITER`, `DEFAULT_HMM_TOL` in `tether.analysis.kinetics` | `200`, `1e-6` | iterations, relative log-likelihood change | Convergence budget of the Gaussian HMM for rate-constant estimation: `n_iter` is an iteration cap, and `tol` is a stopping threshold (note 9). | `fit_gaussian_hmm(n_iter=…, tol=…)` — no CLI flag, no GUI control | **no** |
@@ -584,6 +585,15 @@ row. It chooses which state's analysis comes back, and does not change the fit o
       changes. The flag, with `molecule_keys` and `include_rejected`, therefore decides only
       **whether** Tether draws the overlay. Tether withholds it with an error when no selected,
       accepted and fresh molecule has an idealized analysis window in the model.
+    - The Analyze section of the application (#375) passes this argument for every series of a
+      plot that reads a model. It is `False` unless the series opts in. The section passes the
+      selection on as it is and does not cut it first. So the A2 heatmap above leaves a stale
+      molecule out even where its own guard does not catch the change. Beside its name, each
+      series shows how many stale molecules it left out, or with the opt-out how many it drew.
+      The count is of the selected molecules that curation accepts and whose key
+      `Project.stale_idealization_keys` names. The histogram under the model
+      Gaussians reads no model. So the section leaves the same stale molecules out of it. A
+      warning above the figure says that the curves still include their fit.
 7. A double or stretched form in place of a single exponential changes the reported rate constants,
    not only the quality of the fit. Choose the model on physical grounds, and report which model you
    used.
@@ -643,8 +653,10 @@ row. It chooses which state's analysis comes back, and does not change the fit o
     - A centroid shows where the cloud is dense. It is not a state count, which comes from the model
       view.
 
-**Six rows say "no GUI control yet".** They are `per_molecule_equal_weight`, `include_rejected`,
-`include_stale`, `dt` / `time_dt`, the dwell-fit `model` / `ci_level` and the kinetics `nstates`.
+**Four rows say "no GUI control yet".** They are `per_molecule_equal_weight`, `include_rejected`,
+the dwell-fit `model` / `ci_level` and the kinetics `nstates`. `include_stale` has its control in
+the Analyze section. The Analyze section also sets `dt` / `time_dt` itself, from the verified frame
+times of the series' movies (#376).
 Until the plot builder ships, set these from Python, as the table says. The
 [Background](#the-planned-plot-builder) tells what the builder is planned to do.
 

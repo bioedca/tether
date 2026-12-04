@@ -13,7 +13,9 @@ committed:
   Reserved Font Name);
 * the wheel can carry ``tether/gui/assets/brand/`` (nothing ignores it, nothing excludes it);
 * the five brand colors agree between ``tokens.json`` and ``docs/brand.md``;
-* the README shows the lockup for both GitHub themes and keeps its ``# Tether`` heading.
+* the README shows the lockup for both GitHub themes and keeps its ``# Tether`` heading;
+* the small lockup is the small mark and the word of the lockup, unchanged, and the site keeps
+  an exact copy of the interface icons (#1541).
 
 Stdlib plus Pillow (base lock) for the one test that decodes the 16 px icons.
 """
@@ -117,6 +119,8 @@ def _expected_other_files() -> list[Path]:
         files += [GUI / f"start-art-{t}.svg", GUI / f"splash-{t}.svg", GUI / f"tile-{t}.svg"]
         files += [DOCS / f"{kind}-{t}.svg" for kind in ("tile", "icon-small", "icon-tiny")]
         files.append(DOCS / f"lockup-{t}.svg")
+        files.append(DOCS / f"lockup-small-{t}.svg")
+        files += [DOCS / "icons" / t / f"{name}.svg" for name in ICON_NAMES]
     files += [DOCS / name for name in ("logo.svg", "favicon.svg", "favicon.ico", "brand.css")]
     files += [DOCS / "mark-black.svg", DOCS / "mark-white.svg", DOCS / "icon-dark.svg"]
     return files
@@ -300,3 +304,98 @@ def test_the_wiki_lockup_points_at_a_committed_file() -> None:
     urls = re.findall(re.escape(prefix) + r"([^)\s]+)", home)
     assert urls == ["docs/assets/brand/lockup-light.svg"], urls
     assert (_REPO / urls[0]).is_file()
+
+
+# --- the small lockup and the site copy of the interface icons (#1541) -----------------------
+_CIRCLE = re.compile(r'<circle cx="([-\d.]+)" cy="([-\d.]+)" r="([-\d.]+)"/>')
+_ARC = re.compile(r'<path d="M([-\d.]+) ([-\d.]+)A([-\d.]+) [-\d.]+ 0 0 1 ([-\d.]+) [-\d.]+"/>')
+
+
+def _mark_group(svg_text: str) -> tuple[str, str]:
+    """(transform, drawing) of the first group with a transform: the mark of a lockup."""
+    found = re.search(r'<g transform="([^"]+)">(.*?</g></g>)', svg_text)
+    assert found, "no transformed group"
+    return found.group(1), found.group(2)
+
+
+def _transform(text: str):
+    """The point map of ``translate(a b) scale(k) [translate(c d)]``, as kit files write it."""
+    steps = re.findall(r"(translate|scale)\(([^)]*)\)", text)
+    assert "".join(f"{n}({a})" for n, a in steps).replace(" ", "") == text.replace(" ", "")
+
+    def apply(x: float, y: float) -> tuple[float, float]:
+        for name, args in reversed(steps):
+            v = [float(a) for a in args.split()]
+            if name == "scale":
+                x, y = x * v[0], y * v[-1]
+            else:
+                x, y = x + v[0], y + v[1]
+        return x, y
+
+    return apply
+
+
+def _ink_box(drawing: str) -> tuple[float, float, float, float]:
+    """Box of the dots, the molecule and the arcs (round caps). The faint grid is not ink."""
+    drawing = re.sub(r'<g fill="[^"]+" opacity="[^"]+">.*?</g>', "", drawing)
+    circles = [tuple(map(float, c)) for c in _CIRCLE.findall(drawing)]
+    stroke = float(re.search(r'stroke-width="([-\d.]+)"', drawing).group(1)) / 2
+    _, mol_y, _ = max(circles, key=lambda c: c[1])  # the molecule is the lowest circle
+    x0 = min(x - r for x, _, r in circles)
+    x1 = max(x + r for x, _, r in circles)
+    y0 = min(y - r for _, y, r in circles)
+    y1 = max(y + r for _, y, r in circles)
+    for xa, ya, r, xb in (tuple(map(float, a)) for a in _ARC.findall(drawing)):
+        x0, x1 = min(x0, xa - stroke), max(x1, xb + stroke)
+        y0, y1 = min(y0, mol_y - r - stroke), max(y1, ya + stroke)
+    return x0, y0, x1, y1
+
+
+def _placed_box(svg_text: str) -> tuple[float, float, float, float]:
+    xf, drawing = _mark_group(svg_text)
+    apply = _transform(xf)
+    x0, y0, x1, y1 = _ink_box(drawing)
+    return (*apply(x0, y0), *apply(x1, y1))
+
+
+@pytest.mark.parametrize("theme", THEMES)
+def test_the_small_lockup_is_the_small_mark_and_the_word_of_the_lockup(theme: str) -> None:
+    small = (DOCS / f"lockup-small-{theme}.svg").read_text(encoding="utf-8")
+    full = (DOCS / f"lockup-{theme}.svg").read_text(encoding="utf-8")
+    # The small mark of the site icon is glyph_small, so the two drawings must be the same text.
+    icon = (DOCS / f"icon-small-{theme}.svg").read_text(encoding="utf-8")
+    assert _mark_group(small)[1] == re.search(r'<g transform="[^"]+">(.*)</svg>', icon).group(1)
+    assert len(_CIRCLE.findall(_mark_group(small)[1])) == 6  # five dots and the molecule
+    assert len(_ARC.findall(_mark_group(small)[1])) == 2  # two wavefronts
+
+    def word(text: str) -> list[str]:
+        return re.findall(r'<path fill="[^"]+" d="[^"]+"/>', text)
+
+    assert len(word(full)) == 1 and word(small) == word(full)
+    assert (
+        re.search(r'viewBox="[^"]+"', small).group() == re.search(r'viewBox="[^"]+"', full).group()
+    )
+
+    # The ink box of the small mark has the left edge, the top and the height of the full mark.
+    sx0, sy0, _, sy1 = _placed_box(small)
+    fx0, fy0, _, fy1 = _placed_box(full)
+    assert sx0 == pytest.approx(fx0, abs=0.01)
+    assert sy0 == pytest.approx(fy0, abs=0.01)
+    assert sy1 - sy0 == pytest.approx(fy1 - fy0, abs=0.01)
+
+
+def test_the_site_icons_are_exact_copies_of_the_application_icons() -> None:
+    for theme in THEMES:
+        site = DOCS / "icons" / theme
+        assert sorted(p.stem for p in site.iterdir()) == sorted(ICON_NAMES), theme
+        for name in ICON_NAMES:
+            copy = (site / f"{name}.svg").read_bytes()
+            assert copy == (GUI / "icons" / theme / f"{name}.svg").read_bytes(), (theme, name)
+
+
+def test_the_brand_page_shows_the_small_lockup_with_its_size_rule() -> None:
+    page = (_REPO / "docs" / "brand.md").read_text(encoding="utf-8")
+    assert "(assets/brand/lockup-small-light.svg#only-light)" in page
+    assert "(assets/brand/lockup-small-dark.svg#only-dark)" in page
+    assert "Use the small lockup when the mark is 21 px to 32 px high." in page
+    assert "`docs/assets/brand/icons/`" in page

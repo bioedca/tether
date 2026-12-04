@@ -5,7 +5,7 @@ using the files are on the documentation page [Brand](../../docs/brand.md).
 
 - `brandkit.py` holds the geometry of the mark (a 200 × 200 drawing), the color tokens, and
   the conversion of the word TETHER to outlines.
-- `build.py` writes the full kit (129 files) to `build/brand-kit/` and then copies the files
+- `build.py` writes the full kit (131 files) to `build/brand-kit/` and then copies the files
   that the repository keeps into place. `--out DIR` sets a different kit folder.
   `--no-install` writes the kit and changes no repository file.
 
@@ -31,7 +31,7 @@ version can make different PNG bytes from the same drawing.
 |---|---|
 | `src/tether/gui/assets/brand/` | The application icon (dark tile: PNG 16 to 1024, `tether.ico`, `tether.icns`, the Linux hicolor set), the `.tether` document icon, the twelve interface icons for each theme, the start-page art, the splash art, the two tiles, `tokens.json` and the fonts. The wheel contains this folder. |
 | `packaging/images/` | The Windows welcome image (164 × 314), the Windows header image (150 × 57), the installer icon (256 × 256) and the macOS background (1227 × 600). |
-| `docs/assets/brand/` | The site logo, the favicon (SVG and ICO), the touch icon, the two lockups, the social card (1200 × 630), `brand.css`, and the marks and tiles that `docs/brand.md` shows. |
+| `docs/assets/brand/` | The site logo, the favicon (SVG and ICO), the touch icon, the two lockups, the two small lockups, the social card (1200 × 630), `brand.css`, and the marks and tiles that `docs/brand.md` shows. `icons/light/` and `icons/dark/` hold a copy of the twelve interface icons of each theme, byte for byte, for the site. |
 
 The full kit also has files that the repository does not keep: the light application icon
 set, the GitHub social preview (1280 × 640), the larger installer images and the token CSS.
@@ -41,7 +41,7 @@ set, the GitHub social preview (1280 × 640), the larger installer images and th
 
 The maintainer approved the kit as the archive `tether-brand-kit.zip` (SHA-256
 `3e5f778351bae83831397d8d22d53b0d651193067788d6f2ff1d86858f4f8409`, 2026-11-10). With the
-versions above, `build.py` makes the 129 files of that archive again, byte for byte, with three
+versions above, `build.py` makes the 129 files of that archive again, byte for byte, with four
 deliberate changes:
 
 1. **The 16 px icon is fitted to the pixel grid.** At 16 px the curves of the tiny mark fall
@@ -59,6 +59,12 @@ deliberate changes:
    canvas to 1280 × 640 (never above 1) and keeps it centred, so the social card has a right
    margin in proportion to the preview. This changes one file, `social-card-1200x630.png`.
    The 1280 × 640 preview does not change.
+4. **The kit has a small lockup** (#1541). `lockup_small()` draws the small mark
+   (`glyph_small`, unchanged) to the left of the word of the lockup (the same outlines, at the
+   same size and position). The ink box of the small mark gets the height and the left edge
+   of the ink box of the full mark in the lockup. The pixel grid of the full mark is not part
+   of its ink box. This adds two files to the kit, `lockup/tether-lockup-small-light.svg` and
+   `lockup/tether-lockup-small-dark.svg`, so the kit has 131 files. No other file changes.
 
 One more difference is in the copy step only, not in the kit: the SVGs in
 `docs/assets/brand/` that `docs/brand.md` shows get a `width` and a `height` (`PAGE_PX` in

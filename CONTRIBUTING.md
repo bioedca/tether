@@ -485,7 +485,7 @@ Before you ask for a review or merge, confirm each item:
     closing review covers the final head.
   - The non-material case looks like an exception, but it is not one. A clean review followed by
     a formatting commit keeps its evidence. So the cap is spent with nothing outstanding, and the
-    Codex close names the commit that `--match-head-commit` binds.
+    Codex close names the commit that the merge-queue join binds.
   - That is the ordinary close doing ordinary work, not a special path. It is strictly more work
     than the clean review that it follows.
   - Silence is not the gate, and a green `CodeRabbit` status check is not the gate. A request
@@ -562,16 +562,29 @@ The `main-baseline` ruleset requires these **11** status checks: `lint` · `test
 enforced, but not as a status check. It runs through code-scanning **default setup** and a
 separate `code_scanning` rule, so `.github/workflows/` has no `codeql.yml`.
 
-The maintainer merges, **squash-only**, with a linear history and the branch deleted on merge. An
-agent merges only with explicit merge authority for that one PR. A green lane does not give that
-authority. Arm auto-merge only after the review lane is complete. The lane is not a required
-check, so GitHub can merge as soon as the checks are green. Arm it with this command:
+The maintainer merges, **squash-only**, with a linear history and the branch deleted on merge.
+
+An agent merges only with explicit merge authority. That is a go-ahead for that one PR, or an
+approved sprint charter that covers it (ADR-0163). A green lane does not give that
+authority. A PR reaches `main` only through the [merge queue](docs/maintainers/merge-queue.md).
+The queue tests it on top of the PRs ahead of it, then merges it. Join the queue only after the
+review lane is complete:
 
 ```bash
-gh pr merge <PR> --auto --squash --match-head-commit <SHA>
+gh workflow run merge-queue.yml --ref main -f action=join -f pr=<PR> -f sha=<SHA> -f message="<squash message>"
 ```
 
 `<SHA>` is the 40-hex head that the clean review read. Take it from that review, not from the PR.
+The queue refuses a join at any other head. Only the queue's App sets the status `merge-queue`.
+Once the ruleset requires it, GitHub refuses for everyone a direct merge of a head the queue has
+not passed (ADR-0159).
+
+The queue can remove your PR for a conflict or a failed check. Then merge `main` and fix the PR.
+Meet the review lane on the new head and join again. The go-ahead to merge still holds.
+
+Ask the maintainer only when the fix lies outside the scope of the item. A PR can also fail for a cause
+outside it, such as a runner fault or a flaky test. It joins again at the same head.
+
 Releases, tags, signing and each new scientific claim or citation need the maintainer's sign-off.
 
 Source: `docs/PRD.md` §12.2 and §12.6.
@@ -598,6 +611,15 @@ merger checks it during review. See the [review rules in `AGENTS.md`](AGENTS.md#
 
 The ruleset requires zero approvals. Load-bearing changes need the qualified human or domain
 judgment that `AGENTS.md` names. The model scales to required human reviews and `CODEOWNERS` as contributors join (PRD §12.3).
+
+Agents may work in **sprint projects**. A sprint has one coordinator agent and at most two worker
+threads. It works a charter of approved issues inside a path fence. The maintainer decides on the
+[Decision Desk](https://claude.ai/artifact/YFzeXtajmtyLiBcoeNPdjF).
+
+Every push, merge, comment and
+approval on the repository goes through `bioedca`. Each needs the maintainer's authorization, given
+on the desk or in a chat session with him. `AGENTS.md` carries the rules
+([ADR-0163](docs/adr/0163-sprint-projects-run-with-a-coordinator-and-the-maintainer-decides-on-the-decision-desk.md)).
 
 `main` is **always releasable and protected**. Never push to `main` directly. Never merge, release
 or declare a PR ready while the required checks are red or pending.
@@ -678,7 +700,9 @@ Grooming confirms these things:
 - the related work and the file overlap,
 - a scope of one PR.
 
-After grooming, a maintainer approves the exact snapshot of the title and the body.
+After grooming, a maintainer approves the exact snapshot of the title and the body. He approves it
+in a comment on the issue, or on the Decision Desk. A desk answer is recorded on the issue as the
+same approval marker, posted by `bioedca` on his instruction.
 
 ## License of your contribution
 

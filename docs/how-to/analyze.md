@@ -66,6 +66,60 @@ survival (B2)** in **Plot** to see the other two plots over the same series. If 
 no fit yet, the section says so in place of the figure. To save a plot as a figure, use the
 script below. **View → Section → Curate and correct** takes you back to the traces.
 
+### Stale fits
+
+A fit is *stale* for a molecule when the molecule's inputs changed after the fit. A new α or γ
+does that, and so does a new extraction. A plot that reads a fit leaves the stale molecules of
+each series out. Each series that left molecules out says how many beside its name in
+**Layers**, for example:
+
+```text
+All molecules — 3 stale excluded (inputs changed since the fit)
+```
+
+The status bar says it beside the series' count too. You can draw the stale molecules of one
+series anyway. Select the series and check **Include stale fits in the selected series**. The
+row then says `includes 3 stale`.
+
+The choice is per series. An export of the figure records it for each series in its provenance
+file. The keys are `include_stale`, `stale_excluded` and `stale_included`, so a figure drawn
+over stale fits says so. A saved composition keeps the choice too, so the series opens again
+with its stale molecules drawn. A composition saved before Tether kept it (format version 1)
+opens with every series leaving its stale molecules out.
+
+The **FRET-efficiency histogram with model Gaussians (A1)** draws the model's own curves. They
+come from the fit of every molecule the model was fitted on, the stale ones too. So when a
+series has stale molecules, a warning above the figure says so. The histogram under the curves
+leaves the stale molecules out unless you check the box.
+
+A series can be all stale, with its box unchecked. Then the plot cannot be drawn, and the
+section says why. The series still says how many it left out in **Layers**.
+
+The better fix is to [fit the stale molecules again](idealize.md#after-you-change-the-project).
+
+### Save the composition and open it again
+
+A *composition* is the plot, its idealization model and states, and its layer list. Save it to
+come back to the same plot later.
+
+- **Save composition…** writes the composition to a `.json` file. The file names the project
+  and the plot. It names each series with its molecules, and the model and the states. It
+  holds no trace data. A later change of the project does not change it.
+- **Open composition…** reads a file back. The plot, the model and the states are as you saved
+  them. The layer list has the same series in the same order. Each series keeps its name. A
+  selection keeps the molecules it held when you saved it. **All molecules** has no fixed
+  list. It is every molecule of the project when you open the file, also one added later.
+
+Open the project of the composition first. When the file reads another project, the section
+says so and changes nothing. A series can name molecules that are no longer in the project.
+The section then names the series and what is missing under the buttons. It leaves that
+series out and never draws it from a guess. A file of an unknown format version is refused
+with a message.
+
+The command line has the same two actions:
+[`tether save-composition`](../cli.md#tether-save-composition) and
+[`tether open-composition`](../cli.md#tether-open-composition).
+
 ## 2. Make and save all three plots
 
 1. Save the script below as `plots.py` beside the project.

@@ -108,6 +108,7 @@ from tether.services.curation import (
     ACCEPTED,
     REJECTED,
     UNDECIDED,
+    calibration_windows,
     curation_snapshot,
     curation_state,
     molecule_states,
@@ -241,6 +242,9 @@ DEPOSIT_VISIBLE = False
 
 #: The section that shows when the shell opens: its page holds the start page (#629).
 _DEFAULT_SECTION = CURATE_SECTION
+
+#: Why a project writer cannot start while the Import dock links a source again (#913).
+_RELINK_RUNNING = "a source of the project is being linked again; wait for it to finish"
 
 # Initial acquisition treats the same host/user/PID as one identity. Separate shells
 # in one QApplication therefore need an additional process-local ownership boundary
@@ -435,6 +439,11 @@ def _movie_panel_unavailable() -> str | None:
     if sys.platform == "darwin" and QtGui.QGuiApplication.platformName() == "offscreen":
         return "the offscreen display platform on macOS has no OpenGL"
     return None
+
+
+def _movie_place(movie: Any) -> tuple[Any, ...]:
+    """Where ``movie``'s file is, with its fast signature; a kept reader is of this place."""
+    return (movie.path, movie.file_size, movie.mtime)
 
 
 def _new_movie_panel() -> Any:
@@ -859,9 +868,18 @@ class TetherShell:
         self._movie_panel: Any | None = None
         self._movie_dock_widget: Any | None = None
         self._movie_readers: list[Any] = []
+        # The reader of each shown movie by ``movie_id``, with the place it was opened from,
+        # so a rebuild of the panel keeps the readers of the movies whose place did not
+        # change (#1563); and the movies whose open failed although their file is there, so
+        # the next ``refresh_movies`` opens them again.
+        self._movie_reader_of: dict[str, tuple[tuple[Any, ...], Any]] = {}
+        self._movie_open_failed: set[str] = set()
         self._project_movies: list[Any] = []
         self._movie_rows: dict[int, int] = {}
         self._movie_aperture_radius: float | None = None
+        # Movies found again on this computer (#638), by checksum, for this session; with a
+        # preferences file they are remembered there too.
+        self._movie_locations: dict[str, Any] = {}
         # The trace↔movie round-trip (#357, PRD §7.3): a RoundTripNavigator over the
         # panel, rebuilt with the molecule list. ``_roundtrip_rows`` maps a navigator
         # molecule index to its list row and ``_roundtrip_site_of_row`` the reverse; a
@@ -1199,6 +1217,8 @@ class TetherShell:
         self._act_save_recipe = self._file_menu.addAction("Save as &recipe…")
         self._act_save_recipe.triggered.connect(self._save_recipe_dialog)
         self._act_save_recipe.setEnabled(False)
+        # File -> Export (#621): the three project exports, from the open project.
+        self._build_export_menu()
         self._file_menu.addSeparator()
         # The name written into new labels (#628). Shown in the status bar too, so a
         # user on a shared computer sees whose labels they are writing.
@@ -1373,6 +1393,9 @@ class TetherShell:
         # the GUI stays live and the overlay draw + status update happen on the main
         # thread. The service sets the wait cursor and drives the busy indicator.
         self._tasks = TaskService(poll_ms=_IDEALIZE_POLL_MS, indicator=self._busy_indicator)
+        # Locate / download a movie (#638) reads files only, never the project's lock, so it
+        # has a worker of its own: a long checksum read never holds up a curation write.
+        self._movie_tasks = TaskService(poll_ms=_IDEALIZE_POLL_MS, indicator=self._busy_indicator)
         self._curator_label = QtWidgets.QLabel()
         self._curator_label.setAccessibleName("Curator name")
         self._window.statusBar().addPermanentWidget(self._curator_label)
@@ -1591,6 +1614,9 @@ class TetherShell:
         if section_id == "analyze":
             # A fit made in another section may have added a model: read the choices again.
             self._analysis_section.refresh()
+        elif section_id == CURATE_SECTION:
+            # A movie linked again in Prepare's Import dock is shown from its new place (#1515).
+            self.refresh_movies()
 
     def _attach_section_dock(
         self, section_id: str, title: str, widget: Any, area: DockArea
@@ -1661,6 +1687,14 @@ class TetherShell:
                     order=1,
                     central=lambda _host: self._build_extraction_page(),
                     writes_project=True,
+                    docks=(
+                        DockSpec(
+                            id="import",
+                            title="Import",
+                            area=DockArea.LEFT,
+                            factory=lambda _host: self._build_import_page(),
+                        ),
+                    ),
                     menus=(
                         MenuSpec(
                             id="import",
@@ -1744,6 +1778,57 @@ class TetherShell:
         )
         return self._extraction.widget
 
+    def _build_import_page(self) -> Any:
+        """Prepare's Import dock (#913): add movies, pair them, set the layout, repair."""
+        from tether.gui.import_page import ImportPage
+
+        def use_movie(path: Path, layout_texts: dict[str, str]) -> None:
+            self._extraction.set_movie(path)
+            for name, text in layout_texts.items():
+                self._extraction.set_field(name, text)
+
+        self._import_page = ImportPage(
+            status=self._status,
+            window=self._window,
+            use_movie=use_movie,
+            write_blocked=self._idealization_blocks_write,
+            frame_time_changed=self._refresh_frame_times,
+            relinked=self.refresh_movies,
+        )
+        return self._import_page.widget
+
+    def _refresh_frame_times(self) -> None:
+        """Give the loaded traces each movie's frame time again, after a change (#1517).
+
+        The Import dock calls this after it gives or confirms a frame time. Each trace
+        takes its movie's verified value (``_movie_frame_times``); the shown trace keeps
+        its idealization overlay and window, only its time scale changes.
+        """
+        from dataclasses import replace
+
+        if self._project_path is None or not self._traces:
+            return
+        frame_times = _movie_frame_times(self._project_path)
+        for i, trace in enumerate(self._traces):
+            if trace.movie_id is None:
+                continue
+            frame_time = frame_times.get(trace.movie_id)
+            if frame_time == trace.frame_time:
+                continue
+            self._traces[i] = replace(trace, frame_time=frame_time)
+            shown = self._trace_dock.trace
+            if (
+                i == self._current_index
+                and shown is not None
+                and shown.molecule_key == trace.molecule_key
+            ):
+                self._trace_dock.set_frame_time(frame_time)
+
+    @property
+    def import_page(self) -> Any:
+        """Prepare's Import dock: an [`ImportPage`][tether.gui.import_page.ImportPage] (#913)."""
+        return self._import_page
+
     @property
     def extraction(self) -> Any:
         """Prepare's extraction page.
@@ -1818,6 +1903,13 @@ class TetherShell:
             "Move the movie with the trace's frame cursor, and the cursor with the movie"
         )
         self._act_link_frames.toggled.connect(self.set_frame_link_enabled)
+        # A movie that is missing or not on this disk (#638): find it, or download it.
+        self._act_locate_movie = menu.addAction("Locate &movie…")
+        self._act_locate_movie.triggered.connect(self._locate_movie_dialog)
+        self._act_locate_movie_folder = menu.addAction("Locate movie &folder…")
+        self._act_locate_movie_folder.triggered.connect(self._locate_movie_folder_dialog)
+        self._act_download_movie = menu.addAction("&Download and open movie…")
+        self._act_download_movie.triggered.connect(self._download_movie_dialog)
 
     def _populate_handoff_menu(self, menu: Any) -> None:
         """Curate and correct's Hand-off menu: the standalone-tMAVEN round trip (§7.4).
@@ -2293,7 +2385,9 @@ class TetherShell:
 
     # --- the embedded napari movie panel (#356, PRD §7.3) -----------------------
 
-    def _wire_movies(self, movies: Any) -> str | None:
+    def _wire_movies(
+        self, movies: Any, kept: dict[str, tuple[tuple[Any, ...], Any]] | None = None
+    ) -> str | None:
         """Fill the movie switcher from ``movies`` and show the openable ones in a movie panel.
 
         ``movies`` is the project's [`ProjectMovies`][tether.services.movies.ProjectMovies]:
@@ -2310,6 +2404,10 @@ class TetherShell:
         empty records no file, so it is listed (disabled) without a note. A movie whose
         spots cannot be placed (no channel geometry recorded) is shown without spots, and
         its switcher entry says so.
+
+        ``kept`` holds readers of a panel that was just taken down, by ``movie_id``
+        (``_rewire_movies``): a movie opened from the same place is shown from its kept
+        reader instead of being opened again (#1563). The caller closes those not used.
         """
         from pyqtgraph.Qt import QtCore
 
@@ -2351,18 +2449,27 @@ class TetherShell:
                     switcher.setItemData(row, note, QtCore.Qt.ItemDataRole.ToolTipRole)
                     self._disable_movie_row(row)
             else:
-                not_shown += self._add_movies(panel, openable, movies.aperture_radius)
+                not_shown += self._add_movies(panel, openable, movies.aperture_radius, kept)
                 self._attach_movie_panel(panel)
         if not_shown:
             notes.insert(0, f"{len(not_shown)} of {len(recorded)} movie(s) not shown")
         return "; ".join(notes) or None
 
-    def _add_movies(self, panel: Any, rows: list[int], radius: float) -> list[Any]:
+    def _add_movies(
+        self,
+        panel: Any,
+        rows: list[int],
+        radius: float,
+        kept: dict[str, tuple[tuple[Any, ...], Any]] | None = None,
+    ) -> list[Any]:
         """Open the movie of each switcher row in ``rows`` into ``panel``; return the failures.
 
         A movie that does not open (a file the reader refuses) or that the panel cannot
         prepare (its first frame cannot be displayed) is disabled in the switcher with the
-        reason, its reader is closed, and the others are still shown.
+        reason, its reader is closed, and the others are still shown. Such a movie is
+        remembered as failed, so the next ``refresh_movies`` tries it again (#1563). A
+        movie with a reader in ``kept`` opened from the same place takes that reader, which
+        is removed from ``kept``.
         """
         from tether.gui.movie_panel import MovieOverlay
         from tether.services.movies import open_project_movie
@@ -2371,8 +2478,12 @@ class TetherShell:
         for row in rows:
             movie = self._project_movies[row]
             reader = None
+            place = _movie_place(movie)
             try:
-                reader = open_project_movie(movie)
+                if kept is not None and movie.movie_id in kept and kept[movie.movie_id][0] == place:
+                    reader = kept.pop(movie.movie_id)[1]
+                else:
+                    reader = open_project_movie(movie)
                 # A movie whose spots cannot be placed on the frame is shown without any.
                 overlay = (
                     None
@@ -2389,10 +2500,12 @@ class TetherShell:
                     with suppress(Exception):
                         reader.close()
                 failed.append(movie)
+                self._movie_open_failed.add(movie.movie_id)
                 self._movie_switcher.setItemText(row, f"{movie.name} (cannot be opened)")
                 self._disable_movie_row(row)
                 continue
             self._movie_readers.append(reader)
+            self._movie_reader_of[movie.movie_id] = (place, reader)
             self._movie_rows[row] = index
         return failed
 
@@ -2440,6 +2553,339 @@ class TetherShell:
             self._status(f"Movie switch failed: {exc}")
             return
         self._status(f"Movie {self._project_movies[row].name}")
+
+    # --- a movie that is missing or not on this disk (#638, PRD §5.4) -----------
+
+    def _with_movie_locations(self, project_path: Path, movies: Any) -> Any:
+        """Return ``movies`` with each one that cannot be shown moved to where it was found here.
+
+        A movie is looked up by its recorded checksum: in this session's locations, then in
+        the preferences file. Reads the project only; a lookup that fails keeps the movie as
+        it is, so a bad lookup never fails an open.
+        """
+        from tether.services.movie_locations import (
+            MovieLocation,
+            apply_locations,
+            expected_movie_sha256,
+            guard_placeholders,
+            locatable,
+        )
+
+        # A .vsi movie whose frame files are not on this disk is not opened (PRD §5.4). It is
+        # marked before the lookup, so a verified local copy can take its place, and the
+        # result is guarded again, since a remembered copy can be a placeholder too.
+        movies = guard_placeholders(movies)
+        found: dict[str, Any] = {}
+        for movie in movies.movies:
+            if not locatable(movie):
+                continue
+            try:
+                sha256 = expected_movie_sha256(project_path, movie.movie_id)
+            except Exception:  # noqa: BLE001 - an unreadable checksum finds nothing
+                continue
+            if not sha256:
+                continue
+            where = self._movie_locations.get(sha256)
+            if where is None and self._preferences_file is not None:
+                stored = preferences.movie_location(sha256, self._preferences_file)
+                if stored is not None:
+                    where = MovieLocation(*stored)
+            if where is not None:
+                found[movie.movie_id] = where
+        return guard_placeholders(apply_locations(movies, found))
+
+    def unavailable_movies(self) -> list[Any]:
+        """The open project's movies whose file cannot be read here, in switcher order (#638).
+
+        A movie held back for another reason (a movie pair, #1405) is not listed: locating
+        its file would not make it showable.
+        """
+        from tether.services.movie_locations import locatable
+
+        return [movie for movie in self._project_movies if locatable(movie)]
+
+    def _movie_by_id(self, feature: str, movie_id: str) -> Any | None:
+        for movie in self._project_movies:
+            if movie.movie_id == movie_id:
+                return movie
+        self._unavailable(feature, f"the project has no movie {movie_id!r}")
+        return None
+
+    def locate_movie(self, movie_id: str, path: str | os.PathLike[str]) -> bool:
+        """Show the project movie ``movie_id`` from the file at ``path``, if it is that movie.
+
+        **Locate movie…** (#638). The file's checksum is read on a background worker and
+        must be the one the project records
+        ([`check_relocated`][tether.services.movie_locations.check_relocated]); another file
+        is refused and nothing changes. The location is remembered for this
+        computer, and the project file is not written. Returns whether the check started.
+        """
+        movie = self._movie_by_id("Locate movie", movie_id)
+        if movie is None:
+            return False
+        from tether.gui.movie_locate import locate_one
+
+        assert self._project_path is not None  # a movie implies an open project
+        return self._start_movie_job(
+            "Locate movie",
+            f"Checking {Path(path).name}",
+            locate_one,
+            self._project_path,
+            movie_id,
+            Path(path),
+        )
+
+    def locate_movie_folder(self, folder: str | os.PathLike[str]) -> bool:
+        """Find every movie that cannot be shown under ``folder``, in one step (#638).
+
+        **Locate movie folder…**. Each movie is looked for by its file name and
+        accepted only by its checksum; a cloud placeholder is never read. Returns whether
+        the search started.
+        """
+        feature = "Locate movie folder"
+        missing = self.unavailable_movies()
+        if not missing:
+            self._unavailable(feature, "every movie of this project is shown")
+            return False
+        from tether.gui.movie_locate import locate_folder
+
+        assert self._project_path is not None
+        return self._start_movie_job(
+            feature,
+            f"Looking for movies in {Path(folder).name}",
+            locate_folder,
+            self._project_path,
+            missing,
+            Path(folder),
+        )
+
+    def download_movie(self, movie_id: str) -> bool:
+        """Download the movie ``movie_id``, which is not on this disk, then show it (#638).
+
+        The explicit action of PRD §5.4: nothing else reads a cloud placeholder. The menu
+        entry states the file size and asks first. Returns whether the download started.
+        """
+        feature = "Download and open movie"
+        movie = self._movie_by_id(feature, movie_id)
+        if movie is None:
+            return False
+        if movie.unavailable != "file not on this disk" or movie.path is None:
+            self._unavailable(feature, f"{movie.name} is not a file waiting to be downloaded")
+            return False
+        from tether.gui.movie_locate import download
+
+        return self._start_movie_job(feature, f"Downloading {movie.name}", download, movie.path)
+
+    def _start_movie_job(self, feature: str, label: str, fn: Any, *args: Any) -> bool:
+        if self._project_path is None:
+            self._unavailable(feature, "no project is open")
+            return False
+        if self._movie_tasks.busy:
+            self._unavailable(feature, "another movie is being located")
+            return False
+        self._status(f"{label}…")
+        started = self._movie_tasks.start(
+            fn,
+            *args,
+            context=(feature, self._project_path),
+            label=label,
+            on_finished=self._finish_movie_job,
+            cancellable=True,
+            reports_progress=True,
+        )
+        return started is not None
+
+    def _stop_movie_job(self) -> None:
+        """Stop a running locate or download: its reads end and its outcome is not applied."""
+        self._movie_tasks.cancel()
+        self._movie_tasks.abandon()
+
+    def _finish_movie_job(self, outcome: Any) -> None:
+        """Remember what a locate found, show the movies again, and say what happened."""
+        from tether.gui.movie_locate import LocateResult
+        from tether.gui.tasks import TaskState
+        from tether.services.movies import read_project_movies
+
+        feature, project_path = outcome.context
+        if project_path != self._project_path:
+            return  # another project is open now
+        if outcome.state is TaskState.CANCELLED:
+            self._status(f"{feature} cancelled")
+            return
+        if outcome.state is not TaskState.DONE:
+            self._status(f"{feature} refused: {outcome.error}")
+            return
+        result = outcome.value
+        found = result.found if isinstance(result, LocateResult) else {}
+        for sha256, where in found.values():
+            self._movie_locations[sha256] = where
+            self._remember(
+                lambda s=sha256, w=where: preferences.record_movie_location(
+                    s, w.path, w.file_size, w.mtime, self._preferences_file
+                )
+            )
+        try:
+            movies = self._with_movie_locations(project_path, read_project_movies(project_path))
+        except Exception as exc:  # noqa: BLE001 - keep the GUI alive, report the cause
+            self._status(f"{feature}: the project's movies cannot be read again: {exc}")
+            return
+        note = self._rewire_movies(movies)
+        if isinstance(result, LocateResult):
+            parts = [f"{len(found)} movie(s) found"] + list(result.problems)
+        else:
+            parts = ["downloaded"]
+        if note:
+            parts.append(note)
+        self._status(f"{feature}: " + "; ".join(parts))
+
+    def _rewire_movies(self, movies: Any) -> str | None:
+        """Show ``movies`` in the switcher and the panel again, keeping the selected molecule.
+
+        The readers of the movies whose place did not change are kept and shown again, not
+        closed and opened again, so a rebuild cannot lose a movie that was showing (#1563);
+        the readers no movie took back are closed once the new panel is built.
+        """
+        row = self._molecule_list.currentRow()
+        kept = self._reset_movie_panel(keep_readers=True)
+        try:
+            note = self._wire_movies(movies, kept)
+        finally:
+            for _place, reader in kept.values():
+                with suppress(Exception):
+                    reader.close()
+        self._wire_roundtrip()
+        if 0 <= row < len(self._traces):
+            self._focus_movie(row)
+            self._retarget_frame_link(row, lead="trace")
+        return note
+
+    def refresh_movies(self) -> bool:
+        """Read the open project's movies again when one cannot be shown (#1515).
+
+        A movie whose file moved can be linked again in Prepare's Import dock
+        ([`relink_source`][tether.project.sources.relink_source]), which writes the new path
+        to the source registry; this shows it from there without opening the project again.
+        It runs when Curate is shown. Nothing is read when every movie is shown or a locate
+        is running, and the panel is built again only when a movie's place or reason
+        changed. The Import dock also calls it after a movie is linked again, so a Curate
+        already shown beside the dock shows the movie at once (#1562). A movie whose open
+        failed when the panel was last built is opened again here even when nothing moved,
+        since its file reads as there (#1563); the movies still shown keep their readers.
+        Reads the project only, and a movie file only to open one that failed. Returns
+        whether it changed.
+        """
+        from tether.services.movies import read_project_movies
+
+        project_path = self._project_path
+        failed = bool(self._movie_open_failed)
+        if project_path is None or self._movie_tasks.busy:
+            return False
+        if not failed and not self.unavailable_movies():
+            return False
+        try:
+            movies = self._with_movie_locations(project_path, read_project_movies(project_path))
+        except Exception as exc:  # noqa: BLE001 - keep the GUI alive, report the cause
+            self._status(f"The project's movies cannot be read again: {exc}")
+            return False
+
+        def state(rows: Any) -> list[tuple[Any, ...]]:
+            return [(m.movie_id, m.path, m.unavailable) for m in rows]
+
+        # A movie whose open failed is opened again even when nothing moved (#1563).
+        if not failed and state(movies.movies) == state(self._project_movies):
+            return False
+        note = self._rewire_movies(movies)
+        shown = sum(movie.available for movie in movies.movies)
+        self._status(f"Movies read again: {shown} can be shown" + (f"; {note}" if note else ""))
+        return True
+
+    def _pick_unavailable_movie(self, feature: str, movies: list[Any]) -> Any | None:
+        """Ask which of ``movies`` to act on; the one movie when there is only one."""
+        from pyqtgraph.Qt import QtWidgets
+
+        if not movies:
+            self._unavailable(feature, "every movie of this project is shown")
+            return None
+        if len(movies) == 1:
+            return movies[0]
+        # The movie id keeps two movies of one file name and one reason apart.
+        labels = [f"{movie.name} ({movie.unavailable}) [{movie.movie_id}]" for movie in movies]
+        choice, ok = QtWidgets.QInputDialog.getItem(
+            self._window, feature, "Movie:", labels, 0, False
+        )
+        return movies[labels.index(choice)] if ok and choice in labels else None
+
+    def _confirm_download(self, feature: str, path: Path) -> bool:
+        """Ask before a file that is not on this disk is read, stating its size (PRD §5.4)."""
+        from pyqtgraph.Qt import QtWidgets
+
+        from tether.gui.movie_locate import format_size
+        from tether.services.movie_locations import download_size
+
+        # A .vsi movie's frame files are read (and downloaded) with it, so they count too.
+        size = format_size(download_size(path))
+        buttons = QtWidgets.QMessageBox.StandardButton
+        answer = QtWidgets.QMessageBox.question(
+            self._window,
+            feature,
+            f"{path.name} is not on this disk. Download it ({size}) and open it?",
+            buttons.Yes | buttons.No,
+            buttons.No,
+        )
+        return answer == buttons.Yes
+
+    def _locate_movie_dialog(self) -> None:
+        """Menu entry: choose a movie that cannot be shown, then the file that is it."""
+        from pyqtgraph.Qt import QtWidgets
+
+        from tether.services.movie_locations import is_placeholder
+        from tether.services.movies import movie_file_suffixes
+
+        feature = "Locate movie"
+        movie = self._pick_unavailable_movie(feature, self.unavailable_movies())
+        if movie is None:
+            return
+        patterns = " ".join(f"*{suffix}" for suffix in movie_file_suffixes())
+        start = str(movie.path.parent) if movie.path is not None else ""
+        path, _ = QtWidgets.QFileDialog.getOpenFileName(
+            self._window, f"Locate {movie.name}", start, f"Movies ({patterns});;All files (*)"
+        )
+        if not path:
+            self._status(f"{feature} cancelled")
+            return
+        if is_placeholder(path) and not self._confirm_download(feature, Path(path)):
+            self._status(f"{feature} cancelled: nothing was downloaded")
+            return
+        self.locate_movie(movie.movie_id, path)
+
+    def _locate_movie_folder_dialog(self) -> None:  # pragma: no cover - interactive dialog
+        """Menu entry: choose a folder, then find every movie that cannot be shown under it."""
+        from pyqtgraph.Qt import QtWidgets
+
+        feature = "Locate movie folder"
+        if not self.unavailable_movies():
+            self._unavailable(feature, "every movie of this project is shown")
+            return
+        folder = QtWidgets.QFileDialog.getExistingDirectory(self._window, feature)
+        if not folder:
+            self._status(f"{feature} cancelled")
+            return
+        self.locate_movie_folder(folder)
+
+    def _download_movie_dialog(self) -> None:
+        """Menu entry: choose a movie that is not on this disk, confirm its size, download it."""
+        feature = "Download and open movie"
+        waiting = [m for m in self.unavailable_movies() if m.unavailable == "file not on this disk"]
+        if not waiting:
+            self._unavailable(feature, "no movie of this project is waiting to be downloaded")
+            return
+        movie = self._pick_unavailable_movie(feature, waiting)
+        if movie is None:
+            return
+        if not self._confirm_download(feature, movie.path):
+            self._status(f"{feature} cancelled: nothing was downloaded")
+            return
+        self.download_movie(movie.movie_id)
 
     # --- the trace↔movie round-trip (#357, PRD §7.3, §5.2) ----------------------
 
@@ -2657,8 +3103,15 @@ class TetherShell:
         if revealed:
             self._status(f"{self.status_message}; the filter now shows all molecules")
 
-    def _reset_movie_panel(self) -> None:
-        """Close the movie panel and its readers, remove its dock, and empty the switcher."""
+    def _reset_movie_panel(
+        self, *, keep_readers: bool = False
+    ) -> dict[str, tuple[tuple[Any, ...], Any]]:
+        """Close the movie panel and its readers, remove its dock, and empty the switcher.
+
+        With ``keep_readers`` the shown movies' readers are not closed but returned, by
+        ``movie_id`` with the place each was opened from, for ``_rewire_movies`` to show
+        again (#1563); the caller then owns them. Otherwise an empty mapping is returned.
+        """
         self._unwire_frame_link()
         panel, dock_widget = self._movie_panel, self._movie_dock_widget
         self._movie_panel = None
@@ -2678,16 +3131,22 @@ class TetherShell:
             panel.close()
         if dock_widget is not None:
             dock_widget.deleteLater()
+        kept = dict(self._movie_reader_of) if keep_readers else {}
+        held = {id(reader) for _place, reader in kept.values()}
         for reader in self._movie_readers:
-            with suppress(Exception):
-                reader.close()
+            if id(reader) not in held:
+                with suppress(Exception):
+                    reader.close()
         self._movie_readers.clear()
+        self._movie_reader_of.clear()
+        self._movie_open_failed.clear()
         self._movie_rows.clear()
         self._project_movies = []
         self._movie_switcher.blockSignals(True)
         self._movie_switcher.clear()
         self._movie_switcher.blockSignals(False)
         self._movie_switcher.setEnabled(False)
+        return kept
 
     # --- what this computer remembers between launches (#628, ADR-0122) -------
 
@@ -3030,7 +3489,15 @@ class TetherShell:
         self._act_import_deeplasi.setEnabled(self._idealize_future is None)
 
     def _idealization_blocks_write(self, feature: str) -> bool:
-        """Report and reject a source-project mutation while idealization owns HDF5."""
+        """Report and reject a source-project mutation while another writer owns HDF5.
+
+        The writers are idealization (or another task of the shell's service) and a link
+        again of the Import dock (#913), which runs on the dock's own worker.
+        """
+        import_page = getattr(self, "_import_page", None)
+        if import_page is not None and import_page.writing:
+            self._status(f"{feature} unavailable: {_RELINK_RUNNING}")
+            return True
         if self._idealize_future is None:
             return False
         self._status(f"{feature} unavailable: Idealize in progress; wait for it to finish")
@@ -3124,7 +3591,12 @@ class TetherShell:
                 project = opened_project
             marker = read_analysis_only_marker(proj_path)
             analysis_only = marker is not None
-            traces = traces_from_store(project, intensity_quantity=intensity_quantity)
+            # The frame-time records are read once, here with the other fallible reads: the
+            # traces' frame times and the damage warning come from this one read (#1644).
+            frame_times, damaged_frame_times = _read_movie_frame_times(proj_path)
+            traces = traces_from_store(
+                project, intensity_quantity=intensity_quantity, frame_times=frame_times
+            )
             overlap = None if analysis_only else make_store_overlap(project)
             # The movie panel's data (#356): the /movies rows with their spots, and the
             # stored aperture radius the overlap view uses too. An analysis-only project
@@ -3141,6 +3613,7 @@ class TetherShell:
         except Exception as exc:  # noqa: BLE001 - keep the GUI alive, report the cause
             self._status(f"Open project failed: {exc}")
             return None
+        movies = self._with_movie_locations(Path(proj_path), movies)
 
         recovery = None
         refusal = None
@@ -3280,6 +3753,7 @@ class TetherShell:
         self._remember_position()
         self._project_path = Path(proj_path)
         self._analysis_section.set_project(self._project_path)
+        self._import_page.set_project(self._project_path, self._curation_project)
         self.refresh_readiness()
         # A project made from imported traces starts in Curate and correct (#897).
         entry = entry_section(self._readiness)
@@ -3288,6 +3762,7 @@ class TetherShell:
         self._intensity_quantity = intensity_quantity
         self._act_close_project.setEnabled(True)
         self._act_save_recipe.setEnabled(True)
+        self._export_menu.setEnabled(True)
         movie_note = self._wire_movies(movies)
         # set_molecules selects row 0 → _on_list_row_changed refreshes the overlap dock
         # and sets a per-molecule status; overwrite it with the open outcome afterwards.
@@ -3320,7 +3795,27 @@ class TetherShell:
         # swallows a directory-listing failure, so this can never fail the open.
         self._set_conflict_copy_warning(conflict_copy_warning(proj_path))
         self._status(f"Opened {name}{mode_suffix} — {detail}")
+        if not analysis_only:
+            self._report_damaged_frame_times(damaged_frame_times)
         return project
+
+    def _report_damaged_frame_times(self, damaged: Mapping[str, str]) -> None:
+        """Warn of each movie whose frame-time record could not be read (#1612).
+
+        Such a movie's traces have no frame time (a frame-index axis); the warning says so
+        instead of dropping the damage silently, and names no movie whose record is sound.
+        ``damaged`` is the open's one read of the records (#1644), so the warning matches the
+        installed traces and nothing is read after the project is installed.
+        """
+        from tether.gui.messages import Level
+
+        if not damaged:
+            return
+        named = "; ".join(f"{movie_id} ({reason})" for movie_id, reason in damaged.items())
+        self._status(
+            f"Frame time not read for {len(damaged)} movie(s), shown on the frame index: {named}",
+            Level.WARNING,
+        )
 
     # --- lock recovery from the read-only banner (#626) -----------------------
 
@@ -3582,6 +4077,7 @@ class TetherShell:
             self._reject_active_conditions_dialog()
             self._curation_project = None
             self._set_read_only_reason(f"session lock lost: {exc}")
+            self._import_page.set_project(self._project_path, None)
             self._idealizer = None
             self._conditions = None
             if self._idealize_future is None:
@@ -3672,6 +4168,7 @@ class TetherShell:
         """Discard the lazily-built overlap / movie docks so a re-open rebuilds them."""
         self._analysis_refresh_timer.stop()
         self._readiness_refresh_timer.stop()
+        self._stop_movie_job()
         self._reset_movie_panel()
         for dock_attr, widget_attr in (("_overlap_dock", "_overlap_dock_widget"),):
             widget = getattr(self, widget_attr)
@@ -3787,10 +4284,12 @@ class TetherShell:
         self._close_correction_summary()
         self._project_path = None
         self._analysis_section.set_project(None)
+        self._import_page.set_project(None, None)
         self._readiness = None
         self._sync_guided()
         self._act_close_project.setEnabled(False)
         self._act_save_recipe.setEnabled(False)
+        self._export_menu.setEnabled(False)
         self.set_molecules([])
         # The start page is the page of Curate and correct, so show that section.
         self.set_section(CURATE_SECTION)
@@ -4155,6 +4654,114 @@ class TetherShell:
         self._status(f"Saved the recipe {written.name} ({len(requests)} step(s))")
         return written
 
+    # --- File -> Export (#621): the project exports, on the background-task service ---
+
+    def _build_export_menu(self) -> None:
+        from tether.gui.exports import MENU_TEXT
+        from tether.services.exports import ExportKind
+
+        self._export_menu = self._file_menu.addMenu("&Export")
+        self._export_dialog: Any | None = None
+        for kind in ExportKind:
+            action = self._export_menu.addAction(MENU_TEXT[kind])
+            action.triggered.connect(lambda _checked=False, k=kind: self.show_export_dialog(k))
+        self._export_menu.setEnabled(False)
+
+    @property
+    def export_menu(self) -> QtWidgets.QMenu:
+        """The **File → Export** menu (#621)."""
+        return self._export_menu
+
+    @property
+    def export_dialog(self) -> Any | None:
+        """The open export dialog ([`show_export_dialog`][]), or ``None``."""
+        return self._export_dialog
+
+    def show_export_dialog(self, kind: Any) -> Any | None:
+        """Open the dialog of the export *kind* ([`tether.services.exports.ExportKind`][]).
+
+        Its **Export** starts [`export_project`][] with the choice; **Cancel** writes
+        nothing. ``None``, with a status message, when no project is open.
+        """
+        from tether.gui.exports import TITLES, ExportDialog
+
+        if self._project_path is None:
+            self._status(f"{TITLES[kind]}: open a project first")
+            return None
+        if self._export_dialog is not None:
+            self._export_dialog.dialog.close()
+        # The list holds one row for each /molecules row, in store order.
+        row = self._molecule_list.currentRow()
+        key = self._traces[row].molecule_key if 0 <= row < len(self._traces) else None
+        molecule = None if key is None else (row, key)
+        dialog = ExportDialog(kind, self._project_path, molecule=molecule, parent=self._window)
+        self._export_dialog = dialog
+
+        # A finished dialog is deleted: a hidden one can stay the active window (offscreen).
+        def accepted() -> None:
+            self._export_dialog = None
+            dialog.dialog.deleteLater()
+            self.export_project(dialog.request())
+
+        def rejected() -> None:
+            self._export_dialog = None
+            dialog.dialog.deleteLater()
+            self._status(f"{TITLES[kind]}: cancelled, nothing was written")
+
+        dialog.dialog.accepted.connect(accepted)
+        dialog.dialog.rejected.connect(rejected)
+        dialog.dialog.open()
+        return dialog
+
+    def export_project(self, request: Any) -> bool:
+        """Start the export *request* ([`tether.services.exports.ExportRequest`][]).
+
+        It runs [`run_export`][tether.services.exports.run_export] on the background-task service
+        with **Cancel**. The export only reads the project, so it takes no lock and the
+        project stays open; every project write waits for it, as for the project fit.
+        Returns whether it started; a refusal is a status message.
+        """
+        from tether.gui.exports import TITLES
+        from tether.services.exports import run_export
+
+        title = TITLES[request.kind]
+        if self._project_path is None:
+            self._status(f"{title}: open a project first")
+            return False
+        if self._tasks.busy:
+            self._status(f"{title} unavailable: a background task is running; wait for it")
+            return False
+        self._status(f"{title}…")
+        started = self._tasks.start(
+            run_export,
+            self._project_path,
+            request,
+            context=request,
+            label=title,
+            on_finished=self._finish_export,
+            cancellable=True,
+        )
+        self._sync_project_write_controls()
+        return started is not None
+
+    def _finish_export(self, outcome: TaskOutcome) -> None:
+        """Report a finished export on the main thread."""
+        from tether.gui.exports import TITLES
+        from tether.gui.messages import Level
+        from tether.gui.tasks import TaskState
+        from tether.services.exports import error_text, export_message
+
+        self._sync_project_write_controls()
+        if self._curation_project is None:
+            self._retry_session_release()
+        title = TITLES[outcome.context.kind]
+        if outcome.state is TaskState.CANCELLED:
+            self._status(f"{title}: cancelled, nothing was written")
+        elif outcome.state is not TaskState.DONE:
+            self._status(f"{title} failed: {error_text(outcome.error)}", Level.ERROR)
+        else:
+            self._status(export_message(outcome.value))
+
     def _save_recipe_dialog(self) -> None:  # pragma: no cover - interactive file dialog
         """Menu entry: choose where the recipe goes, then [`save_recipe`][]."""
         from pyqtgraph.Qt import QtWidgets
@@ -4309,6 +4916,8 @@ class TetherShell:
 
         if self._idealize_future is not None:
             return "a background task is running; wait for it to finish"
+        if self._import_page.writing:
+            return _RELINK_RUNNING
         project = self._curation_project
         if project is None:
             reason = self._curation_read_only_reason or "load a writable project first"
@@ -4413,6 +5022,7 @@ class TetherShell:
             self._status(f"Correction pass failed: {outcome.error}", Level.ERROR)
             return
         self._queue_readiness_refresh()
+        self._queue_states_refresh()  # a changed correction method makes a fit stale (#1423)
         result = outcome.value
         if self._correction_summary is not None:
             self._correction_summary.close()
@@ -5642,6 +6252,8 @@ class TetherShell:
         """Why "Idealize project…" cannot run now, or ``None`` when it can."""
         if self._idealize_future is not None:
             return "a background task is running; wait for it to finish"
+        if self._import_page.writing:
+            return _RELINK_RUNNING
         if self._curation_project is not None:
             self._refresh_project_lock()
         if self._idealizer is None or self._curation_project is None:
@@ -5831,6 +6443,7 @@ class TetherShell:
         self._channel_map.close()
         # The same for a running preview or extraction of the Prepare page (#350).
         self._extraction.close()
+        self._import_page.close()
         self._busy_indicator.stop()
         self._messages.close()
         theme.unsubscribe(self._apply_menu_icons)
@@ -5863,6 +6476,8 @@ class TetherShell:
             # even though the visible shell has already closed.
             self._retry_session_release()
         self._tasks.shutdown()
+        self._stop_movie_job()
+        self._movie_tasks.shutdown()
         self._analysis_section.close()
         if self._overlap_dock is not None:
             self._overlap_dock.close()
@@ -6115,40 +6730,53 @@ def make_store_handoff(
 
 
 def _movie_frame_times(path: str | PathLike[str]) -> dict[str, float | None]:
-    """Map each ``/movies`` ``movie_id`` to its per-frame time (seconds), ``None`` unknown.
+    """Map each ``/movies`` ``movie_id`` to its verified frame time (seconds), else ``None``.
 
-    Reads ``/movies/table`` directly (there is no ``read_movies`` helper) to fill each
-    [`TraceView`][tether.gui.trace_dock.TraceView]'s ``frame_time``. A stored ``0.0`` (the
-    extractor's "TIFF interval unknown" sentinel) maps to ``None`` — a frame-index-only
-    axis — because [`TraceView`][] rejects a non-positive ``frame_time``. An
-    analysis-only import (movie-less, no ``/movies`` group) yields an empty map, so every
-    trace falls back to ``None``.
+    Reads the #911 record
+    ([`read_frame_times_each`][tether.services.movie_import.read_frame_times_each]) to fill
+    each [`TraceView`][tether.gui.trace_dock.TraceView]'s ``frame_time``, so a frame time
+    given and confirmed on the Import dock reaches the seconds axis while the frozen
+    ``/movies/table.frame_time`` keeps the file's value (#1517). Only a **verified** frame
+    time drives a seconds axis (PRD §7.4, #941): the file's own, or a user's after the
+    separate confirm. A given but unconfirmed value, and an unknown one (``0.0``), map to
+    ``None`` — a frame-index-only axis — and the Import dock shows the value as not
+    verified. A movie whose record cannot be read maps to ``None`` too, and costs no other
+    movie its value (#1612). An analysis-only import (movie-less, no ``/movies`` group)
+    yields an empty map, so every trace falls back to ``None``.
     """
-    import h5py
+    return _read_movie_frame_times(path)[0]
 
-    from tether.io.schema import TABLE
 
-    out: dict[str, float | None] = {}
+def _read_movie_frame_times(
+    path: str | PathLike[str],
+) -> tuple[dict[str, float | None], dict[str, str]]:
+    """``_movie_frame_times`` and, apart, each damaged record's movie and reason (#1612)."""
+    import math
+
+    from tether.services import movie_import
+    from tether.services.base import ServiceError
+
     try:
-        with h5py.File(Path(path), "r") as handle:
-            group = handle.get("movies")
-            if group is None or TABLE not in group:
-                return out
-            table = group[TABLE][:]
-    except OSError:
-        return out
-    for row in table:
-        movie_id = row["movie_id"]
-        movie_id = movie_id.decode() if isinstance(movie_id, bytes) else str(movie_id)
-        frame_time = float(row["frame_time"])
-        out[movie_id] = frame_time if frame_time > 0.0 else None
-    return out
+        records, damaged = movie_import.read_frame_times_each(path)
+    except ServiceError:
+        return {}, {}
+    times: dict[str, float | None] = {
+        record.movie_id: (
+            float(record.seconds)
+            if record.verified and math.isfinite(record.seconds) and record.seconds > 0.0
+            else None
+        )
+        for record in records
+    }
+    times.update(dict.fromkeys(damaged))
+    return times, damaged
 
 
 def traces_from_store(
     project: Project | str | PathLike[str],
     *,
     intensity_quantity: str = "corrected",
+    frame_times: Mapping[str, float | None] | None = None,
 ) -> list[TraceView]:
     """Read a ``.tether`` store's molecules into the shell's ``list[TraceView]``.
 
@@ -6161,7 +6789,10 @@ def traces_from_store(
     (unlike analysis, which narrows to the ``analysis_window``). ``frame_range`` unset
     ``[0, 0]`` falls back to the full row extent. Each [`TraceView`][] carries its
     decoded ``molecule_key`` (so the idealize / overlap seams resolve the store row) and
-    its ``frame_time`` from the linked ``/movies`` row (``0.0``/movie-less → ``None``).
+    its ``frame_time``: the linked movie's verified frame time from the #911 record
+    (``_movie_frame_times``); unknown, not verified or movie-less → ``None``. A caller that
+    has already read that record passes its map as ``frame_times``, and it is not read again
+    ([`TetherShell.load_project`][] does, so its warning matches the traces, #1644).
 
     Rejected molecules are **included** (a curator revisits rejects); the Analyze
     section's plots still exclude them by their own default. ``intensity_quantity`` selects
@@ -6207,11 +6838,13 @@ def traces_from_store(
     if max_t == 0:  # a store with molecules but zero-width traces — nothing to view
         return []
 
-    frame_times = _movie_frame_times(path)
+    if frame_times is None:
+        frame_times = _movie_frame_times(path)
     key_col = molecules["molecule_key"]
     movie_col = molecules["movie_id"]
     frame_range = molecules["frame_range"]
     analysis_window = molecules["analysis_window"]
+    calibration_window = calibration_windows(path)  # positional, as /molecules (#928)
 
     def _decode(value: object) -> str:
         return value.decode() if isinstance(value, bytes) else str(value)
@@ -6228,8 +6861,14 @@ def traces_from_store(
                 acceptor=acceptor,
                 frame_time=frame_times.get(_decode(movie_col[i])),
                 molecule_key=_decode(key_col[i]),
+                movie_id=_decode(movie_col[i]),
                 analysis_window=_relative_window(lo, int(donor.size), window),
                 frame_offset=lo,
+                calibration_window=_relative_window(
+                    lo,
+                    int(donor.size),
+                    (int(calibration_window[i][0]), int(calibration_window[i][1])),
+                ),
             )
         )
     return views

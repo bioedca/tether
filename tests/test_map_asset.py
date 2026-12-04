@@ -49,7 +49,12 @@ from tether.imaging.map_asset import (  # noqa: E402
 )
 from tether.imaging.recipe import ChannelRecipe  # noqa: E402
 from tether.imaging.split import ChannelGeometry  # noqa: E402
-from tether.project.extract import ExtractionError, ExtractOptions, extract_movie  # noqa: E402
+from tether.project.extract import (  # noqa: E402
+    ExtractionError,
+    ExtractOptions,
+    count_molecules_by_rule,
+    extract_movie,
+)
 
 _BG = 80.0
 _AMP = 400.0
@@ -132,7 +137,7 @@ def test_the_map_file_holds_the_asset_record(tmp_path, fitted) -> None:
     )
     path = save_map_asset(asset, tmp_path / "beads.npz")
     with np.load(path, allow_pickle=False) as data:
-        assert int(data["format_version"]) == calibrate.MAP_FORMAT_VERSION == 2
+        assert int(data["format_version"]) == calibrate.MAP_FORMAT_VERSION == 3
     back = load_map_asset(path)
     assert back.map_id == asset.map_id and back.map_id.startswith("map:")
     assert back.origin == MAP_ORIGIN_NATIVE_FIT
@@ -182,10 +187,43 @@ def test_a_version_2_file_without_a_record_array_is_refused(tmp_path, fitted) ->
     _, _, reg_map = fitted
     path = save_map_asset(_asset(reg_map), tmp_path / "m.npz")
     with np.load(path, allow_pickle=False) as data:
-        arrays = {k: data[k] for k in data.files if k != "optics"}
+        arrays = {k: data[k] for k in data.files if k != "optics" and k != "frame_steps_json"}
+    arrays["format_version"] = np.array(2, dtype=np.int64)  # a version-2 file (#1435)
     np.savez(tmp_path / "no-optics.npz", **arrays)
     with pytest.raises(MapFileError, match=r"no-optics.npz is a version-2 map file that lacks"):
         load_map_asset(tmp_path / "no-optics.npz")
+
+
+def test_load_map_refuses_a_version_2_file_without_its_record(tmp_path, fitted) -> None:
+    # #1414: ADR-0146 refuses such a file, so load_map does too and names what is missing.
+    _, _, reg_map = fitted
+    path = save_map_asset(_asset(reg_map), tmp_path / "m.npz")
+    with np.load(path, allow_pickle=False) as data:
+        arrays = {
+            k: data[k]
+            for k in data.files
+            if k not in ("optics", "map_id") and k != "frame_steps_json"
+        }
+    arrays["format_version"] = np.array(2, dtype=np.int64)  # a version-2 file (#1435)
+    np.savez(tmp_path / "no-record.npz", **arrays)
+    with pytest.raises(
+        MapFileError,
+        match=r"no-record.npz is a version-2 map file that lacks \['map_id', 'optics'\]",
+    ):
+        calibrate.load_map(tmp_path / "no-record.npz")
+
+
+@pytest.mark.parametrize("raw", ["[]", "3", '"side-by-side"'])
+def test_a_channel_layout_that_is_not_an_object_is_refused(tmp_path, fitted, raw) -> None:
+    # #1414: valid JSON that is not an object or null is a MapFileError, not an AttributeError.
+    _, _, reg_map = fitted
+    path = save_map_asset(_asset(reg_map), tmp_path / "m.npz")
+    with np.load(path, allow_pickle=False) as data:
+        arrays = {k: data[k] for k in data.files}
+    arrays["channel_layout_json"] = np.array(raw)
+    np.savez(tmp_path / "bad-layout.npz", **arrays)
+    with pytest.raises(MapFileError, match="channel_layout_json must hold one JSON object"):
+        load_map_asset(tmp_path / "bad-layout.npz")
 
 
 @pytest.mark.parametrize("version", [None, 1])
@@ -402,6 +440,40 @@ def test_extraction_records_a_passed_check(tmp_path, fitted) -> None:
     }
 
 
+def test_a_count_refuses_a_map_of_another_pixel_size(tmp_path, fitted) -> None:
+    """``--count-only --map`` runs the reuse check extraction runs, same words (#1394)."""
+    _, _, reg_map = fitted
+    map_file = save_map_asset(_asset(reg_map, pixel_size_um=0.267), tmp_path / "m.npz")
+    movie = _write_movie(tmp_path / "px.tif", pixel_um=0.16)
+    options = ExtractOptions(window=_WINDOW)
+    with pytest.raises(ExtractionError) as counted:
+        count_molecules_by_rule(movie, options=options, map_path=map_file)
+    with pytest.raises(ExtractionError) as extracted:
+        extract_movie(movie, tmp_path / "refused.tether", options=options, map_path=map_file)
+    assert "pixel size: the map has 0.267 um; the movie has 0.16" in str(counted.value)
+    assert str(counted.value) == str(extracted.value)
+
+
+def test_a_count_with_other_optics_needs_confirm_optics(tmp_path, fitted, capsys) -> None:
+    _, _, reg_map = fitted
+    map_file = save_map_asset(_asset(reg_map, optics="60x TIRF"), tmp_path / "m.npz")
+    movie = _write_movie(tmp_path / "movie.tif")
+    options = ExtractOptions(window=_WINDOW)
+    with pytest.raises(ExtractionError, match=r"--confirm-optics"):
+        count_molecules_by_rule(movie, options=options, map_path=map_file, map_optics="100x TIRF")
+    counts = count_molecules_by_rule(
+        movie, options=options, map_path=map_file, map_optics="100x TIRF", confirm_optics=True
+    )
+    assert sum(counts.values()) > 0
+    out = tmp_path / "never.tether"
+    argv = ["extract", str(movie), "-o", str(out), "--map", str(map_file), "--window", "21"]
+    argv += ["--count-only", "--optics", "100x TIRF"]
+    assert main(argv) == 1
+    assert "--confirm-optics" in capsys.readouterr().err
+    assert main([*argv, "--confirm-optics"]) == 0
+    assert not out.exists()
+
+
 # --- AC 5: a .tmap still reads -------------------------------------------------------
 
 
@@ -410,7 +482,9 @@ def test_a_tmap_becomes_an_asset_of_origin_tmap_with_no_quality(monkeypatch, tmp
 
     tmap = tmp_path / "run.tmap"
     tmap.write_bytes(b"a stand-in for the .tmap bytes")
-    monkeypatch.setattr(register_module, "read_tmap", lambda path: _tmap_channels())
+    monkeypatch.setattr(
+        register_module, "read_tmap", lambda path, *, content=None: _tmap_channels()
+    )
     asset = map_asset_from_tmap(tmap, optics="60x")
     assert asset.origin == MAP_ORIGIN_TMAP
     assert asset.quality is None
@@ -421,6 +495,42 @@ def test_a_tmap_becomes_an_asset_of_origin_tmap_with_no_quality(monkeypatch, tmp
         ChannelGeometry(crop=(1, 1, 64, 48)),
         ChannelGeometry(crop=(1, 49, 64, 96)),
     )
+
+
+def test_a_tmap_transform_is_decoded_from_the_bytes_its_source_id_names(
+    monkeypatch, tmp_path
+) -> None:
+    # #1414: one snapshot. The stand-in decoder records the bytes it was given and then
+    # replaces the file, as another writer might between two reads of it.
+    from test_extract_preview import _tmap_channels
+
+    tmap = tmp_path / "run.tmap"
+    tmap.write_bytes(b"the first .tmap bytes")
+    seen: list[bytes | None] = []
+
+    def decoder(path, *, content=None):
+        seen.append(content)
+        tmap.write_bytes(b"other bytes written by another writer")
+        return _tmap_channels()
+
+    monkeypatch.setattr(register_module, "read_tmap", decoder)
+    asset = map_asset_from_tmap(tmap)
+    assert seen == [b"the first .tmap bytes"]
+    assert asset.source_ids == (f"sha256:{hashlib.sha256(seen[0]).hexdigest()}",)
+
+
+def test_read_tmap_decodes_the_bytes_it_is_given(monkeypatch, tmp_path) -> None:
+    # #1414: given ``content``, read_tmap decodes those bytes and never opens ``path``.
+    got = []
+
+    def loadmat(source):
+        got.append(source.read())
+        return {}
+
+    monkeypatch.setattr(register_module.sio, "loadmat", loadmat)
+    with pytest.raises(ValueError, match="not a Deep-LASI .tmap"):
+        register_module.read_tmap(tmp_path / "absent.tmap", content=b"tmap bytes")
+    assert got == [b"tmap bytes"]
 
 
 # --- AC 6: an existing project opens unchanged, and its map can be saved -------------

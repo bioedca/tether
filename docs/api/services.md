@@ -13,21 +13,33 @@ It needs no write access to `bioedca/tether`.
       show_root_heading: false
       members: false
 
+::: tether.services.apertures
+
 ::: tether.services.approve
 
 ::: tether.services.base
 
 ::: tether.services.batch
 
+::: tether.services.compositions
+
 ::: tether.services.corrections
 
 ::: tether.services.curation
+
+::: tether.services.exports
 
 ::: tether.services.extract
 
 ::: tether.services.idealize
 
+::: tether.services.import_movies
+
 ::: tether.services.maps
+
+::: tether.services.movie_import
+
+::: tether.services.movie_locations
 
 ::: tether.services.movies
 

@@ -15,7 +15,16 @@ import json
 from collections.abc import Callable
 from typing import Any
 
-from tether.services import approve, batch, extract, idealize, maps, reextract
+from tether.services import (
+    approve,
+    batch,
+    compositions,
+    extract,
+    idealize,
+    import_movies,
+    maps,
+    reextract,
+)
 from tether.services.base import Request, RequestError, request_from_mapping
 
 __all__ = [
@@ -78,6 +87,13 @@ COMMANDS: tuple[ServiceCommand, ...] = (
         summary="run the extract -> correct -> idealize pipeline over many movies",
     ),
     ServiceCommand(
+        name="import",
+        request_type=import_movies.ImportRequest,
+        result_type=import_movies.ImportResult,
+        run=import_movies.run,
+        summary="append movies to a .tether project with extraction, and print their sources",
+    ),
+    ServiceCommand(
         name="idealize",
         request_type=idealize.IdealizeRequest,
         result_type=idealize.IdealizeResult,
@@ -89,7 +105,22 @@ COMMANDS: tuple[ServiceCommand, ...] = (
         request_type=maps.MapCreateRequest,
         result_type=maps.MapCreateResult,
         run=maps.run,
-        summary="make a channel map file (.npz) from a bead video or image",
+        summary="make a channel map file (.npz) from a bead video or image, with its report",
+        approval_steps=(maps.MAP_ACCEPT,),
+    ),
+    ServiceCommand(
+        name="map check",
+        request_type=maps.MapCheckRequest,
+        result_type=maps.MapCheckResult,
+        run=maps.run_check,
+        summary="check whether a map file may register a movie (the reuse check)",
+    ),
+    ServiceCommand(
+        name="map show",
+        request_type=maps.MapShowRequest,
+        result_type=maps.MapShowResult,
+        run=maps.run_show,
+        summary="print the record of a map file",
     ),
     ServiceCommand(
         name="approve",
@@ -97,6 +128,20 @@ COMMANDS: tuple[ServiceCommand, ...] = (
         result_type=approve.ApproveResult,
         run=approve.run,
         summary="record that a person approved a step that needs a person",
+    ),
+    ServiceCommand(
+        name="save-composition",
+        request_type=compositions.SaveCompositionRequest,
+        result_type=compositions.SaveCompositionResult,
+        run=compositions.run_save,
+        summary="save a plot composition of the plot builder to a file (no trace data)",
+    ),
+    ServiceCommand(
+        name="open-composition",
+        request_type=compositions.OpenCompositionRequest,
+        result_type=compositions.OpenCompositionResult,
+        run=compositions.run_open,
+        summary="open a saved plot composition and name each series that cannot be found",
     ),
 )
 

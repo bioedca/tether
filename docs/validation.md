@@ -15,6 +15,10 @@ compared, against which reference data, where the frozen tolerance lives, what w
 measured, and which committed test enforces it. Every number below names the file,
 constant or test it comes from, so any claim can be spot-checked with `grep`.
 
+The tier tables below are the definition of **the validation suite** that a stable release must
+run end to end: [The validation suite](#the-validation-suite) names its members, its four groups
+and, for each oracle, the tier, the enforcing test, the fixture and the tolerance.
+
 Two things this page is *not*. It is not a claim that every oracle runs on every pull
 request — several are gated to tiers that do not gate `main`, and the table below says
 which. And it is not the [seven-plot parity gallery](analysis/parity-gallery.md), which
@@ -119,6 +123,113 @@ Which tier each oracle's *headline* assertion lives in:
 | Ha-laboratory SAM/SAH snapshot histogram | required matrix | yes (committed verbatim reference files) |
 | Published analysis of the 2024 T-box paper | `reference_download` — and **advisory**, never a gate | the method (rounding bound, window search, dwell inversion) on data built in the test |
 | Extraction vs MASH-FRET simulated truth | required matrix | yes |
+
+## The validation suite
+
+**This section defines the validation suite.** "The validation suite" that the specification's
+*Stable release acceptance* bar requires to run end to end is the tier table above, read with the
+table of oracles below: nothing outside them is a member, and every member is in one of the four
+groups that follow. A change to a member, a tier or a tolerance is made here first, and the
+specification's summary is changed in the same pull request.
+
+The suite has four groups:
+
+1. **Runs in CI on every pull request** — the required matrix of `ci.yml` on Ubuntu, macOS and
+   Windows: oracles (d), (e) (but not its α band), (f) (with the required `schema-guard` job) and (g), and the
+   required-matrix legs of (a) (the scorer unit tests, the committed 4-molecule slice and the
+   registration RMS gate) and of (b) (the frozen artifact checked against its own recorded
+   evidence).
+2. **Gated, large and deep tiers, which do not gate `main`** — the headline assertion of (a),
+   a `workstation` test, because the ≈0.9 GB movie is on no runner. The α band of (e), also a
+   `workstation` test, because the lab's donor-only sample is private. Oracle (c) in `large-fixtures.yml`,
+   which is **advisory** and never a gate. The deep add-on in `deep.yml` and `deep-gpu.yml`, which is
+   not an oracle.
+3. **Forced for the tag** — `sidecar / parity` is required but path-filtered, so a pull request
+   that touches no idealization path gets a "not applicable" pass without a fit. For the release
+   commit, a full `sidecar.yml` run is dispatched by hand. It runs the headline fits of (b), the
+   live leg of (f), in which a Tether SMD opens in tMAVEN's own loader, and the live leg of (g).
+   Oracle (c) is not a manual run: its fixture is in Git LFS and `large-fixtures.yml` runs it, so
+   a dispatch of that workflow on the release commit gives its advisory evidence.
+4. **Recorded manual runs for the tag** — the full-movie run of (a) on the machine that holds the
+   movie. The `workstation` run of the α band of (e) on the lab's donor-only sample. The deep-tier
+   run, with its CUDA tests executed and not skipped. The clean-machine checklist of the
+   release-acceptance milestone.
+
+The oracles, with the fixture each one reads and the row of the specification's table of tunables
+that holds its tolerance:
+
+| Oracle | Tier of the headline assertion | Enforcing test | Fixture | Tolerance (table of tunables) |
+| --- | --- | --- | --- | --- |
+| (a) Extraction vs Deep-LASI | `workstation` | `tests/test_oracle.py::test_extraction_meets_m1_acceptance_on_uckopsb`, and `tests/test_register.py::test_native_fit_reproduces_tmap_within_tolerance` on the required matrix | the UCKOPSB `.tdat`/`.tmap`/`.mat` and movie (private, workstation) and the committed 4-molecule slice | *Registration RMS-residual gate* (≤ 0.5 px). The recall and Pearson bars are the specification's extraction gate, reframed by [ADR-0022](adr/0022-m1-acceptance-reframe-and-close.md), with constants in `src/tether/project/oracle.py` |
+| (b) Idealization parity vs tMAVEN | `sidecar` | `tests/test_parity_sidecar.py`, and `tests/test_parity.py::test_frozen_artifact_covers_its_own_measured_evidence` on the required matrix | `tests/fixtures/smd_4mol.hdf5` and LFS `tests/fixtures/large/smd_281mol.hdf5` and `model_281mol.hdf5` | *Idealization parity tolerance* and its *transition-matrix ceiling*, frozen in `schema/parity_tolerance.json` |
+| (c) Kinetics vs kinSoftChallenge | `large`, advisory | `tests/test_kinsoft_kinetics.py::test_kinsoft_level1_within_inter_tool_spread` | LFS `tests/fixtures/large/kinsoft_sim.hdf5` | *kinSoftChallenge parity band* (≤ 12 % per rate), frozen in `schema/kinsoft_reference.json` |
+| (d) Ranker held-out cross-validation | required matrix | `tests/test_ml_prequential.py`, `tests/test_project_prequential.py` | synthetic multi-video project stores | *Ranker success target* (≥ 10 pts, `DEFAULT_SHIP_BAR_PTS`) |
+| (e) α / γ estimators | required matrix, and `workstation` for the α band | `tests/test_fret_leakage.py`, `tests/test_fret_gamma.py`, `tests/test_project_correct.py`, `tests/test_leakage_alpha_band.py` | synthetic known-α, known-γ and edge-case traces, and the lab's donor-only sample for the band | *Leakage acceptance ceiling*, *Leakage-α validation band* and *γ acceptance ceiling* (γ ≤ 5, `GAMMA_CEILING`). The *γ-agreement tolerance*, γ within ±10 % of the Deep-LASI median, is withheld: no available file holds what it needs |
+| (f) Round-trip and schema integrity | required matrix and `schema-guard`, and `sidecar` for the live leg | `tests/test_schema.py`, `tests/test_smd_io.py`, `tests/test_trace_generations.py`, `tests/test_handoff_sidecar.py` | fresh `.tether` stores and `tests/fixtures/smd_4mol.hdf5` | no row: structural and additive-only, frozen in `schema/schema_frozen.json` ([ADR-0005](adr/0005-m0-schema-freeze.md)) |
+| (g) Photobleach detector | required matrix, and `sidecar` for the live leg | `tests/test_fret_photobleach.py`, `tests/test_project_photobleach.py`, `tests/test_fret_photobleach_sidecar.py` | synthesized known steps, and `tests/fixtures/smd_4mol.hdf5` for the live leg | *Bleach-frame tolerance* (±2 frames of a synthesized known step, [ADR-0026](adr/0026-photobleach-detection-and-window-default.md)). The live leg is a parity check with no row: equal bleach frames and ensemble rate, and log evidence within a relative 1e-14 (the reference helpers) and 1e-12 (Tether) |
+
+The other rows of the tier table above, from (h) on, are regression checks against published
+data. They are not members of the suite, and they do not change what "runs end to end" means.
+
+**The Intel Mac (`osx-64`) is not a required check.** The required matrix runs on `macos-latest`,
+which is Apple silicon (`osx-arm64`). The `osx-64` installer is built, and its install smoke test
+runs, on `macos-15-intel` in `packaging.yml` (manual dispatch) and in `release.yml` (each `v*`
+tag). The maintainer decided on 2026-11-25 ([#1445](https://github.com/bioedca/tether/issues/1445))
+to keep that leg advisory and not to add it to the required checks. The reason is that the release
+already depends on it: the `release` job of `release.yml` needs every leg of its `build` matrix,
+the `osx-64` leg included, so no release is published without a passing Intel-Mac build and
+install smoke test.
+
+### The evidence records of a release
+
+"Runs end to end" means that each gate oracle has passing evidence bound to the release commit.
+That evidence is the **release set** of the tag: the directory `docs/validation/release/<tag>/`,
+with one record for each oracle and one for the deep-tier run, eight files in all
+(`oracle-a.json` to `oracle-g.json`, and `deep.json`). [ADR-0155](adr/0155-the-release-set-of-validation-evidence.md)
+records where the set lives and when its rules run.
+
+A record is a small JSON file of schema `tether-validation-record/1`. It holds only summary numbers
+and neutral ids, never a file name, a private path or a machine name:
+
+| Field | What it holds |
+| --- | --- |
+| `oracle` | `a` to `g`, or `deep` |
+| `tier` | the tier of the oracle's headline assertion, from the table above (`workstation`, `sidecar`, `large`, `required` or `deep`) |
+| `commit` | the 40-character SHA that the run was made at |
+| `evidence` | `run_url` (a GitHub Actions run of this repository), `log_sha256` (the SHA-256 of the log or result file of a local run; the file itself is not committed), or both |
+| `measured` | the measured numbers, as `snake_case` names and numbers |
+| `tolerance` | the rows of the table of tunables, or the frozen files, that the numbers are compared with |
+| `outcome` | `passed` or `failed` |
+
+The deep record also gives `cuda_tests_executed` (at least 1) and `cuda_tests_skipped` (0), because
+a green `deep-gpu.yml` run with its CUDA tests skipped is not the evidence.
+
+**Make each record** with `scripts/validation_evidence.py`, at the release commit:
+
+- Oracle (a): the scheduled workstation run writes `docs/validation/oracle-a-last-run.json`
+  ([the newest recorded run](#a-extraction-vs-deep-lasi)). Make the record from it, and hash the
+  workstation result file that it names:
+  `python scripts/validation_evidence.py from-oracle-a --record docs/validation/oracle-a-last-run.json --result <the result file> --out docs/validation/release/<tag>/oracle-a.json`.
+- Every other record: `python scripts/validation_evidence.py record --oracle <x> --commit <sha>`
+  with `--run-url <the run>` (or `--log <the log>` for a local run), one `--measured name=value`
+  for each number, one `--tolerance` for each row or file, `--outcome` and `--out`. The runs are
+  the forced `sidecar.yml` run for (b), `large-fixtures.yml` for (c), the required matrix of the
+  release commit for (d) to (g), and the deep-tier run.
+- Oracle (e) has two runs: the required matrix and the `workstation` run of the α band on the
+  lab's donor-only sample. Make its record with both `--run-url <the matrix run>` and
+  `--log <the α-band log>`, and name `Leakage-α validation band` among its tolerances. The
+  command refuses an (e) record without both. It does not check which numbers you record, so
+  record the numbers of both runs.
+
+The command refuses a record that breaks the format, and names the tolerances that each oracle may
+name.
+
+**Check the set** with `python scripts/validation_evidence.py check-set docs/validation/release/<tag>`.
+A complete set has all eight records, every record names the same commit, and every record passed,
+except (c), which is advisory and may have failed. `tests/test_validation_evidence.py` checks the
+format of the records, and checks in full every set that is committed. No set is needed for an
+ordinary pull request. The release workflow checks the set of the tag it builds, as
+[Releasing Tether](release.md#cutting-a-release) describes.
 
 ## (a) Extraction vs Deep-LASI
 

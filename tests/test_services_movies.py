@@ -396,3 +396,199 @@ def test_a_movie_that_changed_after_the_read_is_refused_at_open(tmp_path) -> Non
 
     with pytest.raises(ValueError, match="m.tif cannot be opened: file changed since extraction"):
         open_project_movie(movie)
+
+
+# --- a movie pair: donor and acceptor in two files (#909, #1405) ---------------------------
+
+
+def _pair_project(tmp_path: Path) -> tuple[Path, Path, Path]:
+    """A project extracted from the tutorial movie cut at its midline into two files."""
+    tifffile = pytest.importorskip("tifffile")
+    from tether.project.extract import extract_movie
+
+    tutorial = Path(__file__).resolve().parents[1] / "docs" / "tutorial" / "data"
+    movie = tifffile.imread(tutorial / "tutorial_movie.tif")
+    half = movie.shape[2] // 2
+    donor, acceptor = tmp_path / "cam1_donor.tif", tmp_path / "cam2_acceptor.tif"
+    tifffile.imwrite(donor, np.ascontiguousarray(movie[:, :, :half]))
+    tifffile.imwrite(acceptor, np.ascontiguousarray(movie[:, :, half:]))
+    project = tmp_path / "pair.tether"
+    extract_movie(donor, project, acceptor_movie=acceptor)
+    return project, donor, acceptor
+
+
+def test_a_movie_pair_is_listed_as_not_available_and_names_the_pair(tmp_path) -> None:
+    # The panel would show only the donor file, with the acceptor spots on donor-camera
+    # pixels; a pair is refused by name instead of being shown as one dual-channel movie.
+    project, donor, _acceptor = _pair_project(tmp_path)
+
+    (movie,) = read_project_movies(project).movies
+
+    assert movie.name == donor.name
+    assert not movie.available
+    assert movie.unavailable == (
+        "movie pair with cam2_acceptor.tif: the view of a pair is not available yet"
+    )
+    with pytest.raises(ValueError, match="cam1_donor.tif cannot be opened: movie pair with"):
+        open_project_movie(movie)
+
+
+def test_a_one_file_movie_beside_the_registry_is_not_a_pair(tmp_path) -> None:
+    tifffile = pytest.importorskip("tifffile")
+    from tether.project.extract import extract_movie
+
+    tutorial = Path(__file__).resolve().parents[1] / "docs" / "tutorial" / "data"
+    movie_file = tmp_path / "one.tif"
+    tifffile.imwrite(movie_file, tifffile.imread(tutorial / "tutorial_movie.tif"))
+    project = tmp_path / "one.tether"
+    extract_movie(movie_file, project)
+
+    (movie,) = read_project_movies(project).movies
+
+    assert movie.available, movie.unavailable
+
+
+# --- a movie source linked again (#1515) ---------------------------------------------
+
+
+def _tiff(path: Path, seed: int) -> Path:
+    tifffile = pytest.importorskip("tifffile")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    data = np.random.default_rng(seed).integers(0, 4000, size=(4, 16, 16), dtype=np.uint16)
+    tifffile.imwrite(path, data, photometric="minisblack")
+    return path
+
+
+def _movies_rows(path: Path) -> list[tuple[str, ...]]:
+    with h5py.File(path, "r") as handle:
+        table = handle["movies"]["table"][()]
+    return [tuple(str(row[name]) for name in table.dtype.names) for row in table]
+
+
+def _relinked(tmp_path: Path, *, copy: bool) -> tuple[Path, Path, list[tuple[str, ...]]]:
+    """A project whose one movie moved, then was linked again to its new place.
+
+    Returns the project, the new file and the ``/movies`` rows before the relink.
+    ``copy`` copies the file (a new modification time) instead of renaming it.
+    """
+    import shutil
+
+    from _movie_locate_store import project_with_movies
+    from tether.project.core import Project
+    from tether.project.sources import relink_source
+
+    movie = _tiff(tmp_path / "raw" / "moved.tif", 1515)
+    path = project_with_movies(tmp_path, [movie])
+    moved = tmp_path / "elsewhere" / "moved.tif"
+    moved.parent.mkdir()
+    if copy:
+        shutil.copyfile(movie, moved)
+        movie.unlink()
+    else:
+        movie.rename(moved)
+    before = _movies_rows(path)
+    (missing,) = read_project_movies(path).movies
+    assert missing.unavailable == "file missing"
+    project = Project.open(path)
+    with project.write_lock():
+        relink_source(project, "movie:mov-1", moved)
+    return path, moved, before
+
+
+def test_a_movie_linked_again_is_shown_from_its_new_place(tmp_path) -> None:
+    path, moved, before = _relinked(tmp_path, copy=False)
+
+    (movie,) = read_project_movies(path).movies
+
+    assert movie.available, movie.unavailable
+    assert movie.path == moved
+    with open_project_movie(movie) as source:
+        assert source.shape == (4, 16, 16)
+    # /movies stays frozen: the new place is the source registry's, not a rewritten uri.
+    assert _movies_rows(path) == before
+
+
+@pytest.mark.parametrize("change", ["copied", "written"])
+def test_a_movie_linked_again_whose_signature_differs_is_flagged(tmp_path, change) -> None:
+    # PRD §5.4: the new place is checked against the signature /movies recorded, size and
+    # modification time. A copy has a new time; it is flagged at its new place, never
+    # trusted, and stays a movie that Locate movie can find (#638).
+    from tether.services.movie_locations import locatable
+
+    path, moved, _before = _relinked(tmp_path, copy=change == "copied")
+    if change == "written":
+        with moved.open("ab") as handle:
+            handle.write(b"\0")
+
+    (movie,) = read_project_movies(path).movies
+
+    assert movie.unavailable == "file changed since extraction"
+    assert movie.path == moved
+    assert locatable(movie)
+
+
+def test_a_movie_linked_again_that_moved_once_more_keeps_its_reason(tmp_path) -> None:
+    path, moved, _before = _relinked(tmp_path, copy=False)
+    moved.unlink()
+
+    (movie,) = read_project_movies(path).movies
+
+    assert movie.unavailable == "file missing"
+
+
+def _registered_elsewhere(tmp_path: Path) -> tuple[Path, Path]:
+    """A project whose movie is gone, with a second movie record that no relink made.
+
+    The record names a file with the movie's size and modification time, so the fast
+    signature alone would accept it; ``register_source`` stores no checksum (#1515 review).
+    """
+    import os
+    import shutil
+
+    from _movie_locate_store import project_with_movies
+    from tether.project.core import Project
+    from tether.project.sources import register_source
+
+    movie = _tiff(tmp_path / "raw" / "moved.tif", 1515)
+    path = project_with_movies(tmp_path, [movie])
+    other = tmp_path / "elsewhere" / "other.tif"
+    other.parent.mkdir()
+    shutil.copyfile(movie, other)
+    st = movie.stat()
+    os.utime(other, ns=(st.st_atime_ns, st.st_mtime_ns))
+    movie.unlink()
+    project = Project.open(path)
+    with project.write_lock():
+        register_source(project, other, role="movie", movie_id="mov-1")
+    return path, other
+
+
+def test_a_movie_record_with_no_checksum_is_not_followed(tmp_path) -> None:
+    # Only a record whose checksum is known can have been linked again (relink_source
+    # always stores one); a record without one is not proof of where the movie is.
+    path, _other = _registered_elsewhere(tmp_path)
+
+    (movie,) = read_project_movies(path).movies
+
+    assert movie.unavailable == "file missing"
+
+
+def test_a_movie_record_whose_checksum_is_not_the_movies_is_not_followed(tmp_path) -> None:
+    from tether.io.schema import TABLE
+
+    path, other = _registered_elsewhere(tmp_path)
+    with h5py.File(path, "r+") as handle:
+        table = handle["sources"][TABLE][:]
+        for i, row in enumerate(table):
+            if _text(row["relative_path"]).endswith("other.tif"):
+                table["sha256"][i] = "0" * 64
+        handle["sources"][TABLE][:] = table
+
+    (movie,) = read_project_movies(path).movies
+
+    assert movie.unavailable == "file missing"
+    assert movie.path != other
+
+
+def _text(value: object) -> str:
+    return value.decode("utf-8") if isinstance(value, bytes) else str(value)

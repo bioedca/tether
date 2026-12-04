@@ -356,6 +356,12 @@ uses the three words only in these meanings:
   copied into the project; the checksum is a job (§7.13), a moved file is linked again only when its checksum
   matches, and a copy for sharing keeps no absolute path from it. A movie with no row reads as one made from
   `/movies`, its checksum not calculated (ADR-0140).
+- **`/calibration_windows`** (table, `schema_version` 4) — the **calibration window** of a trace, the frames whose
+  acceptor-bleach step is the γ evidence, kept apart from its `analysis_window` (G03 note 03). Append-only, the
+  latest row of a molecule holds; a molecule with no row has the default from its `frame_range` and
+  `bleach_frames`, so an older store keeps its γ. An analysis-window edit in ANALYSIS_READY returns to
+  CORRECTED_REVIEW and leaves the γ evidence alone; a calibration-window edit is *calibration evidence changes*
+  (ADR-0156).
 - **`/idealization/{model}`** — state path, levels (means), transition matrix, dwell table, and model evidence
   (ELBO) per molecule, stamped with a **per-molecule provenance hash of the inputs the corrected-FRET was computed
   from** — the molecule's *effective applied* α and γ, the apparent-E toggle, the analysis-window bounds, and the
@@ -373,7 +379,7 @@ uses the three words only in these meanings:
   laser power, date, replicate) + free tags; auto-parsed from filename (validation mandatory). **Condition identity
   key** = the chemistry/optics tuple **(construct/variant, dye, ligand + concentration, buffer, temperature, laser
   power)**; `date`, `replicate`, and source file deliberately **vary within** a condition. Laser power is part of
-  the key because it scales the intensities that feed α and γ. α is scoped **per-condition**; there is no separate finer "session" scope. **Validation is referential:** a
+  the key because it scales the intensities that feed α and γ. α and γ are estimated **per condition inside the project**: inside one project file there is no scope finer than the condition (no per-movie, per-day or "session" key), and a condition that spans several project files has one estimate in each file ([ADR-0158](adr/0158-leakage-and-gamma-are-estimated-per-condition-inside-the-project.md)). **Validation is referential:** a
   molecule's `condition_id` is valid only when it resolves to a `/conditions` row built from that key, so two movies
   share a condition iff their key fields match. When two movies meant to be one condition parse to slightly
   different strings, the default is **keep-separate**, with an explicit human-confirmed **merge at M4** (re-keying
@@ -550,9 +556,12 @@ application:
   profile carries them, so the two routes keep the parity of §7.11.
 
 The milestone *M15 - Trace extraction section* carries this requirement, and its description embeds the §9.3 bar as
-its checklist. Until that milestone closes, `tether extract` and `tether batch` (§7.11) are the only routes from a
-new movie to a `.tether`; the application opens, curates and analyzes the result, and imports a Deep-LASI
-acquisition (§7.8), but it does not extract. §9.6 carries the criterion.
+its checklist. The application already makes a new `.tether` from a movie: **Extract…** on the extraction page of
+the Prepare section runs the same `extract` service command as `tether extract` (§7.11, ADR-0100) into a new
+project. It also opens, curates and analyzes the result, and imports a Deep-LASI acquisition (§7.8). The issues of
+M15 still carry the rest: publishing into the open project ([#352](https://github.com/bioedca/tether/issues/352)),
+the background run with cancel ([#354](https://github.com/bioedca/tether/issues/354)) and the recorded evidence run
+of the §9.3 bar. §9.6 carries the criterion.
 
 ### 7.2 FR-CORRECT — Corrections & FRET computation
 
@@ -1287,7 +1296,9 @@ boundary is explicit: a retry keeps a draft and never publishes it. N5 (§2.2) s
   **No synthetic-data simulator is shipped** (N2). Oracles (a) and (b) compare against real labeled fixtures, and
   the headline leg of (c) against the kinSoftChallenge benchmark. Oracles (d), (e) and (g) also use synthesized
   known-truth inputs, which N2 allows in tests; §9.5 says what those inputs establish, and §9.6 carries the
-  real-data legs that no ADR accepts.
+  real-data legs that no ADR accepts. Together the seven oracles are **the validation suite**, defined in
+  [`docs/validation.md`](validation.md#the-validation-suite) with each oracle's tier, enforcing test, fixture and
+  §11.2 tolerance.
 - **NFR-FIXTURES — Test fixtures.** Because the lab holds redistribution rights, a small cropped UCKOPSB movie
   slice + a few molecules are committed for unit/CI; a **redistributable ≥ 50-molecule curated SMD**
   (`example-data/tmaven-model/model-source-smd-281mol.hdf5` — the 281-molecule population that
@@ -1409,22 +1420,22 @@ back from. A bar marked *not yet met* is listed in §9.6 with the open issue car
 | **Native extraction** (FR-EXTRACT, Appendix E) | Extraction vs Deep-LASI on the UCKOPSB pair meets the §9.2 extraction tolerance **(reframed — ADR-0022)**; the `TIRFdata` decode recovers coordinates + α/β/γ (Appendix B); native registration RMS residual ≤ 0.5 px vs the `.tmap`; the CLI produces a valid `.tether` headlessly. (M0.5's ≥ 95% recall leg was homed at M1 by [ADR-0011](adr/0011-home-extraction-recall-at-m1.md) and is the recall term of the reframed gate.) | M0.5(b), M1 |
 | **Extraction from the application** (FR-EXTRACT-UI, G6) | A fresh acquisition goes movie → `.tether` with no terminal (G6, §7.1). The evidence is a recorded run in which an operator with no terminal open makes a valid `.tether` from a raw movie and then appends a second movie to it, plus committed `pytest-qt` coverage of the extraction section, green headless on the required matrix (*not yet met*, §9.6). | M15 |
 | **Idealization & sidecar** (FR-IDEALIZE) | A headless vbFRET idealization reproduces tMAVEN's states on a known SMD within the frozen §11.2 idealization-parity tolerance (state count / means / Viterbi path / ELBO), and that §11.2 row is frozen with the measured numbers before any later parity sign-off (§9.2; the default row was re-frozen on the pinned tMAVEN build with every bound unchanged, ADR-0110); one-click vbFRET matches standalone tMAVEN within that tolerance (*not yet met* per trace: tMAVEN's per-trace step runs headless, but it does not reproduce across seeds on the pinned build, so no per-trace row is frozen and no test asserts one, §9.6); consensus VB-HMM and ebFRET reproduce standalone tMAVEN on the ≥ 50-molecule SMD within it (state levels + transition matrix + ELBO; the transition matrix against its own frozen ceiling, `$.transition_matrix`, ADR-0110); the exported SMD opens in tMAVEN's own loader. The **standalone-tMAVEN GUI** leg — the exported SMD opens in the standalone GUI with coordinate metadata intact, and the guided setup runs clean on ≥ 2 OSes (Windows + macOS/Linux) — was **(leg deferred — [ADR-0010](adr/0010-defer-cross-os-gui-handoff.md))** to M9 acceptance and is met: it passed on Windows 11 and Ubuntu on WSL2 on the locked sidecar environment ([cross-OS record](maintainers/standalone-tmaven-cross-os-record.md), #543). | M0.5(a), M2, M6 |
-| **Round-trip browser & curation** (FR-ROUNDTRIP) | Select-trace→camera-jump and click-spot→trace both work across ≥ 2 movies (*not yet met*, §9.6); every accept/reject writes a `/labels` row; headless: the MVP histogram reproduces from the API. | M2 |
-| **Multi-movie project** (§5) | One `.tether` holds many movies, as the M2 multi-movie round-trip browser assumes: a second movie appends into an existing project under its writer lock (*not yet met*, §9.6). | M2 |
+| **Round-trip browser & curation** (FR-ROUNDTRIP) | Select-trace→camera-jump and click-spot→trace both work across ≥ 2 movies (met in the application: #1328); every accept/reject writes a `/labels` row; headless: the MVP histogram reproduces from the API. | M2 |
+| **Multi-movie project** (§5) | One `.tether` holds many movies, as the M2 multi-movie round-trip browser assumes: a second movie appends into an existing project under its writer lock (met: #1119). | M2 |
 | **File lifecycle** (FR-CONCURRENCY) | The single-writer lock (wall-clock stale-timeout) prevents a second writer, steal-lock recovers, and a cross-machine lock / stale / steal case is exercised. | M2 |
 | **Corrections** (FR-CORRECT, Appendix B) | A pure-FRET dataset with no donor-only sample and < `min_qualifying_traces` valid factors **falls to apparent E with a banner, never computes a factor from too few traces and never applies a NaN factor** (a withheld factor is stored as the NaN sentinel, [glossary](glossary.md)); changing a correction flags only the affected molecules' dependent idealizations STALE and excludes them from TDP (a γ-median shift re-stales fallback molecules only, an α-median shift the whole cohort, §5.1). Per-channel first-bleach detection **(reframed — [ADR-0026](adr/0026-photobleach-detection-and-window-default.md))**: reference-formula parity with tMAVEN's photobleaching model plus recovery of a synthesized known step within the §11.2 ±2-frame tolerance — the `.mat` `pacc`/`pdon` field is a constant (60 for every molecule), not ground truth. The **conjunctive §11.2 leakage-α validation band** (Tether's donor-only α vs its own post-acceptor-bleach-tail α, matched gates, same FRET dataset: relative-median difference ≤ 20% **and** both medians ∈ 0.05–0.2, §7.2) is a `workstation` check on the lab's Cy3-only donor-only acquisition against the pooled tail α of the FRET series it calibrates ([ADR-0133](adr/0133-the-leakage-band-runs-on-the-donor-only-sample-and-the-gamma-leg-stays-withheld.md)); it is met: the run of 2026-11-19 recorded a donor-only α of 0.120 (89 of 91 molecules) against a pooled tail α of 0.101 (260 of 971), a relative difference of 17.0 %. Withheld under §9.1 item 8: **γ agreement with the Deep-LASI median within the §11.2 γ-agreement tolerance** (default ±10%) on a shared frame set derived from Deep-LASI's own per-frame classification (estimator-isolated; the §11.2 level windows) plus a looser end-to-end CI-overlap check — no available Deep-LASI file holds Deep-LASI's per-molecule γ or its per-frame classification ([ADR-0028](adr/0028-gamma-acceptor-bleach-step-estimator.md), [ADR-0133](adr/0133-the-leakage-band-runs-on-the-donor-only-sample-and-the-gamma-leg-stays-withheld.md)); *not yet met* and carried in §9.6. Corrections are a first-class surface of the application (*not yet met*, §9.6). | M3 |
 | **Batch runner** (FR-BATCH) | The batch runner **(i)** isolates a deliberately corrupt movie (continue-on-error) while the rest complete, **(ii)** resumes after a killed movie via per-stage checkpoint, and **(iii)** emits an end-of-run summary naming the failed movie — exercising sidecar timeout/restart. | M3 |
 | **Performance** (NFR-PERF) | The §8 targets — per-trace render+navigate ≈ 100 ms; a ~100-movie condition completes extraction + correction + idealization overnight; a bounded `.tether` size per condition — verified as a light gate over slice-scaled envelopes, not an SLA matrix ([ADR-0032](adr/0032-nfr-perf-budget-verification.md)). | M3 |
-| **Annotation & conditions** (FR-ANNOTATE) | A condition aggregates molecules across ≥ 2 files; category edits persist (*not yet met* from the application, §9.6); provisional `condition_id` values are confirmed or corrected via the validation UI; a mis-parsed `condition_id` re-keys all affected molecules transactionally with an audit entry, and merges are keep-separate-by-default + human-confirmed (§5.1). | M4 |
+| **Annotation & conditions** (FR-ANNOTATE) | A condition aggregates molecules across ≥ 2 files; category edits persist (met from the application: #1271); provisional `condition_id` values are confirmed or corrected via the validation UI; a mis-parsed `condition_id` re-keys all affected molecules transactionally with an audit entry, and merges are keep-separate-by-default + human-confirmed (§5.1). | M4 |
 | **Curation ranking** (FR-ML) | Reloading the saved model on a held-out (prequential) new video improves **precision@k** (k ≈ 20–50) over the file-order baseline by ≥ the agreed ship-bar (default ≥ 10 pts, §11.2), holding on the median across the condition's videos (evidenced on synthetic stores only: the uplift on real labelled videos is withheld and *not yet met*, §9.6, ADR-0114; the §8 NFR-VALID (d) leave-one-video-out protocol is reported beside the gate at the same bar); never-auto-drop is verified as a permutation invariant; active learning surfaces informative traces; the model file is portable across experiment files; a **weight-decay test** confirms a provisional label's effective weight drops below a stated fraction (e.g. < 0.2·w₀) after K human labels (decay law §7.5/§11.2); a **drift-flag test** confirms a deliberately mismatched source/target condition raises the advisory while a matched pair does not; and a **two-curator split-and-merge test** confirms split-file labels merge back on `molecule_key` with weights recomputed centrally and human-vs-human conflicts surfaced (§7.10). | M5 |
-| **Analysis suite** (FR-ANALYZE, Appendix C) | Each of the seven plot types renders from real data and visually matches its tMAVEN counterpart (D1, the per-trace viewer, has no visual oracle and matches by layout and convention, as [the parity gallery](analysis/parity-gallery.md) records) — and is reachable from the application (*not yet met*, §9.6); TDP uses only fresh idealizations; all exports carry provenance stamps. | M6 |
-| **Analysis catalogue** (FR-ANALYZE, N3, Appendix C) | Every result type that `tether.analysis` computes (the native catalogue of Appendix C) renders to a figure that exports as vector PDF/SVG + PNG with its provenance stamp, and is reachable from the application (*not yet met*, §9.6). That includes a renderer for each of the five result types with none: the per-condition overlay, the post-synchronized A2 heatmap (A2b), the alpha shape, the k-vs-RMSE elbow and the anticorrelation events. The tMAVEN parity claim stays with the seven Appendix C types of the *Analysis suite* bar; no other result type carries one. | M17 |
+| **Analysis suite** (FR-ANALYZE, Appendix C) | Each of the seven plot types renders from real data and visually matches its tMAVEN counterpart (D1, the per-trace viewer, has no visual oracle and matches by layout and convention, as [the parity gallery](analysis/parity-gallery.md) records) — and is reachable from the application (met: #1377); TDP uses only fresh idealizations; all exports carry provenance stamps. | M6 |
+| **Analysis catalogue** (FR-ANALYZE, N3, Appendix C) | Every result type that `tether.analysis` computes (the native catalogue of Appendix C) renders to a figure that exports as vector PDF/SVG + PNG with its provenance stamp, and is reachable from the application (met: #1088, #1377). That includes a renderer for each of the five result types with none: the per-condition overlay, the post-synchronized A2 heatmap (A2b), the alpha shape, the k-vs-RMSE elbow and the anticorrelation events. The tMAVEN parity claim stays with the seven Appendix C types of the *Analysis suite* bar; no other result type carries one. | M17 |
 | **Plot composition** (FR-PLOT) | A plot is composed from two series made from two saved selections and exports to PDF, with the parameters of each series in its provenance; the saved composition opens again to the same layer list; and `tether plot` renders it to the same figure data and provenance as the application, with no display. The evidence is a recorded run plus committed `pytest-qt` coverage of the plot builder, green headless on the required matrix (*not yet met*, §9.6). | M17 |
 | **Legacy import** (FR-LEGACY) | A full Deep-LASI acquisition reconstructs into a round-trip-ready project from `.tdat` or `.mat` coordinates; curated subset and categories survive; the intensity-match cross-check passes on the SMD subset. | M7 |
 | **Deep add-on** (FR-ML) | A deep classifier trains on the shared label store and is optional: the CPU base app is unaffected (§9.1 item 5). | M8 |
 | **Kinetics** (§8 NFR-VALID (c)) | Kinetics on the named kinSoftChallenge dataset fall within that dataset's reported inter-tool spread (§11.2) — **advisory**, never a gate (§9.5). | M8 |
 | **Packaging & pre-release** (NFR-PKG, §12.7) | The installers install clean on Windows + Mac + Linux with the trimmed/pinned sidecar bundled (no install-time git/network; `biasd` omitted); docs build in CI; the §12.7 release pipeline (3-OS installers + frozen `conda-lock` + SBOM + attestation + changelog) is proven end to end on pre-release `v1.0.0-rcN` tags, which skip the docs publish by design; the versioned docs site deploys through a manual `docs.yml` dispatch; and ADR-0010's deferred standalone-tMAVEN GUI leg is discharged, since that ADR makes it part of M9 acceptance (met: [cross-OS record](maintainers/standalone-tmaven-cross-os-record.md), #543). No stable tag is cut by this row. | M9 |
-| **Stable release acceptance** (NFR-PKG, §12.7) | The validation suite (§9.5) runs end to end, with its evidence bound to the release commit; the installers pass on three clean machines; then a signed `v1.0.0` tag drives the §12.7 release pipeline reproducibly, including the docs deploy that pre-release tags skip. The tag signature is the release's provenance; it is **not** OS code-signing, which 1.0 does not ship ([ADR-0059](adr/0059-ship-v1-unsigned-with-provenance-as-the-integrity-anchor.md)). | the release-acceptance milestone, M18 (§12.10) |
+| **Stable release acceptance** (NFR-PKG, §12.7) | The validation suite ([`docs/validation.md`](validation.md#the-validation-suite), summarized in §9.5) runs end to end, with its evidence bound to the release commit; the installers pass on three clean machines; then a signed `v1.0.0` tag drives the §12.7 release pipeline reproducibly, including the docs deploy that pre-release tags skip. The tag signature is the release's provenance; it is **not** OS code-signing, which 1.0 does not ship ([ADR-0059](adr/0059-ship-v1-unsigned-with-provenance-as-the-integrity-anchor.md)). | the release-acceptance milestone, M18 (§12.10) |
 
 ### 9.4 Fixture policy
 
@@ -1454,14 +1465,14 @@ that table, which would drift.
 
 The seven validation oracles (a)–(g) of §8 NFR-VALID are, together, **the validation suite** that §9.3's *Stable release
 acceptance* bar and §12.10 require to "run end to end". **This table is a summary, not a second definition.** The
-suite's tier table lives in [`docs/validation.md`](validation.md#how-to-read-the-tiers), which also transcribes each
-oracle's enforcing tests and measured numbers; where the two differ, `docs/validation.md` governs. Making that table
-the normative definition, with the fixture column harvested here from the retired ledger's §2.3 (oracle → fixture →
-tolerance), is release-acceptance work owned by its GitHub milestone.
+suite is defined in [`docs/validation.md`](validation.md#the-validation-suite): its tier table, its four groups (every
+pull request; the gated, large and deep tiers; forced for the tag; recorded manual runs for the tag) and, for each
+oracle, the tier, the enforcing test, the fixture and the §11.2 tolerance. The page also transcribes each oracle's
+measured numbers; where the two differ, `docs/validation.md` governs.
 
 | Oracle | What it checks | Headline assertion runs in | Also on the required matrix | Fixture | Tolerance and evidence artifact | Standing |
 |---|---|---|---|---|---|---|
-| **(a)** Extraction vs Deep-LASI | recall, donor intensity Pearson, registration RMS | `large` — the headline leg **skips on every runner** (the ≈ 0.9 GB movie is on none), so its numbers come from a local run of the enforcing test `tests/test_oracle.py::test_extraction_meets_m1_acceptance_on_uckopsb` with `TETHER_UCKOPSB_DIR` set, which supplies the `.tdat` detector settings and the 2 px gate (recorded in ADR-0022; `scripts/run_m1_oracle.py` reproduces the same configuration as a one-shot report, [#555](https://github.com/bioedca/tether/issues/555)) | scorer unit tests, the committed 4-molecule slice, the registration RMS gate (`tests/test_register.py::test_native_fit_reproduces_tmap_within_tolerance`; the headline run imports the `.tmap`, so its RMS is not applicable) | UCKOPSB pair (gated full movie + committed slice) | the §9.2 extraction gate (reframed — ADR-0022); constants in `src/tether/project/oracle.py` | gate; evidence is a recorded run until a runner holds the movie |
+| **(a)** Extraction vs Deep-LASI | recall, donor intensity Pearson, registration RMS | `workstation` — the ≈ 0.9 GB movie is on no runner, so the scheduled task on the maintainer's workstation runs the enforcing test `tests/test_oracle.py::test_extraction_meets_m1_acceptance_on_uckopsb` ([ADR-0071](adr/0071-private-data-checks-run-from-a-workstation-task.md), [#699](https://github.com/bioedca/tether/issues/699)); the first numbers came from a local run of the same test with `TETHER_UCKOPSB_DIR` set, which supplies the `.tdat` detector settings and the 2 px gate (recorded in ADR-0022; `scripts/run_m1_oracle.py` reproduces the same configuration as a one-shot report, [#555](https://github.com/bioedca/tether/issues/555)) | scorer unit tests, the committed 4-molecule slice, the registration RMS gate (`tests/test_register.py::test_native_fit_reproduces_tmap_within_tolerance`; the headline run imports the `.tmap`, so its RMS is not applicable) | UCKOPSB pair (gated full movie + committed slice) | the §9.2 extraction gate (reframed — ADR-0022); constants in `src/tether/project/oracle.py` | gate; evidence is a recorded run until a runner holds the movie |
 | **(b)** Idealization parity vs tMAVEN | state count, state means, Viterbi path, ELBO; transition matrix (consensus VB-HMM, ebFRET) | `sidecar` — required, but **path-filtered**: it fits only when a pull request touches an idealization path | the frozen artifact checked against its own recorded evidence | `tests/fixtures/smd_4mol.hdf5`; LFS `smd_281mol.hdf5` + `model_281mol.hdf5` | `schema/parity_tolerance.json` (`$.tolerance`; ebFRET `$.tolerance_by_method.ebhmm`, ADR-0043; `$.transition_matrix`, ADR-0110); per-trace vbFRET is not yet evidenced (§9.6); the ebFRET gate fits two fixed seeds, so it gives one answer per commit ([#311](https://github.com/bioedca/tether/issues/311), ADR-0075) | gate |
 | **(c)** Kinetics vs kinSoftChallenge | 2-state rate constants vs the inter-tool spread | `large`, **advisory** | reference loader + synthetic rate recovery | LFS `tests/fixtures/large/kinsoft_sim.hdf5` | `schema/kinsoft_reference.json` (≤ 12% relative deviation per rate, [ADR-0048](adr/0048-kinsoft-kinetics-oracle.md)) | advisory, never a gate |
 | **(d)** Ranker held-out cross-validation | prequential and leave-one-video-out precision@k uplift over file order, median across videos (ADR-0114) | required matrix | yes (synthetic stores only) | synthetic separable multi-video and programmatic stores (no ADR accepts them; §9.6) | `DEFAULT_SHIP_BAR_PTS = 10.0` in `src/tether/ml/prequential.py`, for both protocols; the real-video uplift leg is withheld, no curated labelled set exists (ADR-0114, §9.6) | gate on the prequential protocol; the real-data leg is *not yet met* |
@@ -1481,7 +1492,7 @@ so §9.6 carries it as not yet validated on real data.
 **What "runs end to end" means.** Every *gate* row has passing evidence bound to the release commit, and (c) may be
 recorded advisory; no other oracle may. Binding that evidence (one artifact per oracle naming the commit it was
 produced at, a forced full `sidecar` run on the release commit so the path filter cannot report a pass without
-fitting, and the recorded local run for (a)) is release-acceptance work owned by the same milestone. Oracle (b)
+fitting, and the recorded local run for (a)) is release-acceptance work owned by the release-acceptance milestone. Oracle (b)
 binds only once [#311](https://github.com/bioedca/tether/issues/311) is closed, with the ebFRET band made
 deterministic or re-derived and never widened to fit (the observed miss was Viterbi 0.7568 against the frozen 0.9034
 floor), and the gate is shown green on consecutive runs on one commit; a single passing fit cannot be cherry-picked. A change to an
@@ -1503,27 +1514,18 @@ it, *From* gives the §7 clause (or the goal or use case) that states it.
 
 | Criterion | From | Carried by |
 |---|---|---|
-| Select-trace→camera-jump and click-spot→trace both work across ≥ 2 movies, in the shipped application | M2 | [#357](https://github.com/bioedca/tether/issues/357) (the movie panel it drives: [#356](https://github.com/bioedca/tether/issues/356)) |
 | Corrections as a surface of the application: the correction pass over the open project, the §7.2 total-failure banner with both recovery actions, and an apparent/corrected toggle | M3 | [#360](https://github.com/bioedca/tether/issues/360), [#361](https://github.com/bioedca/tether/issues/361), [#362](https://github.com/bioedca/tether/issues/362) |
-| Category (and analysis-window) edits made in the application persist to the project | M4 | [#359](https://github.com/bioedca/tether/issues/359) (the setters it writes through: [#358](https://github.com/bioedca/tether/issues/358)) |
-| Every plot renders from the application — each Appendix C type reachable from the GUI, not only from the API | M6 | [#374](https://github.com/bioedca/tether/issues/374) |
-| Every result type of the native catalogue renders and is reachable from the application (N3 as amended). Two of the renderers it lacks are §7.7 clauses that were unmet before the amendment: the per-condition overlays of the FRET histogram, and the alpha-shape and k-vs-RMSE-elbow half of the raw FRET cloud | §7.7; M17 | [#370](https://github.com/bioedca/tether/issues/370) (the five renderers), [#374](https://github.com/bioedca/tether/issues/374) (the route from the application) |
-| A plot is composed from series of saved selections, saved, opened again and exported from the application, and `tether plot` renders a saved composition (FR-PLOT). Today the application draws one population histogram, and no composition exists | M17; §7.7, §7.9 | the plot builder: [#373](https://github.com/bioedca/tether/issues/373), [#374](https://github.com/bioedca/tether/issues/374), [#377](https://github.com/bioedca/tether/issues/377); the command: [#659](https://github.com/bioedca/tether/issues/659) |
-| The multi-movie project: a second movie appends into an existing `.tether` | M2 | [#347](https://github.com/bioedca/tether/issues/347) |
+| A plot is composed from series of saved selections, saved, opened again and exported from the application, and `tether plot` renders a saved composition (FR-PLOT). Today the Analyze section draws any plot of the catalogue over a layer list of named series, but a composition cannot be saved, opened again or exported from the application, and no `tether plot` command exists | M17; §7.7, §7.9 | saved and opened again: [#1438](https://github.com/bioedca/tether/issues/1438); exported: [#377](https://github.com/bioedca/tether/issues/377); the command: [#659](https://github.com/bioedca/tether/issues/659) (the plot builder itself: [#373](https://github.com/bioedca/tether/issues/373), [#374](https://github.com/bioedca/tether/issues/374), closed) |
 | The ranker pre-sorts a movie's traces when the movie opens in the application, and the application shows each trace's feature values next to it. The M5 *Curation ranking* bar was met on library evidence alone; no bar named the feature values | M5; §7.5 | [#639](https://github.com/bioedca/tether/issues/639) |
 | The per-condition model in the application's UC3 loop: loaded when a video opens, warm-start-retrained at the video boundary and saved. The M5 bar's reload and portability legs were met on library evidence alone | M5 | [#640](https://github.com/bioedca/tether/issues/640) (the model's `/models` reference and owner-curator lock: [#561](https://github.com/bioedca/tether/issues/561)) |
 | "Find traces like these", from the application | §7.5 | [#641](https://github.com/bioedca/tether/issues/641) |
 | The active-learning "recommended next" badge in the application. The M5 bar's active-learning leg was met on library evidence alone | M5 | [#642](https://github.com/bioedca/tether/issues/642) |
 | Opt-in threshold-reject with confirmation and undo, and the visible rejected bin with its toggleable filter, in the application | §7.5 | [#643](https://github.com/bioedca/tether/issues/643) |
 | Seeding a condition's model from another condition in the application, with the advisory drift flag. The M5 bar's drift-flag test was met on library evidence alone | M5 | [#644](https://github.com/bioedca/tether/issues/644) |
-| The steal-lock override with typed confirmation, and stale-lock recovery, in the application. The M2 *File lifecycle* bar was met on library evidence alone | M2 | [#626](https://github.com/bioedca/tether/issues/626) |
 | Curating into a split file of a locked project, and the owner's merge-back of its labels, from the application. The M5 bar's two-curator split-and-merge test was met on library evidence alone | M5 | [#637](https://github.com/bioedca/tether/issues/637) |
-| "All bindings are rebindable": the application loads the saved keymap and lets the user change a binding (the library keymap is rebindable; the application starts from the defaults) | §7.3 | [#635](https://github.com/bioedca/tether/issues/635) |
-| The fully user-editable per-condition category list, in the application: add, rename and remove categories, and show their names (the M4 "category edits persist" row above is assignment, not the list) | §7.6 | [#633](https://github.com/bioedca/tether/issues/633) |
 | Free tags on molecules and conditions, in the application | §7.6 | [#634](https://github.com/bioedca/tether/issues/634) |
-| Idealization of the project from the application, with a manual state-count override (the application fits only the selected molecule, with no state-count choice) | §7.4, §3.2 | [#625](https://github.com/bioedca/tether/issues/625) |
 | A condition pooled across the projects that hold it, in a plot. The M4 *Annotation & conditions* bar aggregates a condition across the movie files of one project, which the library meets | §7.6, UC3 | [#934](https://github.com/bioedca/tether/issues/934) (the plot it feeds: [#371](https://github.com/bioedca/tether/issues/371)) |
-| A fresh acquisition goes movie → `.tether` with no terminal: extraction from the application (FR-EXTRACT-UI). Today only `tether extract` and `tether batch` make a `.tether` from a new movie | M15; §7.1, G6 | the issues of milestone [M15 - Trace extraction section](https://github.com/bioedca/tether/milestone/17); the extraction section itself is [#350](https://github.com/bioedca/tether/issues/350) |
+| A fresh acquisition goes movie → `.tether` with no terminal: extraction from the application (FR-EXTRACT-UI). Today **Extract…** on the extraction page makes a new `.tether` from a movie with the same command as `tether extract`, but it does not yet publish into the open project ([#352](https://github.com/bioedca/tether/issues/352)) or run in the background with cancel ([#354](https://github.com/bioedca/tether/issues/354)), and no evidence run is recorded | M15; §7.1, G6 | the issues of milestone [M15 - Trace extraction section](https://github.com/bioedca/tether/milestone/17); the extraction section itself is [#350](https://github.com/bioedca/tether/issues/350) |
 | The overnight batch of many movies without a terminal: a multi-movie queue in the application. The M3 *Batch runner* bar was met by the library and the `tether batch` command | M3; UC7, G6 | [#645](https://github.com/bioedca/tether/issues/645) |
 | Per-trace vbFRET parity against a frozen tolerance. tMAVEN's per-trace step now runs headless, but on the pinned build it makes one random start per state count and does not reproduce across seeds (worst state-count agreement 0.0 over 20 fits per small fixture), so no row is frozen; a row needs a fit that reproduces, for example best-of-N restarts per state count (ADR-0110) | M2 | [#949](https://github.com/bioedca/tether/issues/949) |
 | The ranker's precision@k uplift over file order measured on real labelled videos, not only synthetic stores — withheld: no curated multi-video project with accept/reject labels exists yet (ADR-0114). Oracle (d) is evidenced only on a synthetic multi-video store, which no ADR accepts (N2, §9.5) | M5 | [#1100](https://github.com/bioedca/tether/issues/1100) |
@@ -1536,24 +1538,22 @@ missed. Each row leaves this table in the pull request that meets it. *In `v1.0.
 
 | Requirement | In `v1.0.0` | Carried by |
 |---|---|---|
-| FR-WORKFLOW-1, -2: four sections, guided mode and direct navigation | yes | [#897](https://github.com/bioedca/tether/issues/897) |
-| FR-WORKFLOW-3: resume at the saved stage; `tether status` | yes | [#896](https://github.com/bioedca/tether/issues/896), [#628](https://github.com/bioedca/tether/issues/628) |
-| FR-WORKFLOW-4: a disabled control names the missing prerequisite | yes | [#898](https://github.com/bioedca/tether/issues/898) |
-| FR-WORKFLOW-5: checkpointed background jobs for every stage | yes | [#895](https://github.com/bioedca/tether/issues/895), [#343](https://github.com/bioedca/tether/issues/343) |
-| FR-WORKFLOW-6: the dependency graph and the stale rules | yes | [#893](https://github.com/bioedca/tether/issues/893), [#895](https://github.com/bioedca/tether/issues/895) |
-| FR-WORKFLOW-7 and §7.11: Qt-free service commands, the parity rule and the parity test | yes | [#892](https://github.com/bioedca/tether/issues/892) |
-| §7.11: `tether run` recipes, and the application saves a recipe | yes | [#899](https://github.com/bioedca/tether/issues/899) |
+| FR-WORKFLOW-1, -2: four sections, guided mode and direct navigation. Met for three sections (#1330); the Deposit section is registered but hidden until its content lands | yes | [#956](https://github.com/bioedca/tether/issues/956) |
+| FR-WORKFLOW-4: a disabled control names the missing prerequisite. Met for each stage (#1366); five controls still on the ratchet list of `tests/test_gui_requirements.py` name none: *Time axis in seconds* (carried by #941), and *Movie*, *Add selection* and *Remove* with no project open (no open issue carries these yet) | yes | [#941](https://github.com/bioedca/tether/issues/941) |
+| FR-WORKFLOW-5: checkpointed background jobs for every stage. The job coordinator (#1167) and the task service (#1183) exist; extraction from the application, model-scan fits and the upload do not run as stored jobs | yes | [#354](https://github.com/bioedca/tether/issues/354), [#645](https://github.com/bioedca/tether/issues/645), [#937](https://github.com/bioedca/tether/issues/937), [#956](https://github.com/bioedca/tether/issues/956) |
+| FR-WORKFLOW-6: the dependency graph and the stale rules. The graph and its rules are in the library (#1053, #1167); only a new trace generation writes stale marks, and the calibration-window and analysis-set rules have no input yet | yes | [#928](https://github.com/bioedca/tether/issues/928), [#934](https://github.com/bioedca/tether/issues/934) |
+| FR-WORKFLOW-7 and §7.11: Qt-free service commands, the parity rule and the parity test. The registry, its parity test and the ratchet exist (#1058) for six commands; the other actions of the application still call the core, and the review report (card B4) is not written | yes | [#913](https://github.com/bioedca/tether/issues/913), [#914](https://github.com/bioedca/tether/issues/914), [#1437](https://github.com/bioedca/tether/issues/1437), [#930](https://github.com/bioedca/tether/issues/930), [#931](https://github.com/bioedca/tether/issues/931) |
+| §7.11: `tether run` recipes, and the application saves a recipe. `tether run` and *Save as recipe* exist (#1279), but the application saves only stored jobs, and its own extraction stores none | yes | [#354](https://github.com/bioedca/tether/issues/354) |
 | §7.11: the same recipe from the application and the command line gives equal stores | yes | [#900](https://github.com/bioedca/tether/issues/900) |
-| §7.11: a step that needs a person stops a batch run, or a recipe policy approves it (card B1) | yes | [#894](https://github.com/bioedca/tether/issues/894) |
-| FR-WORKFLOW-8: channel layouts, two-file acquisitions, the geometry recipe, missing metadata, the source registry | yes | [#908](https://github.com/bioedca/tether/issues/908), [#909](https://github.com/bioedca/tether/issues/909), [#910](https://github.com/bioedca/tether/issues/910), [#911](https://github.com/bioedca/tether/issues/911), [#912](https://github.com/bioedca/tether/issues/912) |
+| §7.11: a step that needs a person stops a batch run, or a recipe policy approves it (card B1). The stop and the policy work in `tether run` (#1279); no registered command has an approval step yet | yes | [#917](https://github.com/bioedca/tether/issues/917), [#930](https://github.com/bioedca/tether/issues/930), [#938](https://github.com/bioedca/tether/issues/938) |
+| FR-WORKFLOW-8: channel layouts, two-file acquisitions, the geometry recipe, missing metadata, the source registry. Each is in the library (#1055, #1402, #1280, #1052, #1351); a profile, a request or the application cannot yet give a movie pair, a geometry recipe or another adapter | yes | [#913](https://github.com/bioedca/tether/issues/913), [#914](https://github.com/bioedca/tether/issues/914), [#1437](https://github.com/bioedca/tether/issues/1437) |
 | FR-WORKFLOW-8: the import page and `tether import` | yes | [#913](https://github.com/bioedca/tether/issues/913), [#914](https://github.com/bioedca/tether/issues/914) |
 | FR-WORKFLOW-9: the map from a bead-slide video or one image, the map file asset, the mapping page, `tether map` | yes | [#915](https://github.com/bioedca/tether/issues/915), [#916](https://github.com/bioedca/tether/issues/916), [#917](https://github.com/bioedca/tether/issues/917), [#918](https://github.com/bioedca/tether/issues/918) |
 | FR-WORKFLOW-10: the aperture and background page with a trace preview, and the molecule count of each colocalization rule (§7.1) | yes | [#922](https://github.com/bioedca/tether/issues/922) |
-| §7.1: trace generations and the carried labels (card C5) | yes | [#921](https://github.com/bioedca/tether/issues/921), [#923](https://github.com/bioedca/tether/issues/923) |
-| §7.2: the correction states of G03 | yes | [#925](https://github.com/bioedca/tether/issues/925) |
+| §7.2: the correction states of G03. The state machine is stored in the project (#1237); no route of the application or the command line sends the events that a person makes (confirm α, approve, apply a correction version, finish review) | yes | [#926](https://github.com/bioedca/tether/issues/926), [#929](https://github.com/bioedca/tether/issues/929), [#930](https://github.com/bioedca/tether/issues/930), [#931](https://github.com/bioedca/tether/issues/931) |
 | §7.2: the α record, the γ evidence table, calibration windows, frozen factor versions | yes | [#926](https://github.com/bioedca/tether/issues/926), [#927](https://github.com/bioedca/tether/issues/927), [#928](https://github.com/bioedca/tether/issues/928), [#929](https://github.com/bioedca/tether/issues/929) |
 | §7.2: the review pages and the *finish review* snapshot | yes | [#930](https://github.com/bioedca/tether/issues/930), [#931](https://github.com/bioedca/tether/issues/931) |
-| §7.2: a reason for each reject | yes | [#932](https://github.com/bioedca/tether/issues/932) |
+| §7.2: a reason for each reject. The store and the library record one (#1050); a reject from the application records no reason, and the threshold reason has no caller | yes | [#643](https://github.com/bioedca/tether/issues/643) |
 | §7.2: the apparent-E warning and the lead to the corrections (card C2) | yes | [#933](https://github.com/bioedca/tether/issues/933), [#604](https://github.com/bioedca/tether/issues/604) |
 | §7.4: model scan, the active fit, comparison in one score context, capabilities | yes | [#937](https://github.com/bioedca/tether/issues/937), [#938](https://github.com/bioedca/tether/issues/938), [#939](https://github.com/bioedca/tether/issues/939), [#940](https://github.com/bioedca/tether/issues/940) |
 | §7.4: rates in s⁻¹ only from a verified frame interval; residuals and uncertainty | yes | [#941](https://github.com/bioedca/tether/issues/941), [#942](https://github.com/bioedca/tether/issues/942) |
@@ -1562,7 +1562,7 @@ missed. Each row leaves this table in the pull request that meets it. *In `v1.0.
 | §7.7, §7.9: result snapshots; `tether set`, `tether scan`, `tether results` | yes | [#943](https://github.com/bioedca/tether/issues/943), [#944](https://github.com/bioedca/tether/issues/944) |
 | §7.4: the other tMAVEN modelers, with the mark "no parity evidence", and their parity evidence (card C3) | no | [#936](https://github.com/bioedca/tether/issues/936), [#948](https://github.com/bioedca/tether/issues/948), [#949](https://github.com/bioedca/tether/issues/949), [#950](https://github.com/bioedca/tether/issues/950) |
 | FR-WORKFLOW-9, -10: other registration methods; more detector modes | no | [#919](https://github.com/bioedca/tether/issues/919), [#924](https://github.com/bioedca/tether/issues/924) |
-| Appendix A: the vendor containers (card D1) | no | [#901](https://github.com/bioedca/tether/issues/901), [#902](https://github.com/bioedca/tether/issues/902), [#903](https://github.com/bioedca/tether/issues/903), [#904](https://github.com/bioedca/tether/issues/904), [#905](https://github.com/bioedca/tether/issues/905), [#906](https://github.com/bioedca/tether/issues/906), [#907](https://github.com/bioedca/tether/issues/907) |
+| Appendix A: the vendor containers (card D1). Each adapter reads its files (#1101, #1387, #1389, #1400, #1422, #1457, #1386); extraction reads TIFF, ND2, CZI and cellSens VSI only, and neither a request nor the application can choose an adapter | no | [#914](https://github.com/bioedca/tether/issues/914) |
 | FR-DEPOSIT-1 to -7: the deposit on Zenodo | no | [#951](https://github.com/bioedca/tether/issues/951), [#952](https://github.com/bioedca/tether/issues/952), [#953](https://github.com/bioedca/tether/issues/953), [#954](https://github.com/bioedca/tether/issues/954), [#955](https://github.com/bioedca/tether/issues/955), [#956](https://github.com/bioedca/tether/issues/956), [#957](https://github.com/bioedca/tether/issues/957), [#958](https://github.com/bioedca/tether/issues/958), [#959](https://github.com/bioedca/tether/issues/959) |
 
 ### 9.7 Milestone-label map
@@ -1651,6 +1651,9 @@ this section.
 - **Aggregation** of global correction factors defaults to the population **median**.
 
 ### 11.2 Default parameter values
+
+The rows that are tolerances of the validation oracles (a)–(g) of §8 NFR-VALID are mapped to their oracle, tier,
+enforcing test and fixture in [`docs/validation.md`](validation.md#the-validation-suite).
 
 | Parameter | Default | Source / rationale |
 |---|---|---|
@@ -1844,21 +1847,33 @@ are exportable as JSON, version-history-tracked, and layer cleanly):
 - **Require a pull request before merging.** Required approvals = **0** in the solo model; CI, the §12.4
   self-review checklist, and its review lane are the agent merge gates. **Dismiss stale approvals on new
   commits** is pre-enabled for scale-up.
-- **Require status checks to pass** + **require branches up to date** before merging (required checks listed in
-  §12.6).
+- **Require status checks to pass** before merging (required checks listed in §12.6). Branches are **not**
+  required to be up to date: the merge queue tests each candidate on top of `main`, as **How the solo dev
+  merges** below explains.
 - **Require signed commits** — enforces the SSH-verified identity (§12.1) on everything landing on `main`.
 - **Require linear history** — pairs with squash-merge (§12.2).
 - **Require conversation resolution before merging** — even solo, this forces resolving every self-review thread
   and every actionable finding from the required review lane before merge.
 - **Block force-pushes** and **block branch deletion** on `main`.
 
-**How the solo dev merges.** With 0 ruleset approvals, bioedca squash-merges only after the §12.4 review lane is
-complete on the exact head SHA and required checks are green on the current base. The binding is enforced by the
-merger, not the server: `main` carries no strict up-to-date rule, and **merge queue is unavailable** because it
-requires an organization-owned repository, so every merge passes an expected-head guard
-(`gh pr merge --squash --match-head-commit <full 40-char SHA>`). Dropping the strict rule is deliberate — with it,
-each merge invalidated every other open PR's checks and serialized merges at roughly one per ten minutes; the
-post-merge `sidecar / parity`, `ci` and `schema-guard` runs on `main` are what catch a semantic conflict instead.
+**How the solo dev merges.** With 0 ruleset approvals, a pull request merges only after the §12.4 review lane is
+complete on the exact head SHA, and only through the repository's own **merge queue**
+([ADR-0135](adr/0135-a-merge-queue-of-our-own-tests-each-pull-request-on-the-ones-ahead-of-it.md),
+[ADR-0159](adr/0159-every-merge-to-main-goes-through-the-merge-queue.md)). GitHub's merge queue needs an
+organization-owned repository, so the queue runs on GitHub Actions. Under explicit merge authority (per PR, or the standing authority of an approved sprint charter,
+ADR-0163) the merger joins it with the full 40-character head the clean review read and the squash message (the command is in
+`AGENTS.md` §Review).
+The queue refuses a join at any other head, tests each pull request on top of the ones ahead of it, and squash-merges
+with the API's `sha` pinned to that head, so the binding to the reviewed head holds. A commit the queue merges onto
+the `main` it tested has passed the required checks before it lands; one merged onto a `main` that moved, by the queue
+in the instant before its call or directly while the head carries `success`, has not, and the queue reports its own
+case after the merge (ADR-0135). `main` carries no strict up-to-date rule: the queue's candidate is what
+is tested. The ruleset requires the commit status **`merge-queue`**, accepted only from the queue's GitHub App, so
+GitHub refuses for everyone a direct merge of a head the queue has not passed; the maintainer adds that rule after
+ADR-0159 merges. A head the queue has just passed carries that status, so it can still be merged directly onto a
+`main` that moved; until #1565, also when the queue passed it but did not merge it (ADR-0159). A pull request the
+queue removes for a conflict or a failed check is fixed by its own worker, re-reviewed on the new head, and rejoins
+under the go-ahead it already had; one that failed for a cause outside it rejoins at the same head.
 **No standing "include administrators / bypass" exemption** — a rare genuine emergency uses a deliberate, logged
 temporary bypass, not a permanent admin exception.
 
@@ -1870,7 +1885,7 @@ names, commit convention, or CI jobs — only the approval count and the CODEOWN
 ### 12.4 Pull requests
 
 Small, **milestone-scoped** PRs are the unit of work (ideally one issue ↔ one PR ↔ one squash commit); WIP opens
-as a **draft PR** and cannot merge. The PR title is a Conventional-Commits string (§12.2) — it
+as a **draft PR** and cannot merge. A finished PR reaches `main` only through the merge queue (§12.3, ADR-0159). The PR title is a Conventional-Commits string (§12.2) — it
 becomes the squash commit and feeds the changelog. CodeQL remains enforced through code-scanning **default
 setup** and the ruleset's `code_scanning` rule, not as a named status check. Agent-authored PRs also follow the
 `AGENTS.md` §Review, recorded in ADR-0064: every PR requires substantive independent review, and the providers are
@@ -1884,8 +1899,9 @@ posted Codex review of the final head that reports nothing actionable is its gat
 that changes `AGENTS.md`, `CLAUDE.md` or this document — goes ready-for-review and takes **one standard Greptile review
 with no actionable comments, which is the metered gate before merge — and when that one-review cap is spent, a fresh
 posted Codex review of the final head closes the gate in its place, so a reviewed PR finishes on an unmetered read
-rather than on a maintainer (ADR-0065, as ADR-0069 and ADR-0142 amend it)**. Greptile has no queue. Tether's limit is
-its share of 45 credits a cycle plus what is left of a one-time grant of 50; when it is used, or cannot be read, a code
+rather than on a maintainer (ADR-0065, as ADR-0069 and ADR-0142 amend it)**. Greptile has no queue. Tether has priority on the
+whole seat of 50 credits a cycle, plus what is left of a one-time grant of 50 (ADR-0163, replacing ADR-0142's share
+of 45); when it is used, or cannot be read, a code
 pull request takes one CodeRabbit full review through the CodeRabbit queue instead, paced at one review an hour, until
 credits are added. Nothing stands in for a refused CodeRabbit, and Codex **shall not** stand in (ADR-0069). **`AGENTS.md` §Review is the operative statement of the conditions
 that close is subject to, and this document deliberately restates none of them** — `CONTRIBUTING.md`
@@ -1993,8 +2009,9 @@ tags, signing changes, and any new scientific claim or citation; everything else
 **All work is tracked as GitHub Issues**, linked by the `Closes #N` footer (§12.2) so the issue ↔ PR ↔ commit ↔
 FR/milestone chain is queryable.
 
-Concurrent automated work follows [ADR-0057](adr/0057-github-native-swarm-coordination.md): **GitHub is the
-coordinator and there is no coordinator agent.** New claims still originate only from authenticated
+Concurrent automated work follows [ADR-0057](adr/0057-github-native-swarm-coordination.md) as
+[ADR-0163](adr/0163-sprint-projects-run-with-a-coordinator-and-the-maintainer-decides-on-the-decision-desk.md)
+amends it: **GitHub is the source of truth for claims, queues and merges, and no agent bypasses it.** New claims still originate only from authenticated
 maintainer-approved `status:ready` scope, bound to the SHA-256 of the exact title/body snapshot approved — but the
 claim itself is one atomic `POST /git/refs` creating `agent/issue-N`, so ownership needs no election, no lease, no
 TTL and no heartbeat. Eligibility is a precondition of the claim, never a consequence of winning the race.
@@ -2004,14 +2021,25 @@ set), revalidated immediately before every authoritative write so a superseded w
 rather than silently applied. A scheduled CI reaper reclaims dead claims unattended — the failure mode that froze
 the ADR-0052 run was a lease that only a sleeping human could renew.
 
-Every agent is a peer: it claims one issue, works one isolated worktree/branch/PR, opens the review lane on a draft,
-and hands off. Auto-merge — bound to the reviewed head with `--match-head-commit` — is armed at the **end** of that
+Every worker is a peer: it claims one issue, works one isolated worktree/branch/PR, opens the review lane on a draft,
+and hands off. The join to the merge queue — bound to the reviewed head, §12.3 — is made at the **end** of that
 lane, never on the draft, since the mandatory review gate — CodeRabbit, or the Codex close
 when its cap is spent (ADR-0065) — is not a required check and nothing else would hold the merge. Completing the lane
 is **not** what authorises the arming: clearing the gate and having authority to merge are separate, the second is
-per-PR and explicit and is never inferred from the first, and a worker who finishes the lane without it records that
+per-PR or an approved charter's, explicit, and never inferred from the first, and a worker who finishes the lane without it records that
 the gate is satisfied and hands off. No agent waits on another, and no agent merges on another's
 behalf. ADR-0052's coordinator, leases, run records and guarded-merge monopoly are retired, not merely superseded.
+
+**Sprint projects** ([ADR-0163](adr/0163-sprint-projects-run-with-a-coordinator-and-the-maintainer-decides-on-the-decision-desk.md)).
+The maintainer may run the work as sprint projects: one coordinator agent and at most two worker threads on a
+charter of approved issues and a path fence, two sprints at a time with fences that do not overlap. The coordinator
+grooms, asks and dispatches; it never claims for a thread or bypasses a claim, a review or the queue. The maintainer
+decides on the [Decision Desk](https://claude.ai/artifact/YFzeXtajmtyLiBcoeNPdjF), and an answer binds to the exact
+issue hash or head its card names; the coordinator records an approved issue as the same approval marker above. An
+approved charter carries standing merge authority for its in-fence pull requests that clear the review lane, except
+a §5 schema change, a new ADR and the human sign-offs. Every push, merge, comment and approval on the repository goes
+through `bioedca` under the maintainer's authorization. `AGENTS.md` §Sprint projects and the Decision Desk is the
+operative statement.
 
 **Label taxonomy** (prefixed namespaces, so labels group and filter cleanly):
 
@@ -2081,8 +2109,9 @@ merged into the base lock and is exercised in a **separate job** so the base sta
 
 **3-OS matrix.** `os: [ubuntu-latest, macos-latest, windows-latest]` × **one pinned Python** (the lock's version,
 inside Numba's supported window — §4.1). Note `macos-latest` runners are now Apple Silicon (**arm64**), so
-`osx-arm64` is the CI-exercised mac platform; `osx-64` (Intel mac) is **locked-but-not-CI-tested** unless a
-`macos-13` leg is added. Under pin-and-hold the matrix is "tested-against" on a single Python, not
+`osx-arm64` is the CI-exercised mac platform; `osx-64` (Intel mac) is **not on the required matrix**: its installer
+is built and install-smoked on `macos-15-intel` (the `macos-13` runners are retired) by the advisory `packaging.yml`
+and the tag-triggered `release.yml`, a decision recorded in [`docs/validation.md`](validation.md#the-validation-suite). Under pin-and-hold the matrix is "tested-against" on a single Python, not
 a range; a "next-Python readiness" canary, if ever wanted, is added as a **non-required** `allow-failure` leg, not
 a second required pin.
 
@@ -2379,9 +2408,9 @@ movie-reader interface and registry ([#901](https://github.com/bioedca/tether/is
 | Multi-page TIFF | base environment (`tifffile`), as today | yes (implemented) | — |
 | ND2 | Python reader in the base environment | no | [#902](https://github.com/bioedca/tether/issues/902) |
 | CZI | Python reader in the base environment | no | [#903](https://github.com/bioedca/tether/issues/903) |
-| SIF | Python reader in the base environment | no | [#904](https://github.com/bioedca/tether/issues/904) |
-| SIRA | Python reader in the base environment, after the three above | no | [#905](https://github.com/bioedca/tether/issues/905) |
-| AVI, lossless files only | Python reader in the base environment, after the three above | no | [#906](https://github.com/bioedca/tether/issues/906) |
+| SIF, movies of raw counts only: a background-corrected or multi-track file is refused ([ADR-0150](adr/0150-tether-reads-sif-with-its-own-reader-and-only-raw-counts.md)); extraction reads these files ([#1497](https://github.com/bioedca/tether/issues/1497), [ADR-0149](adr/0149-extraction-reads-every-registered-reader-through-read-frames.md)) | Python reader in the base environment | no | [#904](https://github.com/bioedca/tether/issues/904), [#1497](https://github.com/bioedca/tether/issues/1497) |
+| SIRA, the current MASH-FRET layout only: the older headers and the 16-bit and offset-free layouts of MASH-FRET 1.003 are refused ([ADR-0152](adr/0152-tether-reads-sira-with-its-own-reader-and-only-the-current-layout.md)); extraction reads these files ([#1498](https://github.com/bioedca/tether/issues/1498), [ADR-0149](adr/0149-extraction-reads-every-registered-reader-through-read-frames.md)) | Python reader in the base environment, after the three above | no | [#905](https://github.com/bioedca/tether/issues/905), [#1498](https://github.com/bioedca/tether/issues/1498) |
+| AVI, lossless files only: uncompressed 8-bit or 16-bit gray; every codec (FFV1 and other lossless ones included) is refused ([ADR-0154](adr/0154-tether-reads-avi-with-its-own-reader-and-only-uncompressed-8-bit-gray.md), [ADR-0160](adr/0160-avi-also-reads-uncompressed-16-bit-gray-as-imagej-lays-it-out.md)); extraction reads these files ([#1499](https://github.com/bioedca/tether/issues/1499)) | Python reader in the base environment, after the three above | no | [#906](https://github.com/bioedca/tether/issues/906), [#1500](https://github.com/bioedca/tether/issues/1500), [#1499](https://github.com/bioedca/tether/issues/1499) |
 | `.vsi` and other containers | an optional isolated stack with Bio-Formats and Java | no | [#907](https://github.com/bioedca/tether/issues/907) |
 
 The test file of each format is a public sample file whose licence permits redistribution; for a format with no such

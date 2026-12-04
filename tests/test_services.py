@@ -54,22 +54,46 @@ _SAMPLE_ARGV: dict[str, list[str]] = {
     "extract": ["extract", "movie.tif", "-o", "out.tether"],
     "reextract": ["reextract", "p.tether", "movie.tif"],
     "batch": ["batch", "a.tif", "b.tif", "-d", "out"],
+    "import": ["import", "a.tif", "b.tif", "--into", "p.tether"],
     "idealize": ["idealize", "p.tether"],
     "map": ["map", "create", "beads.tif", "-o", "beads.npz"],
+    "map check": ["map", "check", "beads.npz", "movie.tif"],
+    "map show": ["map", "show", "beads.npz"],
     "approve": ["approve", "p.tether", "gamma.approve", "--subject", "c1", "--report", "r.json"],
+    "save-composition": [
+        "save-composition",
+        "c.json",
+        "--project",
+        "p.tether",
+        "--plot",
+        "population_raw_fret_cloud",
+        "--series",
+        "all",
+    ],
+    "open-composition": ["open-composition", "c.json"],
 }
 _SAMPLE_REQUIRED: dict[str, dict[str, Any]] = {
     "extract": {"movie": "movie.tif", "output": "out.tether"},
     "reextract": {"project": "p.tether", "movie": "movie.tif"},
     "batch": {"movies": ("a.tif", "b.tif"), "out_dir": "out"},
+    "import": {"movies": ("a.tif", "b.tif"), "into": "p.tether"},
     "idealize": {"project": "p.tether"},
     "map": {"source": "beads.tif", "output": "beads.npz"},
+    "map check": {"map_path": "beads.npz", "movie": "movie.tif"},
+    "map show": {"map_path": "beads.npz"},
     "approve": {
         "project": "p.tether",
         "step": "gamma.approve",
         "subject": "c1",
         "report": "r.json",
     },
+    "save-composition": {
+        "path": "c.json",
+        "project": "p.tether",
+        "plot": "population_raw_fret_cloud",
+        "series": ("all",),
+    },
+    "open-composition": {"path": "c.json"},
 }
 
 
@@ -78,7 +102,19 @@ _SAMPLE_REQUIRED: dict[str, dict[str, Any]] = {
 
 def test_the_registry_names_each_command_once_with_its_types() -> None:
     names = [entry.name for entry in services.COMMANDS]
-    assert names == ["extract", "reextract", "batch", "idealize", "map", "approve"]
+    assert names == [
+        "extract",
+        "reextract",
+        "batch",
+        "import",
+        "idealize",
+        "map",
+        "map check",
+        "map show",
+        "approve",
+        "save-composition",
+        "open-composition",
+    ]
     assert len(set(names)) == len(names)
     for entry in services.COMMANDS:
         assert issubclass(entry.request_type, base.Request)
@@ -119,10 +155,18 @@ def test_every_registered_command_has_a_command_line_route() -> None:
     subparsers = next(
         a for a in cli.build_parser()._actions if isinstance(a, argparse._SubParsersAction)
     )
-    names = [entry.name for entry in services.COMMANDS]
+    # The map commands are actions of one ``map`` subcommand (#918).
+    names = list(dict.fromkeys(entry.name.split()[0] for entry in services.COMMANDS))
     assert list(subparsers.choices)[: len(names)] == names
     # Recipe execution and project inspection use plain subcommands.
-    assert list(subparsers.choices)[len(names) :] == ["run", "info", "metadata", "export", "status"]
+    assert list(subparsers.choices)[len(names) :] == [
+        "run",
+        "info",
+        "metadata",
+        "export",
+        "apertures",
+        "status",
+    ]
 
 
 def test_a_registered_command_with_no_route_fails(monkeypatch) -> None:

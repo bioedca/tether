@@ -8,7 +8,10 @@ Deep-LASI ``.tmap``), sets the extraction options, and then:
 
 * **Preview** runs every stage of the headless stage preview
   ([`iter_extraction_stages`][tether.project.preview.iter_extraction_stages], #348) on a
-  background worker. The stage table shows the outcome of each stage, and the reason when a
+  background worker. It reads the movie through the extraction reader, so any movie that
+  **Extract…** reads previews too, and a movie it refuses gives the same message (#1415);
+  the movie on show stays open until the page clears the preview, previews another movie
+  or closes. The stage table shows the outcome of each stage, and the reason when a
   stage fails. The movie viewer then shows the detected spots and the control-point
   residuals, each as a [`MovieOverlay`][tether.gui.movie_panel.MovieOverlay] on the
   [`NapariMoviePanel`][tether.gui.movie_panel.NapariMoviePanel]; there is no new overlay type.
@@ -17,6 +20,10 @@ Deep-LASI ``.tmap``), sets the extraction options, and then:
   result of the advisory donor-side check (#646, ADR-0070): a warning with the evidence and
   the remedy when the halves look swapped, and a note otherwise. The check never changes the
   data and never blocks. Publishing into the open project is #352.
+* The **Apertures and background** view
+  ([`ApertureSection`][tether.gui.apertures.ApertureSection], #922) draws the signal aperture
+  and the background ring of every spot, marks the spots at an edge and the overlapping ones,
+  and shows the preview traces of the molecules the user selects, before the run.
 
 The options form has one row for each field of
 [`ExtractionFields`][tether.services.profile.ExtractionFields], the fields of an extraction
@@ -45,16 +52,17 @@ from tether.services import preview as preview_service
 if TYPE_CHECKING:
     from tether.gui.movie_panel import MovieOverlay
     from tether.gui.tasks import TaskOutcome
-    from tether.io.movie import MovieReader
     from tether.project.extract import ExtractOptions
     from tether.project.preview import ExtractionPreview
     from tether.services import ExtractResult
+    from tether.services.preview import PreviewMovie
     from tether.services.profile import ExtractionProfile
 
 __all__ = [
     "REGISTRATION_SOURCES",
     "VIEW_NAMES",
     "ExtractionSection",
+    "movie_filter",
     "preview_overlays",
 ]
 
@@ -66,7 +74,6 @@ _SOURCE_LABELS = {
     "tmap": "Deep-LASI .tmap",
 }
 _SOURCE_FILTERS = {"map-file": "Channel map (*.npz)", "tmap": "Deep-LASI map (*.tmap)"}
-_MOVIE_FILTER = "Movie (*.tif *.tiff);;All files (*)"
 _TETHER_FILTER = "Tether project (*.tether)"
 #: The interval of the main-thread poll of a running preview or extraction, in ms.
 _POLL_MS = 50
@@ -77,6 +84,20 @@ VIEW_NAMES = {
         "Control-point residuals (green: donor mapped by the fit, red: acceptor found)"
     ),
 }
+
+
+def movie_filter() -> str:
+    """Return the movie file filter of the page: every container extraction reads (#1415).
+
+    The patterns are the file suffixes of the readers in
+    [`EXTRACTED_CONTAINERS`][tether.io.movie.EXTRACTED_CONTAINERS]
+    ([`movie_file_suffixes`][tether.services.movies.movie_file_suffixes]), so a container
+    that joins that list joins the filter; "All files" follows.
+    """
+    from tether.services.movies import movie_file_suffixes
+
+    patterns = " ".join(f"*{suffix}" for suffix in movie_file_suffixes())
+    return f"Movie ({patterns});;All files (*)"
 
 
 def preview_overlays(
@@ -134,7 +155,7 @@ class ExtractionSection:
         self._panel_factory = panel_factory or _napari_panel
         self._tasks = TaskService(poll_ms=_POLL_MS)
         self._panel: Any = None
-        self._reader: MovieReader | None = None
+        self._reader: PreviewMovie | None = None
         self._preview: ExtractionPreview | None = None
         self._result: ExtractResult | None = None
         self._overlay_views: tuple[str, ...] = ()
@@ -263,7 +284,46 @@ class ExtractionSection:
         self._viewer_note.setWordWrap(True)
         self._viewer_host.addWidget(self._viewer_note)
         right_layout.addLayout(self._viewer_host, 1)
-        splitter.addWidget(right)
+        # The Apertures and background view (#922) reviews the inputs of this page.
+        from tether.gui.apertures import ApertureSection
+
+        self._apertures = ApertureSection(
+            status=self._status, inputs=self.review_inputs, window=self._window
+        )
+        # Two views on the right, chosen by two exclusive buttons over a stack. A tab
+        # widget would add tab-bar scroll buttons that are disabled with no requirement.
+        views = QtWidgets.QWidget()
+        views_layout = QtWidgets.QVBoxLayout(views)
+        views_layout.setContentsMargins(0, 0, 0, 0)
+        switcher = QtWidgets.QHBoxLayout()
+        self._views = QtWidgets.QStackedWidget()
+        self._views.setAccessibleName("Prepare views")
+        self._view_buttons = QtWidgets.QButtonGroup(views)
+        self._view_buttons.setExclusive(True)
+        for index, (text, view) in enumerate(
+            (("&Stages", right), ("&Apertures and background", self._apertures.widget))
+        ):
+            button = QtWidgets.QPushButton(text)
+            button.setCheckable(True)
+            button.setChecked(index == 0)
+            self._view_buttons.addButton(button, index)
+            switcher.addWidget(button)
+            self._views.addWidget(view)
+        switcher.addStretch(1)
+        self._view_buttons.idClicked.connect(self._views.setCurrentIndex)
+        views_layout.addLayout(switcher)
+        views_layout.addWidget(self._views, 1)
+        splitter.addWidget(views)
+        # The movie and the map file change by typing or by their file pickers, which set
+        # the text: textChanged sees both (the review waits for typing to settle).
+        for widget in (self._movie_field, self._source_field):
+            widget.textChanged.connect(self._apertures.inputs_changed)
+        for widget in self._fields.values():
+            if hasattr(widget, "findData"):
+                widget.currentIndexChanged.connect(self._apertures.inputs_changed)
+            else:
+                widget.editingFinished.connect(self._apertures.inputs_changed)
+        self._source_combo.currentIndexChanged.connect(self._apertures.inputs_changed)
         self._show_stages(None)
 
     # --- the state a test reads ---------------------------------------------------
@@ -277,6 +337,29 @@ class ExtractionSection:
     def fields(self) -> Mapping[str, Any]:
         """The input widget of each form row, by field name."""
         return dict(self._fields)
+
+    @property
+    def apertures(self) -> Any:
+        """The Apertures and background view (#922).
+
+        An [`ApertureSection`][tether.gui.apertures.ApertureSection].
+        """
+        return self._apertures
+
+    @property
+    def view_names(self) -> list[str]:
+        """The names of the views on the right of the page, in order (#922)."""
+        return [button.text() for button in self._view_buttons.buttons()]
+
+    @property
+    def views(self) -> Any:
+        """The ``QStackedWidget`` of the views: Stages, and Apertures and background."""
+        return self._views
+
+    def show_view(self, index: int) -> None:
+        """Show view ``index`` of [`view_names`][], as its button does."""
+        self._view_buttons.button(index).setChecked(True)
+        self._views.setCurrentIndex(index)
 
     @property
     def stage_table(self) -> Any:
@@ -374,6 +457,17 @@ class ExtractionSection:
         self._error_label.setText("")
         return _Inputs(movie, source, source_path if source != "native" else None, profile)
 
+    def review_inputs(self) -> tuple[str, ExtractOptions, dict[str, str | None]] | None:
+        """Return the movie, the options and the registration source of the form, or ``None``.
+
+        The inputs of the Apertures and background view (#922), checked as a preview checks
+        them: ``None`` after the label under the form says why they are refused.
+        """
+        inputs = self._read_inputs()
+        if inputs is None:
+            return None
+        return inputs.movie, inputs.profile.extract_options(), _source_kwargs(inputs)
+
     # --- preview ------------------------------------------------------------------
 
     def preview(self) -> bool:
@@ -432,7 +526,7 @@ class ExtractionSection:
                 self._stage_table.setItem(row, column, item)
 
     def _show_overlays(
-        self, reader: MovieReader, preview: ExtractionPreview, radius: float
+        self, reader: PreviewMovie, preview: ExtractionPreview, radius: float
     ) -> None:
         """Show the preview's overlays on the movie, replacing the last preview's."""
         frame_shape = tuple(int(n) for n in reader.shape[-2:])
@@ -556,10 +650,15 @@ class ExtractionSection:
         return True
 
     def close(self) -> None:
-        """Forget a running task, stop the worker, and close the movie and the viewer."""
+        """Forget a running task, stop the worker, and close the movie and the viewer.
+
+        The last preview is cleared too: its stages hold views of the movie's frames, so
+        keeping it would keep the movie's memory map or temporary copy (#1415).
+        """
         self._tasks.abandon()
         self._tasks.shutdown()
-        self._clear_movie()
+        self._apertures.close()
+        self._clear_preview()
         if self._panel is not None:
             self._panel.close()
             self._panel = None
@@ -570,7 +669,7 @@ class ExtractionSection:
         from pyqtgraph.Qt import QtWidgets
 
         path, _ = QtWidgets.QFileDialog.getOpenFileName(
-            self._window, "Movie to extract", "", _MOVIE_FILTER
+            self._window, "Movie to extract", "", movie_filter()
         )
         if path:
             self.set_movie(path)

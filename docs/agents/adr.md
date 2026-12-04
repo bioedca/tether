@@ -27,11 +27,15 @@ resolution ships both.
 `<py>` is your lane's interpreter — `python3` in WSL bash, `python` in native PowerShell. Naming one
 of them here would strand the other lane on a page it is required to read before adding an ADR.
 
-It takes `max(reservations ∪ committed records) + 1` and creates `refs/adr-reservations/NNNN`.
-Creating the ref *is* the mutex, the same compare-and-swap the issue claim uses: `201` to the first
-writer, `422` to everyone after, and on `422` it advances and retries. The namespace is deliberately
-not `refs/tags/` — `hatch-vcs` derives the package version from tags, so a non-version tag breaks
-`pip install -e .` and turns `main` red.
+It takes `max(reservations ∪ committed records) + 1` and creates
+`refs/heads/adr-reservations/NNNN` by pushing a fresh commit leased on the ref not existing — the
+same route and compare-and-swap the issue claim uses, which works from a cloud session whose proxy
+refuses `POST /git/refs` and every push outside `refs/heads/`. A refused push advances and retries.
+`--via api` keeps the older route, `POST /git/refs` creating `refs/adr-reservations/NNNN`. Both
+namespaces count as taken, and each route re-reads the other's ref after its own write and yields
+on a match, so two reservers racing across the routes cannot both keep one number. No workflow
+runs on a push to `adr-reservations/`. Neither namespace is `refs/tags/` — `hatch-vcs` derives the
+package version from tags, so a non-version tag breaks `pip install -e .` and turns `main` red.
 
 It **fails closed on either read**. A dropped read used to mean "no ADRs exist", which returned
 `0001` — whose compare-and-swap succeeds, because no *ref* holds it, while

@@ -390,7 +390,14 @@ def output_stems(movies: Sequence[Path]) -> tuple[str, ...]:
             )
 
 
-def describe_checkpoint(output: Path, *, policy: str, overwrite: bool, idealize: bool) -> str:
+def describe_checkpoint(
+    output: Path,
+    *,
+    policy: str,
+    overwrite: bool,
+    idealize: bool,
+    movie: Path | None = None,
+) -> str:
     """Say what a batch run will do with the existing output ``output``, without writing.
 
     The answer follows the runner's per-stage checkpoint
@@ -398,7 +405,16 @@ def describe_checkpoint(output: Path, *, policy: str, overwrite: bool, idealize:
     skipped; a partial one resumes at its first missing stage; an output that holds no
     extraction is replaced only with ``--overwrite``; under ``policy="fail"`` a saved
     extraction over its gate fails again, or is extracted again with ``--overwrite``.
-    The project file is opened read-only, and no movie is read.
+
+    With ``movie``, a saved extraction counts only when it was made from that movie,
+    decided by the run's own identity check (the content checksum in ``/movies/table``,
+    #1538): one recorded from another movie of the same stem fails, with or without
+    ``--overwrite``, and the line names the recorded movie (#1549), with any nonprinting
+    character escaped (#1616). As in the run, the identity is checked before the gate, so
+    under ``policy="fail"`` another movie's extraction over its gate fails too, also with
+    ``--overwrite`` (#1617). The project file is opened read-only. ``movie``
+    is hashed only when the project records a movie of its size; without ``movie`` no
+    movie is read and no identity is checked.
     """
     from tether.project import batch  # noqa: PLC0415 - h5py only when an output exists
 
@@ -412,6 +428,19 @@ def describe_checkpoint(output: Path, *, policy: str, overwrite: bool, idealize:
         if overwrite:
             return "exists, incomplete: will be overwritten (--overwrite)"
         return "exists, incomplete: will fail; pass --overwrite to replace it"
+    if movie is not None:
+        try:
+            other_movie = batch._checkpoint_movie_mismatch(output, movie)
+        except Exception as exc:
+            return (
+                f"exists, will fail: cannot confirm which movie {output.name} "
+                f"was extracted from: {exc}"
+            )
+        if other_movie is not None:
+            return (
+                f"exists, extracted from {other_movie}: will fail "
+                "(choose another destination, or move the existing project)"
+            )
     if policy == batch.POLICY_FAIL and batch._stored_extraction_is_over_gate(output):
         if overwrite:
             return "exists, over the gate: will be extracted again (--overwrite)"

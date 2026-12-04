@@ -55,23 +55,31 @@ _PREFIXES: tuple[str, ...] = (
     "DeepLASI_MAT_",
 )
 
-#: File extensions of the acquisition set (PRD Appendix A/D). Removed wherever
-#: they appear because Deep-LASI glues a source ``.tif`` into ``.tdat`` names
-#: (e.g. ``..._010.tif2025-07-21_00-00.tdat``). ``.nd2``, ``.czi`` and ``.vsi`` are here
-#: because extraction reads ND2 (#1388), CZI (#1390) and cellSens VSI (#1398): an original
-#: and its TIFF export must give one condition.
+#: File extensions of the acquisition set (PRD Appendix A/D). Removed mid-name
+#: too (where they end a token, see ``_EXT_END``) because Deep-LASI glues a
+#: source ``.tif`` into ``.tdat`` names (e.g. ``..._010.tif2025-07-21_00-00.tdat``).
+#: ``.nd2``, ``.czi``, ``.vsi``, ``.sif``, ``.sira`` and ``.avi`` are here because extraction
+#: reads ND2 (#1388), CZI (#1390), cellSens VSI (#1398), SIF (#1497), SIRA (#1498) and AVI
+#: (#1499): an original and its TIFF export must give one condition.
 _EXTENSIONS: tuple[str, ...] = (
     ".tiff",
     ".tif",
     ".nd2",
     ".czi",
     ".vsi",
+    ".sif",
+    ".sira",
+    ".avi",
     ".tdat",
     ".tmap",
     ".hdf5",
     ".txt",
     ".mat",
 )
+
+#: What may follow an extension for it to count as one: the end of the name, a
+#: separator or another extension, or a glued ``YYYY-MM-DD`` date (Deep-LASI).
+_EXT_END = r"(?=$|[._\s-]|\d{4}-\d{2}-\d{2})"
 
 #: Corrected-intensity export markers (``-donc-accc-w`` = donor-corrected /
 #: acceptor-corrected, PRD Appendix A) and other trailing decorations.
@@ -214,12 +222,15 @@ class ParsedFilename:
 def _strip_decorations(name: str) -> tuple[str, str]:
     """Strip extension/prefix/suffix/timestamp; return ``(stem, iso_date)``."""
     stem = PurePath(name).name
-    # Replace every acquisition extension (wherever it occurs) with a separator,
-    # longest first so ``.tiff`` beats ``.tif``: Deep-LASI glues a source ``.tif``
-    # mid-name (``..._010.tif2025-07-21...``), so a bare removal would fuse the
-    # video index onto the timestamp. A separator keeps the tokens distinct.
+    # Replace every acquisition extension with a separator, longest first so
+    # ``.tiff`` beats ``.tif``: Deep-LASI glues a source ``.tif`` mid-name
+    # (``..._010.tif2025-07-21...``), so a bare removal would fuse the video index
+    # onto the timestamp. A separator keeps the tokens distinct. An extension is
+    # only matched where it *is* one (#1537): at the end, before another
+    # extension or a separator, or glued to a date — never as the first letters
+    # of a longer token such as ``.sift`` or ``.matrix``.
     for ext in _EXTENSIONS:
-        stem = re.sub(re.escape(ext), "_", stem, flags=re.IGNORECASE)
+        stem = re.sub(re.escape(ext) + _EXT_END, "_", stem, flags=re.IGNORECASE)
     stem = stem.strip("_ ")
     for prefix in _PREFIXES:
         if stem.startswith(prefix):

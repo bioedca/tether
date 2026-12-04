@@ -1,15 +1,13 @@
 #!/usr/bin/env python3
 # SPDX-FileCopyrightText: 2026 The Tether Authors <bioedca@u.northwestern.edu>
 # SPDX-License-Identifier: GPL-3.0-or-later
-# The body mirrors the project-folder copy line for line, so the two stay diffable; its long
-# output strings and comments are kept rather than rewrapped.
+# Its long output strings and comments are kept rather than rewrapped.
 # ruff: noqa: E501, SIM102, B007
-"""Take turns for CodeRabbit on bioedca/tether: one queue file per pull request.
+"""Take turns for CodeRabbit on bioedca/tether: one queue entry per pull request, kept on GitHub.
 
-The repository copy of the queue script that Claude threads have run from the maintainer's project
-folder since 2026-11-10. It was added for the Codex handoff of 2026-11-19 to 2026-11-23 (ADR-0137).
-The behaviour is the project-folder copy's, with two changes: the state folder is resolved rather
-than fixed beside the script, and the docs-only route, off since 2026-11-14, is gone.
+The repository copy of the queue script that Claude threads ran from the maintainer's project folder
+from 2026-11-10 (ADR-0137). Since #1680 the queue lives on GitHub rather than in a folder only one
+machine could see, so every lane and either Claude account reads and writes the same queue.
 
 CodeRabbit gives the whole account an allowance of reviews each hour, set from its 7-day count of
 attempts, and every lane shares it. The script paces at one review an hour (ADR-0142), never faster
@@ -21,28 +19,40 @@ attempt, so a lane asks only when it is its turn.
     <py> .agents/bin/cr_next_free.py --leave 682
     <py> .agents/bin/cr_next_free.py            # the queue, for anyone
 
-The state folder holds `queue/` (ONE FILE FOR EACH PULL REQUEST, `queue/682.md`) and `slots/` (one
-file for each 10-minute window a lane holds). It is the first of: `--state DIR`, the environment
-variable `TETHER_REVIEW_QUEUE`, the maintainer's project folder where it is mounted, and
-`review-queue/` inside the checkout's common git directory, which every worktree of one clone
-shares. A lane writes and deletes only its own queue file. Never edit `queue/` by hand.
+The queue is two kinds of ref on the remote (`--remote`, default `origin`), written by `git push`,
+the route a cloud session's proxy allows (#1678):
 
-The priority list is `priority.md` in the state folder when one is there, else the copy tracked at
-`.agents/review-queue/priority.md`. Only a session the maintainer asked to order the queue edits it.
+- `review-queue/pr-<N>`: the pull request's entry. A join creates it, leased on the ref not
+  existing, so it never replaces another entry. A leave deletes it, or, where the remote refuses
+  deletion (a cloud session), pushes a commit marking it left. A lane writes only its own entry.
+- `review-slot/<window>`: who holds one 10-minute window. The first push that creates it holds the
+  window; every later one is refused by git's compare-and-swap and told who holds it.
 
-GitHub is only read: every call is a GET through `gh api`. Run it from a checkout of the repository.
+When a lane leaves, or loses a window, it also deletes, leased on each SHA, window refs older than a
+day and entries marked left; a cloud session cannot, and the next lane that can does it. The lane
+that wins a window prunes nothing, because its window is running out.
+
+Each is a commit on the empty tree, so it carries no files and no workflow runs on it. The queue is
+read with `git fetch` into `refs/tether-review-queue/`, private to this script; never write either
+namespace by hand. The priority list stays tracked on `main` at `.agents/review-queue/priority.md`;
+only a session the maintainer asked to order the queue edits it.
+
+Pull requests, comments and check runs are only read, each through a `gh api` GET. Run it from a
+checkout of the repository.
 
 Exit 0: ASK. It is your turn, no refusal is in force and no review is running.
 Exit 1: WAIT. The output names the time for your wake-up.
-Exit 2: unknown. The reads failed. Do not ask blindly.
+Exit 2: unknown. The reads or the queue write failed. Do not ask blindly.
 """
 
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import re
+import secrets
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
@@ -58,16 +68,26 @@ REFUSAL = re.compile(r"rate limit|review limit reached", re.I)
 PERFORMED = re.compile(r"Action performed.{0,200}?review (triggered|finished)", re.I | re.S)
 NUMBER = re.compile(r"/(?:pull|issues)/(\d+)#")
 UNIT = {"second": 1, "minute": 60, "hour": 3600}
-ENTRY = re.compile(r"^#(\d+) \| (\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z) \| (.*)$")
+ENTRY = re.compile(r"^#(\d+) \| (\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z) \| (.*)$", re.M)
 #: The priority list. One line for each pull request that goes before the join order:
 #: `#<PR> | <why>`. The order of the lines is the order of the turns. A pull request that is not in
 #: the list keeps its join order, after the listed ones. Only a session the maintainer asked to
 #: order the queue writes this file; a PR's own session never edits it.
-TRACKED_PRIORITY = Path(__file__).resolve().parents[1] / "review-queue" / "priority.md"
-#: The maintainer's project folder, where Claude threads keep the shared queue. When it is mounted,
-#: this copy and the project-folder copy read and write the same queue.
-PROJECT_FOLDER = Path("/mnt/project-files/review-limit")
-ENVIRONMENT = "TETHER_REVIEW_QUEUE"
+PRIORITY = Path(__file__).resolve().parents[1] / "review-queue" / "priority.md"
+#: Where the queue lives on the remote, and where `refresh()` mirrors it in the local clone.
+QUEUE_DIR = "refs/heads/review-queue/"
+SLOT_DIR = "refs/heads/review-slot/"
+MIRRORS = {
+    QUEUE_DIR: "refs/tether-review-queue/queue/",
+    SLOT_DIR: "refs/tether-review-queue/slot/",
+}
+#: The last line of every queue commit: the entry's state, then a nonce so no two commits are equal
+#: and a second identical push can never answer "up to date" and read as a win.
+STATE_LINE = re.compile(r"^tether-review-queue-v1 state=(joined|left) ", re.M)
+SLOT_LINE = re.compile(r"^#(\d+) \| (\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z)$", re.M)
+#: A window ref this old is dead, and a lane that can delete refs removes it when it takes a window.
+SLOT_AGE = timedelta(hours=24)
+REMOTE = "origin"
 RANKED = re.compile(r"^#(\d+)\b")
 
 #: The allowance that CodeRabbit names at the end of each completed review, for example
@@ -109,40 +129,83 @@ LOCAL = (
 )
 
 
-def state_dir(explicit: str | None = None) -> Path:
-    """The folder that holds `queue/` and `slots/` (see the module docstring for the order)."""
-    if explicit:
-        return Path(explicit)
-    if os.environ.get(ENVIRONMENT):
-        return Path(os.environ[ENVIRONMENT])
-    if PROJECT_FOLDER.is_dir():
-        return PROJECT_FOLDER
+class QueueError(Exception):
+    """The queue on GitHub could not be read or written: the answer is unknown, never a verdict."""
+
+
+def git(*args: str) -> str:
+    """Run git in the current checkout; any failure is a `QueueError`."""
+    # A queue commit needs an identity and a fresh clone may have none; never a person's.
+    env = {
+        f"GIT_{who}_{part}": value
+        for who in ("AUTHOR", "COMMITTER")
+        for part, value in (("NAME", "tether-review-queue"), ("EMAIL", "review-queue@invalid"))
+    }
+    env.update(os.environ)
     try:
-        common = subprocess.run(
-            ["git", "rev-parse", "--path-format=absolute", "--git-common-dir"],
-            capture_output=True,
-            text=True,
-            check=True,
-        ).stdout.strip()
-    except (OSError, subprocess.CalledProcessError):
-        common = ""
-    if not common:
-        raise SystemExit("unknown: not inside a git checkout; pass --state DIR")
-    return Path(common) / "review-queue"
+        done = subprocess.run(
+            ["git", *args], input="", capture_output=True, text=True, timeout=120, env=env
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise QueueError(f"git {args[0]} could not run ({type(exc).__name__})") from exc
+    if done.returncode != 0:
+        detail = (done.stderr.strip().splitlines() or ["no output"])[-1]
+        raise QueueError(f"git {args[0]} failed: {detail}")
+    return done.stdout
 
 
-#: Set by `main()` from `state_dir()`; module level so the functions below read one place.
-STATE = Path(".")
-QUEUE = STATE / "queue"
-SLOTS = STATE / "slots"
-PRIORITY = TRACKED_PRIORITY
+def use_remote(remote: str) -> None:
+    global REMOTE
+    REMOTE = remote
 
 
-def use_state(folder: Path) -> None:
-    """Point the queue, the window files and the priority list at one state folder."""
-    global STATE, QUEUE, SLOTS, PRIORITY
-    STATE, QUEUE, SLOTS = folder, folder / "queue", folder / "slots"
-    PRIORITY = folder / "priority.md" if (folder / "priority.md").is_file() else TRACKED_PRIORITY
+def refresh() -> dict[str, tuple[str, str]]:
+    """Mirror the queue from the remote; return each remote ref's (SHA, commit message)."""
+    specs = [f"+{remote}*:{local}*" for remote, local in MIRRORS.items()]
+    git("fetch", "--quiet", "--no-tags", "--prune", REMOTE, *specs)
+    out = git(
+        "for-each-ref",
+        "--format=%(refname)%00%(objectname)%00%(contents)%01",
+        "refs/tether-review-queue/",
+    )
+    found = {}
+    for record in out.split("\x01"):
+        parts = record.lstrip("\n").split("\x00")
+        if len(parts) != 3:
+            continue
+        for remote, local in MIRRORS.items():
+            if parts[0].startswith(local):
+                found[remote + parts[0][len(local) :]] = (parts[1], parts[2])
+    return found
+
+
+def tip(ref: str) -> str | None:
+    """The ref's SHA on the remote right now, or None when it does not exist."""
+    for line in git("ls-remote", REMOTE, ref).splitlines():
+        sha, _, name = line.partition("\t")
+        if name == ref:
+            return sha
+    return None
+
+
+def commit(subject: str, line: str, trailer: str, parent: str | None = None) -> str:
+    """A fresh commit on the empty tree: unique, so it can only be ours."""
+    tree = git("mktree").strip()
+    parts = (subject, line, f"{trailer} nonce={secrets.token_hex(16)}")
+    message = "\n\n".join(part for part in parts if part) + "\n"
+    return git("commit-tree", tree, *(["-p", parent] if parent else []), "-m", message).strip()
+
+
+def push(ref: str, new: str | None, lease: str | None) -> str | None:
+    """Set `ref` to `new` (None deletes it) only while it is at `lease` (None: absent).
+
+    Returns the ref's tip on the remote afterwards: the write won exactly when that is `new`. A
+    refused push is re-read rather than trusted, because only the remote knows who holds the ref.
+    """
+    lease_arg, refspec = f"--force-with-lease={ref}:{lease or ''}", f"{new or ''}:{ref}"
+    with contextlib.suppress(QueueError):
+        git("push", "--quiet", lease_arg, REMOTE, refspec)
+    return tip(ref)
 
 
 def gh(path: str, **fields: str):
@@ -177,19 +240,27 @@ def parse(ts: str) -> datetime:
     return datetime.strptime(ts, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
 
 
+def utcnow() -> datetime:
+    return datetime.now(UTC)
+
+
 def stamp(when: datetime) -> str:
     return when.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def entries() -> list[tuple[datetime, int, str]]:
-    """Every queue file that parses, oldest first. A file that does not parse is reported, not used."""
+def entries(refs: dict[str, tuple[str, str]]) -> list[tuple[datetime, int, str]]:
+    """Every entry that has joined and not left, oldest first. One that does not parse is reported."""
     found = []
-    for path in sorted(QUEUE.glob("*.md")) if QUEUE.is_dir() else []:
-        match = ENTRY.match(path.read_text(encoding="utf-8").strip())
-        if match and path.stem == match.group(1):
+    for ref, (_sha, message) in sorted(refs.items()):
+        if not ref.startswith(QUEUE_DIR):
+            continue
+        state, match = STATE_LINE.search(message), ENTRY.search(message)
+        if state and state.group(1) == "left":
+            continue
+        if state and match and ref == f"{QUEUE_DIR}pr-{match.group(1)}":
             found.append((parse(match.group(2)), int(match.group(1)), match.group(3)))
         else:
-            print(f"ignored      {path.name} does not hold one line '#<PR> | <time>Z | <title>'")
+            print(f"ignored      {ref} does not hold one entry '#<PR> | <time>Z | <title>'")
     return sorted(found)
 
 
@@ -207,31 +278,50 @@ def priority() -> dict[int, int]:
     return ranks
 
 
+def _joined(message: str) -> bool:
+    state = STATE_LINE.search(message)
+    return bool(state and state.group(1) == "joined" and ENTRY.search(message))
+
+
 def join(number: int, title: str) -> int:
-    if (path := QUEUE / f"{number}.md").exists():
-        print(f"already in   {path.read_text(encoding='utf-8').strip()}")
+    ref = f"{QUEUE_DIR}pr-{number}"
+    sha, message = refresh().get(ref, (None, ""))
+    if sha and _joined(message):
+        print(f"already in   {ENTRY.search(message).group(0)}")
         return 0
-    QUEUE.mkdir(parents=True, exist_ok=True)
-    path = QUEUE / f"{number}.md"
-    line = f"#{number} | {stamp(datetime.now(UTC))} | {' '.join(title.split())}\n"
-    try:
-        with open(path, "x", encoding="utf-8") as handle:  # never replaces an existing entry
-            handle.write(line)
-    except FileExistsError:
-        print(f"already in   {path.read_text(encoding='utf-8').strip()}")
+    line = f"#{number} | {stamp(datetime.now(UTC))} | {' '.join(title.split())}"
+    new = commit(
+        f"review-queue: #{number} joined", line, "tether-review-queue-v1 state=joined", sha
+    )
+    held = push(ref, new, sha)  # leased: never replaces an entry another lane wrote meanwhile
+    if held is None:
+        raise QueueError(f"the push creating {ref} was refused and nothing holds it")
+    if held != new:
+        current = refresh().get(ref, (None, ""))
+        if current[0] != held or not _joined(current[1]):
+            raise QueueError(f"the push writing {ref} was refused and it holds no joined entry")
+        print(f"already in   {ENTRY.search(current[1]).group(0)}")
         return 0
-    print(f"joined       {line.strip()}")
+    print(f"joined       {line}")
     print(LOCAL)
     return 0
 
 
 def leave(number: int) -> int:
-    path = QUEUE / f"{number}.md"
-    try:
-        path.unlink()
-        print(f"left         #{number}")
-    except FileNotFoundError:
+    ref = f"{QUEUE_DIR}pr-{number}"
+    sha, message = refresh().get(ref, (None, ""))
+    if sha is None or not _joined(message):
         print(f"not in queue #{number}")
+        return 0
+    if push(ref, None, sha) is not None:
+        # A cloud session cannot delete a ref, so the entry stays, marked left on top of itself; a
+        # lane that can delete refs removes it later (prune).
+        new = commit(f"review-queue: #{number} left", "", "tether-review-queue-v1 state=left", sha)
+        if push(ref, new, sha) != new:
+            raise QueueError(f"{ref} moved while #{number} was leaving; run --leave again")
+    print(f"left         #{number}")
+    with contextlib.suppress(QueueError):  # cleanup only; the leave itself is done
+        prune(refresh(), utcnow())
     return 0
 
 
@@ -269,26 +359,38 @@ def pace(comments, now: datetime) -> tuple[timedelta, str]:
     )
 
 
+def prune(refs: dict[str, tuple[str, str]], now: datetime) -> None:
+    """Delete window refs older than SLOT_AGE and entries marked left, each leased on its SHA.
+
+    Best effort, in one push: a cloud session cannot delete refs, and the next lane that can will.
+    """
+    doomed = []
+    for ref, (sha, message) in sorted(refs.items()):
+        held, state = SLOT_LINE.search(message), STATE_LINE.search(message)
+        old = ref.startswith(SLOT_DIR) and held and now - parse(held.group(2)) > SLOT_AGE
+        left = ref.startswith(QUEUE_DIR) and state and state.group(1) == "left"
+        if old or left:
+            doomed.append((ref, sha))
+    doomed = doomed[:50]
+    if doomed:
+        leases = [f"--force-with-lease={ref}:{sha}" for ref, sha in doomed]
+        with contextlib.suppress(QueueError):
+            git("push", "--quiet", *leases, REMOTE, *(f":{ref}" for ref, _ in doomed))
+
+
 def take_window(open_at: datetime, k: int, mine: int, now: datetime) -> int:
     """Hold window k of the slot that opened at open_at; return the pull request that holds it."""
-    SLOTS.mkdir(parents=True, exist_ok=True)
-    for old in SLOTS.glob("*.lock"):
-        try:
-            if now.timestamp() - old.stat().st_mtime > 86400:
-                old.unlink()
-        except OSError:
-            pass
-    path = SLOTS / f"{open_at:%Y%m%dT%H%M%S}-w{k}.lock"
-    try:
-        fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
-    except FileExistsError:
-        try:
-            return int(path.read_text().split()[0])
-        except (OSError, ValueError, IndexError):
-            return -1
-    with os.fdopen(fd, "w") as handle:
-        handle.write(f"{mine} {stamp(now)}\n")
-    return mine
+    ref = f"{SLOT_DIR}{open_at:%Y%m%dT%H%M%S}-w{k}"
+    new = commit(f"review-slot: #{mine}", f"#{mine} | {stamp(now)}", "tether-review-slot-v1")
+    held = push(ref, new, None)  # leased on the ref not existing: one creator wins
+    if held is None:
+        raise QueueError(f"the push taking {ref} was refused and nothing holds it")
+    if held == new:
+        return mine  # no more pushes here: the holder's window is running out
+    refs = refresh()
+    prune(refs, now)
+    match = SLOT_LINE.search(refs.get(ref, ("", ""))[1])
+    return int(match.group(1)) if match else -1
 
 
 def status(mine: int | None) -> int:
@@ -299,6 +401,7 @@ def status(mine: int | None) -> int:
             f"repos/{REPO}/issues/comments", since=since, sort="updated", direction="desc"
         )
         pulls = gh_all(f"repos/{REPO}/pulls", state="open")
+        queued = entries(refresh())
 
         def coderabbit_runs(pull):
             checks = gh(
@@ -310,7 +413,13 @@ def status(mine: int | None) -> int:
 
         with ThreadPoolExecutor(max_workers=8) as pool:
             runs = dict(pool.map(coderabbit_runs, pulls))
-    except (subprocess.CalledProcessError, json.JSONDecodeError, KeyError, ValueError) as exc:
+    except (
+        subprocess.CalledProcessError,
+        json.JSONDecodeError,
+        KeyError,
+        ValueError,
+        QueueError,
+    ) as exc:
         print(f"unknown: could not read GitHub ({exc})")
         return 2
 
@@ -393,7 +502,7 @@ def status(mine: int | None) -> int:
     # 3. The queue: open pull requests that have not had a review since they joined.
     open_numbers = set(runs)
     queue = []
-    for joined, number, title in entries():
+    for joined, number, title in queued:
         if number not in open_numbers:
             print(
                 f"stale        #{number} is not an open pull request; its thread can leave the queue"
@@ -500,7 +609,19 @@ def status(mine: int | None) -> int:
     # late, place 2 by take-over): #1044 and #1024 asked 4 seconds apart on 2026-11-16 14:45Z and the
     # second request was refused. The first thread that creates the window's file holds the window; an
     # exclusive create is atomic, so a second thread reads WAIT. The holder may run the script again.
-    holder = take_window((open_at or now), k, mine, now)
+    try:
+        holder = take_window((open_at or now), k, mine, now)
+    except QueueError as exc:
+        print(f"unknown: could not take the window ({exc})")
+        return 2
+    # Taking the window is a push and can be slow, so the margin is read again on the clock: a window
+    # that ended meanwhile is never answered ASK (CodeRabbit on #1689). The next window is a new ref.
+    if holder == mine and ends - utcnow() < timedelta(minutes=2):
+        print(LOCAL)
+        print(
+            f"answer       WAIT. This window ended at {ends:%H:%M}Z while it was being taken. Run this script again."
+        )
+        return 1
     if holder != mine:
         print(LOCAL)
         print(
@@ -523,14 +644,18 @@ def main() -> int:
     parser.add_argument(
         "--leave", type=int, metavar="PR", help="remove your pull request from the queue"
     )
-    parser.add_argument("--state", help="the state folder (default: see the module docstring)")
+    parser.add_argument("--remote", default=REMOTE, help="the git remote that holds the queue")
     args = parser.parse_args()
-    use_state(state_dir(args.state))
-    print(f"state        {STATE}")
-    if args.join is not None:
-        return join(args.join, args.title)
-    if args.leave is not None:
-        return leave(args.leave)
+    use_remote(args.remote)
+    print(f"queue        {QUEUE_DIR}pr-<N> and {SLOT_DIR}<window> on {REMOTE}")
+    try:
+        if args.join is not None:
+            return join(args.join, args.title)
+        if args.leave is not None:
+            return leave(args.leave)
+    except QueueError as exc:
+        print(f"unknown: {exc}")
+        return 2
     return status(args.pr)
 
 

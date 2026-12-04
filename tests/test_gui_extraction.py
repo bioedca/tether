@@ -8,7 +8,8 @@ message; the stage rows give every stage an outcome; the overlays put the spots 
 control-point residuals in the raw camera frame; and the donor-side note is the one
 ``tether extract`` prints. The ``pytest-qt``
 tests then drive the page: a preview on a small synthetic movie, a failed stage, a refused
-input, an extraction and its donor-side result, and the page inside the shell's Prepare
+input, a map file the reuse check refuses or passes (#1434), an extraction and its
+donor-side result, and the page inside the shell's Prepare
 section. A fake movie viewer stands in for napari, so those run on every operating system;
 the one test with the real napari viewer carries ``needs_gl``. No test reads a pixel.
 """
@@ -16,6 +17,9 @@ the one test with the real napari viewer carries ``needs_gl``. No test reads a p
 from __future__ import annotations
 
 import dataclasses
+import gc
+import os
+import weakref
 
 import pytest
 
@@ -310,6 +314,26 @@ class _FakePanel:
         self.closed = True
 
 
+def _collect_on_this_thread() -> None:
+    """Free the garbage of the tests so far on this thread, the main thread (#1650).
+
+    A page that a test lets go is not freed when its last name goes: pyqtgraph's plot menus
+    (parentless ``QMenu`` trees) and the page's own callbacks hold it in reference cycles,
+    with live Qt objects in them. The cyclic collector frees them, on whichever thread
+    allocates when it runs; on a preview's worker thread that destroys Qt objects of the
+    main thread from another thread, which crashed or deadlocked the test job (#1650).
+    """
+    gc.collect()
+
+
+@pytest.fixture(autouse=True)
+def _no_page_is_freed_off_the_main_thread():
+    """Collect before and after each test, so no worker of a test frees an earlier page."""
+    _collect_on_this_thread()
+    yield
+    _collect_on_this_thread()
+
+
 @pytest.fixture
 def page(qtbot):
     messages: list[str] = []
@@ -458,6 +482,115 @@ def test_a_map_file_preview_skips_the_fit(page, qtbot, tmp_path) -> None:
     assert page.overlay_views == (_SPOTS,)
 
 
+def _write_movie_at(path, pixel_um: float):
+    """The synthetic movie, with a pixel size in its file."""
+    tifffile.imwrite(
+        path,
+        _movie_array(),
+        imagej=True,
+        resolution=(1 / pixel_um, 1 / pixel_um),
+        metadata={"axes": "TYX", "unit": "um"},
+    )
+    return path
+
+
+def _map_at(path, pixel_um: float):
+    """A map file fitted on the synthetic movie, made at ``pixel_um``."""
+    from tether.imaging.map_asset import MapAsset, save_map_asset
+
+    registration = preview_extraction(_movie_array()).registration
+    return save_map_asset(
+        MapAsset.from_registration_map(registration, pixel_size_um=pixel_um), path
+    )
+
+
+def test_a_preview_refuses_a_map_of_another_pixel_size_as_extraction_does(tmp_path) -> None:
+    from tether.project.extract import ExtractionError, extract_movie
+
+    map_path = _map_at(tmp_path / "beads.npz", 0.267)
+    movie = _write_movie_at(tmp_path / "movie.tif", 0.16)
+    with pytest.raises(ExtractionError) as by_extract:
+        extract_movie(movie, tmp_path / "out.tether", map_path=map_path)
+    with pytest.raises(ExtractionError) as by_preview:
+        sp.run_preview(movie, ExtractOptions(), map_path=map_path)
+    # One shared check, so one reason (#1434).
+    assert str(by_preview.value) == str(by_extract.value)
+    assert "pixel size: the map has 0.267 um; the movie has 0.16" in str(by_preview.value)
+
+
+def test_a_refused_map_closes_the_preview_movie(tmp_path, monkeypatch) -> None:
+    from tether.project.extract import ExtractionError
+
+    opened = []
+    real_init = sp.PreviewMovie.__init__
+
+    def keep(self, *args):
+        real_init(self, *args)
+        opened.append(self)
+
+    monkeypatch.setattr(sp.PreviewMovie, "__init__", keep)
+    map_path = _map_at(tmp_path / "beads.npz", 0.267)
+    with pytest.raises(ExtractionError):
+        sp.run_preview(
+            _write_movie_at(tmp_path / "movie.tif", 0.16), ExtractOptions(), map_path=map_path
+        )
+    assert opened and all(movie.closed for movie in opened)
+
+
+def test_a_preview_passes_the_optics_to_the_shared_check(tmp_path) -> None:
+    from tether.imaging.map_asset import MapAsset, save_map_asset
+    from tether.project.extract import ExtractionError
+
+    registration = preview_extraction(_movie_array()).registration
+    map_path = save_map_asset(
+        MapAsset.from_registration_map(registration, optics="60x TIRF"), tmp_path / "beads.npz"
+    )
+    movie = _write_movie(tmp_path / "movie.tif")
+    with pytest.raises(ExtractionError, match="--confirm-optics"):
+        sp.run_preview(movie, ExtractOptions(), map_path=map_path, map_optics="100x TIRF")
+    source, preview = sp.run_preview(
+        movie, ExtractOptions(), map_path=map_path, map_optics="100x TIRF", confirm_optics=True
+    )
+    with source:
+        assert preview.completed
+
+
+@pytest.mark.gui
+@needs_qt
+def test_a_map_of_another_pixel_size_is_refused_under_the_form(page, qtbot, tmp_path) -> None:
+    from tether.project.extract import ExtractionError, extract_movie
+
+    page.set_movie(_write_movie(tmp_path / "first.tif"))
+    assert page.preview() is True
+    _wait(qtbot, page)
+    assert page.overlay_views
+    map_path = _map_at(tmp_path / "beads.npz", 0.267)
+    movie = _write_movie_at(tmp_path / "movie.tif", 0.16)
+    page.set_movie(movie)
+    page.set_registration("map-file", map_path)
+    assert page.preview() is True
+    _wait(qtbot, page)
+    with pytest.raises(ExtractionError) as by_extract:
+        extract_movie(movie, tmp_path / "out.tether", map_path=map_path)
+    assert page.error_label.text() == f"Preview failed: {by_extract.value}"
+    # No stage table or overlay from the refused map, and nothing of the last preview.
+    assert {row[1] for row in _table(page)} == {"not run"}
+    assert page.overlay_views == ()
+    assert page.panels[0].movies == []
+
+
+@pytest.mark.gui
+@needs_qt
+def test_a_map_of_the_movies_pixel_size_previews_as_before(page, qtbot, tmp_path) -> None:
+    page.set_movie(_write_movie_at(tmp_path / "movie.tif", 0.16))
+    page.set_registration("map-file", _map_at(tmp_path / "beads.npz", 0.16))
+    assert page.preview() is True
+    _wait(qtbot, page)
+    assert page.error_label.text() == ""
+    assert [row[1] for row in _table(page)] == ["ok", "ok", "skipped", "skipped", "ok", "ok", "ok"]
+    assert page.overlay_views == (_SPOTS,)
+
+
 @pytest.mark.gui
 @needs_qt
 def test_an_extraction_shows_its_summary_and_donor_side_note(page, qtbot, tmp_path) -> None:
@@ -551,3 +684,205 @@ def test_the_page_is_the_prepare_section_of_the_shell(section_shell) -> None:
     assert shell.extraction.busy is False
     # The page scrolls inside itself, so it does not raise the window's minimum size.
     assert shell.section_page("prepare").minimumSizeHint().width() < 200
+
+
+# --- every container extraction reads (#1415) -------------------------------------------
+
+
+def _write_nd2(path):
+    from _nd2_synth import write_nd2
+
+    return write_nd2(path, _movie_array().astype(np.uint16))
+
+
+def test_the_preview_reads_an_nd2_movie_through_the_extraction_reader(tmp_path) -> None:
+    movie, preview = sp.run_preview(_write_nd2(tmp_path / "movie.nd2"), ExtractOptions())
+    try:
+        assert movie.container == "ND2"
+        assert preview.completed
+        assert movie.shape == (_N_FRAMES, *_SHAPE)
+        # The frames are the ones the TIFF of the same movie gives.
+        np.testing.assert_array_equal(movie.read_frames(0, _N_FRAMES), _movie_array())
+        assert movie.metadata.frame_time.origin == "file"
+    finally:
+        movie.close()
+    assert movie.closed
+    with pytest.raises(ValueError, match="closed"):
+        movie.read_frames(0, 1)
+    movie.close()  # idempotent
+    # A closed handle that is kept holds no reference to the frames, so the temporary
+    # copy can go as soon as the viewer lets go of it.
+    assert not any(isinstance(v, np.ndarray) for v in vars(movie).values())
+    assert movie.shape == (_N_FRAMES, *_SHAPE)  # what it says about itself stays
+
+
+def test_a_tiff_preview_movie_is_a_movie_source_of_the_readers_memory_map(tmp_path) -> None:
+    from tether.io.adapters import MovieSource
+
+    movie, _preview = sp.run_preview(_write_movie(tmp_path / "movie.tif"), ExtractOptions())
+    with movie as source:
+        assert isinstance(source, MovieSource)
+        assert source.container == "TIFF"
+        assert source.path == tmp_path / "movie.tif"
+        assert source.n_frames == _N_FRAMES
+        assert source.pixel_type == ">u2"
+        assert isinstance(source.data, np.memmap)
+        # A TIFF written without a frame time or a resolution gives neither.
+        assert source.metadata.frame_time.origin == "unknown"
+        assert source.metadata.pixel_size.origin == "unknown"
+        with pytest.raises(IndexError, match="out of range"):
+            source.read_frames(0, _N_FRAMES + 1)
+    assert movie.closed
+
+
+def test_the_movie_filter_lists_every_extracted_container() -> None:
+    from tether.io.adapters import registered_adapters
+    from tether.io.movie import EXTRACTED_CONTAINERS
+
+    patterns = ex.movie_filter().split(";;")[0]
+    for adapter in registered_adapters():
+        if adapter.name in EXTRACTED_CONTAINERS:
+            for suffix in adapter.extensions:
+                assert f"*{suffix}" in patterns, adapter.name
+    assert ex.movie_filter().endswith(";;All files (*)")
+
+
+@pytest.mark.gui
+@needs_qt
+def test_an_nd2_preview_fills_the_stages_and_the_two_overlays(page, qtbot, tmp_path) -> None:
+    page.set_movie(_write_nd2(tmp_path / "movie.nd2"))
+    assert page.preview() is True
+    _wait(qtbot, page)
+    assert page.error_label.text() == ""
+    assert [row[:2] for row in _table(page)] == [(name, "ok") for name in STAGES]
+    assert page.overlay_views == (_SPOTS, _RESIDUALS)
+    (panel,) = page.panels
+    assert all(reader.container == "ND2" for reader, _o, _n in panel.movies)
+
+
+@pytest.mark.gui
+@needs_qt
+def test_a_refused_container_says_the_same_on_preview_and_extract(
+    page, qtbot, tmp_path, monkeypatch
+) -> None:
+    from tether.io import adapters
+    from tether.io.adapters import MovieAdapter
+
+    def _open(path):
+        raise AssertionError("an unlisted reader must not be opened")
+
+    fake = MovieAdapter("Fake", (".fake",), lambda head: head[:4] == b"FAKE", _open)
+    real = adapters.registered_adapters()
+    monkeypatch.setattr(adapters, "registered_adapters", lambda: (*real, fake))
+    path = tmp_path / "movie.fake"
+    path.write_bytes(b"FAKE" + b"\x00" * 32)
+    page.set_movie(path)
+    assert page.preview() is True
+    _wait(qtbot, page)
+    preview_text = page.error_label.text()
+    assert preview_text.startswith("Preview failed: ")
+    assert "extraction does not read Fake" in preview_text
+    assert "Traceback" not in preview_text
+    assert page.extract(tmp_path / "new.tether") is True
+    _wait(qtbot, page)
+    extract_text = page.result_label.text()
+    assert extract_text.startswith("Extraction failed: ")
+    assert preview_text.removeprefix("Preview failed: ") == extract_text.removeprefix(
+        "Extraction failed: "
+    )
+
+
+@pytest.mark.gui
+@needs_qt
+def test_the_movie_on_show_is_closed_when_the_page_lets_it_go(qtbot, tmp_path) -> None:
+    panels: list[_FakePanel] = []
+    section = ex.ExtractionSection(
+        status=lambda _m: None, panel_factory=lambda: panels.append(_FakePanel()) or panels[-1]
+    )
+    qtbot.addWidget(section.widget)
+
+    def shown():
+        section.set_movie(_write_nd2(tmp_path / "movie.nd2"))
+        assert section.preview() is True
+        _wait(qtbot, section)
+        (movie,) = {id(r): r for r, _o, _n in panels[0].movies}.values()
+        assert not movie.closed
+        return movie
+
+    try:
+        # Another preview closes the movie of the last one.
+        first = shown()
+        second = shown()
+        assert first.closed and not second.closed
+        # A cleared preview (refused before it starts) closes it.
+        section.set_movie("")
+        assert section.preview() is False
+        assert second.closed
+        # Closing the page closes it.
+        third = shown()
+        frames = weakref.ref(third.data)
+    finally:
+        section.close()
+    assert third.closed
+    # Nothing the page keeps (the preview's stages included) still holds the frames, so
+    # the temporary copy goes with them.
+    assert section.last_preview is None
+    gc.collect()
+    assert frames() is None
+
+
+# --- the pages the tests let go (#1650) --------------------------------------------------
+
+# Three pages, let go as a test lets its page go (closed, its widget closed and deleted
+# later), then the collection this file runs between tests, then the cyclic collector run on
+# a worker thread while the main thread runs its event loop, as a preview's worker does.
+_PAGES_LET_GO = """
+import gc, sys, threading, time
+sys.path.insert(0, sys.argv[1])
+from PySide6 import QtCore, QtWidgets
+app = QtWidgets.QApplication([])
+gc.disable()
+import test_gui_extraction as t
+for _ in range(3):
+    section = t.ex.ExtractionSection(status=lambda _m: None, panel_factory=t._FakePanel)
+    widget = section.widget
+    section.close()
+    widget.close()
+    widget.deleteLater()
+    del section, widget
+    QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete.value)
+t._collect_on_this_thread()
+done, freed = threading.Event(), []
+def worker():
+    freed.append(gc.collect())
+    done.set()
+threading.Thread(target=worker, daemon=True).start()
+start = time.monotonic()
+while not done.is_set() and time.monotonic() - start < 30:
+    loop = QtCore.QEventLoop()
+    QtCore.QTimer.singleShot(1, loop.quit)
+    loop.exec()
+print("worker freed", freed)
+"""
+
+
+@pytest.mark.gui
+@needs_qt
+def test_no_page_a_test_let_go_is_freed_on_a_worker_thread() -> None:
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    env = {**os.environ, "QT_QPA_PLATFORM": "offscreen"}
+    result = subprocess.run(
+        [sys.executable, "-c", _PAGES_LET_GO, str(Path(__file__).parent)],
+        capture_output=True,
+        text=True,
+        timeout=120,
+        env=env,
+    )
+    # A page freed on the worker thread destroys Qt objects from another thread: the
+    # process crashes (or, on CI, deadlocked the test job). Collected first on the main
+    # thread, the worker finds nothing left to free.
+    assert result.returncode == 0, result.stderr[-2000:]
+    assert result.stdout.strip() == "worker freed [0]", result.stderr[-2000:]
