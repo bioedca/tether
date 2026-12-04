@@ -164,7 +164,7 @@ _LEADING_IDENT_RE = re.compile(r"^[A-Za-z_]\w*")
 _LEADING_TOKEN_RE = re.compile(r"^[A-Za-z_$][\w.$/-]*")
 #: Python-Markdown's fenced-code rule, copied verbatim from
 #: ``markdown.extensions.fenced_code.FencedBlockPreprocessor.FENCED_BLOCK_RE`` in
-#: Python-Markdown 3.11.3, the version ``requirements-docs.txt`` pins for the docs
+#: Python-Markdown 3.11.4, the version ``requirements-docs.txt`` pins for the docs
 #: toolchain (#1013). It pins ``mkdocs==1.6.1`` too, which enables ``fenced_code`` by
 #: default. It is copied rather than imported so the
 #: guard stays dependency-free; :func:`test_the_fence_rule_is_python_markdowns` compares

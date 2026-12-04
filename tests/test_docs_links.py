@@ -26,7 +26,7 @@ forms the parse models (below):
 External URLs are out of scope here (the advisory ``external-links`` job checks them). The
 walk is ``docs/**/*.md`` minus ``docs/PRD.md``, which ``mkdocs.yml`` excludes from the site.
 
-**The parse is a model of Python-Markdown 3.11.3 with a stated scope, not a renderer.** That
+**The parse is a model of Python-Markdown 3.11.4 with a stated scope, not a renderer.** That
 is the version ``requirements-docs.txt`` pins for the docs build (#1013). The model is
 stdlib only (``re``, ``html.parser``, ``pathlib``), like ``tests/test_adr_index.py``:
 ``python-markdown`` is not in the base conda-lock, so it cannot be imported on the 3-OS
@@ -36,7 +36,7 @@ promises is narrower than "the renderer's verdict on any page". It promises this
 
 * the forms listed below are modelled, most of them with Python-Markdown's own regular
   expressions and procedures, copied and named. Each is pinned here by a test whose page
-  was rendered with Python-Markdown 3.11.3. A seeded differential test,
+  was rendered with Python-Markdown 3.11.4. A seeded differential test,
   :func:`test_the_model_matches_python_markdown`, also compares the model with an
   instrumented real render over generated pages built from these forms: heading ids, link
   targets, and which reference uses stay literal. It needs ``python-markdown``, so the
@@ -117,7 +117,7 @@ model does not track:
   pattern: inside a link or reference, the text of a node nested in it, and what follows
   a nested node or a code span up to the next one; in a heading, also inside emphasis,
   and after emphasis in a link's text;
-* emphasis markers in a heading that may nest or pair unevenly, where the 3.11.3 pass
+* emphasis markers in a heading that may nest or pair unevenly, where the 3.11.4 pass
   can cut letters out of the slug or leave a placeholder's name in it (#1385);
 * text after a comment that opens a line, on the same line, and a comment that opens a
   line with a setext underline after it;
@@ -192,7 +192,7 @@ _FENCED_BLOCK_RE = re.compile(
 """,
     re.MULTILINE | re.DOTALL | re.VERBOSE,
 )
-# blockprocessors.HashHeaderProcessor.RE (3.11.3), matched against one whole line. A line
+# blockprocessors.HashHeaderProcessor.RE (3.11.4), matched against one whole line. A line
 # ending in a single backslash is therefore no heading, as it is not to the renderer.
 _HASH_HEADER_RE = re.compile(r"(?P<level>#{1,6})(?P<header>(?:\\.|[^\\#]|#+(?=[^#\n]))*?)#*")
 # blockprocessors.SetextHeaderProcessor.RE's second line: column zero, one character kind.
@@ -247,7 +247,7 @@ def _delimiter_boundary(token: str, smart: bool) -> re.Pattern[str]:
     """``inlinepatterns.Delimiter._build_patterns``, copied: which side a run can close.
 
     ``build_inlinepatterns`` gives one ``DelimiterProcessor`` both tokens, ``*`` plain and
-    ``_`` smart (3.11.3). A run of the token matches ``start``, ``end`` or ``ambiguous`` (it
+    ``_`` smart (3.11.4). A run of the token matches ``start``, ``end`` or ``ambiguous`` (it
     can do either), or none of them, and then it stays as text.
     """
     etoken = re.escape(token)
@@ -355,7 +355,7 @@ def _stashed_comments(
 
     A comment that opens a line (at most three spaces in) is a raw block. Its extractor is
     then in the block's tail until the next newline, and a comment that starts there is
-    stashed into raw HTML too, though it is mid-line (3.11.3): ``<!-- a -->x <!-- b -->``
+    stashed into raw HTML too, though it is mid-line (3.11.4): ``<!-- a -->x <!-- b -->``
     renders ``<!-- a -->``, ``<p>x </p>`` and ``<!-- b -->``. Any other comment is inline.
     """
     out = []
@@ -749,7 +749,7 @@ def _definitions(
 
 
 def _code_span_end(text: str, begin: int) -> int | None:
-    """Where the code span opened at ``begin`` ends: ``find_code_spans`` (3.11.3), verbatim.
+    """Where the code span opened at ``begin`` ends: ``find_code_spans`` (3.11.4), verbatim.
 
     The opening run pairs with the next run of the same length; failing that, with the
     longest later run if that is shorter, the surplus opening ticks becoming code. With
@@ -781,7 +781,7 @@ def _mask_code(text: str) -> tuple[str, list[tuple[int, int]]]:
 
     An even run of backslashes before a backtick is escaped backslashes, so the backtick
     stays live; an odd run escapes it. An opening run that pairs with nothing is skipped
-    whole, and the scan resumes after it, as ``BacktickInlineProcessor`` resumes (3.11.3).
+    whole, and the scan resumes after it, as ``BacktickInlineProcessor`` resumes (3.11.4).
     """
     spans = []
     pos = 0
@@ -793,7 +793,7 @@ def _mask_code(text: str) -> tuple[str, list[tuple[int, int]]]:
             if end_ is None:
                 # ``handleMatch`` resumes at the index ``find_code_spans`` returns, which is
                 # past the run by its own length again: ``\`\`k\`x\``` resumes after the
-                # first ``k\```, so that tick never opens a span (3.11.3).
+                # first ``k\```, so that tick never opens a span (3.11.4).
                 run = start
                 while run < len(text) and text[run] == "`":
                     run += 1
@@ -1015,7 +1015,7 @@ def _inline(
     runs over what the ones before it left, from ``stage`` on: a node's source becomes a
     placeholder, and its text is read by the patterns after its own, as ``__applyPattern``
     reads a node's text. A match resumes the scan at its end, and so does a pair whose key is
-    undefined, which makes no node and stays as text (3.11.3). A ``[`` whose text does not
+    undefined, which makes no node and stays as text (3.11.4). A ``[`` whose text does not
     close, or whose tail does not follow, is retried one character on. Code spans and
     escapes are already masked in ``view``.
     """
@@ -1398,7 +1398,7 @@ def _emphasis_pairs(scope: str, nested: bool = False) -> tuple[str | None, list[
     if that run is as long. A run that matches no side stays as text, and so does a closer
     with nothing of its token open, which the pass skips; so does an opener left open at
     the end, as ``_`` in ``_a_b``. Anything else is refused: ``DelimiterProcessor``
-    (3.11.3) pairs both tokens in one pass and builds the elements from offsets it caches,
+    (3.11.4) pairs both tokens in one pass and builds the elements from offsets it caches,
     and for nested or uneven runs those offsets can cut letters and placeholders out of
     the text or leave a placeholder's name in it: ``*a**b*`d``` slugs ``abklzzwxh0000``.
     """
@@ -1985,14 +1985,14 @@ def test_an_undefined_reference_stays_in_its_heading_slug(
         ('- item\n\n    <a id="x"></a>\n', 5, "an HTML anchor on a line of an indented block"),
         ("See <a href='x.md>y</a> here.\n", 3, "an <a> tag html.parser cannot read"),
         ("- item\n\n        [k]: #a\n", 5, "a reference definition indented four spaces"),
-        # Python-Markdown 3.11.3 renders `<!-- separator -->`, then a list (#1013).
+        # Python-Markdown 3.11.4 renders `<!-- separator -->`, then a list (#1013).
         ("<!-- separator -->- item\n\n    x[t][nokey]\n", 3, "text after a comment that opens"),
         # The reference's text is read from the link pattern on, which leaves `[b](c.md)`
-        # as text; 3.11.3 then runs every pattern again over the nested link's own text and
+        # as text; 3.11.4 then runs every pattern again over the nested link's own text and
         # renders a link to `c.md` inside the link to `e.md` (#1013).
         ("[[a [b](c.md)](e.md)][k]\n\n[k]: #a\n", 3, "a bracket in or after a link"),
         # The pair `[t]` + `[k]` spans the break after a line that is code after a
-        # paragraph and text in a list item: 3.11.3 renders `x[t]` and a link to `a.md` in
+        # paragraph and text in a list item: 3.11.4 renders `x[t]` and a link to `a.md` in
         # the list. It is refused even where `[k](a.md)` would be a link (#1013).
         ("- item\n\n    x[t]\n[k](a.md)\n", 5, "a reference that runs onto a line"),
     ],
@@ -2007,7 +2007,7 @@ def test_a_form_outside_the_model_fails_loudly(
     assert out[0].startswith(f"docs/a.md:{line}: {_UNSUPPORTED}: {what}"), out
 
 
-# These fixtures were rendered with Python-Markdown 3.11.3 (`toc`, `tables`, `fenced_code`).
+# These fixtures were rendered with Python-Markdown 3.11.4 (`toc`, `tables`, `fenced_code`).
 @pytest.mark.parametrize(
     "body",
     [
@@ -2048,7 +2048,7 @@ def test_an_indented_code_block_holds_no_anchors_or_definitions(
 ) -> None:
     """Code is not Markdown: an ``id`` there serves nothing, and ``[k]:`` defines nothing.
 
-    Python-Markdown 3.11.3 renders the two code lines as ``<pre><code>&lt;a id="x"&gt;…``
+    Python-Markdown 3.11.4 renders the two code lines as ``<pre><code>&lt;a id="x"&gt;…``
     and ``<pre><code>[k]: #a``, so ``#x`` has no target and ``[t][k]`` stays literal.
     """
     body = '# A\n\nPara.\n\n    <a id="x"></a>\n\nPara.\n\n    [k]: #a\n\nSee [x](#x) and [t][k].\n'
@@ -2063,7 +2063,7 @@ def test_text_after_an_indented_code_block_is_read(
 ) -> None:
     """The first line out of the code opens a paragraph, which is checked.
 
-    Python-Markdown 3.11.3: ``<pre><code>a[a][b]`` then ``<p>next [t][nokey]</p>``.
+    Python-Markdown 3.11.4: ``<pre><code>a[a][b]`` then ``<p>next [t][nokey]</p>``.
     """
     body = "# A\n\nPara\n\n    a[a][b]\nnext [t][nokey]\n"
     out = _check(tmp_path, monkeypatch, {"a.md": body})
@@ -2136,7 +2136,7 @@ def test_a_defined_reference_takes_its_span_before_the_link_pass(
     read by the later patterns alone. An undefined one consumes nothing, and ``[k](…)`` is a
     link. After ``![i]`` it is a link whatever ``k`` is: an image reference runs after the
     link pass, and the reference pattern skips a ``[`` after ``!``, so ``[u]`` pairs with
-    ``[g]`` below. Both stay literal: Python-Markdown 3.11.3 renders ``![f][u]`` and ``[g]``
+    ``[g]`` below. Both stay literal: Python-Markdown 3.11.4 renders ``![f][u]`` and ``[g]``
     as text before the link, so both pairs are reported (#1013, gap 2).
     """
     defined = (
@@ -2166,7 +2166,7 @@ def test_a_defined_reference_takes_its_span_before_the_link_pass(
 
 # --- one row per closed gap (#1013) and per emphasis form (#1385) ----------------------
 # Each row is a page, the checker's verdict on it, and a piece of what Python-Markdown
-# 3.11.3 renders for it (`toc`, `tables`, `fenced_code`, as MkDocs configures them). The
+# 3.11.4 renders for it (`toc`, `tables`, `fenced_code`, as MkDocs configures them). The
 # verdict was read off that render; `test_the_gap_rows_render_as_python_markdown_does`
 # keeps the piece true of the installed renderer.
 _REF = "definition in this file, so it renders as literal text"
@@ -2291,13 +2291,14 @@ _GAP_ROWS = [
         id="1385-a-flat-pair",
     ),
     pytest.param(
-        # Uneven runs: the 3.11.3 pass leaves the code span's placeholder name in the id.
+        # Uneven runs: 3.11.3 left the code span's placeholder name in the id; 3.11.4 keeps
+        # every character (its #1694 emphasis fixes). The model refuses either way, as before.
         "# *a**b*`d`\n",
         [
             f"docs/a.md:3: {_UNSUPPORTED}: emphasis markers in a heading that may nest or "
             "pair unevenly"
         ],
-        '<h1 id="abklzzwxh0000">',
+        "<em>a**b</em><code>d</code></h1>",
         id="1385-uneven-runs-are-refused",
     ),
     pytest.param(
@@ -2351,7 +2352,7 @@ def test_raw_html_ids_do_not_seed_heading_deduplication(
     """``<a id="foo">`` plus two ``## Foo`` gives ``foo`` and ``foo_1``, as the site does.
 
     Checked with a real ``mkdocs build`` of this repository's ``mkdocs.yml`` (mkdocs 1.6.1,
-    mkdocs-material 9.8.1, Python-Markdown 3.11.3): the page rendered ``<h2 id="foo">``,
+    mkdocs-material 9.8.1, Python-Markdown 3.11.4): the page rendered ``<h2 id="foo">``,
     ``<h2 id="foo_1">``, ``<h2 id="bar">`` and ``<h2 id="baz-baz">``. Seeded ids would have
     made the headings ``foo_1``, ``foo_2`` and ``bar_1``. With ``attr_list`` off, ``{#baz}``
     is heading text.
@@ -2379,7 +2380,7 @@ def test_raw_html_ids_do_not_seed_heading_deduplication(
 # `TETHER_REQUIRE_PYTHON_MARKDOWN=1`, which turns the skip into a failure (#517).
 
 #: The renderer the model follows: `requirements-docs.txt` pins it for the docs build.
-_MARKDOWN_VERSION = "3.11.3"
+_MARKDOWN_VERSION = "3.11.4"
 _FUZZ_SEED = 1013
 _FUZZ_PAGES = 4000
 #: The share of a heading's pieces that are emphasis markers (#1385).
