@@ -56,8 +56,9 @@ REWRITTEN = re.compile(r"<!-- rewritten (\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ) -->")
 #: waiting run with a newer one, so the last event of a burst is still the one shown.
 EVENTS = ("issue_comment", "workflow_run")
 MIN_INTERVAL = timedelta(minutes=10)
-#: The longest one `gh api` call may take. The `rewritten` time is stamped just before the write, so
-#: a run also waits this long, and the interval holds between writes whatever the write's latency.
+#: The longest one `gh api` call may take. The interval runs from the issue's own `updated_at`,
+#: which GitHub sets when the write lands; where that cannot be read, from the `rewritten` stamp,
+#: taken just before the write, plus this much, so it holds whatever the write's latency.
 GH_TIMEOUT = 120
 WRITE_SLACK = timedelta(seconds=GH_TIMEOUT)
 #: A charter issue carries this line in its body, and only `MAINTAINER`'s issues count.
@@ -429,11 +430,26 @@ def wait_for_interval(issue: dict | None, now: datetime) -> timedelta:
     """How long a run started by an event waits before reading, so bursts coalesce (#1695)."""
     if os.environ.get("GITHUB_EVENT_NAME") not in EVENTS:
         return timedelta(0)
-    last = REWRITTEN.search((issue or {}).get("body") or "")
-    if not last:
+    stamp = REWRITTEN.search((issue or {}).get("body") or "")
+    landed = [datetime.fromisoformat(stamp.group(1)) + WRITE_SLACK] if stamp else []
+    with contextlib.suppress(AttributeError, ValueError):  # absent or malformed: the stamp alone
+        updated = datetime.fromisoformat((issue or {}).get("updated_at").replace("Z", "+00:00"))
+        landed.append(updated + timedelta(seconds=1))  # GitHub reports whole seconds
+    if not landed:
         return timedelta(0)
-    left = datetime.fromisoformat(last.group(1)) + MIN_INTERVAL + WRITE_SLACK - now
+    left = max(landed) + MIN_INTERVAL - now
     return min(max(left, timedelta(0)), MIN_INTERVAL + WRITE_SLACK)
+
+
+def fresh(issue: dict | None) -> dict | None:
+    """The issue as REST reads it now: a search result's `updated_at` and body can lag the write."""
+    if not issue:
+        return issue
+    try:
+        current = gh(f"repos/{REPO}/issues/{issue['number']}")
+    except Unreadable:
+        return issue
+    return current if isinstance(current, dict) else issue
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -450,7 +466,10 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"error: the dashboard issue could not be found ({exc})", file=sys.stderr)
                 return 2
             issue = None
-        wait = wait_for_interval(issue, now) if not args.dry_run and not attempt else timedelta(0)
+        if args.dry_run or attempt or os.environ.get("GITHUB_EVENT_NAME") not in EVENTS:
+            break
+        issue = fresh(issue)
+        wait = wait_for_interval(issue, now)
         if not wait:
             break
         print(f"waiting {int(wait.total_seconds())} s: the last rewrite was under the interval")

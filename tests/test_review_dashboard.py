@@ -391,12 +391,38 @@ def test_a_run_started_by_an_event_waits_out_the_interval(
     assert dash.wait_for_interval(issue, later) == timedelta(0)
 
 
+def test_the_interval_runs_from_when_github_says_the_write_landed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "workflow_run")
+    body = dash.render(_inputs())  # stamped 04:07:02
+    # The write landed four minutes after its stamp (CodeRabbit on #1696): GitHub's time governs.
+    issue = {"body": body, "updated_at": "2026-12-03T04:11:02Z"}
+    later = NOW + timedelta(minutes=5)
+    left = timedelta(minutes=4, seconds=1) + dash.MIN_INTERVAL - timedelta(minutes=5)
+    assert dash.wait_for_interval(issue, later) == left
+    # A write that landed at once still waits out the stamp plus the slack.
+    issue["updated_at"] = "2026-12-03T04:07:03Z"
+    assert dash.wait_for_interval(issue, later) == dash.MIN_INTERVAL + dash.WRITE_SLACK - (
+        later - NOW
+    )
+    # No stamp (an older body): the write time alone; a malformed time: the stamp alone.
+    assert dash.wait_for_interval({"updated_at": "2026-12-03T04:11:02Z"}, later) == left
+    assert dash.wait_for_interval({"body": body, "updated_at": "soon"}, later) == (
+        dash.MIN_INTERVAL + dash.WRITE_SLACK - (later - NOW)
+    )
+
+
 def test_a_waiting_run_sleeps_then_reads_the_issue_again(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("GITHUB_EVENT_NAME", "issue_comment")
     recent = datetime.now(UTC).replace(microsecond=0) - timedelta(minutes=4)
     body = dash.render(_inputs(now=recent))
     found, slept, written = [], [], []
     monkeypatch.setattr(dash, "find_issue", lambda: found.append(1) or {"number": 4, "body": body})
+    refreshed: list[tuple] = []
+    monkeypatch.setattr(
+        dash, "gh", lambda *a, **k: refreshed.append(a) or {"number": 4, "body": body}
+    )
     monkeypatch.setattr(dash.time, "sleep", slept.append)
     monkeypatch.setattr(dash, "read_queue", lambda: {"lines": []})
     monkeypatch.setattr(dash, "read_charters", lambda: {"charters": []})
@@ -405,6 +431,7 @@ def test_a_waiting_run_sleeps_then_reads_the_issue_again(monkeypatch: pytest.Mon
     monkeypatch.setattr(dash, "publish", lambda issue, text: written.append(text) or "rewrote #4")
     assert dash.main([]) == 0
     assert len(found) == 2 and len(slept) == 1
+    assert refreshed == [("repos/bioedca/tether/issues/4",)], "read once by REST, not search"
     expected = (dash.MIN_INTERVAL + dash.WRITE_SLACK - timedelta(minutes=4)).total_seconds()
     assert expected - 65 <= slept[0] <= expected + 5
     assert written and dash.REWRITTEN.search(written[0]).group(1) > f"{recent:%Y-%m-%dT%H:%M:%SZ}"
