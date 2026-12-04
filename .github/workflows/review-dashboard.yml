@@ -9,27 +9,52 @@
 # run, which the report job then raises.
 #
 # CODERABBIT_API_KEY is an Actions secret the maintainer adds. Without it the credits line says so.
+#
+# It also runs when the state it shows changes (#1695), because GitHub started the schedule about
+# once a day. Each trigger runs this file and the script as they are on `main`, never code from a
+# pull request:
+#   issue_comment   a comment on a pull request: a CodeRabbit or Codex request or result, a queue
+#                   join or its reply. The job is skipped for a comment on an issue.
+#   workflow_run    a finished `merge-queue` run, which joins, removes and merges pull requests.
+# Left out: a push to review-queue/** or review-slot/** (those commits are on the empty tree, so
+# no workflow file exists there to run), and pull_request_review (it runs the workflow file of
+# the pull request's merge commit, which is pull-request code). A submitted review shows on the
+# next comment or scheduled run.
+#
+# Bursts coalesce: the job's concurrency group holds one running and one waiting run, a newer event
+# replaces the waiting one, and a run started by an event first waits until 10 minutes have passed
+# since the last rewrite (review_dashboard.py, MIN_INTERVAL). So the issue is rewritten at most
+# once every 10 minutes from events, inside GITHUB_TOKEN's shared hourly budget, and the last event
+# of a burst is still shown.
 name: review-dashboard
 
 on:
   schedule:
-    # Every 30 minutes, off the hour, which is when most scheduled jobs start.
+    # Every 30 minutes, off the hour, which is when most scheduled jobs start. Now the fallback.
     - cron: "7,37 * * * *"
   workflow_dispatch:
+  issue_comment:
+    types: [created]
+  workflow_run:
+    workflows: [merge-queue]
+    types: [completed]
 
 permissions:
   contents: read
 
-concurrency:
-  # Two runs would both open the issue when none exists yet. Never cancel a write mid-way.
-  group: review-dashboard
-  cancel-in-progress: false
-
 jobs:
   review-dashboard:
     name: review-dashboard
+    # A comment on an issue (not a pull request) changes nothing shown, and never enters the group.
+    if: ${{ github.event_name != 'issue_comment' || github.event.issue.pull_request }}
+    concurrency:
+      # Two runs would both open the issue when none exists yet. Never cancel a write mid-way. On
+      # the job, not the workflow, so a skipped run never replaces a waiting one.
+      group: review-dashboard
+      cancel-in-progress: false
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # Up to 10 minutes of waiting for the interval, then the reads.
+    timeout-minutes: 30
     # Least privilege, stated per scope:
     #   contents: read        fetch the queue refs (review-queue/*, review-slot/*); nothing pushes
     #   issues: write         open, rewrite and pin the dashboard issue; read the charters

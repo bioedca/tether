@@ -14,9 +14,11 @@ Stdlib only, so it runs on the base 3-OS `test` matrix.
 from __future__ import annotations
 
 import importlib.util
+import io
+import json
 import subprocess
 import urllib.error
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -169,6 +171,58 @@ def test_a_refused_credit_read_is_unreadable(monkeypatch: pytest.MonkeyPatch) ->
     assert dash.read_credits("k") == {"unreadable": "CodeRabbit answered HTTP 401"}
 
 
+@pytest.mark.parametrize(
+    ("body", "shown"),
+    [
+        # CodeRabbit's documented error body (Context7 /websites/coderabbit_ai, 2026-12-04).
+        (
+            {"error": {"code": "NOT_ADMIN", "message": "Only administrators can"}},
+            ", code NOT_ADMIN",
+        ),
+        ({"error": {"code": "FORBIDDEN", "message": "no"}}, ", code FORBIDDEN"),
+        # Anything but a short code is dropped, never published.
+        ({"error": {"code": "<img src=x> @someone", "message": "m"}}, ""),
+        ({"error": {"code": "A" * 41}}, ""),
+        ({"error": "NOT_ADMIN"}, ""),
+        ({"message": "forbidden"}, ""),
+        (None, ""),
+    ],
+)
+def test_a_403_shows_coderabbits_code_and_nothing_else(
+    monkeypatch: pytest.MonkeyPatch, body: object, shown: str
+) -> None:
+    raw = b"not json" if body is None else json.dumps(body).encode()
+
+    def refuse(request, timeout):
+        raise urllib.error.HTTPError(dash.CREDITS_URL, 403, "no", {}, io.BytesIO(raw))
+
+    monkeypatch.setattr(dash.urllib.request, "urlopen", refuse)
+    assert dash.read_credits("k") == {"unreadable": f"CodeRabbit answered HTTP 403{shown}"}
+
+
+def test_a_403_whose_body_cannot_be_read_keeps_the_status(monkeypatch: pytest.MonkeyPatch) -> None:
+    class Truncated(io.BytesIO):
+        def read(self, *args):
+            raise dash.http.client.IncompleteRead(b"{")
+
+    def refuse(request, timeout):
+        raise urllib.error.HTTPError(dash.CREDITS_URL, 403, "no", {}, Truncated())
+
+    monkeypatch.setattr(dash.urllib.request, "urlopen", refuse)
+    assert dash.read_credits("k") == {"unreadable": "CodeRabbit answered HTTP 403"}
+
+
+def test_an_unavailable_section_shows_its_reason_only_when_it_is_a_short_code() -> None:
+    balances = {
+        "prepaid": {"state": "unavailable", "reason": "forbidden"},
+        "legacyCli": {"state": "unavailable", "reason": "ask <b>@admin</b> for access"},
+    }
+    body = dash.render(_inputs(credits={"balances": balances}))
+    assert "- prepaid: unreadable (forbidden)\n" in body
+    assert "- legacy CLI: unreadable (CodeRabbit gave no short reason)\n" in body
+    assert "admin" not in body
+
+
 def test_a_queue_script_that_cannot_read_github_is_unreadable(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -286,11 +340,123 @@ def test_only_the_bot_issue_with_the_marker_is_the_dashboard(
     assert dash.find_issue()["number"] == 6
 
 
-def test_the_workflow_runs_the_script_every_half_hour_with_the_secret() -> None:
+def test_the_workflow_runs_on_state_changes_with_the_schedule_kept() -> None:
     workflow = yaml.safe_load((_REPO / ".github/workflows/review-dashboard.yml").read_text("utf-8"))
-    assert workflow[True]["schedule"] == [{"cron": "7,37 * * * *"}]
+    # `on:` reads as True under YAML 1.1.
+    assert workflow[True] == {
+        "schedule": [{"cron": "7,37 * * * *"}],
+        "workflow_dispatch": None,
+        "issue_comment": {"types": ["created"]},
+        "workflow_run": {"workflows": ["merge-queue"], "types": ["completed"]},
+    }, "no trigger that runs pull-request code: no pull_request*, no push to a queue ref"
+    assert workflow["permissions"] == {"contents": "read"}
     job = workflow["jobs"]["review-dashboard"]
-    assert job["permissions"]["issues"] == "write" and job["permissions"]["contents"] == "read"
+    assert job["permissions"] == {
+        "contents": "read",
+        "issues": "write",
+        "pull-requests": "read",
+        "checks": "read",
+    }
+    assert "github.event.issue.pull_request" in job["if"]
+    assert job["concurrency"] == {"group": "review-dashboard", "cancel-in-progress": False}
+    assert "concurrency" not in workflow, "a skipped run must not replace a waiting one"
+    (checkout,) = [s for s in job["steps"] if str(s.get("uses", "")).startswith("actions/checkout")]
+    assert checkout["with"] == {"persist-credentials": False}, "main's code, never a PR ref"
     (step,) = [s for s in job["steps"] if s.get("run")]
     assert step["run"] == "python .agents/bin/review_dashboard.py"
     assert step["env"]["CODERABBIT_API_KEY"] == "${{ secrets.CODERABBIT_API_KEY }}"
+    assert job["timeout-minutes"] * 60 > dash.MIN_INTERVAL.total_seconds() + 15 * 60
+
+
+def test_a_run_started_by_an_event_waits_out_the_interval(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # `updated_at` is GitHub's time for when the last write landed (CodeRabbit on #1696).
+    issue = {"body": dash.render(_inputs()), "updated_at": "2026-12-03T04:07:02Z"}
+    later = NOW + timedelta(minutes=3)
+    for event in dash.EVENTS:
+        monkeypatch.setenv("GITHUB_EVENT_NAME", event)
+        left = dash.MIN_INTERVAL - timedelta(minutes=3) + timedelta(seconds=1)
+        assert dash.wait_for_interval(issue, later) == left
+        assert dash.wait_for_interval(issue, NOW + dash.MIN_INTERVAL + timedelta(seconds=1)) == (
+            timedelta(0)
+        )
+        assert dash.wait_for_interval(None, later) == timedelta(0), "no issue yet: nothing to wait"
+        # A clock behind the last write never waits longer than the interval.
+        assert dash.wait_for_interval(issue, NOW - timedelta(hours=1)) == dash.MIN_INTERVAL
+    for event in ("schedule", "workflow_dispatch"):
+        monkeypatch.setenv("GITHUB_EVENT_NAME", event)
+        assert dash.wait_for_interval(issue, later) == timedelta(0)
+    monkeypatch.delenv("GITHUB_EVENT_NAME")
+    assert dash.wait_for_interval(issue, later) == timedelta(0)
+
+
+def test_an_unknown_write_time_waits_the_whole_interval(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "workflow_run")
+    later = NOW + timedelta(minutes=30)
+    for issue in ({"number": 4}, {"updated_at": None}, {"updated_at": "soon"}, {"updated_at": 7}):
+        assert dash.wait_for_interval(issue, later) == dash.MIN_INTERVAL, issue
+    # REST unreadable: the search result's own `updated_at` may lag, so it is not trusted.
+    stale = {"number": 4, "body": "old", "updated_at": "2026-12-03T03:00:00Z"}
+
+    def refuse(*args, **kwargs):
+        raise dash.Unreadable("HTTP 502")
+
+    monkeypatch.setattr(dash, "gh", refuse)
+    assert dash.wait_for_interval(dash.fresh(stale), later) == dash.MIN_INTERVAL
+    # An answer that is not this issue is not a REST read of it (CodeRabbit on #1696).
+    for answer in ({}, [], {"number": 5, "updated_at": "2026-12-03T04:30:00Z"}):
+        monkeypatch.setattr(dash, "gh", lambda *a, answer=answer, **k: answer)
+        assert dash.wait_for_interval(dash.fresh(stale), later) == dash.MIN_INTERVAL, answer
+    current = {"number": 4, "body": "new", "updated_at": "2026-12-03T04:30:00Z"}
+    monkeypatch.setattr(dash, "gh", lambda *a, **k: current)
+    assert dash.fresh(stale) is current
+
+
+def test_a_waiting_run_sleeps_then_reads_the_issue_again(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "issue_comment")
+    recent = datetime.now(UTC).replace(microsecond=0) - timedelta(minutes=4)
+    body = dash.render(_inputs(now=recent))
+    found, slept, written = [], [], []
+    monkeypatch.setattr(dash, "find_issue", lambda: found.append(1) or {"number": 4, "body": body})
+    refreshed: list[tuple] = []
+    current = {"number": 4, "body": body, "updated_at": f"{recent:%Y-%m-%dT%H:%M:%SZ}"}
+    monkeypatch.setattr(dash, "gh", lambda *a, **k: refreshed.append(a) or current)
+    monkeypatch.setattr(dash.time, "sleep", slept.append)
+    monkeypatch.setattr(dash, "read_queue", lambda: {"lines": []})
+    monkeypatch.setattr(dash, "read_charters", lambda: {"charters": []})
+    monkeypatch.setattr(dash, "read_greptile", lambda previous, now: {"carried": previous})
+    monkeypatch.setattr(dash, "read_credits", lambda key: {"unreadable": "x"})
+    monkeypatch.setattr(dash, "publish", lambda issue, text: written.append(text) or "rewrote #4")
+    assert dash.main([]) == 0
+    assert len(found) == 2 and len(slept) == 1
+    assert refreshed == [("repos/bioedca/tether/issues/4",)], "read once by REST, not search"
+    expected = (dash.MIN_INTERVAL - timedelta(minutes=4)).total_seconds()
+    assert expected - 5 <= slept[0] <= expected + 5
+    assert written and dash.REWRITTEN.search(written[0]).group(1) > f"{recent:%Y-%m-%dT%H:%M:%SZ}"
+
+
+def test_the_shown_time_is_when_the_reads_were_done(monkeypatch: pytest.MonkeyPatch) -> None:
+    clock = [NOW]
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return clock[0]
+
+    def slow_queue():
+        clock[0] = NOW + timedelta(minutes=15)  # the reads take a quarter of an hour
+        return {"lines": []}
+
+    written: list[str] = []
+    monkeypatch.delenv("GITHUB_EVENT_NAME", raising=False)
+    monkeypatch.setattr(dash, "datetime", Clock)
+    monkeypatch.setattr(dash, "find_issue", lambda: None)
+    monkeypatch.setattr(dash, "read_queue", slow_queue)
+    monkeypatch.setattr(dash, "read_charters", lambda: {"charters": []})
+    monkeypatch.setattr(dash, "read_greptile", lambda previous, now: {"unreadable": "x"})
+    monkeypatch.setattr(dash, "read_credits", lambda key: {"unreadable": "x"})
+    monkeypatch.setattr(dash, "publish", lambda issue, text: written.append(text) or "opened #4")
+    assert dash.main([]) == 0
+    assert dash.REWRITTEN.search(written[0]).group(1) == "2026-12-03T04:22:02Z"
+    assert "last at 2026-12-03 04:22Z" in written[0]

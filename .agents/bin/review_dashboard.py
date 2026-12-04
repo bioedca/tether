@@ -3,7 +3,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Keep one pinned issue current with the review queue and the metered review credits (#1681).
 
-`review-dashboard.yml` runs this every 30 minutes. It rewrites the body of one open issue titled
+`review-dashboard.yml` runs this when a pull request is commented on or the merge queue runs, and
+every 30 minutes as a fallback (#1695). It rewrites the body of one open issue titled
 `Review dashboard`, found by the marker on the body's first line, and opens one (then tries to pin
 it) when there is none. The body shows:
 
@@ -11,12 +12,14 @@ it) when there is none. The body shows:
   allowance and next slot, all read by `cr_next_free.py` itself, so the two never disagree;
 - Tether's Greptile credits and its limit this cycle, and the seat's remaining where the whole seat
   can be read, as `greptile_usage.py` counts them, recounted once an hour;
-- the CodeRabbit account's credit balances, from CodeRabbit's API (`CODERABBIT_API_KEY`);
+- the CodeRabbit account's credit balances, from CodeRabbit's API (`CODERABBIT_API_KEY`), or
+  the short code CodeRabbit gave for refusing them;
 - the open sprint charters: open issues `bioedca` opened whose body carries `CHARTER_MARKER`.
 
 Each source is read on its own. One that cannot be read shows `unreadable` and why on its own
 line, and the rest still renders: an unknown is never shown as zero. The run fails only when the
-issue itself cannot be written.
+issue itself cannot be written. A run started by an event waits until `MIN_INTERVAL` has passed
+since the last rewrite, so a burst of events rewrites the issue at most once per interval.
 
     <py> .agents/bin/review_dashboard.py --dry-run
 
@@ -28,6 +31,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import http.client
 import importlib.util
 import io
 import json
@@ -35,6 +39,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 import urllib.error
 import urllib.request
 from datetime import UTC, datetime, timedelta
@@ -44,6 +49,15 @@ REPO = "bioedca/tether"
 MAINTAINER = "bioedca"
 TITLE = "Review dashboard"
 MARKER = "<!-- tether-review-dashboard -->"
+#: The second line of the body: when the reads behind it were done, to the second.
+REWRITTEN = re.compile(r"<!-- rewritten (\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ) -->")
+#: The events that start a run on a state change (#1695). Such a run waits until this long after
+#: the issue's `updated_at`, which GitHub sets when the last write lands, as REST reads it; when
+#: that cannot be read it waits the whole interval. The job's concurrency group keeps one run
+#: waiting and replaces an older waiting run with a newer one, so the last event of a burst is
+#: still the one shown.
+EVENTS = ("issue_comment", "workflow_run")
+MIN_INTERVAL = timedelta(minutes=10)
 #: A charter issue carries this line in its body, and only `MAINTAINER`'s issues count.
 CHARTER_MARKER = "<!-- tether-sprint-charter -->"
 CHARTER_LINE = re.compile(rf"^[ \t]*{re.escape(CHARTER_MARKER)}[ \t]*\r?$", re.M)
@@ -55,6 +69,10 @@ BIN = Path(__file__).resolve().parent
 #: string field the API adds later is not published unread.
 CREDITS_URL = "https://api.coderabbit.ai/v1/credits"
 CREDIT_KINDS = (("prepaid", "prepaid"), ("legacyCli", "legacy CLI"))
+#: Why CodeRabbit refused: `error.code` of an error body (`NOT_ADMIN`, `FORBIDDEN`) or the `reason`
+#: of an `unavailable` section (`forbidden`, `not_supported`). Only a value matching this is shown;
+#: any other text from the answer is dropped, never published.
+REASON = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,39}")
 #: The Greptile count reads two API calls for each pull request Greptile touched this cycle, so it
 #: is recounted once an hour and carried between; the token's budget is shared with every workflow.
 GREPTILE_EVERY = timedelta(minutes=55)
@@ -246,12 +264,29 @@ def read_credits(key: str | None) -> dict:
         with urllib.request.urlopen(request, timeout=30) as answer:  # noqa: S310
             data = json.load(answer)
     except urllib.error.HTTPError as exc:
-        return {"unreadable": f"CodeRabbit answered HTTP {exc.code}"}
+        code = refusal_code(exc)
+        why = f"CodeRabbit answered HTTP {exc.code}"
+        return {"unreadable": f"{why}, code {code}" if code else why}
     except (OSError, ValueError) as exc:
         return {"unreadable": f"CodeRabbit could not be read ({type(exc).__name__})"}
     if not isinstance(data, dict):
         return {"unreadable": "CodeRabbit's answer is not an object"}
     return {"balances": data}
+
+
+def short_code(value: object) -> str | None:
+    """`value` when it is a short code `REASON` admits, else None."""
+    return value if isinstance(value, str) and REASON.fullmatch(value) else None
+
+
+def refusal_code(exc: urllib.error.HTTPError) -> str | None:
+    """The `error.code` of CodeRabbit's error body, when it carries a short one."""
+    try:
+        data = json.loads(exc.read(4096) or b"null")
+    except (OSError, ValueError, AttributeError, http.client.HTTPException):
+        return None
+    error = data.get("error") if isinstance(data, dict) else None
+    return short_code(error.get("code")) if isinstance(error, dict) else None
 
 
 def _text(value: str) -> str:
@@ -285,9 +320,11 @@ def render(inputs: dict) -> str:
     run = f" ([run]({inputs['run_url']}))" if inputs.get("run_url") else ""
     out = [
         MARKER,
-        f"Rewritten every 30 minutes by `review-dashboard.yml`{run}, last at "
-        f"{now:%Y-%m-%d %H:%M}Z. Edits here are overwritten. A line that says unreadable is "
-        "unknown, never zero.",
+        f"<!-- rewritten {now:%Y-%m-%dT%H:%M:%SZ} -->",
+        f"Rewritten by `review-dashboard.yml`{run} after a pull request comment or a merge-queue "
+        f"run (at most once every {MIN_INTERVAL.seconds // 60} minutes) and on a 30-minute "
+        f"schedule that GitHub often starts late; last at {now:%Y-%m-%d %H:%M}Z. Edits here are "
+        "overwritten. A line that says unreadable is unknown, never zero.",
         "",
         "## CodeRabbit queue",
         "",
@@ -339,7 +376,8 @@ def render(inputs: dict) -> str:
             ]
             out.append(f"- {label}: {_text(', '.join(figures) or 'available, with no figures')}")
         elif isinstance(balance, dict) and balance.get("state") == "unavailable":
-            out.append(f"- {label}: unreadable ({_text(str(balance.get('reason', 'no reason')))})")
+            reason = short_code(balance.get("reason")) or "CodeRabbit gave no short reason"
+            out.append(f"- {label}: unreadable ({reason})")
         else:
             out.append(f"- {label}: unreadable (not in CodeRabbit's answer)")
     out += ["", "## Open sprint charters", ""]
@@ -385,22 +423,59 @@ def publish(issue: dict | None, body: str) -> str:
     return f"opened #{made['number']}"
 
 
+def wait_for_interval(issue: dict | None, now: datetime) -> timedelta:
+    """How long a run started by an event waits before reading, so bursts coalesce (#1695)."""
+    if os.environ.get("GITHUB_EVENT_NAME") not in EVENTS:
+        return timedelta(0)
+    if not issue:
+        return timedelta(0)
+    try:
+        landed = datetime.fromisoformat(issue["updated_at"].replace("Z", "+00:00"))
+    except (KeyError, AttributeError, ValueError):
+        return MIN_INTERVAL  # when the last write landed is unknown: wait the whole interval
+    left = landed + timedelta(seconds=1) + MIN_INTERVAL - now  # GitHub reports whole seconds
+    return min(max(left, timedelta(0)), MIN_INTERVAL)
+
+
+def fresh(issue: dict | None) -> dict | None:
+    """The issue as REST reads it now. A search result's body and `updated_at` can lag the last
+    write, so when REST cannot be read the result loses its `updated_at` and the run waits."""
+    if not issue:
+        return issue
+    try:
+        current = gh(f"repos/{REPO}/issues/{issue['number']}")
+    except Unreadable:
+        current = None
+    if isinstance(current, dict) and current.get("number") == issue.get("number"):
+        return current
+    return {key: value for key, value in issue.items() if key != "updated_at"}
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--dry-run", action="store_true", help="print the body; write nothing")
     args = parser.parse_args(argv)
-    now = datetime.now(UTC).replace(microsecond=0)
-    try:
-        issue = find_issue()
-    except Unreadable as exc:
-        if not args.dry_run:
-            print(f"error: the dashboard issue could not be found ({exc})", file=sys.stderr)
-            return 2
-        issue = None
+    issue = None
+    for attempt in range(2):
+        now = datetime.now(UTC).replace(microsecond=0)
+        try:
+            issue = find_issue()
+        except Unreadable as exc:
+            if not args.dry_run:
+                print(f"error: the dashboard issue could not be found ({exc})", file=sys.stderr)
+                return 2
+            issue = None
+        if args.dry_run or attempt or os.environ.get("GITHUB_EVENT_NAME") not in EVENTS:
+            break
+        issue = fresh(issue)
+        wait = wait_for_interval(issue, now)
+        if not wait:
+            break
+        print(f"waiting {int(wait.total_seconds())} s: the last rewrite was under the interval")
+        time.sleep(wait.total_seconds())
     previous = GREPTILE_SECTION.search((issue or {}).get("body") or "")
     queue = read_queue()
     inputs = {
-        "now": now,
         "run_url": os.environ.get("RUN_URL"),
         "queue": queue,
         "pulls": read_pull_bodies(queued_numbers(queue)),
@@ -408,6 +483,9 @@ def main(argv: list[str] | None = None) -> int:
         "greptile": read_greptile(previous.group(1) if previous else None, now),
         "credits": read_credits(os.environ.get("CODERABBIT_API_KEY")),
     }
+    # Stamped when the reads are done, so the interval runs from the rewrite and not from the start
+    # of a slow run (CodeRabbit on #1696).
+    inputs["now"] = datetime.now(UTC).replace(microsecond=0)
     body = render(inputs)
     if args.dry_run:
         print(body, end="")
