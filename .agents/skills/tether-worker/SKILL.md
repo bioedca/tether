@@ -144,8 +144,12 @@ Where `gh workflow run` is unavailable, as in a cloud session, make the REST cal
 gh api -X POST repos/bioedca/tether/actions/workflows/merge-queue.yml/dispatches -f ref=main -f "inputs[action]=join" -f "inputs[pr]=N" -f "inputs[sha]=<SHA>" -f "inputs[message]=<squash message>"
 ```
 
-`204` means the run started; the request ref `refs/merge-queue/pr-N` appears when it records the
-join. Never join by comment from a cloud session: the comment reaches GitHub with its command
+`204` means only that GitHub accepted the run, not that the queue recorded the join, and the
+request ref is no proof either way: the queue takes it within seconds, and one already there may
+be an earlier join's. The join is recorded once the head carries the queue's `merge-queue` status,
+`pending` with its place in the train. A refused dispatch writes no status and no comment, and says
+why only on the run page. Do not wait for it: record the dispatch (time, head, inputs) in the PR
+body and exit; whoever picks the PR up next reads the status on the head. Never join by comment from a cloud session: the comment reaches GitHub with its command
 altered, and the queue ignores it without a reply (`docs/maintainers/merge-queue.md`).
 
 `<SHA>` is the 40-hex head the clean review read, and you supply it from that review. Re-reading it
