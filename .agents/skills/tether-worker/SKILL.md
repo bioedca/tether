@@ -138,10 +138,15 @@ and the Decision Desk), by joining the merge queue, then exit:
 gh workflow run merge-queue.yml --ref main -f action=join -f pr=N -f sha=<SHA> -f message="<squash message>"
 ```
 
-A cloud session cannot start that workflow, so it joins by commenting on the pull request as
-`bioedca` instead: the first line is `/merge-queue join <SHA>`, and the squash message follows in
-a fenced code block. The queue replies there with the outcome or the reason it refused
-(`docs/maintainers/merge-queue.md`). Post it only under that same authority.
+Where `gh workflow run` is unavailable, as in a cloud session, make the REST call it wraps:
+
+```sh
+gh api -X POST repos/bioedca/tether/actions/workflows/merge-queue.yml/dispatches -f ref=main -f "inputs[action]=join" -f "inputs[pr]=N" -f "inputs[sha]=<SHA>" -f "inputs[message]=<squash message>"
+```
+
+`204` means the run started; the request ref `refs/merge-queue/pr-N` appears when it records the
+join. Never join by comment from a cloud session: the comment reaches GitHub with its command
+altered, and the queue ignores it without a reply (`docs/maintainers/merge-queue.md`).
 
 `<SHA>` is the 40-hex head the clean review read, and you supply it from that review. Re-reading it
 from the pull request while joining compares the head against itself and binds nothing. The queue
