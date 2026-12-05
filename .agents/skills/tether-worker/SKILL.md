@@ -150,12 +150,13 @@ for as long as the pull request is in the train, whichever join made it, and the
 second join as a duplicate. So the pull request is queued at your head exactly when
 `gh api repos/bioedca/tether/git/ref/merge-queue/pr-N` finds that ref and its commit's parent is your
 head. A `404` there means no request, unless `refs/merge-queue/pending/pr-N` exists: then a merge or
-a removal is under way, and the merge or a `failure` status on the head tells which. The
-`merge-queue` status and label are reports, not proof: a `leave` deletes only the ref, the next
-reconcile takes the label off, and the status stays. A refused dispatch writes nothing, and says why only on the run page. Do
-not wait for it: record the dispatch (time, head, inputs) in the PR body and exit; whoever picks the
-PR up next reads the ref. Never
-join by comment from a cloud session: the comment reaches GitHub with its command altered, and the
+a removal is under way. It ends in a merge, in a removal (a `failure` status, or the pull request
+closed), or in the request ref coming back, when a merge did not happen; until then, record
+membership as unconfirmed. The `merge-queue` status and label are reports, not proof: a `leave`
+deletes only the ref, the next reconcile takes the label off, and the status stays. A refused
+dispatch writes nothing, and says why only on the run page. Do not wait for it: record the dispatch
+(time, head, inputs) in the PR body and exit; whoever picks the PR up next reads the ref. Never join
+by comment from a cloud session: the comment reaches GitHub with its command altered, and the
 queue ignores it without a reply (`docs/maintainers/merge-queue.md`).
 
 `<SHA>` is the 40-hex head the clean review read, and you supply it from that review. Re-reading it
