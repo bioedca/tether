@@ -55,9 +55,9 @@ binds:
   never covered by a charter.
 - **Sign-off.** A release, a tag, signing, or a new scientific claim or citation, bound to what it
   signs.
-- **Merge.** The pull request, the 40-hex head its clean review read and the squash message. A
-  cloud session cannot start the merge-queue workflow, so the maintainer starts the join from this
-  card.
+- **Merge.** The pull request, the 40-hex head its clean review read and the squash message. The
+  answer is the go-ahead, and the agent then joins by the workflow dispatch, as
+  `docs/maintainers/merge-queue.md` describes. The maintainer may still join by comment, by hand.
 
 Changing a question after it is posted gives it a new version, and an answer to the old version
 binds nothing. **No agent writes an answer**, on its own account or on anyone's behalf. An answer

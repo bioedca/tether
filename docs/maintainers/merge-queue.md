@@ -33,10 +33,14 @@ gh workflow run merge-queue.yml --ref main -f action=leave -f pr=N
 ```
 
 A `join` refuses a pull request that is closed, a draft, from a fork, not for `main`, or at
-another head. A cloud session cannot start a workflow, so it joins by comment instead (see
-[the join by comment](#the-join-by-comment)). A `leave` deletes only the request. The reconcile that runs after it deletes the
+another head. A `leave` deletes only the request. The reconcile that runs after it deletes the
 candidate and, in `on` mode, takes the label off. In observe mode, the request of a pull request
 that merged stays, as `remove`, until a `leave`. In `on` mode the reconcile deletes it.
+
+A cloud session joins by the same dispatch, through the REST call that `gh workflow run` wraps.
+The call is `POST /repos/bioedca/tether/actions/workflows/merge-queue.yml/dispatches`, with
+`ref=main` and the four inputs. It never joins by comment (see
+[the join by comment](#the-join-by-comment)).
 
 **One owner.** Every write but the request ref is the reconcile's. Reconciles run one at a time
 and one follows every `leave`, so the last writer of `mq/pr-N` always read after the `leave`.
@@ -76,6 +80,12 @@ Text outside the block, such as a footer, stays out of the commit. A comment car
 because it is the pull request it is posted on. Only `created` counts, so editing a comment joins
 nothing. Post it only under the go-ahead for that pull request and when the review gate is met,
 as `AGENTS.md` says. It joins exactly as the dispatched `join` above does.
+
+**The join by comment is for a person posting by hand** (#1700). A join comment posted from a
+cloud session reaches GitHub altered. A filter inserts characters into the slash command, so that
+a bot command does not run on its own. The command no longer matches, so the queue
+ignores the comment and writes no reply, and nothing tells the session it did not join. A cloud
+session joins by the dispatch above.
 
 **Only `bioedca` joins by comment.** The workflow checks both the login and the account id
 (131809205), since a login can be renamed and then taken. Any account can comment, so a token-free
