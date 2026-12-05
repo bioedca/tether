@@ -144,17 +144,17 @@ Where `gh workflow run` is unavailable, as in a cloud session, make the REST cal
 gh api -X POST repos/bioedca/tether/actions/workflows/merge-queue.yml/dispatches -f ref=main -f "inputs[action]=join" -f "inputs[pr]=N" -f "inputs[sha]=<SHA>" -f "inputs[message]=<squash message>"
 ```
 
-`204` means only that GitHub accepted the run, not that the queue recorded the join, and the request
-ref is no proof either way: the queue takes it within seconds, and one already there may be an
-earlier join's. The pull request is in the queue at your head once that head carries the queue's
-`merge-queue` status `pending` (its place in the train, or why it waits) **and** the pull request
-carries the `merge-queue` label. That holds whichever join recorded it: the queue keeps one request
-per pull request, pinned to one head, and refuses a second join as a duplicate. Both are needed
-because a removal sets `failure` but a `leave` changes no status: the reconcile after it only takes
-the label off, so the old `pending` stays on the head. A refused dispatch writes no status, label or
-comment, and says why only on the run page. Do not wait for it: record the dispatch (time, head,
-inputs) in the PR body and exit; whoever picks the PR up next reads the status and label. Neither
-proves membership alone, so if they disagree, record that it is unconfirmed. Never
+`204` means only that GitHub accepted the run, not that the queue recorded the join. What records
+it is the request ref, `refs/merge-queue/pr-N`: a commit whose parent is the head it pins. It stays
+for as long as the pull request is in the train, whichever join made it, and the queue refuses a
+second join as a duplicate. So the pull request is queued at your head exactly when
+`gh api repos/bioedca/tether/git/ref/merge-queue/pr-N` finds that ref and its commit's parent is your
+head. A `404` there means no request, unless `refs/merge-queue/pending/pr-N` exists: then a merge or
+a removal is under way, and the merge or a `failure` status on the head tells which. The
+`merge-queue` status and label are reports, not proof: a `leave` deletes only the ref, the next
+reconcile takes the label off, and the status stays. A refused dispatch writes nothing, and says why only on the run page. Do
+not wait for it: record the dispatch (time, head, inputs) in the PR body and exit; whoever picks the
+PR up next reads the ref. Never
 join by comment from a cloud session: the comment reaches GitHub with its command altered, and the
 queue ignores it without a reply (`docs/maintainers/merge-queue.md`).
 
