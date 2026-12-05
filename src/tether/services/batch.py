@@ -98,6 +98,10 @@ class BatchRequest(ExtractionFields, Request):
         map's default; ``"none"`` is no steps. ``None`` uses the map's default.
     map_frame_steps
         With ``tmap``: the ``.tmap``'s default frame steps, or ``None``.
+    donor_recipe, acceptor_recipe
+        One channel recipe for each channel of every movie (``--donor-recipe``,
+        ``--acceptor-recipe``, #1436), run after the cut; beside ``tmap`` only turns and
+        flips (ADR-0164). ``None`` is no recipe for that channel.
     """
 
     COMMAND: ClassVar[str] = "batch"
@@ -129,6 +133,8 @@ class BatchRequest(ExtractionFields, Request):
     recursive: bool = False
     frame_steps: str | None = None
     map_frame_steps: str | None = None
+    donor_recipe: str | None = None
+    acceptor_recipe: str | None = None
 
 
 @dataclasses.dataclass(frozen=True)
@@ -241,6 +247,8 @@ def _settings(request: BatchRequest) -> tuple[ExtractOptions, SidecarSupervision
         extract_options = request.extract_options()
         frame_steps_from_text(request.frame_steps)
         frame_steps_from_text(request.map_frame_steps, "map_frame_steps")
+        frame_steps_from_text(request.donor_recipe, "donor_recipe")
+        frame_steps_from_text(request.acceptor_recipe, "acceptor_recipe")
     except ExtractionError as exc:
         raise RequestRefused(str(exc)) from exc
     if request.map_frame_steps is not None and request.tmap is None:
@@ -307,6 +315,8 @@ def _jobs(request: BatchRequest, out_dir: Path, movie_root: Path | None = None) 
                 name=stem,
                 frame_steps=request.frame_steps,
                 map_frame_steps=request.map_frame_steps,
+                donor_recipe=request.donor_recipe,
+                acceptor_recipe=request.acceptor_recipe,
             )
             for movie, stem in zip(movies, stems, strict=True)
         ]
@@ -318,6 +328,8 @@ def _jobs(request: BatchRequest, out_dir: Path, movie_root: Path | None = None) 
             tdat=request.tdat,
             frame_steps=request.frame_steps,
             map_frame_steps=request.map_frame_steps,
+            donor_recipe=request.donor_recipe,
+            acceptor_recipe=request.acceptor_recipe,
         )
         for movie, stem in zip(movies, stems, strict=True)
     ]
@@ -362,12 +374,19 @@ def _rect_text(rect: tuple[int, ...] | None) -> str:
 
 
 def _frame_steps_settings(request: BatchRequest) -> tuple[str, ...]:
-    """Return the frame-steps entries of the plan's settings line (#1435), if any."""
+    """Return the frame-step and channel-recipe entries of the plan's settings line, if any.
+
+    The frame steps are those of #1435 and the channel recipes those of #1436.
+    """
     out = []
     if request.frame_steps is not None:
         out.append(f"frame-steps={request.frame_steps} (every movie)")
     if request.map_frame_steps is not None:
         out.append(f"map-frame-steps={request.map_frame_steps}")
+    if request.donor_recipe is not None:
+        out.append(f"donor-recipe={request.donor_recipe} (every movie)")
+    if request.acceptor_recipe is not None:
+        out.append(f"acceptor-recipe={request.acceptor_recipe} (every movie)")
     return tuple(out)
 
 

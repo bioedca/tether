@@ -65,6 +65,9 @@ class ReextractRequest(ExtractionFields, Request):
         The acceptor movie when the project holds ``movie`` as the donor of a movie pair
         (#909, ``--acceptor-movie``); both files must be the ones the project recorded.
         ``None`` for a movie with both channels in each frame.
+    donor_recipe, acceptor_recipe
+        The movie's channel recipes (#1436), each replacing the one recorded for its
+        channel (``"none"`` clears it), or ``None`` to use the recorded one again.
     """
 
     COMMAND: ClassVar[str] = "reextract"
@@ -88,6 +91,8 @@ class ReextractRequest(ExtractionFields, Request):
     frame_steps: str | None = None
     map_frame_steps: str | None = None
     acceptor_movie: str | None = None
+    donor_recipe: str | None = None
+    acceptor_recipe: str | None = None
 
 
 @dataclasses.dataclass(frozen=True)
@@ -133,6 +138,8 @@ def run(request: ReextractRequest) -> ReextractResult:
                 acceptor_movie=request.acceptor_movie,
                 frame_steps=frame_steps_from_text(request.frame_steps),
                 map_frame_steps=frame_steps_from_text(request.map_frame_steps, "map_frame_steps"),
+                donor_recipe=frame_steps_from_text(request.donor_recipe, "donor_recipe"),
+                acceptor_recipe=frame_steps_from_text(request.acceptor_recipe, "acceptor_recipe"),
             )
             # Read under the same lock, so the lists are those of this new generation.
             reconciliation = reconcile_generation(request.project, summary.extraction.movie_id)

@@ -50,9 +50,9 @@ PAGE = Path(__file__).resolve().parents[1] / "docs" / "cli.md"
 # an option without touching the page fails loudly rather than silently under-documenting
 # it. Positionals (`movie`, `movies`) are checked separately below.
 _EXPECTED_OPTION_COUNTS = {
-    "extract": 28,
-    "reextract": 8,
-    "batch": 24,
+    "extract": 30,
+    "reextract": 10,
+    "batch": 26,
     "import": 19,
     "map create": 11,
     "map check": 3,

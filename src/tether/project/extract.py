@@ -68,6 +68,15 @@ PRD Appendix E Stage 1). The rotation and flip are recorded per channel in
 ``ExtractionError``. The UCKOPSB calibration map stores neither, so it is split by
 its crop alone, as before.
 
+**A movie's channel recipes** (#1436, ADR-0164): ``donor_recipe`` and ``acceptor_recipe``
+run on each channel after the cut, whatever made it -- a ``.tmap``, a map file, a layout or
+the two files of a pair -- and every later stage reads the channel images after them. Beside
+a map they turn or flip a channel back into the orientation the map was made in, and the
+map's transform is read between the channel images after them; a recipe that would change a
+channel's size beside a map is refused. The ``/movies`` row folds the cut and the recipe
+into one geometry, the movie's settings profile records the recipes, and ``/calibration``
+keeps the map as it was given.
+
 After the traces are integrated, an advisory check reads the acceptor-bleach steps for
 the signature of swapped donor and acceptor halves ([`tether.imaging.side_check`][],
 #646, ADR-0070). Its verdict is returned in [`ExtractionSummary`][] and stored in
@@ -154,6 +163,7 @@ from tether.imaging.recipe import (
     ChannelRecipe,
     ChannelRecipeError,
     check_frame_fits,
+    fit_channel_recipes,
     frame_view_shape,
     through_frame_steps,
 )
@@ -344,6 +354,10 @@ class ExtractionSummary:
     #: source: ``"map"``, ``"movie"``, or ``None`` when there were none.
     frame_steps: ChannelRecipe = ChannelRecipe()
     frame_steps_source: str | None = None
+    #: The movie's channel recipes, run on each channel after the cut (#1436, ADR-0164);
+    #: ``None`` for a channel given none.
+    donor_recipe: ChannelRecipe | None = None
+    acceptor_recipe: ChannelRecipe | None = None
 
 
 def resolve_channel_layout(options: ExtractOptions) -> ChannelLayout:
@@ -472,6 +486,70 @@ def _frame_steps_record(steps: ChannelRecipe, source: str) -> dict[str, Any]:
     return {"steps": str(steps), "source": source}
 
 
+#: The settings-profile key of a movie's channel recipes (#1436, ADR-0164).
+_CHANNEL_RECIPES = "channel_recipes"
+
+
+def _check_recipes(donor_recipe: object, acceptor_recipe: object) -> None:
+    """Refuse a channel recipe that is not a [`ChannelRecipe`][] (or ``None``)."""
+    for name, value in (("donor_recipe", donor_recipe), ("acceptor_recipe", acceptor_recipe)):
+        if value is not None and not isinstance(value, ChannelRecipe):
+            raise ExtractionError(
+                f"{name} must be a tether.imaging.recipe.ChannelRecipe or None, "
+                f"got {type(value).__name__}"
+            )
+
+
+def _channel_recipes_record(
+    donor_recipe: ChannelRecipe | None, acceptor_recipe: ChannelRecipe | None
+) -> dict[str, str]:
+    """Return the ``channel_recipes`` entry of a movie's settings profile (#1436).
+
+    Each channel's recipe as its text form; a channel given none is ``"none"``.
+    """
+    return {
+        name: str(recipe if recipe is not None else ChannelRecipe())
+        for name, recipe in (("donor", donor_recipe), ("acceptor", acceptor_recipe))
+    }
+
+
+def _recipe_geometries(
+    donor_geom: ChannelGeometry,
+    acceptor_geom: ChannelGeometry,
+    donor_recipe: ChannelRecipe | None,
+    acceptor_recipe: ChannelRecipe | None,
+    frame_shape: tuple[int, int],
+    *,
+    against_map: bool,
+    source: str,
+    movie_name: str,
+    after_steps: str = "",
+) -> tuple[ChannelGeometry, ChannelGeometry]:
+    """Fold a movie's channel recipes into the cut of its map, layout or pair (#1436).
+
+    Each recipe runs on its channel's image after the cut
+    ([`fit_channel_recipes`][tether.imaging.recipe.fit_channel_recipes]). Beside a map
+    (``against_map``) the map's transform is read between the channel images after the
+    recipes, so each recipe must keep its channel at the map's channel size (ADR-0164).
+    With no recipe the cut is returned unchanged; a recipe that does not fit is a clean
+    [`ExtractionError`][] naming the movie, the recipe and the cut.
+    """
+    if donor_recipe is None and acceptor_recipe is None:
+        return donor_geom, acceptor_geom
+    try:
+        return fit_channel_recipes(
+            donor_geom,
+            acceptor_geom,
+            donor_recipe,
+            acceptor_recipe,
+            frame_shape,
+            keep_size=against_map,
+            source=source,
+        )
+    except ChannelRecipeError as exc:
+        raise ExtractionError(f"{movie_name}: {exc}{after_steps}") from exc
+
+
 def _settings(
     options: ExtractOptions,
     *,
@@ -484,6 +562,8 @@ def _settings(
     donor_side_check: DonorSideCheck,
     frame_steps: ChannelRecipe | None = None,
     frame_steps_source: str | None = None,
+    donor_recipe: ChannelRecipe | None = None,
+    acceptor_recipe: ChannelRecipe | None = None,
 ) -> dict:
     """Assemble the JSON-serialisable ``/settings/extraction`` provenance dict."""
     frame_steps = ChannelRecipe() if frame_steps is None else frame_steps
@@ -511,6 +591,10 @@ def _settings(
     # with none from anywhere records nothing, so its profile is as before.
     if frame_steps_source is not None:
         settings["frame_steps"] = _frame_steps_record(frame_steps, frame_steps_source)
+    # The movie's channel recipes, run on each channel after the cut (#1436, ADR-0164); a run
+    # given none records nothing, so its profile is as before.
+    if donor_recipe is not None or acceptor_recipe is not None:
+        settings[_CHANNEL_RECIPES] = _channel_recipes_record(donor_recipe, acceptor_recipe)
     return settings
 
 
@@ -796,6 +880,9 @@ class _Extracted:
     # The frame steps applied before the split and their source (#1435).
     frame_steps: ChannelRecipe = ChannelRecipe()
     frame_steps_source: str | None = None
+    # The movie's channel recipes, run on each channel after the cut (#1436); None: none.
+    donor_recipe: ChannelRecipe | None = None
+    acceptor_recipe: ChannelRecipe | None = None
 
     @property
     def is_pair(self) -> bool:
@@ -913,6 +1000,8 @@ def _run_pipeline(
     confirm_optics: bool = False,
     frame_steps: ChannelRecipe | None = None,
     frame_steps_source: str = "movie",
+    donor_recipe: ChannelRecipe | None = None,
+    acceptor_recipe: ChannelRecipe | None = None,
 ) -> _Extracted:
     """Run stages 1-15 on one movie, or on a movie pair, and return the unpersisted result.
 
@@ -920,6 +1009,11 @@ def _run_pipeline(
     default ([`_resolve_frame_steps`][]). The steps run on every frame before the split;
     the map's, the layout's or a pair's cut is read in the frame after them, and the
     geometry stored for the movie folds both into one geometry of the stored frame.
+
+    ``donor_recipe`` and ``acceptor_recipe`` are the movie's channel recipes (#1436): each
+    runs on its channel after the cut, and every later stage reads the channel images after
+    them. Beside a map the map's transform is read between those images, so a recipe must
+    keep its channel at the map's channel size (ADR-0164); a native fit is made on them.
 
     ``identity`` is the files' [`_FileRead`][] records when the caller already hashed
     them ([`add_movie_to_project`][] does, to refuse a duplicate before the work);
@@ -1019,6 +1113,20 @@ def _run_pipeline(
                     check_frame_fits(height, width, donor_geom, acceptor_geom)
                 except ChannelRecipeError as exc:
                     raise ExtractionError(f"{movie_path.name}: {exc}{after_steps}") from exc
+                # The movie's channel recipes turn or flip a channel back into the
+                # orientation the map was made in; the map's transform is then read between
+                # the channel images after them (#1436, ADR-0164).
+                donor_geom, acceptor_geom = _recipe_geometries(
+                    donor_geom,
+                    acceptor_geom,
+                    donor_recipe,
+                    acceptor_recipe,
+                    (height, width),
+                    against_map=True,
+                    source="the map",
+                    movie_name=movie_path.name,
+                    after_steps=after_steps,
+                )
                 # A map file is checked against what is known of this movie: its pixel
                 # size and the optics text the user gives; never its date (#916).
                 reg_map = _check_map_reuse(
@@ -1044,6 +1152,19 @@ def _run_pipeline(
                         raise ExtractionError(f"{exc}{after_steps}") from exc
                 else:  # a movie pair: each file is one whole channel (#909)
                     donor_geom = acceptor_geom = _whole_frame(height, width)
+                # The movie's channel recipes run after the cut, and the fit is made on the
+                # channel images after them (#1436).
+                donor_geom, acceptor_geom = _recipe_geometries(
+                    donor_geom,
+                    acceptor_geom,
+                    donor_recipe,
+                    acceptor_recipe,
+                    (height, width),
+                    against_map=False,
+                    source="the layout" if acceptor_reader is None else "the movie pair",
+                    movie_name=movie_path.name,
+                    after_steps=after_steps,
+                )
                 donor_stack, acceptor_stack = _split_stacks(
                     frames, acceptor_frames, donor_geom, acceptor_geom
                 )
@@ -1154,6 +1275,8 @@ def _run_pipeline(
         files=files,
         frame_steps=steps,
         frame_steps_source=steps_source,
+        donor_recipe=donor_recipe,
+        acceptor_recipe=acceptor_recipe,
     )
 
 
@@ -1319,6 +1442,8 @@ def _movie_and_settings(
         donor_side_check=extracted.side_check,
         frame_steps=extracted.frame_steps,
         frame_steps_source=extracted.frame_steps_source,
+        donor_recipe=extracted.donor_recipe,
+        acceptor_recipe=extracted.acceptor_recipe,
     )
     if extracted.is_pair:
         settings["movie_pair"] = {
@@ -1356,6 +1481,8 @@ def _summary(
         channel_layout=extracted.options.channel_layout,
         frame_steps=extracted.frame_steps,
         frame_steps_source=extracted.frame_steps_source,
+        donor_recipe=extracted.donor_recipe,
+        acceptor_recipe=extracted.acceptor_recipe,
     )
 
 
@@ -1375,6 +1502,8 @@ def extract_movie(
     confirm_optics: bool = False,
     frame_steps: ChannelRecipe | None = None,
     map_frame_steps: ChannelRecipe | None = None,
+    donor_recipe: ChannelRecipe | None = None,
+    acceptor_recipe: ChannelRecipe | None = None,
 ) -> ExtractionSummary:
     """Extract traces from a dual-channel ``movie_path`` into a new ``.tether``.
 
@@ -1473,6 +1602,20 @@ def extract_movie(
         The default frame steps of the ``.tmap`` given as ``tmap``, which holds none of
         its own (#1435); ``frame_steps`` replaces it. It is refused without ``tmap``: a
         map file stores its own default, and a movie's own steps are ``frame_steps``.
+    donor_recipe, acceptor_recipe:
+        The movie's channel recipes
+        ([`ChannelRecipe`][tether.imaging.recipe.ChannelRecipe]; #1436): each runs on its
+        channel after the cut -- of the ``.tmap``, the map file, the channel layout or the
+        file of a movie pair -- and every later stage reads the channel images after them.
+        With ``tmap`` or ``map_path`` the map's transform is read between those images, so a
+        recipe turns or flips a channel back into the orientation the map was made in, and
+        one that changes its channel's size (a crop or a move) is refused, naming the recipe
+        and the map's channel geometry (ADR-0164). Without a map the native fit is made on
+        them, and the two must leave the channels at one size; they come after a layout's
+        own recipes. ``None`` (default) is no recipe for that channel. When either is
+        given, both are recorded under ``channel_recipes`` in the movie's settings profile
+        (a channel given none as ``"none"``); with neither, nothing is recorded there. The
+        ``/calibration`` record keeps a map as it was given.
 
     Returns
     -------
@@ -1504,6 +1647,7 @@ def extract_movie(
     acceptor_path = Path(acceptor_movie) if acceptor_movie is not None else None
 
     _check_inputs(movie_path, tmap, tdat, map_path, acceptor_path)
+    _check_recipes(donor_recipe, acceptor_recipe)
     if output_path.exists() and not overwrite:
         raise ExtractionError(f"output exists: {output_path} (use overwrite=True / --overwrite)")
     try:
@@ -1527,6 +1671,8 @@ def extract_movie(
         map_optics=map_optics,
         confirm_optics=confirm_optics,
         frame_steps=frame_steps,
+        donor_recipe=donor_recipe,
+        acceptor_recipe=acceptor_recipe,
     )
     _check_gate(extracted, refuse_over_gate=refuse_over_gate)
 
@@ -1565,6 +1711,8 @@ def count_molecules_by_rule(
     confirm_optics: bool = False,
     frame_steps: ChannelRecipe | None = None,
     map_frame_steps: ChannelRecipe | None = None,
+    donor_recipe: ChannelRecipe | None = None,
+    acceptor_recipe: ChannelRecipe | None = None,
 ) -> dict[str, int]:
     """Count the molecules each colocalization rule keeps, before any extraction (#920).
 
@@ -1572,10 +1720,11 @@ def count_molecules_by_rule(
     preview ([`tether.project.preview.iter_extraction_stages`][]), whose molecules are
     those of a real run -- and stops there: no trace is integrated and nothing is
     written. ``options``, ``tmap``, ``tdat``, ``map_path``, ``map_optics``,
-    ``confirm_optics``, ``frame_steps`` and ``map_frame_steps`` mean what they mean for
-    [`extract_movie`][], so a count with a map file uses that map (#353) and runs the
-    same reuse check first (#916, #1394), and a count runs on the frames as the frame
-    steps leave them (#1435).
+    ``confirm_optics``, ``frame_steps``, ``map_frame_steps``, ``donor_recipe`` and
+    ``acceptor_recipe`` mean what they mean for [`extract_movie`][], so a count with a map
+    file uses that map (#353) and runs the same reuse check first (#916, #1394), a count
+    runs on the frames as the frame steps leave them (#1435), and on the channel images as
+    the channel recipes leave them (#1436).
 
     Parameters
     ----------
@@ -1587,6 +1736,9 @@ def count_molecules_by_rule(
     map_frame_steps:
         The default frame steps of a ``.tmap``, which holds none of its own; refused
         without ``tmap``. As for [`extract_movie`][].
+    donor_recipe, acceptor_recipe:
+        The movie's channel recipes, run on each channel after the cut; as for
+        [`extract_movie`][] (#1436, ADR-0164).
 
     Returns
     -------
@@ -1605,6 +1757,7 @@ def count_molecules_by_rule(
 
     movie_path = Path(movie_path)
     _check_inputs(movie_path, tmap, tdat, map_path)
+    _check_recipes(donor_recipe, acceptor_recipe)
     options, imported_map = _resolve_sources(
         options or ExtractOptions(), tmap, tdat, map_path, map_frame_steps=map_frame_steps
     )
@@ -1627,7 +1780,14 @@ def count_molecules_by_rule(
                 except ChannelRecipeError as exc:
                     raise ExtractionError(f"{movie_path.name}: {exc}") from exc
                 frames = steps.apply(frames)
-            stages = iter_extraction_stages(frames, options=options, registration=imported_map)
+            geometry = None
+            if donor_recipe is not None or acceptor_recipe is not None:
+                geometry, imported_map = _recipe_preview_inputs(
+                    frames, options, imported_map, donor_recipe, acceptor_recipe, movie_path.name
+                )
+            stages = iter_extraction_stages(
+                frames, options=options, geometry=geometry, registration=imported_map
+            )
             for stage in stages:
                 if stage.outcome == OUTCOME_FAILED:
                     raise ExtractionError(
@@ -1641,6 +1801,55 @@ def count_molecules_by_rule(
     except Exception as exc:  # an unreadable movie -> a clean operator message
         raise ExtractionError(f"could not count the molecules of {movie_path.name}: {exc}") from exc
     raise ExtractionError(f"could not count the molecules of {movie_path.name}")  # pragma: no cover
+
+
+def _recipe_preview_inputs(
+    frames: np.ndarray,
+    options: ExtractOptions,
+    reg_map: RegistrationMap | None,
+    donor_recipe: ChannelRecipe | None,
+    acceptor_recipe: ChannelRecipe | None,
+    movie_name: str,
+) -> tuple[tuple[ChannelGeometry, ChannelGeometry] | None, RegistrationMap | None]:
+    """Return the stage preview's geometry and map with a movie's channel recipes (#1436).
+
+    Beside a map, its transform is read between the channel images after the recipes
+    (ADR-0164), so the recipes go into a copy of the map's own channel geometry, which the
+    preview splits at; the transform is unchanged. Without a map they go into the layout's
+    cut, given to the preview as its geometry. The checks are those of extraction.
+    """
+    height, width = (int(v) for v in frames.shape[-2:])
+    if reg_map is None:
+        donor, acceptor = _layout_geometry(resolve_channel_layout(options), width, height)
+        geometry = _recipe_geometries(
+            donor,
+            acceptor,
+            donor_recipe,
+            acceptor_recipe,
+            (height, width),
+            against_map=False,
+            source="the layout",
+            movie_name=movie_name,
+        )
+        return geometry, None
+    donor, acceptor = reg_map.reference_geometry, reg_map.moving_geometry
+    if donor is None or acceptor is None:
+        return None, reg_map  # the preview's split stage reports a map without geometry
+    try:
+        check_frame_fits(height, width, donor, acceptor)
+    except ChannelRecipeError as exc:
+        raise ExtractionError(f"{movie_name}: {exc}") from exc
+    donor, acceptor = _recipe_geometries(
+        donor,
+        acceptor,
+        donor_recipe,
+        acceptor_recipe,
+        (height, width),
+        against_map=True,
+        source="the map",
+        movie_name=movie_name,
+    )
+    return None, replace(reg_map, reference_geometry=donor, moving_geometry=acceptor)
 
 
 def _movie_ids_with_sha256(project_path: Path, sha256: str) -> list[str]:
@@ -1707,6 +1916,8 @@ def add_movie_to_project(
     confirm_optics: bool = False,
     frame_steps: ChannelRecipe | None = None,
     map_frame_steps: ChannelRecipe | None = None,
+    donor_recipe: ChannelRecipe | None = None,
+    acceptor_recipe: ChannelRecipe | None = None,
 ) -> ExtractionSummary:
     """Extract ``movie_path`` and append it to the existing project ``project_path``.
 
@@ -1756,6 +1967,9 @@ def add_movie_to_project(
     map_frame_steps:
         The default frame steps of a ``.tmap``, which holds none of its own; refused
         without ``tmap``. As for [`extract_movie`][].
+    donor_recipe, acceptor_recipe:
+        The movie's channel recipes, run on each channel after the cut; as for
+        [`extract_movie`][] (#1436, ADR-0164).
 
     Returns
     -------
@@ -1779,6 +1993,7 @@ def add_movie_to_project(
     acceptor_path = Path(acceptor_movie) if acceptor_movie is not None else None
 
     _check_inputs(movie_path, tmap, tdat, map_path, acceptor_path)
+    _check_recipes(donor_recipe, acceptor_recipe)
     if not project_path.is_file():
         raise ExtractionError(
             f"project not found: {project_path} (extract_movie creates a new project)"
@@ -1816,6 +2031,8 @@ def add_movie_to_project(
         map_optics=map_optics,
         confirm_optics=confirm_optics,
         frame_steps=frame_steps,
+        donor_recipe=donor_recipe,
+        acceptor_recipe=acceptor_recipe,
     )
     _check_gate(extracted, refuse_over_gate=refuse_over_gate)
 
@@ -1880,6 +2097,8 @@ def reextract_movie(
     confirm_optics: bool = False,
     frame_steps: ChannelRecipe | None = None,
     map_frame_steps: ChannelRecipe | None = None,
+    donor_recipe: ChannelRecipe | None = None,
+    acceptor_recipe: ChannelRecipe | None = None,
 ) -> GenerationSummary:
     """Extract a movie the project already holds again, as a new trace generation.
 
@@ -1936,6 +2155,13 @@ def reextract_movie(
     map_frame_steps:
         The default frame steps of a ``.tmap``, which holds none of its own; refused
         without ``tmap``. As for [`extract_movie`][].
+    donor_recipe, acceptor_recipe:
+        The movie's channel recipes, run on each channel after the cut, as for
+        [`extract_movie`][] (#1436, ADR-0164). A recipe given replaces the one stored for
+        that channel, and ``ChannelRecipe()`` (``"none"``) clears it. With ``None``
+        (default), the channel's recipe recorded under ``channel_recipes`` when the movie
+        was last extracted is used again, whatever the map or layout used now; a movie
+        with no record has none.
 
     Returns
     -------
@@ -1954,6 +2180,7 @@ def reextract_movie(
     acceptor_path = Path(acceptor_movie) if acceptor_movie is not None else None
 
     _check_inputs(movie_path, tmap, tdat, map_path, acceptor_path)
+    _check_recipes(donor_recipe, acceptor_recipe)
     if not project_path.is_file():
         raise ExtractionError(f"project not found: {project_path}")
     try:
@@ -1982,6 +2209,9 @@ def reextract_movie(
     frame_steps, steps_source = _reextract_frame_steps(
         project_path, movie_id, frame_steps, imported_map
     )
+    donor_recipe, acceptor_recipe = _reextract_channel_recipes(
+        project_path, movie_id, donor_recipe, acceptor_recipe
+    )
 
     extracted = _run_pipeline(
         movie_path,
@@ -1993,6 +2223,8 @@ def reextract_movie(
         confirm_optics=confirm_optics,
         frame_steps=frame_steps,
         frame_steps_source=steps_source,
+        donor_recipe=donor_recipe,
+        acceptor_recipe=acceptor_recipe,
     )
     _check_gate(extracted, refuse_over_gate=refuse_over_gate)
 
@@ -2083,6 +2315,40 @@ def _reextract_frame_steps(
         raise ExtractionError(
             f"the frame steps stored for movie {movie_id!r} do not read: {exc}"
         ) from exc
+
+
+def _reextract_channel_recipes(
+    project_path: Path,
+    movie_id: str,
+    donor_recipe: ChannelRecipe | None,
+    acceptor_recipe: ChannelRecipe | None,
+) -> tuple[ChannelRecipe | None, ChannelRecipe | None]:
+    """Return the channel recipes a re-extraction applies (#1436).
+
+    For each channel, a recipe given now wins; otherwise the one recorded under
+    ``channel_recipes`` when the movie was last extracted is used again; a channel with
+    neither has none. A record that does not read is a clean [`ExtractionError`][].
+    """
+    if donor_recipe is not None and acceptor_recipe is not None:
+        return donor_recipe, acceptor_recipe
+    from tether.imaging.extract import read_movie_settings  # noqa: PLC0415
+
+    stored = read_movie_settings(project_path).get(movie_id, {}).get(_CHANNEL_RECIPES)
+    if not isinstance(stored, dict):
+        return donor_recipe, acceptor_recipe
+    out: list[ChannelRecipe | None] = []
+    for name, given in (("donor", donor_recipe), ("acceptor", acceptor_recipe)):
+        text = stored.get(name)
+        if given is not None or text is None:
+            out.append(given)
+            continue
+        try:
+            out.append(ChannelRecipe.parse(str(text)))
+        except ChannelRecipeError as exc:
+            raise ExtractionError(
+                f"the {name} recipe stored for movie {movie_id!r} does not read: {exc}"
+            ) from exc
+    return out[0], out[1]
 
 
 def _held_movie_id(project_path: Path, sha256: str, movie_path: Path) -> str:

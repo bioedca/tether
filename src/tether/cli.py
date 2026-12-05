@@ -196,6 +196,39 @@ def _add_frame_steps_arguments(parser: argparse.ArgumentParser, *, batch: bool =
     )
 
 
+#: The ``--donor-recipe`` and ``--acceptor-recipe`` help text (#1436, ADR-0164).
+_RECIPE_HELP = (
+    "a recipe for the {channel} channel, run on it after the channel split (the cut of "
+    "{maps}, the layout or the pair file): steps as for --frame-steps, such as 'flip h' or "
+    "'rotate 90'. Beside {maps} it may only turn and flip the channel, back into the "
+    "orientation the map was made in; 'none' is no recipe"
+)
+
+
+def _add_recipe_arguments(
+    parser: argparse.ArgumentParser, *, batch: bool = False, reextract: bool = False
+) -> None:
+    """Add ``--donor-recipe`` and ``--acceptor-recipe`` to an extraction command (#1436).
+
+    They are a movie's channel recipes, not extraction options, so like the frame steps they
+    are not fields of an extraction profile and may be given beside ``--profile``.
+    """
+    maps = "--tmap" if batch else "--tmap or --map"
+    if batch:
+        suffix = " (one value for every movie)"
+    elif reextract:
+        suffix = "; without it, the recipe the movie was last extracted with"
+    else:
+        suffix = ""
+    for channel in ("donor", "acceptor"):
+        parser.add_argument(
+            f"--{channel}-recipe",
+            default=None,
+            metavar="RECIPE",
+            help=_RECIPE_HELP.format(channel=channel, maps=maps) + suffix,
+        )
+
+
 #: The channel layout kinds (#908) and the donor positions of a half layout, as
 #: [`tether.imaging.layout`][] names them; kept here so that the parser imports no imaging
 #: code, and a test checks that the two agree.
@@ -471,6 +504,7 @@ def _add_extract_parser(subparsers: argparse._SubParsersAction, summary: str) ->
         ),
     )
     _add_frame_steps_arguments(extract)
+    _add_recipe_arguments(extract)
 
 
 class _ProfileRefused(Exception):
@@ -540,6 +574,8 @@ def _extract_request(args: argparse.Namespace) -> ExtractRequest:
         map_frame_steps=args.map_frame_steps,
         acceptor_movie=args.acceptor_movie,
         adapter=args.adapter,
+        donor_recipe=args.donor_recipe,
+        acceptor_recipe=args.acceptor_recipe,
         **values,  # type: ignore[arg-type]
     )
 
@@ -592,6 +628,12 @@ def _run_extract(args: argparse.Namespace) -> int:
         print(f"  detection: mode '{summary.detection_mode}' from {request.tdat}")
     if summary.frame_steps_source is not None:
         print(f"  frame steps: {summary.frame_steps} (from the {summary.frame_steps_source})")
+    if summary.donor_recipe is not None or summary.acceptor_recipe is not None:
+        donor, acceptor = (
+            "none" if recipe is None else str(recipe)
+            for recipe in (summary.donor_recipe, summary.acceptor_recipe)
+        )
+        print(f"  channel recipes: donor {donor}, acceptor {acceptor}")
     if summary.low_confidence_registration:
         # A map file is judged against its own gate, not --rms-gate (#353).
         gate = request.rms_gate if summary.rms_gate is None else summary.rms_gate
@@ -695,6 +737,7 @@ def _add_reextract_parser(subparsers: argparse._SubParsersAction, summary: str) 
         help=('the "did not move" distance in pixels (default: GENERATION_MATCH_PX, 0.5)'),
     )
     _add_frame_steps_arguments(reextract)
+    _add_recipe_arguments(reextract, reextract=True)
 
 
 def _reextract_request(args: argparse.Namespace) -> ReextractRequest:
@@ -710,6 +753,8 @@ def _reextract_request(args: argparse.Namespace) -> ReextractRequest:
         frame_steps=args.frame_steps,
         map_frame_steps=args.map_frame_steps,
         acceptor_movie=args.acceptor_movie,
+        donor_recipe=args.donor_recipe,
+        acceptor_recipe=args.acceptor_recipe,
         **values,  # type: ignore[arg-type]
     )
 
@@ -849,6 +894,7 @@ def _add_batch_parser(subparsers: argparse._SubParsersAction, summary: str) -> N
         help=f"a shared Deep-LASI .tdat detection config applied to every movie; {_TDAT_RULE}",
     )
     _add_frame_steps_arguments(batch, batch=True)
+    _add_recipe_arguments(batch, batch=True)
     batch.add_argument(
         "--profile",
         default=None,
@@ -977,6 +1023,8 @@ def _batch_request(args: argparse.Namespace) -> BatchRequest:
         recursive=args.recursive,
         frame_steps=args.frame_steps,
         map_frame_steps=args.map_frame_steps,
+        donor_recipe=args.donor_recipe,
+        acceptor_recipe=args.acceptor_recipe,
         **values,  # type: ignore[arg-type]
     )
 

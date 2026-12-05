@@ -91,6 +91,11 @@ class ExtractRequest(ExtractionFields, Request):
         ([`select_adapter`][tether.io.adapters.select_adapter]); a different reader is
         refused before anything is read. It checks the choice and never overrides it.
         ``None`` accepts any reader.
+    donor_recipe, acceptor_recipe
+        The movie's channel recipes (``--donor-recipe``, ``--acceptor-recipe``, #1436), such
+        as ``"flip h"``: each runs on its channel after the cut of the map, the layout or
+        the pair file. Beside ``tmap`` or ``map_path`` a recipe may only turn and flip its
+        channel (ADR-0164). ``None`` is no recipe for that channel.
     """
 
     COMMAND: ClassVar[str] = "extract"
@@ -118,6 +123,8 @@ class ExtractRequest(ExtractionFields, Request):
     map_frame_steps: str | None = None
     acceptor_movie: str | None = None
     adapter: str | None = None
+    donor_recipe: str | None = None
+    acceptor_recipe: str | None = None
 
 
 @dataclasses.dataclass(frozen=True)
@@ -204,6 +211,8 @@ def run(request: ExtractRequest) -> ExtractResult:
         steps = {
             "frame_steps": frame_steps_from_text(request.frame_steps),
             "map_frame_steps": frame_steps_from_text(request.map_frame_steps, "map_frame_steps"),
+            "donor_recipe": frame_steps_from_text(request.donor_recipe, "donor_recipe"),
+            "acceptor_recipe": frame_steps_from_text(request.acceptor_recipe, "acceptor_recipe"),
         }
         if request.count_only:
             counts = count_molecules_by_rule(
