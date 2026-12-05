@@ -5,7 +5,8 @@
 The M7 "New project from Deep-LASI data" workflow (PRD §7.8, goal G8) hands Tether
 a folder of legacy files and reconstructs a round-trip-ready project *without
 re-extraction*. [`tether.io.intake`][] does the headless discovery (group files
-into acquisitions + cross-check each to its movie); the two importers do the write
+into acquisitions + cross-check each to its movie), which this module reaches through
+[`tether.services.deeplasi`][]; the two importers do the write, through the same service
 ([`tether.project.reconstruct.reconstruct_project`][] for a full round-trip,
 [`tether.project.analysis_import.import_analysis_only_project`][] for the degraded
 coordinate-less branch). This module is the **brain in between**: it turns a
@@ -44,16 +45,13 @@ from enum import StrEnum
 from pathlib import PurePosixPath, PureWindowsPath
 from typing import TYPE_CHECKING
 
-from tether.io.intake import (
-    AcquisitionFileSet,
-    DiscoveryResult,
-    MovieRefCheck,
-    discover_acquisitions,
-)
+from tether.services.deeplasi import discover_acquisitions
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
     from pathlib import Path, PurePath
+
+    from tether.io.intake import AcquisitionFileSet, DiscoveryResult, MovieRefCheck
 
 __all__ = [
     "DeepLasiWizard",
