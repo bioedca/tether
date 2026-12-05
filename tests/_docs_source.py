@@ -216,7 +216,7 @@ def python_markdown(name: str):
 
 
 #: The token patterns of Python-Markdown's attribute-list scanner, copied verbatim from
-#: ``markdown.extensions.attr_list._scanner`` (Python-Markdown 3.11.3), which
+#: ``markdown.extensions.attr_list._scanner`` (Python-Markdown 3.11.4), which
 #: ``FencedBlockPreprocessor`` scans an ``{attrs}`` fence opener with.
 #: ``tests/test_docs_validation_numbers.py`` pins them to the installed Markdown.
 ATTR_LIST_PATTERNS = (

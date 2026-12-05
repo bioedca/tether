@@ -29,7 +29,7 @@ which only searches the given directories. Anchoring the walk at this checkout's
 also means the docs are checked against the source beside them, never against whatever
 ``tether`` another environment happens to have installed.
 
-**Scope.** Fences are found as Python-Markdown 3.11.3's ``fenced_code`` finds them, with its
+**Scope.** Fences are found as Python-Markdown 3.11.4's ``fenced_code`` finds them, with its
 ``FENCED_BLOCK_RE`` copied: at the root only, opening and closing at column zero, the
 closer repeating the opener. An ``{attrs}`` opener is read with the attribute-list scanner
 (``tests/_docs_source.py``, pinned to Python-Markdown by
@@ -811,7 +811,7 @@ def test_the_guard_reads_lines_outside_any_fence(
 # --- {attrs} fences and other import spellings (#1013, gaps 6 and 7) -------------------
 
 #: ``(page, [(language, first body line), ...])``. Each expected list is what
-#: Python-Markdown 3.11.3's ``fenced_code`` renders for the page (checked by
+#: Python-Markdown 3.11.4's ``fenced_code`` renders for the page (checked by
 #: :func:`test_the_attrs_fence_rows_render_as_python_markdown_does`): the language is the
 #: first class the attribute-list scanner returns, so a ``.x`` inside a quoted value is no
 #: class; and an opener whose braces do not balance is no fence, the search resuming
@@ -839,7 +839,7 @@ def test_an_attrs_fence_is_read_with_the_attribute_list_scanner(
 def test_the_attrs_fence_rows_render_as_python_markdown_does() -> None:
     """Each row's fences are the ``<pre><code>`` blocks the real renderer makes, in order."""
     markdown = python_markdown("markdown")
-    assert markdown.__version__ == "3.11.3"
+    assert markdown.__version__ == "3.11.4"
     for body, expected in _ATTRS_FENCE_ROWS:
         html = markdown.markdown(body, extensions=["fenced_code"])
         blocks = re.findall(r'<pre[^>]*><code(?: class="language-([^"]*)")?>', html)
