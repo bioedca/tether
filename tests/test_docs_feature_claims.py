@@ -50,7 +50,8 @@ BINDINGS: dict[str, tuple[str, ...] | None] = {
     "Curation": ("tether.services.curation",),
     "Neighbor view": ("tether.gui.overlap_dock",),
     "Whole-project idealization": ("tether.gui.idealize_project",),
-    "Standalone-tMAVEN hand-off": ("tether.project.handoff",),
+    # The Hand-off menu runs the hand-off through tether.services.handoff (#1504).
+    "Standalone-tMAVEN hand-off": ("tether.services.handoff",),
     "Condition validation": ("tether.gui.conditions",),
     "Deep-LASI import": ("tether.gui.deeplasi_wizard_ui",),
     "Native extraction": ("tether.project.extract", "tether.gui.extraction"),
