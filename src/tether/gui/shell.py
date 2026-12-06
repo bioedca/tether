@@ -449,10 +449,10 @@ def _movie_panel_unavailable() -> str | None:
 def _movie_place(movie: Any) -> tuple[Any, ...] | None:
     """Where ``movie``'s file is, with its fast signature and the file's identity there.
 
-    A kept reader is of this place (#1563). The identity is the file's
-    ``(st_dev, st_ino)`` now, so a file replaced at the same path is another place even
-    when its fast signature matches or none is recorded (#1656). ``None`` when the
-    identity cannot be read: such a movie is always opened again.
+    A kept reader is of this place (#1563). The identity is the file's device and inode
+    now (``_file_identity``, ADR-0112), so a file replaced at the same path is another
+    place even when its fast signature matches or none is recorded (#1656). ``None``
+    when the identity cannot be read: such a movie is always opened again.
     """
     identity = None if movie.path is None else _file_identity(movie.path)
     return None if identity is None else (movie.path, movie.file_size, movie.mtime, identity)
