@@ -41,8 +41,9 @@ command below writes `<py>`; substitute yours. `gh` and `git` resolve from `PATH
 
 ## Sprint projects and the Decision Desk
 
-- **A sprint project runs one coordinator agent and at most two worker threads on a charter** of
-  approved issues and a path fence (ADR-0163). The coordinator never claims for a thread, writes
+- **A sprint project runs one coordinator agent and as many worker threads as its issues allow on
+  a charter** of approved issues and a path fence (ADR-0163); an issue waits only while it
+  conflicts with a running thread. The coordinator never claims for a thread, writes
   its branch or bypasses a claim. Edit only paths in your fence, or a lone item's `Scope and non-goals`; a file
   needed outside it is a desk question, never an edit.
 - **The Decision Desk** (https://claude.ai/artifact/YFzeXtajmtyLiBcoeNPdjF) is the maintainer's

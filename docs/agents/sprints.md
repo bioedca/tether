@@ -32,8 +32,13 @@ dispatches work; GitHub decides who holds it.
 ## The charter
 
 A sprint works one charter: a goal, a list of issues, a **fence** of path globs, its exit criteria
-and its budget (days, threads, metered reviews). A sprint runs at most two worker threads. Two
-sprints may run at once, one per Claude account, and their fences must not overlap.
+and its budget (days, the thread plan, metered reviews). Two sprints may run at once, one per
+Claude account, and their fences must not overlap.
+
+A sprint runs as many worker threads at once as its issues allow. An issue waits only while it
+conflicts with a running thread: it depends on an issue that has not merged, or both would edit the
+same function or section of a file. The charter's budget states the thread plan: which issues
+start at once, and which wait for which. The charter's approval covers that plan.
 
 The fence is the whole set of paths the sprint may edit. A thread that needs a file outside it
 stops and tells the coordinator, and the coordinator asks on the desk. It is never an edit first

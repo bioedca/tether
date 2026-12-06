@@ -46,7 +46,7 @@ the `Fence` section as one glob per bullet, in backticks.
 ### Budget
 
 - Days: <3 to 5>
-- Worker threads: <1 or 2>
+- Thread plan: <which issues start at once, and which wait for which>
 - Greptile credits planned: <N>
 - CodeRabbit reviews planned: <N>
 ```

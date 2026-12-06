@@ -59,7 +59,8 @@ paths the sprint may edit. Two sprints run at once only when their fences do not
    Paste [`instructions.txt`](instructions.txt) into its instructions, with the sprint id, the
    charter issue number and the plan link filled in.
 7. Once the maintainer approves, record the approvals on the issues
-   ([`sprints.md`](../sprints.md) §From an answer to a claim) and start at most two threads.
+   ([`sprints.md`](../sprints.md) §From an answer to a claim) and start the threads of the
+   charter's thread plan.
 
 ## Run it
 

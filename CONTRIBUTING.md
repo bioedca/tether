@@ -612,8 +612,8 @@ merger checks it during review. See the [review rules in `AGENTS.md`](AGENTS.md#
 The ruleset requires zero approvals. Load-bearing changes need the qualified human or domain
 judgment that `AGENTS.md` names. The model scales to required human reviews and `CODEOWNERS` as contributors join (PRD §12.3).
 
-Agents may work in **sprint projects**. A sprint has one coordinator agent and at most two worker
-threads. It works a charter of approved issues inside a path fence. The maintainer decides on the
+Agents may work in **sprint projects**. A sprint has one coordinator agent and as many worker
+threads as its issues allow. It works a charter of approved issues inside a path fence. The maintainer decides on the
 [Decision Desk](https://claude.ai/artifact/YFzeXtajmtyLiBcoeNPdjF).
 
 Every push, merge, comment and

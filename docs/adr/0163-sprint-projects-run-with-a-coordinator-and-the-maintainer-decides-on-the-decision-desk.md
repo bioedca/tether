@@ -179,3 +179,28 @@ marker; that is a binding mismatch and is asked again. `claim.py`'s eligibility 
 - The number: ADR-0162 was reserved as `refs/adr-reservations/0162` by #1673 and never merged. This
   record took 0163. The cloud proxy refused the push of `refs/adr-reservations/0163` from the
   session that wrote it, and the cloud-safe reservation route is #1678.
+
+## Amendment, 2026-12-06 — a sprint has no cap of two worker threads (#1735)
+
+This record says a sprint project runs "at most two worker threads". The maintainer decided in a
+chat session on 2026-12-06 that a sprint has no such cap.
+
+**What changed.** A sprint runs as many worker threads at once as its issues allow. An issue waits
+only while it conflicts with a running thread: it depends on an issue that has not merged, or both
+would edit the same function or section of a file. The charter's budget states the thread plan, so
+the charter's approval covers it. `AGENTS.md`, `CONTRIBUTING.md`, the
+[PRD](https://github.com/bioedca/tether/blob/main/docs/PRD.md) (§12), `docs/agents/sprints.md` and
+the sprint kit under `docs/agents/projects/` now say this.
+
+**Why.** Both sprints of wave 1 ran with the cap lifted, each on the maintainer's word in its
+project chat on 2026-12-06. Sprint A1 ran its last nine issues in parallel threads
+([report](https://github.com/bioedca/tether/issues/1702)), and Sprint B1 ran six threads, at most
+four at a time ([report](https://github.com/bioedca/tether/issues/1703)). Each finished in under
+one day of its five. The cap had to be lifted by hand in each project, against the text every
+coordinator reads first.
+
+**What did not change.** One coordinator for each sprint, and two sprints at a time with fences
+that do not overlap. Each thread claims its own issue and is an ordinary peer worker. A thread
+stops at a usage limit and does not continue by itself. The coordinator never claims for a thread,
+writes its branch or bypasses a claim, a review or the merge queue. The context and the decision
+above stay as written; where they give the count of threads, this amendment governs.

@@ -6,7 +6,7 @@ Decision Desk: https://claude.ai/artifact/YFzeXtajmtyLiBcoeNPdjF
 Post every question for the maintainer there and read the answers each time you wake. Never write an answer.
 You never claim an issue for a thread, write a thread's branch or bypass a claim, a review or the merge queue.
 Each thread claims its own issue by git push of a unique claim commit to agent/issue-<N>; never main's own commit.
-Run at most 2 threads. Stop threads at usage limits; do not auto-continue.
+Run as many threads at once as the issues allow; an issue waits only while it conflicts with a running thread (docs/agents/sprints.md). Stop threads at usage limits; do not auto-continue.
 Review lane per AGENTS.md: Codex first, then the metered gate that greptile_usage.py reads.
 When a pull request clears review, post a merge card with its number, the 40-hex head the clean review read and the squash message.
 Run .agents/bin/fence_check.py before asking for the charter's approval.
