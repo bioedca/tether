@@ -143,6 +143,10 @@ def _app_version() -> str:
 
 # --- Value types -------------------------------------------------------------
 
+#: The geometry keywords a [`MovieJob`][] passes to its extraction when given: the frame
+#: steps (#1435) and the channel recipes (#1436).
+_GEOMETRY_KWARGS = ("frame_steps", "map_frame_steps", "donor_recipe", "acceptor_recipe")
+
 
 @dataclass(frozen=True)
 class MovieJob:
@@ -151,8 +155,9 @@ class MovieJob:
     ``tmap`` / ``tdat`` are optional per-movie Deep-LASI imports (a condition
     typically shares one ``.tmap``); paths are coerced to `Path`. ``frame_steps`` are the
     movie's own frame steps and ``map_frame_steps`` the default of its ``.tmap`` (#1435),
-    each a [`ChannelRecipe`][tether.imaging.recipe.ChannelRecipe] or its text form;
-    ``None`` gives none, and the extraction then decides as without a batch.
+    and ``donor_recipe`` and ``acceptor_recipe`` its channel recipes, run on each channel
+    after the cut (#1436), each a [`ChannelRecipe`][tether.imaging.recipe.ChannelRecipe] or
+    its text form; ``None`` gives none, and the extraction then decides as without a batch.
     """
 
     movie_path: Path
@@ -164,11 +169,13 @@ class MovieJob:
     name: str | None = None
     frame_steps: Any = None
     map_frame_steps: Any = None
+    donor_recipe: Any = None
+    acceptor_recipe: Any = None
 
     def __post_init__(self) -> None:
         from tether.imaging.recipe import ChannelRecipe  # noqa: PLC0415
 
-        for name in ("frame_steps", "map_frame_steps"):
+        for name in _GEOMETRY_KWARGS:
             value = getattr(self, name)
             if value is not None and not isinstance(value, ChannelRecipe):
                 object.__setattr__(self, name, ChannelRecipe.parse(str(value)))
@@ -180,10 +187,10 @@ class MovieJob:
             object.__setattr__(self, "tdat", Path(self.tdat))
 
     def steps_kwargs(self) -> dict[str, Any]:
-        """Return the frame-step keywords of this job's extraction: only those given."""
+        """Return the frame-step and channel-recipe keywords of this job: only those given."""
         return {
             name: getattr(self, name)
-            for name in ("frame_steps", "map_frame_steps")
+            for name in _GEOMETRY_KWARGS
             if getattr(self, name) is not None
         }
 
