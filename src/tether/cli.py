@@ -1173,7 +1173,8 @@ def _printable_lines(lines: list[str]) -> list[str]:
     A name may hold a line break or a terminal control sequence, which would split a line
     in two or act on the terminal, so every line is escaped here, from one place, as
     ``tether batch`` escapes a recorded movie name (#1616). A printable line is unchanged
-    (#1671). ``--json`` does not come here: ``json.dumps`` escapes the names there already.
+    (#1671). The warnings come here in both modes; the ``--json`` document does not, since
+    ``json.dumps`` escapes its names already.
     """
     from tether.project.batch import _printable  # noqa: PLC0415, PLC2701 - one escaping rule
 
