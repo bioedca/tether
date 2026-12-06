@@ -295,11 +295,20 @@ def test_a_movie_pair_takes_a_recipe_on_its_acceptor_file(tmp_path) -> None:
     acceptor = _write_be(tmp_path / "acceptor.tif", original[:, :, 40:])
     flipped = _write_be(tmp_path / "flipped.tif", original[:, :, 40:][:, :, ::-1])
     expected, actual = tmp_path / "pair.tether", tmp_path / "flipped.tether"
-    extract_movie(donor, expected, acceptor_movie=acceptor)
+    plain_summary = extract_movie(donor, expected, acceptor_movie=acceptor)
     summary = extract_movie(
         donor, actual, acceptor_movie=flipped, acceptor_recipe=_recipe("flip h")
     )
     _assert_same_extraction(expected, actual)
+    # Beside the pair map of the pair that is not flipped, the recipe turns the acceptor
+    # file back into the orientation of that map's channel image.
+    plain_map = tmp_path / "plain_map.npz"
+    save_project_map(expected, plain_summary.calibration_id, plain_map)
+    beside = tmp_path / "beside.tether"
+    extract_movie(
+        donor, beside, acceptor_movie=flipped, map_path=plain_map, acceptor_recipe=_recipe("flip h")
+    )
+    _assert_same_extraction(expected, beside)
 
     # The native fit's map holds the recipe in its acceptor geometry, so its two channel
     # geometries differ; its provenance says that it was fitted on a pair, and a map file
@@ -724,6 +733,41 @@ def test_a_recorded_recipe_is_reused_with_the_same_map_only(tmp_path, baseline) 
     with publish_lock(out) as guard, pytest.raises(ExtractionError, match="uses the native fit"):
         reextract_movie(out, movie, publish_guard=guard)
     assert _profile(out)["channel_recipes"] == _record("none", "rotate 180", baseline["map_key"])
+
+
+def test_a_native_reextraction_reuses_its_recipe_on_the_same_layout_only(
+    tmp_path, baseline
+) -> None:
+    stored = _stored(_original(), "acceptor", "flip h")
+    movie = _write_be(tmp_path / "stored.tif", stored)
+    out = tmp_path / "native.tether"
+    extract_movie(movie, out, acceptor_recipe=_recipe("flip h"))
+    # The native fit again, on the same layout: the recorded recipe is reused.
+    with publish_lock(out) as guard:
+        result = reextract_movie(out, movie, publish_guard=guard)
+    assert result.extraction.acceptor_recipe == _recipe("flip h")
+    _assert_same_extraction(baseline["native"], out)
+    assert _profile(out)["channel_recipes"] == _record("none", "flip h")
+
+    # A layout that flips the acceptor itself cuts it elsewhere: the recorded flip would
+    # turn it back again, so it is refused with both cuts named.
+    flipping = ExtractOptions(channel_layout=ChannelLayout(acceptor_recipe=_recipe("flip h")))
+    with publish_lock(out) as guard, pytest.raises(ExtractionError) as info:
+        reextract_movie(out, movie, options=flipping, publish_guard=guard)
+    message = str(info.value)
+    assert "the acceptor recipe flip h was recorded on the cut crop 1 41 40 80" in message
+    assert "flip h, crop 1 1 40 40 (the layout)" in message
+
+    # A recipe given now is not checked against the record, and the donor's recorded
+    # 'none' has no turn to bind.
+    with publish_lock(out) as guard:
+        reextract_movie(
+            out, movie, options=flipping, acceptor_recipe=ChannelRecipe(), publish_guard=guard
+        )
+    _assert_same_extraction(baseline["native"], out)
+    assert _profile(out)["channel_recipes"] == _record(
+        "none", "none", donor_cut="crop 1 1 40 40", acceptor_cut="flip h, crop 1 1 40 40"
+    )
 
 
 def test_a_recorded_recipe_that_does_not_read_is_refused(tmp_path, baseline) -> None:

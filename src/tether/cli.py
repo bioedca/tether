@@ -199,9 +199,9 @@ def _add_frame_steps_arguments(parser: argparse.ArgumentParser, *, batch: bool =
 #: The ``--donor-recipe`` and ``--acceptor-recipe`` help text (#1436, ADR-0164).
 _RECIPE_HELP = (
     "a recipe for the {channel} channel, run on it after the channel split (the cut of "
-    "{maps}, the layout or the pair file): steps as for --frame-steps, such as 'flip h' or "
-    "'rotate 90'. Beside {maps} it may only turn and flip the channel, back into the "
-    "orientation the map was made in; 'none' is no recipe"
+    "{split}): steps as for --frame-steps, such as 'flip h' or 'rotate 90'. Beside {maps} "
+    "it may only turn and flip the channel, back into the orientation the map was made in; "
+    "'none' is no recipe"
 )
 
 
@@ -214,6 +214,8 @@ def _add_recipe_arguments(
     are not fields of an extraction profile and may be given beside ``--profile``.
     """
     maps = "--tmap" if batch else "--tmap or --map"
+    # tether batch takes no movie pair, so its split is a map's or a layout's only.
+    split = "--tmap or the layout" if batch else f"{maps}, the layout or the pair file"
     if batch:
         suffix = " (one value for every movie)"
     elif reextract:
@@ -228,7 +230,7 @@ def _add_recipe_arguments(
             f"--{channel}-recipe",
             default=None,
             metavar="RECIPE",
-            help=_RECIPE_HELP.format(channel=channel, maps=maps) + suffix,
+            help=_RECIPE_HELP.format(channel=channel, maps=maps, split=split) + suffix,
         )
 
 

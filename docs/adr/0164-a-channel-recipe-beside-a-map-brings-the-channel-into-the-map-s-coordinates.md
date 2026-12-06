@@ -121,7 +121,7 @@ Two places had to follow from that:
   this with no change of the map format (ADR-0128). A map is a pair map when its geometries are
   equal or its provenance says `movie_pair: true`. The map of a pair made with a recipe is then
   accepted for its pair and refused for one movie of any frame size, by extraction, by
-  `tether maps check` and by a count with `--count-only`, which now runs the same guard.
+  `tether map check` and by a count with `--count-only`, which now runs the same guard.
 
 ### What a project records
 
