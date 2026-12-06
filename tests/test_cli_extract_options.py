@@ -272,6 +272,34 @@ def test_a_movie_another_reader_opens_is_refused(tmp_path, channels, capsys) -> 
     assert not (tmp_path / "m.tether").exists()
 
 
+@pytest.mark.parametrize("count_only", [False, True], ids=["extract", "count-only"])
+@pytest.mark.parametrize(("name", "reached"), [("TIFF", True), ("ND2", False)])
+def test_adapter_is_a_check_made_before_the_run_opens_the_movie(
+    name, reached, count_only, tmp_path, channels, monkeypatch, capsys
+) -> None:
+    # #1619 (option a on the desk card decide-1619): a refused --adapter never reaches the
+    # run, which picks the reader again when it opens the movie. TIFF shows that the
+    # stand-in for the run is reached when the check passes.
+    from tether.project import extract as core
+
+    opened: list[str] = []
+
+    def stand_in(movie, *_args, **_kwargs):
+        opened.append(Path(movie).name)
+        raise core.ExtractionError("the stand-in for the run")
+
+    run = "count_molecules_by_rule" if count_only else "extract_movie"
+    monkeypatch.setattr(core, run, stand_in)
+    movie = _write(tmp_path / "m.tif", np.hstack(channels))
+    argv = [str(movie), "-o", str(tmp_path / "m.tether"), "--adapter", name]
+    assert _extract(*argv, *(["--count-only"] if count_only else [])) == 1
+    err = capsys.readouterr().err
+    assert opened == (["m.tif"] if reached else [])
+    assert ("the stand-in for the run" in err) is reached
+    assert ("m.tif is opened by the TIFF reader, not ND2" in err) is not reached
+    assert not (tmp_path / "m.tether").exists()
+
+
 def test_an_unknown_reader_name_lists_the_readers(tmp_path, channels, capsys) -> None:
     movie = _write(tmp_path / "m.tif", np.hstack(channels))
     assert _extract(str(movie), "-o", str(tmp_path / "m.tether"), "--adapter", "MP4") == 1

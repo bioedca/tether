@@ -42,8 +42,8 @@ from typing import TYPE_CHECKING, Any, Literal
 
 import numpy as np
 
-from tether.fret.efficiency import apparent_fret
 from tether.gui import theme
+from tether.services.curation import apparent_fret, cross_correlation
 
 if TYPE_CHECKING:
     # Type-only imports (never executed at runtime, so the module stays Qt-free to
@@ -915,16 +915,13 @@ class TraceDock:
     def _compute_crosscorr(self, trace: TraceView) -> tuple[CrossCorrelation | None, str | None]:
         """Return ``(curve, None)`` for ``trace``, or ``(None, note)`` when there is none.
 
-        The maths is [`tether.analysis.crosscorr.cross_correlation`][]'s; this only
-        decides when to ask it. Each refusal is a named empty state rather than a
-        crash or a fabricated curve: a trace shorter than ``max_lag + 1`` frames, a
-        non-finite frame (the function raises on one), or a flat channel (the
-        function returns ``NaN`` at every lag).
+        The maths is [`tether.analysis.crosscorr.cross_correlation`][]'s, reached through
+        [`tether.services.curation.cross_correlation`][]; this only decides when to ask
+        it. Each refusal is a named empty state rather than a crash or a fabricated
+        curve: a trace shorter than ``max_lag + 1`` frames, a non-finite frame (the
+        function raises on one), or a flat channel (the function returns ``NaN`` at
+        every lag).
         """
-        # Imported here, like Qt, so importing this module stays as light as before:
-        # the Qt-free TraceView is imported by environments that never draw a panel.
-        from tether.analysis.crosscorr import cross_correlation
-
         max_lag = self._crosscorr_max_lag
         n = trace.n_frames
         if n < max_lag + 1:

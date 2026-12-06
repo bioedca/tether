@@ -644,8 +644,8 @@ def test_reopening_through_a_hard_link_alias_preserves_session_epoch(shell, tmp_
 
 def test_deeplasi_import_cannot_replace_the_project_this_shell_holds(shell, tmp_path) -> None:
     """The wizard's overwrite of the loaded project is refused, not published (#346)."""
-    from tether.gui.deeplasi_executor import _destination_lock
     from tether.project import lock
+    from tether.services.deeplasi import _destination_lock  # the wizard's import (#1504)
 
     project, *_ = _round_trip_store(tmp_path, n=3, t=12)
     assert shell.load_project(project.path) is not None

@@ -1648,6 +1648,26 @@ def test_a_marker_inside_another_comment_is_that_comments_text() -> None:
         assert read is not None and "marker inside" in read, (misplaced, read)
 
 
+def _calls(read: Any, body: str) -> tuple[int, Any]:
+    """How many calls, Python and C alike, ``read(body)`` makes, and what it returns: a count of
+    its work that a slow or loaded runner does not change, as it changed a wall-clock budget
+    (#1694)."""
+    count = 0
+
+    def tally(frame: Any, event: str, arg: Any) -> None:
+        nonlocal count
+        if event in ("call", "c_call"):
+            count += 1
+
+    previous = sys.getprofile()
+    sys.setprofile(tally)
+    try:
+        result = read(body)
+    finally:
+        sys.setprofile(previous)
+    return count, result
+
+
 def test_a_bare_keys_section_is_read_once() -> None:
     """Codex on #462 (read of `56e3e65`): a body alternating thousands of bare `Autonomy`
     paragraphs with their values flattened its blocks and read its remainder once per key,
@@ -1655,18 +1675,20 @@ def test_a_bare_keys_section_is_read_once() -> None:
     section walk stops at a leaf read already as an earlier key's remainder, the rest of it
     having been read then, and each container is flattened once. A raw key's section the
     same. The verdict is the first key's.
+
+    The read is counted, not timed: a two-second budget failed on a loaded macOS runner
+    (#1694). Four times the keys makes four times the calls when each remainder is read once,
+    and more than eight times when it is read once per key, at these sizes.
     """
-    bodies = (
-        "Autonomy\n\nmaintainer decision required\n\n" * 2000,
-        "<p>Autonomy</p>\n\nmaintainer decision required\n\n" * 1000,
-        "- Autonomy\n\n  maintainer decision required\n\n" * 1000,
-    )
-    for body in bodies:
-        start = time.perf_counter()
-        read = claim._autonomy_refusal(body)
-        elapsed = time.perf_counter() - start
+    for unit in (
+        "Autonomy\n\nmaintainer decision required\n\n",
+        "<p>Autonomy</p>\n\nmaintainer decision required\n\n",
+        "- Autonomy\n\n  maintainer decision required\n\n",
+    ):
+        small, _ = _calls(claim._autonomy_refusal, unit * 100)
+        large, read = _calls(claim._autonomy_refusal, unit * 400)
         assert read is not None and "maintainer decision" in read, read
-        assert elapsed < 2, f"{elapsed:.1f}s for {len(body)} bytes"
+        assert large < 6 * small, f"{large / small:.1f}x the calls for 4x {unit!r}"
     # The stop is at a leaf read already, never at the value: the second key's value is read.
     read = claim._autonomy_refusal("Autonomy\n\nx\n\nAutonomy\n\nmaintainer decision required\n")
     assert read is not None and "maintainer decision" in read, read
