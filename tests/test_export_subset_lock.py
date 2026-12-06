@@ -25,6 +25,7 @@ from __future__ import annotations
 import ast
 import hashlib
 import json
+import os
 import subprocess
 import sys
 import time
@@ -180,8 +181,13 @@ def test_a_guard_without_a_lock_record_is_refused(source, tmp_path):
     assert _staged(out) == []
 
 
-def test_a_steal_by_another_process_waits_for_the_replace(source, tmp_path):
-    """No steal lands between the last check and the replace (CodeRabbit on #1712)."""
+def test_a_steal_by_another_process_waits_for_the_replace(source, tmp_path, monkeypatch):
+    """A steal started after the last check waits until the replace has ended (CodeRabbit on #1712).
+
+    The thief is watched just after the replace itself, while the export still holds the
+    lock's lifecycle guard: a version that ran the replace after that guard, or the check
+    outside it, lets the steal finish during the pause and fails here.
+    """
     path, keys = source
     out = tmp_path / "subset.tether"
     export_subset_tether(path, out, molecule_keys=[keys[0]])
@@ -193,7 +199,16 @@ def test_a_steal_by_another_process_waits_for_the_replace(source, tmp_path):
         stderr=subprocess.PIPE,
         text=True,
     )
+    real_replace = os.replace
     blocked: list[bool] = []
+
+    def replace(src, dst, *args, **kwargs):
+        real_replace(src, dst, *args, **kwargs)
+        if Path(dst) == out:
+            # The subset is in place; give a steal that could run now the time to finish.
+            time.sleep(1.0)
+            blocked.append(thief.poll() is None)
+
     try:
         assert thief.stdin is not None
         assert thief.stdout is not None
@@ -208,17 +223,19 @@ def test_a_steal_by_another_process_waits_for_the_replace(source, tmp_path):
                 # The other process steals the lock now, after the check passed.
                 thief.stdin.write("\n")
                 thief.stdin.flush()
-                time.sleep(1.0)
-                blocked.append(thief.poll() is None)
 
+            monkeypatch.setattr(os, "replace", replace)
             export_subset_tether(path, out, overwrite=True, publish_guard=guard)
+            monkeypatch.setattr(os, "replace", real_replace)
         stolen, errors = thief.communicate(timeout=30)
     finally:
         if thief.poll() is None:
             thief.kill()
             thief.wait()
 
-    assert blocked == [True], "the steal landed between the check and the replace"
+    assert blocked == [True], (
+        f"the steal did not wait for the replace (thief exit {thief.returncode}): {errors}"
+    )
     assert thief.returncode == 0, errors
     # The subset was published while the lock was this export's; the steal came after.
     assert _digest(out) != before

@@ -390,8 +390,9 @@ def run_export(args: argparse.Namespace) -> int:
         try:
             result = _export_one(form, source, out, args)
         except (OSError, ValueError, KeyError, LockError) as exc:
-            # LockError: another writer holds the subset's destination, or took its lock
-            # over during the export; the message names the lock file and the holder.
+            # LockError: another writer holds the subset's destination (the message names
+            # the lock file and the holder), or took its lock over during the export (the
+            # message names the lock file).
             # str(KeyError) adds quotes around the message; print the message itself.
             message = exc.args[0] if isinstance(exc, KeyError) and exc.args else exc
             where = f"{source}: " if len(targets) > 1 else ""
