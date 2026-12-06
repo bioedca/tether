@@ -17,8 +17,10 @@
 #                   join or its reply. The job is skipped for a comment on an issue.
 #   workflow_run    a finished `merge-queue` run, which joins, removes and merges pull requests.
 #                   Most of those runs act on nothing (#1697): one that skipped every job (a
-#                   comment that is not a join command) never starts the job, and one that left
-#                   the queue's refs as the last rewrite read them ends before any read.
+#                   comment that is not a join command) starts no job, and for any other the
+#                   queue-moved job asks first whether the queue's refs moved since the last
+#                   rewrite. Only a move starts the rewrite, so a run with nothing to show never
+#                   joins the group, where it would replace a waiting run that has something.
 # Left out: a push to review-queue/** or review-slot/** (those commits are on the empty tree, so
 # no workflow file exists there to run), and pull_request_review (it runs the workflow file of
 # the pull request's merge commit, which is pull-request code). A submitted review shows on the
@@ -49,11 +51,16 @@ permissions:
 jobs:
   review-dashboard:
     name: review-dashboard
+    needs: queue-moved
     # A comment on an issue (not a pull request) changes nothing shown, and never enters the group;
-    # nor does a merge-queue run that skipped every job.
+    # nor does a merge-queue run that skipped every job or moved nothing. queue-moved is skipped on
+    # every other event, so this job runs past it; a failed comparison is not a "false".
     if: >-
-      ${{ (github.event_name != 'issue_comment' || github.event.issue.pull_request) &&
-      (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion != 'skipped') }}
+      ${{ !cancelled() &&
+      (github.event_name != 'issue_comment' || github.event.issue.pull_request) &&
+      (github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.conclusion != 'skipped' &&
+      needs.queue-moved.outputs.moved != 'false')) }}
     concurrency:
       # Two runs would both open the issue when none exists yet. Never cancel a write mid-way. On
       # the job, not the workflow, so a skipped run never replaces a waiting one.
@@ -90,10 +97,42 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: python .agents/bin/review_dashboard.py
 
+  queue-moved:
+    name: queue-moved
+    # Runs before review-dashboard, which needs it. Outside the group, so a merge-queue run that
+    # moved nothing never replaces a waiting run (Greptile on #1716). It prints moved=true
+    # whenever it cannot tell.
+    if: >-
+      ${{ github.event_name == 'workflow_run' && github.event.workflow_run.conclusion != 'skipped' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    #   contents: read        the script, and the merge queue's refs (merge-queue/*)
+    #   issues: read          the dashboard issue's body, which records the refs last read
+    permissions:
+      contents: read
+      issues: read
+    outputs:
+      moved: ${{ steps.compare.outputs.moved }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Compare the queue's refs with the last rewrite
+        id: compare
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python .agents/bin/review_dashboard.py --queue-moved >> "$GITHUB_OUTPUT"
+
   report:
     # A failed scheduled run opens or updates one issue, and the next pass says so (#697). The
-    # called workflow decides the event (never a pull request).
-    needs: review-dashboard
+    # called workflow decides the event (never a pull request). It watches both jobs; a job that
+    # hit its own timeout reports `cancelled` (#759).
+    needs: [review-dashboard, queue-moved]
     if: ${{ !cancelled() }}
     permissions:
       actions: read
@@ -102,4 +141,6 @@ jobs:
     uses: ./.github/workflows/scheduled-failure.yml
     with:
       job-name: review-dashboard
-      result: ${{ needs.review-dashboard.result }}
+      result: >-
+        ${{ contains(needs.*.result, 'failure') && 'failure'
+        || contains(needs.*.result, 'cancelled') && 'cancelled' || needs.review-dashboard.result }}

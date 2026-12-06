@@ -20,8 +20,10 @@ Each source is read on its own. One that cannot be read shows `unreadable` and w
 line, and the rest still renders: an unknown is never shown as zero. The run fails only when the
 issue itself cannot be written, and then holds the job's concurrency group for `MIN_INTERVAL`
 first. A run started by an event waits until `MIN_INTERVAL` has passed since the last rewrite, so a
-burst of events rewrites the issue at most once per interval, and a run started by a `merge-queue`
-run that joined, removed and merged nothing rewrites nothing (#1697).
+burst of events rewrites the issue at most once per interval. A finished `merge-queue` run that
+joined, removed and merged nothing rewrites nothing: `--queue-moved` tells the workflow so before
+its job can join the concurrency group, where it would replace a waiting run that had something to
+show (#1697).
 
     <py> .agents/bin/review_dashboard.py --dry-run
 
@@ -487,8 +489,20 @@ def fresh(issue: dict | None) -> dict | None:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--dry-run", action="store_true", help="print the body; write nothing")
+    parser.add_argument(
+        "--queue-moved",
+        action="store_true",
+        help="print moved=false when the merge queue's refs are as the last rewrite read them, "
+        "else moved=true; write nothing",
+    )
     args = parser.parse_args(argv)
-    event = os.environ.get("GITHUB_EVENT_NAME")
+    if args.queue_moved:
+        try:
+            issue = fresh(find_issue())
+        except Unreadable:
+            issue = None
+        print(f"moved={'false' if queue_unchanged(issue) else 'true'}")
+        return 0
     issue = None
     for attempt in range(2):
         now = datetime.now(UTC).replace(microsecond=0)
@@ -499,12 +513,9 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"error: the dashboard issue could not be found ({exc})", file=sys.stderr)
                 return 2
             issue = None
-        if args.dry_run or attempt or event not in EVENTS:
+        if args.dry_run or attempt or os.environ.get("GITHUB_EVENT_NAME") not in EVENTS:
             break
         issue = fresh(issue)
-        if event == "workflow_run" and queue_unchanged(issue):
-            print("not rewritten: the merge-queue run joined, removed and merged nothing")
-            return 0
         wait = wait_for_interval(issue, now)
         if not wait:
             break

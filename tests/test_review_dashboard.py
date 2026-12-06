@@ -381,29 +381,58 @@ def _evaluator():
 
 
 @pytest.mark.parametrize(
-    ("event", "pull_request", "conclusion", "starts"),
+    ("event", "pull_request", "conclusion", "moved", "compares", "rewrites"),
     [
-        ("issue_comment", {"url": "u"}, None, True),
-        ("issue_comment", None, None, False),
+        ("issue_comment", {"url": "u"}, None, "", False, True),
+        ("issue_comment", None, None, "", False, False),
         # A comment that is not a join command skips every merge-queue job (#1697).
-        ("workflow_run", None, "skipped", False),
-        ("workflow_run", None, "success", True),
-        ("workflow_run", None, "failure", True),
-        ("workflow_run", None, "cancelled", True),
-        ("schedule", None, None, True),
-        ("workflow_dispatch", None, None, True),
+        ("workflow_run", None, "skipped", "", False, False),
+        ("workflow_run", None, "success", "false", True, False),
+        ("workflow_run", None, "success", "true", True, True),
+        ("workflow_run", None, "failure", "true", True, True),
+        ("workflow_run", None, "cancelled", "true", True, True),
+        ("workflow_run", None, "success", "", True, True),  # the comparison failed: unknown
+        ("schedule", None, None, "", False, True),
+        ("workflow_dispatch", None, None, "", False, True),
     ],
 )
-def test_a_merge_queue_run_that_skipped_every_job_starts_no_job(
-    event: str, pull_request: dict | None, conclusion: str | None, starts: bool
+def test_only_a_merge_queue_run_that_moved_the_queue_starts_a_rewrite(
+    event: str,
+    pull_request: dict | None,
+    conclusion: str | None,
+    moved: str,
+    compares: bool,
+    rewrites: bool,
 ) -> None:
-    workflow = yaml.safe_load((_REPO / ".github/workflows/review-dashboard.yml").read_text("utf-8"))
+    jobs = yaml.safe_load((_REPO / ".github/workflows/review-dashboard.yml").read_text("utf-8"))[
+        "jobs"
+    ]
     context = {
         "github.event_name": event,
         "github.event.issue.pull_request": pull_request,
         "github.event.workflow_run.conclusion": conclusion,
+        "needs.queue-moved.outputs.moved": moved,
     }
-    assert bool(_evaluator()(workflow["jobs"]["review-dashboard"]["if"], context)) is starts
+    resolve = _evaluator()
+    assert bool(resolve(jobs["queue-moved"]["if"], context)) is compares
+    # The run is not cancelled; the evaluator reads only `format` among the functions.
+    condition = jobs["review-dashboard"]["if"].replace("cancelled()", "false")
+    assert "!false &&" in condition, "past a skipped queue-moved job, as every other event has"
+    assert bool(resolve(condition, context)) is rewrites
+
+
+def test_the_comparison_runs_outside_the_group_and_writes_nothing() -> None:
+    jobs = yaml.safe_load((_REPO / ".github/workflows/review-dashboard.yml").read_text("utf-8"))[
+        "jobs"
+    ]
+    gate = jobs["queue-moved"]
+    assert "concurrency" not in gate, "a run with nothing to show never replaces a waiting one"
+    assert gate["permissions"] == {"contents": "read", "issues": "read"}
+    assert gate["outputs"] == {"moved": "${{ steps.compare.outputs.moved }}"}
+    (step,) = [s for s in gate["steps"] if s.get("run")]
+    assert step["id"] == "compare"
+    assert step["run"] == 'python .agents/bin/review_dashboard.py --queue-moved >> "$GITHUB_OUTPUT"'
+    assert jobs["review-dashboard"]["needs"] == "queue-moved"
 
 
 def test_a_run_started_by_an_event_waits_out_the_interval(
@@ -550,38 +579,47 @@ def _stub_reads(monkeypatch: pytest.MonkeyPatch, issue: dict, written: list[str]
     monkeypatch.setattr(dash, "publish", lambda issue, text: written.append(text) or "rewrote #4")
 
 
-def test_a_merge_queue_run_that_changed_nothing_rewrites_nothing(
-    monkeypatch: pytest.MonkeyPatch,
+def test_the_comparison_says_false_only_when_the_refs_match(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     state, moved = "a" * 64, "b" * 64
     body = dash.render(_inputs(queue_state=state))
     assert dash.QUEUE_STATE.search(body).group(1) == state
     issue = {"number": 4, "body": body, "updated_at": "2026-12-03T04:07:02Z"}
-    written: list[str] = []
-    _stub_reads(monkeypatch, issue, written)
+    _stub_reads(monkeypatch, issue, [])
 
     def never(*args, **kwargs):
-        raise AssertionError("a run with nothing to show reads, waits and writes nothing")
+        raise AssertionError("the comparison reads no source, waits for nothing and writes nothing")
 
     for name in ("read_queue", "read_charters", "read_greptile", "read_credits", "publish"):
         monkeypatch.setattr(dash, name, never)
     monkeypatch.setattr(dash.time, "sleep", never)
-    monkeypatch.setattr(dash, "read_queue_state", lambda: state)
-    monkeypatch.setenv("GITHUB_EVENT_NAME", "workflow_run")
-    assert dash.main([]) == 0
-    # A queue that moved, cannot be read, or was never recorded is a change.
-    assert dash.queue_unchanged(issue)
-    for current in (moved, None):
-        monkeypatch.setattr(dash, "read_queue_state", lambda current=current: current)
-        assert not dash.queue_unchanged(issue), current
-    monkeypatch.setattr(dash, "read_queue_state", lambda: state)
-    assert not dash.queue_unchanged({"number": 4, "body": dash.render(_inputs())})
-    assert not dash.queue_unchanged(None)
+
+    def compare(current: str | None, found: object = issue) -> str:
+        monkeypatch.setattr(dash, "read_queue_state", lambda: current)
+        monkeypatch.setattr(dash, "find_issue", found if callable(found) else lambda: found)
+        monkeypatch.setattr(dash, "gh", lambda *a, **k: found)  # the REST read of the issue
+        assert dash.main(["--queue-moved"]) == 0
+        return capsys.readouterr().out
+
+    assert compare(state) == "moved=false\n"
+    # A queue that moved, cannot be read, or was never recorded is a move.
+    assert compare(moved) == "moved=true\n"
+    assert compare(None) == "moved=true\n"
+    assert compare(state, {"number": 4, "body": dash.render(_inputs())}) == "moved=true\n"
+    assert compare(state, None) == "moved=true\n"
+
+    def unfound():
+        raise dash.Unreadable("HTTP 502")
+
+    assert compare(state, unfound) == "moved=true\n"
 
 
-# A comment rewrites even when the queue has not moved: only a merge-queue run is answered from it.
+# A comment rewrites even when the queue has not moved, and so does a merge-queue run past the
+# comparison: it may have replaced a waiting run that had something to show (Greptile on #1716).
 @pytest.mark.parametrize(
-    ("event", "current"), [("workflow_run", "b" * 64), ("issue_comment", "a" * 64)]
+    ("event", "current"),
+    [("workflow_run", "b" * 64), ("workflow_run", "a" * 64), ("issue_comment", "a" * 64)],
 )
 def test_any_other_run_rewrites_and_records_the_queue_it_read(
     monkeypatch: pytest.MonkeyPatch, event: str, current: str
