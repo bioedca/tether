@@ -329,6 +329,71 @@ def test_a_cancel_is_asked_before_each_candidate_is_examined(tmp_path, monkeypat
     assert len(examined) == 1
 
 
+def test_the_walk_skips_what_it_cannot_list_as_os_walk_does(tmp_path, monkeypatch) -> None:
+    # #1463: the scandir walk keeps os.walk's rules. A folder that cannot be listed is
+    # skipped, and an entry whose type cannot be read counts as a file, so it is not entered.
+    import os
+
+    from tether.services import movie_locations
+    from tether.services.movies import read_project_movies
+
+    movie = _tiff(tmp_path / "raw" / "a.tif", 1)
+    path = _project(tmp_path, [movie])
+    movies = read_project_movies(path).movies
+    folder = tmp_path / "search"
+    for sub in ("1", "2", "3"):
+        (folder / sub).mkdir(parents=True)
+        shutil.copy(movie, folder / sub / "a.tif")
+    real = os.scandir
+
+    class _Untyped:
+        def __init__(self, entry) -> None:
+            self.name, self.path = entry.name, entry.path
+
+        def is_dir(self) -> bool:
+            raise PermissionError(self.path)
+
+    class _Listing:
+        def __init__(self, directory) -> None:
+            if Path(directory).name == "1":
+                raise PermissionError(directory)
+            self._entries = real(directory)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_exc) -> None:
+            self._entries.close()
+
+        def __iter__(self):
+            for entry in self._entries:
+                yield _Untyped(entry) if entry.name == "2" else entry
+
+    monkeypatch.setattr(os, "scandir", _Listing)
+
+    search = movie_locations.locate_in_folder(path, movies, folder)
+
+    assert search.found["mov-1"].path == (folder / "3" / "a.tif").absolute()
+
+
+def test_a_folder_search_does_not_follow_a_link_to_a_folder(tmp_path) -> None:
+    from tether.services.movie_locations import locate_in_folder
+    from tether.services.movies import read_project_movies
+
+    movie = _tiff(tmp_path / "raw" / "a.tif", 1)
+    path = _project(tmp_path, [movie])
+    folder = tmp_path / "links"
+    folder.mkdir()
+    try:
+        (folder / "raw").symlink_to(tmp_path / "raw", target_is_directory=True)
+    except OSError:
+        pytest.skip("this account cannot make symbolic links")
+
+    search = locate_in_folder(path, read_project_movies(path).movies, folder)
+
+    assert search.not_found == ("mov-1",)
+
+
 @pytest.mark.skipif(not hasattr(Path, "symlink_to"), reason="no symbolic links")
 def test_a_namesake_that_cannot_be_read_is_refused_not_raised(tmp_path) -> None:
     from tether.services.movie_locations import locate_in_folder
