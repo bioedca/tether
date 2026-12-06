@@ -15,6 +15,11 @@ write goes through this module (ADR-0100):
   *provenance* (hashed from the raw ``.tif``, never re-extracted), the ``.mat``
   pre-integrated traces, the recovered donor/acceptor coordinates, the ``.tdat``
   correction factors, and the SMD-curated selection.
+* [`append_acquisition`][] decodes one acquisition the same way and appends it to an
+  existing project with
+  [`add_reconstruction_to_project`][tether.project.reconstruct.add_reconstruction_to_project]
+  under the project's writer lock, so a re-analysis of several acquisitions builds one
+  project (#1668, ADR-0117).
 * [`import_analysis_only`][] writes the movie-less, coordinate-less degraded project of an
   SMD or a bare ``.txt`` with
   [`import_analysis_only_project`][tether.project.analysis_import.import_analysis_only_project].
@@ -54,12 +59,13 @@ if TYPE_CHECKING:
     from tether.io.deeplasi import DeepLasiExport
     from tether.io.intake import AcquisitionFileSet, DiscoveryResult
     from tether.io.recover import RecoveredCoordinates, SmdCoordinateMatch
-    from tether.io.tdat import Tdat
+    from tether.io.tdat import Tdat, TdatCorrections
     from tether.project.analysis_import import AnalysisOnlyImportSummary
     from tether.project.reconstruct import ReconstructionSummary
 
 __all__ = [
     "Reconstruction",
+    "append_acquisition",
     "discover_acquisitions",
     "import_analysis_only",
     "reconstruct_acquisition",
@@ -278,8 +284,43 @@ def _destination_lock(out: Path, *, overwrite: bool) -> AbstractContextManager[A
 
 
 # --------------------------------------------------------------------------- #
-# the two imports
+# the imports
 # --------------------------------------------------------------------------- #
+
+
+@dataclass(frozen=True)
+class _Decoded:
+    """One acquisition decoded for a reconstruction: what both writers take."""
+
+    export: DeepLasiExport
+    movie: MovieMetadata
+    coordinates: RecoveredCoordinates
+    corrections: TdatCorrections | None
+    curated: SmdCoordinateMatch | None
+    warnings: tuple[str, ...]
+
+
+def _decode(fileset: AcquisitionFileSet, coordinate_source: str) -> _Decoded:
+    """Decode ``fileset`` for a reconstruction; raise `ValueError` without a movie and a .mat."""
+    from tether.io.deeplasi import read_deeplasi_mat  # noqa: PLC0415
+
+    if fileset.movie is None or fileset.mat is None:
+        raise ValueError(
+            f"{fileset.key!r} cannot reconstruct: needs a movie and a .mat "
+            f"(movie={fileset.movie is not None}, mat={fileset.mat is not None})"
+        )
+    export = read_deeplasi_mat(fileset.mat)
+    tdat, tdat_warnings = _read_tdat_best_effort(fileset.tdat)
+    recovered, coord_warnings = _resolve_coordinates(coordinate_source, export, tdat)
+    curated = _curated_match(fileset, export, recovered) if fileset.smd is not None else None
+    return _Decoded(
+        export=export,
+        movie=_movie_metadata(fileset.movie),
+        coordinates=recovered,
+        corrections=tdat.corrections if tdat is not None else None,
+        curated=curated,
+        warnings=tdat_warnings + coord_warnings,
+    )
 
 
 def reconstruct_acquisition(
@@ -300,28 +341,17 @@ def reconstruct_acquisition(
     lock; without it an existing file is refused. The write is atomic, so a failure
     leaves no partial project.
     """
-    from tether.io.deeplasi import read_deeplasi_mat  # noqa: PLC0415
     from tether.project.reconstruct import reconstruct_project  # noqa: PLC0415
 
-    if fileset.movie is None or fileset.mat is None:
-        raise ValueError(
-            f"{fileset.key!r} cannot reconstruct: needs a movie and a .mat "
-            f"(movie={fileset.movie is not None}, mat={fileset.mat is not None})"
-        )
-    export = read_deeplasi_mat(fileset.mat)
-    tdat, tdat_warnings = _read_tdat_best_effort(fileset.tdat)
-    corrections = tdat.corrections if tdat is not None else None
-    recovered, coord_warnings = _resolve_coordinates(coordinate_source, export, tdat)
-    curated = _curated_match(fileset, export, recovered) if fileset.smd is not None else None
-    movie = _movie_metadata(fileset.movie)
+    decoded = _decode(fileset, coordinate_source)
     with _destination_lock(out, overwrite=overwrite) as guard:
         summary = reconstruct_project(
             out,
-            export=export,
-            movie=movie,
-            coordinates=recovered,
-            corrections=corrections,
-            curated_match=curated,
+            export=decoded.export,
+            movie=decoded.movie,
+            coordinates=decoded.coordinates,
+            corrections=decoded.corrections,
+            curated_match=decoded.curated,
             categories=categories,
             detect_photobleach=detect_photobleach,
             overwrite=overwrite,
@@ -329,8 +359,55 @@ def reconstruct_acquisition(
         )
     return Reconstruction(
         summary=summary,
-        coordinate_source=recovered.source,
-        warnings=tdat_warnings + coord_warnings,
+        coordinate_source=decoded.coordinates.source,
+        warnings=decoded.warnings,
+    )
+
+
+def append_acquisition(
+    fileset: AcquisitionFileSet,
+    project: Path,
+    *,
+    coordinate_source: str,
+    categories: tuple[str, ...] = (),
+    detect_photobleach: bool = True,
+) -> Reconstruction:
+    """Append the acquisition ``fileset`` to the existing project ``project`` (#1668).
+
+    Decodes the files as [`reconstruct_acquisition`][] does, then appends the
+    acquisition as a new movie with
+    [`add_reconstruction_to_project`][tether.project.reconstruct.add_reconstruction_to_project]
+    while holding the project's writer lock
+    ([`publish_lock`][tether.project.lock.publish_lock]). A project another writer holds is
+    refused with [`LockedError`][tether.project.lock.LockedError], whose message names the
+    holder. Its correction factors and photobleach detection apply to its own molecules
+    only, and ``categories`` are added after the names the condition already has
+    (ADR-0117).
+
+    The append is all or nothing: a failure, in the decoding or in the write, leaves the
+    project byte for byte as it was. A movie the project already holds, by id or by
+    content, is refused with `ValueError`.
+    """
+    from tether.project.lock import publish_lock  # noqa: PLC0415
+    from tether.project.reconstruct import add_reconstruction_to_project  # noqa: PLC0415
+
+    decoded = _decode(fileset, coordinate_source)
+    with publish_lock(project) as guard:
+        summary = add_reconstruction_to_project(
+            project,
+            export=decoded.export,
+            movie=decoded.movie,
+            coordinates=decoded.coordinates,
+            corrections=decoded.corrections,
+            curated_match=decoded.curated,
+            categories=categories,
+            detect_photobleach=detect_photobleach,
+            publish_guard=guard,
+        )
+    return Reconstruction(
+        summary=summary,
+        coordinate_source=decoded.coordinates.source,
+        warnings=decoded.warnings,
     )
 
 

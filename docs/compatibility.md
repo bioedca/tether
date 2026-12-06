@@ -283,6 +283,23 @@ reconstructed. The import wizard classifies it as skipped and names the missing 
 If you have movies and `.tdat` files but no `.mat` export, plan on native re-extraction, not
 reconstruction.
 
+**The wizard writes one project for the whole folder by default.** On its review step,
+**One project for all acquisitions** is selected. The first acquisition that reconstructs
+creates the project. Each later one is added to it as another movie, under the project's writer
+lock, and keeps its own correction factors and photobleach detection. If one acquisition fails,
+the project stays as it was before that acquisition, and the report names it.
+
+The field beside the choice holds the project's file name. Its default is the name the
+acquisitions share without their video number, such as `Bla_UCKOPSB_T-box_35pM_tRNA_600nM`
+for `…_010` and `…_011`. Without a shared name, it is `deeplasi-reanalysis`. The project must
+be new: the wizard does not add to a project that exists, the one open in Tether included.
+
+Select **One project per acquisition** to write a project for each acquisition instead, named by
+its *Output name*. An analysis-only acquisition has no movie or coordinates to add to a
+project. So it writes a project of its own in either choice
+([ADR-0117](adr/0117-a-movie-is-appended-to-a-project-once-under-its-writer-lock.md),
+`tether.gui.deeplasi_executor.execute_plan`).
+
 ## What Tether does not do
 
 These are deliberate limits of scope. They are not gaps for later work.

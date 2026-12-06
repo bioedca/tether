@@ -125,6 +125,30 @@ def _recursive_box(dlg):
     return _checkbox(dlg, "Search sub-folders")
 
 
+def _radio(dlg, text):
+    from pyqtgraph.Qt import QtWidgets
+
+    return _only(r for r in dlg.dialog.findChildren(QtWidgets.QRadioButton) if r.text() == text)
+
+
+def _one_project_radio(dlg):
+    return _radio(dlg, "One project for all acquisitions")
+
+
+def _per_acquisition_radio(dlg):
+    return _radio(dlg, "One project per acquisition")
+
+
+def _project_edit(dlg):
+    from pyqtgraph.Qt import QtWidgets
+
+    return _only(
+        e
+        for e in dlg.dialog.findChildren(QtWidgets.QLineEdit)
+        if e.placeholderText() == "Project file name…"
+    )
+
+
 def _folder_edit(dlg):
     from pyqtgraph.Qt import QtWidgets
 
@@ -610,6 +634,119 @@ def test_back_from_confirm_returns_to_intake(qapp, qtbot) -> None:
 
 
 # --------------------------------------------------------------------------- #
+# the project layout: one project for the plan, or one per acquisition (#1668)
+# --------------------------------------------------------------------------- #
+
+
+def _capturing_runner(calls):
+    def _runner(plan, output_dir, *, detect_photobleach):
+        calls["plan"] = plan
+        return _fake_report(output_dir)
+
+    return _runner
+
+
+def test_one_project_for_all_acquisitions_is_the_default(qapp, qtbot, tmp_path) -> None:
+    from tether.gui.deeplasi_wizard import DEFAULT_PROJECT_NAME, ProjectLayout, WizardMode
+
+    calls: dict = {}
+    dlg = _dialog(qtbot, wizard=_mixed_wizard(), runner=_capturing_runner(calls))
+
+    assert _one_project_radio(dlg).isChecked()
+    assert not _per_acquisition_radio(dlg).isChecked()
+    assert _project_edit(dlg).isEnabled()
+    assert _project_edit(dlg).text() == DEFAULT_PROJECT_NAME
+    # A reconstruction goes into the one project, so its own output name is not used;
+    # the analysis-only row still writes its own project.
+    assert not dlg.output_edit("recon_010").isEnabled()
+    assert dlg.output_edit("smd_020").isEnabled()
+    assert "analysis-only acquisition(s) will each write" in dlg.summary_text()
+    mode = dlg.mode_combo("recon_010")
+    mode.setCurrentIndex(mode.findData(WizardMode.SKIP.value))
+    assert dlg.output_edit("recon_010").isEnabled()
+    mode.setCurrentIndex(mode.findData(WizardMode.RECONSTRUCT.value))
+    assert not dlg.output_edit("recon_010").isEnabled()
+
+    dlg.set_output_dir(tmp_path)
+    assert dlg.run() is not None
+    assert calls["plan"].layout is ProjectLayout.ONE_PROJECT
+    assert calls["plan"].project_name == DEFAULT_PROJECT_NAME
+
+
+def test_one_project_per_acquisition_can_be_chosen(qapp, qtbot, tmp_path) -> None:
+    from tether.gui.deeplasi_wizard import ProjectLayout
+
+    calls: dict = {}
+    wizard = _mixed_wizard()
+    dlg = _dialog(qtbot, wizard=wizard, runner=_capturing_runner(calls))
+
+    _per_acquisition_radio(dlg).setChecked(True)
+
+    assert wizard.layout is ProjectLayout.PER_ACQUISITION
+    assert not _one_project_radio(dlg).isChecked()
+    assert not _project_edit(dlg).isEnabled()
+    assert dlg.output_edit("recon_010").isEnabled()
+    dlg.set_output_dir(tmp_path)
+    assert dlg.run() is not None
+    assert calls["plan"].layout is ProjectLayout.PER_ACQUISITION
+
+    _one_project_radio(dlg).setChecked(True)  # and back
+    assert wizard.layout is ProjectLayout.ONE_PROJECT
+    assert _project_edit(dlg).isEnabled()
+
+
+def test_project_name_edit_is_normalized_and_a_path_is_reverted(qapp, qtbot) -> None:
+    wizard = _mixed_wizard()
+    dlg = _dialog(qtbot, wizard=wizard)
+    edit = _project_edit(dlg)
+
+    edit.setText("pooled")
+    edit.editingFinished.emit()
+    assert wizard.project_name == "pooled.tether"
+    assert edit.text() == "pooled.tether"
+    assert dlg.output_edit("recon_010").toolTip() == "Written into pooled.tether"
+
+    edit.setText("../escape")
+    edit.editingFinished.emit()
+    assert wizard.project_name == "pooled.tether"
+    assert edit.text() == "pooled.tether"
+    assert "bare filename" in _shown_text(dlg)
+
+
+def test_a_project_name_clashing_with_an_output_name_blocks_run(qapp, qtbot, tmp_path) -> None:
+    dlg = _dialog(qtbot, wizard=_mixed_wizard())
+    dlg.set_output_dir(tmp_path)
+    assert _next_button(dlg).isEnabled()
+
+    _project_edit(dlg).setText("smd_020")
+    _project_edit(dlg).editingFinished.emit()
+
+    assert not _next_button(dlg).isEnabled()
+    assert "has the output name of smd_020" in dlg.summary_text()
+
+
+def test_the_one_project_is_produced_once(qapp, qtbot, tmp_path) -> None:
+    from types import SimpleNamespace
+
+    def _runner(plan, output_dir, *, detect_photobleach):
+        report = _fake_report(output_dir)
+        pooled = Path(output_dir) / plan.project_name
+        executed = tuple(
+            SimpleNamespace(**{**vars(e), "output_path": pooled, "ok": True})
+            for e in report.executed
+        )
+        return SimpleNamespace(
+            output_dir=Path(output_dir), executed=executed, succeeded=executed, n_ok=2, n_failed=0
+        )
+
+    dlg = _dialog(qtbot, wizard=_mixed_wizard(), runner=_runner)
+    dlg.set_output_dir(tmp_path)
+    dlg.run()
+
+    assert dlg.produced_projects() == (tmp_path / "deeplasi-reanalysis.tether",)
+
+
+# --------------------------------------------------------------------------- #
 # the real executor, not a fake (#746 GUI-F14)
 # --------------------------------------------------------------------------- #
 
@@ -641,3 +778,28 @@ def test_run_without_an_injected_runner_uses_the_real_executor(qapp, qtbot, tmp_
     table = _report_table(dlg)
     assert table.rowCount() == 1
     assert _cells(table, 0)[:3] == ["ao_txt", "analysis_only", "Imported"]
+
+
+def test_the_real_executor_writes_one_project_by_default(qapp, qtbot, tmp_path) -> None:
+    pytest.importorskip("h5py")
+    pytest.importorskip("tifffile")
+    import h5py
+
+    from test_deeplasi_executor import _recon  # noqa: PLC2701
+    from tether.gui.deeplasi_wizard import DEFAULT_PROJECT_NAME, DeepLasiWizard
+
+    filesets = [_recon(tmp_path, f"cond_01{i}", i).fileset for i in range(2)]
+    wizard = DeepLasiWizard(_discovery(*filesets))
+    dlg = _dialog(qtbot, wizard=wizard)
+    out = tmp_path / "out"
+    dlg.set_output_dir(out)
+
+    report = dlg.run()
+
+    assert report is not None
+    assert report.ok
+    pooled = out / DEFAULT_PROJECT_NAME
+    assert dlg.produced_projects() == (pooled,)
+    assert sorted(p.name for p in out.glob("*.tether")) == [DEFAULT_PROJECT_NAME]
+    with h5py.File(pooled, "r") as f:
+        assert f["movies"]["table"].shape == (2,)
