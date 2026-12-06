@@ -639,3 +639,101 @@ def test_an_infinite_registration_gate_is_null_in_json(tmp_path: Path, capsys, m
     (imported,) = json.loads(capsys.readouterr().out, parse_constant=refuse)["imported"]
     assert imported["registration"]["rms_gate"] is None
     assert imported["registration"]["low_confidence"] is False
+
+
+# A file name that holds a nonprinting character is shown escaped in the report and the
+# warnings (#1671), as tether batch shows a recorded movie name (#1616). The movie files are
+# named with a bidi override (U+202E), which every platform allows in a file name and which is
+# not printable either. Windows refuses a control character in a file name, so a line break or
+# an escape sequence is put into the result of a real import instead, and the same report then
+# runs on every platform.
+_BIDI, _BIDI_SHOWN = "a\u202e.tif", r"a\u202e.tif"
+
+
+@pytest.mark.parametrize("as_json", [False, True], ids=["text", "json"])
+def test_a_nonprinting_file_name_is_escaped_in_the_report_and_the_warnings(
+    tmp_path: Path, capsys, monkeypatch, as_json: bool
+) -> None:
+    _with_verdicts(monkeypatch)
+    movie, bad = _movie(tmp_path / _BIDI), tmp_path / f"bad {_BIDI}"
+    bad.write_bytes(b"not a movie")
+    argv = [str(movie), str(bad), "--into", str(tmp_path / "exp.tether")]
+    assert _import(*argv, *(["--json"] if as_json else [])) == 1
+    captured = capsys.readouterr()
+    err = captured.err.splitlines()
+    assert all(line.isprintable() for line in err)
+    assert sum(line.startswith(f"warning: {_BIDI_SHOWN}: ") for line in err) == 2
+    if not as_json:  # json.dumps escapes the names of --json already, unchanged
+        out = captured.out.splitlines()
+        assert all(line.isprintable() for line in out)
+        assert out[0].startswith(f"Imported {_BIDI_SHOWN} -> ")
+        assert f": movie, {_BIDI_SHOWN}, " in out[1] and out[1].endswith(f"path {_BIDI_SHOWN}")
+        assert out[-1].startswith(f"Not imported bad {_BIDI_SHOWN}: ")
+
+
+def test_a_nonprinting_pair_file_name_is_escaped_in_the_pair_remedy(
+    tmp_path: Path, capsys, monkeypatch
+) -> None:
+    _with_verdicts(monkeypatch, low_confidence=False)
+    donor, acceptor = _pair(tmp_path)
+    donor, acceptor = donor.rename(tmp_path / f"d{_BIDI}"), acceptor.rename(tmp_path / f"c{_BIDI}")
+    argv = [str(donor), "--acceptor-movie", str(acceptor), "--into", str(tmp_path / "p.tether")]
+    assert _import(*argv) == 0
+    err = capsys.readouterr().err.splitlines()
+    assert all(line.isprintable() for line in err)
+    remedy = f"(c{_BIDI_SHOWN} as the movie and d{_BIDI_SHOWN} as --acceptor-movie)"
+    assert any(remedy in line for line in err)
+    assert _import(*argv) == 0  # the same pair again is skipped, and named escaped
+    out = capsys.readouterr().out.splitlines()
+    assert all(line.isprintable() for line in out)
+    assert out[0].startswith(f"Skipped d{_BIDI_SHOWN}: ")
+
+
+def _renamed(result: ImportResult, folder: Path, name: str) -> ImportResult:
+    """``result`` as if its movie were ``folder / name``: then skipped once, and one failed."""
+    (movie,) = result.imported
+    movie = dataclasses.replace(
+        movie,
+        movie=str(folder / name),
+        sources=tuple(
+            dataclasses.replace(r, original_name=name, relative_path=name) for r in movie.sources
+        ),
+    )
+    skipped = dataclasses.replace(
+        movie, skipped=True, donor_side_check=None, donor_side_note="", registration=None
+    )
+    bad = folder / f"bad {name}"
+    failed = (ImportFailure(movie=str(bad), error=f"cannot read {bad}"),)
+    return dataclasses.replace(result, imported=(movie, skipped), failed=failed)
+
+
+@pytest.mark.parametrize(
+    ("name", "shown"),
+    [
+        ("a\n.tif", r"a\n.tif"),
+        ("\x1b[2Ja.tif", r"\x1b[2Ja.tif"),
+        ("a\r\t.tif", r"a\r\t.tif"),
+    ],
+    ids=["line-break", "ansi-escape", "carriage-return-tab"],
+)
+@pytest.mark.parametrize("as_json", [False, True], ids=["text", "json"])
+def test_a_control_character_in_a_file_name_is_escaped_on_every_platform(
+    tmp_path: Path, capsys, monkeypatch, name: str, shown: str, as_json: bool
+) -> None:
+    _with_verdicts(monkeypatch)
+    real = cli.run_service
+    monkeypatch.setattr(cli, "run_service", lambda request: _renamed(real(request), tmp_path, name))
+    argv = [str(_movie(tmp_path / "a.tif")), "--into", str(tmp_path / "exp.tether")]
+    assert _import(*argv, *(["--json"] if as_json else [])) == 1
+    captured = capsys.readouterr()
+    err = captured.err.splitlines()
+    assert all(line.isprintable() for line in err)
+    assert sum(line.startswith(f"warning: {shown}: ") for line in err) == 2
+    if not as_json:
+        out = captured.out.splitlines()
+        assert all(line.isprintable() for line in out)
+        assert out[0].startswith(f"Imported {shown} -> ")
+        assert f": movie, {shown}, " in out[1] and out[1].endswith(f"path {shown}")
+        assert any(line.startswith(f"Skipped {shown}: ") for line in out)
+        assert out[-1].startswith(f"Not imported bad {shown}: ")
+        assert out[-1].endswith(f"bad {shown}")  # the error's path, escaped too
