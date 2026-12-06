@@ -1516,8 +1516,9 @@ class TetherShell:
         ``control`` is a ``QWidget`` or a ``QAction`` of a section; ``stage`` is a key of
         [`REQUIREMENTS`][tether.gui.requirements.REQUIREMENTS], or
         [`PROJECT_OPEN`][tether.gui.requirements.PROJECT_OPEN] for a control that needs only
-        an open project (#1505). ``rule`` is the control's own rule, read once the stage is
-        done (see [`RequirementGate`][tether.gui.requirements.RequirementGate]). The returned
+        an open project (#1505); an open project whose readiness could not be read still meets
+        it. ``rule`` is the control's own rule, read once the stage is done (see
+        [`RequirementGate`][tether.gui.requirements.RequirementGate]). The returned
         gate owns the enabled state, the tooltip and the accessible description of the
         control, and its **Go to this step** opens the section of the stage. It follows each
         read of the readiness.
@@ -1528,6 +1529,7 @@ class TetherShell:
             go_to=self.set_section,
             section_title=self._shown_section_title,
             rule=rule,
+            project_open=lambda: self._project_path is not None,
         )
         self._requirement_gates.append(gate)
         gate.update(self._readiness)

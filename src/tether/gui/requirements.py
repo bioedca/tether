@@ -163,6 +163,10 @@ class RequirementGate:
         The control's own rule, or ``None``: it returns the reason the control is off while
         the requirement is met (*Remove*: no series is selected), or ``None`` when nothing
         else is missing. Call [`recheck`][] when what it reads changes.
+    project_open
+        Whether a project is open, or ``None`` to read that from the readiness alone. A
+        project whose readiness could not be read (``readiness`` is ``None``) still meets
+        [`PROJECT_OPEN`][] when this says one is open.
     """
 
     def __init__(
@@ -173,11 +177,13 @@ class RequirementGate:
         go_to: Callable[[str], object],
         section_title: Callable[[str], str | None],
         rule: Callable[[], str | None] | None = None,
+        project_open: Callable[[], bool] | None = None,
     ) -> None:
         from pyqtgraph.Qt import QtGui, QtWidgets
 
         self._requirement = _requirement(stage)
         self._rule = rule
+        self._project_open = project_open
         self._readiness: object = None
         self._control = control
         self._go_to = go_to
@@ -247,7 +253,17 @@ class RequirementGate:
         the control off and is its text, with no **Go to this step**.
         """
         self._readiness = readiness
-        status = requirement_status(self._requirement.stage, readiness)
+        stage = self._requirement.stage
+        if (
+            stage == PROJECT_OPEN
+            and readiness is None
+            and self._project_open is not None
+            and self._project_open()
+        ):
+            # The project is open; only its readiness could not be read.
+            status = RequirementStatus(True, "", None)
+        else:
+            status = requirement_status(stage, readiness)
         if status.met and self._rule is not None:
             reason = self._rule()
             if reason:

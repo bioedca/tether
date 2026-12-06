@@ -372,6 +372,33 @@ def test_the_movie_switcher_says_a_project_with_no_movie_has_none(section_shell,
     assert switcher.toolTip() == NO_PROJECT_TEXT
 
 
+@pytest.mark.gui
+@needs_qt
+def test_an_unread_readiness_does_not_close_the_project_for_its_gates(
+    section_shell, tmp_path, monkeypatch
+):
+    """A project whose readiness cannot be read is still open (Codex on PR #1724)."""
+    from _gui_harness import build_project
+    from tether.gui.analysis_section import NO_SERIES_TEXT
+    from tether.services import status as status_mod
+
+    shell = section_shell(project=False)
+    path = build_project(tmp_path, name="unread.tether").path
+    assert shell.load_project(path) is not None
+
+    def unreadable(_path):
+        raise OSError("the readiness cannot be read")
+
+    monkeypatch.setattr(status_mod, "project_status", unreadable)
+    assert shell.refresh_readiness() is None
+    analysis = shell.analysis_section
+    assert shell.movie_switcher.isEnabled() and analysis.add_button.isEnabled()
+    assert shell.movie_switcher.toolTip() == "" == analysis.add_button.toolTip()
+    assert analysis.remove_button.toolTip() == NO_SERIES_TEXT
+    assert shell.close_project()
+    assert analysis.add_button.toolTip() == NO_PROJECT_TEXT
+
+
 # --- the ratchet -----------------------------------------------------------------------------
 
 
