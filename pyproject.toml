@@ -124,7 +124,6 @@ convention = "numpy"
 "src/tether/gui/app.py" = ["D301"]
 "src/tether/gui/conditions.py" = ["D401"]
 "src/tether/gui/curation.py" = ["D105", "D401"]
-"src/tether/gui/deeplasi_executor.py" = ["D401"]
 "src/tether/gui/deeplasi_wizard.py" = ["D105", "D401"]
 "src/tether/gui/deeplasi_wizard_ui.py" = ["D401"]
 "src/tether/gui/env_path.py" = ["D301"]

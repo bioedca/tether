@@ -24,6 +24,11 @@ than registered service commands, and they import the core only when they run (A
   [`condition_key`][] — what the category editor and the number keys show for one
   condition (#633): its ordered list, the class each key gives, the molecules that have a
   name, and the key that names the condition.
+- [`curation_traces`][] — every row with its trace, as the curation view opens a project,
+  and [`overlap_lookup`][] — each molecule's nearest neighbour and cached patch, as the
+  overlap view shows them (#1504).
+- [`apparent_fret`][] and [`cross_correlation`][] — the two values the trace panel draws
+  from a trace it already holds (#1504). They read nothing.
 """
 
 from __future__ import annotations
@@ -33,10 +38,12 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Callable, Iterable
 
     import numpy as np
 
+    from tether.analysis.crosscorr import CrossCorrelation
+    from tether.analysis.overlap import OverlapInfo
     from tether.io.filename import ConditionKey
 
 __all__ = [
@@ -45,16 +52,21 @@ __all__ = [
     "REJECTED",
     "UNDECIDED",
     "CurationSnapshot",
+    "CurationTrace",
     "MoleculeState",
     "StoredMolecule",
+    "apparent_fret",
     "category_classes",
     "category_members",
     "category_names",
     "condition_key",
+    "cross_correlation",
     "curation_snapshot",
     "curation_state",
+    "curation_traces",
     "calibration_windows",
     "molecule_states",
+    "overlap_lookup",
     "resolved_frame_range",
     "resolved_window",
     "stored_molecule",
@@ -446,3 +458,197 @@ def condition_key(project_path: str | Path, condition_id: str) -> ConditionKey |
     from tether.project.conditions import read_condition_keys  # noqa: PLC0415
 
     return read_condition_keys(project_path).get(condition_id)
+
+
+# --- what the curation view reads when a project opens (#1504) -----------------------
+
+
+@dataclass(frozen=True, eq=False)
+class CurationTrace:
+    """One ``/molecules`` row with its trace, as the curation view draws it (#1504).
+
+    Attributes
+    ----------
+    molecule_key
+        The row's ``molecule_key``.
+    movie_id
+        The movie the row was extracted from.
+    donor, acceptor
+        The chosen intensity layer over the row's whole ``frame_range``, as ``float64``:
+        the whole trace with its post-bleach frames, not only the analysis window.
+    frame_range
+        ``(start, stop)`` native frames, resolved by [`resolved_frame_range`][].
+    window
+        The absolute analysis window, resolved by [`resolved_window`][].
+    calibration_window
+        The absolute calibration window of the row ([`calibration_windows`][]).
+    """
+
+    molecule_key: str
+    movie_id: str
+    donor: np.ndarray
+    acceptor: np.ndarray
+    frame_range: tuple[int, int]
+    window: tuple[int, int]
+    calibration_window: tuple[int, int]
+
+
+def curation_traces(
+    project_path: str | Path, *, intensity_quantity: str = "corrected"
+) -> tuple[CurationTrace, ...]:
+    """Read every ``/molecules`` row with its trace, in row order (read-only).
+
+    Row *i* of ``/molecules`` and of ``/traces`` is the same molecule (§5.1). Each trace is
+    the row's slice of the layer ``intensity_quantity`` names through the frozen
+    [`INTENSITY_QUANTITY_LAYERS`][tether.project.trace_layers.INTENSITY_QUANTITY_LAYERS]
+    map: ``"corrected"``, the apparent-E substrate that round-trip and analysis-only
+    projects both hold, or ``"raw"``. Rejected molecules are included. A project with no
+    molecule, or whose traces have no frame, gives ``()``.
+
+    Raises
+    ------
+    ValueError
+        ``intensity_quantity`` is unknown, or the project lacks its layer (``"raw"`` on an
+        analysis-only project, which holds only the corrected layers).
+    """
+    import numpy as np  # noqa: PLC0415
+
+    from tether.imaging.extract import read_molecules, read_traces  # noqa: PLC0415
+    from tether.project.trace_layers import INTENSITY_QUANTITY_LAYERS  # noqa: PLC0415
+
+    if intensity_quantity not in INTENSITY_QUANTITY_LAYERS:
+        raise ValueError(
+            f"intensity_quantity must be one of {sorted(INTENSITY_QUANTITY_LAYERS)}, "
+            f"got {intensity_quantity!r}"
+        )
+    donor_key, acceptor_key = INTENSITY_QUANTITY_LAYERS[intensity_quantity]
+    molecules = read_molecules(project_path)
+    if molecules.shape[0] == 0:
+        return ()
+    traces = read_traces(project_path)
+    for key in (donor_key, acceptor_key):
+        if key not in traces:
+            raise ValueError(
+                f"{Path(project_path).name}/traces has no {key!r} layer "
+                f"(intensity_quantity={intensity_quantity!r})"
+            )
+    donor_all = traces[donor_key]
+    acceptor_all = traces[acceptor_key]
+    max_t = int(donor_all.shape[1]) if donor_all.ndim == 2 else 0
+    if max_t == 0:  # molecules but zero-width traces: nothing to draw
+        return ()
+    calibration = calibration_windows(project_path)  # positional, as /molecules (#928)
+    out = []
+    for i, record in enumerate(molecules):
+        lo, hi = resolved_frame_range(record["frame_range"], max_t)
+        out.append(
+            CurationTrace(
+                molecule_key=_text(record["molecule_key"]),
+                movie_id=_text(record["movie_id"]),
+                donor=np.asarray(donor_all[i, lo:hi], dtype=np.float64),
+                acceptor=np.asarray(acceptor_all[i, lo:hi], dtype=np.float64),
+                frame_range=(lo, hi),
+                window=resolved_window(record["analysis_window"], (lo, hi)),
+                calibration_window=(int(calibration[i][0]), int(calibration[i][1])),
+            )
+        )
+    return tuple(out)
+
+
+def _stored_disk_radius(path: str | Path) -> float | None:
+    """Return the experiment's extraction ``disk_radius``, or ``None`` when none is stored."""
+    import h5py  # noqa: PLC0415
+
+    try:
+        with h5py.File(path, "r") as handle:
+            group = handle.get("/settings/extraction")
+            if group is not None and "disk_radius" in group.attrs:
+                return float(group.attrs["disk_radius"])
+    except OSError:
+        return None
+    return None
+
+
+def overlap_lookup(
+    project_path: str | Path, *, aperture_radius: float | None = None
+) -> Callable[[str], OverlapInfo | None]:
+    """Return the overlap view's ``molecule_key -> OverlapInfo`` lookup (read-only).
+
+    Reads ``/molecules`` (donor coordinates and ``movie_id``) and the cached ``/patches``
+    once, and computes each molecule's nearest-neighbour distance and apertures-overlap
+    flag with [`neighbor_report`][tether.analysis.overlap.neighbor_report], confined to its
+    own movie (§5.2). The spots never move with curation, so this runs once, not on each
+    selection. ``aperture_radius`` defaults to the stored extraction ``disk_radius``, else
+    [`DEFAULT_APERTURE_RADIUS`][tether.analysis.overlap.DEFAULT_APERTURE_RADIUS]. A project
+    with no ``/patches`` (an analysis-only import) still gives the distances, with no patch
+    (§7.4). The lookup gives ``None`` for a key the project does not hold.
+    """
+    import numpy as np  # noqa: PLC0415
+
+    from tether.analysis.overlap import (  # noqa: PLC0415
+        DEFAULT_APERTURE_RADIUS,
+        OverlapInfo,
+        neighbor_report,
+    )
+    from tether.imaging.extract import read_molecules, read_patches  # noqa: PLC0415
+
+    mols = read_molecules(project_path)
+    keys = [_text(k) for k in mols["molecule_key"]]
+    coords = np.asarray(mols["donor_xy"], dtype=np.float64)
+    movie_ids = np.array([_text(m) for m in mols["movie_id"]])
+
+    if aperture_radius is None:
+        stored = _stored_disk_radius(project_path)
+        radius = stored if stored is not None else DEFAULT_APERTURE_RADIUS
+    else:
+        radius = float(aperture_radius)
+
+    report = neighbor_report(coords, aperture_radius=radius, groups=movie_ids)
+
+    try:
+        patches = read_patches(project_path).get("donor")
+    except (KeyError, OSError):
+        patches = None  # analysis-only project: no cached patch to show
+
+    index_of = {key: i for i, key in enumerate(keys)}
+
+    def _overlap(molecule_key: str) -> OverlapInfo | None:
+        i = index_of.get(molecule_key)
+        if i is None:
+            return None
+        neighbor = report.neighbor_of(i)
+        return OverlapInfo(
+            nn_distance=report.distance_of(i),
+            overlaps=report.overlaps_at(i),
+            aperture_radius=radius,
+            patch=(np.asarray(patches[i]) if patches is not None else None),
+            name=molecule_key,
+            nn_molecule_key=(keys[neighbor] if neighbor is not None else None),
+        )
+
+    return _overlap
+
+
+# --- what the trace panel draws from a trace it holds (#1504) ------------------------
+
+
+def apparent_fret(donor: Any, acceptor: Any) -> np.ndarray:
+    """Return the apparent FRET efficiency ``A / (D + A)`` of a trace, frame by frame.
+
+    This is [`apparent_fret`][tether.fret.efficiency.apparent_fret]: ``float64``, ``NaN``
+    where ``D + A`` is zero, and not clipped to ``[0, 1]``.
+    """
+    from tether.fret.efficiency import apparent_fret as _apparent_fret  # noqa: PLC0415
+
+    return _apparent_fret(donor, acceptor)
+
+
+def cross_correlation(donor: Any, acceptor: Any, *, max_lag: int) -> CrossCorrelation:
+    """Return the Pearson donor-acceptor cross-correlation of a trace for lags ``|k| <= max_lag``.
+
+    This is [`cross_correlation`][tether.analysis.crosscorr.cross_correlation], with the
+    same errors: it raises ``ValueError`` on a non-finite or too-short trace.
+    """
+    from tether.analysis.crosscorr import cross_correlation as _cross_correlation  # noqa: PLC0415
+
+    return _cross_correlation(donor, acceptor, max_lag=max_lag)
