@@ -44,6 +44,8 @@ from collections import defaultdict
 from collections.abc import Sequence
 from pathlib import Path
 
+from tether.project.lock import file_identity
+
 __all__ = [
     "NAME_SEPARATOR",
     "MovieArgumentError",
@@ -342,15 +344,12 @@ def expand_inputs(
             f"a movie pair is two files, the donor movie and then the acceptor movie; "
             f"{len(pairs)} files were given"
         )
-    # Each file seen so far, by its real path and by its file ID: a hard link has a path of
-    # its own, and only the ID tells that two names are one file (as os.path.samefile).
+    # Each file seen so far, by its real path and by its file identity: a hard link has a
+    # path of its own, and only the identity tells that two names are one file.
     seen: dict[object, str] = {}
-    try:
-        for movie in movies:
-            for key in _file_keys(movie):
-                seen[key] = f"the movie {str(movie)!r}"
-    except OSError as exc:
-        raise MovieArgumentError(f"cannot read movie {str(movie)!r}: {exc}") from exc
+    for movie in movies:
+        for key in _file_keys(movie):
+            seen[key] = f"the movie {str(movie)!r}"
     entries: list[tuple[Path, Path | None]] = [(movie, None) for movie in movies]
     for donor, acceptor in zip(pairs[::2], pairs[1::2], strict=True):
         files: list[Path] = []
@@ -391,13 +390,13 @@ def expand_inputs(
 def _file_keys(path: Path) -> tuple[object, ...]:
     """Return the keys that name the file at ``path``, so two names of one file meet.
 
-    They are its real path and, where the file system gives one, its file ID (device and
-    inode), which every hard link to the file shares. Raises `OSError` when the file
-    cannot be read.
+    They are its real path and, where the file system gives one, its file identity
+    ([`file_identity`][tether.project.lock.file_identity]), which every hard link to the
+    file shares.
     """
-    status = os.stat(path)
-    file_id = ("id", status.st_dev, status.st_ino) if status.st_ino else None
-    return (_identity(path),) if file_id is None else (_identity(path), file_id)
+    identity = file_identity(path)
+    key = _identity(path)
+    return (key,) if identity is None else (key, ("id", *identity))
 
 
 def _parent_names(movie: Path) -> tuple[str, ...]:
