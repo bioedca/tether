@@ -5,8 +5,9 @@
 `.agents/bin/review_dashboard.py` rewrites one pinned issue with the CodeRabbit queue, Tether's
 Greptile credits, CodeRabbit's pace, allowance and account credits, and the open sprint charters.
 What is asserted is the body it writes from recorded inputs, that a source it cannot read shows as
-unreadable without failing the rest, and that the narrowed Greptile search still reaches every pull
-request that can carry a credit. Nothing here reaches GitHub or CodeRabbit.
+unreadable without failing the rest, that the narrowed Greptile search still reaches every pull
+request that can carry a credit, and that a merge-queue run which changed nothing and a failed write
+both cost no early reads (#1697). Nothing here reaches GitHub or CodeRabbit.
 
 Stdlib only, so it runs on the base 3-OS `test` matrix.
 """
@@ -365,7 +366,73 @@ def test_the_workflow_runs_on_state_changes_with_the_schedule_kept() -> None:
     (step,) = [s for s in job["steps"] if s.get("run")]
     assert step["run"] == "python .agents/bin/review_dashboard.py"
     assert step["env"]["CODERABBIT_API_KEY"] == "${{ secrets.CODERABBIT_API_KEY }}"
-    assert job["timeout-minutes"] * 60 > dash.MIN_INTERVAL.total_seconds() + 15 * 60
+    # The wait, the reads, and after a failed write the hold.
+    assert job["timeout-minutes"] * 60 > 2 * dash.MIN_INTERVAL.total_seconds() + 15 * 60
+
+
+def _evaluator():
+    spec = importlib.util.spec_from_file_location(
+        "dash_expressions", _REPO / "tests" / "test_workflow_concurrency.py"
+    )
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module._resolve
+
+
+@pytest.mark.parametrize(
+    ("event", "pull_request", "conclusion", "moved", "compares", "rewrites"),
+    [
+        ("issue_comment", {"url": "u"}, None, "", False, True),
+        ("issue_comment", None, None, "", False, False),
+        # A comment that is not a join command skips every merge-queue job (#1697).
+        ("workflow_run", None, "skipped", "", False, False),
+        ("workflow_run", None, "success", "false", True, False),
+        ("workflow_run", None, "success", "true", True, True),
+        ("workflow_run", None, "failure", "true", True, True),
+        ("workflow_run", None, "cancelled", "true", True, True),
+        ("workflow_run", None, "success", "", True, True),  # the comparison failed: unknown
+        ("schedule", None, None, "", False, True),
+        ("workflow_dispatch", None, None, "", False, True),
+    ],
+)
+def test_only_a_merge_queue_run_that_moved_the_queue_starts_a_rewrite(
+    event: str,
+    pull_request: dict | None,
+    conclusion: str | None,
+    moved: str,
+    compares: bool,
+    rewrites: bool,
+) -> None:
+    jobs = yaml.safe_load((_REPO / ".github/workflows/review-dashboard.yml").read_text("utf-8"))[
+        "jobs"
+    ]
+    context = {
+        "github.event_name": event,
+        "github.event.issue.pull_request": pull_request,
+        "github.event.workflow_run.conclusion": conclusion,
+        "needs.queue-moved.outputs.moved": moved,
+    }
+    resolve = _evaluator()
+    assert bool(resolve(jobs["queue-moved"]["if"], context)) is compares
+    # The run is not cancelled; the evaluator reads only `format` among the functions.
+    condition = jobs["review-dashboard"]["if"].replace("cancelled()", "false")
+    assert "!false &&" in condition, "past a skipped queue-moved job, as every other event has"
+    assert bool(resolve(condition, context)) is rewrites
+
+
+def test_the_comparison_runs_outside_the_group_and_writes_nothing() -> None:
+    jobs = yaml.safe_load((_REPO / ".github/workflows/review-dashboard.yml").read_text("utf-8"))[
+        "jobs"
+    ]
+    gate = jobs["queue-moved"]
+    assert "concurrency" not in gate, "a run with nothing to show never replaces a waiting one"
+    assert gate["permissions"] == {"contents": "read", "issues": "read"}
+    assert gate["outputs"] == {"moved": "${{ steps.compare.outputs.moved }}"}
+    (step,) = [s for s in gate["steps"] if s.get("run")]
+    assert step["id"] == "compare"
+    assert step["run"] == 'python .agents/bin/review_dashboard.py --queue-moved >> "$GITHUB_OUTPUT"'
+    assert jobs["review-dashboard"]["needs"] == "queue-moved"
 
 
 def test_a_run_started_by_an_event_waits_out_the_interval(
@@ -423,6 +490,7 @@ def test_a_waiting_run_sleeps_then_reads_the_issue_again(monkeypatch: pytest.Mon
     current = {"number": 4, "body": body, "updated_at": f"{recent:%Y-%m-%dT%H:%M:%SZ}"}
     monkeypatch.setattr(dash, "gh", lambda *a, **k: refreshed.append(a) or current)
     monkeypatch.setattr(dash.time, "sleep", slept.append)
+    monkeypatch.setattr(dash, "read_queue_state", lambda: None)
     monkeypatch.setattr(dash, "read_queue", lambda: {"lines": []})
     monkeypatch.setattr(dash, "read_charters", lambda: {"charters": []})
     monkeypatch.setattr(dash, "read_greptile", lambda previous, now: {"carried": previous})
@@ -452,6 +520,7 @@ def test_the_shown_time_is_when_the_reads_were_done(monkeypatch: pytest.MonkeyPa
     monkeypatch.delenv("GITHUB_EVENT_NAME", raising=False)
     monkeypatch.setattr(dash, "datetime", Clock)
     monkeypatch.setattr(dash, "find_issue", lambda: None)
+    monkeypatch.setattr(dash, "read_queue_state", lambda: None)
     monkeypatch.setattr(dash, "read_queue", slow_queue)
     monkeypatch.setattr(dash, "read_charters", lambda: {"charters": []})
     monkeypatch.setattr(dash, "read_greptile", lambda previous, now: {"unreadable": "x"})
@@ -460,3 +529,130 @@ def test_the_shown_time_is_when_the_reads_were_done(monkeypatch: pytest.MonkeyPa
     assert dash.main([]) == 0
     assert dash.REWRITTEN.search(written[0]).group(1) == "2026-12-03T04:22:02Z"
     assert "last at 2026-12-03 04:22Z" in written[0]
+
+
+def _refs(*pairs: tuple[str, str]) -> list[dict]:
+    return [{"ref": ref, "object": {"sha": sha * 40}} for ref, sha in pairs]
+
+
+def test_the_queue_state_moves_only_with_a_request_or_pending_ref(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[tuple] = []
+    answer: list[object] = [None]
+    monkeypatch.setattr(dash, "gh", lambda *a, **k: calls.append(a) or answer[0])
+
+    def state(value: object) -> str | None:
+        answer[0] = value
+        return dash.read_queue_state()
+
+    queued = state(_refs(("refs/merge-queue/pr-7", "a"), ("refs/merge-queue/pr-9", "b")))
+    assert calls[0] == ("repos/bioedca/tether/git/matching-refs/merge-queue",)
+    assert queued == state(_refs(("refs/merge-queue/pr-9", "b"), ("refs/merge-queue/pr-7", "a")))
+    other = ("refs/merge-queue-old/pr-1", "c")
+    assert queued == state(
+        _refs(("refs/merge-queue/pr-7", "a"), ("refs/merge-queue/pr-9", "b"), other)
+    )
+    # A join adds a request, a merge or a removal takes it (pending first), and each is a new state.
+    empty = state([])
+    taken = state(_refs(("refs/merge-queue/pending/pr-7", "d"), ("refs/merge-queue/pr-9", "b")))
+    done = state(_refs(("refs/merge-queue/pr-9", "b")))
+    assert len({empty, queued, taken, done}) == 4
+    # An answer that cannot be read is never a state, so it never matches the last one.
+    for bad in ({}, None, "x", ["x"], [{"ref": "refs/merge-queue/pr-1"}], [{"ref": 5}]):
+        assert state(bad) is None, bad
+
+    def refuse(*args, **kwargs):
+        raise dash.Unreadable("HTTP 502")
+
+    monkeypatch.setattr(dash, "gh", refuse)
+    assert dash.read_queue_state() is None
+
+
+def _stub_reads(monkeypatch: pytest.MonkeyPatch, issue: dict, written: list[str]) -> None:
+    monkeypatch.setattr(dash, "find_issue", lambda: issue)
+    monkeypatch.setattr(dash, "gh", lambda *a, **k: issue)  # the REST read of the issue
+    monkeypatch.setattr(dash, "read_queue", lambda: {"lines": []})
+    monkeypatch.setattr(dash, "read_charters", lambda: {"charters": []})
+    monkeypatch.setattr(dash, "read_greptile", lambda previous, now: {"unreadable": "x"})
+    monkeypatch.setattr(dash, "read_credits", lambda key: {"unreadable": "x"})
+    monkeypatch.setattr(dash, "publish", lambda issue, text: written.append(text) or "rewrote #4")
+
+
+def test_the_comparison_says_false_only_when_the_refs_match(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    state, moved = "a" * 64, "b" * 64
+    body = dash.render(_inputs(queue_state=state))
+    assert dash.QUEUE_STATE.search(body).group(1) == state
+    issue = {"number": 4, "body": body, "updated_at": "2026-12-03T04:07:02Z"}
+    _stub_reads(monkeypatch, issue, [])
+
+    def never(*args, **kwargs):
+        raise AssertionError("the comparison reads no source, waits for nothing and writes nothing")
+
+    for name in ("read_queue", "read_charters", "read_greptile", "read_credits", "publish"):
+        monkeypatch.setattr(dash, name, never)
+    monkeypatch.setattr(dash.time, "sleep", never)
+
+    def compare(current: str | None, found: object = issue) -> str:
+        monkeypatch.setattr(dash, "read_queue_state", lambda: current)
+        monkeypatch.setattr(dash, "find_issue", found if callable(found) else lambda: found)
+        monkeypatch.setattr(dash, "gh", lambda *a, **k: found)  # the REST read of the issue
+        assert dash.main(["--queue-moved"]) == 0
+        return capsys.readouterr().out
+
+    assert compare(state) == "moved=false\n"
+    # A queue that moved, cannot be read, or was never recorded is a move.
+    assert compare(moved) == "moved=true\n"
+    assert compare(None) == "moved=true\n"
+    assert compare(state, {"number": 4, "body": dash.render(_inputs())}) == "moved=true\n"
+    assert compare(state, None) == "moved=true\n"
+
+    def unfound():
+        raise dash.Unreadable("HTTP 502")
+
+    assert compare(state, unfound) == "moved=true\n"
+
+
+# A comment rewrites even when the queue has not moved, and so does a merge-queue run past the
+# comparison: it may have replaced a waiting run that had something to show (Greptile on #1716).
+@pytest.mark.parametrize(
+    ("event", "current"),
+    [("workflow_run", "b" * 64), ("workflow_run", "a" * 64), ("issue_comment", "a" * 64)],
+)
+def test_any_other_run_rewrites_and_records_the_queue_it_read(
+    monkeypatch: pytest.MonkeyPatch, event: str, current: str
+) -> None:
+    body = dash.render(_inputs(queue_state="a" * 64))
+    issue = {"number": 4, "body": body, "updated_at": "2026-12-03T03:00:00Z"}
+    written: list[str] = []
+    _stub_reads(monkeypatch, issue, written)
+    monkeypatch.setattr(dash, "read_queue_state", lambda: current)
+    monkeypatch.setenv("GITHUB_EVENT_NAME", event)
+    assert dash.main([]) == 0
+    assert dash.QUEUE_STATE.search(written[0]).group(1) == current
+    # A state that could not be read is not recorded, so the next merge-queue run rewrites.
+    monkeypatch.setattr(dash, "read_queue_state", lambda: None)
+    assert dash.main([]) == 0
+    assert not dash.QUEUE_STATE.search(written[1])
+
+
+def test_a_failed_write_holds_the_group_for_the_interval(monkeypatch: pytest.MonkeyPatch) -> None:
+    written: list[str] = []
+    slept: list[float] = []
+    _stub_reads(monkeypatch, {"number": 4, "body": ""}, written)
+    monkeypatch.setattr(dash, "read_queue_state", lambda: None)
+    monkeypatch.setattr(dash.time, "sleep", slept.append)
+    monkeypatch.delenv("GITHUB_EVENT_NAME", raising=False)
+
+    def refuse(issue, text):
+        raise dash.Unreadable("HTTP 403")
+
+    monkeypatch.setattr(dash, "publish", refuse)
+    assert dash.main([]) == 2
+    assert slept == [dash.MIN_INTERVAL.total_seconds()], "the next run waits as after a write"
+    slept.clear()
+    monkeypatch.setattr(dash, "publish", lambda issue, text: "rewrote #4")
+    assert dash.main([]) == 0
+    assert slept == [], "a write that landed holds nothing"
