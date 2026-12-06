@@ -480,6 +480,24 @@ def test_a_pair_counts_what_its_extraction_keeps_under_each_rule(tmp_path, pair,
     assert dict(result.rule_counts) == _COUNTS
 
 
+def test_a_pair_count_runs_the_channel_recipes_its_extraction_runs(tmp_path, capsys) -> None:
+    # The acceptor file is stored flipped and the recipe turns it back (#1436), so the count
+    # of the pair runs the recipe as its extraction does: without it, nothing registers.
+    from tether.imaging.recipe import ChannelRecipe
+    from tether.project.extract import ExtractionError
+
+    donor, acceptor = _channels()
+    d = _write(tmp_path / "d.tif", donor)
+    flipped = _write(tmp_path / "flipped.tif", acceptor[:, ::-1])
+    recipe = ChannelRecipe.parse("flip h")
+    assert count_molecules_by_rule(d, acceptor_movie=flipped, acceptor_recipe=recipe) == _COUNTS
+    with pytest.raises(ExtractionError, match="registration failed"):
+        count_molecules_by_rule(d, acceptor_movie=flipped)
+    argv = ["extract", str(d), "--acceptor-movie", str(flipped), "-o", str(tmp_path / "x")]
+    assert cli.main([*argv, "--acceptor-recipe", "flip h", "--count-only"]) == 0
+    assert "  partner-in-both: 3 (selected)" in capsys.readouterr().out
+
+
 def test_count_only_with_a_pair_prints_both_counts(tmp_path, pair, capsys) -> None:
     d, a = pair
     out = tmp_path / "never.tether"
