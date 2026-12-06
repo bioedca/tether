@@ -342,10 +342,19 @@ def expand_inputs(
             f"a movie pair is two files, the donor movie and then the acceptor movie; "
             f"{len(pairs)} files were given"
         )
-    seen = {_identity(movie): f"the movie {str(movie)!r}" for movie in movies}
+    # Each file seen so far, by its real path and by its file ID: a hard link has a path of
+    # its own, and only the ID tells that two names are one file (as os.path.samefile).
+    seen: dict[object, str] = {}
+    try:
+        for movie in movies:
+            for key in _file_keys(movie):
+                seen[key] = f"the movie {str(movie)!r}"
+    except OSError as exc:
+        raise MovieArgumentError(f"cannot read movie {str(movie)!r}: {exc}") from exc
     entries: list[tuple[Path, Path | None]] = [(movie, None) for movie in movies]
     for donor, acceptor in zip(pairs[::2], pairs[1::2], strict=True):
         files: list[Path] = []
+        donor_keys: tuple[object, ...] = ()
         for role, argument in (("donor", donor), ("acceptor", acceptor)):
             path = Path(argument)
             try:
@@ -357,28 +366,38 @@ def expand_inputs(
                         f"the {role} movie {argument!r} of a movie pair is {what}; a pair "
                         "names two movie files"
                     )
-                key = _identity(path)
-                # Two names of one file (a link, or a hard link, which has a path of its
-                # own) are one channel, as extraction finds with os.path.samefile.
-                same = bool(files) and (
-                    key == _identity(files[0]) or os.path.samefile(path, files[0])
-                )
+                keys = _file_keys(path)
             except OSError as exc:
                 raise MovieArgumentError(f"cannot read movie {argument!r}: {exc}") from exc
-            if same:
+            if files and set(keys) & set(donor_keys):
                 raise MovieArgumentError(
                     f"the donor and acceptor movies of a pair are one file ({argument!r}); "
                     "a movie pair is two files"
                 )
-            if key in seen:
+            earlier = next((seen[key] for key in keys if key in seen), None)
+            if earlier is not None:
                 raise MovieArgumentError(
-                    f"{argument!r} is the {role} movie of a pair and also {seen[key]}; each "
+                    f"{argument!r} is the {role} movie of a pair and also {earlier}; each "
                     "file is one channel of one acquisition, so give it once"
                 )
-            seen[key] = f"a file of the pair {donor!r} and {acceptor!r}"
+            for key in keys:
+                seen[key] = f"a file of the pair {donor!r} and {acceptor!r}"
+            donor_keys = donor_keys or keys
             files.append(path)
         entries.append((files[0], files[1]))
     return tuple(sorted(entries, key=lambda entry: _sort_key(entry[0])))
+
+
+def _file_keys(path: Path) -> tuple[object, ...]:
+    """Return the keys that name the file at ``path``, so two names of one file meet.
+
+    They are its real path and, where the file system gives one, its file ID (device and
+    inode), which every hard link to the file shares. Raises `OSError` when the file
+    cannot be read.
+    """
+    status = os.stat(path)
+    file_id = ("id", status.st_dev, status.st_ino) if status.st_ino else None
+    return (_identity(path),) if file_id is None else (_identity(path), file_id)
 
 
 def _parent_names(movie: Path) -> tuple[str, ...]:

@@ -157,9 +157,25 @@ def test_the_root_is_the_folder_of_the_movies_and_not_of_the_pairs(tmp_path, mon
         ([], ["d.tif", "d.tif"], "the donor and acceptor movies of a pair are one file"),
         ([], ["d.tif", "hard.tif"], "the donor and acceptor movies of a pair are one file"),
         ([], ["d.tif", "a.tif", "e.tif", "a.tif"], "'a.tif' is the acceptor movie of a pair and"),
+        (
+            [],
+            ["d.tif", "a.tif", "hard.tif", "e.tif"],
+            "'hard.tif' is the donor movie of a pair and also a file of the pair 'd.tif'",
+        ),
         (["d.tif"], ["d.tif", "a.tif"], "'d.tif' is the donor movie of a pair and also the movie"),
+        (["d.tif"], ["hard.tif", "a.tif"], "'hard.tif' is the donor movie of a pair and also the"),
     ],
-    ids=["odd", "missing", "folder", "one-file", "hard-link", "two-pairs", "also-a-movie"],
+    ids=[
+        "odd",
+        "missing",
+        "folder",
+        "one-file",
+        "hard-link",
+        "two-pairs",
+        "hard-link-in-two-pairs",
+        "also-a-movie",
+        "hard-link-also-a-movie",
+    ],
 )
 def test_a_pair_that_is_not_two_new_files_is_refused(
     tmp_path, monkeypatch, movies, pairs, message
@@ -173,6 +189,15 @@ def test_a_pair_that_is_not_two_new_files_is_refused(
             pytest.skip("this file system makes no hard link")
     with pytest.raises(MovieArgumentError, match=message):
         expand_inputs(movies, pairs, root=tmp_path)
+
+
+def test_the_new_job_fields_keep_the_positions_of_the_older_ones() -> None:
+    job = MovieJob("d.tif", "out.tether", None, None, "sample")
+    assert job.name == "sample"
+    assert job.acceptor_path is None and job.adapter is None
+    pair = MovieJob("d.tif", "out.tether", acceptor_path="a.tif", adapter="TIFF")
+    assert pair.files() == (Path("d.tif"), Path("a.tif"))
+    assert pair.pair_kwargs() == {"acceptor_movie": Path("a.tif")}
 
 
 def test_the_command_line_pairs_and_adapter_fill_the_request() -> None:
@@ -241,7 +266,10 @@ def test_a_pair_is_extracted_as_one_acquisition_and_resumes_from_its_checkpoint(
 
     assert _batch(*argv) == 0
     report = capsys.readouterr().out
-    assert "extract=done correct=done" in _summary_line(report, "m_010_donor")
+    row = _summary_line(report, "m_010_donor")
+    assert "extract=done correct=done" in row
+    assert row.endswith("pair=m_010_donor.tif + m_010_acceptor.tif")  # the row names both files
+    assert "pair=" not in _summary_line(report, "single")
     project = out / "m_010_donor.tether"
     with h5py.File(project, "r") as f:
         (row,) = f["movies/table"][:]

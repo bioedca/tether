@@ -165,13 +165,14 @@ class MovieJob:
     output_path: Path
     tmap: Path | None = None
     tdat: Path | None = None
-    acceptor_path: Path | None = None
-    adapter: str | None = None
     #: The job's name in the log and the summary; ``None`` is the output's stem. Jobs
     #: that share one output project (``tether batch --into``, #1151) each need one.
     name: str | None = None
     frame_steps: Any = None
     map_frame_steps: Any = None
+    # After the fields above, so a caller that passes them by position keeps their meaning.
+    acceptor_path: Path | None = None
+    adapter: str | None = None
 
     def __post_init__(self) -> None:
         from tether.imaging.recipe import ChannelRecipe  # noqa: PLC0415
@@ -347,6 +348,8 @@ class BatchSummary:
                 if sr.status == STATUS_FAILED and sr.error:
                     bit += f"({sr.error})"
                 stage_bits.append(bit)
+            if r.job.acceptor_path is not None:  # a pair's row names both of its files
+                stage_bits.append(f"pair={r.job.movie_path.name} + {r.job.acceptor_path.name}")
             if r.donor_side_swapped:
                 stage_bits.append("halves-swapped?")
             lines.append(f"  {flag}  {r.job.label:<{width}}  {' '.join(stage_bits)}")

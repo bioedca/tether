@@ -851,7 +851,9 @@ tether batch data --pair day2/cam1_010.tif day2/cam2_010.tif --into experiment.t
   takes its place among the movies in the order of the donor path.
 - **Each file of a pair is a file.** A folder or a pattern is not a pair. Tether refuses a pair
   before the run when a file is missing or when the two files are one file. It also refuses a
-  file that is in two pairs, and a file of a pair that a movie argument also gives. So leave the files of a pair out of the folders and patterns that you give.
+  file that is in two pairs, and a file of a pair that a movie argument also gives. Two names of
+  one file, such as a hard link, are one file. So leave the files of a pair out of the folders
+  and patterns that you give.
 - **A pair takes no `--tmap` and no layout.** A `.tmap` splits one camera frame, and a layout
   places two channels in one frame. So Tether refuses `--pair` beside `--tmap`, a layout option,
   or a profile that sets a layout or a `donor_side` other than `left`. Run the pairs in a batch
@@ -866,6 +868,12 @@ The dry run names both files of a pair:
 
 ```text
   day1/cam1_010.tif + day1/cam2_010.tif -> projects/cam1_010.tether  [new]
+```
+
+In the report of the run, the row of a pair names its two files after its stages:
+
+```text
+  ok    cam1_010  extract=done correct=done idealize=not-requested pair=cam1_010.tif + cam2_010.tif
 ```
 
 **The reader.** `--adapter NAME` checks the reader of each movie, and of both files of each
