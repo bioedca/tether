@@ -140,6 +140,14 @@ def _calibration_id(project: Path) -> str:
     return _movie_row(project)["calibration_id"].decode("utf-8")
 
 
+#: The cuts of the tutorial movie's two halves, as a ``channel_recipes`` record names them.
+_HALF_CUTS = {"donor_cut": "crop 1 1 40 40", "acceptor_cut": "crop 1 41 40 80"}
+
+
+def _record(donor: str, acceptor: str, **cuts: str) -> dict[str, str]:
+    return {"donor": donor, "acceptor": acceptor, **(cuts or _HALF_CUTS)}
+
+
 @pytest.fixture(scope="module")
 def baseline(tmp_path_factory) -> dict[str, Path]:
     """The original movie extracted natively, and with its map saved as a map file."""
@@ -250,27 +258,68 @@ def test_a_flipped_acceptor_with_the_native_fit_gives_the_same_extraction(
 
 
 def test_a_movie_recipe_runs_after_the_layout_recipe(tmp_path, baseline) -> None:
-    # The layout flips the acceptor and the movie's recipe flips it back: no flip at all.
-    layout = ChannelLayout(acceptor_recipe=_recipe("flip h"))
+    # The layout turns the acceptor right and the movie's recipe then mirrors it, which
+    # turns the stored acceptor back. The two do not commute: the other order would not.
+    stored = _stored(_original(), "acceptor", "rotate 90, flip h")
+    half = stored[:, :, 40:]
+    assert not np.array_equal(_recipe("flip h, rotate 90").apply(half), _original()[:, :, 40:])
+    movie = _write_be(tmp_path / "stored.tif", stored)
+    layout = ChannelLayout(acceptor_recipe=_recipe("rotate 90"))
     out = tmp_path / "composed.tether"
     extract_movie(
-        _TUTORIAL_MOVIE,
+        movie,
         out,
         options=ExtractOptions(channel_layout=layout),
         acceptor_recipe=_recipe("flip h"),
     )
     _assert_same_extraction(baseline["native"], out)
+    # The recipe ran on the layout's cut, its own recipe included.
+    assert _profile(out)["channel_recipes"]["acceptor_cut"] == "rotate 90, crop 41 1 80 40"
 
 
 def test_a_movie_pair_takes_a_recipe_on_its_acceptor_file(tmp_path) -> None:
+    from tether.imaging.map_asset import save_project_map
+    from tether.services.maps import MapCheckRequest, run_check
+
     original = _original()
     donor = _write_be(tmp_path / "donor.tif", original[:, :, :40])
     acceptor = _write_be(tmp_path / "acceptor.tif", original[:, :, 40:])
     flipped = _write_be(tmp_path / "flipped.tif", original[:, :, 40:][:, :, ::-1])
     expected, actual = tmp_path / "pair.tether", tmp_path / "flipped.tether"
     extract_movie(donor, expected, acceptor_movie=acceptor)
-    extract_movie(donor, actual, acceptor_movie=flipped, acceptor_recipe=_recipe("flip h"))
+    summary = extract_movie(
+        donor, actual, acceptor_movie=flipped, acceptor_recipe=_recipe("flip h")
+    )
     _assert_same_extraction(expected, actual)
+
+    # The native fit's map holds the recipe in its acceptor geometry, so its two channel
+    # geometries differ, and it is still a map made for a pair: accepted for the pair it
+    # was made on, with no recipe, and refused for one movie whose frame its two channels
+    # read as one region (#909).
+    pair_map = save_project_map(actual, summary.calibration_id, tmp_path / "pair_map.npz")
+    reference, moving = pair_map.geometry
+    assert reference != moving
+    again = tmp_path / "again.tether"
+    extract_movie(donor, again, acceptor_movie=flipped, map_path=tmp_path / "pair_map.npz")
+    _assert_same_extraction(expected, again)
+    with pytest.raises(ExtractionError, match="made for a movie pair"):
+        extract_movie(donor, tmp_path / "one.tether", map_path=tmp_path / "pair_map.npz")
+    request = MapCheckRequest(map_path=str(tmp_path / "pair_map.npz"), movie=str(donor))
+    check = run_check(request)
+    assert not check.usable
+    assert any("made for a movie pair" in refusal for refusal in check.refusals)
+
+
+def test_a_map_of_one_movie_whose_channels_differ_by_a_turn_is_not_a_pair_map() -> None:
+    from tether.project.extract import _is_pair_geometry
+
+    # The two halves of one frame, the right one also turned: two regions of the frame.
+    donor = ChannelGeometry(crop=(1, 1, 40, 40))
+    acceptor = ChannelGeometry(crop=(1, 1, 40, 40), rotation_deg=180)
+    assert not _is_pair_geometry(donor, acceptor, (40, 80))
+    # The same two geometries on a 40 x 40 frame read one region: a pair's two files.
+    assert _is_pair_geometry(donor, acceptor, (40, 40))
+    assert _is_pair_geometry(donor, donor) and not _is_pair_geometry(donor, acceptor)
 
 
 def test_a_count_takes_the_recipes_with_a_map(tmp_path, baseline) -> None:
@@ -461,7 +510,7 @@ def test_the_recipes_are_recorded_and_a_reextraction_uses_them(tmp_path, baselin
     movie = _write_be(tmp_path / "stored.tif", stored)
     out = tmp_path / "recipe.tether"
     extract_movie(movie, out, map_path=baseline["map_file"], acceptor_recipe=_recipe("flip h"))
-    record = {"donor": "none", "acceptor": "flip h"}
+    record = _record("none", "flip h")
     assert _profile(out)["channel_recipes"] == record
     assert _provenance(out)["channel_recipes"] == record
 
@@ -481,7 +530,7 @@ def test_the_recipes_are_recorded_and_a_reextraction_uses_them(tmp_path, baselin
             donor_recipe=_recipe("flip v"),
             publish_guard=guard,
         )
-    assert _profile(out)["channel_recipes"] == {"donor": "flip v", "acceptor": "flip h"}
+    assert _profile(out)["channel_recipes"] == _record("flip v", "flip h")
 
     # 'none' clears a channel's recipe.
     with publish_lock(out) as guard:
@@ -493,10 +542,53 @@ def test_the_recipes_are_recorded_and_a_reextraction_uses_them(tmp_path, baselin
             acceptor_recipe=ChannelRecipe(),
             publish_guard=guard,
         )
-    assert _profile(out)["channel_recipes"] == {"donor": "none", "acceptor": "none"}
+    assert _profile(out)["channel_recipes"] == _record("none", "none")
     np.testing.assert_array_equal(
         _row_geometry(_movie_row(out), "acceptor").apply(stored), stored[:, :, 40:]
     )
+
+
+def test_a_map_fitted_with_a_recipe_holds_it_and_a_reextraction_does_not_apply_it_twice(
+    tmp_path, baseline
+) -> None:
+    from tether.imaging.map_asset import save_project_map
+
+    stored = _stored(_original(), "acceptor", "flip h")
+    movie = _write_be(tmp_path / "stored.tif", stored)
+    out = tmp_path / "native.tether"
+    summary = extract_movie(movie, out, acceptor_recipe=_recipe("flip h"))
+    _assert_same_extraction(baseline["native"], out)
+    # The native fit was made on the channel images after the recipe, so the map's own
+    # acceptor geometry holds the recipe: the map reads the images it was fitted on.
+    own_map = tmp_path / "own_map.npz"
+    asset = save_project_map(out, summary.calibration_id, own_map)
+    np.testing.assert_array_equal(asset.geometry[1].apply(stored), _original()[:, :, 40:])
+
+    # Re-extracting with that map would cut the acceptor at the map's geometry, which
+    # already flips it: the recorded recipe was given for the layout's cut, so it is
+    # refused with both cuts named, not applied a second time.
+    with publish_lock(out) as guard, pytest.raises(ExtractionError) as info:
+        reextract_movie(out, movie, map_path=own_map, publish_guard=guard)
+    message = str(info.value)
+    assert "the acceptor recipe flip h was recorded on the cut crop 1 41 40 80" in message
+    assert "flip h, crop 1 1 40 40 (the map)" in message
+    assert _profile(out)["channel_recipes"] == _record("none", "flip h")
+
+    # Given again for this cut, as 'none', the movie gives the map's own result.
+    with publish_lock(out) as guard:
+        reextract_movie(
+            out, movie, map_path=own_map, acceptor_recipe=ChannelRecipe(), publish_guard=guard
+        )
+    _assert_same_extraction(baseline["with_map"], out)
+    assert _profile(out)["channel_recipes"] == _record(
+        "none", "none", donor_cut="crop 1 1 40 40", acceptor_cut="flip h, crop 1 1 40 40"
+    )
+
+    # A recipe beside a map turns the map's own channel image: the movie stored as the
+    # map's images were made takes none, and one stored otherwise takes the turn between.
+    plain = tmp_path / "plain.tether"
+    extract_movie(_TUTORIAL_MOVIE, plain, map_path=own_map, acceptor_recipe=_recipe("flip h"))
+    _assert_same_extraction(baseline["with_map"], plain)
 
 
 def test_a_recorded_recipe_that_does_not_read_is_refused(tmp_path, baseline) -> None:
@@ -535,7 +627,7 @@ def test_the_extract_command_takes_the_recipes_with_a_map(tmp_path, baseline, ca
     # The re-extraction command replaces the recorded recipe.
     reextract = ["reextract", str(out), str(movie), "--map", str(baseline["map_file"])]
     assert main([*reextract, "--acceptor-recipe", "none"]) == 0
-    assert _profile(out)["channel_recipes"] == {"donor": "none", "acceptor": "none"}
+    assert _profile(out)["channel_recipes"] == _record("none", "none")
 
 
 @pytest.mark.parametrize("command", ("extract", "reextract", "batch"))
@@ -572,4 +664,4 @@ def test_a_batch_gives_one_recipe_to_every_movie(tmp_path, baseline) -> None:
     run(request)
     out = tmp_path / "out" / "stored.tether"
     _assert_same_extraction(baseline["native"], out)
-    assert _profile(out)["channel_recipes"] == {"donor": "none", "acceptor": "flip h"}
+    assert _profile(out)["channel_recipes"] == _record("none", "flip h")

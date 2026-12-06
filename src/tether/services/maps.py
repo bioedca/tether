@@ -771,18 +771,25 @@ def run_check(request: MapCheckRequest) -> MapCheckResult:
     # default) at the map's geometry, and refuses frames that cannot hold it (#887, #910).
     steps = steps if steps is not None else asset.frame_steps
     geometry = asset.geometry
+    try:
+        if steps is not None:
+            height, width = frame_view_shape(steps, height, width)
+    except ChannelRecipeError as exc:
+        refusals.append(f"frame size: {exc}")
+        geometry_fits = False
+    else:
+        geometry_fits = True
     if geometry is None:
         refusals.append("the map has no channel geometry, so it cannot split the movie")
-    elif _is_pair_geometry(*geometry):
-        # Extraction refuses this map for one movie: its channels are two files (#909).
+    elif _is_pair_geometry(*geometry, (height, width)):
+        # Extraction refuses this map for one movie: its channels are two files (#909),
+        # also when the recipes of its native fit made the two geometries differ (#1436).
         refusals.append(
             "the map was made for a movie pair (donor and acceptor in two files) and this "
             "is one movie"
         )
-    else:
+    elif geometry_fits:
         try:
-            if steps is not None:
-                height, width = frame_view_shape(steps, height, width)
             check_frame_fits(height, width, *geometry)
         except ChannelRecipeError as exc:
             refusals.append(f"frame size: {exc}")

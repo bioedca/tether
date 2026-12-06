@@ -437,13 +437,49 @@ def _whole_frame(height: int, width: int) -> ChannelGeometry:
     return ChannelGeometry(crop=(1, 1, int(height), int(width)))
 
 
-def _is_pair_geometry(donor: ChannelGeometry, acceptor: ChannelGeometry) -> bool:
-    """Whether a map's two channels share one geometry: a map made for a movie pair.
+def _is_pair_geometry(
+    donor: ChannelGeometry,
+    acceptor: ChannelGeometry,
+    frame_shape: tuple[int, int] | None = None,
+) -> bool:
+    """Whether a map was made for a movie pair, by its two channel geometries (#909).
 
     The two channels of one camera frame are two different regions of it, so their
-    geometries differ; the two channels of a pair are each a whole frame (#909).
+    geometries differ; the two channels of a pair are each a whole frame, so a pair map's
+    two geometries are equal. A native fit of a pair with channel recipes (#1436) folds
+    each recipe into its channel's geometry, so they can differ by the recipes; each still
+    reads the same region of its own file, or one a part of the other's. With
+    ``frame_shape`` (the ``(height, width)`` of the frame the map is used on), such a map
+    is a pair map too: one channel's region of that frame holds the other's. Two regions
+    of one frame never do, so a map made for one movie is never taken for a pair map.
     """
-    return donor == acceptor
+    if donor == acceptor:
+        return True
+    if frame_shape is None:
+        return False
+    try:
+        d_top, d_left, d_bottom, d_right = _region_read(donor, frame_shape)
+        a_top, a_left, a_bottom, a_right = _region_read(acceptor, frame_shape)
+    except ChannelRecipeError:  # a geometry that does not fit the frame: refused later
+        return False
+    donor_holds = (
+        d_top <= a_top and d_left <= a_left and a_bottom <= d_bottom and a_right <= d_right
+    )
+    acceptor_holds = (
+        a_top <= d_top and a_left <= d_left and d_bottom <= a_bottom and d_right <= a_right
+    )
+    return donor_holds or acceptor_holds
+
+
+def _region_read(
+    geometry: ChannelGeometry, frame_shape: tuple[int, int]
+) -> tuple[float, float, float, float]:
+    """Return the ``(top, left, bottom, right)`` pixels of a frame that ``geometry`` reads."""
+    recipe = ChannelRecipe.from_geometry(geometry)
+    height, width = recipe.view_shape(frame_shape)
+    corners = [[0.0, 0.0], [width - 1.0, height - 1.0]]
+    (x0, y0), (x1, y1) = recipe.to_original(corners, frame_shape).tolist()
+    return min(y0, y1), min(x0, x1), max(y0, y1), max(x0, x1)
 
 
 def _split_stacks(
@@ -501,16 +537,29 @@ def _check_recipes(donor_recipe: object, acceptor_recipe: object) -> None:
 
 
 def _channel_recipes_record(
-    donor_recipe: ChannelRecipe | None, acceptor_recipe: ChannelRecipe | None
+    donor_recipe: ChannelRecipe | None,
+    acceptor_recipe: ChannelRecipe | None,
+    cuts: tuple[str, str] | None = None,
 ) -> dict[str, str]:
     """Return the ``channel_recipes`` entry of a movie's settings profile (#1436).
 
-    Each channel's recipe as its text form; a channel given none is ``"none"``.
+    Each channel's recipe as its text form, a channel given none ``"none"``, and under
+    ``donor_cut`` and ``acceptor_cut`` the cut each ran on (of the map, the layout or the
+    pair, in the frame after the frame steps), as the text of a recipe. A recipe means a
+    turn of that cut's image, so a re-extraction uses it again only on the same cut.
     """
-    return {
+    record = {
         name: str(recipe if recipe is not None else ChannelRecipe())
         for name, recipe in (("donor", donor_recipe), ("acceptor", acceptor_recipe))
     }
+    if cuts is not None:
+        record["donor_cut"], record["acceptor_cut"] = cuts
+    return record
+
+
+def _cut_text(geometry: ChannelGeometry) -> str:
+    """Return a channel's cut as the text of a recipe, such as ``"crop 1 41 40 80"``."""
+    return str(ChannelRecipe.from_geometry(geometry))
 
 
 def _recipe_geometries(
@@ -524,6 +573,7 @@ def _recipe_geometries(
     source: str,
     movie_name: str,
     after_steps: str = "",
+    recorded_cuts: Mapping[str, str] | None = None,
 ) -> tuple[ChannelGeometry, ChannelGeometry]:
     """Fold a movie's channel recipes into the cut of its map, layout or pair (#1436).
 
@@ -533,7 +583,28 @@ def _recipe_geometries(
     recipes, so each recipe must keep its channel at the map's channel size (ADR-0164).
     With no recipe the cut is returned unchanged; a recipe that does not fit is a clean
     [`ExtractionError`][] naming the movie, the recipe and the cut.
+
+    ``recorded_cuts`` names, for a recipe a re-extraction reuses, the cut it was recorded
+    on (``{"acceptor": "crop 1 41 40 80"}``). A recipe turns the image of one cut, so on
+    another cut it would turn another image: a map that a native fit with that recipe
+    made already holds the recipe in its channel geometry. A reused recipe on a cut that
+    differs is refused, naming both cuts, rather than applied twice.
     """
+    for name, cut, recipe in (
+        ("donor", donor_geom, donor_recipe),
+        ("acceptor", acceptor_geom, acceptor_recipe),
+    ):
+        recorded = (recorded_cuts or {}).get(name)
+        if recorded is None or recipe is None or not recipe.steps:
+            continue
+        if _cut_text(cut) != recorded:
+            raise ExtractionError(
+                f"{movie_name}: the {name} recipe {recipe} was recorded on the cut "
+                f"{recorded}, and this re-extraction cuts the {name} channel at "
+                f"{_cut_text(cut)} ({source}); a recipe turns the image of the cut it was "
+                f"given for, so give the {name} recipe again for this cut, or 'none' "
+                f"(--{name}-recipe)"
+            )
     if donor_recipe is None and acceptor_recipe is None:
         return donor_geom, acceptor_geom
     try:
@@ -564,6 +635,7 @@ def _settings(
     frame_steps_source: str | None = None,
     donor_recipe: ChannelRecipe | None = None,
     acceptor_recipe: ChannelRecipe | None = None,
+    recipe_cuts: tuple[str, str] | None = None,
 ) -> dict:
     """Assemble the JSON-serialisable ``/settings/extraction`` provenance dict."""
     frame_steps = ChannelRecipe() if frame_steps is None else frame_steps
@@ -591,10 +663,12 @@ def _settings(
     # with none from anywhere records nothing, so its profile is as before.
     if frame_steps_source is not None:
         settings["frame_steps"] = _frame_steps_record(frame_steps, frame_steps_source)
-    # The movie's channel recipes, run on each channel after the cut (#1436, ADR-0164); a run
-    # given none records nothing, so its profile is as before.
+    # The movie's channel recipes, run on each channel after the cut (#1436, ADR-0164), and
+    # the cuts they ran on; a run given none records nothing, so its profile is as before.
     if donor_recipe is not None or acceptor_recipe is not None:
-        settings[_CHANNEL_RECIPES] = _channel_recipes_record(donor_recipe, acceptor_recipe)
+        settings[_CHANNEL_RECIPES] = _channel_recipes_record(
+            donor_recipe, acceptor_recipe, recipe_cuts
+        )
     return settings
 
 
@@ -883,6 +957,8 @@ class _Extracted:
     # The movie's channel recipes, run on each channel after the cut (#1436); None: none.
     donor_recipe: ChannelRecipe | None = None
     acceptor_recipe: ChannelRecipe | None = None
+    # The cuts the recipes ran on, as recipe text (#1436); None when no recipe was given.
+    recipe_cuts: tuple[str, str] | None = None
 
     @property
     def is_pair(self) -> bool:
@@ -1002,6 +1078,7 @@ def _run_pipeline(
     frame_steps_source: str = "movie",
     donor_recipe: ChannelRecipe | None = None,
     acceptor_recipe: ChannelRecipe | None = None,
+    recorded_cuts: Mapping[str, str] | None = None,
 ) -> _Extracted:
     """Run stages 1-15 on one movie, or on a movie pair, and return the unpersisted result.
 
@@ -1014,6 +1091,8 @@ def _run_pipeline(
     runs on its channel after the cut, and every later stage reads the channel images after
     them. Beside a map the map's transform is read between those images, so a recipe must
     keep its channel at the map's channel size (ADR-0164); a native fit is made on them.
+    ``recorded_cuts`` are the cuts of the recipes a re-extraction reuses
+    ([`_recipe_geometries`][]).
 
     ``identity`` is the files' [`_FileRead`][] records when the caller already hashed
     them ([`add_movie_to_project`][] does, to refuse a duplicate before the work);
@@ -1096,7 +1175,8 @@ def _run_pipeline(
                     raise ExtractionError(
                         "imported map lacks per-channel crop geometry; cannot split the movie"
                     )
-                if _is_pair_geometry(donor_geom, acceptor_geom) != (acceptor_reader is not None):
+                pair_map = _is_pair_geometry(donor_geom, acceptor_geom, (height, width))
+                if pair_map != (acceptor_reader is not None):
                     # A pair map's channels are whole frames of two files; a one-movie
                     # map's are two regions of one frame. Either used for the other
                     # would read both channels from the wrong pixels (#909).
@@ -1116,6 +1196,7 @@ def _run_pipeline(
                 # The movie's channel recipes turn or flip a channel back into the
                 # orientation the map was made in; the map's transform is then read between
                 # the channel images after them (#1436, ADR-0164).
+                cuts = (_cut_text(donor_geom), _cut_text(acceptor_geom))
                 donor_geom, acceptor_geom = _recipe_geometries(
                     donor_geom,
                     acceptor_geom,
@@ -1126,6 +1207,7 @@ def _run_pipeline(
                     source="the map",
                     movie_name=movie_path.name,
                     after_steps=after_steps,
+                    recorded_cuts=recorded_cuts,
                 )
                 # A map file is checked against what is known of this movie: its pixel
                 # size and the optics text the user gives; never its date (#916).
@@ -1153,7 +1235,9 @@ def _run_pipeline(
                 else:  # a movie pair: each file is one whole channel (#909)
                     donor_geom = acceptor_geom = _whole_frame(height, width)
                 # The movie's channel recipes run after the cut, and the fit is made on the
-                # channel images after them (#1436).
+                # channel images after them (#1436). The fitted map's channel geometry then
+                # holds the recipes, so the map reads the images it was fitted on.
+                cuts = (_cut_text(donor_geom), _cut_text(acceptor_geom))
                 donor_geom, acceptor_geom = _recipe_geometries(
                     donor_geom,
                     acceptor_geom,
@@ -1164,6 +1248,7 @@ def _run_pipeline(
                     source="the layout" if acceptor_reader is None else "the movie pair",
                     movie_name=movie_path.name,
                     after_steps=after_steps,
+                    recorded_cuts=recorded_cuts,
                 )
                 donor_stack, acceptor_stack = _split_stacks(
                     frames, acceptor_frames, donor_geom, acceptor_geom
@@ -1277,6 +1362,7 @@ def _run_pipeline(
         frame_steps_source=steps_source,
         donor_recipe=donor_recipe,
         acceptor_recipe=acceptor_recipe,
+        recipe_cuts=None if donor_recipe is None and acceptor_recipe is None else cuts,
     )
 
 
@@ -1444,6 +1530,7 @@ def _movie_and_settings(
         frame_steps_source=extracted.frame_steps_source,
         donor_recipe=extracted.donor_recipe,
         acceptor_recipe=extracted.acceptor_recipe,
+        recipe_cuts=extracted.recipe_cuts,
     )
     if extracted.is_pair:
         settings["movie_pair"] = {
@@ -1608,13 +1695,14 @@ def extract_movie(
         channel after the cut -- of the ``.tmap``, the map file, the channel layout or the
         file of a movie pair -- and every later stage reads the channel images after them.
         With ``tmap`` or ``map_path`` the map's transform is read between those images, so a
-        recipe turns or flips a channel back into the orientation the map was made in, and
-        one that changes its channel's size (a crop or a move) is refused, naming the recipe
-        and the map's channel geometry (ADR-0164). Without a map the native fit is made on
-        them, and the two must leave the channels at one size; they come after a layout's
-        own recipes. ``None`` (default) is no recipe for that channel. When either is
-        given, both are recorded under ``channel_recipes`` in the movie's settings profile
-        (a channel given none as ``"none"``); with neither, nothing is recorded there. The
+        recipe turns or flips a channel into the orientation of the map's own channel image,
+        and one that changes its channel's size (a crop or a move) is refused, naming the
+        recipe and the map's channel geometry (ADR-0164). Without a map the native fit is
+        made on them, so the fitted map's channel geometry holds them, and the two must leave
+        the channels at one size; they come after a layout's own recipes. ``None`` (default)
+        is no recipe for that channel. When either is given, both are recorded under
+        ``channel_recipes`` in the movie's settings profile (a channel given none as
+        ``"none"``), with the cut each ran on; with neither, nothing is recorded there. The
         ``/calibration`` record keeps a map as it was given.
 
     Returns
@@ -2160,7 +2248,9 @@ def reextract_movie(
         [`extract_movie`][] (#1436, ADR-0164). A recipe given replaces the one stored for
         that channel, and ``ChannelRecipe()`` (``"none"``) clears it. With ``None``
         (default), the channel's recipe recorded under ``channel_recipes`` when the movie
-        was last extracted is used again, whatever the map or layout used now; a movie
+        was last extracted is used again, on the cut it was recorded on only: a run that
+        cuts that channel elsewhere (another map or layout, or a map whose geometry already
+        holds the recipe) refuses it, naming both cuts, rather than apply it twice. A movie
         with no record has none.
 
     Returns
@@ -2209,7 +2299,7 @@ def reextract_movie(
     frame_steps, steps_source = _reextract_frame_steps(
         project_path, movie_id, frame_steps, imported_map
     )
-    donor_recipe, acceptor_recipe = _reextract_channel_recipes(
+    donor_recipe, acceptor_recipe, recorded_cuts = _reextract_channel_recipes(
         project_path, movie_id, donor_recipe, acceptor_recipe
     )
 
@@ -2225,6 +2315,7 @@ def reextract_movie(
         frame_steps_source=steps_source,
         donor_recipe=donor_recipe,
         acceptor_recipe=acceptor_recipe,
+        recorded_cuts=recorded_cuts,
     )
     _check_gate(extracted, refuse_over_gate=refuse_over_gate)
 
@@ -2322,21 +2413,24 @@ def _reextract_channel_recipes(
     movie_id: str,
     donor_recipe: ChannelRecipe | None,
     acceptor_recipe: ChannelRecipe | None,
-) -> tuple[ChannelRecipe | None, ChannelRecipe | None]:
-    """Return the channel recipes a re-extraction applies (#1436).
+) -> tuple[ChannelRecipe | None, ChannelRecipe | None, dict[str, str]]:
+    """Return the channel recipes a re-extraction applies, and the cuts of reused ones (#1436).
 
     For each channel, a recipe given now wins; otherwise the one recorded under
     ``channel_recipes`` when the movie was last extracted is used again; a channel with
-    neither has none. A record that does not read is a clean [`ExtractionError`][].
+    neither has none. The third value maps each reused recipe's channel to the cut it was
+    recorded on, which the run checks against its own cut ([`_recipe_geometries`][]). A
+    record that does not read is a clean [`ExtractionError`][].
     """
     if donor_recipe is not None and acceptor_recipe is not None:
-        return donor_recipe, acceptor_recipe
+        return donor_recipe, acceptor_recipe, {}
     from tether.imaging.extract import read_movie_settings  # noqa: PLC0415
 
     stored = read_movie_settings(project_path).get(movie_id, {}).get(_CHANNEL_RECIPES)
     if not isinstance(stored, dict):
-        return donor_recipe, acceptor_recipe
+        return donor_recipe, acceptor_recipe, {}
     out: list[ChannelRecipe | None] = []
+    cuts: dict[str, str] = {}
     for name, given in (("donor", donor_recipe), ("acceptor", acceptor_recipe)):
         text = stored.get(name)
         if given is not None or text is None:
@@ -2348,7 +2442,9 @@ def _reextract_channel_recipes(
             raise ExtractionError(
                 f"the {name} recipe stored for movie {movie_id!r} does not read: {exc}"
             ) from exc
-    return out[0], out[1]
+        if stored.get(f"{name}_cut") is not None:
+            cuts[name] = str(stored[f"{name}_cut"])
+    return out[0], out[1], cuts
 
 
 def _held_movie_id(project_path: Path, sha256: str, movie_path: Path) -> str:

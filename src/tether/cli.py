@@ -217,7 +217,10 @@ def _add_recipe_arguments(
     if batch:
         suffix = " (one value for every movie)"
     elif reextract:
-        suffix = "; without it, the recipe the movie was last extracted with"
+        suffix = (
+            "; without it, the recipe the movie was last extracted with, refused when this "
+            "run cuts the channel elsewhere"
+        )
     else:
         suffix = ""
     for channel in ("donor", "acceptor"):
