@@ -209,8 +209,8 @@ tether extract [-h] -o OUTPUT [--overwrite] [--donor-side {left,right}]
    [extraction profile](#extraction-profiles).
 10. Each file of a pair is one whole channel, so no layout and no `--donor-side` applies. Tether
     refuses `--acceptor-movie` with `--count-only`.
-11. The content of the file picks the reader. `--adapter` checks that choice. It never makes
-    another reader open the file.
+11. The content of the file picks the reader. `--adapter` checks that choice before the run
+    opens the movie. It never makes another reader open the file.
 12. See [Channel recipes: turn one channel after the split](#channel-recipes-turn-one-channel-after-the-split).
     Like the frame steps, the recipes are not fields of an extraction profile, so you can give
     them beside `--profile`.
@@ -516,10 +516,13 @@ tether extract donor.tif --acceptor-movie acceptor.tif -o pair.tether
 ```
 
 **The reader.** The content of the file picks the reader, and the extension only breaks a tie.
-`--adapter NAME` checks that choice before anything is read. Tether refuses a movie that another
-reader opens and names both readers. The names are `TIFF`, `CZI`, `ND2`, `SIF`,
+`--adapter NAME` checks that choice before the run opens the movie. Tether refuses a movie that
+another reader opens and names both readers. The names are `TIFF`, `CZI`, `ND2`, `SIF`,
 `cellSens VSI`, `SIRA` and `AVI`, without regard to case. With a pair, both files must open with
 that reader.
+
+The check reads only the start of each file. The run then picks the reader again when it opens
+the movie. So the check does not see a file that you replace after the check.
 
 ### Extraction profiles
 
@@ -1519,6 +1522,23 @@ make a recipe not valid:
 - a **publish step**. A recipe can make and upload a deposit draft, but it can never publish.
 - an `approve` step. A recipe approves only with a policy.
 - a field that names an account secret.
+
+**A recipe from a later version of Tether.** A request holds every field, even a field that holds
+its default ([service commands](#service-commands)). So a recipe that a later version saved can
+hold a field that an earlier version does not know. An extract step that Tether saves holds
+`acceptor_movie` and `adapter`, and a reextract step holds `acceptor_movie`, even when the step
+does not use them. Extract, reextract and batch steps also hold `donor_recipe` and
+`acceptor_recipe`, the channel recipes.
+
+An earlier version without those options refuses the recipe before anything runs. Its error
+names the fields:
+
+```text
+tether run: step 1: unknown field(s) for 'extract': ['acceptor_movie', 'adapter']
+```
+
+An earlier version never reads such a recipe wrongly. Run a recipe with a version of Tether at
+least as new as the one that saved it.
 
 For a recipe that idealizes, select the sidecar interpreter on your computer with
 `TETHER_SIDECAR_PYTHON`, or use the installed sidecar. A recipe cannot select the interpreter.

@@ -89,8 +89,8 @@ class ExtractRequest(ExtractionFields, Request):
         The name of the reader that must open the movie (``--adapter``), compared without
         regard to case with the reader that the file's content selects
         ([`select_adapter`][tether.io.adapters.select_adapter]); a different reader is
-        refused before anything is read. It checks the choice and never overrides it.
-        ``None`` accepts any reader.
+        refused before the run opens the movie, which selects the reader again (#1619). It
+        checks the choice and never overrides it. ``None`` accepts any reader.
     donor_recipe, acceptor_recipe
         The movie's channel recipes (``--donor-recipe``, ``--acceptor-recipe``, #1436), such
         as ``"flip h"``: each runs on its channel after the cut of the map, the layout or
@@ -145,6 +145,8 @@ def check_adapter(name: str, movies: tuple[str, ...]) -> None:
 
     The file's content selects the reader ([`select_adapter`][tether.io.adapters.select_adapter]),
     so this compares that choice with ``name``, without regard to case, and never changes it.
+    It reads only the start of each file and is a check made before the run: the run selects
+    the reader again when it opens the movie (#1619).
     Raises [`CommandFailed`][tether.services.base.CommandFailed] naming the movie and both
     readers, an unknown ``name`` with the names of the registered readers, and a file no
     reader opens with the reader's message.
