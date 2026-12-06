@@ -44,6 +44,12 @@ drawn in frames — its axis says so — with a warning above the figure; a seri
 have different frame times is refused with the reason. The status line names each series'
 frame time, and an export's provenance records the ``dt`` and its source.
 
+**Disabled controls** (#1505, FR-WORKFLOW-4). In the shell, *Add selection* and *Remove*
+are gated by [`TetherShell.require`][tether.gui.shell.TetherShell.require] through
+[`AnalysisSection.gate_buttons`][]: with no project open each is off and its
+tooltip and accessible description say so, and *Remove* is off too while no series is
+selected, saying [`NO_SERIES_TEXT`][]. A section built on its own enables them itself.
+
 When the plot cannot be drawn the preview shows why — no project, no series, no
 idealization model, a state the model does not have, or the refusal of the population
 function or the renderer — and never a placeholder result. A refusal that comes after the
@@ -88,7 +94,10 @@ if TYPE_CHECKING:
     from matplotlib.figure import Figure
     from pyqtgraph.Qt import QtWidgets
 
-__all__ = ["AnalysisSection"]
+__all__ = ["NO_SERIES_TEXT", "AnalysisSection"]
+
+#: Why *Remove* is off while a project is open: no series of the layer list is selected.
+NO_SERIES_TEXT = "Not available: no series is selected. Select a series in the layer list first."
 
 #: The file filter of the composition dialogs.
 _COMPOSITION_FILTER = "Plot composition (*.json);;All files (*)"
@@ -174,6 +183,8 @@ class AnalysisSection:
         # The model an opened composition names (``None``: none), held until a person
         # chooses one, so a rebuilt model list never picks a model in its place.
         self._pinned_model: tuple[str | None] | None = None
+        # The shell's requirement gates of Add selection and Remove (#1505), once handed over.
+        self._gates: tuple[Any, ...] = ()
 
         self._widget = QtWidgets.QWidget()
         self._widget.setObjectName("analysis-section")
@@ -318,7 +329,7 @@ class AnalysisSection:
 
     @property
     def remove_button(self) -> QtWidgets.QPushButton:
-        """Removes the selected series from the layer list."""
+        """Removes the selected series from the layer list; off while none is selected."""
         return self._remove_button
 
     @property
@@ -398,6 +409,25 @@ class AnalysisSection:
         return None if self._outcome.drawn else self._empty.text()
 
     # --- the project, the plot and the layer list ----------------------------
+
+    def gate_buttons(self, require: Callable[..., Any]) -> None:
+        """Hand *Add selection* and *Remove* to the shell's requirement gates (#1505).
+
+        ``require`` is [`TetherShell.require`][tether.gui.shell.TetherShell.require]. Both
+        buttons need an open project (FR-WORKFLOW-4), and *Remove* also a selected series,
+        whose reason is [`NO_SERIES_TEXT`][]. From then on the gates own their enabled state,
+        tooltip and accessible description.
+        """
+        from tether.gui.requirements import PROJECT_OPEN
+
+        self._gates = (
+            require(self._add_button, PROJECT_OPEN),
+            require(self._remove_button, PROJECT_OPEN, rule=self._remove_rule),
+        )
+
+    def _remove_rule(self) -> str | None:
+        """Why *Remove* is off while a project is open, or ``None`` when a series is selected."""
+        return None if 0 <= self._layers.currentRow() < len(self._series) else NO_SERIES_TEXT
 
     def set_project(self, project: str | PathLike[str] | None) -> None:
         """Read plots from ``project`` (``None``: no project) and empty the layer list.
@@ -674,11 +704,14 @@ class AnalysisSection:
             self._state_labels[name].setVisible(shown)
 
     def _sync_buttons(self) -> None:
-        has_project = self._project is not None
-        self._add_button.setEnabled(has_project)
         row = self._layers.currentRow()
         selected = 0 <= row < len(self._series)
-        self._remove_button.setEnabled(selected)
+        if self._gates:
+            for gate in self._gates:
+                gate.recheck()
+        else:
+            self._add_button.setEnabled(self._project is not None)
+            self._remove_button.setEnabled(selected)
         blocker = self._stale_box.blockSignals(True)
         self._stale_box.setChecked(selected and self._series[row].include_stale)
         self._stale_box.blockSignals(blocker)

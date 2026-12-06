@@ -92,7 +92,7 @@ from tether.gui.curation import (
     Keymap,
     KeymapError,
 )
-from tether.gui.requirements import RequirementGate
+from tether.gui.requirements import PROJECT_OPEN, RequirementGate
 from tether.gui.sections import (
     DockArea,
     DockSpec,
@@ -245,6 +245,10 @@ _DEFAULT_SECTION = CURATE_SECTION
 
 #: Why a project writer cannot start while the Import dock links a source again (#913).
 _RELINK_RUNNING = "a source of the project is being linked again; wait for it to finish"
+
+#: Why the movie switcher is off while the open project has no movie (#1505), for example a
+#: project made from imported traces.
+_NO_MOVIE_TEXT = "Not available: the project has no movie."
 
 # Initial acquisition treats the same host/user/PID as one identity. Separate shells
 # in one QApplication therefore need an additional process-local ownership boundary
@@ -983,7 +987,8 @@ class TetherShell:
         panel = QtWidgets.QWidget()
         vbox = QtWidgets.QVBoxLayout(panel)
         # No invented movie id: the box lists the open project's /movies rows (#356),
-        # stays empty, and is disabled while no project is open (#1031).
+        # stays empty, and is disabled while no project is open (#1031). Its gate says why
+        # (#1505), below.
         self._movie_switcher = QtWidgets.QComboBox()
         self._movie_switcher.setAccessibleName("Movie")
         self._movie_switcher.setEnabled(False)
@@ -1048,6 +1053,14 @@ class TetherShell:
         movie_title, molecules_title, category_title = self._section_titles
         vbox.addWidget(movie_title)
         vbox.addWidget(self._movie_switcher)
+        # Off with no project open, and off while the project has no movie (#1505).
+        self._movie_gate = self.require(
+            self._movie_switcher,
+            PROJECT_OPEN,
+            rule=lambda: None if self._project_movies else _NO_MOVIE_TEXT,
+        )
+        # Add selection and Remove of the Analyze page name the missing project too.
+        self._analysis_section.gate_buttons(self.require)
         vbox.addWidget(self._read_only_banner)
         lock_actions = QtWidgets.QHBoxLayout()
         lock_actions.addWidget(self._recover_button)
@@ -1495,20 +1508,26 @@ class TetherShell:
         self.set_section(step.section)
         return step.section
 
-    def require(self, control: Any, stage: str) -> RequirementGate:
+    def require(
+        self, control: Any, stage: str, *, rule: Callable[[], str | None] | None = None
+    ) -> RequirementGate:
         """Disable ``control`` until the stage ``stage`` of the readiness record is done (#898).
 
         ``control`` is a ``QWidget`` or a ``QAction`` of a section; ``stage`` is a key of
-        [`REQUIREMENTS`][tether.gui.requirements.REQUIREMENTS]. The returned
-        [`RequirementGate`][tether.gui.requirements.RequirementGate] owns the enabled state,
-        the tooltip and the accessible description of the control, and its **Go to this
-        step** opens the section of the stage. It follows each read of the readiness.
+        [`REQUIREMENTS`][tether.gui.requirements.REQUIREMENTS], or
+        [`PROJECT_OPEN`][tether.gui.requirements.PROJECT_OPEN] for a control that needs only
+        an open project (#1505). ``rule`` is the control's own rule, read once the stage is
+        done (see [`RequirementGate`][tether.gui.requirements.RequirementGate]). The returned
+        gate owns the enabled state, the tooltip and the accessible description of the
+        control, and its **Go to this step** opens the section of the stage. It follows each
+        read of the readiness.
         """
         gate = RequirementGate(
             control,
             stage,
             go_to=self.set_section,
             section_title=self._shown_section_title,
+            rule=rule,
         )
         self._requirement_gates.append(gate)
         gate.update(self._readiness)
@@ -2427,7 +2446,7 @@ class TetherShell:
                     self._disable_movie_row(row)
         finally:
             switcher.blockSignals(False)
-        switcher.setEnabled(bool(self._project_movies))
+        self._movie_gate.recheck()
 
         recorded = [m for m in self._project_movies if m.path is not None]
         not_shown = [m for m in recorded if not m.available]
@@ -3145,7 +3164,7 @@ class TetherShell:
         self._movie_switcher.blockSignals(True)
         self._movie_switcher.clear()
         self._movie_switcher.blockSignals(False)
-        self._movie_switcher.setEnabled(False)
+        self._movie_gate.recheck()
         return kept
 
     # --- what this computer remembers between launches (#628, ADR-0122) -------

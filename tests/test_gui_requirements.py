@@ -9,6 +9,9 @@ requirement is checked for its text and its action; a ratchet lists the section 
 that are disabled with no declared requirement; and the helper works with the keyboard and a
 screen reader. The Qt-free core tests run without a display; the rest are headless
 ``pytest-qt``. The readiness records are made here; nothing here is a scientific oracle.
+
+#1505 gates the three controls that needed only an open project and named no reason: the
+movie switcher, and the Analyze page's *Add selection* and *Remove*.
 """
 
 from __future__ import annotations
@@ -21,6 +24,7 @@ import pytest
 from tether.gui.requirements import (
     GO_TO_STEP_TEXT,
     NO_PROJECT_TEXT,
+    PROJECT_OPEN,
     REQUIREMENT_PROPERTY,
     REQUIREMENTS,
     requirement_status,
@@ -51,15 +55,9 @@ _TITLES = {
 #: until it declares its requirement, and a line that no longer applies fails until it goes.
 _UNDECLARED: frozenset[tuple[str, str, str]] = frozenset(
     {
-        # The movie switcher is empty and off while no project is open (#1031).
-        ("no project", "curate", "widget:Movie"),
-        # The seconds axis of the trace dock is on only for a trace with a frame interval.
+        # The seconds axis of the trace dock is on only for a trace with a frame interval (#941).
         ("no project", "curate", "widget:Time axis in seconds"),
         ("project open", "curate", "widget:Time axis in seconds"),
-        # The Analyze page reads series from a project, so with none it has nothing to add or
-        # remove (#374). Remove is off, too, while no series is selected.
-        ("no project", "analyze", "widget:Add selection"),
-        ("no project", "analyze", "widget:Remove"),
     }
 )
 
@@ -119,6 +117,18 @@ def test_each_requirement_names_its_missing_step(stage) -> None:
     status = requirement_status(stage, _readiness(**{stage: StageState.NOT_AVAILABLE}))
     assert status.reason == f"Not available: the step “{step}” is not available in this version."
     assert (status.met, status.section) == (False, None)
+
+
+def test_the_open_project_requirement_is_met_by_any_open_project() -> None:
+    assert PROJECT_OPEN not in REQUIREMENTS  # it is no stage of the readiness record
+    status = requirement_status(PROJECT_OPEN, None)
+    assert (status.met, status.reason, status.section) == (False, NO_PROJECT_TEXT, None)
+    for state in (StageState.NOT_STARTED, StageState.STALE, StageState.NOT_AVAILABLE):
+        record = _readiness(**dict.fromkeys(REQUIREMENTS, state))
+        assert requirement_status(PROJECT_OPEN, record) == requirement_status(
+            PROJECT_OPEN, _readiness()
+        )
+        assert requirement_status(PROJECT_OPEN, record).met
 
 
 def test_an_unknown_requirement_is_refused() -> None:
@@ -287,6 +297,79 @@ def test_the_keyboard_and_a_screen_reader_reach_the_missing_step(
     qtbot.keyClick(go_button, QtCore.Qt.Key.Key_Space)
     assert shell.section == "prepare"
     assert not menu_gate.control.isEnabled()
+
+
+def _gate_of(shell, control):
+    (gate,) = [g for g in shell.requirement_gates if g.control is control]
+    return gate
+
+
+@pytest.mark.gui
+@needs_qt
+def test_movie_add_selection_and_remove_name_what_is_missing(section_shell, tmp_path) -> None:
+    from _gui_harness import build_project
+    from tether.gui.analysis_section import NO_SERIES_TEXT
+
+    shell = section_shell(project=False)
+    analysis = shell.analysis_section
+    remove = analysis.remove_button
+    controls = (shell.movie_switcher, analysis.add_button, remove)
+
+    def asks_for_a_project() -> None:
+        for control in controls:
+            assert control.property(REQUIREMENT_PROPERTY) == PROJECT_OPEN
+            assert not control.isEnabled()
+            assert control.toolTip() == NO_PROJECT_TEXT == control.accessibleDescription()
+            # No section has a step to go to while no project is open, as for every gate.
+            assert not _gate_of(shell, control).go_action.isVisible()
+
+    asks_for_a_project()
+
+    path = build_project(tmp_path, name="gated.tether").path
+    assert shell.load_project(path) is not None
+    assert shell.movie_switcher.count() > 0
+    assert shell.movie_switcher.isEnabled() and analysis.add_button.isEnabled()
+    assert shell.movie_switcher.toolTip() == "" == analysis.add_button.accessibleDescription()
+    # A project is open and the layer list is empty: Remove says what it needs instead.
+    assert not remove.isEnabled()
+    assert remove.toolTip() == NO_SERIES_TEXT == remove.accessibleDescription()
+    assert not _gate_of(shell, remove).go_action.isVisible()
+
+    analysis.add_menu.aboutToShow.emit()
+    analysis.add_menu.actions()[0].trigger()  # All molecules: the new series is selected
+    assert remove.isEnabled()
+    assert remove.toolTip() == "" == remove.accessibleDescription()
+    analysis.layers.setCurrentRow(-1)
+    assert not remove.isEnabled()
+    assert remove.toolTip() == NO_SERIES_TEXT
+    analysis.layers.setCurrentRow(0)
+    remove.click()
+    assert analysis.series == ()
+    assert not remove.isEnabled()
+    assert remove.accessibleDescription() == NO_SERIES_TEXT
+
+    assert shell.close_project()
+    asks_for_a_project()
+
+
+@pytest.mark.gui
+@needs_qt
+def test_the_movie_switcher_says_a_project_with_no_movie_has_none(section_shell, tmp_path):
+    from tether.gui import shell as shell_mod
+    from tether.project import Project
+
+    shell = section_shell(project=False)
+    path = tmp_path / "no-movie.tether"
+    Project.create(path)
+    assert shell.load_project(path) is not None
+    switcher = shell.movie_switcher
+    assert switcher.count() == 0
+    assert not switcher.isEnabled()
+    assert switcher.toolTip() == shell_mod._NO_MOVIE_TEXT == switcher.accessibleDescription()
+    # Add selection needs only the open project.
+    assert shell.analysis_section.add_button.isEnabled()
+    assert shell.close_project()
+    assert switcher.toolTip() == NO_PROJECT_TEXT
 
 
 # --- the ratchet -----------------------------------------------------------------------------

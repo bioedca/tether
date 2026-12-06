@@ -12,6 +12,12 @@ helper, [`RequirementGate`][], then does the same four things for every section:
 * it offers the action **Go to this step**, which opens the section of that stage;
 * it gives the control its earlier tooltip and description again once the stage is done.
 
+A control that needs an open project and no step of it (the movie switcher, and the Analyze
+page's *Add selection* and *Remove*, #1505) declares [`PROJECT_OPEN`][] instead of a stage. A
+control may also have a rule of its own, read once its requirement is met: *Remove* needs a
+selected series. Its reason names what is missing where the control is, so it offers no
+**Go to this step**.
+
 The words of each requirement are in one table, [`REQUIREMENTS`][], so every section says
 the same thing and the documentation cites this table. [`requirement_status`][] is Qt-free;
 the gate imports Qt only when it is made, as the rest of ``tether.gui`` does.
@@ -35,6 +41,7 @@ if TYPE_CHECKING:
 __all__ = [
     "GO_TO_STEP_TEXT",
     "NO_PROJECT_TEXT",
+    "PROJECT_OPEN",
     "REQUIREMENTS",
     "REQUIREMENT_PROPERTY",
     "Requirement",
@@ -48,6 +55,11 @@ GO_TO_STEP_TEXT = "Go to this step"
 
 #: The reason of every requirement while no project is open.
 NO_PROJECT_TEXT = "Not available: no project is open. Open or import a project first."
+
+#: The requirement of a control that needs an open project and no stage of it (#1505). It
+#: names no stage of the readiness record, so it is not in [`REQUIREMENTS`][]: it is met
+#: while a project is open, and otherwise its reason is [`NO_PROJECT_TEXT`][].
+PROJECT_OPEN = "project"
 
 #: The Qt dynamic property that a gated control carries: the stage key of its requirement.
 #: The ratchet test of #898 reads it to find the disabled controls with no requirement.
@@ -90,6 +102,15 @@ REQUIREMENTS: dict[str, Requirement] = {
 }
 
 
+#: The requirement [`PROJECT_OPEN`][]; it has no section, so it never offers a step to go to.
+_PROJECT_OPEN_REQUIREMENT = Requirement(PROJECT_OPEN, "open project", "Open or import a project.")
+
+
+def _requirement(stage: str) -> Requirement:
+    """Return the [`Requirement`][] of ``stage``; raise `KeyError` for an undeclared one."""
+    return _PROJECT_OPEN_REQUIREMENT if stage == PROJECT_OPEN else REQUIREMENTS[stage]
+
+
 @dataclass(frozen=True)
 class RequirementStatus:
     """Whether a requirement is met now, and if not, why and where to go."""
@@ -105,11 +126,14 @@ def requirement_status(stage: str, readiness: object) -> RequirementStatus:
     """Return the [`RequirementStatus`][] of the requirement ``stage`` in ``readiness``.
 
     ``readiness`` is the record of ``tether status``, or ``None`` when no project is open.
-    Raise `KeyError` for a ``stage`` that is not in [`REQUIREMENTS`][].
+    ``stage`` [`PROJECT_OPEN`][] is met by any open project. Raise `KeyError` for a ``stage``
+    that is neither that nor in [`REQUIREMENTS`][].
     """
-    requirement = REQUIREMENTS[stage]
+    requirement = _requirement(stage)
     if readiness is None:
         return RequirementStatus(False, NO_PROJECT_TEXT, None)
+    if stage == PROJECT_OPEN:
+        return RequirementStatus(True, "", None)
     record = readiness.stage(stage)  # type: ignore[attr-defined]
     if record.state.done:
         return RequirementStatus(True, "", None)
@@ -130,11 +154,15 @@ class RequirementGate:
     control
         A ``QWidget`` or a ``QAction``. The gate owns its enabled state from now on.
     stage
-        The requirement: a key of [`REQUIREMENTS`][].
+        The requirement: a key of [`REQUIREMENTS`][], or [`PROJECT_OPEN`][].
     go_to
         Opens a section by id; the shell passes its ``set_section``.
     section_title
         The title of a section the shell shows, or ``None`` for a hidden section.
+    rule
+        The control's own rule, or ``None``: it returns the reason the control is off while
+        the requirement is met (*Remove*: no series is selected), or ``None`` when nothing
+        else is missing. Call [`recheck`][] when what it reads changes.
     """
 
     def __init__(
@@ -144,10 +172,13 @@ class RequirementGate:
         *,
         go_to: Callable[[str], object],
         section_title: Callable[[str], str | None],
+        rule: Callable[[], str | None] | None = None,
     ) -> None:
         from pyqtgraph.Qt import QtGui, QtWidgets
 
-        self._requirement = REQUIREMENTS[stage]
+        self._requirement = _requirement(stage)
+        self._rule = rule
+        self._readiness: object = None
         self._control = control
         self._go_to = go_to
         self._section_title = section_title
@@ -210,8 +241,17 @@ class RequirementGate:
             button.setVisible(self._go.isVisible())
 
     def update(self, readiness: object) -> RequirementStatus:
-        """Apply the requirement to the control for ``readiness`` and return its status."""
+        """Apply the requirement to the control for ``readiness`` and return its status.
+
+        Once the requirement is met, the control's own rule is read: a reason from it keeps
+        the control off and is its text, with no **Go to this step**.
+        """
+        self._readiness = readiness
         status = requirement_status(self._requirement.stage, readiness)
+        if status.met and self._rule is not None:
+            reason = self._rule()
+            if reason:
+                status = RequirementStatus(False, reason, None)
         self._status = status
         control = self._control
         control.setEnabled(status.met)
@@ -229,6 +269,13 @@ class RequirementGate:
         self._go.setVisible(offered)
         self._sync_buttons()
         return status
+
+    def recheck(self) -> RequirementStatus:
+        """Apply the requirement and the control's own rule again, for the last readiness.
+
+        A section calls it when what the rule reads changes (*Remove*: the selected series).
+        """
+        return self.update(self._readiness)
 
     def go_to_step(self) -> str | None:
         """Open the section of the missing step; return its id, or ``None`` if none helps."""
