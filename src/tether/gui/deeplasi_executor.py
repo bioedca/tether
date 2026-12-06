@@ -192,11 +192,12 @@ def execute_plan(
     Raises
     ------
     ValueError
-        If the one-project layout names no project file, or one an acquisition that
-        writes its own file also names.
+        If the plan writes the one project (the one-project layout and a reconstruction)
+        and names no project file, or one an acquisition that writes its own file also
+        names.
     """
     out_dir = Path(output_dir)
-    if plan.layout is ProjectLayout.ONE_PROJECT:
+    if any(plan.writes_into_project(a) for a in plan.acquisitions):
         name = plan.project_name.strip().casefold()
         if not name:
             raise ValueError("the one-project layout needs a project name")

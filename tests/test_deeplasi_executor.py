@@ -816,3 +816,10 @@ def test_the_one_project_layout_needs_a_project_name_of_its_own(tmp_path: Path) 
     with pytest.raises(ValueError, match="has the output name of ao"):
         execute_plan(_one(a, ao), tmp_path / "out", overwrite=True)
     assert not (tmp_path / "out").exists()
+    # With no reconstruction there is no one project, so neither check applies (as the
+    # wizard's summary says).
+    assert execute_plan(_one(ao), tmp_path / "out").projects == (
+        tmp_path / "out" / "Pooled.tether",
+    )
+    nameless = _plan(ao, layout=ProjectLayout.ONE_PROJECT)
+    assert execute_plan(nameless, tmp_path / "out2").ok
