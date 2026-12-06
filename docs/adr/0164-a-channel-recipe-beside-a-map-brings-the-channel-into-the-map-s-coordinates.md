@@ -97,19 +97,25 @@ Two places had to follow from that:
 
 - **A re-extraction reuses a recorded recipe only on the same cut.** A recipe means a turn of the
   image of the cut it was given for, so the profile records that cut with it (`donor_cut`,
-  `acceptor_cut`, as recipe text in the frame after the frame steps). `reextract_movie` without a
-  recipe for a channel reuses the recorded one, and refuses it, naming both cuts, when this run cuts
-  that channel elsewhere. The case this catches is a movie extracted natively with a recipe and then
-  re-extracted with the map that fit made, whose geometry already holds the recipe: applied again it
-  would turn the channel twice and misregister it silently. The user gives the recipe again for the
-  new cut, `none` there. A reused `none` has no turn, so it binds to no cut.
-- **A movie-pair map stays a pair map with recipes in it.** The guard of #909 took a map whose two
-  channel geometries are equal for a pair map. A native pair fit with a recipe on one channel folds
-  it into that channel's geometry, so the two differ. A map is now also a pair map when, on the frame
-  it is used on, one channel's region holds the other's: two regions of one camera frame never do.
-  A map file does not record that it was made for a pair, so a pair map whose recipe turned one
-  channel, used on one movie of a larger frame, reads as the map of that movie whose channels differ
-  by the same turn. Telling the two apart would need such a field in the map file.
+  `acceptor_cut`, as recipe text of the stored frame with the frame steps folded in, as `/movies`
+  stores geometry). `reextract_movie` without a recipe for a channel reuses the recorded one, and
+  refuses it, naming both cuts, when this run cuts that channel elsewhere. The case this catches is
+  a movie extracted natively with a recipe and then re-extracted with the map that fit made, whose
+  geometry already holds the recipe: applied again it would turn the channel twice and misregister
+  it silently. New frame steps are caught the same way: a mirror of the whole frame keeps the
+  map's crop but moves the pixels it reads, so the cut is compared in the stored frame. The user
+  gives the recipe again for the new cut, `none` there. A reused `none` has no turn, so it binds
+  to no cut.
+- **The guard of #909 is kept as it is, and a map whose channels read the same pixels is
+  refused for one movie.** The guard takes a map whose two channel geometries are equal for a pair
+  map. A native pair fit with a recipe on one channel folds it into that channel's geometry, so the
+  two differ, and a map file does not record that it was made for a pair. Such a map cannot be told
+  from the map of one camera frame whose acceptor path is mirrored or turned: on frames of one
+  channel's size both read the same pixels in both channels. Taking it for a pair map would accept
+  that mirrored map on a pair and misregister it silently, so the guard does not change: the map is
+  refused for its pair, and the message says to extract the pair with its recipe and no map. On one
+  movie, a map whose two channels read the very same pixels of its frame is refused, since it never
+  splits one frame. Telling the two kinds of map apart would need a pair field in the map file.
 
 ### What a project records
 
@@ -139,8 +145,11 @@ Two places had to follow from that:
   ADR-0157 do the crop before the cut.
 - Bad: a re-extraction that changes the cut, with a new map, a new layout or new frame steps, asks
   for the recipes again instead of reusing them.
-- Bad: a pair map with a recipe in one channel is told from one movie's map only when its channels
-  read one region of the movie's frame (above).
+- Bad: the map that a native fit of a movie pair makes with a recipe is refused as a map file, for
+  its pair as for one movie (above); the pair is extracted again with its recipe and no map.
+- Bad: a pair map whose channel geometries differ by a crop offset, not a turn, reads as two regions
+  of one frame and is not caught by the same-pixels check; only a pair field in the map file would
+  catch it.
 - Neutral: Tether does not detect a channel turned against its map by itself, and turns that are not
   a multiple of 90° are out of scope.
 

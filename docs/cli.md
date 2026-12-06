@@ -450,6 +450,10 @@ tether batch data/*.tif -d out --tmap series.tmap --acceptor-recipe "rotate 180"
 after the recipes. So the map's channel geometry reads those images, recipe included. A movie
 stored like the one the map was fitted on takes no recipe beside that map.
 
+A map fitted on a movie pair with a recipe is the exception. Its two channel geometries then
+differ, as do those of a map of one frame with a mirrored channel. A map file does not say which
+it is, so Tether refuses it as `--map`. Extract the pair again with its recipe and no map.
+
 **What the project records.** When you give a recipe, `none` included, the movie's profile in
 `/settings/extraction` stores `channel_recipes`. It holds the recipe of each channel, and under
 `donor_cut` and `acceptor_cut` the cut that each recipe ran on. The first extraction of a project
@@ -461,9 +465,12 @@ reads each channel from the stored movie.
 
 **A re-extraction uses the recorded recipes again** when you give no `--donor-recipe` or
 `--acceptor-recipe`. A recipe turns the image of the cut it was given for. So Tether reuses it
-only on the same cut. Say that you extracted a movie with a recipe and no map, and you now give
+only on the same cut.
+
+Say that you extracted a movie with a recipe and no map, and you now give
 the map that this fit made. That map already holds the recipe, so Tether refuses to apply it
-twice. Give the recipe again for the new cut, or `none`.
+twice. New frame steps that move the cut are refused the same way. Give the recipe again for the
+new cut, or `none`.
 
 **Refusals.** The message names the recipe and the channel geometry it was applied to: the
 map's, the layout's or the pair's, with its size. Tether writes nothing.

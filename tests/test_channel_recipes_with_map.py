@@ -293,33 +293,62 @@ def test_a_movie_pair_takes_a_recipe_on_its_acceptor_file(tmp_path) -> None:
     _assert_same_extraction(expected, actual)
 
     # The native fit's map holds the recipe in its acceptor geometry, so its two channel
-    # geometries differ, and it is still a map made for a pair: accepted for the pair it
-    # was made on, with no recipe, and refused for one movie whose frame its two channels
-    # read as one region (#909).
-    pair_map = save_project_map(actual, summary.calibration_id, tmp_path / "pair_map.npz")
-    reference, moving = pair_map.geometry
+    # geometries differ. A map file does not record that it was made for a pair, so the
+    # guard of #909 reads it as the map of one camera frame: refused for the pair, with
+    # the way out named, and refused for one movie because its two channels read the same
+    # pixels of that movie's frame (ADR-0164).
+    pair_map = tmp_path / "pair_map.npz"
+    reference, moving = save_project_map(actual, summary.calibration_id, pair_map).geometry
     assert reference != moving
-    again = tmp_path / "again.tether"
-    extract_movie(donor, again, acceptor_movie=flipped, map_path=tmp_path / "pair_map.npz")
-    _assert_same_extraction(expected, again)
-    with pytest.raises(ExtractionError, match="made for a movie pair"):
-        extract_movie(donor, tmp_path / "one.tether", map_path=tmp_path / "pair_map.npz")
-    request = MapCheckRequest(map_path=str(tmp_path / "pair_map.npz"), movie=str(donor))
-    check = run_check(request)
+    with pytest.raises(ExtractionError, match="splits one camera frame") as info:
+        extract_movie(donor, tmp_path / "again.tether", acceptor_movie=flipped, map_path=pair_map)
+    assert "extract the pair with its recipe and no map" in str(info.value)
+    with pytest.raises(ExtractionError, match="read the same pixels of this movie's 40 x 40"):
+        extract_movie(donor, tmp_path / "one.tether", map_path=pair_map)
+    check = run_check(MapCheckRequest(map_path=str(pair_map), movie=str(donor)))
     assert not check.usable
-    assert any("made for a movie pair" in refusal for refusal in check.refusals)
+    assert any("read the same pixels" in refusal for refusal in check.refusals)
 
 
-def test_a_map_of_one_movie_whose_channels_differ_by_a_turn_is_not_a_pair_map() -> None:
-    from tether.project.extract import _is_pair_geometry
+def test_a_map_of_one_movie_whose_channel_is_mirrored_is_refused_for_a_pair(
+    tmp_path, baseline
+) -> None:
+    from tether.services.maps import MapCheckRequest, run_check
+
+    # A map of one camera frame whose acceptor path is mirrored: its acceptor geometry
+    # flips the frame, then takes the left half, which is the right half mirrored.
+    reg_map = read_calibration(baseline["native"], _calibration_id(baseline["native"]))
+    mirrored = dataclasses.replace(
+        reg_map, moving_geometry=ChannelGeometry(crop=(1, 1, 40, 40), flip=(0, 1))
+    )
+    map_file = save_map_asset(MapAsset.from_registration_map(mirrored), tmp_path / "m.npz")
+    original = _original()
+    donor = _write_be(tmp_path / "donor.tif", original[:, :, :40])
+    acceptor = _write_be(tmp_path / "acceptor.tif", original[:, :, 40:])
+    # On a pair's 40 x 40 frames its two channels read one region, and it is still the
+    # map of one frame: refused for the pair as before (#909), never taken for a pair map.
+    with pytest.raises(ExtractionError, match="splits one camera frame into two channels"):
+        extract_movie(donor, tmp_path / "pair.tether", acceptor_movie=acceptor, map_path=map_file)
+    # On the frame it was made for, its two channels are two regions: no refusal.
+    check = run_check(MapCheckRequest(map_path=str(map_file), movie=str(_TUTORIAL_MOVIE)))
+    assert not any("same pixels" in refusal for refusal in check.refusals)
+    assert not any("movie pair" in refusal for refusal in check.refusals)
+
+
+def test_two_geometries_read_one_region_only_on_a_frame_of_one_channel() -> None:
+    from tether.project.extract import _is_pair_geometry, _reads_one_region
 
     # The two halves of one frame, the right one also turned: two regions of the frame.
     donor = ChannelGeometry(crop=(1, 1, 40, 40))
     acceptor = ChannelGeometry(crop=(1, 1, 40, 40), rotation_deg=180)
-    assert not _is_pair_geometry(donor, acceptor, (40, 80))
-    # The same two geometries on a 40 x 40 frame read one region: a pair's two files.
-    assert _is_pair_geometry(donor, acceptor, (40, 40))
+    assert not _reads_one_region(donor, acceptor, (40, 80))
+    # The same two geometries on a 40 x 40 frame read one region, the whole frame.
+    assert _reads_one_region(donor, acceptor, (40, 40))
+    # Equal geometries are a pair map's, told apart by the guard of #909 alone.
+    assert not _reads_one_region(donor, donor, (40, 40))
     assert _is_pair_geometry(donor, donor) and not _is_pair_geometry(donor, acceptor)
+    # A geometry that does not fit the frame is left to the frame check.
+    assert not _reads_one_region(ChannelGeometry(crop=(1, 1, 40, 80)), donor, (40, 40))
 
 
 def test_a_count_takes_the_recipes_with_a_map(tmp_path, baseline) -> None:
@@ -589,6 +618,28 @@ def test_a_map_fitted_with_a_recipe_holds_it_and_a_reextraction_does_not_apply_i
     plain = tmp_path / "plain.tether"
     extract_movie(_TUTORIAL_MOVIE, plain, map_path=own_map, acceptor_recipe=_recipe("flip h"))
     _assert_same_extraction(baseline["with_map"], plain)
+
+
+def test_a_recorded_recipe_is_refused_when_new_frame_steps_move_its_cut(tmp_path, baseline) -> None:
+    stored = _stored(_original(), "acceptor", "flip h")
+    movie = _write_be(tmp_path / "stored.tif", stored)
+    out = tmp_path / "recipe.tether"
+    extract_movie(movie, out, map_path=baseline["map_file"], acceptor_recipe=_recipe("flip h"))
+    # Frame steps that mirror the whole frame keep the map's crop, but the acceptor's
+    # crop then reads the mirrored left half of the stored frame: another image, so the
+    # recorded recipe is refused rather than turned onto it.
+    with publish_lock(out) as guard, pytest.raises(ExtractionError) as info:
+        reextract_movie(
+            out,
+            movie,
+            map_path=baseline["map_file"],
+            frame_steps=_recipe("flip h"),
+            publish_guard=guard,
+        )
+    message = str(info.value)
+    assert "the acceptor recipe flip h was recorded on the cut crop 1 41 40 80" in message
+    assert "flip h, crop 1 41 40 80 (the map)" in message
+    assert _profile(out)["channel_recipes"] == _record("none", "flip h")
 
 
 def test_a_recorded_recipe_that_does_not_read_is_refused(tmp_path, baseline) -> None:
