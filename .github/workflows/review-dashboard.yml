@@ -16,6 +16,9 @@
 #   issue_comment   a comment on a pull request: a CodeRabbit or Codex request or result, a queue
 #                   join or its reply. The job is skipped for a comment on an issue.
 #   workflow_run    a finished `merge-queue` run, which joins, removes and merges pull requests.
+#                   Most of those runs act on nothing (#1697): one that skipped every job (a
+#                   comment that is not a join command) never starts the job, and one that left
+#                   the queue's refs as the last rewrite read them ends before any read.
 # Left out: a push to review-queue/** or review-slot/** (those commits are on the empty tree, so
 # no workflow file exists there to run), and pull_request_review (it runs the workflow file of
 # the pull request's merge commit, which is pull-request code). A submitted review shows on the
@@ -25,7 +28,8 @@
 # replaces the waiting one, and a run started by an event first waits until 10 minutes have passed
 # since the last rewrite (review_dashboard.py, MIN_INTERVAL). So the issue is rewritten at most
 # once every 10 minutes from events, inside GITHUB_TOKEN's shared hourly budget, and the last event
-# of a burst is still shown.
+# of a burst is still shown. A run whose write fails holds the group for the interval before it
+# fails, so the next one waits as it would have after a write.
 name: review-dashboard
 
 on:
@@ -45,18 +49,23 @@ permissions:
 jobs:
   review-dashboard:
     name: review-dashboard
-    # A comment on an issue (not a pull request) changes nothing shown, and never enters the group.
-    if: ${{ github.event_name != 'issue_comment' || github.event.issue.pull_request }}
+    # A comment on an issue (not a pull request) changes nothing shown, and never enters the group;
+    # nor does a merge-queue run that skipped every job.
+    if: >-
+      ${{ (github.event_name != 'issue_comment' || github.event.issue.pull_request) &&
+      (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion != 'skipped') }}
     concurrency:
       # Two runs would both open the issue when none exists yet. Never cancel a write mid-way. On
       # the job, not the workflow, so a skipped run never replaces a waiting one.
       group: review-dashboard
       cancel-in-progress: false
     runs-on: ubuntu-latest
-    # Up to 10 minutes of waiting for the interval, then the reads.
-    timeout-minutes: 30
+    # Up to 10 minutes of waiting for the interval, then the reads, then after a failed write 10
+    # minutes holding the group.
+    timeout-minutes: 40
     # Least privilege, stated per scope:
-    #   contents: read        fetch the queue refs (review-queue/*, review-slot/*); nothing pushes
+    #   contents: read        fetch the queue refs (review-queue/*, review-slot/*) and read the
+    #                         merge queue's (merge-queue/*); nothing pushes
     #   issues: write         open, rewrite and pin the dashboard issue; read the charters
     #   pull-requests: read   the open pull requests and their bodies
     #   checks: read          each open head's CodeRabbit check run

@@ -18,8 +18,10 @@ it) when there is none. The body shows:
 
 Each source is read on its own. One that cannot be read shows `unreadable` and why on its own
 line, and the rest still renders: an unknown is never shown as zero. The run fails only when the
-issue itself cannot be written. A run started by an event waits until `MIN_INTERVAL` has passed
-since the last rewrite, so a burst of events rewrites the issue at most once per interval.
+issue itself cannot be written, and then holds the job's concurrency group for `MIN_INTERVAL`
+first. A run started by an event waits until `MIN_INTERVAL` has passed since the last rewrite, so a
+burst of events rewrites the issue at most once per interval, and a run started by a `merge-queue`
+run that joined, removed and merged nothing rewrites nothing (#1697).
 
     <py> .agents/bin/review_dashboard.py --dry-run
 
@@ -31,6 +33,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import hashlib
 import http.client
 import importlib.util
 import io
@@ -58,6 +61,12 @@ REWRITTEN = re.compile(r"<!-- rewritten (\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ) -->")
 #: still the one shown.
 EVENTS = ("issue_comment", "workflow_run")
 MIN_INTERVAL = timedelta(minutes=10)
+#: The merge queue's state is its refs: `refs/merge-queue/pr-N` for each queued pull request and
+#: `refs/merge-queue/pending/pr-N` while a merge or a removal is under way. A join creates one, and
+#: a removal or a merge deletes it, so a `merge-queue` run that leaves them as the last rewrite read
+#: them joined, removed and merged nothing (#1697). The body carries their digest on this line.
+QUEUE_REFS = "refs/merge-queue/"
+QUEUE_STATE = re.compile(r"<!-- merge-queue ([0-9a-f]{64}) -->")
 #: A charter issue carries this line in its body, and only `MAINTAINER`'s issues count.
 CHARTER_MARKER = "<!-- tether-sprint-charter -->"
 CHARTER_LINE = re.compile(rf"^[ \t]*{re.escape(CHARTER_MARKER)}[ \t]*\r?$", re.M)
@@ -135,6 +144,28 @@ def read_queue() -> dict:
         why = [line for line in lines if line.startswith("unknown:")] or [f"exit {done.returncode}"]
         return {"unreadable": why[-1]}
     return {"lines": lines}
+
+
+def read_queue_state() -> str | None:
+    """A digest of the merge queue's refs, or None when they cannot be read, which never matches."""
+    try:
+        refs = gh(f"repos/{REPO}/git/matching-refs/merge-queue")
+        if not isinstance(refs, list):
+            return None
+        lines = sorted(
+            f"{ref['ref']} {ref['object']['sha']}"
+            for ref in refs
+            if ref["ref"].startswith(QUEUE_REFS)
+        )
+    except (Unreadable, KeyError, TypeError, AttributeError):
+        return None
+    return hashlib.sha256("\n".join(lines).encode()).hexdigest()
+
+
+def queue_unchanged(issue: dict | None) -> bool:
+    """Whether the merge queue's refs are as the last rewrite read them; unknown is changed."""
+    stored = QUEUE_STATE.search((issue or {}).get("body") or "")
+    return bool(stored) and stored.group(1) == read_queue_state()
 
 
 def queued_numbers(queue: dict) -> list[int]:
@@ -321,10 +352,12 @@ def render(inputs: dict) -> str:
     out = [
         MARKER,
         f"<!-- rewritten {now:%Y-%m-%dT%H:%M:%SZ} -->",
+        *([f"<!-- merge-queue {inputs['queue_state']} -->"] if inputs.get("queue_state") else []),
         f"Rewritten by `review-dashboard.yml`{run} after a pull request comment or a merge-queue "
-        f"run (at most once every {MIN_INTERVAL.seconds // 60} minutes) and on a 30-minute "
-        f"schedule that GitHub often starts late; last at {now:%Y-%m-%d %H:%M}Z. Edits here are "
-        "overwritten. A line that says unreadable is unknown, never zero.",
+        f"run that changed the queue (at most once every {MIN_INTERVAL.seconds // 60} minutes) "
+        "and on a 30-minute schedule that GitHub often starts late; last at "
+        f"{now:%Y-%m-%d %H:%M}Z. Edits here are overwritten. A line that says unreadable is "
+        "unknown, never zero.",
         "",
         "## CodeRabbit queue",
         "",
@@ -455,6 +488,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--dry-run", action="store_true", help="print the body; write nothing")
     args = parser.parse_args(argv)
+    event = os.environ.get("GITHUB_EVENT_NAME")
     issue = None
     for attempt in range(2):
         now = datetime.now(UTC).replace(microsecond=0)
@@ -465,18 +499,23 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"error: the dashboard issue could not be found ({exc})", file=sys.stderr)
                 return 2
             issue = None
-        if args.dry_run or attempt or os.environ.get("GITHUB_EVENT_NAME") not in EVENTS:
+        if args.dry_run or attempt or event not in EVENTS:
             break
         issue = fresh(issue)
+        if event == "workflow_run" and queue_unchanged(issue):
+            print("not rewritten: the merge-queue run joined, removed and merged nothing")
+            return 0
         wait = wait_for_interval(issue, now)
         if not wait:
             break
         print(f"waiting {int(wait.total_seconds())} s: the last rewrite was under the interval")
         time.sleep(wait.total_seconds())
     previous = GREPTILE_SECTION.search((issue or {}).get("body") or "")
+    queue_state = read_queue_state()  # before the reads, so a later change rewrites again
     queue = read_queue()
     inputs = {
         "run_url": os.environ.get("RUN_URL"),
+        "queue_state": queue_state,
         "queue": queue,
         "pulls": read_pull_bodies(queued_numbers(queue)),
         "charters": read_charters(),
@@ -494,6 +533,11 @@ def main(argv: list[str] | None = None) -> int:
         print(publish(issue, body))
     except (Unreadable, KeyError, TypeError) as exc:
         print(f"error: the dashboard issue could not be written ({exc})", file=sys.stderr)
+        # `updated_at` still names the last write that landed, so the next run an event starts
+        # would read every source again at once. It waits for this job's concurrency group, so
+        # holding the group for the interval delays it as a write would have (#1697).
+        print(f"holding the group {MIN_INTERVAL.seconds} s so the next run waits", file=sys.stderr)
+        time.sleep(MIN_INTERVAL.total_seconds())
         return 2
     return 0
 
