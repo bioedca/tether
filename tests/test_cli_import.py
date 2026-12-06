@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import sys
 from pathlib import Path
 
 import pytest
@@ -639,3 +640,56 @@ def test_an_infinite_registration_gate_is_null_in_json(tmp_path: Path, capsys, m
     (imported,) = json.loads(capsys.readouterr().out, parse_constant=refuse)["imported"]
     assert imported["registration"]["rms_gate"] is None
     assert imported["registration"]["low_confidence"] is False
+
+
+# A file name that holds a nonprinting character is shown escaped in the report and the
+# warnings (#1671), as tether batch shows a recorded movie name (#1616). Windows refuses a
+# control character in a file name, so the line break and the escape sequence run on the
+# other two platforms; a bidi override (U+202E) is a name every platform allows, and it is
+# not printable either.
+_POSIX_ONLY = pytest.mark.skipif(sys.platform == "win32", reason="Windows refuses the name")
+_NONPRINTING = [
+    pytest.param("a\u202e.tif", r"a\u202e.tif", id="bidi-override"),
+    pytest.param("a\n.tif", r"a\n.tif", id="line-break", marks=_POSIX_ONLY),
+    pytest.param("\x1b[2Ja.tif", r"\x1b[2Ja.tif", id="ansi-escape", marks=_POSIX_ONLY),
+]
+
+
+@pytest.mark.parametrize(("name", "shown"), _NONPRINTING)
+@pytest.mark.parametrize("as_json", [False, True], ids=["text", "json"])
+def test_a_nonprinting_file_name_is_escaped_in_the_report_and_the_warnings(
+    tmp_path: Path, capsys, monkeypatch, name: str, shown: str, as_json: bool
+) -> None:
+    _with_verdicts(monkeypatch)
+    movie, bad = _movie(tmp_path / name), tmp_path / f"bad {name}"
+    bad.write_bytes(b"not a movie")
+    argv = [str(movie), str(bad), "--into", str(tmp_path / "exp.tether")]
+    assert _import(*argv, *(["--json"] if as_json else [])) == 1
+    captured = capsys.readouterr()
+    err = captured.err.splitlines()
+    assert all(line.isprintable() for line in err)
+    assert sum(line.startswith(f"warning: {shown}: ") for line in err) == 2
+    if not as_json:  # json.dumps escapes the names of --json already, unchanged
+        out = captured.out.splitlines()
+        assert all(line.isprintable() for line in out)
+        assert out[0].startswith(f"Imported {shown} -> ")
+        assert f": movie, {shown}, " in out[1] and out[1].endswith(f"path {shown}")
+        assert out[-1].startswith(f"Not imported bad {shown}: ")
+
+
+@pytest.mark.parametrize(("name", "shown"), _NONPRINTING)
+def test_a_nonprinting_pair_file_name_is_escaped_in_the_pair_remedy(
+    tmp_path: Path, capsys, monkeypatch, name: str, shown: str
+) -> None:
+    _with_verdicts(monkeypatch, low_confidence=False)
+    donor, acceptor = _pair(tmp_path)
+    donor, acceptor = donor.rename(tmp_path / f"d{name}"), acceptor.rename(tmp_path / f"c{name}")
+    argv = [str(donor), "--acceptor-movie", str(acceptor), "--into", str(tmp_path / "p.tether")]
+    assert _import(*argv) == 0
+    err = capsys.readouterr().err.splitlines()
+    assert all(line.isprintable() for line in err)
+    assert any(f"(c{shown} as the movie and d{shown} as --acceptor-movie)" in x for x in err)
+    assert _import(*argv) == 0  # the same pair again is skipped, and named escaped
+    out = capsys.readouterr().out.splitlines()
+    assert all(line.isprintable() for line in out)
+    assert out[0].startswith(f"Skipped d{shown}: ")

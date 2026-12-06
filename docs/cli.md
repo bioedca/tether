@@ -1139,6 +1139,12 @@ files exchanged. A registration over its gate names the RMS and the gate, and it
 tagged `low-confidence-registration`. The warnings go to stderr with `--json` too, and they do not
 change the exit code. Any other verdict of the check is a `donor side:` line in the report.
 
+A file name that holds a character that cannot be printed, such as a line break or a terminal
+control sequence, is shown escaped in the report and in the warnings, as `tether batch` shows the
+name of a recorded movie: a line break as `\n` and the escape character as `\x1b`. So such a name
+cannot split a line in two or act on the terminal. A printable name is shown as it is, and the
+`--json` output is escaped by JSON already.
+
 `tether import` only extracts. It does not correct or idealize. Each append marks the correction
 and the idealization of the project unfinished. So a later `tether batch --into` over the project
 runs them again over every movie.
