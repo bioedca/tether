@@ -448,7 +448,7 @@ its source registry, with their roles. `tether reextract --acceptor-movie` extra
 `tether batch --pair` takes pairs ([see below](#movie-pairs-and-the-reader-in-a-batch)).
 
 `--count-only` counts a pair too. It runs the whole extraction of the pair in memory, the traces
-included, and reads the counts from it, so it takes about as long as the extraction. It writes
+included, and reads the counts from it. So it takes about as long as the extraction. It writes
 nothing.
 
 ```sh
@@ -850,9 +850,8 @@ tether batch data --pair day2/cam1_010.tif day2/cam2_010.tif --into experiment.t
   [the output name rule](#output-names-when-two-movies-have-the-same-file-name), and the pair
   takes its place among the movies in the order of the donor path.
 - **Each file of a pair is a file.** A folder or a pattern is not a pair. Tether refuses a pair
-  before the run when a file is missing, when the two files are one file, or when a file is in
-  two pairs. It also refuses a file that is in a pair and is also a movie that a movie argument
-  gives. So leave the files of a pair out of the folders and patterns that you give.
+  before the run when a file is missing or when the two files are one file. It also refuses a
+  file that is in two pairs, and a file of a pair that a movie argument also gives. So leave the files of a pair out of the folders and patterns that you give.
 - **A pair takes no `--tmap` and no layout.** A `.tmap` splits one camera frame, and a layout
   places two channels in one frame. So Tether refuses `--pair` beside `--tmap`, a layout option,
   or a profile that sets a layout or a `donor_side` other than `left`. Run the pairs in a batch
@@ -2441,10 +2440,12 @@ A break between two parts of JSON does not change it:
 "rms_gate":0.5,"tdat":null,"tmap":null,"window":21},"version":1}
 ```
 
-The field names are the option names with `_` for `-`, apart from a few. For example, the
-channel layout options take the names of their profile fields (`channel_layout_donor` for
-`--layout-donor`), and the `--pair` option of `tether batch` is `pairs`, one list of the paths
-of every pair, the donor movie first in each. Both requests also hold the fields of an
+The field names are the option names with `_` for `-`, apart from a few. The channel layout
+options take the names of their profile fields, such as `channel_layout_donor` for
+`--layout-donor`. The `--pair` option of `tether batch` is `pairs`: one list of the paths of
+every pair, the donor movie first in each.
+
+Both requests also hold the fields of an
 [extraction profile](#extraction-profiles), and `--profile` sets them. The file itself is not
 part of the request. So a request holds every value that it ran with. Two `tether batch` flags
 are positive fields: `--no-idealize` is `"idealize": false`, and `--no-defer` is
