@@ -48,6 +48,7 @@ import csv
 import json
 import os
 import tempfile
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path, PureWindowsPath
@@ -1103,6 +1104,36 @@ def refuse_source_destination(
         raise ValueError(f"{what} {out_path} is the source project; refusing to overwrite")
 
 
+def _publish_under_lock(staged: Path, out_path: Path, publish_guard: Callable[[], None]) -> None:
+    """Move ``staged`` onto ``out_path`` while the caller's writer lock is proven (ADR-0112).
+
+    The order is the application's (``tether.services.exports._publish``): the identity
+    record moves with the file outside the lock's lifecycle guard, and the last check and
+    the one ``os.replace`` both run inside [`holding`][tether.project.lock.holding]. A
+    steal by another process waits for the replace to end, so it cannot land between
+    the check and the move. A lock that changed during the build fails the check.
+
+    Raises
+    ------
+    LockError
+        If ``out_path`` holds no lock record, or ``publish_guard`` refuses it.
+    """
+    from tether.project.lock import (  # noqa: PLC0415
+        LockError,
+        holding,
+        lock_path,
+        read_lock,
+        replacement_identity,
+    )
+
+    held = read_lock(out_path)
+    if held is None:
+        raise LockError(f"{lock_path(out_path)} lock ownership changed before publish")
+    with replacement_identity(staged, out_path), holding(out_path, held):
+        publish_guard()
+        os.replace(staged, out_path)  # atomic within out_path's directory
+
+
 def export_subset_tether(
     project: Project | str | os.PathLike[str],
     out_path: str | os.PathLike[str],
@@ -1112,6 +1143,7 @@ def export_subset_tether(
     include_raw: bool = False,
     overwrite: bool = False,
     curator_alias: str | None = None,
+    publish_guard: Callable[[], None] | None = None,
 ) -> ExportResult:
     """Export a **movie-less subset ``.tether``** (PRD §7.9, §5.3, §5.4).
 
@@ -1153,6 +1185,20 @@ def export_subset_tether(
     before staging). A ``<out_path>.provenance.json`` sidecar is written and the same
     provenance is stamped into the subset's root attributes.
 
+    Writer lock (#1667, ADR-0112). The atomic move gives ``out_path`` a new file, so a
+    writer that holds the old one open would keep writing to a file no name points to.
+    A caller that can replace a project another writer may hold holds that project's
+    [`publish_lock`][tether.project.lock.publish_lock] and passes the check it yields as
+    ``publish_guard``: the check then runs once, after the subset is complete and
+    immediately before the move, and a failed check leaves ``out_path`` unchanged. The
+    check and the move run inside the lock's lifecycle guard
+    ([`holding`][tether.project.lock.holding]), so a steal by another process waits for
+    the move to end instead of landing between them.
+    ``tether export subset --overwrite`` does this, and the application's export holds
+    the same lock while it moves its own staged copy into place. Without a guard the
+    move is not checked, as before, so a direct call with ``overwrite=True`` must not
+    target a project that another writer may have open.
+
     Copy for sharing (#620). With ``curator_alias`` set, the copy replaces user names
     in the labels, reject log, condition audit, lock takeover, job owner, correction
     transition and calibration-window records. It replaces the actor of a person-authored
@@ -1184,6 +1230,12 @@ def export_subset_tether(
     curator_alias:
         Replace each stored user name with ``<curator_alias>-<n>`` (default ``None``
         keeps the names, and the output is the same as without the option).
+    publish_guard:
+        The check that [`publish_lock`][tether.project.lock.publish_lock] on
+        ``out_path`` yields. It runs immediately before the atomic move, inside the
+        lock's lifecycle guard, and an exception from it aborts the export with
+        ``out_path`` unchanged. ``None`` (default) moves the subset into place
+        unchecked.
 
     Returns
     -------
@@ -1196,6 +1248,11 @@ def export_subset_tether(
         If a requested ``molecule_key`` matches no store row (a typo — fail loudly).
     FileExistsError
         If ``out_path`` already exists and ``overwrite`` is ``False``.
+    LockError
+        What ``publish_guard`` raises, such as
+        [`LockError`][tether.project.lock.LockError] when the lock of ``out_path`` was
+        taken over during the export; also when ``publish_guard`` is given and
+        ``out_path`` holds no lock record.
     ValueError
         If the source is not a valid or complete ``.tether`` (missing corrupt/incomplete
         corrected traces or patches); the selection is empty (nothing to export);
@@ -1281,7 +1338,10 @@ def export_subset_tether(
                 if aliases is not None:
                     dst.attrs["tether_subset_names_aliased"] = 1
                     dst.attrs["tether_subset_n_aliased_names"] = aliases.count
-            os.replace(staged, out_path)  # atomic within out_path's directory
+            if publish_guard is None:
+                os.replace(staged, out_path)  # atomic within out_path's directory
+            else:
+                _publish_under_lock(staged, out_path, publish_guard)
         except BaseException:
             staged.unlink(missing_ok=True)
             raise
