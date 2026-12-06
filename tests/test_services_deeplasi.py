@@ -66,3 +66,27 @@ def test_analysis_only_imports_the_smd(tmp_path: Path) -> None:
     summary = deeplasi.import_analysis_only(_fileset(smd=_SMD4), tmp_path / "ao.tether")
     assert (tmp_path / "ao.tether").is_file()
     assert summary.n_molecules == 4
+
+
+def test_append_adds_a_movie_and_refuses_the_same_movie_twice(tmp_path: Path) -> None:
+    export = read_deeplasi_mat(_MAT)
+    project = tmp_path / "pooled.tether"
+    first = _write_movie(tmp_path / "a.tif", export.n_frames)
+    second = _write_movie(tmp_path / "b.tif", export.n_frames, value=1)
+    deeplasi.reconstruct_acquisition(
+        _fileset("a", movie=first, mat=_MAT), project, coordinate_source="mat"
+    )
+
+    done = deeplasi.append_acquisition(
+        _fileset("b", movie=second, mat=_MAT, tdat=_TDAT), project, coordinate_source="tdat"
+    )
+
+    assert done.summary.output_path == project
+    assert done.coordinate_source == "mat"  # the .tdat fallback, as for a new project
+    assert any("not yet supported" in w for w in done.warnings)
+    held = project.read_bytes()
+    with pytest.raises(ValueError, match="a movie is appended once"):
+        deeplasi.append_acquisition(
+            _fileset("b-again", movie=second, mat=_MAT), project, coordinate_source="mat"
+        )
+    assert project.read_bytes() == held

@@ -18,7 +18,9 @@ from pathlib import Path
 import pytest
 
 from tether.gui.deeplasi_wizard import (
+    DEFAULT_PROJECT_NAME,
     DeepLasiWizard,
+    ProjectLayout,
     WizardError,
     WizardMode,
     WizardPlan,
@@ -42,6 +44,7 @@ def _fs(
     txt: bool = False,
     smd: bool = False,
     warnings: tuple[str, ...] = (),
+    video_index: str = "010",
 ) -> AcquisitionFileSet:
     """An :class:`AcquisitionFileSet` with dummy paths for the requested roles."""
 
@@ -51,7 +54,7 @@ def _fs(
     return AcquisitionFileSet(
         key=key,
         condition_id="cond-x",
-        video_index="010",
+        video_index=video_index,
         movie=p("tif") if movie else None,
         tdat=p("tdat") if tdat else None,
         mat=p("mat") if mat else None,
@@ -354,6 +357,7 @@ def test_advisories_report_unpaired_and_ignored() -> None:
 
 def test_output_name_collision_blocks_the_run() -> None:
     wizard = _wizard(_fs("a", movie=True, mat=True), _fs("b", movie=True, mat=True))
+    wizard.set_layout(ProjectLayout.PER_ACQUISITION)
     wizard.set_output_name("a", "same")
     wizard.set_output_name("b", "same")
     summary = wizard.summary()
@@ -392,6 +396,86 @@ def test_finalize_partitions_runnable_and_skipped_and_carries_context() -> None:
     assert plan.unpaired == unpaired
     assert plan.ignored == ignored
     assert plan.shared_maps == shared_maps
+
+
+# --- the project layout (#1668) ----------------------------------------------
+
+
+def test_the_default_is_one_project_named_by_the_stem_the_acquisitions_share() -> None:
+    stem = "Bla_UCKOPSB_T-box_35pM_tRNA_600nM"
+    wizard = _wizard(
+        _fs(f"{stem}_010", movie=True, mat=True),
+        _fs(f"{stem}_011", movie=True, mat=True, video_index="011"),
+    )
+    assert wizard.layout is ProjectLayout.ONE_PROJECT
+    assert wizard.project_name == f"{stem}.tether"
+    plan = wizard.finalize()
+    assert plan.layout is ProjectLayout.ONE_PROJECT
+    assert plan.project_name == f"{stem}.tether"
+    assert all(plan.writes_into_project(p) for p in plan.acquisitions)
+
+
+@pytest.mark.parametrize(
+    "keys",
+    [("a_010", "b_011"), ("acq",)],
+    ids=["no-shared-stem", "no-video-index"],
+)
+def test_without_a_shared_stem_the_one_project_has_the_default_name(keys) -> None:
+    wizard = _wizard(*(_fs(k, movie=True, mat=True, video_index=k[-3:]) for k in keys))
+    assert wizard.project_name == DEFAULT_PROJECT_NAME
+
+
+def test_set_project_name_follows_the_output_name_rules() -> None:
+    wizard = _wizard(_fs(movie=True, mat=True))
+    assert wizard.set_project_name("  pooled ") == "pooled.tether"
+    assert wizard.project_name == "pooled.tether"
+    for bad in ("", "../escape", "sub/dir.tether", "C:\\x.tether"):
+        with pytest.raises(WizardError, match="one project's name"):
+            wizard.set_project_name(bad)
+    assert wizard.project_name == "pooled.tether"
+
+
+def test_set_layout_accepts_a_plain_string_and_finalize_carries_it() -> None:
+    wizard = _wizard(_fs(movie=True, mat=True))
+    assert wizard.set_layout("per_acquisition") is ProjectLayout.PER_ACQUISITION
+    plan = wizard.finalize()
+    assert plan.layout is ProjectLayout.PER_ACQUISITION
+    assert not plan.writes_into_project(plan.acquisitions[0])
+
+
+def test_in_one_project_the_reconstructions_output_names_cannot_clash() -> None:
+    wizard = _wizard(_fs("a", movie=True, mat=True), _fs("b", movie=True, mat=True))
+    wizard.set_output_name("a", "same")
+    wizard.set_output_name("b", "same")
+    assert wizard.summary().is_ready  # neither writes a file of its own
+
+
+def test_analysis_only_writes_its_own_project_beside_the_one_project() -> None:
+    wizard = _wizard(_fs("a", movie=True, mat=True), _fs("b", txt=True))
+    summary = wizard.summary()
+    assert summary.is_ready
+    assert any("1 analysis-only acquisition(s) will each write" in a for a in summary.advisories)
+    plan = wizard.finalize()
+    assert [plan.writes_into_project(p) for p in plan.acquisitions] == [True, False]
+    # Per acquisition, the note does not apply.
+    wizard.set_layout(ProjectLayout.PER_ACQUISITION)
+    assert not any("analysis-only" in a for a in wizard.summary().advisories)
+
+
+def test_the_one_project_may_not_take_an_analysis_only_output_name() -> None:
+    wizard = _wizard(_fs("a", movie=True, mat=True), _fs("b", txt=True))
+    wizard.set_project_name("b")
+    summary = wizard.summary()
+    assert not summary.is_ready
+    assert summary.blocking == ("the one project 'b.tether' has the output name of b",)
+    # With no reconstruction there is no one project, so nothing clashes.
+    wizard.exclude("a")
+    assert wizard.summary().is_ready
+
+
+def test_a_plan_built_by_hand_keeps_one_project_per_acquisition() -> None:
+    plan = WizardPlan(acquisitions=(), skipped=(), unpaired=(), ignored=(), shared_maps=())
+    assert plan.layout is ProjectLayout.PER_ACQUISITION
 
 
 # --- movie-reference annotation ----------------------------------------------

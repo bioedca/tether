@@ -36,6 +36,14 @@ The plan a wizard offers per acquisition (PRD §7.8 "Coordinate sources"):
 * **skip** — excluded from the run (either user-excluded, or a set that can support
   neither path, e.g. a movie with no coordinate/intensity source, or a lone
   coordinate source with no movie to link it and no SMD/``.txt`` to analyze).
+
+How the run writes them is one choice for the whole plan, its [`ProjectLayout`][]
+(#1668, ADR-0117). By default every reconstructed acquisition goes into **one project**,
+named by [`DeepLasiWizard.project_name`][]: the population views, the conditions and the
+ranker training expect the movies of a condition in one project. The other layout writes
+one project for each acquisition. An analysis-only acquisition has no movie or
+coordinates to join a reconstructed project with, so it writes a project of its own in
+either layout.
 """
 
 from __future__ import annotations
@@ -56,6 +64,7 @@ if TYPE_CHECKING:
 __all__ = [
     "DeepLasiWizard",
     "PlannedAcquisition",
+    "ProjectLayout",
     "WizardError",
     "WizardMode",
     "WizardPlan",
@@ -87,6 +96,23 @@ class WizardMode(StrEnum):
     ANALYSIS_ONLY = "analysis_only"
     #: Exclude this acquisition from the run.
     SKIP = "skip"
+
+
+class ProjectLayout(StrEnum):
+    """How a run writes the acquisitions of its plan (#1668, ADR-0117).
+
+    A `StrEnum` so a layout round-trips through logs / JSON as its value.
+    """
+
+    #: Every reconstructed acquisition goes into one new project: the first creates it,
+    #: each later one is appended. The wizard's default.
+    ONE_PROJECT = "one_project"
+    #: Each runnable acquisition writes a project of its own.
+    PER_ACQUISITION = "per_acquisition"
+
+
+#: The one project's name when the acquisitions share no name stem.
+DEFAULT_PROJECT_NAME = "deeplasi-reanalysis.tether"
 
 
 # --------------------------------------------------------------------------- #
@@ -199,6 +225,55 @@ def _blocked_reason(fileset: AcquisitionFileSet) -> str:
 def _default_output_name(fileset: AcquisitionFileSet) -> str:
     """The default ``.tether`` filename for an acquisition (its grouping stem)."""
     return f"{fileset.key}.tether"
+
+
+def _bare_project_name(name: str, what: str) -> str:
+    """``name`` as a bare ``.tether`` filename, or [`WizardError`][] naming ``what``.
+
+    The executor writes ``output_dir / name``, so path separators, absolute paths,
+    drive letters, and ``.``/``..`` traversal are rejected (checked against both POSIX
+    and Windows path grammars) so a crafted name can never escape the chosen
+    destination. A missing ``.tether`` suffix is added.
+    """
+    stem = name.strip()
+    if not stem:
+        raise WizardError(f"{what} cannot be empty")
+    # ``.``/``..`` are valid path *components* to pathlib (``PurePath("..").name``
+    # is ``".."``), so reject the traversal tokens explicitly alongside the
+    # bare-filename check (which catches separators, absolute paths, and drives).
+    if (
+        stem in (".", "..")
+        or PurePosixPath(stem).name != stem
+        or PureWindowsPath(stem).name != stem
+    ):
+        raise WizardError(
+            f"{what} must be a bare filename without path separators or traversal, got {name!r}"
+        )
+    if not stem.casefold().endswith(".tether"):
+        stem = f"{stem}.tether"
+    return stem
+
+
+def _acquisition_stem(fileset: AcquisitionFileSet) -> str:
+    """The acquisition's name without its trailing video index (``…_010`` → ``…``)."""
+    index = fileset.video_index
+    if index and fileset.key.endswith(index) and len(fileset.key) > len(index):
+        return fileset.key[: -len(index)].rstrip("_- ")
+    return ""
+
+
+def _default_project_name(filesets: Sequence[AcquisitionFileSet]) -> str:
+    """The one project's default name: the stem the acquisitions share (#1668).
+
+    Acquisitions ``Bla_…_600nM_010`` and ``Bla_…_600nM_011`` share ``Bla_…_600nM``, so
+    the project is ``Bla_…_600nM.tether``. A stem is shorter than every acquisition
+    name, so it is never an acquisition's default output name. With no shared stem the
+    name is [`DEFAULT_PROJECT_NAME`][].
+    """
+    stems = {_acquisition_stem(f) for f in filesets}
+    if len(stems) == 1 and (stem := stems.pop()):
+        return f"{stem}.tether"
+    return DEFAULT_PROJECT_NAME
 
 
 # --------------------------------------------------------------------------- #
@@ -321,10 +396,11 @@ class WizardSummary:
     n_reconstruct: int
     n_analysis_only: int
     n_skipped: int
-    #: Advisory notes that do not block a run (unpaired SMDs, ignored files).
+    #: Advisory notes that do not block a run (unpaired SMDs, ignored files, and the
+    #: analysis-only acquisitions that cannot join the one project).
     advisories: tuple[str, ...]
-    #: Reasons the plan cannot run yet (no runnable acquisition, output-name clash);
-    #: empty ⇒ ready.
+    #: Reasons the plan cannot run yet (no runnable acquisition, output-name clash,
+    #: including with the one project); empty ⇒ ready.
     blocking: tuple[str, ...]
 
     @property
@@ -356,6 +432,23 @@ class WizardPlan:
     ignored: tuple[Path, ...]
     #: Session/day ``.tmap`` maps found (offered for optional native re-extraction).
     shared_maps: tuple[Path, ...]
+    #: How the executor writes the acquisitions (#1668). The default keeps a plan built
+    #: by hand writing what it wrote before the layout existed;
+    #: [`DeepLasiWizard.finalize`][] always sets the wizard's own choice, whose default
+    #: is [`ProjectLayout.ONE_PROJECT`][].
+    layout: ProjectLayout = ProjectLayout.PER_ACQUISITION
+    #: The one project's bare ``.tether`` filename (read for
+    #: [`ProjectLayout.ONE_PROJECT`][] only).
+    project_name: str = ""
+
+    def writes_into_project(self, acquisition: PlannedAcquisition) -> bool:
+        """Whether ``acquisition`` goes into the one project rather than a file of its own.
+
+        Only a reconstruction can join the one project: an analysis-only import has no
+        movie or coordinates to append (ADR-0117), so it writes its own project in
+        either layout.
+        """
+        return self.layout is ProjectLayout.ONE_PROJECT and acquisition.is_reconstruct
 
 
 # --------------------------------------------------------------------------- #
@@ -376,9 +469,13 @@ class DeepLasiWizard:
 
     discovery: DiscoveryResult
     _plans: list[PlannedAcquisition] = field(init=False, repr=False)
+    _layout: ProjectLayout = field(init=False, repr=False)
+    _project_name: str = field(init=False, repr=False)
 
     def __post_init__(self) -> None:
         self._plans = list(plan_discovery(self.discovery))
+        self._layout = ProjectLayout.ONE_PROJECT
+        self._project_name = _default_project_name(self.discovery.acquisitions)
 
     @classmethod
     def from_directory(
@@ -393,6 +490,16 @@ class DeepLasiWizard:
     def plans(self) -> tuple[PlannedAcquisition, ...]:
         """The current per-acquisition plan (review order)."""
         return tuple(self._plans)
+
+    @property
+    def layout(self) -> ProjectLayout:
+        """How the run writes the acquisitions; [`ProjectLayout.ONE_PROJECT`][] by default."""
+        return self._layout
+
+    @property
+    def project_name(self) -> str:
+        """The one project's ``.tether`` filename (used by the one-project layout)."""
+        return self._project_name
 
     @property
     def runnable(self) -> tuple[PlannedAcquisition, ...]:
@@ -427,24 +534,49 @@ class DeepLasiWizard:
             blocking.append(
                 f"output name {name!r} is used by {len(keys)} acquisitions: " + ", ".join(keys)
             )
+        own_files = self._own_files()
+        if self._writes_one_project() and self._project_name.casefold() in own_files:
+            keys = own_files[self._project_name.casefold()]
+            blocking.append(
+                f"the one project {self._project_name!r} has the output name of " + ", ".join(keys)
+            )
         return tuple(blocking)
 
-    def _output_name_collisions(self) -> dict[str, list[str]]:
-        """Output names (case-insensitive) shared by more than one runnable plan."""
+    def _writes_one_project(self) -> bool:
+        """Whether the run writes the one project (the layout, and ≥1 reconstruction)."""
+        return self._layout is ProjectLayout.ONE_PROJECT and any(
+            p.is_reconstruct for p in self._plans
+        )
+
+    def _own_files(self) -> dict[str, list[str]]:
+        """The runnable plans that write a file of their own, by casefolded output name."""
         by_name: dict[str, list[str]] = {}
         for p in self.runnable:
-            by_name.setdefault(p.output_name.casefold(), []).append(p.key)
-        return {name: keys for name, keys in by_name.items() if len(keys) > 1}
+            if not (self._layout is ProjectLayout.ONE_PROJECT and p.is_reconstruct):
+                by_name.setdefault(p.output_name.casefold(), []).append(p.key)
+        return by_name
+
+    def _output_name_collisions(self) -> dict[str, list[str]]:
+        """Output names (case-insensitive) shared by more than one plan writing its own file."""
+        return {name: keys for name, keys in self._own_files().items() if len(keys) > 1}
 
     def summary(self) -> WizardSummary:
         """The current counts + advisories + blocking reasons (for the review step)."""
         modes = [p.mode for p in self._plans]
+        n_analysis_only = modes.count(WizardMode.ANALYSIS_ONLY)
+        advisories = self.advisories
+        if self._layout is ProjectLayout.ONE_PROJECT and n_analysis_only:
+            advisories += (
+                f"{n_analysis_only} analysis-only acquisition(s) will each write a project "
+                "of their own: an analysis-only import has no movie or coordinates to join "
+                "the one project",
+            )
         return WizardSummary(
             n_total=len(self._plans),
             n_reconstruct=modes.count(WizardMode.RECONSTRUCT),
-            n_analysis_only=modes.count(WizardMode.ANALYSIS_ONLY),
+            n_analysis_only=n_analysis_only,
             n_skipped=modes.count(WizardMode.SKIP),
-            advisories=self.advisories,
+            advisories=advisories,
             blocking=self._blocking(),
         )
 
@@ -518,26 +650,19 @@ class DeepLasiWizard:
         name can never escape the chosen destination.
         """
         i, p = self._locate(key)
-        stem = name.strip()
-        if not stem:
-            raise WizardError(f"output name for {key!r} cannot be empty")
-        # ``.``/``..`` are valid path *components* to pathlib (``PurePath("..").name``
-        # is ``".."``), so reject the traversal tokens explicitly alongside the
-        # bare-filename check (which catches separators, absolute paths, and drives).
-        if (
-            stem in (".", "..")
-            or PurePosixPath(stem).name != stem
-            or PureWindowsPath(stem).name != stem
-        ):
-            raise WizardError(
-                f"output name for {key!r} must be a bare filename without path "
-                f"separators or traversal, got {name!r}"
-            )
-        if not stem.casefold().endswith(".tether"):
-            stem = f"{stem}.tether"
-        updated = replace(p, output_name=stem)
+        updated = replace(p, output_name=_bare_project_name(name, f"output name for {key!r}"))
         self._plans[i] = updated
         return updated
+
+    def set_layout(self, layout: ProjectLayout | str) -> ProjectLayout:
+        """Choose whether the run writes one project or one project per acquisition (#1668)."""
+        self._layout = ProjectLayout(layout)
+        return self._layout
+
+    def set_project_name(self, name: str) -> str:
+        """Rename the one project; the rules of [`set_output_name`][] apply."""
+        self._project_name = _bare_project_name(name, "the one project's name")
+        return self._project_name
 
     def set_categories(self, key: str, categories: Sequence[str]) -> PlannedAcquisition:
         """Set the editable-category-list seeds for a reconstructed condition."""
@@ -612,4 +737,6 @@ class DeepLasiWizard:
             unpaired=self.discovery.unpaired,
             ignored=self.discovery.ignored,
             shared_maps=self.discovery.shared_maps,
+            layout=self._layout,
+            project_name=self._project_name,
         )

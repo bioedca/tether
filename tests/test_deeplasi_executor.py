@@ -15,7 +15,10 @@ committed UCKOPSB fixtures — the same acquisition exercised by ``test_reconstr
   coordinates (with a surfaced warning) when the ``.tdat`` colocalized count exceeds the
   export's traced count — never a fabricated alignment;
 * the run is fail-soft (a bad acquisition is recorded, the batch continues) unless
-  ``raise_on_error`` is set.
+  ``raise_on_error`` is set;
+* in the one-project layout (#1668) the plan's reconstructions go into one project, each
+  acquisition's molecules and traces equal to the project it writes alone, each append
+  under the writer lock, and a failed one leaves the project byte for byte as it was.
 
 The real ``…010`` movie is the ~0.9 GB acquisition and is not committed, so a tiny
 synthetic ``.tif`` with the export's frame count stands in — reconstruction imports the
@@ -43,14 +46,16 @@ import tether.io.recover as recover_io
 import tether.io.tdat as tdat_io
 import tether.project.reconstruct as reconstruct_module
 from tether.gui.deeplasi_executor import execute_plan
-from tether.gui.deeplasi_wizard import PlannedAcquisition, WizardMode, WizardPlan
+from tether.gui.deeplasi_wizard import PlannedAcquisition, ProjectLayout, WizardMode, WizardPlan
 from tether.imaging.extract import molecule_key
 from tether.io.deeplasi import DeepLasiTraces, read_deeplasi_mat
 from tether.io.intake import AcquisitionFileSet
 from tether.io.recover import RecoveredCoordinates
 from tether.io.tdat import read_tdat
+from tether.project import conditions, lock
 from tether.project.analysis_import import read_analysis_only_marker
 from tether.project.correct import METHOD_APPARENT_UNAVAILABLE
+from tether.services import deeplasi as deeplasi_service
 
 _FIXTURES = Path(__file__).parent / "fixtures"
 _MAT = _FIXTURES / "deeplasi_export_slice.mat"
@@ -66,9 +71,15 @@ _CATEGORIES = ("dynamic", "static", "noise")
 # --------------------------------------------------------------------------- #
 
 
-def _write_movie(path: Path, n_frames: int, *, height: int = 8, width: int = 8) -> Path:
-    """A tiny uncompressed big-endian ``>u2`` stand-in for the (uncommitted) …010 movie."""
-    data = np.zeros((n_frames, height, width), dtype=">u2")
+def _write_movie(
+    path: Path, n_frames: int, *, height: int = 8, width: int = 8, value: int = 0
+) -> Path:
+    """A tiny uncompressed big-endian ``>u2`` stand-in for the (uncommitted) …010 movie.
+
+    ``value`` fills the frames, so two stand-ins can differ in content (a project holds a
+    movie's content once).
+    """
+    data = np.full((n_frames, height, width), value, dtype=">u2")
     tifffile.imwrite(path, data, photometric="minisblack", byteorder=">")
     return path
 
@@ -113,10 +124,25 @@ def _planned(
     )
 
 
-def _plan(*acquisitions: PlannedAcquisition) -> WizardPlan:
+def _plan(
+    *acquisitions: PlannedAcquisition,
+    layout: ProjectLayout = ProjectLayout.PER_ACQUISITION,
+    project_name: str = "",
+) -> WizardPlan:
     return WizardPlan(
-        acquisitions=tuple(acquisitions), skipped=(), unpaired=(), ignored=(), shared_maps=()
+        acquisitions=tuple(acquisitions),
+        skipped=(),
+        unpaired=(),
+        ignored=(),
+        shared_maps=(),
+        layout=layout,
+        project_name=project_name,
     )
+
+
+def _one(*acquisitions: PlannedAcquisition) -> WizardPlan:
+    """A plan in the one-project layout, written to ``pooled.tether``."""
+    return _plan(*acquisitions, layout=ProjectLayout.ONE_PROJECT, project_name="pooled.tether")
 
 
 def _read_molecules(path: Path) -> np.ndarray:
@@ -585,3 +611,208 @@ def test_empty_plan_is_a_no_op(tmp_path: Path) -> None:
     assert report.executed == ()
     assert report.n_ok == 0
     assert report.ok is False
+
+
+# --------------------------------------------------------------------------- #
+# the one-project layout (#1668, ADR-0117)
+# --------------------------------------------------------------------------- #
+
+_TRACES = tuple(
+    f"{c}_{q}" for c in ("donor", "acceptor") for q in ("corrected", "raw", "background")
+)
+#: The molecule columns that carry the movie's random id; every other column must match.
+_PER_FILE = {"molecule_id", "movie_id"}
+
+
+def _recon(tmp_path: Path, key: str, value: int, **kw) -> PlannedAcquisition:
+    """A reconstruct entry over the committed fixtures with its own stand-in movie."""
+    export = read_deeplasi_mat(_MAT)
+    (tmp_path / "raw").mkdir(exist_ok=True)
+    movie = _write_movie(
+        tmp_path / "raw" / f"{key}.tif", kw.pop("n_frames", export.n_frames), value=value
+    )
+    files = {"mat": _MAT, "txt": _TXT, "smd": _SMD4, **kw.pop("files", {})}
+    return _planned(
+        _fileset(key, movie=movie, **files),
+        WizardMode.RECONSTRUCT,
+        coordinate_source="mat",
+        **kw,
+    )
+
+
+def _labels(path: Path, keys: set[str]) -> list[tuple]:
+    with h5py.File(path, "r") as f:
+        rows = f["labels"]["table"][:]
+    fields = [n for n in rows.dtype.names if n != "timestamp"]
+    return sorted(
+        tuple(_decode(r[n]) if r.dtype[n].kind in "SOU" else r[n].item() for n in fields)
+        for r in rows
+        if _decode(r["molecule_key"]) in keys
+    )
+
+
+def test_one_project_holds_each_acquisition_as_its_own_project_would(tmp_path: Path) -> None:
+    a = _recon(
+        tmp_path, "acq_010", 0, categories=("dynamic", "static", "noise"), files={"tdat": _TDAT}
+    )
+    b = _recon(tmp_path, "acq_011", 1, categories=("static", "stuck"))
+
+    alone = execute_plan(_plan(a, b), tmp_path / "per")
+    one = execute_plan(_one(a, b), tmp_path / "one")
+
+    assert alone.ok and one.ok
+    project = tmp_path / "one" / "pooled.tether"
+    assert one.projects == (project,)
+    assert [e.output_path for e in one.executed] == [project, project]
+    assert [e.appended for e in one.executed] == [False, True]
+    n = read_deeplasi_mat(_MAT).n_molecules
+    with h5py.File(project, "r") as f:
+        assert f["movies"]["table"].shape == (2,)
+        pooled = f["molecules"]["table"][:]
+        pooled_traces = {name: f["traces"][name][:] for name in _TRACES}
+    assert pooled.shape == (2 * n,)
+    for i, entry in enumerate(alone.executed):
+        rows = slice(i * n, (i + 1) * n)
+        with h5py.File(entry.output_path, "r") as f:
+            own = f["molecules"]["table"][:]
+            for name in _TRACES:
+                np.testing.assert_array_equal(pooled_traces[name][rows], f["traces"][name][:])
+        for column in own.dtype.names:
+            if column not in _PER_FILE:
+                np.testing.assert_array_equal(pooled[column][rows], own[column], err_msg=column)
+        keys = {_decode(k) for k in own["molecule_key"]}
+        assert _labels(project, keys) == _labels(entry.output_path, keys)
+    condition_id = _decode(pooled["condition_id"][0])
+    assert conditions.read_category_list(project, condition_id).categories == (
+        "dynamic",
+        "static",
+        "noise",
+        "stuck",
+    )
+
+
+def test_each_append_holds_the_lock_and_a_held_project_is_refused(
+    tmp_path: Path, monkeypatch
+) -> None:
+    project = tmp_path / "out" / "pooled.tether"
+    real_append = reconstruct_module.add_reconstruction_to_project
+    holders: list[object] = []
+
+    def spy(path, **kwargs):
+        holders.append(lock.read_lock(path))
+        return real_append(path, **kwargs)
+
+    monkeypatch.setattr(reconstruct_module, "add_reconstruction_to_project", spy)
+    a, b, c = (_recon(tmp_path, f"acq_01{i}", i) for i in range(3))
+
+    real_create = deeplasi_service.reconstruct_acquisition
+    states: dict[str, bytes] = {}
+
+    def create_then_held(fileset, out, **kwargs):
+        done = real_create(fileset, out, **kwargs)
+        lock.acquire(out, identity=lock.LockIdentity(host="OTHER", user="bob", pid=999))
+        states["held"] = out.read_bytes()
+        return done
+
+    monkeypatch.setattr(deeplasi_service, "reconstruct_acquisition", create_then_held)
+    refused = execute_plan(_one(a, b), tmp_path / "out")
+
+    assert [e.ok for e in refused.executed] == [True, False]
+    assert refused.failed[0].key == "acq_011"
+    assert "LockedError" in refused.failed[0].error
+    assert "bob@OTHER" in refused.failed[0].error  # the message names the holder
+    assert project.read_bytes() == states["held"]
+    assert holders == []  # refused before the append began
+
+    monkeypatch.setattr(deeplasi_service, "reconstruct_acquisition", real_create)
+    project.unlink()
+    lock.lock_path(project).unlink()
+    assert execute_plan(_one(a, b, c), tmp_path / "out").ok
+    assert len(holders) == 2
+    assert all(h is not None for h in holders)  # each append ran with the lock held
+    assert lock.read_lock(project) is None  # and released it
+
+
+def test_a_failed_acquisition_leaves_the_one_project_byte_for_byte(
+    tmp_path: Path, monkeypatch
+) -> None:
+    export = read_deeplasi_mat(_MAT)
+    good = _recon(tmp_path, "acq_010", 0)
+    bad = _recon(tmp_path, "acq_011", 1, n_frames=export.n_frames + 1)  # wrong frame count
+    late = _recon(tmp_path, "acq_012", 2)
+    real_append = deeplasi_service.append_acquisition
+    seen: list[tuple[str, bytes, bytes]] = []
+
+    def watch(fileset, project, **kwargs):
+        before = project.read_bytes()
+        try:
+            return real_append(fileset, project, **kwargs)
+        except Exception:
+            seen.append((fileset.key, before, project.read_bytes()))
+            raise
+
+    monkeypatch.setattr(deeplasi_service, "append_acquisition", watch)
+
+    report = execute_plan(_one(good, bad, late), tmp_path / "out")
+
+    project = tmp_path / "out" / "pooled.tether"
+    assert [e.ok for e in report.executed] == [True, False, True]
+    failed = report.failed[0]
+    assert failed.key == "acq_011"  # the report names it
+    assert failed.output_path == project
+    assert "same movie" in failed.error
+    ((key, before, after),) = seen
+    assert key == "acq_011"
+    assert after == before
+    with h5py.File(project, "r") as f:
+        assert f["movies"]["table"].shape == (2,)
+    assert not list((tmp_path / "out").glob("*.tmp"))
+
+
+def test_when_the_first_reconstruction_fails_the_next_one_creates_the_project(
+    tmp_path: Path,
+) -> None:
+    export = read_deeplasi_mat(_MAT)
+    bad = _recon(tmp_path, "acq_010", 0, n_frames=export.n_frames + 1)
+    good = _recon(tmp_path, "acq_011", 1)
+
+    report = execute_plan(_one(bad, good), tmp_path / "out")
+
+    assert [(e.ok, e.appended) for e in report.executed] == [(False, False), (True, False)]
+    assert report.projects == (tmp_path / "out" / "pooled.tether",)
+
+
+def test_the_one_project_is_a_new_project_only(tmp_path: Path) -> None:
+    out = tmp_path / "out"
+    out.mkdir()
+    (out / "pooled.tether").write_bytes(b"someone else's project")
+    a, b = _recon(tmp_path, "acq_010", 0), _recon(tmp_path, "acq_011", 1)
+
+    report = execute_plan(_one(a, b), out)
+
+    assert report.n_ok == 0
+    assert all("FileExistsError" in e.error for e in report.executed)
+    assert (out / "pooled.tether").read_bytes() == b"someone else's project"
+
+
+def test_analysis_only_writes_its_own_project_in_the_one_project_layout(tmp_path: Path) -> None:
+    a = _recon(tmp_path, "acq_010", 0)
+    ao = _planned(_fileset("ao_smd", smd=_SMD4), WizardMode.ANALYSIS_ONLY)
+    b = _recon(tmp_path, "acq_011", 1)
+
+    report = execute_plan(_one(a, ao, b), tmp_path / "out")
+
+    assert report.ok
+    out = tmp_path / "out"
+    assert report.projects == (out / "pooled.tether", out / "ao_smd.tether")
+    assert read_analysis_only_marker(out / "ao_smd.tether") is not None
+
+
+def test_the_one_project_layout_needs_a_project_name_of_its_own(tmp_path: Path) -> None:
+    a = _recon(tmp_path, "acq_010", 0)
+    with pytest.raises(ValueError, match="needs a project name"):
+        execute_plan(_plan(a, layout=ProjectLayout.ONE_PROJECT), tmp_path / "out")
+    ao = _planned(_fileset("ao", smd=_SMD4), WizardMode.ANALYSIS_ONLY, output_name="Pooled.tether")
+    with pytest.raises(ValueError, match="has the output name of ao"):
+        execute_plan(_one(a, ao), tmp_path / "out", overwrite=True)
+    assert not (tmp_path / "out").exists()

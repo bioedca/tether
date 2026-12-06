@@ -20,6 +20,13 @@ already-frozen importers (ADR-0100).
   over [`tether.project.analysis_import.import_analysis_only_project`][] — a movie-less,
   coordinate-less degraded import of the SMD or bare ``.txt``.
 
+The plan's [`ProjectLayout`][tether.gui.deeplasi_wizard.ProjectLayout] decides where each
+acquisition goes (#1668). With ``one_project``, the first reconstruction that succeeds
+creates the plan's one project and each later one is appended to it through
+[`append_acquisition`][tether.services.deeplasi.append_acquisition], under the project's
+writer lock; an analysis-only acquisition still writes its own project. With
+``per_acquisition``, each acquisition writes its own project.
+
 Like the controller (and [`tether.gui.roundtrip`][]), the executor is **Qt-free**: it
 touches only the plan dataclasses and the service, so it runs in the default test matrix
 without a display. The QWizard widget ([`tether.gui.deeplasi_wizard_ui`][]) drives it
@@ -36,7 +43,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from tether.gui.deeplasi_wizard import WizardMode
+from tether.gui.deeplasi_wizard import ProjectLayout, WizardMode
 from tether.services import deeplasi
 
 if TYPE_CHECKING:
@@ -67,7 +74,8 @@ class ExecutedAcquisition:
     key: str
     #: The mode that was run (`WizardMode`).
     mode: WizardMode
-    #: Where the ``.tether`` was (or would have been) written.
+    #: Where the ``.tether`` was (or would have been) written: the plan's one project for
+    #: a reconstruction in the one-project layout.
     output_path: Path
     #: Whether the import succeeded.
     ok: bool
@@ -82,6 +90,8 @@ class ExecutedAcquisition:
     error: str = ""
     #: Non-fatal advisories raised during the import (e.g. a coordinate-source fallback).
     warnings: tuple[str, ...] = ()
+    #: Whether the acquisition was appended to the one project rather than creating it.
+    appended: bool = False
 
     @property
     def summary(self) -> ReconstructionSummary | AnalysisOnlyImportSummary | None:
@@ -123,6 +133,11 @@ class ExecutionReport:
         """Whether every runnable acquisition imported (and at least one ran)."""
         return bool(self.executed) and not self.failed
 
+    @property
+    def projects(self) -> tuple[Path, ...]:
+        """The projects written, each once, in the order they were first written."""
+        return tuple(dict.fromkeys(e.output_path for e in self.succeeded))
+
 
 # --------------------------------------------------------------------------- #
 # the public entry point
@@ -139,11 +154,16 @@ def execute_plan(
 ) -> ExecutionReport:
     """Execute a finalized [`WizardPlan`][tether.gui.deeplasi_wizard.WizardPlan] (PRD §7.8).
 
-    Writes one ``.tether`` per runnable acquisition into ``output_dir`` (named by each
-    plan entry's ``output_name``), decoding its Deep-LASI files and driving the frozen
-    importers through [`tether.services.deeplasi`][] without re-extraction (module
-    docstring). Each import is atomic (temp → ``os.replace``), so a per-acquisition
-    failure leaves no partial output.
+    Writes the runnable acquisitions into ``output_dir``, decoding their Deep-LASI files
+    and driving the frozen importers through [`tether.services.deeplasi`][] without
+    re-extraction (module docstring). The plan's
+    [`layout`][tether.gui.deeplasi_wizard.WizardPlan.layout] decides the files: with
+    ``one_project`` every reconstruction goes into ``output_dir / plan.project_name``,
+    the first that succeeds creating it and each later one appended under its writer
+    lock (#1668); otherwise, and for an analysis-only acquisition in either layout,
+    each writes ``output_dir / output_name``. Each write is atomic (temp →
+    ``os.replace``), so a failed acquisition leaves no partial output and leaves the
+    one project as it was before that acquisition.
 
     By default the run is **fail-soft**: a failing acquisition is recorded in the report
     and the batch continues (the wizard shows per-acquisition outcomes). Pass
@@ -156,7 +176,8 @@ def execute_plan(
     output_dir:
         The directory the ``.tether`` projects are written into (created if absent).
     overwrite:
-        Passed through to each importer; ``False`` refuses to clobber an existing file.
+        Passed through to each importer that creates a file; ``False`` refuses to
+        clobber an existing one, the one project included. An append never replaces.
     detect_photobleach:
         Passed through to
         [`reconstruct_acquisition`][tether.services.deeplasi.reconstruct_acquisition].
@@ -167,23 +188,55 @@ def execute_plan(
     -------
     ExecutionReport
         One [`ExecutedAcquisition`][] per runnable acquisition, plus roll-ups.
+
+    Raises
+    ------
+    ValueError
+        If the one-project layout names no project file, or one an acquisition that
+        writes its own file also names.
     """
     out_dir = Path(output_dir)
+    if plan.layout is ProjectLayout.ONE_PROJECT:
+        name = plan.project_name.strip().casefold()
+        if not name:
+            raise ValueError("the one-project layout needs a project name")
+        clash = [
+            a.key
+            for a in plan.acquisitions
+            if not plan.writes_into_project(a) and a.output_name.casefold() == name
+        ]
+        if clash:
+            raise ValueError(
+                f"the one project {plan.project_name!r} has the output name of {', '.join(clash)}"
+            )
     out_dir.mkdir(parents=True, exist_ok=True)
 
     results: list[ExecutedAcquisition] = []
+    created = False  # whether this run has created the one project yet
     for acq in plan.acquisitions:
-        out = out_dir / acq.output_name
+        into = plan.writes_into_project(acq)
+        out = out_dir / (plan.project_name if into else acq.output_name)
+        append = into and created
         try:
             if acq.mode is WizardMode.RECONSTRUCT:
-                done = deeplasi.reconstruct_acquisition(
-                    acq.fileset,
-                    out,
-                    coordinate_source=acq.coordinate_source,
-                    categories=acq.categories,
-                    overwrite=overwrite,
-                    detect_photobleach=detect_photobleach,
-                )
+                if append:
+                    done = deeplasi.append_acquisition(
+                        acq.fileset,
+                        out,
+                        coordinate_source=acq.coordinate_source,
+                        categories=acq.categories,
+                        detect_photobleach=detect_photobleach,
+                    )
+                else:
+                    done = deeplasi.reconstruct_acquisition(
+                        acq.fileset,
+                        out,
+                        coordinate_source=acq.coordinate_source,
+                        categories=acq.categories,
+                        overwrite=overwrite,
+                        detect_photobleach=detect_photobleach,
+                    )
+                    created = created or into
                 results.append(
                     ExecutedAcquisition(
                         key=acq.key,
@@ -193,6 +246,7 @@ def execute_plan(
                         coordinate_source=done.coordinate_source,
                         reconstruct=done.summary,
                         warnings=done.warnings,
+                        appended=append,
                     )
                 )
             elif acq.mode is WizardMode.ANALYSIS_ONLY:

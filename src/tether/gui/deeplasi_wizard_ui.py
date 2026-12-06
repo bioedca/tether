@@ -4,8 +4,9 @@
 
 [`DeepLasiWizardDialog`][] is the GUI surface for the legacy re-analysis
 workflow: point it at a folder of Deep-LASI acquisition files, review and adjust
-the proposed per-acquisition plan, then run the import — writing one ``.tether``
-per acquisition **without re-extraction**. It is a thin renderer + navigation
+the proposed per-acquisition plan, then run the import **without re-extraction** — by
+default into one ``.tether`` for the plan, or one per acquisition (#1668). It is a thin
+renderer + navigation
 shell over two already-frozen, fully-tested headless layers:
 
 * the **controller** [`DeepLasiWizard`][tether.gui.deeplasi_wizard.DeepLasiWizard] (M7 PR
@@ -26,7 +27,11 @@ Three steps, held in a `QStackedWidget`:
    [`from_directory`][tether.gui.deeplasi_wizard.DeepLasiWizard.from_directory] builds the
    default plan. *Next* is enabled once a scan discovers ≥1 acquisition.
 2. **Confirm** — a per-acquisition table (mode / coordinate source / output name)
-   plus the run destination. A live status line mirrors
+   plus the run destination and the
+   [`ProjectLayout`][tether.gui.deeplasi_wizard.ProjectLayout]: *One project for all
+   acquisitions* (the default, with the project's name) or *One project per
+   acquisition*. In the first, a reconstructed row's output name is not used, so its
+   field is disabled. A live status line mirrors
    [`summary`][tether.gui.deeplasi_wizard.DeepLasiWizard.summary] (mode counts,
    advisories, and the reasons a run is blocked). *Run* is enabled only when the
    plan [`is_ready`][tether.gui.deeplasi_wizard.DeepLasiWizard.is_ready] and a
@@ -49,7 +54,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from tether.gui.deeplasi_wizard import DeepLasiWizard, WizardError, WizardMode
+from tether.gui.deeplasi_wizard import DeepLasiWizard, ProjectLayout, WizardError, WizardMode
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -87,6 +92,12 @@ _CONFIRM_COLUMNS = ("Acquisition", "Mode", "Coordinates", "Output name", "Notes"
 
 #: Report-table column order.
 _REPORT_COLUMNS = ("Acquisition", "Mode", "Result", "Notes")
+
+#: The layout choices, in the order the confirm step shows them (#1668).
+_LAYOUT_LABELS: tuple[tuple[ProjectLayout, str], ...] = (
+    (ProjectLayout.ONE_PROJECT, "One project for all acquisitions"),
+    (ProjectLayout.PER_ACQUISITION, "One project per acquisition"),
+)
 
 
 class DeepLasiWizardDialog:
@@ -219,6 +230,8 @@ class DeepLasiWizardDialog:
         dest.addWidget(self._outdir_btn)
         layout.addLayout(dest)
 
+        layout.addLayout(self._build_layout_row())
+
         self._detect_bleach_box = QtWidgets.QCheckBox("Detect photobleaching on import")
         self._detect_bleach_box.setChecked(True)
         layout.addWidget(self._detect_bleach_box)
@@ -227,6 +240,26 @@ class DeepLasiWizardDialog:
         self._summary_label.setWordWrap(True)
         layout.addWidget(self._summary_label)
         return page
+
+    def _build_layout_row(self) -> QtWidgets.QHBoxLayout:
+        """The one-project / per-acquisition choice and the one project's name (#1668)."""
+        from pyqtgraph.Qt import QtWidgets
+
+        row = QtWidgets.QHBoxLayout()
+        self._layout_buttons: dict[ProjectLayout, QtWidgets.QRadioButton] = {}
+        group = QtWidgets.QButtonGroup(row)
+        for layout, label in _LAYOUT_LABELS:
+            button = QtWidgets.QRadioButton(label)
+            button.toggled.connect(lambda on, chosen=layout: on and self._on_layout_changed(chosen))
+            group.addButton(button)
+            row.addWidget(button)
+            self._layout_buttons[layout] = button
+        self._layout_group = group
+        self._project_edit = QtWidgets.QLineEdit()
+        self._project_edit.setPlaceholderText("Project file name…")
+        self._project_edit.editingFinished.connect(self._on_project_name_changed)
+        row.addWidget(self._project_edit, stretch=1)
+        return row
 
     def _build_report_page(self) -> QtWidgets.QWidget:
         from pyqtgraph.Qt import QtWidgets
@@ -380,6 +413,43 @@ class DeepLasiWizardDialog:
             self._table.setItem(row, _COL_NOTES, notes)
 
         self._table.resizeColumnsToContents()
+        self._sync_layout_controls()
+        self._refresh_confirm()
+
+    def _sync_layout_controls(self) -> None:
+        """Mirror the controller's layout and project name, and gate the output names."""
+        wizard = self._wizard
+        layout = wizard.layout if wizard is not None else ProjectLayout.ONE_PROJECT
+        button = self._layout_buttons[layout]
+        blocked = button.blockSignals(True)
+        button.setChecked(True)
+        button.blockSignals(blocked)
+        one = layout is ProjectLayout.ONE_PROJECT
+        self._project_edit.setText(wizard.project_name if wizard is not None else "")
+        self._project_edit.setEnabled(one and wizard is not None)
+        for key, edit in self._output_edits.items():
+            _, plan = self._locate_plan(key)
+            into = one and plan.mode is WizardMode.RECONSTRUCT
+            edit.setEnabled(not into)
+            edit.setToolTip(f"Written into {wizard.project_name}" if into else "")
+
+    def _on_layout_changed(self, layout: ProjectLayout) -> None:
+        if self._wizard is None:
+            return
+        self._wizard.set_layout(layout)
+        self._sync_layout_controls()
+        self._refresh_confirm()
+
+    def _on_project_name_changed(self) -> None:
+        if self._wizard is None:
+            return
+        try:
+            self._wizard.set_project_name(self._project_edit.text())
+        except WizardError as exc:
+            self._status.setText(str(exc))
+        else:
+            self._status.setText("")
+        self._sync_layout_controls()
         self._refresh_confirm()
 
     def _on_mode_changed(self, key: str) -> None:
@@ -395,8 +465,9 @@ class DeepLasiWizardDialog:
         self._last_mode[key] = mode
         self._status.setText("")
         # The controller repairs the coordinate source when re-entering reconstruct;
-        # mirror its state and re-gate the coordinate combo.
+        # mirror its state and re-gate the coordinate combo and the output names.
         self._sync_coord_combo(key)
+        self._sync_layout_controls()
         self._refresh_confirm()
 
     def _on_coord_changed(self, key: str) -> None:
@@ -503,7 +574,8 @@ class DeepLasiWizardDialog:
             QtWidgets.QApplication.restoreOverrideCursor()
 
         self._report = report
-        self._produced = tuple(e.output_path for e in report.succeeded)
+        # In the one-project layout several acquisitions share one output path.
+        self._produced = tuple(dict.fromkeys(e.output_path for e in report.succeeded))
         self._render_report(report)
         self._status.setText("")
         self._go_to(_STEP_REPORT)
