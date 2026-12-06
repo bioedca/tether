@@ -178,10 +178,13 @@ def _condition(job_id: str) -> str:
 
 
 def test_only_a_join_command_on_a_pull_request_gets_past_the_mode_job() -> None:
-    """Every comment on every issue starts the workflow (#1679); the mode job ends the rest."""
+    """Every comment on every issue starts the workflow (#1679); the mode job ends the rest.
+
+    Another account's command ends there too, so it allocates no runner (#1688).
+    """
     assert _condition("mode") == (
         "${{ github.event_name != 'issue_comment' || (github.event.issue.pull_request && "
-        "startsWith(github.event.comment.body, '/merge-queue join')) }}"
+        f"startsWith(github.event.comment.body, '/merge-queue join') && {MAINTAINER}) }}}}"
     )
 
 
