@@ -938,7 +938,8 @@ earlier file is in.
 
 `--dry-run` prints the plan and exits `0`. It creates no folder and writes no file. It reads a
 movie only to hash it. It does so when the output project of the movie exists and records a
-movie of the same size, and [with `--into`](#every-movie-into-one-project-into). It prints
+movie of the same size, and [with `--into`](#every-movie-into-one-project-into). With
+`--adapter`, it also reads the start of each file, to check which reader opens it. It prints
 these lines:
 
 - one line for each movie, with its output project and what the run would do with it,
@@ -2440,9 +2441,10 @@ A break between two parts of JSON does not change it:
 "rms_gate":0.5,"tdat":null,"tmap":null,"window":21},"version":1}
 ```
 
-The field names are the option names with `_` for `-`. One `tether batch` field differs:
-`--pair` is `pairs`, one list of the paths of every pair, the donor movie first in each. Both
-requests also hold the fields of an
+The field names are the option names with `_` for `-`, apart from a few. For example, the
+channel layout options take the names of their profile fields (`channel_layout_donor` for
+`--layout-donor`), and the `--pair` option of `tether batch` is `pairs`, one list of the paths
+of every pair, the donor movie first in each. Both requests also hold the fields of an
 [extraction profile](#extraction-profiles), and `--profile` sets them. The file itself is not
 part of the request. So a request holds every value that it ran with. Two `tether batch` flags
 are positive fields: `--no-idealize` is `"idealize": false`, and `--no-defer` is

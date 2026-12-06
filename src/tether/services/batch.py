@@ -186,7 +186,8 @@ class BatchPlan:
     ``into``, a movie the project already holds, to find out whether it is already in the
     project, or an earlier movie of the run, to find out whether it is the same as that
     movie; without it, the movie an existing output project records, to find out whether
-    that checkpoint was made from this movie (#1549).
+    that checkpoint was made from this movie (#1549). With ``adapter``, the start of each
+    file is read as well, to check which reader opens it (#1609).
     """
 
     movies: tuple[PlannedMovie, ...]
@@ -198,20 +199,26 @@ class BatchPlan:
     #: would do (#1151); ``None`` and empty for a project for each movie.
     into: Path | None = None
     project_stages: str = ""
+    #: The reader that ``--adapter`` names, or ``None``: the plan then reads the start of
+    #: each file to check its reader (#1609).
+    adapter: str | None = None
 
     def format_plan(self) -> str:
         """Format the dry-run report: one line for each movie, then the settings and the sidecar."""
+        reader = (
+            ", and the start of each file to check its reader" if self.adapter is not None else ""
+        )
         if self.into is None:
             header = (
                 f"Batch plan (dry run): {len(self.movies)} movie(s) into {self.out_dir}; "
                 "nothing was written (a movie is read only to hash it, when its existing "
-                "output project records a movie of its size)"
+                f"output project records a movie of its size{reader})"
             )
         else:
             header = (
                 f"Batch plan (dry run): {len(self.movies)} movie(s) into the one project "
                 f"{self.into}; nothing was written (a movie is read only to hash it, when "
-                "the project or an earlier movie of the run has its size)"
+                f"the project or an earlier movie of the run has its size{reader})"
             )
         lines = [header]
         lines.extend(f"  {m.files_text} -> {m.output}  [{m.action}]" for m in self.movies)
@@ -531,9 +538,13 @@ def plan(request: BatchRequest) -> BatchPlan:
         appending = any(
             m.action == "will be appended" or m.action.startswith("new project") for m in movies
         )
-        project_stages = describe_project_stages(
-            into, idealize=request.idealize, appending=appending
-        )
+        if all(refusal is not None for refusal in refusals):
+            # No movie reaches the project, so the run corrects and idealizes nothing.
+            project_stages = "will not run: every movie fails the reader check (--adapter)"
+        else:
+            project_stages = describe_project_stages(
+                into, idealize=request.idealize, appending=appending
+            )
     settings = ", ".join(
         (
             f"policy={request.policy}",
@@ -563,6 +574,7 @@ def plan(request: BatchRequest) -> BatchPlan:
         sidecar=_sidecar_status(supervision),
         into=into,
         project_stages=project_stages,
+        adapter=request.adapter,
     )
 
 

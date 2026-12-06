@@ -16,6 +16,7 @@ colocalization rules keep different counts (3 and 4).
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -109,9 +110,38 @@ def _touch(*paths: Path) -> None:
 def test_a_pair_is_sorted_among_the_movies_by_its_donor(tmp_path) -> None:
     b, c, d, z = (tmp_path / n for n in ("b.tif", "c.tif", "d.tif", "z.tif"))
     _touch(b, c, d, z)
-    entries = expand_inputs(["b.tif", "d.tif"], ["c.tif", "z.tif"], root=tmp_path)
+    entries = expand_inputs(["b.tif", "d.tif"], [str(c), str(z)], root=tmp_path)
     assert entries == ((b, None), (c, z), (d, None))
-    assert expand_inputs([], ["c.tif", "z.tif"], root=tmp_path) == ((c, z),)
+    assert expand_inputs([], [str(c), str(z)], root=tmp_path) == ((c, z),)
+
+
+def test_the_root_is_the_folder_of_the_movies_and_not_of_the_pairs(tmp_path, monkeypatch) -> None:
+    """A recipe has read its pair paths from its folder already, so ``root`` is not joined
+    to them again: with a relative recipe folder that gave ``proj/proj/d.tif``."""
+    monkeypatch.chdir(tmp_path)
+    _touch(tmp_path / "proj" / "m.tif", tmp_path / "proj" / "d.tif", tmp_path / "proj" / "a.tif")
+    text = json.dumps(
+        {
+            "format": "tether-recipe",
+            "version": 1,
+            "steps": [
+                {
+                    "command": "batch",
+                    "version": 1,
+                    "fields": {"movies": ["m.tif"], "pairs": ["d.tif", "a.tif"], "out_dir": "o"},
+                }
+            ],
+        }
+    )
+    recipe = rc.recipe_from_text(text, folder="proj")
+    (step,) = recipe.steps
+    assert step.request.pairs == (str(Path("proj", "d.tif")), str(Path("proj", "a.tif")))
+    root = recipe.folder
+    entries = expand_inputs(step.batch_movies, step.request.pairs, root=root)
+    assert entries == (
+        (Path("proj", "d.tif"), Path("proj", "a.tif")),
+        (Path("proj", "m.tif"), None),
+    )
 
 
 @pytest.mark.parametrize(
@@ -125,13 +155,22 @@ def test_a_pair_is_sorted_among_the_movies_by_its_donor(tmp_path) -> None:
         ),
         ([], ["sub", "a.tif"], "the donor movie 'sub' of a movie pair is a folder"),
         ([], ["d.tif", "d.tif"], "the donor and acceptor movies of a pair are one file"),
+        ([], ["d.tif", "hard.tif"], "the donor and acceptor movies of a pair are one file"),
         ([], ["d.tif", "a.tif", "e.tif", "a.tif"], "'a.tif' is the acceptor movie of a pair and"),
         (["d.tif"], ["d.tif", "a.tif"], "'d.tif' is the donor movie of a pair and also the movie"),
     ],
-    ids=["odd", "missing", "folder", "one-file", "two-pairs", "also-a-movie"],
+    ids=["odd", "missing", "folder", "one-file", "hard-link", "two-pairs", "also-a-movie"],
 )
-def test_a_pair_that_is_not_two_new_files_is_refused(tmp_path, movies, pairs, message) -> None:
+def test_a_pair_that_is_not_two_new_files_is_refused(
+    tmp_path, monkeypatch, movies, pairs, message
+) -> None:
+    monkeypatch.chdir(tmp_path)  # a pair path is read from the working folder
     _touch(tmp_path / "d.tif", tmp_path / "a.tif", tmp_path / "e.tif", tmp_path / "sub" / "m.tif")
+    try:
+        os.link(tmp_path / "d.tif", tmp_path / "hard.tif")  # another path of the same file
+    except OSError:
+        if "hard.tif" in pairs:
+            pytest.skip("this file system makes no hard link")
     with pytest.raises(MovieArgumentError, match=message):
         expand_inputs(movies, pairs, root=tmp_path)
 
@@ -304,13 +343,54 @@ def test_adapter_fails_the_movie_another_reader_opens_and_the_run_goes_on(
     assert not (out / "a_other.tether").exists()
 
 
-def test_adapter_checks_both_files_of_a_pair(tmp_path, pair, capsys) -> None:
+def test_adapter_checks_both_files_of_a_pair(tmp_path, pair, nd2, capsys) -> None:
     out = tmp_path / "out"
     assert _batch("--pair", *pair, "-d", out, "--no-idealize", "--adapter", "ND2") == 1
     report = capsys.readouterr().out
     assert "m_010_donor.tif is opened by the TIFF reader, not ND2" in report
     assert not (out / "m_010_donor.tether").exists()
+    # The reader accepts the donor and refuses the acceptor: the acceptor is checked too.
+    mixed = ["--pair", pair[0], nd2, "-d", out, "--no-idealize", "--adapter", "TIFF"]
+    refusal = "a_other.nd2 is opened by the ND2 reader, not TIFF"
+    assert _batch(*mixed, "--dry-run") == 0
+    assert f"[will fail: {refusal}" in capsys.readouterr().out
+    assert _batch(*mixed) == 1
+    assert f"extract=failed({refusal}" in capsys.readouterr().out
+    assert not (out / "m_010_donor.tether").exists()
     assert _batch("--pair", *pair, "-d", out, "--no-idealize", "--adapter", "TIFF") == 0
+
+
+def test_the_reader_check_comes_before_the_destination_claim(tmp_path, single, capsys) -> None:
+    """With ``--overwrite --policy fail`` the run claims the destination before it reads the
+    checkpoint; the reader check comes first, so the run gives the dry run's reason."""
+    from tether.project import lock
+
+    out = tmp_path / "out"
+    assert _batch(single, "-d", out, "--no-idealize") == 0
+    capsys.readouterr()
+    argv = [single, "-d", out, "--no-idealize", "--overwrite", "--policy", "fail"]
+    held = lock.acquire(out / "single.tether")  # another writer holds the project
+    try:
+        assert _batch(*argv, "--adapter", "ND2") == 1
+        report = capsys.readouterr().out
+        assert "extract=failed(single.tif is opened by the TIFF reader, not ND2" in report
+        assert "held by" not in _summary_line(report, "single")
+    finally:
+        lock.release(out / "single.tether", held)
+
+
+def test_a_run_whose_every_movie_the_reader_refuses_runs_no_project_stage(
+    tmp_path, single, capsys
+) -> None:
+    project = tmp_path / "experiment.tether"
+    argv = [single, "--into", project, "--no-idealize", "--adapter", "ND2"]
+    assert _batch(*argv, "--dry-run") == 0
+    planned = capsys.readouterr().out
+    assert "Project: will not run: every movie fails the reader check (--adapter)" in planned
+    assert "the start of each file to check its reader" in planned
+    assert _batch(*argv) == 1
+    assert "correct=blocked" in _summary_line(capsys.readouterr().out, "single")
+    assert not project.exists()
 
 
 def test_with_into_the_first_movie_the_reader_accepts_creates_the_project(

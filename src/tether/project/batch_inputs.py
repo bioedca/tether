@@ -322,8 +322,10 @@ def expand_inputs(
     ([`expand_movie_arguments`][]) with ``None``, or the donor and the acceptor movie of a
     pair. ``pairs`` holds the files of each pair in turn, the donor first, as the repeated
     ``--pair DONOR ACCEPTOR`` gives them. Each is one file, used as it is: a pair is never a
-    folder or a pattern. The list is sorted by the path of the movie, the donor for a pair,
-    as the movies alone are.
+    folder or a pattern. ``root`` is the folder of relative ``arguments`` only; a relative
+    pair path is read from the working folder, since a recipe has already read its pair
+    paths from its own folder, as it reads every path field. The list is sorted by the
+    path of the movie, the donor for a pair, as the movies alone are.
 
     Raises
     ------
@@ -345,7 +347,7 @@ def expand_inputs(
     for donor, acceptor in zip(pairs[::2], pairs[1::2], strict=True):
         files: list[Path] = []
         for role, argument in (("donor", donor), ("acceptor", acceptor)):
-            path = root / argument
+            path = Path(argument)
             try:
                 if not path.is_file():
                     what = "a folder" if path.is_dir() else "not a movie file"
@@ -356,9 +358,14 @@ def expand_inputs(
                         "names two movie files"
                     )
                 key = _identity(path)
+                # Two names of one file (a link, or a hard link, which has a path of its
+                # own) are one channel, as extraction finds with os.path.samefile.
+                same = bool(files) and (
+                    key == _identity(files[0]) or os.path.samefile(path, files[0])
+                )
             except OSError as exc:
                 raise MovieArgumentError(f"cannot read movie {argument!r}: {exc}") from exc
-            if files and key == _identity(files[0]):
+            if same:
                 raise MovieArgumentError(
                     f"the donor and acceptor movies of a pair are one file ({argument!r}); "
                     "a movie pair is two files"

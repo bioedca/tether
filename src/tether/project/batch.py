@@ -1441,7 +1441,11 @@ def run_batch(
             # `rec.record()` must not abort the queue; it is caught here so the loop
             # continues to the next movie (§7.11 "isolate each movie").
             try:
-                if overwrite and policy == POLICY_FAIL:
+                # The reader check comes first (#1609): a movie that another reader opens
+                # than --adapter names fails before the destination is claimed or its
+                # checkpoint read, so the run fails it for the reason the dry run gives.
+                refused = _refused_reader(job)
+                if overwrite and policy == POLICY_FAIL and refused is None:
                     from tether.project import lock as destination_lock_module  # noqa: PLC0415
 
                     try:
@@ -1523,6 +1527,7 @@ def run_batch(
                     overwrite=overwrite,
                     runner=_extract,
                     ownership_guard=ownership_guard,
+                    refused=refused,
                 )
                 if extract_ok:
                     # Advisory (#646): reading or reporting the check must never cost the
@@ -1663,11 +1668,15 @@ def _do_extract(
     overwrite: bool,
     runner: Callable[..., Any],
     ownership_guard: Callable[[], None] | None = None,
+    refused: str | None = None,
 ) -> bool:
-    """Run (or skip) the extract stage; returns whether it is satisfied."""
+    """Run (or skip) the extract stage; returns whether it is satisfied.
+
+    ``refused`` is the reason ``_refused_reader`` gave for the job, which the caller
+    checks before it claims the destination.
+    """
     # A movie that another reader opens than --adapter names is refused first, before its
     # checkpoint is read; its output, which may hold an earlier run's work, is left as is.
-    refused = _refused_reader(job)
     if refused is not None:
         rec.canonical_write_safe = False
         return rec.record(STAGE_EXTRACT, STATUS_FAILED, error=refused).ok
