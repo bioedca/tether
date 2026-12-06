@@ -14,10 +14,12 @@ check first. A head merged directly while it carries the queue's `success` is no
 Nor is a head merged onto a `main` that moved before the merge call (see [the merge](#the-merge)).
 One bad pull request delays only the ones behind it.
 
-In `observe` mode the queue tests candidates and prints a plan, and writes
-no status, comment, label or merge. In `on` mode it also judges the candidates, merges the front of
-the train and removes a pull request that cannot merge. The queue tolerates a `main` that
-moves without it, and builds the train again from the new `main`.
+In `observe` mode the queue tests candidates and prints a plan, and its reconcile writes no status,
+comment, label or merge. The one comment it writes in `observe` mode is the reply to a
+[join by comment](#the-join-by-comment), which answers the join and not the reconcile. In `on` mode
+it also judges the candidates, merges the front of the train and removes a pull request that cannot
+merge. The queue tolerates a `main` that moves without it, and builds the train again from the new
+`main`.
 
 **The contract sends every pull request to `main` through the queue** (ADR-0159). Once the ruleset
 requires the status `merge-queue`, a direct merge of a head the queue has not passed is refused. A
@@ -88,18 +90,32 @@ ignores the comment and writes no reply, and nothing tells the session it did no
 session joins by the dispatch above.
 
 **Only `bioedca` joins by comment.** The workflow checks both the login and the account id
-(131809205), since a login can be renamed and then taken. Any account can comment, so a token-free
-job, `screen`, checks the author first. For another account it fails and says why on the run page.
-It writes no reply, so a stranger can never make the App write.
+(131809205), since a login can be renamed and then taken. Any account can comment, so the first
+job, `mode`, checks the author in its condition (#1688).
 
-Only after `screen` passes does the job that holds the App key run. It checks the same identity
-again. A stranger's comment starts no reconcile either.
+Another account's command ends the run there, like any other comment. No runner starts and no run
+fails. The cost is that the run page shows only skipped jobs, and not why. The queue writes no
+reply to it, so a stranger can never make the App write.
 
-For the maintainer's comment, the queue replies on the pull request with the outcome. The reply
-names the head it joined at, or the reason it refused and a link to the run. A cloud session cannot
-read the run, so the reply is where it learns the outcome. The reasons are those of a `join`, such
-as a head other than the current head of the pull request. The comment adds its own: no head or one
-that is not 40-hex, no fenced block or one not closed, or an empty message.
+Two more checks follow for the maintainer's comment. A token-free job, `screen`, checks the author
+again with the script. Only after it passes does the job that holds the App key run, and that job
+checks the same identity a third time. A stranger's comment starts no reconcile either.
+
+For the maintainer's comment, the queue replies on the pull request with the outcome, in `observe`
+mode as in `on` mode. The reply names the head it joined at, or the reason it refused and a link to
+the run. A cloud session cannot read the run, so the reply is where it learns the outcome. The
+reasons are those of a `join`, such as a head other than the current head of the pull request. The
+comment adds its own: no head or one that is not 40-hex, no fenced block or one not closed, or an
+empty message.
+
+**A lost reply can be asked for again** (#1688). The queue writes the request before the reply.
+GitHub may refuse the reply, or the connection may drop while GitHub answers. Either way the join
+stands and the run goes on to its reconcile.
+
+To get the reply, post the same command again. A command whose head and squash message are those of
+the request already recorded is answered `Already joined the merge queue at <head>` and changes
+nothing. A command that differs from the recorded request in either is refused as a duplicate, as a
+second dispatched `join` is. To change the head or the message, `leave` first.
 
 ## The train and a candidate
 
@@ -298,8 +314,8 @@ prints the plan in the step summary. It is never cancelled, and a newer waiting 
 every request, so no request is lost. The repository variable `MERGE_QUEUE_MODE` is `off` (or not
 set), `observe` or `on`. Off ends the run before any write.
 
-A join command in a pull request comment starts a run too. Every other comment ends its run in the
-first job.
+The maintainer's join command in a pull request comment starts a run too. Every other comment ends
+its run in the first job, a join command from another account included.
 
 The workflow never runs code from a pull request. It writes as a private GitHub App, because an
 event that `GITHUB_TOKEN` causes starts no run, and only `main` can read the App key.
@@ -308,7 +324,8 @@ event that `GITHUB_TOKEN` causes starts no run, and only `main` can read the App
 
 The App's install permissions are only what `on` mode needs. The token of each run asks for less.
 A `join`, a `leave` and every `observe` run ask only for Contents and Workflows write and Pull
-requests read. A join by comment asks for Pull requests write as well, for its reply.
+requests read. A join by comment asks for Pull requests write as well, for its reply, in either
+mode.
 
 | Permission | Access | The calls that need it |
 |---|---|---|

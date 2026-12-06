@@ -2,10 +2,11 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Record merge-queue requests, build the train of candidates and merge it (#1266, #1268).
 
-It runs on bare runner Python (ADR-0135). In ``observe`` mode it writes only request refs and
-candidate branches. In ``on`` mode the reconcile also judges the candidates, merges the front of
-the train, removes a pull request that cannot merge and writes the statuses, comments and label.
-The reconcile is the one owner of every write but the request ref: a ``leave`` deletes only that.
+It runs on bare runner Python (ADR-0135). In ``observe`` mode it writes only request refs,
+candidate branches and the reply to a join comment. In ``on`` mode the reconcile also judges the
+candidates, merges the front of the train, removes a pull request that cannot merge and writes the
+statuses, comments and label. The reconcile is the one owner of every write but the request ref
+and that reply: a ``leave`` deletes only the request ref.
 
 Before it merges or removes, the reconcile *takes* the request (#1480): one atomic push deletes the
 request ref, if it still holds the request the pass read, and creates a pending ref that records
@@ -17,6 +18,7 @@ tree with that candidate's, whichever run made the merge (#1564).
 
 A pull request comment from the maintainer can also join (#1679), because a cloud session cannot
 start a workflow: ``screen`` checks the author without a token, and ``comment`` joins and replies.
+The same command again, at the same head with the same message, is answered again (#1688).
 """
 
 from __future__ import annotations
@@ -106,6 +108,10 @@ class QueueError(RuntimeError):
 
 class Refused(Exception):
     """``join`` declined a pull request, and the message is the reason."""
+
+
+class Duplicate(Refused):
+    """``join`` declined because the pull request already has a request."""
 
 
 @dataclass(frozen=True)
@@ -333,6 +339,20 @@ class GitHub:
             return False
         raise QueueError(f"GitHub did not create {ref} (HTTP 422) and the ref does not exist")
 
+    def request_of(self, number: int) -> tuple[str, str] | None:
+        """Return ``(pinned head, squash message)`` of the request of ``number``, or ``None``."""
+        path = f"/git/ref/{REQUEST_PREFIX.removeprefix('refs/')}{number}"
+        status, ref = self._call("GET", path, accept=(200, 404))
+        if status == 404:
+            return None
+        commit = (ref.get("object") or {}).get("sha")
+        if not isinstance(commit, str):
+            raise QueueError(f"GitHub returned no commit for {REQUEST_PREFIX}{number}")
+        match self._call("GET", f"/git/commits/{commit}")[1]:
+            case {"parents": [{"sha": str() as head}], "message": str() as message}:
+                return head, message.rstrip("\n")
+        raise QueueError(f"{REQUEST_PREFIX}{number} is not a merge-queue request (one parent)")
+
     def delete_ref(self, ref: str) -> bool:
         """Delete ``ref`` (``refs/...``). ``False`` means it did not exist."""
         if self._call("DELETE", f"/git/{ref}", accept=(204, 404, 422), expect=None)[0] == 204:
@@ -503,7 +523,7 @@ def join(github: GitHub, number: int, head: str, message: str) -> None:
     if pull["head"]["sha"] != head:
         raise Refused(f"the head of #{number} is {pull['head']['sha']}, not {head}")
     if not github.create_request(number, head, message):
-        raise Refused(f"#{number} already has a request")
+        raise Duplicate(f"#{number} already has a request")
 
 
 def leave(github: GitHub, number: int) -> dict[str, bool]:
@@ -559,12 +579,24 @@ def screen(author: str, author_id: str) -> None:
 
 
 def _reply(github: GitHub, number: int, body: str) -> bool:
-    """Write the answer to a join comment. A failed write does not undo the join or the refusal."""
+    """Write the answer to a join comment. A failed write does not undo the join or the refusal.
+
+    The request is recorded before the reply, so a reply that GitHub refuses, or whose answer is
+    cut off or lost (#1688), returns ``False`` and the run goes on to its reconcile.
+    """
     try:
         github.comment(number, body)
-    except QueueError:
+    except (QueueError, OSError, http.client.HTTPException):
         return False
     return True
+
+
+def _recorded(github: GitHub, number: int) -> tuple[str, str] | None:
+    """Return the head and message the request of ``number`` records, or ``None`` when unread."""
+    try:
+        return github.request_of(number)
+    except (QueueError, OSError, http.client.HTTPException):
+        return None
 
 
 def join_by_comment(
@@ -575,11 +607,22 @@ def join_by_comment(
     A refusal is answered there too, with the reason, and then raised: a cloud session that posted
     the comment cannot read the workflow run, so the reply is where it learns the outcome. A comment
     by anyone else gets no reply, so that no stranger can make the App write.
+
+    A command whose head and message are those of the request already recorded is answered as a
+    join again and changes nothing, so a reply that was lost can be asked for again (#1688). One
+    that differs, or whose recorded request cannot be read, is refused as a duplicate.
     """
     screen(author, author_id)
     try:
         head, message = parse_command(body)
-        join(github, number, head, message)
+        try:
+            join(github, number, head, message)
+        except Duplicate:
+            if _recorded(github, number) != (head, message):
+                raise
+            said = f"Already joined the merge queue at `{head}`, with this squash message."
+            replied = _reply(github, number, said)
+            return {"joined": number, "head": head, "already": True, "replied": replied}
     except Refused as refusal:
         said = f"The merge queue refused this join: {refusal}."
         if url := run_url():

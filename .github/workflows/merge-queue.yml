@@ -1,10 +1,11 @@
 # SPDX-FileCopyrightText: 2026 The Tether Authors <bioedca@u.northwestern.edu>
 # SPDX-License-Identifier: GPL-3.0-or-later
 # merge-queue (#1267, #1268, ADR-0135, docs/maintainers/merge-queue.md): MERGE_QUEUE_MODE off ends
-# the run in `mode`; observe builds the `mq/pr-N` candidates and writes no status, comment, label
-# or merge; on also judges the candidates, merges the front of the train and removes. The App
-# token writes, because an event GITHUB_TOKEN causes starts no run. A join can also come from a
-# pull request comment by the maintainer (#1679), since a cloud session cannot dispatch.
+# the run in `mode`; observe builds the `mq/pr-N` candidates and its reconcile writes no status,
+# comment, label or merge; on also judges the candidates, merges the front of the train and
+# removes. The App token writes, because an event GITHUB_TOKEN causes starts no run. A join can
+# also come from a pull request comment by the maintainer (#1679), since a cloud session cannot
+# dispatch; its reply is a comment in either mode (#1688).
 name: merge-queue
 
 on:
@@ -33,11 +34,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}
-    # Every comment on every issue starts this workflow; only a join command on a pull request
-    # goes past here.
+    # Every comment on every issue starts this workflow; only the maintainer's join command on a
+    # pull request goes past here, so another account's command allocates no runner (#1688).
     if: >-
       ${{ github.event_name != 'issue_comment' || (github.event.issue.pull_request &&
-      startsWith(github.event.comment.body, '/merge-queue join')) }}
+      startsWith(github.event.comment.body, '/merge-queue join') &&
+      github.event.comment.user.login == 'bioedca' && github.event.comment.user.id == 131809205) }}
     outputs:
       mode: ${{ steps.mode.outputs.mode }}
     steps:
@@ -69,8 +71,9 @@ jobs:
 
   screen:
     needs: mode
-    # Any account can comment, so this job holds no secret, makes no token and calls no API. It
-    # refuses an author other than the maintainer, failing and saying why on the run page.
+    # It holds no secret, makes no token and calls no API, and checks the author again with the
+    # script: an author other than the maintainer fails it and the run page says why. The `mode`
+    # filter already ends such a comment, so this refusal is reached only if that filter changes.
     if: >-
       ${{ (needs.mode.outputs.mode == 'observe' || needs.mode.outputs.mode == 'on') &&
       github.event_name == 'issue_comment' }}

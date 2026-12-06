@@ -161,6 +161,10 @@ class World:
         if (method, path) == ("GET", "/git/ref/heads/main"):
             sha = _git(self.origin, "rev-parse", "main")
             return 200, json.dumps({"ref": "refs/heads/main", "object": {"sha": sha}}).encode()
+        if method == "GET" and (found := re.fullmatch(r"/git/ref/(merge-queue/pr-\d+)", path)):
+            if not (sha := self.origin_ref(f"refs/{found[1]}")):
+                return 404, b"{}"
+            return 200, json.dumps({"ref": f"refs/{found[1]}", "object": {"sha": sha}}).encode()
         if (method, path) == ("GET", "/rules/branches/main?per_page=100"):
             if self.contexts is None:
                 return 500, b"{}"
@@ -203,7 +207,12 @@ class World:
             return (200, json.dumps(pull).encode()) if pull else (404, b"{}")
         if method == "GET" and (found := re.fullmatch(r"/git/commits/([0-9a-f]{40})", path)):
             tree = _git(self.origin, "rev-parse", f"{found[1]}^{{tree}}")
-            return 200, json.dumps({"tree": {"sha": tree}}).encode()
+            shown = _git(self.origin, "show", "-s", "--format=%P%x00%B", found[1])
+            parents, message = shown.split("\x00", 1)
+            commit = {"tree": {"sha": tree}, "message": message + "\n"}  # git ends it with one
+            return 200, json.dumps(
+                commit | {"parents": [{"sha": p} for p in parents.split()]}
+            ).encode()
         if (method, path) == ("POST", "/git/commits"):
             self.clock += 1  # GitHub stamps the commit; each request is one second later
             when = {"GIT_COMMITTER_DATE": f"@{_EPOCH + self.clock} +0000"}
@@ -442,6 +451,102 @@ def test_a_failed_reply_does_not_undo_the_join(world: World) -> None:
     assert report["replied"] is False and world.origin_ref("refs/merge-queue/pr-7")
 
 
+class _Answer:
+    """What ``urlopen`` returns; reading it raises ``error`` when one is given."""
+
+    def __init__(self, status: int, body: bytes, error: Exception | None = None) -> None:
+        self.status, self._body, self._error = status, body, error
+
+    def __enter__(self) -> _Answer:
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        return None
+
+    def read(self) -> bytes:
+        if self._error is not None:
+            raise self._error
+        return self._body
+
+
+@pytest.mark.parametrize(
+    "error",
+    [http.client.IncompleteRead(b'{"id": 1'), ConnectionResetError(), TimeoutError()],
+    ids=["truncated", "reset", "timeout"],
+)
+def test_a_reply_cut_off_after_the_request_write_still_joins(
+    world: World,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    error: Exception,
+) -> None:
+    """#1688: GitHub saved the reply and its answer is cut off. The join and a refusal stand."""
+    head = world.pull(7, {"a.txt": "a\n"})
+
+    def urlopen(request, timeout: float) -> _Answer:
+        method, url = request.get_method(), request.full_url
+        status, body = world.transport(method, url, request.data)
+        assert status < 300, (method, url, status)
+        if method == "POST" and url.endswith("/issues/7/comments"):
+            assert world.origin_ref("refs/merge-queue/pr-7"), "the request is written first"
+            return _Answer(status, body, error)
+        return _Answer(status, body)
+
+    monkeypatch.setattr(mq.urllib.request, "urlopen", urlopen)
+    github = mq.GitHub(REPO, mq.urllib_transport(None))
+    body = tmp_path / "body"
+    asked = ["--repo", REPO, "comment", "--pr", "7", "--author", _ME[0], "--author-id", _ME[1]]
+    asked += ["--body-file", str(body)]
+    body.write_text(_command(head=head), encoding="utf-8")
+    capsys.readouterr()
+    assert mq.main(asked, github=github) == 0
+    assert json.loads(capsys.readouterr().out) == {"joined": 7, "head": head, "replied": False}
+    assert world.origin_ref("refs/merge-queue/pr-7") and len(world.comments) == 1
+
+    body.write_text(_command(), encoding="utf-8")  # another head: refused, and the reply is cut
+    assert mq.main(asked, github=github) == 3
+    assert len(world.comments) == 2
+
+
+def test_a_repeated_join_comment_is_answered_again_and_a_different_one_refused(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#1688: the same command again repeats a lost answer and records nothing new."""
+    head = world.pull(7, {"a.txt": "a\n"})
+    world.comment_failures.append("fail")
+    assert mq.join_by_comment(world.github, 7, *_ME, _command(head=head))["replied"] is False
+    request, world.comments = world.origin_ref("refs/merge-queue/pr-7"), []
+
+    report = mq.join_by_comment(world.github, 7, *_ME, _command(head=head))
+    assert report == {"joined": 7, "head": head, "already": True, "replied": True}
+    said = f"Already joined the merge queue at `{head}`, with this squash message."
+    assert world.comments == [(7, said)]
+    assert world.origin_ref("refs/merge-queue/pr-7") == request
+
+    with pytest.raises(mq.Refused, match="#7 already has a request"):
+        mq.join_by_comment(world.github, 7, *_ME, _command(head=head, message="feat: other"))
+    assert "refused this join: #7 already has a request." in world.comments[-1][1]
+    monkeypatch.setattr(world.github, "request_of", Mock(side_effect=mq.QueueError("unread")))
+    with pytest.raises(mq.Refused, match="#7 already has a request"):
+        mq.join_by_comment(world.github, 7, *_ME, _command(head=head))
+    assert world.origin_ref("refs/merge-queue/pr-7") == request
+
+
+@pytest.mark.parametrize(
+    "replies",
+    [
+        [(200, b"{}")],
+        [(200, b'{"object": {"sha": "c"}}'), (200, b'{"parents": [], "message": ""}')],
+    ],
+    ids=["no-commit", "no-parent"],
+)
+def test_a_request_ref_that_records_no_request_is_an_error(replies: list) -> None:
+    assert mq.GitHub(REPO, Mock(return_value=(404, b"{}"))).request_of(7) is None
+    with pytest.raises(mq.QueueError):
+        mq.GitHub(REPO, Mock(side_effect=replies)).request_of(7)
+
+
 def test_screen_and_comment_exit_codes_and_the_summary_of_a_refusal(
     world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -460,7 +565,9 @@ def test_screen_and_comment_exit_codes_and_the_summary_of_a_refusal(
     asked = ["comment", "--pr", "7", "--author", "bioedca", "--author-id", "131809205"]
     asked += ["--body-file", str(body)]
     assert main_exit(world, *asked) == 0
-    assert main_exit(world, *asked) == 3  # the second join of the same pull request loses
+    assert main_exit(world, *asked) == 0  # the same command again repeats the answer (#1688)
+    body.write_text(_command(head=head, message="feat: other"), encoding="utf-8")
+    assert main_exit(world, *asked) == 3  # another join of the same pull request loses
     assert "comment refused: #7 already has a request" in summary.read_text(encoding="utf-8")
 
 
