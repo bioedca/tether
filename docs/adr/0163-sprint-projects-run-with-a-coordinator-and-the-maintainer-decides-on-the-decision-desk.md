@@ -167,6 +167,13 @@ marker; that is a binding mismatch and is asked again. `claim.py`'s eligibility 
 
 - `AGENTS.md` §Sprint projects and the Decision Desk carries the operative rules, and
   [`docs/agents/sprints.md`](../agents/sprints.md) the coordinator's procedure.
+- [#1686](https://github.com/bioedca/tether/issues/1686) settled three gaps of this record in
+  `docs/agents/sprints.md`: how a charter merge names its desk answer and what a change to the
+  charter or its end does to queued pull requests (§Merging), how an answer is confirmed as the
+  maintainer's (§Whose answer it is), and how a marker is withdrawn when its answer is superseded
+  (§Withdrawing a marker). The desk enforces the no-agent-answers rule only while its own setting
+  keeps an agent's account from writing `answers`; where it does not, `AGENTS.md`'s rule is what
+  keeps that account's agents from answering, as it already is on the maintainer's own account.
 - The plan this implements: [Tether sprint projects plan](https://claude.ai/artifact/Lt66U4SAuKDhjS5fzqU8Bz),
   section "Sprint 0: projects kit".
 - The number: ADR-0162 was reserved as `refs/adr-reservations/0162` by #1673 and never merged. This
