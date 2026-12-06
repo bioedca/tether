@@ -407,6 +407,22 @@ def test_a_destination_that_is_not_a_project_is_a_one_line_failure(
     assert project.read_bytes() == before
 
 
+def test_a_project_that_cannot_take_a_movie_still_skips_one_it_holds(
+    tmp_path: Path, capsys
+) -> None:
+    first, second = _movie(tmp_path / "a.tif"), _movie(tmp_path / "b.tif", gain=300.0)
+    project = tmp_path / "exp.tether"
+    assert _import(str(first), "--into", str(project)) == 0
+    with h5py.File(project, "a") as f:
+        del f["patches/donor"]  # its rows no longer stay aligned with /molecules
+    capsys.readouterr()
+    assert _import(str(first), str(second), "--into", str(project)) == 1
+    out = capsys.readouterr().out
+    assert "Skipped a.tif: already in" in out
+    assert "Not imported b.tif: cannot append to exp.tether:" in out
+    assert "no /patches/donor" in out
+
+
 def test_an_empty_project_takes_a_movie(tmp_path: Path, capsys) -> None:
     from tether.io.schema import create_project
 

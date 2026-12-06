@@ -212,20 +212,23 @@ def _check(request: ImportRequest) -> None:
 
 
 def _refuse_non_project(project: Path) -> None:
-    """Refuse an existing ``project`` that the core's append refuses, with its words (#1662).
+    """Refuse an existing ``project`` that is not a project this app opens (#1662).
 
-    The check is the core's own, read-only, so a file that is not a project (not HDF5, no
-    ``.tether`` marker, a newer schema, misaligned layers) fails with the line
+    The check is the first one the core's append makes, read-only, so a file that is not
+    HDF5, has no ``.tether`` marker or a part of its skeleton missing, or is newer than
+    this app fails with the line
     [`add_movie_to_project`][tether.project.extract.add_movie_to_project] gives. It runs
     before the file's tables are read and before its writer lock is taken, so such a file
-    gets no lock file beside it.
+    gets no lock file beside it. A project that cannot take another movie (layers that
+    are not aligned with ``/molecules``) passes: a movie it holds is still skipped, and
+    the core's append refuses any other under the lock.
     """
-    from tether.imaging.extract import assert_appendable  # noqa: PLC0415
+    from tether.io.schema import assert_is_compatible_project  # noqa: PLC0415
     from tether.project.extract import ExtractionError  # noqa: PLC0415
 
     try:
-        assert_appendable(project)
-    except Exception as exc:  # as the core's append: whatever it refuses, it refuses here
+        assert_is_compatible_project(project)
+    except Exception as exc:  # as the core's append, which wraps the same check
         raise ExtractionError(f"cannot append to {project.name}: {exc}") from exc
 
 
