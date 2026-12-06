@@ -13,6 +13,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import typing
 from pathlib import Path
 from typing import ClassVar
 
@@ -25,9 +26,9 @@ from tether.project import approvals
 from tether.project.core import Project
 from tether.project.jobs import JobState, read_jobs
 from tether.project.lock import user_lock_dir
-from tether.services import ExtractRequest, IdealizeRequest, registry
+from tether.services import ExtractRequest, IdealizeRequest, ReextractRequest, registry
 from tether.services import recipe as rc
-from tether.services.base import Request
+from tether.services.base import Request, RequestError, request_from_mapping
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_extract_cli import _make_movie  # noqa: E402, PLC2701 - the synthetic movie
@@ -73,6 +74,65 @@ def test_a_written_recipe_holds_paths_relative_to_its_folder_and_reads_back(tmp_
     fields = json.loads(path.read_text(encoding="utf-8"))["steps"][0]["fields"]
     assert fields["movie"] == "in/m.tif" and fields["output"] == "m.tether"
     assert [s.request for s in rc.read_recipe(path).steps] == requests
+
+
+# --- a recipe from a newer Tether (#1619) -----------------------------------------------------
+
+#: The request fields that #1611 added; a Tether from before it has none of them.
+_ADDED_BY_1611 = {"extract": ("acceptor_movie", "adapter"), "reextract": ("acceptor_movie",)}
+
+
+def _as_an_older_tether_reads(cls: type[Request], *added: str) -> type[Request]:
+    """The request class ``cls`` as a Tether from before the fields ``added`` defines it."""
+    hints = typing.get_type_hints(cls)
+    kept = [
+        (
+            f.name,
+            hints[f.name],
+            dataclasses.field(default=f.default, default_factory=f.default_factory),
+        )
+        for f in dataclasses.fields(cls)
+        if f.name not in added
+    ]
+    assert len(kept) == len(dataclasses.fields(cls)) - len(added)
+    return dataclasses.make_dataclass(
+        cls.__name__, kept, bases=(Request,), frozen=True, kw_only=True,
+        namespace={"COMMAND": cls.COMMAND, "VERSION": cls.VERSION},
+    )  # fmt: skip
+
+
+def test_a_recipe_from_a_newer_tether_is_refused_before_anything_runs(tmp_path, capsys) -> None:
+    # A field that this Tether does not know is refused, never ignored, also at its default.
+    # So a recipe that a newer Tether saved stops here, with the name of the field.
+    _make_movie(tmp_path, name="m.tif")
+    step = _step("extract", movie="m.tif", output="m.tether", a_later_option=None)
+    assert main(["run", str(_write(tmp_path, _recipe(step)))]) == 2
+    err = capsys.readouterr().err
+    assert "step 1: unknown field(s) for 'extract': ['a_later_option']" in err
+    assert not (tmp_path / "m.tether").exists()
+
+
+def test_a_saved_recipe_holds_the_new_fields_so_an_older_tether_refuses_it(tmp_path) -> None:
+    # Option (a) of the desk card decide-1619: the text form keeps every field (ADR-0100). A
+    # recipe saved now holds the pair and reader fields although no step uses them, and a
+    # Tether from before them refuses it by name rather than read it wrongly.
+    requests = [
+        ExtractRequest(movie=str(tmp_path / "m.tif"), output=str(tmp_path / "m.tether")),
+        ReextractRequest(project=str(tmp_path / "m.tether"), movie=str(tmp_path / "m.tif")),
+    ]
+    path = rc.write_recipe(tmp_path / "saved.json", requests)
+    assert [s.request for s in rc.read_recipe(path).steps] == requests
+    steps = json.loads(path.read_text(encoding="utf-8"))["steps"]
+    for step, request in zip(steps, requests, strict=True):
+        command, added = step["command"], _ADDED_BY_1611[step["command"]]
+        assert {name: step["fields"][name] for name in added} == dict.fromkeys(added)
+        older = _as_an_older_tether_reads(type(request), *added)
+        message = f"unknown field(s) for {command!r}: {sorted(added)}"
+        with pytest.raises(RequestError, match=re.escape(message)):
+            request_from_mapping(step, older)
+        # Without those fields the older reader reads the step, so they alone are refused.
+        rest = {k: v for k, v in step["fields"].items() if k not in added}
+        assert isinstance(request_from_mapping({**step, "fields": rest}, older), older)
 
 
 @pytest.mark.parametrize(
