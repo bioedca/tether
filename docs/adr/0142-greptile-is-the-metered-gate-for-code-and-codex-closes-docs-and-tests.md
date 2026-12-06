@@ -9,7 +9,9 @@ SPDX-License-Identifier: GPL-3.0-or-later
   where it names CodeRabbit as the metered gate, [ADR-0069](0069-one-metered-review-then-the-codex-close.md)
   (the optional Greptile review and the Greptile stand-in are retired) and
   [ADR-0099](0099-load-bearing-pull-requests-take-one-greptile-review.md) (its route test is
-  replaced); their other decisions govern unchanged
+  replaced); their other decisions govern unchanged; its 45-credit share for Tether is replaced by
+  [ADR-0163](0163-sprint-projects-run-with-a-coordinator-and-the-maintainer-decides-on-the-decision-desk.md)
+  with Tether's priority on the whole seat, the rest of this record governing unchanged
 - **Date:** 2026-11-24
 - **Deciders:** bioedca
 - **PRD anchor:** §12 (development & version-control protocol)

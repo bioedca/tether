@@ -64,6 +64,23 @@ binds nothing. **No agent writes an answer**, on its own account or on anyone's 
 that matches its card at every bound field is the maintainer's decision, and acting on it is not a
 judgement about the channel. One that does not match is not refused for ever: post a new card.
 
+## Whose answer it is
+
+Each answer records the viewer id of whoever gave it (`answeredBy`). The maintainer's id is the
+one the desk gives the account that owns it, the maintainer's own; a session on that account reads
+it as its own id (`db_whoami`). On another account, the coordinator confirms the id once in a chat
+session with the maintainer, by naming the id on an answer the maintainer confirms giving, and keeps
+it in the project's notes for its threads.
+
+Before acting on an answer, an agent checks that it carries that id. An answer with any other id
+binds nothing, whatever it says: the agent does not act on it and tells the maintainer, who can
+answer the card again.
+
+The check catches a mistaken or foreign answer; it does not prove who answered. Which accounts may
+write `answers` is the desk's own setting. Where that setting lets an agent's account write, and on
+the maintainer's own account, whose agents share the maintainer's id, the rule that no agent writes
+an answer is what keeps every answer the maintainer's.
+
 ## From an answer to a claim
 
 `claim.py` checks an approval marker on the issue, and that check does not change. After the
@@ -78,12 +95,60 @@ maintainer approves an issue or a charter on the desk, the coordinator, through 
 An issue whose title or body changed since the card was asked gets no marker. That is a binding
 mismatch, and the coordinator asks again at the new hash.
 
+## Withdrawing a marker
+
+A marker stands on the answer it cites. When the maintainer takes that answer back, by answering a
+newer version of its card or a later card about the same issue differently, or in a chat session,
+or when it turns out not to bind ([Whose answer it is](#whose-answer-it-is)), the coordinator
+withdraws the marker through `bioedca`:
+
+1. Remove `status:ready` and set `status:backlog`. `claim.py` refuses a claim on an issue that is
+   not `status:ready`, so no new claim succeeds from then on.
+2. Edit each comment on the issue whose marker rests on that answer: replace the marker with a line
+   naming the answer that superseded it (question id, version and time). Keep the comment, so the
+   approval and its withdrawal both stay on record. `claim.py` admits on any maintainer marker
+   that binds the current hash, so a marker left in place would admit the issue again as soon as
+   the label came back.
+3. If the issue is claimed, tell the thread that holds it. Its claim no longer rests on an
+   approval: it stops writing, takes its pull request out of the merge queue if it is queued, says
+   why on the pull request, and releases its claim as the `tether-worker` skill says. The pull
+   request stays open, as a draft, until the maintainer decides.
+4. If the superseding answer approves the issue at a new hash, post the new marker as above.
+
 ## Merging
 
 An approved charter authorizes merging each pull request that closes one of its issues, stays
 inside the fence and clears §Review at the head being merged. Three kinds still need their own desk
 card at the head: a §5 schema change, a new ADR, and the human sign-offs in §Review. Outside a
 charter, merge authority is per pull request, as before.
+
+**A charter merge names its answer.** The merge queue binds the reviewed head and nothing else, so
+the authority for a join is written down on GitHub before the join is made:
+
+- The coordinator records a charter's approval in a comment on the charter issue, through
+  `bioedca`: the answer's question id, version, time and viewer id (for an answer given in a chat
+  session, the session and the time), the charter's bound hash and each issue's.
+- The record of a join in the pull request names its authority: a link to that comment, the issue
+  the pull request closes, and the charter's hash as
+  `<py> .agents/bin/claim.py scope-hash --issue <charter>` reads it just before the join, which
+  must equal the bound one. Where a merge card was answered for the head, the record also names
+  that card's id, version and answer time. Outside a charter, it names the merge answer alone.
+
+**A change to the charter.** The approval binds the charter's hash, so an edit to its title or
+body, its issue list and fence included, ends the standing authority it gave. A charter changes only
+on a desk answer that binds the hash of the new body, as an issue's variant does, and that answer
+is the new version's approval. Before the edit is made, the coordinator sees that each pull request
+queued under the charter that the new version would not cover leaves the queue (a `leave`): one
+whose issue leaves the list, or that changes a path the new fence does not hold. It joins again
+only under an authority that covers it. A queued pull request the new version still covers stays.
+A `leave` that lands after the queue has taken the request changes nothing, so the coordinator
+confirms with the request refs that the pull request is out (`docs/maintainers/merge-queue.md`),
+and tells the maintainer if one merged anyway.
+
+**The end of a charter.** Its standing authority ends when the charter issue closes. Before closing
+it, the coordinator confirms that no pull request that joined under it is still queued: each has
+merged or left the queue. After that, a pull request of a returned issue merges only under a merge
+answer of its own.
 
 ## The review dashboard
 
