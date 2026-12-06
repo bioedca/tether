@@ -255,8 +255,9 @@ def test_a_pair_is_extracted_as_one_acquisition_and_resumes_from_its_checkpoint(
     assert expected.keys() == got.keys()
     for name in expected:
         assert np.array_equal(got[name], expected[name]), name
-    log = (out / "batch-log.jsonl").read_text(encoding="utf-8")
-    assert f"{d} + {a} -> {project}" in log
+    log = (out / "batch-log.jsonl").read_text(encoding="utf-8").splitlines()
+    details = [json.loads(line).get("detail") for line in log]  # JSON escapes "\\" paths
+    assert f"{d} + {a} -> {project}" in details
 
     # A second run finds the pair by the checksum of the pair, and skips it.
     capsys.readouterr()
