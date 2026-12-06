@@ -70,11 +70,19 @@ A needed file outside the fence is a desk question, never an edit.
 
 ## End a sprint
 
-A sprint ends when every charter issue is merged or returned, which may be early.
+A sprint ends when every charter issue is merged or returned, which may be early. It places its
+follow-ups before the charter closes ([`sprints.md`](../sprints.md) §Follow-ups).
 
 1. Return each unfinished issue to the pool with a note on the issue saying what was done.
-2. Post a sprint report on the charter issue and the desk: what merged, what returned, the reviews
-   spent against the budget.
-3. Close the charter issue, so the dashboard and the fence check stop counting it.
-4. Ask on the desk for the sprint map change that marks the sprint done.
-5. The maintainer archives the project. Archiving stops its threads and scheduled tasks.
+2. File the notes: open an issue for each finding that a thread deferred or only noted and that
+   has no issue yet, or keep the reason it is dropped for the report.
+3. Place the follow-ups: give each follow-up issue that is not in the charter a place, on a later
+   sprint's row of the [sprint map](sprint-map.md) or outside the waves with a reason. Open one
+   issue for the sprint map change that marks the sprint done and adds these placements, and post
+   one desk card that asks for its approval.
+4. Merge that sprint map change: a thread works the issue, and its pull request merges under a
+   merge answer of its own.
+5. Post a sprint report on the charter issue and the desk: what merged, what returned, each
+   follow-up with its place, the reviews spent against the budget.
+6. Close the charter issue, so the dashboard and the fence check stop counting it.
+7. The maintainer archives the project. Archiving stops its threads and scheduled tasks.

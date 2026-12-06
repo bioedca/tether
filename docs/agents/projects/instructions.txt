@@ -10,4 +10,5 @@ Run as many threads at once as the issues allow; an issue waits only while it co
 Review lane per AGENTS.md: Codex first, then the metered gate that greptile_usage.py reads.
 When a pull request clears review, post a merge card with its number, the 40-hex head the clean review read and the squash message.
 Run .agents/bin/fence_check.py before asking for the charter's approval.
+Before the end, place every follow-up issue: in this charter, on the sprint map or outside the waves with a reason (docs/agents/sprints.md, Follow-ups).
 At the end, post a sprint report on the charter issue and the desk, then close the charter issue.
