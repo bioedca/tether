@@ -1218,11 +1218,29 @@ def _check_json(movie: ImportedMovie) -> dict[str, object] | None:
     }
 
 
+def _printable_lines(lines: list[str]) -> list[str]:
+    """The lines of the ``tether import`` report or warnings, each escaped where not printable.
+
+    A file name reaches these lines in many places: the movie, a source's name and path, a
+    failure's error, the remedy for a swapped pair (which names both files) and the project.
+    A name may hold a line break or a terminal control sequence, which would split a line
+    in two or act on the terminal, so every line is escaped here, from one place, as
+    ``tether batch`` escapes a recorded movie name (#1616). A printable line is unchanged
+    (#1671). The warnings come here in both modes; the ``--json`` document does not, since
+    ``json.dumps`` escapes its names already.
+    """
+    from tether.project.batch import _printable  # noqa: PLC0415, PLC2701 - one escaping rule
+
+    return [_printable(line) for line in lines]
+
+
 def _import_warnings(result: ImportResult) -> list[str]:
     """The ``warning:`` lines of ``tether import`` for stderr (#1631).
 
     One for each appended movie whose donor-side check reads swapped, and one for each
-    whose registration is over its gate, worded as ``tether extract`` words them.
+    whose registration is over its gate, worded as ``tether extract`` words them. Each
+    line is escaped where it is not printable (``_printable_lines``, #1671), with
+    ``--json`` too.
     """
     lines = []
     for movie in result.imported:
@@ -1238,7 +1256,7 @@ def _import_warnings(result: ImportResult) -> list[str]:
             )
         if movie.donor_side_swapped:
             lines.append(f"warning: {name}: {movie.donor_side_note}.")
-    return lines
+    return _printable_lines(lines)
 
 
 def _import_json(result: ImportResult) -> dict[str, object]:
@@ -1274,7 +1292,10 @@ def _import_json(result: ImportResult) -> dict[str, object]:
 
 
 def _format_import(result: ImportResult) -> str:
-    """The text report of ``tether import``: each movie, its sources and its frame time."""
+    """The text report of ``tether import``: each movie, its sources and its frame time.
+
+    Each line is escaped where it is not printable (``_printable_lines``, #1671).
+    """
     lines = []
     for movie in result.imported:
         name = os.path.basename(movie.movie)
@@ -1306,7 +1327,7 @@ def _format_import(result: ImportResult) -> str:
             lines.append(f"  note: {movie.note}")
     for failure in result.failed:
         lines.append(f"Not imported {os.path.basename(failure.movie)}: {failure.error}")
-    return "\n".join(lines)
+    return "\n".join(_printable_lines(lines))
 
 
 def _run_import(args: argparse.Namespace) -> int:
