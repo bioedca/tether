@@ -252,6 +252,35 @@ def test_the_progress_bar_follows_the_download(qtbot, window, store, tmp_path) -
     qtbot.waitUntil(lambda: notice.mode == "confirm", timeout=3000)
 
 
+# --- no automatic update (M13) ----------------------------------------------------------
+
+
+def test_a_newer_release_starts_no_update_until_a_button_is_pressed(
+    qtbot, window, store, tmp_path, no_network
+) -> None:
+    """M13 "no automatic update": the offer alone downloads nothing and hands nothing off.
+
+    Everything that could start an update by itself — the check's queued result, a timer, a
+    deferred call — runs in the event loop, so the loop is run before and after the
+    assertions are read; the buttons are the only way in (#1670).
+    """
+    _allow(store)
+    steps = _Steps(tmp_path)
+    notice = _notice(window, store, steps)
+    notice.start()
+    assert notice.check_thread is not None
+    notice.check_thread.join(5)
+    qtbot.waitUntil(lambda: notice.shown_version is not None, timeout=2000)  # the result is in
+    for _ in range(2):
+        qtbot.wait(250)
+        assert steps.log == []  # no download, no verification, no hand-off
+        assert notice.install_thread is None
+        assert steps.quits == []
+        assert notice.install_offered  # the offer stands; only a press may take it
+    assert steps.folder is None and not (tmp_path / "download").exists()
+    assert no_network.attempts == []
+
+
 # --- no request without consent or a copy that can update -----------------------------
 
 

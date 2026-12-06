@@ -20,6 +20,7 @@ The real installers run through the same helper in ``packaging/scripts/upgrade_s
 
 from __future__ import annotations
 
+import ast
 import hashlib
 import importlib.util
 import os
@@ -400,6 +401,104 @@ def test_the_windows_helper_runs_under_windows_powershell_by_absolute_path():
     assert argv[argv.index("-InstallerArguments") + 1] == "/S /D=C:/x"
     assert argv[argv.index("-ExitTimeout") + 1] == str(EXIT_WAIT_TIMEOUT_S)
     assert argv[argv.index("-InstallTimeout") + 1] == str(INSTALL_TIMEOUT_S)
+
+
+# --- no in-place environment update (M13) -------------------------------------------------
+
+_PACKAGE_MANAGERS = frozenset({"conda", "mamba", "micromamba", "pip", "pip3"})
+_UPDATER_SOURCES = (
+    *sorted((_SRC / "tether" / "gui").glob("update_*.py")),
+    _SRC / "tether" / "services" / "updater.py",
+    _ASSETS / "update_handoff.sh",
+    _ASSETS / "update_handoff.ps1",
+)
+_DOCUMENTED = (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)
+
+
+def _program_words(path: Path) -> set[str]:
+    """The lower-cased words of ``path`` that could name a program it starts.
+
+    Python: the strings of its code, not its docstrings, and the modules it imports. A helper
+    script: every line but its comments. ``pip.exe`` and ``pip._internal`` give ``pip``, while
+    ``conda-meta``, the folder ``check_install`` looks for, stays one word.
+    """
+    text = path.read_text(encoding="utf-8")
+    if path.suffix == ".py":
+        tree = ast.parse(text)
+        docstrings = {
+            id(node.body[0].value)
+            for node in ast.walk(tree)
+            if isinstance(node, _DOCUMENTED) and node.body and isinstance(node.body[0], ast.Expr)
+        }
+        texts = [
+            node.value
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Constant)
+            and isinstance(node.value, str)
+            and id(node) not in docstrings
+        ]
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import | ast.ImportFrom):
+                texts += [alias.name for alias in node.names]
+                texts.append(getattr(node, "module", None) or "")
+    else:
+        text = re.sub(r"<#.*?#>", "", text, flags=re.DOTALL)
+        texts = [line for line in text.splitlines() if not line.lstrip().startswith("#")]
+    return {
+        part
+        for line in texts
+        for word in re.findall(r"[\w.-]+", line.lower())
+        for part in word.split(".")
+    }
+
+
+@pytest.mark.parametrize("platform", ["linux", "macos", "windows"])
+def test_the_updater_makes_no_in_place_environment_update(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, platform: str
+):
+    """M13 "no in-place environment update" (#1670).
+
+    No updater module and neither helper names a package manager as a program. The hand-off
+    starts one process, the helper, and gives it this platform's installer and nothing else;
+    no file of the installed copy has changed when it does.
+    """
+    assert all(path.is_file() for path in _UPDATER_SOURCES)
+    named = {
+        path.name: sorted(_program_words(path) & _PACKAGE_MANAGERS) for path in _UPDATER_SOURCES
+    }
+    assert named == dict.fromkeys(named, [])
+
+    others: list[object] = []
+
+    def refuse(*args: object, **kwargs: object) -> None:
+        others.append(args)
+        raise OSError("the hand-off starts only the helper")
+
+    monkeypatch.setattr(subprocess, "Popen", refuse)
+    monkeypatch.setattr(os, "system", refuse)
+    rig = Rig(tmp_path, platform)
+    for name in ("envs/tether/conda-meta/history", "launchers/tether-gui"):
+        (rig.prefix / name).write_text("old\n", encoding="utf-8")
+    before = _tree(rig.prefix)
+
+    result = rig.run()
+    assert result.outcome is HandoffOutcome.HANDED_OFF, result.reason
+    assert _tree(rig.prefix) == before
+    assert others == []
+    [helper] = rig.spawned
+    argv = helper.argv
+    if platform == "windows":
+        assert argv[0].lower().endswith(r"\windowspowershell\v1.0\powershell.exe")
+        script = Path(argv[argv.index("-File") + 1])
+        copy = Path(argv[argv.index("-Installer") + 1])
+        given = [str(copy), argv[argv.index("-InstallerArguments") + 1]]
+    else:
+        assert argv[0] == "/bin/sh"
+        script, copy = Path(argv[1]), Path(argv[4])
+        given = argv[argv.index("--") + 1 :]
+    assert script.name in {"update_handoff.sh", "update_handoff.ps1"}
+    assert script.parent == copy.parent and rig.work in copy.parents  # the private folder
+    assert given == installer_command(copy, rig.prefix, platform)
 
 
 @pytest.mark.parametrize(
