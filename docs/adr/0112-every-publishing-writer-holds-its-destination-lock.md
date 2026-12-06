@@ -207,10 +207,13 @@ published a subset under the `publish_lock` of its destination.
 **The rule for this writer.**
 
 - `export_subset_tether` takes `publish_guard: Callable[[], None] | None`. A guard runs once, after
-  the subset is complete and closed, immediately before the replace, through
-  `publish_staged_project`. So the replace also runs inside `replacement_identity`, as the other
-  guarded replaces do. An exception from the guard stops the export, removes the staged file and
-  leaves `out_path` unchanged.
+  the subset is complete and closed, immediately before the replace. The order is the
+  application's (`tether.services.exports._publish`): `replacement_identity` outside, then
+  `holding` on the lock record that `<out_path>.lock` carries, and inside it the guard and the one
+  `os.replace`. A steal by another process takes the same lifecycle guard, so it waits for the
+  replace to end and cannot land between the check and the move. An exception from the guard
+  stops the export, removes the staged file and leaves `out_path` unchanged. A guard with no lock
+  record on `out_path` is refused with `LockError`.
 - Unlike the three writers above, the function keeps a path without a guard. Without one, it moves
   the subset into place with `os.replace`, as before. Two callers need that path:
     - The application's export passes `overwrite=True` for a placeholder that it made itself. It
@@ -238,5 +241,7 @@ published a subset under the `publish_lock` of its destination.
       takeover during the build stops the publish;
     - the guard runs once on the complete subset just before the replace, and a failed guard
       leaves the destination unchanged;
+    - a steal by a second process, started after the check has passed, waits until the replace
+      has ended;
     - a scan of `src/` pins each caller of `export_subset_tether`, each with the test that proves
       it holds the lock.

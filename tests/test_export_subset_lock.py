@@ -10,6 +10,8 @@ publishes that file under the destination's lock. So the rule is held at the cal
 
 * ``publish_guard``, when given, runs once, after the subset is complete and immediately
   before the replace, and a guard that raises leaves the destination unchanged;
+* the check and the replace run inside the lock's lifecycle guard, so a steal by another
+  process waits for the replace instead of landing between them;
 * under ``publish_lock`` the function replaces a destination nobody holds, and a destination
   that another writer holds is refused before anything is written;
 * every caller of the function in ``src/`` is pinned here, with the test that proves it
@@ -23,6 +25,9 @@ from __future__ import annotations
 import ast
 import hashlib
 import json
+import subprocess
+import sys
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -62,6 +67,17 @@ CALLERS: dict[tuple[str, str], str] = {
         "tests/test_shell_export.py::test_a_subset_is_refused_onto_a_project_another_writer_holds"
     ),
 }
+
+#: Another process that steals the lock on a line from stdin and prints its new nonce.
+_THIEF_SCRIPT = """
+import sys
+from tether.project import lock
+
+print("ready", flush=True)
+sys.stdin.readline()
+new, _ = lock.steal_lock(sys.argv[1])
+print(new.nonce, flush=True)
+"""
 
 
 def _states() -> np.ndarray:
@@ -109,12 +125,15 @@ def test_the_guard_runs_once_on_the_complete_subset_just_before_the_replace(sour
     before = _digest(out)
     calls: list[tuple[list[Path], int, str]] = []
 
-    def guard() -> None:
-        staged = _staged(out)
-        # The staged subset is complete and closed, and the destination is still the old one.
-        calls.append((staged, _molecule_count(staged[0]), _digest(out)))
+    with publish_lock(out) as check:
 
-    export_subset_tether(path, out, overwrite=True, publish_guard=guard)
+        def guard() -> None:
+            check()
+            staged = _staged(out)
+            # The staged subset is complete and closed; the destination is still the old one.
+            calls.append((staged, _molecule_count(staged[0]), _digest(out)))
+
+        export_subset_tether(path, out, overwrite=True, publish_guard=guard)
 
     assert len(calls) == 1
     staged, n_staged, destination = calls[0]
@@ -132,13 +151,81 @@ def test_a_guard_that_raises_leaves_the_destination_unchanged(source, tmp_path):
     before = (_digest(out), _digest(out.with_name(out.name + ".provenance.json")))
 
     def guard() -> None:
-        raise LockError(f"{lock_path(out)} lock ownership changed before publish")
+        raise LockError("the guard refused the publish")
 
-    with pytest.raises(LockError, match="lock ownership changed before publish"):
+    with (
+        pytest.raises(LockError, match="the guard refused the publish"),
+        publish_lock(out),
+    ):
         export_subset_tether(path, out, overwrite=True, publish_guard=guard)
 
     assert (_digest(out), _digest(out.with_name(out.name + ".provenance.json"))) == before
     assert _staged(out) == []
+
+
+def test_a_guard_without_a_lock_record_is_refused(source, tmp_path):
+    """A guard is a lock's check: with no lock on the destination nothing is replaced."""
+    path, keys = source
+    out = tmp_path / "subset.tether"
+    export_subset_tether(path, out, molecule_keys=[keys[0]])
+    before = _digest(out)
+
+    def guard() -> None:  # pragma: no cover - the missing record is refused first
+        raise AssertionError("no lock record, so the guard is never asked")
+
+    with pytest.raises(LockError, match="lock ownership changed before publish"):
+        export_subset_tether(path, out, overwrite=True, publish_guard=guard)
+
+    assert _digest(out) == before
+    assert _staged(out) == []
+
+
+def test_a_steal_by_another_process_waits_for_the_replace(source, tmp_path):
+    """No steal lands between the last check and the replace (CodeRabbit on #1712)."""
+    path, keys = source
+    out = tmp_path / "subset.tether"
+    export_subset_tether(path, out, molecule_keys=[keys[0]])
+    before = _digest(out)
+    thief = subprocess.Popen(  # noqa: S603 - the test's own interpreter and script
+        [sys.executable, "-c", _THIEF_SCRIPT, str(out)],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    blocked: list[bool] = []
+    try:
+        assert thief.stdin is not None
+        assert thief.stdout is not None
+        assert thief.stdout.readline().strip() == "ready", (
+            thief.stderr.read() if thief.stderr else ""
+        )
+
+        with publish_lock(out) as check:
+
+            def guard() -> None:
+                check()
+                # The other process steals the lock now, after the check passed.
+                thief.stdin.write("\n")
+                thief.stdin.flush()
+                time.sleep(1.0)
+                blocked.append(thief.poll() is None)
+
+            export_subset_tether(path, out, overwrite=True, publish_guard=guard)
+        stolen, errors = thief.communicate(timeout=30)
+    finally:
+        if thief.poll() is None:
+            thief.kill()
+            thief.wait()
+
+    assert blocked == [True], "the steal landed between the check and the replace"
+    assert thief.returncode == 0, errors
+    # The subset was published while the lock was this export's; the steal came after.
+    assert _digest(out) != before
+    assert _molecule_count(out) == 4
+    held = read_lock(out)
+    assert held is not None
+    assert held.nonce == stolen.strip()
 
 
 def test_without_overwrite_a_guard_does_not_permit_replacing(source, tmp_path):
