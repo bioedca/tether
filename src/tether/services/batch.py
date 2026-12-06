@@ -11,7 +11,10 @@ defaults, and the extraction options of an extraction profile
 the same jobs and says what a run would do with each, writing nothing and reading no movie
 except to hash one under ``into`` (``tether batch --dry-run``). A movie argument may be a
 file, a folder or a pattern, and each movie's output name follows the rule of
-[`tether.project.batch_inputs.output_stems`][] (#653).
+[`tether.project.batch_inputs.output_stems`][] (#653). A movie pair (``pairs``, #1609) is a
+donor file and an acceptor file of one acquisition, extracted as one movie and named by its
+donor movie; ``adapter`` names the reader that must open every movie, as
+``tether extract --adapter`` does.
 With ``into``, every movie goes into that one project instead
 ([`tether.project.batch.run_batch_into`][], #1151).
 The core is imported when the command runs, not when this module is imported (ADR-0100).
@@ -47,7 +50,8 @@ class BatchRequest(ExtractionFields, Request):
     ``--colocalization``. Each of ``movies`` is a file, a folder or a pattern;
     ``recursive`` makes a folder include its sub-folders. Exactly one of ``out_dir`` (a
     project for each movie) and ``into`` (every movie appended to that one project, #1151)
-    is given. Two flags are stated positively:
+    is given. ``pairs`` adds movie pairs to ``movies``; a batch needs at least one of
+    either. Two flags are stated positively:
     ``--no-idealize`` is ``idealize=False`` and ``--no-defer`` is
     ``defer_if_unavailable=False``. ``None`` in a supervision field means the
     [`SidecarSupervision`][tether.idealize.supervisor.SidecarSupervision] default (§11.2).
@@ -63,7 +67,21 @@ class BatchRequest(ExtractionFields, Request):
     Attributes
     ----------
     movies
-        The movies to process: each a file, a folder or a pattern; one or more.
+        The movies to process: each a file, a folder or a pattern. It may be empty when
+        ``pairs`` holds a pair.
+    pairs
+        The movie pairs (``--pair DONOR ACCEPTOR``, #1609), the files of each pair in turn,
+        the donor movie first, so an even number of paths; each is a file. A pair is
+        extracted as one acquisition with each file one whole channel
+        ([`tether.io.pair`][]), so it takes no ``tmap``, no ``channel_layout`` and no
+        ``donor_side`` but ``left``. Its output name is that of its donor movie.
+    adapter
+        The name of the reader that must open each movie and both files of each pair
+        (``--adapter``), as for
+        [`ExtractRequest.adapter`][tether.services.extract.ExtractRequest]. A movie that
+        another reader opens fails its extract stage, naming the movie and both readers,
+        and the run goes on with the next; an unknown name is refused before the run.
+        ``None`` accepts any reader.
     out_dir
         Directory for the per-movie ``.tether`` projects (created if absent).
     into
@@ -108,6 +126,7 @@ class BatchRequest(ExtractionFields, Request):
     VERSION: ClassVar[int] = 1
     PATH_FIELDS: ClassVar[tuple[str, ...]] = (
         "movies",
+        "pairs",
         "out_dir",
         "into",
         "tmap",
@@ -135,6 +154,8 @@ class BatchRequest(ExtractionFields, Request):
     map_frame_steps: str | None = None
     donor_recipe: str | None = None
     acceptor_recipe: str | None = None
+    pairs: tuple[str, ...] = ()
+    adapter: str | None = None
 
 
 @dataclasses.dataclass(frozen=True)
@@ -147,11 +168,20 @@ class BatchResult:
 
 @dataclasses.dataclass(frozen=True)
 class PlannedMovie:
-    """One movie of a dry run: where it goes and what a run would do with it."""
+    """One movie of a dry run: where it goes and what a run would do with it.
+
+    ``acceptor`` is the acceptor movie when ``movie`` is the donor of a pair (#1609).
+    """
 
     movie: Path
     output: Path
     action: str
+    acceptor: Path | None = None
+
+    @property
+    def files_text(self) -> str:
+        """The movie, or both files of its pair as ``DONOR + ACCEPTOR``."""
+        return str(self.movie) if self.acceptor is None else f"{self.movie} + {self.acceptor}"
 
 
 @dataclasses.dataclass(frozen=True)
@@ -162,7 +192,8 @@ class BatchPlan:
     ``into``, a movie the project already holds, to find out whether it is already in the
     project, or an earlier movie of the run, to find out whether it is the same as that
     movie; without it, the movie an existing output project records, to find out whether
-    that checkpoint was made from this movie (#1549).
+    that checkpoint was made from this movie (#1549). With ``adapter``, the start of each
+    file is read as well, to check which reader opens it (#1609).
     """
 
     movies: tuple[PlannedMovie, ...]
@@ -174,23 +205,29 @@ class BatchPlan:
     #: would do (#1151); ``None`` and empty for a project for each movie.
     into: Path | None = None
     project_stages: str = ""
+    #: The reader that ``--adapter`` names, or ``None``: the plan then reads the start of
+    #: each file to check its reader (#1609).
+    adapter: str | None = None
 
     def format_plan(self) -> str:
         """Format the dry-run report: one line for each movie, then the settings and the sidecar."""
+        reader = (
+            ", and the start of each file to check its reader" if self.adapter is not None else ""
+        )
         if self.into is None:
             header = (
                 f"Batch plan (dry run): {len(self.movies)} movie(s) into {self.out_dir}; "
                 "nothing was written (a movie is read only to hash it, when its existing "
-                "output project records a movie of its size)"
+                f"output project records a movie of its size{reader})"
             )
         else:
             header = (
                 f"Batch plan (dry run): {len(self.movies)} movie(s) into the one project "
                 f"{self.into}; nothing was written (a movie is read only to hash it, when "
-                "the project or an earlier movie of the run has its size)"
+                f"the project or an earlier movie of the run has its size{reader})"
             )
         lines = [header]
-        lines.extend(f"  {m.movie} -> {m.output}  [{m.action}]" for m in self.movies)
+        lines.extend(f"  {m.files_text} -> {m.output}  [{m.action}]" for m in self.movies)
         if self.into is not None:
             lines.append(f"Project: {self.project_stages}")
         lines.append(f"Settings: {self.settings}")
@@ -222,8 +259,8 @@ def _settings(request: BatchRequest) -> tuple[ExtractOptions, SidecarSupervision
     from tether.project.batch import POLICIES
     from tether.project.extract import ExtractionError
 
-    if not request.movies:
-        raise RequestRefused("a batch needs at least one movie")
+    if not request.movies and not request.pairs:
+        raise RequestRefused("a batch needs at least one movie or movie pair (--pair)")
     if (request.out_dir is None) == (request.into is None):
         raise RequestRefused(
             "give exactly one of --out-dir (a project for each movie) and --into (every "
@@ -260,6 +297,14 @@ def _settings(request: BatchRequest) -> tuple[ExtractOptions, SidecarSupervision
             "channel_layout and --tmap both set the channel split (the .tmap splits at its "
             "own crops); leave channel_layout null in the profile or drop --tmap"
         )
+    _check_pairs(request, extract_options)
+    if request.adapter is not None:
+        from tether.services.extract import check_adapter  # noqa: PLC0415
+
+        try:
+            check_adapter(request.adapter, ())  # the name alone; each movie is checked in turn
+        except CommandFailed as exc:
+            raise RequestRefused(str(exc)) from exc
     # The overnight batch tool supervises the idealization sidecar by default (PR7-B):
     # a startup liveness probe -> idealization-deferred mode when the sidecar env is
     # absent/corrupt, plus per-movie auto-restart on transient failures. Unset overrides
@@ -281,6 +326,35 @@ def _settings(request: BatchRequest) -> tuple[ExtractOptions, SidecarSupervision
         raise RequestRefused(str(exc)) from exc
 
 
+def _check_pairs(request: BatchRequest, options: ExtractOptions) -> None:
+    """Refuse the options that every pair of the run would refuse (#1609).
+
+    Extraction refuses a ``.tmap``, a channel layout and a donor side but ``left`` for a
+    movie pair (each file is one whole channel), so a run with pairs refuses them before it
+    starts, as it refuses a layout beside a ``.tmap``; the dry run then promises no run
+    that fails. An odd number of pair paths is refused too.
+    """
+    if not request.pairs:
+        return
+    if len(request.pairs) % 2:
+        raise RequestRefused(
+            "a movie pair is two files, the donor movie and then the acceptor movie; "
+            f"{len(request.pairs)} files were given"
+        )
+    if request.tmap is not None:
+        raise RequestRefused(
+            "--pair cannot be combined with --tmap: a .tmap's channel crops are regions of "
+            "one camera frame, and each file of a pair is one whole channel; run the pairs "
+            "without --tmap"
+        )
+    if options.channel_layout is not None or options.donor_side != "left":
+        raise RequestRefused(
+            "--pair cannot be combined with a channel layout or a donor_side other than "
+            "left: each file of a pair is one whole channel, named by its role; run the "
+            "pairs in a batch of their own without them"
+        )
+
+
 def _jobs(request: BatchRequest, out_dir: Path, movie_root: Path | None = None) -> list[MovieJob]:
     """Expand the movie arguments and give each movie its own output project.
 
@@ -288,21 +362,23 @@ def _jobs(request: BatchRequest, out_dir: Path, movie_root: Path | None = None) 
     already done with the first one's data, so their output names take parent folder names
     until they differ ([`output_stems`][tether.project.batch_inputs.output_stems]); a
     collision that no folder name resolves is refused. With ``into`` every job writes that
-    project, and the same names tell the movies apart in the log and the summary.
+    project, and the same names tell the movies apart in the log and the summary. A pair
+    is named by its donor movie and sorted among the movies by it
+    ([`expand_inputs`][tether.project.batch_inputs.expand_inputs], #1609).
     """
     from tether.project.batch import MovieJob
     from tether.project.batch_inputs import (
         MovieArgumentError,
         OutputNameCollision,
-        expand_movie_arguments,
+        expand_inputs,
         output_stems,
     )
 
     try:
-        movies = expand_movie_arguments(
-            request.movies, recursive=request.recursive, root=movie_root
+        inputs = expand_inputs(
+            request.movies, request.pairs, recursive=request.recursive, root=movie_root
         )
-        stems = output_stems(movies)
+        stems = output_stems([movie for movie, _ in inputs])
     except (MovieArgumentError, OutputNameCollision) as exc:
         raise RequestRefused(str(exc)) from exc
     if request.into is not None:
@@ -312,13 +388,15 @@ def _jobs(request: BatchRequest, out_dir: Path, movie_root: Path | None = None) 
                 output_path=Path(request.into),
                 tmap=request.tmap,
                 tdat=request.tdat,
+                acceptor_path=acceptor,
+                adapter=request.adapter,
                 name=stem,
                 frame_steps=request.frame_steps,
                 map_frame_steps=request.map_frame_steps,
                 donor_recipe=request.donor_recipe,
                 acceptor_recipe=request.acceptor_recipe,
             )
-            for movie, stem in zip(movies, stems, strict=True)
+            for (movie, acceptor), stem in zip(inputs, stems, strict=True)
         ]
     return [
         MovieJob(
@@ -326,12 +404,14 @@ def _jobs(request: BatchRequest, out_dir: Path, movie_root: Path | None = None) 
             output_path=out_dir / f"{stem}.tether",
             tmap=request.tmap,
             tdat=request.tdat,
+            acceptor_path=acceptor,
+            adapter=request.adapter,
             frame_steps=request.frame_steps,
             map_frame_steps=request.map_frame_steps,
             donor_recipe=request.donor_recipe,
             acceptor_recipe=request.acceptor_recipe,
         )
-        for movie, stem in zip(movies, stems, strict=True)
+        for (movie, acceptor), stem in zip(inputs, stems, strict=True)
     ]
 
 
@@ -425,7 +505,11 @@ def plan(request: BatchRequest) -> BatchPlan:
     run, but only when the project or that earlier movie has its size. Without it, a
     movie is hashed to check that its existing output project was extracted from it, by
     the run's own identity check, but only when that project records a movie of its size.
+    A pair is hashed as the run hashes it, both files, and is named by both files (#1609).
+    With ``adapter``, a movie that another reader opens is planned to fail, as the run
+    fails it; the check reads only the start of each file.
     """
+    from tether.project.batch import _refused_reader
     from tether.project.batch_inputs import (
         describe_appends,
         describe_checkpoint,
@@ -436,34 +520,50 @@ def plan(request: BatchRequest) -> BatchPlan:
     out_dir = _out_dir(request)
     jobs = _jobs(request, out_dir)
     into = Path(request.into) if request.into is not None else None
+    refusals = [_refused_reader(job) for job in jobs]
     project_stages = ""
     if into is None:
         movies = tuple(
             PlannedMovie(
                 movie=job.movie_path,
                 output=job.output_path,
-                action=describe_checkpoint(
+                acceptor=job.acceptor_path,
+                action=f"will fail: {refusal}"
+                if refusal is not None
+                else describe_checkpoint(
                     job.output_path,
                     policy=request.policy,
                     overwrite=request.overwrite,
                     idealize=request.idealize,
                     movie=job.movie_path,
+                    acceptor=job.acceptor_path,
                 ),
             )
-            for job in jobs
+            for job, refusal in zip(jobs, refusals, strict=True)
         )
     else:
-        actions = describe_appends(into, [job.movie_path for job in jobs])
+        actions = describe_appends(
+            into,
+            [job.movie_path for job in jobs],
+            acceptors=[job.acceptor_path for job in jobs],
+            refusals=refusals,
+        )
         movies = tuple(
-            PlannedMovie(movie=job.movie_path, output=into, action=action)
+            PlannedMovie(
+                movie=job.movie_path, output=into, action=action, acceptor=job.acceptor_path
+            )
             for job, action in zip(jobs, actions, strict=True)
         )
         appending = any(
             m.action == "will be appended" or m.action.startswith("new project") for m in movies
         )
-        project_stages = describe_project_stages(
-            into, idealize=request.idealize, appending=appending
-        )
+        if all(refusal is not None for refusal in refusals):
+            # No movie reaches the project, so the run corrects and idealizes nothing.
+            project_stages = "will not run: every movie fails the reader check (--adapter)"
+        else:
+            project_stages = describe_project_stages(
+                into, idealize=request.idealize, appending=appending
+            )
     settings = ", ".join(
         (
             f"policy={request.policy}",
@@ -472,6 +572,7 @@ def plan(request: BatchRequest) -> BatchPlan:
             f"recursive={'on' if request.recursive else 'off'}",
             f"tmap={request.tmap or 'none'}",
             f"tdat={request.tdat or 'none'}",
+            *((f"adapter={request.adapter}",) if request.adapter is not None else ()),
             *_frame_steps_settings(request),
             *_extraction_settings(
                 extract_options, tmap=request.tmap is not None, tdat=request.tdat is not None
@@ -492,6 +593,7 @@ def plan(request: BatchRequest) -> BatchPlan:
         sidecar=_sidecar_status(supervision),
         into=into,
         project_stages=project_stages,
+        adapter=request.adapter,
     )
 
 
@@ -513,7 +615,12 @@ def run(
     ``detection_threshold``, when a ``channel_layout`` comes with a ``tmap``, when a movie
     argument gives no movie, or when two movies would write the same project and no parent
     folder name tells them apart; also when it gives both or neither of ``out_dir`` and
-    ``into``, or ``overwrite`` with ``into``. Raises
+    ``into``, or ``overwrite`` with ``into``. It also refuses a ``pairs`` that cannot be
+    read as pairs of files (an odd count, a missing file or a folder, one file twice, or a
+    file that is also a movie of ``movies``), ``pairs`` with a ``tmap``, a
+    ``channel_layout`` or a ``donor_side`` but ``left``, and an ``adapter`` that names no
+    reader. A movie that another reader opens than ``adapter`` names fails its extract
+    stage. Raises
     [`CommandFailed`][tether.services.base.CommandFailed] when the output directory or the
     log cannot be written. A failed stage is not an error: it is in the summary.
     """
@@ -545,7 +652,7 @@ def run(
                     movie=job.label,
                     stage="input",
                     status="mapped",
-                    detail=f"{job.movie_path} -> {job.output_path}",
+                    detail=f"{job.files_text} -> {job.output_path}",
                 )
             if request.into is not None:
                 summary = run_batch_into(

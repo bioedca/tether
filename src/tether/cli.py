@@ -214,8 +214,7 @@ def _add_recipe_arguments(
     are not fields of an extraction profile and may be given beside ``--profile``.
     """
     maps = "--tmap" if batch else "--tmap or --map"
-    # tether batch takes no movie pair, so its split is a map's or a layout's only.
-    split = "--tmap or the layout" if batch else f"{maps}, the layout or the pair file"
+    split = f"{maps}, the layout or the pair file"
     if batch:
         suffix = " (one value for every movie)"
     elif reextract:
@@ -339,7 +338,7 @@ def _add_extract_parser(subparsers: argparse._SubParsersAction, summary: str) ->
         help=(
             "the acceptor movie of a movie pair: movie is then the donor movie, and each "
             "file is one whole channel of one acquisition, so no layout or --donor-side "
-            "applies; refused with --count-only"
+            "applies"
         ),
     )
     extract.add_argument(
@@ -616,7 +615,10 @@ def _run_extract(args: argparse.Namespace) -> int:
 
     summary = result.summary
     if summary is None:  # --count-only: the counts before a run, nothing written
-        print(f"Molecules in {request.movie} under each colocalization rule (nothing written):")
+        movie = request.movie
+        if request.acceptor_movie is not None:  # a movie pair is counted as one (#1609)
+            movie = f"the movie pair {request.movie} + {request.acceptor_movie}"
+        print(f"Molecules in {movie} under each colocalization rule (nothing written):")
         for rule, count in result.rule_counts.items():
             chosen = " (selected)" if rule == request.colocalization else ""
             print(f"  {rule}: {count}{chosen}")
@@ -849,11 +851,32 @@ def _add_batch_parser(subparsers: argparse._SubParsersAction, summary: str) -> N
     )
     batch.add_argument(
         "movies",
-        nargs="+",
+        nargs="*",
         help=(
             "dual-channel movies (TIFF, CZI, ND2 or cellSens .vsi): files, folders (the movies "
             "directly inside) or quoted patterns such as 'data/*.tif', which Tether expands "
-            "in every shell"
+            "in every shell; one or more, unless --pair gives a movie pair"
+        ),
+    )
+    batch.add_argument(
+        "--pair",
+        nargs=2,
+        action="append",
+        default=None,
+        metavar=("DONOR", "ACCEPTOR"),
+        help=(
+            "a movie pair: the donor movie and the acceptor movie of one acquisition, each "
+            "file one whole channel, extracted as one movie and named by the donor movie; "
+            "repeat it for each pair. A pair takes no --tmap and no layout option"
+        ),
+    )
+    batch.add_argument(
+        "--adapter",
+        default=None,
+        metavar="NAME",
+        help=(
+            "the reader that must open every movie and both files of every pair; a movie "
+            "that another reader opens fails its extract stage. See tether extract --adapter"
         ),
     )
     batch.add_argument(
@@ -866,7 +889,8 @@ def _add_batch_parser(subparsers: argparse._SubParsersAction, summary: str) -> N
         action="store_true",
         help=(
             "print each movie, its output and what the run would do, then exit 0; "
-            "nothing is written, and no movie is read except to hash it under --into"
+            "nothing is written, and no movie is read except to hash it under --into "
+            "and, with --adapter, to read the start of each file"
         ),
     )
     destination = batch.add_mutually_exclusive_group(required=True)
@@ -1013,6 +1037,8 @@ def _batch_request(args: argparse.Namespace) -> BatchRequest:
         values = {"colocalization": args.colocalization, **_layout_values(args)}
     return BatchRequest(
         movies=tuple(args.movies),
+        pairs=tuple(path for pair in args.pair or () for path in pair),
+        adapter=args.adapter,
         out_dir=args.out_dir,
         into=args.into,
         tmap=args.tmap,
