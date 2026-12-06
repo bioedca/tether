@@ -14,6 +14,9 @@ from __future__ import annotations
 
 import dataclasses
 import importlib.util
+import os
+import shutil
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -434,6 +437,45 @@ def test_a_movie_whose_open_failed_in_a_rebuild_is_retried_by_the_next_refresh(
     assert shell.movie_panel.n_movies == 2
     assert [movie_id for movie_id, _ in opened] == ["mov-1", "mov-2"]
     assert not shell.refresh_movies()  # every movie is shown now: nothing is read again
+
+
+@needs_napari
+@needs_gl
+@pytest.mark.skipif(
+    sys.platform == "win32", reason="Windows refuses to replace a file a reader has mapped"
+)
+def test_a_rebuild_opens_again_a_movie_whose_file_was_replaced_at_its_path(
+    section_shell, tmp_path, monkeypatch
+) -> None:
+    # mov-2 is shown while mov-1's file is away. Another movie then replaces mov-2's file at
+    # the same path, and the project reads it as the same movie (its rows record no fast
+    # signature). When mov-1 is back the panel is built again: mov-2 is opened again from
+    # the file now at its path, not shown from the reader of the file it replaced (#1656).
+    import tifffile
+
+    first = shutil.copyfile(MOVIE_FIXTURE, tmp_path / MOVIE_FIXTURE.name)
+    second = _second_movie(tmp_path)
+    path = _store(tmp_path, uri=str(first), second=second)
+    stash = tmp_path / "stash" / first.name
+    stash.parent.mkdir()
+    first.rename(stash)
+    opened = _counting_opens(monkeypatch, {})
+    shell = _open(section_shell, path)
+    ((_, old_reader),) = opened
+
+    frames = (np.arange(5 * 40 * 48)[::-1] % 991).astype(np.uint16).reshape(5, 40, 48)
+    tifffile.imwrite(tmp_path / "replacement.tif", frames)
+    os.replace(tmp_path / "replacement.tif", second)
+    stash.rename(first)
+    assert shell.refresh_movies()
+
+    assert [movie_id for movie_id, _ in opened] == ["mov-2", "mov-1", "mov-2"]
+    new_reader = opened[-1][1]
+    assert old_reader._closed
+    assert old_reader not in shell._movie_readers
+    assert new_reader in shell._movie_readers
+    np.testing.assert_array_equal(new_reader.frame(0), frames[0])
+    assert shell.movie_panel.n_movies == 2
 
 
 # --- the trace↔movie round-trip (#357, PRD §7.3, §9 M2) ----------------------------------

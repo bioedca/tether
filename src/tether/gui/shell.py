@@ -262,16 +262,21 @@ def _canonical_project_path(path: str | Path) -> str:
     return os.path.normcase(os.path.realpath(os.fspath(path)))
 
 
+def _file_identity(path: str | Path) -> tuple[int, int] | None:
+    """The canonical [`file_identity`][tether.project.lock.file_identity] of ``path`` (ADR-0112)."""
+    from tether.project.lock import file_identity
+
+    return file_identity(path)
+
+
 def _project_owner_key(path: str | Path) -> _ProjectOwnerKey:
     """Return one process-local identity for paths to the same existing file.
 
     The identity is the canonical [`file_identity`][tether.project.lock.file_identity]
     (ADR-0112), so the GUI registry and the lock lifecycle agree on what one file is.
     """
-    from tether.project.lock import file_identity
-
     resolved = _canonical_project_path(path)
-    identity = file_identity(resolved)
+    identity = _file_identity(resolved)
     if identity is None:
         # Construction/failure paths may not exist yet. Keep the former normalized
         # path behavior as a safe, deterministic fallback without inventing an inode.
@@ -441,9 +446,16 @@ def _movie_panel_unavailable() -> str | None:
     return None
 
 
-def _movie_place(movie: Any) -> tuple[Any, ...]:
-    """Where ``movie``'s file is, with its fast signature; a kept reader is of this place."""
-    return (movie.path, movie.file_size, movie.mtime)
+def _movie_place(movie: Any) -> tuple[Any, ...] | None:
+    """Where ``movie``'s file is, with its fast signature and the file's identity there.
+
+    A kept reader is of this place (#1563). The identity is the file's
+    ``(st_dev, st_ino)`` now, so a file replaced at the same path is another place even
+    when its fast signature matches or none is recorded (#1656). ``None`` when the
+    identity cannot be read: such a movie is always opened again.
+    """
+    identity = None if movie.path is None else _file_identity(movie.path)
+    return None if identity is None else (movie.path, movie.file_size, movie.mtime, identity)
 
 
 def _new_movie_panel() -> Any:
@@ -872,7 +884,7 @@ class TetherShell:
         # so a rebuild of the panel keeps the readers of the movies whose place did not
         # change (#1563); and the movies whose open failed although their file is there, so
         # the next ``refresh_movies`` opens them again.
-        self._movie_reader_of: dict[str, tuple[tuple[Any, ...], Any]] = {}
+        self._movie_reader_of: dict[str, tuple[tuple[Any, ...] | None, Any]] = {}
         self._movie_open_failed: set[str] = set()
         self._project_movies: list[Any] = []
         self._movie_rows: dict[int, int] = {}
@@ -2386,7 +2398,7 @@ class TetherShell:
     # --- the embedded napari movie panel (#356, PRD §7.3) -----------------------
 
     def _wire_movies(
-        self, movies: Any, kept: dict[str, tuple[tuple[Any, ...], Any]] | None = None
+        self, movies: Any, kept: dict[str, tuple[tuple[Any, ...] | None, Any]] | None = None
     ) -> str | None:
         """Fill the movie switcher from ``movies`` and show the openable ones in a movie panel.
 
@@ -2460,7 +2472,7 @@ class TetherShell:
         panel: Any,
         rows: list[int],
         radius: float,
-        kept: dict[str, tuple[tuple[Any, ...], Any]] | None = None,
+        kept: dict[str, tuple[tuple[Any, ...] | None, Any]] | None = None,
     ) -> list[Any]:
         """Open the movie of each switcher row in ``rows`` into ``panel``; return the failures.
 
@@ -2468,8 +2480,8 @@ class TetherShell:
         prepare (its first frame cannot be displayed) is disabled in the switcher with the
         reason, its reader is closed, and the others are still shown. Such a movie is
         remembered as failed, so the next ``refresh_movies`` tries it again (#1563). A
-        movie with a reader in ``kept`` opened from the same place takes that reader, which
-        is removed from ``kept``.
+        movie with a reader in ``kept`` opened from the same place, the same file still at
+        its path (#1656), takes that reader, which is removed from ``kept``.
         """
         from tether.gui.movie_panel import MovieOverlay
         from tether.services.movies import open_project_movie
@@ -2478,9 +2490,16 @@ class TetherShell:
         for row in rows:
             movie = self._project_movies[row]
             reader = None
+            # Read before the open: a file replaced between the two leaves the reader with a
+            # place that is no longer the path's, so the next rebuild opens it again.
             place = _movie_place(movie)
             try:
-                if kept is not None and movie.movie_id in kept and kept[movie.movie_id][0] == place:
+                if (
+                    place is not None
+                    and kept is not None
+                    and movie.movie_id in kept
+                    and kept[movie.movie_id][0] == place
+                ):
                     reader = kept.pop(movie.movie_id)[1]
                 else:
                     reader = open_project_movie(movie)
@@ -3105,7 +3124,7 @@ class TetherShell:
 
     def _reset_movie_panel(
         self, *, keep_readers: bool = False
-    ) -> dict[str, tuple[tuple[Any, ...], Any]]:
+    ) -> dict[str, tuple[tuple[Any, ...] | None, Any]]:
         """Close the movie panel and its readers, remove its dock, and empty the switcher.
 
         With ``keep_readers`` the shown movies' readers are not closed but returned, by
