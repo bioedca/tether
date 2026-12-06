@@ -218,8 +218,8 @@ def _add_recipe_arguments(
         suffix = " (one value for every movie)"
     elif reextract:
         suffix = (
-            "; without it, the recipe the movie was last extracted with, refused when this "
-            "run cuts the channel elsewhere"
+            "; without it, the recipe the movie was last extracted with, refused beside "
+            "another map or on another cut"
         )
     else:
         suffix = ""

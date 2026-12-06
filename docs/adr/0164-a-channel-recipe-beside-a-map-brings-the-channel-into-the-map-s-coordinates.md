@@ -95,41 +95,50 @@ need a map-file field for its recipes (a format version, ADR-0128) that the issu
 
 Two places had to follow from that:
 
-- **A re-extraction reuses a recorded recipe only on the same cut.** A recipe means a turn of the
-  image of the cut it was given for, so the profile records that cut with it (`donor_cut`,
-  `acceptor_cut`, as recipe text of the stored frame with the frame steps folded in, as `/movies`
-  stores geometry). `reextract_movie` without a recipe for a channel reuses the recorded one, and
-  refuses it, naming both cuts, when this run cuts that channel elsewhere. The case this catches is
-  a movie extracted natively with a recipe and then re-extracted with the map that fit made, whose
-  geometry already holds the recipe: applied again it would turn the channel twice and misregister
-  it silently. New frame steps are caught the same way: a mirror of the whole frame keeps the
-  map's crop but moves the pixels it reads, so the cut is compared in the stored frame. The user
-  gives the recipe again for the new cut, `none` there. A reused `none` has no turn, so it binds
-  to no cut.
-- **The guard of #909 is kept as it is, and a map whose channels read the same pixels is
-  refused for one movie.** The guard takes a map whose two channel geometries are equal for a pair
-  map. A native pair fit with a recipe on one channel folds it into that channel's geometry, so the
-  two differ, and a map file does not record that it was made for a pair. Such a map cannot be told
-  from the map of one camera frame whose acceptor path is mirrored or turned: on frames of one
-  channel's size both read the same pixels in both channels. Taking it for a pair map would accept
-  that mirrored map on a pair and misregister it silently, so the guard does not change: the map is
-  refused for its pair, and the message says to extract the pair with its recipe and no map. On one
-  movie, a map whose two channels read the very same pixels of its frame is refused, since it never
-  splits one frame. Telling the two kinds of map apart would need a pair field in the map file.
+- **A re-extraction reuses a recorded recipe only with the same map and on the same cut.** A
+  recipe turns the image of the cut it was given for into the orientation of the channel image of
+  the map it was given beside, so the profile records both with it. `donor_cut` and
+  `acceptor_cut` are each cut as recipe text of the stored frame with the frame steps folded in,
+  as `/movies` stores geometry. `map` is `sha256:` of the map's transform in both directions and
+  its channel geometry, or `native` for a native fit; the same map given again from any file has
+  the same key, and its id, file and provenance do not enter it. `reextract_movie` without a
+  recipe for a channel reuses the recorded one, and refuses it, naming both, when this run uses
+  another map (or the native fit instead of a map, or a map instead of it) or cuts that channel
+  elsewhere. Three cases are caught. A movie extracted natively with a recipe and re-extracted
+  with the map that fit made, whose geometry already holds the recipe, would have the channel
+  turned twice. Another map of the same cut can hold another orientation in its transform, for
+  example one fitted on a movie whose channel was turned. New frame steps that mirror the whole
+  frame keep the map's crop but move the pixels it reads. Each would misregister the channel with
+  no error. The user gives the recipe again, `none` where it is not needed. A reused `none` has
+  no turn, so it binds to nothing.
+- **A pair map stays a pair map with recipes in it.** The guard of #909 takes a map whose two
+  channel geometries are equal for a pair map. A native pair fit with a recipe on one channel
+  folds it into that channel's geometry, so the two differ, and the geometry alone cannot tell
+  such a map from the map of one camera frame whose acceptor path is mirrored or turned. So a
+  native fit with recipes records them in the fitted map's provenance, with whether it was fitted
+  on a movie pair: `channel_recipes: {"donor": "<text>", "acceptor": "<text>", "movie_pair":
+  true|false}`. `provenance_json` is a field of every map file, so a map file saved from it keeps
+  this with no change of the map format (ADR-0128). A map is a pair map when its geometries are
+  equal or its provenance says `movie_pair: true`. The map of a pair made with a recipe is then
+  accepted for its pair and refused for one movie of any frame size, by extraction, by
+  `tether maps check` and by a count with `--count-only`, which now runs the same guard.
 
 ### What a project records
 
 - The profile of each movie (`/settings/extraction/movies@<movie_id>`) stores
   `channel_recipes: {"donor": "<text>", "acceptor": "<text>", "donor_cut": "<text>",
-  "acceptor_cut": "<text>"}` whenever a recipe was given for either channel, `none` included:
-  each channel's recipe, `"none"` for a channel without one, and the cut each ran on. The first
+  "acceptor_cut": "<text>", "map": "<key>"}` whenever a recipe was given for either channel,
+  `none` included: each channel's recipe, `"none"` for a channel without one, the cut each ran on
+  and the map they ran beside (above). The first
   extraction of a project keeps it in `/settings/extraction@profile_json` too. A run given no recipe
   writes no key, so its profile is the one of today. This is a key of a JSON attribute; the HDF5
   layout does not change.
 - `/calibration` keeps the map as it was given: its transform and its channel geometry, which are
-  the coordinates the map was made in.
-- `reextract_movie` without a recipe for a channel uses that channel's recorded recipe again, on
-  the same cut only (above); a recipe given replaces it, and `none` clears it.
+  the coordinates the map was made in. The map of a native fit with recipes has them folded into
+  its channel geometry and named in its provenance, with `movie_pair` (above). These are keys of
+  JSON attributes too.
+- `reextract_movie` without a recipe for a channel uses that channel's recorded recipe again, with
+  the same map and on the same cut only (above); a recipe given replaces it, and `none` clears it.
 - Like the frame steps, the recipes describe how one movie was acquired, not how to extract, so they
   are not fields of an extraction profile.
 
@@ -143,13 +152,13 @@ Two places had to follow from that:
 - Bad: a recipe beside a map cannot crop or move a channel, even where the user knows the map was
   made on a cropped channel; the map is then remade from that movie's beads, or the frame steps of
   ADR-0157 do the crop before the cut.
-- Bad: a re-extraction that changes the cut, with a new map, a new layout or new frame steps, asks
-  for the recipes again instead of reusing them.
-- Bad: the map that a native fit of a movie pair makes with a recipe is refused as a map file, for
-  its pair as for one movie (above); the pair is extracted again with its recipe and no map.
-- Bad: a pair map whose channel geometries differ by a crop offset, not a turn, reads as two regions
-  of one frame and is not caught by the same-pixels check; only a pair field in the map file would
-  catch it.
+- Bad: a re-extraction that changes the map or the cut, with a new map, the native fit instead of a
+  map, a new layout or new frame steps, asks for the recipes again instead of reusing them.
+- Bad: a pair map is known by its provenance when its geometries differ. A map made otherwise, or
+  whose provenance was removed outside Tether, is taken for the map of one frame, as before this
+  record.
+- Neutral: `--count-only` with a pair map on one movie is now refused, as extraction refuses it,
+  where it used to count at the wrong pixels.
 - Neutral: Tether does not detect a channel turned against its map by itself, and turns that are not
   a multiple of 90° are out of scope.
 

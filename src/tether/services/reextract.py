@@ -68,7 +68,7 @@ class ReextractRequest(ExtractionFields, Request):
     donor_recipe, acceptor_recipe
         The movie's channel recipes (#1436), each replacing the one recorded for its
         channel (``"none"`` clears it), or ``None`` to use the recorded one again, which is
-        refused when this run cuts that channel elsewhere than the recorded cut.
+        refused when this run uses another map or cuts that channel elsewhere.
     """
 
     COMMAND: ClassVar[str] = "reextract"

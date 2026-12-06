@@ -748,10 +748,7 @@ def run_check(request: MapCheckRequest) -> MapCheckResult:
         check_frame_fits,
         frame_view_shape,
     )
-    from tether.project.extract import (  # noqa: PLC0415
-        _is_pair_geometry,  # noqa: PLC2701
-        _reads_one_region,  # noqa: PLC2701
-    )
+    from tether.project.extract import _is_pair_map  # noqa: PLC0415, PLC2701
 
     try:
         steps = None if request.frame_steps is None else ChannelRecipe.parse(request.frame_steps)
@@ -776,8 +773,9 @@ def run_check(request: MapCheckRequest) -> MapCheckResult:
     geometry = asset.geometry
     if geometry is None:
         refusals.append("the map has no channel geometry, so it cannot split the movie")
-    elif _is_pair_geometry(*geometry):
-        # Extraction refuses this map for one movie: its channels are two files (#909).
+    elif _is_pair_map(asset.registration_map):
+        # Extraction refuses this map for one movie: its channels are two files (#909),
+        # also when the recipes of its native fit made the two geometries differ (#1436).
         refusals.append(
             "the map was made for a movie pair (donor and acceptor in two files) and this "
             "is one movie"
@@ -789,14 +787,6 @@ def run_check(request: MapCheckRequest) -> MapCheckResult:
             check_frame_fits(height, width, *geometry)
         except ChannelRecipeError as exc:
             refusals.append(f"frame size: {exc}")
-        else:
-            if _reads_one_region(*geometry, (height, width)):
-                # Extraction refuses it too: the map of a pair made with a recipe (#1436).
-                refusals.append(
-                    f"the map's two channels read the same pixels of this movie's {height} x "
-                    f"{width} px frame, as the map of a movie pair made with a channel recipe "
-                    "does; it cannot split one movie"
-                )
     confirmed = bool(check.warnings) and request.confirm_optics
     return MapCheckResult(
         map_id=asset.map_id,

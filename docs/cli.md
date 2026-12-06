@@ -450,27 +450,29 @@ tether batch data/*.tif -d out --tmap series.tmap --acceptor-recipe "rotate 180"
 after the recipes. So the map's channel geometry reads those images, recipe included. A movie
 stored like the one the map was fitted on takes no recipe beside that map.
 
-A map fitted on a movie pair with a recipe is the exception. Its two channel geometries then
-differ, as do those of a map of one frame with a mirrored channel. A map file does not say which
-it is, so Tether refuses it as `--map`. Extract the pair again with its recipe and no map.
+A map fitted on a movie pair with a recipe has two channel geometries that differ. Its
+provenance says that it was fitted on a pair, and the map file keeps that. So Tether uses it for
+its pair and refuses it for one movie, as it does any pair map.
 
 **What the project records.** When you give a recipe, `none` included, the movie's profile in
 `/settings/extraction` stores `channel_recipes`. It holds the recipe of each channel, and under
-`donor_cut` and `acceptor_cut` the cut that each recipe ran on. The first extraction of a project
+`donor_cut` and `acceptor_cut` the cut that each recipe ran on. Under `map` it names the map they
+ran beside, by its transform and channel geometry, or `native`. The first extraction of a project
 also keeps it in the provenance, `/settings/extraction@profile_json`. With no recipe, the profile
-is as before. `/calibration` keeps the map as you gave it.
+is as before.
 
-The `/movies` row stores one geometry per channel, the cut and the recipe folded together. So it
-reads each channel from the stored movie.
+`/calibration` keeps the map as you gave it. The `/movies` row stores one geometry per channel,
+the cut and the recipe folded together. So it reads each channel from the stored movie.
 
 **A re-extraction uses the recorded recipes again** when you give no `--donor-recipe` or
-`--acceptor-recipe`. A recipe turns the image of the cut it was given for. So Tether reuses it
-only on the same cut.
+`--acceptor-recipe`. A recipe turns the image of one cut into the orientation of one map. So
+Tether reuses it only with the same map and on the same cut. The same map from another file
+counts as the same.
 
-Say that you extracted a movie with a recipe and no map, and you now give
-the map that this fit made. That map already holds the recipe, so Tether refuses to apply it
-twice. New frame steps that move the cut are refused the same way. Give the recipe again for the
-new cut, or `none`.
+Say that you extracted a movie with a recipe and no map, and you now give the map that this fit
+made. That map already holds the recipe, so Tether refuses to apply it twice. Another map, the
+native fit in place of a map, or new frame steps that move the cut are refused the same way.
+Give the recipe again for this run, or `none`.
 
 **Refusals.** The message names the recipe and the channel geometry it was applied to: the
 map's, the layout's or the pair's, with its size. Tether writes nothing.
@@ -653,7 +655,7 @@ tether reextract [-h] [--acceptor-movie PATH] [--map PATH] [--tmap PATH] [--tdat
 | `--match-px PX` | `None` | The "did not move" distance, in pixels. `None` means 0.5 pixels (`GENERATION_MATCH_PX`). |
 | `--frame-steps STEPS` | the recorded steps | The movie's own [frame steps](#frame-steps-turn-the-frame-before-the-split). Without it, Tether uses the steps that the movie was last extracted with. |
 | `--map-frame-steps STEPS` | none | With `--tmap`: the default frame steps of the `.tmap`. |
-| `--donor-recipe RECIPE` | the recorded recipe | The donor channel's [recipe](#channel-recipes-turn-one-channel-after-the-split). Without it, Tether uses the recipe that the movie was last extracted with, on the same cut only. `none` clears it. |
+| `--donor-recipe RECIPE` | the recorded recipe | The donor channel's [recipe](#channel-recipes-turn-one-channel-after-the-split). Without it, Tether uses the recipe that the movie was last extracted with, with the same map and on the same cut only. `none` clears it. |
 | `--acceptor-recipe RECIPE` | the recorded recipe | The same for the acceptor channel. |
 
 **What moves to the new generation.** A molecule of the new extraction *did not move* when it is
