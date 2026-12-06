@@ -46,7 +46,9 @@ class TaskService:
         the busy indicator of [`tether.gui.indicators`][]. When it also has
         ``offer_cancel(callback)`` and ``set_progress(fraction)``, the service offers the
         cancel of a cancellable task and shows the progress of a task that reports it. The
-        default is ``None``, no indicator.
+        default is ``None``, no indicator. The indicator is this service's own: a second
+        service that drove it too would replace the name and the **Cancel** of a running task
+        and stop the indicator at its own end (#1463).
     """
 
     def __init__(self, *, poll_ms: int, indicator: Any = None) -> None:

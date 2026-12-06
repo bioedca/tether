@@ -288,6 +288,68 @@ def test_a_locate_finishing_after_the_project_closed_is_not_applied(
     assert shell._movie_locations == {}
 
 
+@pytest.mark.parametrize("first", ["fit", "locate"])
+def test_two_overlapping_tasks_each_keep_their_indicator_and_cancel(
+    section_shell, qtbot, tmp_path, monkeypatch, first
+) -> None:
+    # #1463: the fit and a movie locate run on two task services at once. Each keeps its
+    # name and its Cancel in the status bar until its own end, whichever of them ends first.
+    import threading
+
+    from tether.gui import movie_locate
+    from tether.gui.indicators import BusyIndicator
+    from tether.gui.tasks import TaskState
+
+    path, (movie,) = _project(tmp_path)
+    moved = tmp_path / "moved" / "movie_1.tif"
+    moved.parent.mkdir()
+    shutil.move(movie, moved)
+    shell = _open(section_shell, path)
+    gates = {"fit": threading.Event(), "locate": threading.Event()}
+
+    def held(name: str):
+        def work(*_args, cancel, progress=None):
+            while not gates[name].wait(0.01):
+                cancel.raise_if_cancelled()
+            return movie_locate.LocateResult()
+
+        return work
+
+    def shown() -> dict[str, object]:
+        bar = shell.window.statusBar()
+        return {w.task_name: w for w in bar.findChildren(BusyIndicator) if w.is_running()}
+
+    monkeypatch.setattr(movie_locate, "locate_one", held("locate"))
+    fits: list = []
+    names = {"fit": "Idealizing project", "locate": "Checking movie_1.tif"}
+    services = {"fit": shell._tasks, "locate": shell._movie_tasks}
+    try:
+        assert shell._tasks.start(
+            held("fit"), label=names["fit"], on_finished=fits.append, cancellable=True
+        )
+        assert shell.locate_movie("mov-1", moved)
+        assert set(shown()) == set(names.values())
+        for indicator in shown().values():
+            assert not indicator.isHidden() and not indicator.cancel_button.isHidden()
+
+        gates[first].set()
+        qtbot.waitUntil(lambda: not services[first].busy, timeout=10_000)
+        last = "locate" if first == "fit" else "fit"
+        (indicator,) = shown().values()
+        assert indicator.task_name == names[last]
+        assert not indicator.isHidden() and not indicator.cancel_button.isHidden()
+        indicator.cancel_button.click()
+        qtbot.waitUntil(lambda: not services[last].busy, timeout=10_000)
+    finally:
+        for gate in gates.values():
+            gate.set()
+    assert shown() == {}
+    if last == "locate":
+        assert shell.status_message == "Locate movie cancelled"
+    else:
+        assert [outcome.state for outcome in fits] == [TaskState.CANCELLED]
+
+
 def test_two_missing_movies_of_one_name_are_told_apart_in_the_picker(
     section_shell, qtbot, tmp_path, monkeypatch
 ) -> None:
