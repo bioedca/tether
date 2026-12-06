@@ -47,6 +47,16 @@ The split then reads its cut positions in the frame after the steps.
 into a channel geometry of that frame, so the result is one geometry of the original frame
 -- the one ``/movies/table`` stores -- that gives the same pixels as the steps followed by
 the split.
+
+**A movie's channel recipes** (#1436, ADR-0164). A recipe can also be given for each channel
+of a movie, outside any layout: it runs on that channel after the cut, whatever made the cut
+(a map's channel geometry, a layout's, or a whole file of a movie pair).
+[`after_the_cut`][] folds the cut and the recipe into one geometry, and
+[`fit_channel_recipes`][] folds both channels and refuses a recipe that does not fit. Beside
+a map the recipe must keep its channel at the map's channel size (``keep_size``): the map's
+transform is read between the two channel images *after* the recipes, so a recipe may turn
+and flip a channel back into the orientation the map was made in, but a crop or a move
+would shift the coordinates the map was fitted in.
 """
 
 from __future__ import annotations
@@ -64,7 +74,9 @@ __all__ = [
     "ChannelRecipe",
     "ChannelRecipeError",
     "FRAME_STEPS_SOURCES",
+    "after_the_cut",
     "check_frame_fits",
+    "fit_channel_recipes",
     "frame_view_shape",
     "through_frame_steps",
 ]
@@ -442,3 +454,100 @@ def through_frame_steps(
     if not steps.steps:
         return geometry
     return steps.then(ChannelRecipe.from_geometry(geometry)).canonical(frame_shape)
+
+
+#: Why a recipe beside a map may not change its channel's size (#1436, ADR-0164).
+_KEEP_SIZE_RULE = (
+    "beside {source} a recipe may only turn and flip its channel, keeping the size the map's "
+    "transform was made on; a crop or a move would shift the coordinates the map was made in"
+)
+
+
+def after_the_cut(
+    geometry: ChannelGeometry, recipe: ChannelRecipe | None, frame_shape: Sequence[int]
+) -> ChannelGeometry:
+    """Return one geometry of the frame: the cut ``geometry``, then ``recipe`` (#1436).
+
+    ``geometry`` is one channel's cut of a frame of size ``frame_shape``
+    (``(height, width)``), and ``recipe`` runs on the channel image the cut gives. The
+    result gives the same pixels as ``recipe.apply(geometry.apply(frame))``. With no recipe,
+    or an empty one, it is ``geometry`` itself, so a run without a recipe stores the
+    geometry it stored before.
+
+    Raises
+    ------
+    ChannelRecipeError
+        As [`ChannelRecipe.canonical`][] does, when the recipe does not fit the cut.
+    """
+    if recipe is None or not recipe.steps:
+        return geometry
+    return ChannelRecipe.from_geometry(geometry).then(recipe).canonical(frame_shape)
+
+
+def fit_channel_recipes(
+    donor: ChannelGeometry,
+    acceptor: ChannelGeometry,
+    donor_recipe: ChannelRecipe | None,
+    acceptor_recipe: ChannelRecipe | None,
+    frame_shape: Sequence[int],
+    *,
+    keep_size: bool = False,
+    source: str = "the cut",
+) -> tuple[ChannelGeometry, ChannelGeometry]:
+    """Fold each channel's recipe into its cut, and refuse one that does not fit (#1436).
+
+    ``donor`` and ``acceptor`` are the two cuts of a frame of size ``frame_shape``
+    (``(height, width)``), and each recipe runs on its channel's image after the cut.
+    Returns the two geometries of [`after_the_cut`][]; a channel with no recipe keeps its
+    cut. ``source`` names what made the cuts in a refusal, such as ``"the map"``.
+
+    With ``keep_size`` (beside a map, ADR-0164), each recipe must leave its channel at the
+    size of its cut: the map's transform is read between the two channel images after the
+    recipes, on images of the size the map was made on, so a recipe may turn and flip a
+    channel but not crop or move it. Without ``keep_size`` (a native fit), the two channel
+    images after the recipes must have one size, because the prealign compares them pixel
+    for pixel.
+
+    Raises
+    ------
+    ChannelRecipeError
+        When a recipe cannot be applied to its channel, changes the channel's size beside a
+        map, or leaves the two channels at different sizes. The message names the recipe and
+        the channel geometry of ``source`` that it was applied to.
+    """
+    frame = (int(frame_shape[0]), int(frame_shape[1]))
+    rule = _KEEP_SIZE_RULE.format(source=source)
+    folded: list[ChannelGeometry] = []
+    shapes: list[tuple[int, int]] = []
+    described: list[str] = []
+    for name, cut, given in (
+        ("donor", donor, donor_recipe),
+        ("acceptor", acceptor, acceptor_recipe),
+    ):
+        recipe = given if given is not None else ChannelRecipe()
+        cut_recipe = ChannelRecipe.from_geometry(cut)
+        cut_shape = cut_recipe.view_shape(frame)
+        channel = (
+            f"the {name} channel of {source} ({cut_recipe}; {cut_shape[0]} x {cut_shape[1]} px)"
+        )
+        try:
+            shape = recipe.view_shape(cut_shape)
+        except ChannelRecipeError as exc:
+            hint = f"; {rule}" if keep_size else ""
+            raise ChannelRecipeError(
+                f"the {name} recipe {recipe} does not fit {channel}: {exc}{hint}"
+            ) from exc
+        if keep_size and shape != cut_shape:
+            raise ChannelRecipeError(
+                f"the {name} recipe {recipe} leaves {channel} at {shape[0]} x {shape[1]} px "
+                f"(height x width); {rule}"
+            )
+        folded.append(after_the_cut(cut, recipe, frame))
+        shapes.append(shape)
+        described.append(f"{name} {shape[0]} x {shape[1]} px ({recipe}) from {channel}")
+    if not keep_size and shapes[0] != shapes[1]:
+        raise ChannelRecipeError(
+            "after the recipes the two channel images must be the same size (height x "
+            f"width): {described[0]}; {described[1]}"
+        )
+    return folded[0], folded[1]
