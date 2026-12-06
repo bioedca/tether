@@ -238,8 +238,8 @@ describes the native-extraction case unless it says otherwise:
    `/calibration` stays empty whatever the caller passes. The GUI wizard is the only shipped
    caller, and no `tether` subcommand reconstructs. The wizard also leaves the calibration key and
    the channel geometry unset
-   ([`_movie_metadata`](https://github.com/bioedca/tether/blob/main/src/tether/gui/deeplasi_executor.py),
-   `src/tether/gui/deeplasi_executor.py`). So in practice `/movies.calibration_id` is `""` and the
+   ([`_movie_metadata`](https://github.com/bioedca/tether/blob/main/src/tether/services/deeplasi.py),
+   `src/tether/services/deeplasi.py`). So in practice `/movies.calibration_id` is `""` and the
    crop, rotation and flip fields are all zero.
 
 `create_project` opens the file with `track_order=True` and creates every skeleton group with it.
@@ -349,8 +349,8 @@ relocation and staleness reads no bytes of the movie, so it never hydrates a clo
    ([`_read_frame_time`](https://github.com/bioedca/tether/blob/main/src/tether/io/movie.py),
    `src/tether/io/movie.py`). In every other case the value is `0.0`. The two writers are
    `tether.project.extract` and the Deep-LASI reconstruction's
-   [`_movie_metadata`](https://github.com/bioedca/tether/blob/main/src/tether/gui/deeplasi_executor.py)
-   (`src/tether/gui/deeplasi_executor.py`).
+   [`_movie_metadata`](https://github.com/bioedca/tether/blob/main/src/tether/services/deeplasi.py)
+   (`src/tether/services/deeplasi.py`).
 2. A relative `uri` is relative to the folder that holds the project file. It is not relative
    to the folder that a command ran in. It uses `/` separators, such as `../raw/m.tif`. So the
    movie is found from any working folder. The `uri` is absolute when no relative path exists,

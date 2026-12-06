@@ -38,7 +38,10 @@ pytest.importorskip("tifffile")
 import h5py
 import tifffile
 
-import tether.gui.deeplasi_executor as executor_module
+import tether.io.deeplasi as deeplasi_io
+import tether.io.recover as recover_io
+import tether.io.tdat as tdat_io
+import tether.project.reconstruct as reconstruct_module
 from tether.gui.deeplasi_executor import execute_plan
 from tether.gui.deeplasi_wizard import PlannedAcquisition, WizardMode, WizardPlan
 from tether.imaging.extract import molecule_key
@@ -291,13 +294,13 @@ def test_tdat_corrections_are_forwarded_to_reconstruct(tmp_path: Path, monkeypat
     a ``.tdat`` forwards ``None``.
     """
     captured: dict[str, object] = {}
-    real_reconstruct = executor_module.reconstruct_project
+    real_reconstruct = reconstruct_module.reconstruct_project
 
     def spy(output_path, **kwargs):
         captured["corrections"] = kwargs.get("corrections")
         return real_reconstruct(output_path, **kwargs)
 
-    monkeypatch.setattr(executor_module, "reconstruct_project", spy)
+    monkeypatch.setattr(reconstruct_module, "reconstruct_project", spy)
 
     export = read_deeplasi_mat(_MAT)
     movie = _write_movie(tmp_path / "mov.tif", export.n_frames)
@@ -335,7 +338,7 @@ def test_tdat_coordinates_used_when_counts_align(tmp_path: Path, monkeypatch) ->
     ``source == "tdat"`` on the summary, the ``.tdat`` coordinates written).
     """
     export = read_deeplasi_mat(_MAT)
-    real_recover = executor_module.recover_coordinates
+    real_recover = recover_io.recover_coordinates
 
     def fake_recover(*, tdat=None, mat=None, prefer="tdat"):
         if tdat is not None:  # an aligned .tdat: colocalized count == the traced export
@@ -346,7 +349,7 @@ def test_tdat_coordinates_used_when_counts_align(tmp_path: Path, monkeypatch) ->
             )
         return real_recover(mat=mat, prefer=prefer)
 
-    monkeypatch.setattr(executor_module, "recover_coordinates", fake_recover)
+    monkeypatch.setattr(recover_io, "recover_coordinates", fake_recover)
 
     movie = _write_movie(tmp_path / "mov.tif", export.n_frames)
     recon = _planned(
@@ -378,14 +381,14 @@ def test_unrecoverable_tdat_coordinates_fall_back_to_mat(
     must fall back to the mandatory ``.mat`` coordinates, not fail the acquisition.
     """
     export = read_deeplasi_mat(_MAT)
-    real_recover = executor_module.recover_coordinates
+    real_recover = recover_io.recover_coordinates
 
     def fake_recover(*, tdat=None, mat=None, prefer="tdat"):
         if tdat is not None:
             raise exc
         return real_recover(mat=mat, prefer=prefer)
 
-    monkeypatch.setattr(executor_module, "recover_coordinates", fake_recover)
+    monkeypatch.setattr(recover_io, "recover_coordinates", fake_recover)
 
     movie = _write_movie(tmp_path / "mov.tif", export.n_frames)
     recon = _planned(
@@ -412,7 +415,7 @@ def test_undecodable_tdat_degrades_to_mat_apparent_e(tmp_path: Path, monkeypatch
     def boom(_path):
         raise ValueError("Deep-LASI ParticleDetectionMode 4 is not supported")
 
-    monkeypatch.setattr(executor_module, "read_tdat", boom)
+    monkeypatch.setattr(tdat_io, "read_tdat", boom)
 
     export = read_deeplasi_mat(_MAT)
     movie = _write_movie(tmp_path / "mov.tif", export.n_frames)
@@ -441,7 +444,7 @@ def test_curated_reference_ignores_a_mismatched_txt(tmp_path: Path, monkeypatch)
     matcher (its row count would not equal ``recovered.n_molecules``).
     """
     export = read_deeplasi_mat(_MAT)
-    real_read_txt = executor_module.read_deeplasi_txt
+    real_read_txt = deeplasi_io.read_deeplasi_txt
 
     def fake_read_txt(path):
         t = real_read_txt(path)  # drop a molecule so the .txt count != the export count
@@ -449,7 +452,7 @@ def test_curated_reference_ignores_a_mismatched_txt(tmp_path: Path, monkeypatch)
             donor_corrected=t.donor_corrected[:-1], acceptor_corrected=t.acceptor_corrected[:-1]
         )
 
-    monkeypatch.setattr(executor_module, "read_deeplasi_txt", fake_read_txt)
+    monkeypatch.setattr(deeplasi_io, "read_deeplasi_txt", fake_read_txt)
 
     movie = _write_movie(tmp_path / "mov.tif", export.n_frames)
     recon = _planned(

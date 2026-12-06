@@ -31,59 +31,24 @@ _NOT_CORE = ("tether.gui", "tether.services", "tether._version", "tether.__versi
 
 # Made by this module's scan on main at f8bec93 (#892), plus the imports that #1096 and #1095
 # added on main before this test merged. Only ever remove entries.
-# One exception, approved by the maintainer on 2026-11-17 for #363: the trace dock's
-# cross-correlation panel calls the per-trace display function the issue names, the same kind
-# of Qt-free value call as apparent_fret beside it, not a workflow action.
+# #1504 removed the curation, hand-off, trace-correction and Deep-LASI import entries; moving
+# the hand-off write into tether.services also took one `Project` import out of the shell.
 ALLOWED: dict[str, int] = {
     "gui/about.py: tether.idealize.driver.SIDECAR_ENV_VAR": 1,
     "gui/about.py: tether.idealize.driver.bundled_sidecar_python": 1,
     "gui/conditions.py: tether.io.filename.ConditionKey": 1,
-    "gui/deeplasi_executor.py: tether.idealize.read_smd": 1,
-    "gui/deeplasi_executor.py: tether.imaging.extract.MovieMetadata": 1,
-    "gui/deeplasi_executor.py: tether.io.deeplasi.DeepLasiExport": 1,
-    "gui/deeplasi_executor.py: tether.io.deeplasi.read_deeplasi_mat": 1,
-    "gui/deeplasi_executor.py: tether.io.deeplasi.read_deeplasi_txt": 1,
-    "gui/deeplasi_executor.py: tether.io.intake.AcquisitionFileSet": 1,
-    "gui/deeplasi_executor.py: tether.io.movie.open_movie": 1,
-    "gui/deeplasi_executor.py: tether.io.recover.RecoveredCoordinates": 1,
-    "gui/deeplasi_executor.py: tether.io.recover.SmdCoordinateMatch": 1,
-    "gui/deeplasi_executor.py: tether.io.recover.match_smd_to_coordinates": 1,
-    "gui/deeplasi_executor.py: tether.io.recover.recover_coordinates": 1,
-    "gui/deeplasi_executor.py: tether.io.tdat.Tdat": 1,
-    "gui/deeplasi_executor.py: tether.io.tdat.read_tdat": 1,
-    "gui/deeplasi_executor.py: tether.project.analysis_import.AnalysisOnlyImportSummary": 1,
-    "gui/deeplasi_executor.py: tether.project.analysis_import.import_analysis_only_project": 1,
-    "gui/deeplasi_executor.py: tether.project.lock.publish_lock": 1,
-    "gui/deeplasi_executor.py: tether.project.reconstruct.ReconstructionSummary": 1,
-    "gui/deeplasi_executor.py: tether.project.reconstruct.reconstruct_project": 1,
-    "gui/deeplasi_wizard.py: tether.io.intake.AcquisitionFileSet": 1,
-    "gui/deeplasi_wizard.py: tether.io.intake.DiscoveryResult": 1,
-    "gui/deeplasi_wizard.py: tether.io.intake.MovieRefCheck": 1,
-    "gui/deeplasi_wizard.py: tether.io.intake.discover_acquisitions": 1,
-    "gui/shell.py: tether.analysis.overlap.DEFAULT_APERTURE_RADIUS": 1,
-    "gui/shell.py: tether.analysis.overlap.OverlapInfo": 1,
-    "gui/shell.py: tether.analysis.overlap.neighbor_report": 1,
-    "gui/shell.py: tether.imaging.extract.read_molecules": 2,
-    "gui/shell.py: tether.imaging.extract.read_patches": 1,
-    "gui/shell.py: tether.imaging.extract.read_traces": 1,
     "gui/shell.py: tether.io.filename.parse_filename": 1,
     "gui/shell.py: tether.io.schema.MOLECULES_DTYPE": 1,
     "gui/shell.py: tether.io.schema.TABLE": 1,
     "gui/shell.py: tether.io.schema.create_project": 1,
     "gui/shell.py: tether.project.analysis_import.read_analysis_only_marker": 1,
-    "gui/shell.py: tether.project.core.Project": 3,
-    "gui/shell.py: tether.project.handoff.apply_reconcile": 1,
-    "gui/shell.py: tether.project.handoff.hand_off_to_tmaven": 1,
-    "gui/shell.py: tether.project.handoff.read_return_leg": 1,
+    "gui/shell.py: tether.project.core.Project": 2,
     "gui/shell.py: tether.project.lock": 3,
     "gui/shell.py: tether.project.lock.DEFAULT_STALENESS_TIMEOUT_S": 1,
     "gui/shell.py: tether.project.lock.LockedError": 5,
     "gui/shell.py: tether.project.lock.RecoveryAction": 5,
     "gui/shell.py: tether.project.lock.file_identity": 1,
     "gui/shell.py: tether.project.lock.lock_recovery": 1,
-    "gui/shell.py: tether.project.trace_layers.INTENSITY_QUANTITY_LAYERS": 1,
-    "gui/trace_dock.py: tether.analysis.crosscorr.cross_correlation": 1,
-    "gui/trace_dock.py: tether.fret.efficiency.apparent_fret": 1,
 }
 
 

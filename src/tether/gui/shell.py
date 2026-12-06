@@ -104,16 +104,16 @@ from tether.gui.sections import (
 )
 from tether.gui.task_service import TaskService
 from tether.gui.undo import CATEGORY, CURATION, WINDOW, UndoEntry, UndoStack, WindowState
+from tether.services import handoff as handoff_service
 from tether.services.curation import (
     ACCEPTED,
     REJECTED,
     UNDECIDED,
-    calibration_windows,
     curation_snapshot,
     curation_state,
+    curation_traces,
     molecule_states,
-    resolved_frame_range,
-    resolved_window,
+    overlap_lookup,
     stored_molecule,
     stored_rows,
     summed_bleach_frame,
@@ -6510,25 +6510,6 @@ def make_store_idealizer(project: Project, *, _runner: Any = None) -> Idealizer:
     return _idealize
 
 
-def _stored_disk_radius(path: str | PathLike[str]) -> float | None:
-    """The experiment's stored aperture ``disk_radius`` (``/settings/extraction``).
-
-    Returns ``None`` when the project carries no extraction settings (e.g. an
-    analysis-only import), so the caller can fall back to the documented default
-    rather than a fabricated radius.
-    """
-    import h5py
-
-    try:
-        with h5py.File(path, "r") as handle:
-            group = handle.get("/settings/extraction")
-            if group is not None and "disk_radius" in group.attrs:
-                return float(group.attrs["disk_radius"])
-    except OSError:
-        return None
-    return None
-
-
 def make_store_overlap(
     project: Project | str | PathLike[str],
     *,
@@ -6536,11 +6517,11 @@ def make_store_overlap(
 ) -> OverlapSeam:
     """Build the store-backed static-overlap-view seam for a [`TetherShell`][].
 
-    Reads ``/molecules`` (donor coordinates + ``movie_id``) and the cached
-    ``/patches`` **once**, computes each molecule's nearest-neighbour distance +
-    apertures-overlap flag via [`tether.analysis.overlap.neighbor_report`][]
-    (confined per movie, §5.2), and returns a ``molecule_key -> OverlapInfo`` lookup
-    the shell refreshes on selection. The geometry is static — spot coordinates
+    The seam is [`overlap_lookup`][tether.services.curation.overlap_lookup] over the
+    project's file: it reads ``/molecules`` (donor coordinates + ``movie_id``) and the
+    cached ``/patches`` **once** and computes each molecule's nearest-neighbour distance +
+    apertures-overlap flag, confined per movie (§5.2), as a ``molecule_key -> OverlapInfo``
+    lookup the shell refreshes on selection. The geometry is static — spot coordinates
     never change with curation — so it is computed once, not per call (unlike the
     Analyze section's plots). ``aperture_radius`` defaults to the experiment's stored
     extraction ``disk_radius``, falling back to
@@ -6548,51 +6529,7 @@ def make_store_overlap(
     overlap threshold is never a hardcoded literal. An analysis-only project with no
     ``/patches`` still yields the NN readouts, with a ``None`` patch (§7.4).
     """
-    import numpy as np
-
-    from tether.analysis.overlap import DEFAULT_APERTURE_RADIUS, OverlapInfo, neighbor_report
-    from tether.imaging.extract import read_molecules, read_patches
-
-    path = getattr(project, "path", project)
-
-    def _decode(value: object) -> str:
-        return value.decode() if isinstance(value, bytes) else str(value)
-
-    mols = read_molecules(path)
-    keys = [_decode(k) for k in mols["molecule_key"]]
-    coords = np.asarray(mols["donor_xy"], dtype=np.float64)
-    movie_ids = np.array([_decode(m) for m in mols["movie_id"]])
-
-    if aperture_radius is None:
-        stored = _stored_disk_radius(path)
-        radius = stored if stored is not None else DEFAULT_APERTURE_RADIUS
-    else:
-        radius = float(aperture_radius)
-
-    report = neighbor_report(coords, aperture_radius=radius, groups=movie_ids)
-
-    try:
-        patches = read_patches(path).get("donor")
-    except (KeyError, OSError):
-        patches = None  # analysis-only project — no cached patch to show
-
-    index_of = {key: i for i, key in enumerate(keys)}
-
-    def _overlap(molecule_key: str) -> OverlapInfo | None:
-        i = index_of.get(molecule_key)
-        if i is None:
-            return None
-        neighbor = report.neighbor_of(i)
-        return OverlapInfo(
-            nn_distance=report.distance_of(i),
-            overlaps=report.overlaps_at(i),
-            aperture_radius=radius,
-            patch=(np.asarray(patches[i]) if patches is not None else None),
-            name=molecule_key,
-            nn_molecule_key=(keys[neighbor] if neighbor is not None else None),
-        )
-
-    return _overlap
+    return overlap_lookup(getattr(project, "path", project), aperture_radius=aperture_radius)
 
 
 def _with_smd_suffix(path: str) -> str:
@@ -6626,11 +6563,11 @@ def _applied_summary(applied: AppliedReconcile) -> str:
 
 
 class _StoreHandoff:
-    """Store-backed `HandoffSeam` over [`tether.project.handoff`][].
+    """Store-backed `HandoffSeam` over [`tether.services.handoff`][].
 
     Binds one project + intensity quantity so all three legs use the same ``/traces``
-    layer; see [`make_store_handoff`][]. Each op imports its ``handoff`` function
-    lazily so constructing the seam (and importing this module) stays light.
+    layer; see [`make_store_handoff`][]. Each leg is one function of the service, which
+    imports the core only when it runs, so constructing the seam stays light.
     """
 
     def __init__(
@@ -6649,9 +6586,7 @@ class _StoreHandoff:
     def hand_off(
         self, molecule_keys: list[str] | None, out_path: str | PathLike[str]
     ) -> HandoffManifest:
-        from tether.project.handoff import hand_off_to_tmaven
-
-        return hand_off_to_tmaven(
+        return handoff_service.hand_off(
             self._project,
             molecule_keys,
             out_path=out_path,
@@ -6661,9 +6596,7 @@ class _StoreHandoff:
     def preview(
         self, smd_path: str | PathLike[str], *, model_path: str | PathLike[str] | None = None
     ) -> ReconcileReport:
-        from tether.project.handoff import read_return_leg
-
-        return read_return_leg(
+        return handoff_service.preview_return_leg(
             self._project,
             smd_path,
             model_path=model_path,
@@ -6678,30 +6611,21 @@ class _StoreHandoff:
         *,
         model_path: str | PathLike[str] | None = None,
     ) -> AppliedReconcile:
-        from tether.project.core import Project as _Project
-        from tether.project.handoff import apply_reconcile
-
-        kwargs = {
-            "model_path": model_path,
-            "intensity_quantity": self._intensity_quantity,
-            "model_name": self._model_name,
-            "accept_windows": decision.accept_windows,
-            "accept_classes": decision.accept_classes,
-            "import_idealization": decision.import_idealization,
-            "overwrite": self._overwrite,
-        }
-        if isinstance(self._project, _Project):
-            # Use the Project facade for a live GUI store so its point-of-write
-            # ownership assertions back up the post-dialog refresh. `require_held_lock`
-            # binds each write to the retained session's exact nonce, so a lock stolen
-            # while `_reconcile()` re-resolves the match — and released again before the
-            # return leg persists — is still refused. Matches the retained-session
-            # contract the whole-project fit of `make_store_idealizer` uses.
-            return self._project.apply_reconcile(smd_path, require_held_lock=True, **kwargs)
-        return apply_reconcile(
+        # A live GUI store is a Project handle, and the service writes through it with
+        # `require_held_lock`: each write is bound to the retained session's exact nonce,
+        # so a lock stolen while `_reconcile()` re-resolves the match — and released again
+        # before the return leg persists — is still refused. Matches the retained-session
+        # contract the whole-project fit of `make_store_idealizer` uses.
+        return handoff_service.apply_return_leg(
             self._project,
             smd_path,
-            **kwargs,
+            model_path=model_path,
+            intensity_quantity=self._intensity_quantity,
+            model_name=self._model_name,
+            accept_windows=decision.accept_windows,
+            accept_classes=decision.accept_classes,
+            import_idealization=decision.import_idealization,
+            overwrite=self._overwrite,
         )
 
 
@@ -6782,7 +6706,8 @@ def traces_from_store(
 
     The missing member of the ``make_store_*`` family: turns a produced / extracted
     ``.tether`` into the value objects [`TetherShell.set_molecules`][] consumes, so a
-    project can be opened live in the shell ([`TetherShell.load_project`][]). Reads
+    project can be opened live in the shell ([`TetherShell.load_project`][]). The read is
+    [`curation_traces`][tether.services.curation.curation_traces]: it reads
     ``/molecules`` + ``/traces`` positionally (row *i* of each is the same molecule,
     §5.1) and, for every molecule, slices the chosen intensity layer to its **full native
     ``frame_range``** — the whole trace including post-bleach frames, the curation view
@@ -6808,67 +6733,29 @@ def traces_from_store(
         ``intensity_quantity`` is unknown, or the store lacks the requested trace layer
         (e.g. ``"raw"`` on an analysis-only store, which writes only corrected layers).
     """
-    import numpy as np
-
     from tether.gui.trace_dock import TraceView
-    from tether.imaging.extract import read_molecules, read_traces
-    from tether.project.trace_layers import INTENSITY_QUANTITY_LAYERS
-
-    if intensity_quantity not in INTENSITY_QUANTITY_LAYERS:
-        raise ValueError(
-            f"intensity_quantity must be one of {sorted(INTENSITY_QUANTITY_LAYERS)}, "
-            f"got {intensity_quantity!r}"
-        )
-    donor_key, acceptor_key = INTENSITY_QUANTITY_LAYERS[intensity_quantity]
 
     path = getattr(project, "path", project)
-    molecules = read_molecules(path)
-    if molecules.shape[0] == 0:
+    stored = curation_traces(path, intensity_quantity=intensity_quantity)
+    if not stored:
         return []
-    traces = read_traces(path)
-    for key in (donor_key, acceptor_key):
-        if key not in traces:
-            raise ValueError(
-                f"{Path(path).name}/traces has no {key!r} layer "
-                f"(intensity_quantity={intensity_quantity!r})"
-            )
-    donor_all = traces[donor_key]
-    acceptor_all = traces[acceptor_key]
-    max_t = int(donor_all.shape[1]) if donor_all.ndim == 2 else 0
-    if max_t == 0:  # a store with molecules but zero-width traces — nothing to view
-        return []
-
     if frame_times is None:
         frame_times = _movie_frame_times(path)
-    key_col = molecules["molecule_key"]
-    movie_col = molecules["movie_id"]
-    frame_range = molecules["frame_range"]
-    analysis_window = molecules["analysis_window"]
-    calibration_window = calibration_windows(path)  # positional, as /molecules (#928)
-
-    def _decode(value: object) -> str:
-        return value.decode() if isinstance(value, bytes) else str(value)
 
     views: list[TraceView] = []
-    for i in range(molecules.shape[0]):
-        lo, hi = resolved_frame_range(frame_range[i], max_t)
-        donor = np.asarray(donor_all[i, lo:hi], dtype=np.float64)
-        acceptor = np.asarray(acceptor_all[i, lo:hi], dtype=np.float64)
-        window = resolved_window(analysis_window[i], (lo, hi))
+    for trace in stored:
+        lo = trace.frame_range[0]
+        n_frames = int(trace.donor.size)
         views.append(
             TraceView(
-                donor=donor,
-                acceptor=acceptor,
-                frame_time=frame_times.get(_decode(movie_col[i])),
-                molecule_key=_decode(key_col[i]),
-                movie_id=_decode(movie_col[i]),
-                analysis_window=_relative_window(lo, int(donor.size), window),
+                donor=trace.donor,
+                acceptor=trace.acceptor,
+                frame_time=frame_times.get(trace.movie_id),
+                molecule_key=trace.molecule_key,
+                movie_id=trace.movie_id,
+                analysis_window=_relative_window(lo, n_frames, trace.window),
                 frame_offset=lo,
-                calibration_window=_relative_window(
-                    lo,
-                    int(donor.size),
-                    (int(calibration_window[i][0]), int(calibration_window[i][1])),
-                ),
+                calibration_window=_relative_window(lo, n_frames, trace.calibration_window),
             )
         )
     return views
