@@ -308,8 +308,8 @@ These are deliberate limits of scope. They are not gaps for later work.
   (`tether.imaging.detect.ParticleDetectionMode`). The refusal is on *decoding* that file. So
   `tether extract --tdat` re-extraction and the correction factors of the `.tdat` are
   unavailable. A bundle that also has the `.mat` still reconstructs. The import wizard's
-  [`_read_tdat_best_effort`](https://github.com/bioedca/tether/blob/main/src/tether/gui/deeplasi_executor.py)
-  (`tether.gui.deeplasi_executor`) catches the failure and rebuilds from the `.mat` without
+  [`_read_tdat_best_effort`](https://github.com/bioedca/tether/blob/main/src/tether/services/deeplasi.py)
+  (`tether.services.deeplasi`) catches the failure and rebuilds from the `.mat` without
   corrections. The result is degraded to apparent-E and carries a warning that "the .tdat could
   not be decoded"
   ([`tests/test_deeplasi_executor.py::test_undecodable_tdat_degrades_to_mat_apparent_e`](https://github.com/bioedca/tether/blob/main/tests/test_deeplasi_executor.py)).
