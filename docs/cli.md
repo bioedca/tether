@@ -207,8 +207,8 @@ tether extract [-h] -o OUTPUT [--overwrite] [--donor-side {left,right}]
 9. See [Channel layout, movie pairs and the reader](#channel-layout-movie-pairs-and-the-reader).
    The four layout options are the four layout fields of an
    [extraction profile](#extraction-profiles).
-10. Each file of a pair is one whole channel, so no layout and no `--donor-side` applies. Tether
-    refuses `--acceptor-movie` with `--count-only`.
+10. Each file of a pair is one whole channel, so no layout and no `--donor-side` applies. With
+    `--count-only`, Tether counts the molecules of the pair.
 11. The content of the file picks the reader. `--adapter` checks that choice before the run
     opens the movie. It never makes another reader open the file.
 12. See [Channel recipes: turn one channel after the split](#channel-recipes-turn-one-channel-after-the-split).
@@ -509,7 +509,11 @@ count, the frame time, the pixel type or the frame size differ.
 
 A map file for a pair must be one made from a bead file pair. The project records both files in
 its source registry, with their roles. `tether reextract --acceptor-movie` extracts a pair again.
-`tether batch` does not take a pair yet.
+`tether batch --pair` takes pairs ([see below](#movie-pairs-and-the-reader-in-a-batch)).
+
+`--count-only` counts a pair too. It runs the whole extraction of the pair in memory, the traces
+included, and reads the counts from it. So it takes about as long as the extraction. It writes
+nothing.
 
 ```sh
 tether extract donor.tif --acceptor-movie acceptor.tif -o pair.tether
@@ -709,7 +713,8 @@ One bad movie does not stop the run. Tether records a checkpoint after each stag
 run the same command again, it does only the stages that are not complete.
 
 ```text
-tether batch [-h] [--recursive] [--dry-run] (-d OUT_DIR | --into PROJECT.tether)
+tether batch [-h] [--pair DONOR ACCEPTOR] [--adapter NAME] [--recursive]
+             [--dry-run] (-d OUT_DIR | --into PROJECT.tether)
              [--tmap PATH] [--tdat PATH] [--frame-steps STEPS]
              [--map-frame-steps STEPS] [--donor-recipe RECIPE]
              [--acceptor-recipe RECIPE] [--profile PATH] [--policy {warn,fail}]
@@ -719,12 +724,14 @@ tether batch [-h] [--recursive] [--dry-run] (-d OUT_DIR | --into PROJECT.tether)
              [--acceptor-rect Y1,X1,Y2,X2] [--no-idealize]
              [--overwrite] [--log PATH] [--max-restarts N] [--sidecar-timeout SECONDS]
              [--sidecar-python PATH] [--no-defer] [--quiet | --verbose]
-             movies [movies ...]
+             [movies ...]
 ```
 
 | Argument | Default | Meaning |
 |---|---|---|
-| `movies` | *(required, one or more)* | Dual-channel movies, TIFF, CZI, ND2 or cellSens `.vsi`. Each is a movie file, a folder or a quoted pattern ([see below](#which-movies-a-folder-or-a-pattern-gives)). |
+| `movies` | *(one or more, unless `--pair` gives a pair)* | Dual-channel movies, TIFF, CZI, ND2 or cellSens `.vsi`. Each is a movie file, a folder or a quoted pattern ([see below](#which-movies-a-folder-or-a-pattern-gives)). |
+| `--pair DONOR ACCEPTOR` | none | A movie pair: the donor movie and the acceptor movie of one acquisition. Tether extracts it as one movie, named after the donor movie. Repeat it for each pair (note 8). |
+| `--adapter NAME` | any reader | The reader that must open every movie, and both files of every pair, such as `TIFF` or `ND2`. A movie that another reader opens fails its extract stage (note 9). |
 | `--recursive` | off | A folder argument also gives the movies in its sub-folders. |
 | `--dry-run` | off | Print each movie, its output project and what the run would do with it, then exit `0` (note 1). |
 | `-d OUT_DIR`, `--out-dir OUT_DIR` | *(this or `--into`)* | The directory for the per-movie `.tether` projects. Tether creates it if it is absent. |
@@ -754,7 +761,8 @@ tether batch [-h] [--recursive] [--dry-run] (-d OUT_DIR | --into PROJECT.tether)
 
 **Notes**
 
-1. A dry run writes nothing. It reads no movie, except to hash it under `--into`. See
+1. A dry run writes nothing. It reads no movie, except to hash it under `--into`. With
+   `--adapter`, it also reads the start of each file. See
    [Check a batch before it runs](#check-a-batch-before-it-runs-dry-run).
 2. Tether skips a movie that is already in the project. Correct and idealize run once, over the
    whole project. See [Every movie into one project](#every-movie-into-one-project-into).
@@ -770,6 +778,12 @@ tether batch [-h] [--recursive] [--dry-run] (-d OUT_DIR | --into PROJECT.tether)
    `--sidecar-python`, Tether uses `$TETHER_SIDECAR_PYTHON`. An installed build also falls back
    to the `envs/sidecar` interpreter that comes with the application. So a normal install needs
    neither.
+8. Each file of a pair is one whole channel. So Tether refuses `--pair` beside `--tmap`, a
+   layout option or a profile with a `donor_side` other than `left`. See
+   [Movie pairs and the reader in a batch](#movie-pairs-and-the-reader-in-a-batch).
+9. The run goes on with the other movies. Tether refuses a name that is not a reader before the
+   run, with exit code `2`. See
+   [Movie pairs and the reader in a batch](#movie-pairs-and-the-reader-in-a-batch).
 
 **When no sidecar is found at startup, the run *defers* idealization.** Extraction and correction
 still happen for every movie. With `--no-defer`, the idealize stage of each movie fails on its
@@ -886,6 +900,64 @@ project. This holds also with `--policy fail --overwrite` when the existing extr
 its gate. The same movie, also when you moved it to another folder, still resumes from its
 checkpoint.
 
+### Movie pairs and the reader in a batch
+
+**A movie pair** is two files of one acquisition, one for each camera
+([movie pairs](#channel-layout-movie-pairs-and-the-reader)). Give each pair with
+`--pair DONOR ACCEPTOR`, the donor file first, and repeat the option for each pair. You can give
+pairs and movie arguments in one run, or pairs alone:
+
+```bash
+tether batch --pair day1/cam1_010.tif day1/cam2_010.tif \
+    --pair day1/cam1_011.tif day1/cam2_011.tif -d projects
+tether batch data --pair day2/cam1_010.tif day2/cam2_010.tif --into experiment.tether
+```
+
+- **Tether extracts a pair as one movie.** Each file is one whole channel. The project has one
+  movie for the pair, and its source registry records both files with their roles, as
+  `tether extract --acceptor-movie` does.
+- **The donor movie names the pair.** Its output name follows
+  [the output name rule](#output-names-when-two-movies-have-the-same-file-name), and the pair
+  takes its place among the movies in the order of the donor path.
+- **Each file of a pair is a file.** A folder or a pattern is not a pair. Tether refuses a pair
+  before the run when a file is missing or when the two files are one file. It also refuses a
+  file that is in two pairs, and a file of a pair that a movie argument also gives. Two names of
+  one file, such as a hard link, are one file. So leave the files of a pair out of the folders
+  and patterns that you give.
+- **A pair takes no `--tmap` and no layout.** A `.tmap` splits one camera frame, and a layout
+  places two channels in one frame. So Tether refuses `--pair` beside `--tmap`, a layout option,
+  or a profile that sets a layout or a `donor_side` other than `left`. Run the pairs in a batch
+  of their own if your other movies need them.
+- **A pair resumes from its checkpoint**, with a project for each movie and with `--into`.
+  Tether knows a pair by the checksum of both files. The donor file alone is another movie, so
+  it does not resume the project of its pair.
+- When the [donor-side check](#the-donor-side-check-in-the-batch-summary) finds the channels of
+  a pair swapped, the remedy is to give the pair again with the two files exchanged.
+
+The dry run names both files of a pair:
+
+```text
+  day1/cam1_010.tif + day1/cam2_010.tif -> projects/cam1_010.tether  [new]
+```
+
+In the report of the run, the row of a pair names its two files after its stages:
+
+```text
+  ok    cam1_010  extract=done correct=done idealize=not-requested pair=cam1_010.tif + cam2_010.tif
+```
+
+**The reader.** `--adapter NAME` checks the reader of each movie, and of both files of each
+pair, as [`tether extract --adapter`](#channel-layout-movie-pairs-and-the-reader) does. The
+content of the file picks the reader, and `--adapter` never makes another reader open it.
+
+- A movie that another reader opens fails its extract stage, and the message names the movie
+  and both readers. Tether checks the reader first, before it reads the checkpoint of the movie,
+  and it does not change the output of a refused movie. The run goes on with the next movie.
+- Tether refuses a name that is not a reader before the run, with exit code `2`.
+- The dry run shows a refused movie as `will fail:` with the same message. With `--into`, the
+  first movie that the reader accepts creates the project.
+- The settings line of the dry run shows `adapter=NAME`.
+
 ### Every movie into one project (`--into`)
 
 `--into PROJECT.tether` writes the movies of one experiment into one project. So the conditions,
@@ -943,7 +1015,8 @@ earlier file is in.
 
 `--dry-run` prints the plan and exits `0`. It creates no folder and writes no file. It reads a
 movie only to hash it. It does so when the output project of the movie exists and records a
-movie of the same size, and [with `--into`](#every-movie-into-one-project-into). It prints
+movie of the same size, and [with `--into`](#every-movie-into-one-project-into). With
+`--adapter`, it also reads the start of each file, to check which reader opens it. It prints
 these lines:
 
 - one line for each movie, with its output project and what the run would do with it,
@@ -980,6 +1053,7 @@ read-only:
 | `exists, incomplete:` | holds no finished extraction, and only `--overwrite` replaces it |
 | `exists, over the gate:` | holds an extraction that `--policy fail` rejects |
 | `exists, extracted from <movie>: will fail` | holds the extraction of another movie, such as `x.tif` when the movie is `x.sif`; the run refuses it with or without `--overwrite`, also when `--policy fail` rejects it |
+| `will fail:` and a reader | is not read: `--adapter` names another reader than the one that opens the movie |
 
 The plan makes the same checksum comparison as the run
 ([output names](#output-names-when-two-movies-have-the-same-file-name)). So it never promises
@@ -1071,7 +1145,8 @@ skips or extracts the destination again.
 ### The donor-side check in the batch summary
 
 `tether batch` has no `--donor-side` option, so Tether extracts every movie with the donor on the
-left. After each extraction, batch reads the stored
+left. The channels of a [pair](#movie-pairs-and-the-reader-in-a-batch) are its two files
+instead. After each extraction, batch reads the stored
 [donor-side check](#get-donor-side-right-and-read-the-donor-side-check). It also does this on a
 resumed run that skips the extract stage. A movie whose halves look swapped is marked
 `halves-swapped?` and listed in a footer. The check never changes the status of a movie or the
@@ -2463,7 +2538,12 @@ A break between two parts of JSON does not change it:
 "rms_gate":0.5,"tdat":null,"tmap":null,"window":21},"version":1}
 ```
 
-The field names are the option names with `_` for `-`. Both requests also hold the fields of an
+The field names are the option names with `_` for `-`, apart from a few. The channel layout
+options take the names of their profile fields, such as `channel_layout_donor` for
+`--layout-donor`. The `--pair` option of `tether batch` is `pairs`: one list of the paths of
+every pair, the donor movie first in each.
+
+Both requests also hold the fields of an
 [extraction profile](#extraction-profiles), and `--profile` sets them. The file itself is not
 part of the request. So a request holds every value that it ran with. Two `tether batch` flags
 are positive fields: `--no-idealize` is `"idealize": false`, and `--no-defer` is

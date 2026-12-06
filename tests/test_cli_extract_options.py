@@ -247,12 +247,22 @@ def test_a_swapped_pair_is_told_to_exchange_its_two_files(tmp_path, channels, mo
     assert "--donor-side" not in err
 
 
-def test_a_movie_pair_is_refused_with_count_only(tmp_path, channels, capsys) -> None:
+def test_count_only_counts_a_movie_pair_and_writes_nothing(tmp_path, channels, capsys) -> None:
+    # #1609 reverses the refusal of part 1 (#914): the pair is counted, under each rule,
+    # and nothing is written. The counts of a pair are those of the side-by-side movie of
+    # the same two channel images.
     d = _write(tmp_path / "cam1.tif", channels[0])
     a = _write(tmp_path / "cam2.tif", channels[1])
-    code = _extract(str(d), "--acceptor-movie", str(a), "-o", str(tmp_path / "x"), "--count-only")
-    assert code == 1
-    assert "--count-only cannot count a movie pair" in capsys.readouterr().err
+    out = tmp_path / "x.tether"
+    code = _extract(str(d), "--acceptor-movie", str(a), "-o", str(out), "--count-only")
+    assert code == 0
+    printed = capsys.readouterr().out
+    assert f"Molecules in the movie pair {d} + {a} under each colocalization rule" in printed
+    assert "  partner-in-both: 3 (selected)\n  donor-anchored: 3" in printed
+    assert not out.exists()
+    side = _write(tmp_path / "side.tif", np.hstack(channels))
+    assert _extract(str(side), "-o", str(tmp_path / "side.tether"), "--count-only") == 0
+    assert capsys.readouterr().out.splitlines()[1:] == printed.splitlines()[1:]
 
 
 # --- the reader ---------------------------------------------------------------------------
