@@ -589,16 +589,27 @@ deliverable that lands inside #248 rather than as its own issue.**
 2. **[#332](https://github.com/bioedca/tether/issues/332) — bundle a pinned, hashed `gh` via
    `extra_files`**, at `>= 2.67.0`. Not a re-lock: a PR that touches `conda-lock.yml` has used the
    wrong mechanism.
-3. **[#248](https://github.com/bioedca/tether/issues/248) — release query + channel policy**, the
-   stable-only lookup gated on consent, with the air-gapped path proven to produce no error, no
-   dialog and no startup delay. Note that #248 **predates this record** (filed 38 minutes before the
-   decision comment) and is scoped to check-and-notify. That is not a contradiction of decision 1 —
-   it says so itself, *"implementable against any outcome of that design"* — but it is the check
-   half only, and it is now blocked on #330 for the consent flag it assumes.
-4. **[#333](https://github.com/bioedca/tether/issues/333) — download + attestation verification**,
-   the security-critical unit. It carries the four app-side requirements above and is specified to
-   land with adversarial tests — tampered artifact, wrong-release bundle, subject-filename mismatch,
-   `cp1252`-decoded bundle — rather than a happy-path one.
+3. **[#248](https://github.com/bioedca/tether/issues/248) — release query + notice**, the lookup
+   gated on consent, with the air-gapped path proven to produce no error, no dialog and no startup
+   delay. It makes **no** channel decision (item 4). Note that #248 **predates this record** (filed
+   38 minutes before the decision comment) and is scoped to check-and-notify. That is not a
+   contradiction of decision 1 — it says so itself, *"implementable against any outcome of that
+   design"* — but it is the check half only, and it is now blocked on #330 for the consent flag it
+   assumes. (Amended 2026-12-06 by [#1669](https://github.com/bioedca/tether/issues/1669).) As
+   accepted, this item's heading read "release query + channel policy" and called the lookup
+   stable-only. That assignment was superseded when the bodies of #248 and #333 moved decision 4's
+   channel policy to #333, as #248's
+   [re-approval of 2026-08-03](https://github.com/bioedca/tether/issues/248#issuecomment-5166098982)
+   records: #248 keeps the release query and the notice, and does not read the releases API's
+   `prerelease` flag as authority. This amendment corrects the assignment only; no decision of this
+   record changes.
+4. **[#333](https://github.com/bioedca/tether/issues/333) — download + attestation verification +
+   channel policy**, the security-critical unit. It carries the four app-side requirements above and
+   is specified to land with adversarial tests — tampered artifact, wrong-release bundle,
+   subject-filename mismatch, `cp1252`-decoded bundle — rather than a happy-path one. It owns
+   decision 4's channel policy because the verified certificate's `sourceRepositoryRef` is the only
+   source of "stable" that can be trusted, and #333 is the unit that reads the certificate (amended
+   2026-12-06 by [#1669](https://github.com/bioedca/tether/issues/1669); see item 3).
 5. **[#331](https://github.com/bioedca/tether/issues/331) — per-OS hand-off**, including the
    launch-surface survival check from ADR-0051, the interrupted-update behaviour, and closing the
    verify-to-execute window.
