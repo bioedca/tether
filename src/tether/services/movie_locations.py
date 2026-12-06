@@ -41,7 +41,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable, Mapping
+    from collections.abc import Callable, Iterable, Iterator, Mapping
 
     from tether.project.jobs import CancelToken
     from tether.services.movies import ProjectMovie, ProjectMovies
@@ -198,18 +198,51 @@ def check_relocated(
     return MovieLocation(path=path, file_size=int(st.st_size), mtime=float(st.st_mtime))
 
 
-def _names(folder: Path, wanted: set[str]) -> dict[str, list[Path]]:
+def _ask(cancel: CancelToken | None) -> None:
+    if cancel is not None:
+        cancel.raise_if_cancelled()
+
+
+def _files(folder: Path, cancel: CancelToken | None) -> Iterator[Path]:
+    """Yield the files under ``folder`` in the order of ``os.walk(folder, followlinks=False)``.
+
+    Written over ``os.scandir`` so that ``cancel`` is asked before each folder is listed and
+    before each of its entries, also inside one folder of many files, which ``os.walk`` lists
+    whole before it yields (#1463). A folder that cannot be listed is skipped, as ``os.walk``
+    skips it.
+    """
+    pending = [folder]
+    while pending:
+        _ask(cancel)
+        below: list[Path] = []
+        try:
+            with os.scandir(pending.pop()) as entries:
+                for entry in entries:
+                    _ask(cancel)
+                    try:
+                        is_dir = entry.is_dir()
+                    except OSError:
+                        is_dir = False
+                    if not is_dir:
+                        yield Path(entry.path)
+                    elif not os.path.islink(entry.path):
+                        below.append(Path(entry.path))
+        except OSError:
+            continue
+        pending.extend(reversed(below))
+
+
+def _names(
+    folder: Path, wanted: set[str], cancel: CancelToken | None = None
+) -> dict[str, list[Path]]:
     """Return the files under ``folder`` whose case-folded name is in ``wanted``."""
     hits: dict[str, list[Path]] = {}
-    walked = 0
-    for root, _dirs, files in os.walk(folder, followlinks=False):
-        for name in files:
-            walked += 1
-            if walked > MAX_FILES_WALKED:
-                return hits
-            key = name.casefold()
-            if key in wanted:
-                hits.setdefault(key, []).append(Path(root) / name)
+    for walked, path in enumerate(_files(folder, cancel), start=1):
+        if walked > MAX_FILES_WALKED:
+            return hits
+        key = path.name.casefold()
+        if key in wanted:
+            hits.setdefault(key, []).append(path)
     for paths in hits.values():
         paths.sort()
     return hits
@@ -231,19 +264,29 @@ def locate_in_folder(
     [`check_relocated`][] until one matches, except a cloud placeholder, which is never read
     here (it is listed in ``placeholders``). ``progress(read, total)`` counts the bytes of
     every file read. Nothing is written.
+
+    ``cancel`` is asked before each directory entry of the walk, before the attributes of each
+    file of a wanted name are read and between the blocks of each checksum read, so a cancelled
+    search stops within one entry and raises
+    [`JobCancelled`][tether.project.jobs.JobCancelled] (#1463).
     """
     from tether.project.sources import RelinkRefused, SourceReplaced
 
     # Two movies of one project can share a file name (from two folders): each is looked
     # for, and each candidate of that name is checked against each movie's own checksum.
     wanted = [(movie.name.casefold(), movie) for movie in movies]
-    hits = _names(Path(folder), {key for key, _movie in wanted})
-    readable = {
-        key: [path for path in paths if not is_placeholder(path)] for key, paths in hits.items()
-    }
+    hits = _names(Path(folder), {key for key, _movie in wanted}, cancel)
+    readable: dict[str, list[Path]] = {}
+    for key, paths in hits.items():
+        readable[key] = []
+        for path in paths:
+            _ask(cancel)
+            if not is_placeholder(path):
+                readable[key].append(path)
     sizes: dict[Path, int] = {}
     for paths in readable.values():
         for path in paths:
+            _ask(cancel)
             try:
                 sizes[path] = path.stat().st_size
             except OSError:
@@ -263,6 +306,7 @@ def locate_in_folder(
         if not readable[key]:
             placeholders[movie.movie_id] = hits[key][0]
             continue
+        _ask(cancel)
         expected = expected_movie_sha256(project_path, movie.movie_id)
         reasons: list[str] = []
         for path in readable[key]:

@@ -243,6 +243,92 @@ def test_the_folder_walk_stops_at_its_limit(tmp_path, monkeypatch) -> None:
     assert search.not_found == ("mov-1",)
 
 
+def test_a_cancelled_folder_search_stops_within_one_directory_entry(tmp_path, monkeypatch) -> None:
+    # #1463: the walk asks its token between entries, also inside one folder of many files
+    # where no file has a wanted name, so a cancel never waits for the walk to end.
+    import os
+
+    from tether.project.jobs import CancelToken, JobCancelled
+    from tether.services import movie_locations
+    from tether.services.movies import read_project_movies
+
+    movie = _tiff(tmp_path / "raw" / "a.tif", 1)
+    path = _project(tmp_path, [movie])
+    movies = read_project_movies(path).movies
+    folder = tmp_path / "many"
+    for sub in ("one", "two"):
+        (folder / sub).mkdir(parents=True)
+        for i in range(20):
+            (folder / sub / f"other_{i}.dat").write_bytes(b"x")
+    token = CancelToken()
+    handed: list[str] = []
+    real = os.scandir
+
+    class _Entries:
+        """``os.scandir``, which asks for the cancel as it hands out the fifth entry."""
+
+        def __init__(self, directory) -> None:
+            self._entries = real(directory)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_exc) -> None:
+            self._entries.close()
+
+        def close(self) -> None:
+            self._entries.close()
+
+        def __iter__(self):
+            return self
+
+        def __next__(self):
+            entry = next(self._entries)
+            handed.append(entry.name)
+            if len(handed) == 5:
+                token.cancel()
+            return entry
+
+    monkeypatch.setattr(os, "scandir", _Entries)
+
+    with pytest.raises(JobCancelled):
+        movie_locations.locate_in_folder(path, movies, folder, cancel=token)
+    assert len(handed) == 5  # no directory entry is read after the cancel
+
+
+def test_a_cancel_is_asked_before_each_candidate_is_examined(tmp_path, monkeypatch) -> None:
+    # #1463: the attributes and the size of each file of a wanted name are read only while
+    # the search is wanted, and a cancelled search finds nothing.
+    from tether.project.jobs import CancelToken, JobCancelled
+    from tether.services import movie_locations
+    from tether.services.movies import read_project_movies
+
+    movie = _tiff(tmp_path / "raw" / "a.tif", 1)
+    path = _project(tmp_path, [movie])
+    folder = tmp_path / "copies"
+    for sub in ("x", "y", "z"):
+        _tiff(folder / sub / "a.tif", 1)
+    token = CancelToken()
+    examined: list[Path] = []
+
+    def _placeholder(candidate) -> bool:
+        examined.append(Path(candidate))
+        token.cancel()
+        return False
+
+    def _no_read(*_args, **_kwargs):
+        raise AssertionError("a file was read after the cancel")
+
+    monkeypatch.setattr(movie_locations, "is_placeholder", _placeholder)
+    monkeypatch.setattr(movie_locations, "check_relocated", _no_read)
+
+    with pytest.raises(JobCancelled):
+        movie_locations.locate_in_folder(
+            path, read_project_movies(path).movies, folder, cancel=token
+        )
+    assert len(examined) == 1
+
+
 @pytest.mark.skipif(not hasattr(Path, "symlink_to"), reason="no symbolic links")
 def test_a_namesake_that_cannot_be_read_is_refused_not_raised(tmp_path) -> None:
     from tether.services.movie_locations import locate_in_folder
