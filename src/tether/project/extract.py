@@ -2485,9 +2485,7 @@ def _reextract_channel_recipes(
     """
     if donor_recipe is not None and acceptor_recipe is not None:
         return donor_recipe, acceptor_recipe, {}
-    from tether.imaging.extract import read_movie_settings  # noqa: PLC0415
-
-    stored = read_movie_settings(project_path).get(movie_id, {}).get(_CHANNEL_RECIPES)
+    stored = _movie_profile(project_path, movie_id).get(_CHANNEL_RECIPES)
     if not isinstance(stored, dict):
         return donor_recipe, acceptor_recipe, {}
     out: list[ChannelRecipe | None] = []
@@ -2508,6 +2506,44 @@ def _reextract_channel_recipes(
             if stored.get("map") is not None:
                 cuts["map"] = str(stored["map"])
     return out[0], out[1], cuts
+
+
+def _movie_profile(project_path: Path, movie_id: str) -> dict[str, Any]:
+    """Return the settings profile of this movie alone, ``{}`` when it has none (#1436).
+
+    Reads ``/settings/extraction/movies@<movie_id>`` only, so the profile of another movie,
+    also one that does not decode, never stops this movie's re-extraction, as
+    [`read_movie_settings`][], which decodes every movie's, would. A profile of this movie
+    that does not decode is a clean [`ExtractionError`][].
+    """
+    import json  # noqa: PLC0415
+
+    import h5py  # noqa: PLC0415
+
+    from tether.imaging.extract import (  # noqa: PLC0415
+        _EXTRACTION_SETTINGS,  # noqa: PLC2701
+        _MOVIE_SETTINGS,  # noqa: PLC2701
+        _SETTINGS_GROUP,  # noqa: PLC2701
+    )
+
+    with h5py.File(project_path, "r") as f:
+        grp = f[_SETTINGS_GROUP].get(_EXTRACTION_SETTINGS)
+        raw = None
+        if grp is not None and _MOVIE_SETTINGS in grp:
+            raw = grp[_MOVIE_SETTINGS].attrs.get(movie_id)
+    if raw is None:
+        return {}
+    try:
+        profile = json.loads(raw.decode("utf-8") if isinstance(raw, bytes) else str(raw))
+    except ValueError as exc:
+        raise ExtractionError(
+            f"the settings profile stored for movie {movie_id!r} does not read: {exc}"
+        ) from exc
+    if not isinstance(profile, dict):
+        raise ExtractionError(
+            f"the settings profile stored for movie {movie_id!r} does not read: not an object"
+        )
+    return profile
 
 
 def _held_movie_id(project_path: Path, sha256: str, movie_path: Path) -> str:

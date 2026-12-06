@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -781,6 +782,40 @@ def test_a_recorded_recipe_that_does_not_read_is_refused(tmp_path, baseline) -> 
         movies.attrs[movie_id] = json.dumps(profile)
     with publish_lock(out) as guard, pytest.raises(ExtractionError, match="does not read"):
         reextract_movie(out, _TUTORIAL_MOVIE, publish_guard=guard)
+
+
+def test_a_reextraction_reads_the_profile_of_its_own_movie_only(tmp_path) -> None:
+    # With frame steps given and no recipe, a re-extraction runs as before #1436 when another
+    # movie's profile does not decode; this movie's own profile that does not is a clean refusal.
+    out = tmp_path / "two.tether"
+    extract_movie(_TUTORIAL_MOVIE, out)
+    with publish_lock(out) as guard:
+        ext.add_movie_to_project(
+            out, _write_be(tmp_path / "other.tif", _original()[::-1]), publish_guard=guard
+        )
+    with h5py.File(out, "r") as f:
+        first, second = (
+            v.decode("utf-8") if isinstance(v, bytes) else str(v)
+            for v in f["/movies/table"]["movie_id"]
+        )
+
+    def _unreadable(movie_id: str) -> None:
+        with h5py.File(out, "r+") as f:
+            f["settings"]["extraction"]["movies"].attrs[movie_id] = "{not json"
+
+    _unreadable(second)
+    with publish_lock(out) as guard:
+        result = reextract_movie(
+            out, _TUTORIAL_MOVIE, frame_steps=ChannelRecipe(), publish_guard=guard
+        )
+    assert result.generation.generation == 2
+    assert result.extraction.donor_recipe is None
+    assert result.extraction.acceptor_recipe is None
+
+    _unreadable(first)
+    message = f"the settings profile stored for movie {first!r} does not read"
+    with publish_lock(out) as guard, pytest.raises(ExtractionError, match=re.escape(message)):
+        reextract_movie(out, _TUTORIAL_MOVIE, frame_steps=ChannelRecipe(), publish_guard=guard)
 
 
 # --- the command line ----------------------------------------------------------------------
