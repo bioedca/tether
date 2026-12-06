@@ -129,7 +129,9 @@ The other files carry neither field:
 - A provenance file names the source project by its file name only.
 
 To replace the curator names, run the subset export again. Use `overwrite=True` to
-replace the subset and its provenance file from step 2.
+replace the subset and its provenance file from step 2. This Python call does not check the
+writer lock of the subset. So close the subset in every Tether window first, or use the
+command below.
 
 ```python
 export_subset_tether(
@@ -150,6 +152,12 @@ export takes every molecule that is not rejected, also the molecules nobody revi
 ```bash
 tether export subset tutorial.tether -o deposit/accepted.tether --include-raw --curator-alias curator --overwrite --molecule-key KEY1 --molecule-key KEY2
 ```
+
+With `--overwrite`, the command holds the writer lock of `deposit/accepted.tether` while it
+writes. If another writer holds the subset, for example a Tether window that has it open, the
+command stops with exit code `1`. Its message names the holder, and the subset stays as it was.
+Close the subset in that window, then run the command again. The
+[`tether export` rules](../cli.md#tether-export) give the details.
 
 The curator check prints aliases such as `curator-1`. One person keeps the same alias
 in the labels and the condition change log.
