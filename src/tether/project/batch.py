@@ -153,12 +153,20 @@ class MovieJob:
     movie's own frame steps and ``map_frame_steps`` the default of its ``.tmap`` (#1435),
     each a [`ChannelRecipe`][tether.imaging.recipe.ChannelRecipe] or its text form;
     ``None`` gives none, and the extraction then decides as without a batch.
+
+    ``acceptor_path`` makes the job a movie pair (#909, #1609): ``movie_path`` is then the
+    donor movie and ``acceptor_path`` the acceptor movie of one acquisition, each one whole
+    channel, and the pair is one ``/movies`` row. ``adapter`` names the reader that must
+    open the movie, and both files of a pair; the extract stage fails a movie that another
+    reader opens before it reads anything else (``tether batch --adapter``).
     """
 
     movie_path: Path
     output_path: Path
     tmap: Path | None = None
     tdat: Path | None = None
+    acceptor_path: Path | None = None
+    adapter: str | None = None
     #: The job's name in the log and the summary; ``None`` is the output's stem. Jobs
     #: that share one output project (``tether batch --into``, #1151) each need one.
     name: str | None = None
@@ -174,6 +182,8 @@ class MovieJob:
                 object.__setattr__(self, name, ChannelRecipe.parse(str(value)))
         object.__setattr__(self, "movie_path", Path(self.movie_path))
         object.__setattr__(self, "output_path", Path(self.output_path))
+        if self.acceptor_path is not None:
+            object.__setattr__(self, "acceptor_path", Path(self.acceptor_path))
         if self.tmap is not None:
             object.__setattr__(self, "tmap", Path(self.tmap))
         if self.tdat is not None:
@@ -186,6 +196,21 @@ class MovieJob:
             for name in ("frame_steps", "map_frame_steps")
             if getattr(self, name) is not None
         }
+
+    def pair_kwargs(self) -> dict[str, Any]:
+        """Return the acceptor movie keyword of a pair's extraction; nothing for one movie."""
+        return {} if self.acceptor_path is None else {"acceptor_movie": self.acceptor_path}
+
+    def files(self) -> tuple[Path, ...]:
+        """Return the files the job reads: the movie, or the donor and acceptor movies."""
+        if self.acceptor_path is None:
+            return (self.movie_path,)
+        return (self.movie_path, self.acceptor_path)
+
+    @property
+    def files_text(self) -> str:
+        """The job's movie, or the two files of its pair as ``DONOR + ACCEPTOR``."""
+        return " + ".join(str(path) for path in self.files())
 
     @property
     def label(self) -> str:
@@ -338,15 +363,28 @@ class BatchSummary:
                 "(advisory; nothing was changed):"
             )
             for r in flagged:
-                lines.append(f"  {r.job.label}: {_describe_donor_side(r.donor_side)}")
+                lines.append(f"  {r.job.label}: {_describe_donor_side(r.donor_side, r.job)}")
         return "\n".join(lines)
 
 
-def _describe_donor_side(record: dict[str, Any] | None) -> str:
-    """The donor-side check's operator sentence for a stored record (#646)."""
+def _describe_donor_side(record: dict[str, Any] | None, job: MovieJob | None = None) -> str:
+    """The donor-side check's operator sentence for a stored record (#646).
+
+    For a movie pair (``job.acceptor_path``) the channels are its two files, so the remedy
+    for swapped channels is to give the pair again with the files exchanged (#1609), as
+    ``tether extract`` says for a pair (#914).
+    """
     from tether.imaging.layout import ChannelLayout  # noqa: PLC0415
     from tether.imaging.side_check import DonorSideCheck  # noqa: PLC0415
 
+    if job is not None and job.acceptor_path is not None:
+        check = DonorSideCheck.from_dict(dict(record or {}))  # it ignores the extra keys
+        if check.swapped:
+            return (
+                f"{check.n_swapped} of {check.n_events} bleach events are consistent with "
+                "swapped donor and acceptor files; run the pair again with the two files "
+                f"exchanged (--pair {job.acceptor_path.name} {job.movie_path.name})"
+            )
     record = dict(record or {})
     donor_side = str(record.pop("extracted_donor_side", "left"))
     imported = record.pop("registration_source", "native") == "imported"
@@ -620,7 +658,7 @@ def _printable(text: str) -> str:
     )
 
 
-def _checkpoint_movie_mismatch(path: Path, movie: Path) -> str | None:
+def _checkpoint_movie_mismatch(path: Path, movie: Path, acceptor: Path | None = None) -> str | None:
     """Name the movie an extraction checkpoint records when it is not ``movie`` (#1538).
 
     The stem-derived output of two movies of one stem (``x.tif`` then ``x.sif``) is the
@@ -634,6 +672,9 @@ def _checkpoint_movie_mismatch(path: Path, movie: Path) -> str | None:
     The names are shown with any nonprinting character escaped (#1616): both the run's
     extract error and the dry-run plan line print this text, and a stored ``uri`` holding
     a line break or a terminal control sequence must not reach the terminal as is.
+
+    With ``acceptor`` the selected movie is the pair whose donor is ``movie``, and the
+    checksum compared is the pair's (#1609), as its row records it.
     """
     import h5py  # noqa: PLC0415
 
@@ -643,10 +684,36 @@ def _checkpoint_movie_mismatch(path: Path, movie: Path) -> str | None:
     with h5py.File(path, "r") as f:
         movies = f.get("movies")
         rows = movies[TABLE][:] if movies is not None and TABLE in movies else []
-    recorded = [_printable(_as_text(row["uri"])) or "?" for row in rows if _as_text(row["sha256"])]
-    if not recorded or _find_movie_in_project(path, movie) is not None:
+    recorded = [row for row in rows if _as_text(row["sha256"])]
+    if not recorded or _find_movie_in_project(path, movie, acceptor) is not None:
         return None
-    return ", ".join(recorded)
+    acceptors = _pair_acceptors(path)
+    names = []
+    for row in recorded:
+        name = _printable(_as_text(row["uri"])) or "?"
+        pair_acceptor = acceptors.get(_as_text(row["movie_id"]))
+        if pair_acceptor is not None:  # a pair's row names its donor file only (#1609)
+            name += f" + {_printable(pair_acceptor) or '?'}"
+        names.append(name)
+    return ", ".join(names)
+
+
+def _pair_acceptors(path: Path) -> dict[str, str]:
+    """Map the ``movie_id`` of each movie pair in ``path`` to its acceptor file (#1609).
+
+    Only names the pair in a message, so a registry that cannot be read gives none.
+    """
+    try:
+        from tether.io.pair import PAIR_ROLE_KEY  # noqa: PLC0415
+        from tether.project.sources import read_sources  # noqa: PLC0415
+
+        return {
+            record.movie_id: record.relative_path
+            for record in read_sources(path)
+            if record.acquisition.get(PAIR_ROLE_KEY) == "acceptor"
+        }
+    except Exception:
+        return {}
 
 
 def _active_movie_profile_attribute(f: Any, movie_id: str | None = None) -> object:
@@ -1468,7 +1535,7 @@ def run_batch(
                                 movie=job.label,
                                 stage="donor-side-check",
                                 status=STATUS_WARNING,
-                                detail=_describe_donor_side(donor_side),
+                                detail=_describe_donor_side(donor_side, job),
                             )
                 correct_ok = _do_correct(
                     job,
@@ -1566,6 +1633,27 @@ def run_batch(
     return BatchSummary(results=results, policy=policy, idealize_requested=idealize)
 
 
+def _refused_reader(job: MovieJob) -> str | None:
+    """Return why ``job.adapter`` refuses the job's movie, or ``None`` when it does not.
+
+    The check of ``tether extract --adapter``
+    ([`check_adapter`][tether.services.extract.check_adapter]): the file's content picks the
+    reader, and a movie, or a file of a pair, that another reader opens is refused, naming
+    the movie and both readers (#1609). It reads the start of each file only, so it is made
+    before the stage reads anything else.
+    """
+    if job.adapter is None:
+        return None
+    from tether.services.base import ServiceError  # noqa: PLC0415
+    from tether.services.extract import check_adapter  # noqa: PLC0415
+
+    try:
+        check_adapter(job.adapter, tuple(str(path) for path in job.files()))
+    except ServiceError as exc:
+        return str(exc)
+    return None
+
+
 def _do_extract(
     job: MovieJob,
     rec: _Recorder,
@@ -1577,6 +1665,12 @@ def _do_extract(
     ownership_guard: Callable[[], None] | None = None,
 ) -> bool:
     """Run (or skip) the extract stage; returns whether it is satisfied."""
+    # A movie that another reader opens than --adapter names is refused first, before its
+    # checkpoint is read; its output, which may hold an earlier run's work, is left as is.
+    refused = _refused_reader(job)
+    if refused is not None:
+        rec.canonical_write_safe = False
+        return rec.record(STAGE_EXTRACT, STATUS_FAILED, error=refused).ok
     # Before trusting anything already in the output project, refuse one written by a
     # newer Tether. This is the batch pipeline's FIRST touch of an existing store, so
     # failing here fails the movie and leaves correct/idealize `blocked` — the run
@@ -1593,7 +1687,7 @@ def _do_extract(
         # a checkpoint the gate rejects is still another movie's project, and
         # ``--overwrite`` must not re-extract into it.
         try:
-            other_movie = _checkpoint_movie_mismatch(job.output_path, job.movie_path)
+            other_movie = _checkpoint_movie_mismatch(job.output_path, *job.files())
         except Exception as exc:
             # An identity that cannot be read is never a checkpoint hit, and a
             # project that may be another movie's is not this job's to stamp.
@@ -1610,7 +1704,7 @@ def _do_extract(
                 STAGE_EXTRACT,
                 STATUS_FAILED,
                 error=f"{job.output_path} was extracted from {other_movie}, not from "
-                f"{job.movie_path}; refusing to continue on another movie's data "
+                f"{job.files_text}; refusing to continue on another movie's data "
                 "(choose another destination, or move the existing project)",
             ).ok
         rejected_checkpoint = policy == POLICY_FAIL and _stored_extraction_is_over_gate(
@@ -1670,6 +1764,7 @@ def _do_extract(
                 tdat=job.tdat,
                 overwrite=overwrite,
                 **job.steps_kwargs(),
+                **job.pair_kwargs(),
                 **runner_kwargs,
             )
         if ownership_guard is not None:
@@ -1955,7 +2050,7 @@ def run_batch_into(
                             movie=job.label,
                             stage="donor-side-check",
                             status=STATUS_WARNING,
-                            detail=_describe_donor_side(donor_side),
+                            detail=_describe_donor_side(donor_side, job),
                         )
             recorders.append(rec)
             donor_sides.append(donor_side)
@@ -2101,6 +2196,10 @@ def _do_append(
 
     ``None`` means the movie is not in the project (its extract stage failed).
     """
+    refused = _refused_reader(job)  # before the project is read, as in _do_extract
+    if refused is not None:
+        rec.record(STAGE_EXTRACT, STATUS_FAILED, error=refused)
+        return None
     try:
         _assert_output_not_newer(project)
     except Exception as exc:
@@ -2108,7 +2207,7 @@ def _do_append(
         return None
     # A movie already in the project is skipped without the writer lock, so a resume
     # does not wait on an open app session; the append reads it again under the lock.
-    existing = _read_movie_match(project, job.movie_path)
+    existing = _read_movie_match(project, job.movie_path, job.acceptor_path)
     if existing is not None:
         return _skip_present(rec, project, existing)
     refuse = policy == POLICY_FAIL
@@ -2125,6 +2224,7 @@ def _do_append(
                 tdat=job.tdat,
                 refuse_over_gate=refuse,
                 **job.steps_kwargs(),
+                **job.pair_kwargs(),
             )
         else:
             from tether.project.lock import publish_lock  # noqa: PLC0415
@@ -2136,7 +2236,7 @@ def _do_append(
                 # that adds the movie (#1243).
                 guard()
                 _assert_output_not_newer(project)
-                existing = _read_movie_match(project, job.movie_path)
+                existing = _read_movie_match(project, job.movie_path, job.acceptor_path)
                 if existing is None:
                     summary = append(
                         project,
@@ -2147,6 +2247,7 @@ def _do_append(
                         publish_guard=guard,
                         refuse_over_gate=refuse,
                         **job.steps_kwargs(),
+                        **job.pair_kwargs(),
                     )
             if existing is not None:
                 return _skip_present(rec, project, existing)
@@ -2168,12 +2269,17 @@ def _do_append(
     return str(getattr(summary, "movie_id", "")) or None
 
 
-def _read_movie_match(project: Path, movie: Path) -> tuple[str, str] | None:
-    """Return the existing movie ID and hash; let the append report any read failure."""
+def _read_movie_match(
+    project: Path, movie: Path, acceptor: Path | None = None
+) -> tuple[str, str] | None:
+    """Return the existing movie ID and hash; let the append report any read failure.
+
+    With ``acceptor`` the movie is the pair whose donor is ``movie`` (#1609).
+    """
     from tether.project.batch_inputs import _find_movie_in_project  # noqa: PLC0415
 
     with contextlib.suppress(Exception):
-        return _find_movie_in_project(project, movie)
+        return _find_movie_in_project(project, movie, acceptor)
     return None
 
 

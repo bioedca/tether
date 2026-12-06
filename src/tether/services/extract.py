@@ -84,7 +84,7 @@ class ExtractRequest(ExtractionFields, Request):
     acceptor_movie
         The acceptor movie of a movie pair (``--acceptor-movie``, #909): ``movie`` is then
         the donor movie and each file one whole channel, or ``None`` for one movie with
-        both channels in each frame. Refused with ``count_only``.
+        both channels in each frame. With ``count_only`` the pair is counted (#1609).
     adapter
         The name of the reader that must open the movie (``--adapter``), compared without
         regard to case with the reader that the file's content selects
@@ -190,11 +190,6 @@ def run(request: ExtractRequest) -> ExtractResult:
                 "--detection-mode/--detection-threshold cannot be combined with --tdat "
                 "(the .tdat supplies the detection mode); pass one or the other"
             )
-        if request.count_only and request.acceptor_movie is not None:
-            raise ExtractionError(
-                "--count-only cannot count a movie pair yet (#1609); extract the pair "
-                "without --count-only"
-            )
         if request.adapter is not None:
             movies = (request.movie,)
             if request.acceptor_movie is not None:
@@ -216,6 +211,7 @@ def run(request: ExtractRequest) -> ExtractResult:
                 map_path=request.map_path,
                 map_optics=request.map_optics,
                 confirm_optics=request.confirm_optics,
+                acceptor_movie=request.acceptor_movie,
                 **steps,
             )
             return ExtractResult(summary=None, rule_counts=counts)

@@ -1565,6 +1565,7 @@ def count_molecules_by_rule(
     confirm_optics: bool = False,
     frame_steps: ChannelRecipe | None = None,
     map_frame_steps: ChannelRecipe | None = None,
+    acceptor_movie: str | os.PathLike[str] | None = None,
 ) -> dict[str, int]:
     """Count the molecules each colocalization rule keeps, before any extraction (#920).
 
@@ -1587,6 +1588,11 @@ def count_molecules_by_rule(
     map_frame_steps:
         The default frame steps of a ``.tmap``, which holds none of its own; refused
         without ``tmap``. As for [`extract_movie`][].
+    acceptor_movie:
+        The acceptor movie of a movie pair whose donor movie is ``movie_path`` (#909,
+        #1609), checked and read as [`extract_movie`][] reads a pair. The stage preview
+        reads one movie, so a pair is counted by the stages of [`extract_movie`][] itself,
+        run in memory: they also integrate the traces, and nothing is written.
 
     Returns
     -------
@@ -1604,10 +1610,29 @@ def count_molecules_by_rule(
     from tether.project.preview import OUTCOME_FAILED, iter_extraction_stages  # noqa: PLC0415
 
     movie_path = Path(movie_path)
-    _check_inputs(movie_path, tmap, tdat, map_path)
+    acceptor_path = Path(acceptor_movie) if acceptor_movie is not None else None
+    _check_inputs(movie_path, tmap, tdat, map_path, acceptor_path)
     options, imported_map = _resolve_sources(
-        options or ExtractOptions(), tmap, tdat, map_path, map_frame_steps=map_frame_steps
+        options or ExtractOptions(),
+        tmap,
+        tdat,
+        map_path,
+        pair=acceptor_path is not None,
+        map_frame_steps=map_frame_steps,
     )
+    if acceptor_path is not None:
+        # The molecules of a real run: the same stages, the same pair check and the same
+        # map checks as extract_movie; the result is kept in memory only.
+        extracted = _run_pipeline(
+            movie_path,
+            options,
+            imported_map,
+            acceptor_path=acceptor_path,
+            map_optics=map_optics,
+            confirm_optics=confirm_optics,
+            frame_steps=frame_steps,
+        )
+        return dict(extracted.molecules.rule_counts)
     steps, _ = _resolve_frame_steps(frame_steps, imported_map)
     try:
         with open_extraction_movie(movie_path) as reader:

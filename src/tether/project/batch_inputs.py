@@ -28,6 +28,11 @@ table, and [`describe_append`][] says what a run will do with it. These two read
 movie's bytes to hash it, but only when the project holds a movie of the same size.
 [`describe_project_stages`][] says what the run will do with the project's correct and
 idealize stages, which run once for the whole project.
+
+A **movie pair** (``tether batch --pair``, #1609) is a donor file and an acceptor file of one
+acquisition (#909). [`expand_inputs`][] puts the pairs beside the movies the arguments give,
+and the checks above then take the acceptor movie too: a pair's ``/movies`` row holds the
+checksum of the pair ([`tether.io.pair.pair_sha256`][]) and the file size of its donor movie.
 """
 
 from __future__ import annotations
@@ -46,6 +51,7 @@ __all__ = [
     "describe_append",
     "describe_checkpoint",
     "describe_project_stages",
+    "expand_inputs",
     "expand_movie_arguments",
     "movie_in_project",
     "movie_suffixes",
@@ -303,6 +309,71 @@ def expand_movie_arguments(
     return tuple(sorted(found.values(), key=_sort_key))
 
 
+def expand_inputs(
+    arguments: Sequence[str],
+    pairs: Sequence[str] = (),
+    *,
+    recursive: bool = False,
+    root: Path | None = None,
+) -> tuple[tuple[Path, Path | None], ...]:
+    """Expand the movie arguments and the movie pairs of a batch into one sorted list (#1609).
+
+    Each entry is ``(movie, acceptor)``: a movie that ``arguments`` gives
+    ([`expand_movie_arguments`][]) with ``None``, or the donor and the acceptor movie of a
+    pair. ``pairs`` holds the files of each pair in turn, the donor first, as the repeated
+    ``--pair DONOR ACCEPTOR`` gives them. Each is one file, used as it is: a pair is never a
+    folder or a pattern. The list is sorted by the path of the movie, the donor for a pair,
+    as the movies alone are.
+
+    Raises
+    ------
+    MovieArgumentError
+        If an argument gives no movie (as [`expand_movie_arguments`][] says), ``pairs``
+        holds an odd number of files, a file of a pair is missing or is a folder, the two
+        files of a pair are one file, or one file is in two pairs or is also a movie that
+        ``arguments`` gives: each file is one channel of one acquisition and is read once.
+    """
+    root = root if root is not None else Path()
+    movies = expand_movie_arguments(arguments, recursive=recursive, root=root)
+    if len(pairs) % 2:
+        raise MovieArgumentError(
+            f"a movie pair is two files, the donor movie and then the acceptor movie; "
+            f"{len(pairs)} files were given"
+        )
+    seen = {_identity(movie): f"the movie {str(movie)!r}" for movie in movies}
+    entries: list[tuple[Path, Path | None]] = [(movie, None) for movie in movies]
+    for donor, acceptor in zip(pairs[::2], pairs[1::2], strict=True):
+        files: list[Path] = []
+        for role, argument in (("donor", donor), ("acceptor", acceptor)):
+            path = root / argument
+            try:
+                if not path.is_file():
+                    what = "a folder" if path.is_dir() else "not a movie file"
+                    if not path.exists():
+                        what = "missing"
+                    raise MovieArgumentError(
+                        f"the {role} movie {argument!r} of a movie pair is {what}; a pair "
+                        "names two movie files"
+                    )
+                key = _identity(path)
+            except OSError as exc:
+                raise MovieArgumentError(f"cannot read movie {argument!r}: {exc}") from exc
+            if files and key == _identity(files[0]):
+                raise MovieArgumentError(
+                    f"the donor and acceptor movies of a pair are one file ({argument!r}); "
+                    "a movie pair is two files"
+                )
+            if key in seen:
+                raise MovieArgumentError(
+                    f"{argument!r} is the {role} movie of a pair and also {seen[key]}; each "
+                    "file is one channel of one acquisition, so give it once"
+                )
+            seen[key] = f"a file of the pair {donor!r} and {acceptor!r}"
+            files.append(path)
+        entries.append((files[0], files[1]))
+    return tuple(sorted(entries, key=lambda entry: _sort_key(entry[0])))
+
+
 def _parent_names(movie: Path) -> tuple[str, ...]:
     """Return the folder names above ``movie``, outermost first.
 
@@ -397,6 +468,7 @@ def describe_checkpoint(
     overwrite: bool,
     idealize: bool,
     movie: Path | None = None,
+    acceptor: Path | None = None,
 ) -> str:
     """Say what a batch run will do with the existing output ``output``, without writing.
 
@@ -414,7 +486,8 @@ def describe_checkpoint(
     under ``policy="fail"`` another movie's extraction over its gate fails too, also with
     ``--overwrite`` (#1617). The project file is opened read-only. ``movie``
     is hashed only when the project records a movie of its size; without ``movie`` no
-    movie is read and no identity is checked.
+    movie is read and no identity is checked. ``acceptor`` is the acceptor movie when
+    ``movie`` is the donor of a pair (#1609), whose identity is the checksum of the pair.
     """
     from tether.project import batch  # noqa: PLC0415 - h5py only when an output exists
 
@@ -430,7 +503,9 @@ def describe_checkpoint(
         return "exists, incomplete: will fail; pass --overwrite to replace it"
     if movie is not None:
         try:
-            other_movie = batch._checkpoint_movie_mismatch(output, movie)
+            # The acceptor only for a pair: the run's check takes the same arguments.
+            pair = () if acceptor is None else (acceptor,)
+            other_movie = batch._checkpoint_movie_mismatch(output, movie, *pair)
         except Exception as exc:
             return (
                 f"exists, will fail: cannot confirm which movie {output.name} "
@@ -455,25 +530,44 @@ def describe_checkpoint(
     return f"exists: will resume at {' + '.join(remaining)}"
 
 
-def movie_in_project(project: Path, movie: Path) -> str | None:
+def movie_in_project(project: Path, movie: Path, acceptor: Path | None = None) -> str | None:
     """Return the ``movie_id`` under which ``movie``'s content is in ``project``, or ``None``.
 
     The identity is the content ``sha256`` the append itself refuses a repeat by (#347,
     ADR-0117). The movie is hashed only when a ``/movies`` row has its file size, or has
     no size recorded, so a movie of a size the project does not hold is never read. The
-    project is opened read-only; an absent project holds no movie.
+    project is opened read-only; an absent project holds no movie. With ``acceptor``,
+    ``movie`` is the donor of a pair, and the identity is the checksum of the pair
+    ([`tether.io.pair.pair_sha256`][]), as its row records it (#1609).
 
     Raises
     ------
     OSError
-        If the project or the movie cannot be read.
+        If the project or a movie cannot be read.
     """
-    match = _find_movie_in_project(project, movie)
+    match = _find_movie_in_project(project, movie, acceptor)
     return None if match is None else match[0]
 
 
-def _find_movie_in_project(project: Path, movie: Path) -> tuple[str, str] | None:
-    """Return the matching movie ID and content hash from the same project read."""
+def _content_sha256(movie: Path, acceptor: Path | None = None) -> str:
+    """Return the ``/movies.sha256`` of ``movie``, or of the pair it is the donor of (#1609)."""
+    from tether.project.extract import _hash_movie  # noqa: PLC0415
+
+    sha256 = _hash_movie(movie)[0]
+    if acceptor is None:
+        return sha256
+    from tether.io.pair import pair_sha256  # noqa: PLC0415
+
+    return pair_sha256(sha256, _hash_movie(acceptor)[0])
+
+
+def _find_movie_in_project(
+    project: Path, movie: Path, acceptor: Path | None = None
+) -> tuple[str, str] | None:
+    """Return the matching movie ID and content hash from the same project read.
+
+    A pair's row records the file size of its donor movie, so ``movie``'s size selects it.
+    """
     if not os.path.lexists(project):
         return None
     import h5py  # noqa: PLC0415
@@ -486,9 +580,7 @@ def _find_movie_in_project(project: Path, movie: Path) -> tuple[str, str] | None
     candidates = [row for row in table if int(row["file_size"]) in (size, 0)]
     if not candidates:
         return None
-    from tether.project.extract import _hash_movie  # noqa: PLC0415
-
-    sha256 = _hash_movie(movie)[0]
+    sha256 = _content_sha256(movie, acceptor)
     for row in candidates:
         if _text(row["sha256"]).lower() == sha256:
             return _text(row["movie_id"]), sha256
@@ -499,12 +591,15 @@ def _text(value: object) -> str:
     return value.decode("utf-8") if isinstance(value, bytes) else str(value)
 
 
-def describe_append(project: Path, movie: Path, *, first: bool) -> str:
+def describe_append(
+    project: Path, movie: Path, *, first: bool, acceptor: Path | None = None
+) -> str:
     """Say what an ``--into`` run will do with ``movie``, without writing (#1151).
 
     ``first`` is whether ``movie`` is the first of the run, which creates an absent
     project. A movie already in the project is skipped; any other is appended. A project
     written by a newer Tether, or one that cannot be read, is named as a failure.
+    ``acceptor`` is the acceptor movie of a pair whose donor is ``movie`` (#1609).
     """
     from tether.project import batch  # noqa: PLC0415 - h5py only when the project exists
 
@@ -512,7 +607,7 @@ def describe_append(project: Path, movie: Path, *, first: bool) -> str:
         return "new project: will be created with this movie" if first else "will be appended"
     try:
         batch._assert_output_not_newer(project)
-        existing = movie_in_project(project, movie)
+        existing = movie_in_project(project, movie, acceptor)
     except Exception as exc:
         return f"will fail: {exc}"
     if existing is not None:
@@ -520,29 +615,46 @@ def describe_append(project: Path, movie: Path, *, first: bool) -> str:
     return "will be appended"
 
 
-def describe_appends(project: Path, movies: Sequence[Path]) -> list[str]:
+def describe_appends(
+    project: Path,
+    movies: Sequence[Path],
+    *,
+    acceptors: Sequence[Path | None] | None = None,
+    refusals: Sequence[str | None] | None = None,
+) -> list[str]:
     """Say what an ``--into`` run will do with each of ``movies``, in order (#1243).
 
     As [`describe_append`][] for each movie, and a movie with the same content as an
     earlier one the run adds is skipped, as the run skips it: the earlier one is in the
     project by then. Movies are hashed only when an earlier added movie has their size.
+
+    ``acceptors`` gives the acceptor movie of each movie that is the donor of a pair, and
+    ``None`` for the others (#1609). ``refusals`` gives the reason the run refuses a movie
+    before it reads it, such as another reader than ``--adapter`` names, or ``None``: such
+    a movie will fail, and the next movie the run tries creates an absent project.
     """
-    from tether.project.extract import _hash_movie  # noqa: PLC0415
+    count = len(movies)
+    acceptors = list(acceptors) if acceptors is not None else [None] * count
+    refusals = list(refusals) if refusals is not None else [None] * count
+    added: list[tuple[Path, Path | None, int]] = []
+    hashes: dict[tuple[Path, Path | None], str | None] = {}
 
-    added: list[tuple[Path, int]] = []
-    hashes: dict[Path, str | None] = {}
-
-    def content(movie: Path) -> str | None:
-        if movie not in hashes:
+    def content(movie: Path, acceptor: Path | None) -> str | None:
+        if (movie, acceptor) not in hashes:
             try:
-                hashes[movie] = _hash_movie(movie)[0]
+                hashes[movie, acceptor] = _content_sha256(movie, acceptor)
             except OSError:
-                hashes[movie] = None
-        return hashes[movie]
+                hashes[movie, acceptor] = None
+        return hashes[movie, acceptor]
 
     actions: list[str] = []
-    for index, movie in enumerate(movies):
-        action = describe_append(project, movie, first=index == 0)
+    first = True
+    for movie, acceptor, refusal in zip(movies, acceptors, refusals, strict=True):
+        if refusal is not None:
+            actions.append(f"will fail: {refusal}")
+            continue
+        action = describe_append(project, movie, first=first, acceptor=acceptor)
+        first = False
         if action == "will be appended" or action.startswith("new project"):
             twin: Path | None = None
             try:
@@ -553,17 +665,17 @@ def describe_appends(project: Path, movies: Sequence[Path]) -> list[str]:
                 twin = next(
                     (
                         earlier
-                        for earlier, earlier_size in added
+                        for earlier, earlier_acceptor, earlier_size in added
                         if earlier_size == size
-                        and (earlier_hash := content(earlier)) is not None
-                        and earlier_hash == content(movie)
+                        and (earlier_hash := content(earlier, earlier_acceptor)) is not None
+                        and earlier_hash == content(movie, acceptor)
                     ),
                     None,
                 )
             if twin is not None:
                 action = f"same content as {twin.name}: will be skipped"
             else:
-                added.append((movie, size))
+                added.append((movie, acceptor, size))
         actions.append(action)
     return actions
 
