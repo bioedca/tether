@@ -8,6 +8,9 @@ keep the old sentence as a rule. This module binds that, and two structural fact
 rest on: `AGENTS.md` lists `docs/agents/sprints.md` among its conditional pages, and the PR
 template asks once for the merge authority a merge uses.
 
+The same holds for the cap of two worker threads, which an amendment to ADR-0163 lifted (#1735):
+no rule file states it, and `docs/agents/sprints.md` says when an issue waits instead.
+
 Superseded ADRs stay as written, so `docs/adr/` is not scanned. Tools under `.agents/bin/` describe
 how the claim works ("no election, no coordinator") rather than state a rule, and are not scanned
 either. Only labels, links and one retired phrase are asserted; the wording of the rules is free to
@@ -64,6 +67,13 @@ _RETIRED = (
     re.compile(r"there\s+is\s+no\s+coordinator\s+to\s+ask", re.IGNORECASE),
 )
 
+#: The cap of two worker threads, which ADR-0163's amendment of 2026-12-06 lifted (#1735), in the
+#: spellings the rule files and the sprint kit gave it.
+_THREAD_CAP = (
+    re.compile(r"(?:at\s+most|up\s+to)\s+(?:two|2)\s+(?:worker\s+)?threads", re.IGNORECASE),
+    re.compile(r"worker\s+threads:\s*<1\s+or\s+2>", re.IGNORECASE),
+)
+
 
 def test_the_rule_file_set_is_not_empty() -> None:
     names = {p.relative_to(_REPO).as_posix() for p in RULE_FILES}
@@ -81,6 +91,27 @@ def test_no_rule_file_keeps_the_retired_no_coordinator_rule() -> None:
     assert not found, (
         "ADR-0163 superseded ADR-0057's 'there is no coordinator agent'; these rule files still "
         f"state it: {found}"
+    )
+
+
+def test_no_rule_file_keeps_the_cap_of_two_worker_threads() -> None:
+    found = [
+        f"{path.relative_to(_REPO).as_posix()}: {match.group(0)!r}"
+        for path in RULE_FILES
+        for pattern in _THREAD_CAP
+        for match in pattern.finditer(path.read_text(encoding="utf-8"))
+    ]
+    assert not found, (
+        "ADR-0163's amendment of 2026-12-06 lifted the cap of two worker threads; these rule "
+        f"files still state it: {found}"
+    )
+
+
+def test_the_sprint_page_says_when_an_issue_waits_for_a_running_thread() -> None:
+    text = (_REPO / "docs" / "agents" / "sprints.md").read_text(encoding="utf-8")
+    assert re.search(r"conflicts\s+with\s+a\s+running\s+thread:", text), (
+        "docs/agents/sprints.md no longer defines a conflict between threads, the one reason an "
+        "issue waits"
     )
 
 

@@ -2031,7 +2031,7 @@ the gate is satisfied and hands off. No agent waits on another, and no agent mer
 behalf. ADR-0052's coordinator, leases, run records and guarded-merge monopoly are retired, not merely superseded.
 
 **Sprint projects** ([ADR-0163](adr/0163-sprint-projects-run-with-a-coordinator-and-the-maintainer-decides-on-the-decision-desk.md)).
-The maintainer may run the work as sprint projects: one coordinator agent and at most two worker threads on a
+The maintainer may run the work as sprint projects: one coordinator agent and as many worker threads as its issues allow on a
 charter of approved issues and a path fence, two sprints at a time with fences that do not overlap. The coordinator
 grooms, asks and dispatches; it never claims for a thread or bypasses a claim, a review or the queue. The maintainer
 decides on the [Decision Desk](https://claude.ai/artifact/YFzeXtajmtyLiBcoeNPdjF), and an answer binds to the exact
