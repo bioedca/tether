@@ -1394,8 +1394,12 @@ class TetherShell:
         # thread. The service sets the wait cursor and drives the busy indicator.
         self._tasks = TaskService(poll_ms=_IDEALIZE_POLL_MS, indicator=self._busy_indicator)
         # Locate / download a movie (#638) reads files only, never the project's lock, so it
-        # has a worker of its own: a long checksum read never holds up a curation write.
-        self._movie_tasks = TaskService(poll_ms=_IDEALIZE_POLL_MS, indicator=self._busy_indicator)
+        # has a worker of its own: a long checksum read never holds up a curation write. It
+        # has an indicator of its own too, beside the fit's, so two tasks that overlap each
+        # keep their name, progress and Cancel until their own end (#1463).
+        self._movie_indicator = BusyIndicator()
+        self._window.statusBar().addPermanentWidget(self._movie_indicator)
+        self._movie_tasks = TaskService(poll_ms=_IDEALIZE_POLL_MS, indicator=self._movie_indicator)
         self._curator_label = QtWidgets.QLabel()
         self._curator_label.setAccessibleName("Curator name")
         self._window.statusBar().addPermanentWidget(self._curator_label)
@@ -2046,8 +2050,13 @@ class TetherShell:
 
     @property
     def busy_indicator(self) -> Any:
-        """The status-bar `BusyIndicator`."""
+        """The status-bar `BusyIndicator` of the window's background tasks, such as the fit."""
         return self._busy_indicator
+
+    @property
+    def movie_indicator(self) -> Any:
+        """The status-bar `BusyIndicator` of a movie locate or download (#638, #1463)."""
+        return self._movie_indicator
 
     def _apply_menu_icons(self, active: Any) -> None:
         """Set each menu icon for ``active``; called again after each change of theme."""

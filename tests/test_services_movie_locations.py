@@ -243,6 +243,157 @@ def test_the_folder_walk_stops_at_its_limit(tmp_path, monkeypatch) -> None:
     assert search.not_found == ("mov-1",)
 
 
+def test_a_cancelled_folder_search_stops_within_one_directory_entry(tmp_path, monkeypatch) -> None:
+    # #1463: the walk asks its token between entries, also inside one folder of many files
+    # where no file has a wanted name, so a cancel never waits for the walk to end.
+    import os
+
+    from tether.project.jobs import CancelToken, JobCancelled
+    from tether.services import movie_locations
+    from tether.services.movies import read_project_movies
+
+    movie = _tiff(tmp_path / "raw" / "a.tif", 1)
+    path = _project(tmp_path, [movie])
+    movies = read_project_movies(path).movies
+    folder = tmp_path / "many"
+    for sub in ("one", "two"):
+        (folder / sub).mkdir(parents=True)
+        for i in range(20):
+            (folder / sub / f"other_{i}.dat").write_bytes(b"x")
+    token = CancelToken()
+    handed: list[str] = []
+    real = os.scandir
+
+    class _Entries:
+        """``os.scandir``, which asks for the cancel as it hands out the fifth entry."""
+
+        def __init__(self, directory) -> None:
+            self._entries = real(directory)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_exc) -> None:
+            self._entries.close()
+
+        def close(self) -> None:
+            self._entries.close()
+
+        def __iter__(self):
+            return self
+
+        def __next__(self):
+            entry = next(self._entries)
+            handed.append(entry.name)
+            if len(handed) == 5:
+                token.cancel()
+            return entry
+
+    monkeypatch.setattr(os, "scandir", _Entries)
+
+    with pytest.raises(JobCancelled):
+        movie_locations.locate_in_folder(path, movies, folder, cancel=token)
+    assert len(handed) == 5  # no directory entry is read after the cancel
+
+
+def test_a_cancel_is_asked_before_each_candidate_is_examined(tmp_path, monkeypatch) -> None:
+    # #1463: the attributes and the size of each file of a wanted name are read only while
+    # the search is wanted, and a cancelled search finds nothing.
+    from tether.project.jobs import CancelToken, JobCancelled
+    from tether.services import movie_locations
+    from tether.services.movies import read_project_movies
+
+    movie = _tiff(tmp_path / "raw" / "a.tif", 1)
+    path = _project(tmp_path, [movie])
+    folder = tmp_path / "copies"
+    for sub in ("x", "y", "z"):
+        _tiff(folder / sub / "a.tif", 1)
+    token = CancelToken()
+    examined: list[Path] = []
+
+    def _placeholder(candidate) -> bool:
+        examined.append(Path(candidate))
+        token.cancel()
+        return False
+
+    def _no_read(*_args, **_kwargs):
+        raise AssertionError("a file was read after the cancel")
+
+    monkeypatch.setattr(movie_locations, "is_placeholder", _placeholder)
+    monkeypatch.setattr(movie_locations, "check_relocated", _no_read)
+
+    with pytest.raises(JobCancelled):
+        movie_locations.locate_in_folder(
+            path, read_project_movies(path).movies, folder, cancel=token
+        )
+    assert len(examined) == 1
+
+
+def test_the_walk_skips_what_it_cannot_list_as_os_walk_does(tmp_path, monkeypatch) -> None:
+    # #1463: the scandir walk keeps os.walk's rules. A folder that cannot be listed is
+    # skipped, and an entry whose type cannot be read counts as a file, so it is not entered.
+    import os
+
+    from tether.services import movie_locations
+    from tether.services.movies import read_project_movies
+
+    movie = _tiff(tmp_path / "raw" / "a.tif", 1)
+    path = _project(tmp_path, [movie])
+    movies = read_project_movies(path).movies
+    folder = tmp_path / "search"
+    for sub in ("1", "2", "3"):
+        (folder / sub).mkdir(parents=True)
+        shutil.copy(movie, folder / sub / "a.tif")
+    real = os.scandir
+
+    class _Untyped:
+        def __init__(self, entry) -> None:
+            self.name, self.path = entry.name, entry.path
+
+        def is_dir(self) -> bool:
+            raise PermissionError(self.path)
+
+    class _Listing:
+        def __init__(self, directory) -> None:
+            if Path(directory).name == "1":
+                raise PermissionError(directory)
+            self._entries = real(directory)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_exc) -> None:
+            self._entries.close()
+
+        def __iter__(self):
+            for entry in self._entries:
+                yield _Untyped(entry) if entry.name == "2" else entry
+
+    monkeypatch.setattr(os, "scandir", _Listing)
+
+    search = movie_locations.locate_in_folder(path, movies, folder)
+
+    assert search.found["mov-1"].path == (folder / "3" / "a.tif").absolute()
+
+
+def test_a_folder_search_does_not_follow_a_link_to_a_folder(tmp_path) -> None:
+    from tether.services.movie_locations import locate_in_folder
+    from tether.services.movies import read_project_movies
+
+    movie = _tiff(tmp_path / "raw" / "a.tif", 1)
+    path = _project(tmp_path, [movie])
+    folder = tmp_path / "links"
+    folder.mkdir()
+    try:
+        (folder / "raw").symlink_to(tmp_path / "raw", target_is_directory=True)
+    except OSError:
+        pytest.skip("this account cannot make symbolic links")
+
+    search = locate_in_folder(path, read_project_movies(path).movies, folder)
+
+    assert search.not_found == ("mov-1",)
+
+
 @pytest.mark.skipif(not hasattr(Path, "symlink_to"), reason="no symbolic links")
 def test_a_namesake_that_cannot_be_read_is_refused_not_raised(tmp_path) -> None:
     from tether.services.movie_locations import locate_in_folder
