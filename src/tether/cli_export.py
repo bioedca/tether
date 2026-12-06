@@ -12,10 +12,14 @@ written here is the file that function writes for the same arguments:
 The flags map one-to-one to the function's parameters. What this module adds is only
 what a command line needs and a Python call does not: output naming for several
 projects, a refusal to replace an existing output without ``--overwrite``, a refusal to
-write over the source project, and exit codes (0 written, 1 failed, 2 usage).
+write over the source project, the destination's writer lock for ``subset
+--overwrite``, and exit codes (0 written, 1 failed, 2 usage).
 
-An export only reads the source project. It takes no writer lock and never touches the
-project's ``<file>.lock``, so it works on a project another user holds open.
+An export only reads the source project. It takes no writer lock on it and never
+touches its ``<file>.lock``, so it works on a project another user holds open. The
+destination of ``subset`` is a project too: with ``--overwrite`` the command holds that
+project's writer lock while it writes, and passes the lock's check to the function as
+``publish_guard``, so it never replaces a project another writer holds (#1667, ADR-0112).
 
 Only `argparse` is imported at module level: ``tether.cli.build_parser`` registers
 these parsers on the ``tether --version`` path, which must stay free of the HDF5 stack.
@@ -70,8 +74,8 @@ def add_export_parser(subparsers: argparse._SubParsersAction) -> None:
         help="write the molecule table, the trace text file or a subset project",
         description=(
             "Export from one or more .tether projects. The project is only read: no "
-            "lock is taken, so this works on a project another user holds. Each export "
-            "writes a <file>.provenance.json beside its file."
+            "lock is taken on it, so this works on a project another user holds. Each "
+            "export writes a <file>.provenance.json beside its file."
         ),
     )
     forms = export.add_subparsers(dest="export_form", metavar="<form>", required=True)
@@ -118,7 +122,8 @@ def add_export_parser(subparsers: argparse._SubParsersAction) -> None:
         description=(
             "Write a self-contained .tether of the selected molecules, without the "
             "movie. Raw traces are left out unless --include-raw is given, and rejected "
-            "molecules unless --include-rejected is given."
+            "molecules unless --include-rejected is given. With --overwrite, an existing "
+            "project is replaced only when no other writer holds it."
         ),
     )
     _add_common(subset, output_help=_FILE_OR_FOLDER.format(kind=".tether"))
@@ -327,15 +332,25 @@ def _export_one(form: str, source: Path, out: Path, args: argparse.Namespace):
             intensity_quantity=args.intensity_quantity,
             include_rejected=args.include_rejected,
         )
-    return export_subset_tether(
-        source,
-        out,
-        molecule_keys=args.molecule_key,
-        include_rejected=args.include_rejected,
-        include_raw=args.include_raw,
-        overwrite=args.overwrite,
-        curator_alias=args.curator_alias,
-    )
+    from contextlib import nullcontext
+
+    from tether.project.lock import publish_lock
+
+    # The subset replaces a project another writer may hold open, so an overwrite holds
+    # the destination's writer lock across the export and publishes under its check, as
+    # the application's export does (#1667, ADR-0112). A held destination is refused
+    # with LockedError, which names the holder, before anything is written.
+    with publish_lock(out) if args.overwrite else nullcontext() as guard:
+        return export_subset_tether(
+            source,
+            out,
+            molecule_keys=args.molecule_key,
+            include_rejected=args.include_rejected,
+            include_raw=args.include_raw,
+            overwrite=args.overwrite,
+            curator_alias=args.curator_alias,
+            publish_guard=guard,
+        )
 
 
 def run_export(args: argparse.Namespace) -> int:
@@ -367,13 +382,16 @@ def run_export(args: argparse.Namespace) -> int:
             print(f"{prog}: {exc}", file=sys.stderr)
             return 1
 
+    from tether.project.lock import LockError
     from tether.services.notices import conflict_copy_warning
 
     failed = 0
     for source, out in targets:
         try:
             result = _export_one(form, source, out, args)
-        except (OSError, ValueError, KeyError) as exc:
+        except (OSError, ValueError, KeyError, LockError) as exc:
+            # LockError: another writer holds the subset's destination, or took its lock
+            # over during the export; the message names the lock file and the holder.
             # str(KeyError) adds quotes around the message; print the message itself.
             message = exc.args[0] if isinstance(exc, KeyError) and exc.args else exc
             where = f"{source}: " if len(targets) > 1 else ""

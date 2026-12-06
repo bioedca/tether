@@ -2074,13 +2074,25 @@ the same file that the function writes for the same settings. The
 
 These rules apply to all three forms:
 
-- **The project is only read.** The export takes no lock. It does not change the project or its
-  `<file>.lock` file. You can export a project that another user has open.
+- **The project is only read.** The export takes no lock on it. It does not change the project
+  or its `<file>.lock` file. You can export a project that another user has open.
 - **Every export writes a provenance file.** Its name is the name of the export with
   `.provenance.json` added. It records the Tether version, the source project and the settings
   ([what the provenance file records](reference/exports.md#provenance-file)).
 - **An existing file is kept.** If the export or its provenance file exists, the export stops
   with exit code `1`. The message tells you to give `--overwrite`.
+- **`subset` does not replace a project that another writer holds.** A subset is a project. So
+  with `--overwrite`, `tether export subset` holds the writer lock of the destination project
+  while it writes, as the application's export does.
+    - If another writer holds that project, the export stops with exit code `1` before it
+      writes. A Tether window that has the project open is such a writer, and so is a batch run.
+    - The message names the holder:
+      `out.tether.lock is locked: held by ana@lab-pc (pid 4242, acquired 2026-12-06T09:30:00+00:00)`.
+      The project and its lock file stay as they were.
+    - If another writer takes the lock over while the export runs, the export stops before it
+      replaces the project: `out.tether.lock lock ownership changed before publish`.
+    - When no writer holds the project, the export replaces it and then releases the lock. A
+      `<file>.lock.guard` file stays beside the project, as after every writer lock.
 - **An input project is never a destination.** An output path that is the project itself, or a
   hard link to it, stops the export with exit code `1`:
   `subset out_path movie.tether is the source project; refusing to overwrite`.
@@ -2211,7 +2223,7 @@ tether export subset [-h] -o OUTPUT [--overwrite] [--include-rejected]
 |---|---|---|
 | `projects` | *(required, one or more)* | One or more `.tether` projects to read. |
 | `-o OUTPUT`, `--output OUTPUT` | *(required)* | The `.tether` file to write. With several projects, or an existing folder, it is a folder with one `<project>-subset.tether` per project (note 1). |
-| `--overwrite` | off | Replace an existing output file and its provenance file. |
+| `--overwrite` | off | Replace an existing output file and its provenance file, only when no other writer holds that project (note 2). |
 | `--include-rejected` | off | Keep rejected molecules (`include_rejected=True`). |
 | `--include-raw` | off | Also embed the raw and background traces (`include_raw=True`). |
 | `--molecule-key KEY` | every molecule | Export only this molecule. Give the flag again for each further molecule (`molecule_keys`). |
@@ -2220,6 +2232,9 @@ tether export subset [-h] -o OUTPUT [--overwrite] [--include-rejected]
 **Notes**
 
 1. Tether creates the folder if it is absent.
+2. Tether holds the writer lock of the destination project while it writes. Another writer that
+   holds it stops the export with exit code `1`, and the message names the holder
+   ([the rules of `tether export`](#tether-export)).
 
 ```console
 $ tether export subset movie.tether -o accepted.tether
@@ -2386,6 +2401,8 @@ list of these requests.
     - the output exists, and `--overwrite` was not given,
     - an output is an input project or its lock file,
     - two outputs or provenance files are one file (hard links),
+    - another writer holds the destination project of `subset --overwrite`, or took its lock
+      over during the export,
     - the function refused the selection.
 4. `tether batch` refuses to start for these reasons:
     - invalid sidecar-supervision values or extraction options,

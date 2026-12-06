@@ -193,3 +193,50 @@ the alias spelling too. That closes #257's defect 1.
 - [ADR-0056](0056-policy-fail-rejected-extraction-checkpoint.md) — the batch strict claim.
 - [ADR-0096](0096-the-lock-guard-is-shared-with-directory-writers.md) — the shared guard.
 - `src/tether/project/lock.py` (`file_identity`, `publish_lock`), `src/tether/project/_guarded_publish.py`.
+
+## Amendment, 2026-12-06 — the subset export is a publishing writer (#1667)
+
+The subset export is a fourth writer that builds a complete project at a temporary sibling and
+publishes it with one `os.replace`. `export_subset_tether` stages the subset beside `out_path` and
+moves it into place. The context above names three writers and leaves this one out. So
+`tether export subset SOURCE -o OUT --overwrite` replaced a project that another writer held. It
+exited `0` and left that writer on the orphaned file. The check of milestone M12 found the gap on
+`main` at `21e6bdf`. The application's export, `tether.services.exports.run_export`, already
+published a subset under the `publish_lock` of its destination.
+
+**The rule for this writer.**
+
+- `export_subset_tether` takes `publish_guard: Callable[[], None] | None`. A guard runs once, after
+  the subset is complete and closed, immediately before the replace, through
+  `publish_staged_project`. So the replace also runs inside `replacement_identity`, as the other
+  guarded replaces do. An exception from the guard stops the export, removes the staged file and
+  leaves `out_path` unchanged.
+- Unlike the three writers above, the function keeps a path without a guard. Without one, it moves
+  the subset into place with `os.replace`, as before. Two callers need that path:
+    - The application's export passes `overwrite=True` for a placeholder that it made itself. It
+      then moves that file onto the destination under the destination's `publish_lock`.
+    - A library caller that replaces its own subset, which no writer holds, keeps working
+      (`test_overwrite_replaces_an_existing_subset`).
+
+  A mandatory guard would refuse both.
+- So the rule is held at the callers. **Each caller in `src/` that can replace an existing project
+  holds that project's `publish_lock`.**
+    - `tether export subset --overwrite` holds it across the export and passes its check as
+      `publish_guard`. This is the span that `tether extract --overwrite` holds. Without
+      `--overwrite` the command takes no lock, as before.
+    - `run_export` holds it while it moves its staged copy into place.
+
+  A held destination is refused with the holder's `LockedError` before anything is written. The
+  command then exits `1` with that message, which names the holder.
+- Taking the lock inside the function was not chosen, for the reason that rejects option 2 above:
+  the callers hold the destination for different spans.
+- Enforced by `tests/test_cli_export_lock.py` and `tests/test_export_subset_lock.py`:
+    - the regression: a lock record of another writer, and a real second process that holds the
+      lock, give exit `1`, name the holder and leave the bytes and the inode of the destination
+      unchanged;
+    - the command holds the lock during the export and passes its check as the guard, and a
+      takeover during the build stops the publish;
+    - the guard runs once on the complete subset just before the replace, and a failed guard
+      leaves the destination unchanged;
+    - a scan of `src/` pins each caller of `export_subset_tether`, each with the test that proves
+      it holds the lock.
