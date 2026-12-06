@@ -43,7 +43,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from tether.gui.deeplasi_wizard import ProjectLayout, WizardMode
+from tether.gui.deeplasi_wizard import WizardMode
 from tether.services import deeplasi
 
 if TYPE_CHECKING:
