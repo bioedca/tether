@@ -211,6 +211,24 @@ def _check(request: ImportRequest) -> None:
         )
 
 
+def _refuse_non_project(project: Path) -> None:
+    """Refuse an existing ``project`` that the core's append refuses, with its words (#1662).
+
+    The check is the core's own, read-only, so a file that is not a project (not HDF5, no
+    ``.tether`` marker, a newer schema, misaligned layers) fails with the line
+    [`add_movie_to_project`][tether.project.extract.add_movie_to_project] gives. It runs
+    before the file's tables are read and before its writer lock is taken, so such a file
+    gets no lock file beside it.
+    """
+    from tether.imaging.extract import assert_appendable  # noqa: PLC0415
+    from tether.project.extract import ExtractionError  # noqa: PLC0415
+
+    try:
+        assert_appendable(project)
+    except Exception as exc:  # as the core's append: whatever it refuses, it refuses here
+        raise ExtractionError(f"cannot append to {project.name}: {exc}") from exc
+
+
 def _append(
     request: ImportRequest, movie: str, settings: dict[str, Any]
 ) -> tuple[Any, bool, str | None]:
@@ -253,8 +271,9 @@ def _present(request: ImportRequest, movie: str) -> str | None:
 
     The content is what the core's duplicate check compares (the ``/movies.sha256`` of the
     movie, or of the pair, #909). A movie is hashed only when the project holds a movie of
-    its file size, as ``tether batch --into`` does (#1151). A file without the ``/movies``
-    table holds no movie, so this is ``None`` and the core's append refuses the file.
+    its file size, as ``tether batch --into`` does (#1151). A file that is not a project is
+    refused before this reads it (#1662); one without the ``/movies`` table holds no movie,
+    so this is ``None``.
     """
     import h5py  # noqa: PLC0415
 
@@ -380,6 +399,8 @@ def _import_one(request: ImportRequest, movie: str, settings: dict[str, Any]) ->
     from tether.services.movie_import import read_frame_times  # noqa: PLC0415
 
     project = Path(request.into)
+    if os.path.lexists(project):
+        _refuse_non_project(project)
     existing = _present(request, movie)
     if existing is None:
         summary, created, existing = _append(request, movie, settings)
@@ -432,9 +453,10 @@ def run(request: ImportRequest) -> ImportResult:
     Raises [`RequestRefused`][tether.services.base.RequestRefused] for a request that cannot
     start, and [`CommandFailed`][tether.services.base.CommandFailed] for an ``adapter`` that
     names no reader. A movie that cannot be appended (an extraction error, a lost lock, an
-    unreadable file, a file that the ``adapter`` reader does not open) is an
-    [`ImportFailure`][] and leaves the project as it was; a movie already in the project is
-    skipped, not appended again.
+    unreadable file, a file that the ``adapter`` reader does not open, an ``into`` that is not
+    a project) is an [`ImportFailure`][] and leaves the project as it was; a movie already in
+    the project is skipped, not appended again. An ``into`` that is not a project is refused
+    before its writer lock is taken, so no lock file is left beside it (#1662).
     """
     from tether.project.extract import ExtractionError  # noqa: PLC0415
     from tether.project.lock import LockError  # noqa: PLC0415

@@ -371,16 +371,49 @@ def test_a_source_read_back_that_fails_keeps_the_committed_movie(
     assert len(_movie_ids(project)) == 1
 
 
-def test_a_destination_that_is_not_a_project_is_a_one_line_failure(tmp_path: Path, capsys) -> None:
-    project = tmp_path / "other.h5"
-    with h5py.File(project, "w") as f:
+def _other_groups(path: Path) -> None:
+    with h5py.File(path, "w") as f:
         f.create_group("elsewhere")
-    assert _import(str(_movie(tmp_path / "a.tif")), "--into", str(project)) == 1
+
+
+def _a_movies_table_of_another_layout(path: Path) -> None:
+    with h5py.File(path, "w") as f:
+        f.create_group("movies").create_dataset("table", data=np.arange(3))
+
+
+def _not_hdf5(path: Path) -> None:
+    path.write_bytes(b"not an HDF5 file")
+
+
+@pytest.mark.parametrize("make", [_other_groups, _a_movies_table_of_another_layout, _not_hdf5])
+def test_a_destination_that_is_not_a_project_is_a_one_line_failure(
+    tmp_path: Path, capsys, make
+) -> None:
+    from tether.project.extract import ExtractionError, add_movie_to_project
+
+    movie = _movie(tmp_path / "a.tif")
+    project = tmp_path / "other.h5"
+    make(project)
+    before = project.read_bytes()
+    with pytest.raises(ExtractionError) as refusal:
+        # The core's own refusal, which it gives before it asks for the writer lock.
+        add_movie_to_project(project, movie, publish_guard=None)
+    assert _import(str(movie), "--into", str(project)) == 1
     captured = capsys.readouterr()
-    (line,) = [ln for ln in captured.out.splitlines() if ln.startswith("Not imported a.tif:")]
+    assert f"Not imported a.tif: {refusal.value}" in captured.out.splitlines()
     assert "Traceback" not in captured.out + captured.err
-    with h5py.File(project, "r") as f:
-        assert list(f) == ["elsewhere"]
+    # Refused before the writer lock is taken, so no .lock or .lock.guard is beside it (#1662).
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["a.tif", "other.h5"]
+    assert project.read_bytes() == before
+
+
+def test_an_empty_project_takes_a_movie(tmp_path: Path, capsys) -> None:
+    from tether.io.schema import create_project
+
+    project = create_project(tmp_path / "empty.tether")
+    assert _import(str(_movie(tmp_path / "a.tif")), "--into", str(project)) == 0
+    assert "Imported a.tif" in capsys.readouterr().out
+    assert len(_movie_ids(project)) == 1
 
 
 def test_a_frame_time_another_writer_records_while_the_import_waits_is_kept(

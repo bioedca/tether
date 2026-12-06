@@ -1112,7 +1112,8 @@ tether import [-h] --into PROJECT.tether [--acceptor-movie PATH] [--adapter NAME
 
 Each movie goes in on its own. A movie that cannot be appended leaves the project as it was, and
 Tether goes on with the next one. An `--into` file that is not a project fails each movie with a
-`Not imported` line, and Tether does not change the file.
+`Not imported` line, and Tether does not change the file. Tether refuses the file before it takes
+the lock of the project, so it leaves no lock file beside it.
 
 Tether knows a movie by its content, as `tether batch --into` does. A movie whose content is already in the project is skipped and not appended again. Its
 output line starts with `Skipped`, and its records are still printed. So the same command run
