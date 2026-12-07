@@ -1643,6 +1643,29 @@ def test_structured_log_records_and_jsonl(tmp_path: Path) -> None:
     assert on_disk == records
 
 
+def test_a_finished_idealization_records_its_analysis_mode(tmp_path: Path) -> None:
+    # #933: the fit reads apparent E, and the JSON log says so on the idealization that
+    # ran. No other record carries the key: they fitted nothing.
+    import json
+
+    from tether.project.batch import ANALYSIS_MODE_APPARENT
+
+    log_path = tmp_path / "batch-log.jsonl"
+    jobs = _jobs(tmp_path, "x")
+    with BatchLog(path=log_path) as log:
+        _run(jobs, log=log)
+    on_disk = [json.loads(line) for line in log_path.read_text(encoding="utf-8").splitlines()]
+    moded = [r for r in on_disk if "analysis_mode" in r]
+    assert ANALYSIS_MODE_APPARENT == "apparent"
+    assert [(r["stage"], r["status"], r["analysis_mode"]) for r in moded] == [
+        (STAGE_IDEALIZE, STATUS_DONE, "apparent")
+    ]
+    # A resumed run skips the idealization as done before: it fitted nothing this time.
+    with BatchLog(path=log_path) as log:
+        _run(jobs, log=log)
+        assert all("analysis_mode" not in r for r in log.records)
+
+
 def test_log_appends_across_runs_preserving_prior_records(tmp_path: Path) -> None:
     # A resumed batch reuses the same log path; prior records must survive (append,
     # not truncate) — the append-only audit trail (§7.11).

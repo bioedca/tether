@@ -549,6 +549,15 @@ def _next_step(stages: tuple[StageReadiness, ...], jobs: list[JobRecord]) -> Nex
         s for s in stages if s.state is not StageState.NOT_AVAILABLE and not s.state.done
     ]
     stale = [s for s in open_stages if s.state is StageState.STALE]
+    order = [s.key for s in stages]
+    by_key = dict(zip(order, stages, strict=True))
+    curation, corrections = by_key.get("curation"), by_key.get("corrections")
+    if curation is not None and curation.state.done and corrections in open_stages:
+        # A fit's input hash folds the effective α and γ, so a refit made before the
+        # corrections apply goes stale again once they do (#933). Until the corrections
+        # are done, only a stale stage up to them comes before them.
+        last = order.index("corrections")
+        stale = [s for s in stale if order.index(s.key) <= last]
     for stage in stale or open_stages:
         return NextStep(stage.key, stage.section, stage.action)
     return NextStep(None, None, "nothing: every stage available in this version is ready")

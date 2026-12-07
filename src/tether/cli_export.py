@@ -384,6 +384,7 @@ def run_export(args: argparse.Namespace) -> int:
 
     from tether.cli import _warn_conflict_copies
     from tether.project.lock import LockError
+    from tether.services.notices import apparent_e_warning
 
     failed = 0
     for source, out in targets:
@@ -404,4 +405,8 @@ def run_export(args: argparse.Namespace) -> int:
         # names are escaped the same way (#1727): a sync-conflict copy beside the source is
         # named, never read or changed (PRD §5.4).
         _warn_conflict_copies(source)
+    if form == "table" and failed < len(targets):
+        # The table's mean and median E are apparent E: no α or γ is applied (#933). The
+        # sentence of the Analyze section's warning, once for the run.
+        print(f"  warning: {apparent_e_warning()}.", file=sys.stderr)
     return 1 if failed else 0

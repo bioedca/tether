@@ -103,7 +103,7 @@ def _capture_run_batch(monkeypatch):
             format_report=lambda: "(report)",
             n_failed=0,
             n_deferred=0,
-            results=[SimpleNamespace(job=job) for job in captured["jobs"]],
+            results=[SimpleNamespace(job=job, stages={}) for job in captured["jobs"]],
         )
 
     monkeypatch.setattr(batch_mod, "run_batch", _fake)
