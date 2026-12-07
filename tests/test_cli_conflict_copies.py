@@ -14,7 +14,6 @@ builder ``tests/_analysis_store.py``; nothing here is a scientific oracle.
 from __future__ import annotations
 
 import ast
-import sys
 from pathlib import Path
 
 import numpy as np
@@ -44,20 +43,20 @@ def _warning_lines(err: str) -> list[str]:
     return [line for line in err.splitlines() if "conflict cop" in line]
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="Windows refuses a control character")
-def test_a_copy_named_with_a_terminal_sequence_is_named_escaped(tmp_path: Path, capsys) -> None:
-    # The issue's reproduction: an ESC sequence in a real sibling's name never reaches stderr.
+def test_a_real_copy_with_a_nonprinting_name_is_named_escaped(tmp_path: Path, capsys) -> None:
+    # A real sibling, found by the real match. Windows refuses the issue's ESC in a file name
+    # but allows a bidi override, which does not print either; the ESC case is below.
     path = _project(tmp_path)
-    copy = path.with_name("exp-\x1b[2J.tether")
+    copy = path.with_name("exp-\u202egpj.tether")
     copy.write_bytes(b"copy")
 
     assert main(["info", str(path)]) == 0
 
     err = capsys.readouterr().err
-    assert "\x1b" not in err
+    assert "\u202e" not in err
     assert _warning_lines(err) == [
         "  warning: 1 possible OneDrive/SharePoint conflict copy beside exp.tether: "
-        "exp-\\x1b[2J.tether" + _TAIL
+        "exp-\\u202egpj.tether" + _TAIL
     ]
     assert copy.read_bytes() == b"copy"
 
@@ -67,7 +66,7 @@ def test_a_copy_named_with_a_terminal_sequence_is_named_escaped(tmp_path: Path, 
     [
         ("exp-\x1b[2J.tether", "exp-\\x1b[2J.tether"),
         ("exp-a\nb.tether", "exp-a\\nb.tether"),
-        ("exp-‮gpj.tether", "exp-\\u202egpj.tether"),  # a bidi override (Windows too)
+        ("exp-\u202egpj.tether", "exp-\\u202egpj.tether"),  # a bidi override (Windows too)
     ],
 )
 @pytest.mark.parametrize(
