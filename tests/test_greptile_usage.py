@@ -35,6 +35,17 @@ usage = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(usage)
 
 
+@pytest.fixture(autouse=True)
+def _no_budget(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every test runs with no maintainer's budget unless it sets one (#1800).
+
+    Defined but empty is "no budget", so no test reaches for the repository variables through the
+    real `gh` of whoever runs the suite.
+    """
+    for name in usage.BUDGET_ENV:
+        monkeypatch.setenv(name, "")
+
+
 def _pr(number: int, author: str = "bioedca", updated: str = "2026-08-18T00:00:00Z") -> dict:
     """One item of GitHub's REST search for pull requests (`search/issues`)."""
     return {"number": number, "user": {"login": author}, "updated_at": updated}
@@ -1048,3 +1059,145 @@ def test_kind_is_unknown_when_the_files_cannot_be_read(monkeypatch: pytest.Monke
     monkeypatch.setattr(usage, "_gh", lambda *args: {"message": "Not Found"})
     monkeypatch.setattr("sys.argv", ["greptile_usage.py", "--kind", "7"])
     assert usage.main() == usage.EXIT_UNKNOWN
+
+
+# The maintainer's budget (#1800). The script's count is right; his limit moves, so he sets it.
+
+_TETHER_SHARE = ["greptile_usage.py", "--repo", "bioedca/tether", "--fail-over-share"]
+
+
+def _budget(monkeypatch: pytest.MonkeyPatch, credits: str, since: str) -> None:
+    monkeypatch.setenv("TETHER_GREPTILE_BUDGET", credits)
+    monkeypatch.setenv("TETHER_GREPTILE_BUDGET_SINCE", since)
+
+
+def _reviewed(numbers: range, when: str) -> tuple[dict, dict]:
+    return {"bioedca/tether": [_pr(n, updated=when) for n in numbers]}, {
+        n: [_review(when=when)] for n in numbers
+    }
+
+
+@pytest.mark.parametrize(("spent", "code"), [(34, 0), (35, 1), (36, 1)])
+def test_a_budget_decides_fail_over_share_in_place_of_the_share(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], spent: int, code: int
+) -> None:
+    """Credits earlier in the cycle say nothing once a budget of 35 since tonight is set."""
+    _budget(monkeypatch, "35", "2026-12-07T23:07Z")
+    before, before_reviews = _reviewed(range(1000, 1060), "2026-11-20T00:00:00Z")
+    since, since_reviews = _reviewed(range(1, spent + 1), "2026-12-08T01:00:00Z")
+    prs = {"bioedca/tether": before["bioedca/tether"] + since["bioedca/tether"]}
+    monkeypatch.setattr(usage, "_gh", _fake_gh(prs, {**before_reviews, **since_reviews}))
+    monkeypatch.setattr("sys.argv", _TETHER_SHARE)
+    assert usage.main() == (usage.EXIT_OVER_BUDGET if code else 0)
+    out = capsys.readouterr().out
+    assert "35 credit(s) since 2026-12-07T23:07:00Z, read from the environment" in out
+    assert f"used {spent} over {spent} PR(s)" in out
+
+
+def test_resetting_the_budget_starts_a_new_count(monkeypatch: pytest.MonkeyPatch) -> None:
+    prs, reviews = _reviewed(range(1, 6), "2026-12-08T01:00:00Z")
+    monkeypatch.setattr(usage, "_gh", _fake_gh(prs, reviews))
+    monkeypatch.setattr("sys.argv", _TETHER_SHARE)
+    _budget(monkeypatch, "5", "2026-12-07")
+    assert usage.main() == usage.EXIT_OVER_BUDGET
+    _budget(monkeypatch, "5", "2026-12-08T02:00:00-06:00")  # 08:00Z, after all five
+    assert usage.main() == 0
+
+
+def test_a_summary_from_before_the_budget_counts_once_not_by_its_counter(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A lifetime "Reviews (3)" holds two reviews from before the start."""
+    _budget(monkeypatch, "2", "2026-12-07T23:07Z")
+    edited = _summary(reviews=3, when="2026-12-08T01:00:00Z")
+    edited["created_at"] = "2026-11-20T00:00:00Z"
+    fresh = _summary(reviews=2, when="2026-12-08T02:00:00Z")
+    fresh["created_at"] = "2026-12-08T00:00:00Z"
+    prs = {"bioedca/tether": [_pr(n, updated=f"2026-12-08T0{n}:00:00Z") for n in (1, 2)]}
+    monkeypatch.setattr(usage, "_gh", _fake_gh(prs, {}, comments={1: [edited], 2: [fresh]}))
+    monkeypatch.setattr("sys.argv", _TETHER_SHARE)
+    assert usage.main() == usage.EXIT_OVER_BUDGET
+    assert "used 3 over 2 PR(s)" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("credits", "since"),
+    [("35", ""), ("", "2026-12-07"), ("35.5", "2026-12-07"), ("x", "2026-12-07"),
+     ("35", "2026-12-07T23:07"), ("35", "2026-13-01"), ("35", "yesterday")],
+)  # fmt: skip
+def test_a_budget_that_does_not_parse_is_unknown_not_unset(
+    monkeypatch: pytest.MonkeyPatch, credits: str, since: str
+) -> None:
+    _budget(monkeypatch, credits, since)
+    monkeypatch.setattr(usage, "_gh", _fake_gh({}, {}))
+    monkeypatch.setattr("sys.argv", _TETHER_SHARE)
+    assert usage.main() == usage.EXIT_UNKNOWN
+
+
+def _variables_gh(answers: dict[str, Any], dashboard: str = ""):
+    """`_gh` with the two repository variables (a value, or the HTTP status gh fails with), the
+    dashboard issue, and one pull request with one review since the budget's start."""
+    dash = {"number": 1691, "title": "Review dashboard", "user": {"login": "github-actions[bot]"}}
+
+    def call(*args: str) -> Any:
+        path = next(arg for arg in args if arg.startswith(("repos/", "search/")))
+        name = path.rsplit("/", 1)[1]
+        if "/actions/variables/" in path and isinstance(answers[name], int):
+            stderr = f"gh: Error (HTTP {answers[name]})".encode()
+            raise subprocess.CalledProcessError(1, args, stderr=stderr)
+        if "/actions/variables/" in path:
+            return {"name": name, "value": answers[name]}
+        if path == "search/issues":
+            items = [dash] if "is:issue" in " ".join(args) else [_pr(1, updated="2026-12-08T01Z")]
+            return {"total_count": 1, "incomplete_results": False, "items": items}
+        if path.endswith("/1691"):
+            return {"number": 1691, "body": dashboard}
+        return [_review(when="2026-12-08T01:00:00Z")] if path.endswith("/reviews") else []
+
+    return call
+
+
+@pytest.mark.parametrize(
+    ("budget", "since", "code"),
+    [("1", "2026-12-07", 1), ("2", "2026-12-07", 0), (404, 404, 0), (502, 404, 2), ("1", 404, 2)],
+)
+def test_the_repository_variables_are_read_where_the_environment_says_nothing(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], budget, since, code: int
+) -> None:
+    """404 is unset, and the default limit decides; any other failure is unknown."""
+    for name in usage.BUDGET_ENV:
+        monkeypatch.delenv(name)
+    answers = {"GREPTILE_BUDGET": budget, "GREPTILE_BUDGET_SINCE": since}
+    monkeypatch.setattr(usage, "_gh", _variables_gh(answers))
+    monkeypatch.setattr("sys.argv", _TETHER_SHARE)
+    assert usage.main() == code
+    out = capsys.readouterr().out
+    assert ("read from the repository variables" in out) is isinstance(since, str)
+
+
+@pytest.mark.parametrize(
+    ("copy", "code"),
+    [("1 since 2026-12-07T23:07:00Z", 1), ("2 since 2026-12-07T23:07:00Z", 0), ("none", 0),
+     ("invalid", 2), (None, 2)],
+)  # fmt: skip
+def test_a_refused_variables_read_takes_the_dashboards_copy(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], copy, code: int
+) -> None:
+    """A cloud session's proxy answers 403 on every variables path."""
+    for name in usage.BUDGET_ENV:
+        monkeypatch.delenv(name)
+    line = f"<!-- greptile-budget {copy} -->" if copy else ""
+    body = f"<!-- tether-review-dashboard -->\n<!-- rewritten 2026-12-08T00:00:00Z -->\n{line}\n"
+    answers = {"GREPTILE_BUDGET": 403, "GREPTILE_BUDGET_SINCE": 403}
+    monkeypatch.setattr(usage, "_gh", _variables_gh(answers, body))
+    monkeypatch.setattr("sys.argv", _TETHER_SHARE)
+    assert usage.main() == code
+    copied = "Review dashboard's copy (#1691, written 2026-12-08T00:00:00Z)"
+    assert (copied in capsys.readouterr().out) is (code < 2 and copy != "none")
+
+
+def test_the_copy_line_round_trips() -> None:
+    line = usage.budget_copy_line(usage.parse_budget("35", "2026-12-07T17:07-06:00", "x"))
+    assert line == "<!-- greptile-budget 35 since 2026-12-07T23:07:00Z -->"
+    assert usage.BUDGET_COPY_VALUE.fullmatch(usage.BUDGET_COPY.search(line).group(1))
+    assert usage.budget_copy_line(None) == "<!-- greptile-budget none -->"
