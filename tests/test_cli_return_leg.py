@@ -237,3 +237,30 @@ def test_a_return_leg_that_cannot_be_read_fails_with_1(tmp_path: Path, capsys) -
 
     assert main(["return-leg", str(project), str(broken)]) == 1
     assert "cannot read the return leg" in capsys.readouterr().err
+
+
+def test_a_lock_the_file_system_refuses_fails_with_1(tmp_path: Path, capsys, monkeypatch) -> None:
+    project = _store(tmp_path)
+    ret = _return_leg(tmp_path, project, post=[10, _T, _T])
+
+    def refused(path, **_kwargs):
+        raise PermissionError(13, "Permission denied", f"{path}.lock")
+
+    monkeypatch.setattr(lock, "acquire", refused)
+
+    assert main(["return-leg", str(project), str(ret), "--apply", "--windows", "all"]) == 1
+    assert "cannot take the lock of" in capsys.readouterr().err
+    np.testing.assert_array_equal(read_molecules(project)["analysis_window"][0], [0, _T])
+
+
+def test_the_lines_it_prints_are_escaped(tmp_path: Path, capsys, monkeypatch) -> None:
+    import tether.cli_handoff as route  # noqa: PLC0415
+
+    project = _store(tmp_path)
+    ret = _return_leg(tmp_path, project)
+    monkeypatch.setattr(route, "_format_report", lambda _report, _project: ["model \x1b[31mred"])
+
+    assert main(["return-leg", str(project), str(ret)]) == 0
+    out = capsys.readouterr().out
+    assert "\x1b" not in out
+    assert "model \\x1b[31mred" in out

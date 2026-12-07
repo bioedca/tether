@@ -159,8 +159,10 @@ class HandOffRequest(Request):
     ``molecules`` holds ``molecule_key`` values, in the order of the SMD rows; empty hands
     off every molecule, as the application's **Hand-off** menu does. An ``output`` that
     exists is refused unless ``overwrite`` is set, the answer to the application's replace
-    prompt; [`hand_off`][] then replaces the SMD's ``dataset`` group. The command reads
-    the project and never writes it, so a recipe stores no job in it.
+    prompt; [`hand_off`][] then replaces the SMD's ``dataset`` group. An ``output`` that is
+    a ``.tether`` project is refused even with ``overwrite``, since the hand-off would
+    write into it without its writer lock. The command reads the project and never
+    writes it, so a recipe stores no job in it.
     """
 
     COMMAND: ClassVar[str] = "hand-off"
@@ -181,23 +183,48 @@ class HandOffResult:
     manifest: HandoffManifest
 
 
+def _is_project(path: Path) -> bool:
+    """Tell whether ``path`` is an HDF5 file that carries the ``.tether`` format marker."""
+    import h5py  # noqa: PLC0415
+
+    from tether.io.schema import FORMAT_TAG  # noqa: PLC0415
+
+    try:
+        with h5py.File(path, "r") as store:
+            marker = store.attrs.get("format")
+    except OSError:
+        return False
+    if isinstance(marker, bytes):
+        marker = marker.decode("utf-8", "replace")
+    return marker == FORMAT_TAG
+
+
 def run_hand_off(request: HandOffRequest) -> HandOffResult:
     """Write the SMD of ``request``; refuse a missing project or an output that exists.
 
-    The errors of [`hand_off`][] that come before its write (an unknown ``molecule_key``,
-    a project with no molecules, the project itself as the output) are refusals; an error
-    of the file system is a failed command.
+    The project must open as a compatible ``.tether`` project, as the application opens
+    it. The errors of [`hand_off`][] that come before its write (an unknown
+    ``molecule_key``, a project with no molecules, the project itself as the output) are
+    refusals; an error of the file system is a failed command.
     """
+    from tether.io.schema import assert_is_compatible_project  # noqa: PLC0415
+
     project = Path(request.project)
     output = Path(request.output)
     if not project.is_file():
         raise RequestRefused(f"no project {request.project}")
+    try:
+        assert_is_compatible_project(project)
+    except (OSError, ValueError) as exc:
+        raise RequestRefused(f"cannot open {request.project}: {exc}") from exc
     if output.is_dir():
         raise RequestRefused(f"{request.output} is a folder; give the SMD file to write")
     if output.exists() and not request.overwrite:
         raise RequestRefused(
             f"{request.output} exists; pass overwrite to replace its dataset or name another file"
         )
+    if output.exists() and _is_project(output):
+        raise RequestRefused(f"{request.output} is a .tether project; name an SMD file to write")
     try:
         manifest = hand_off(project, list(request.molecules) or None, out_path=output)
     except (KeyError, ValueError) as exc:
@@ -346,7 +373,7 @@ def run_return_leg(request: ReturnLegRequest) -> ReturnLegResult:
         return ReturnLegResult(project=project.path, report=report)
     try:
         project.acquire_lock()
-    except LockError as exc:
+    except (LockError, OSError) as exc:
         raise CommandFailed(f"cannot take the lock of {request.project}: {exc}") from exc
     try:
         try:

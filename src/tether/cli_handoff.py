@@ -281,11 +281,15 @@ def run_return_leg(args: argparse.Namespace) -> int:
     except CommandFailed as exc:
         print(f"tether return-leg: {exc}", file=sys.stderr)
         return 1
+    from tether.project.batch import _printable  # noqa: PLC0415, PLC2701 - one escaping rule
+
+    # The model type, the categories and the file names come from files that tMAVEN or
+    # the person wrote, so each line is escaped where it is not printable.
     for line in _format_report(result.report, result.project):
-        print(line)
+        print(_printable(line))
     if result.applied is not None:
         for line in _format_applied(result.applied):
-            print(line)
+            print(_printable(line))
     elif (
         result.report.window_changes
         or result.report.class_changes

@@ -501,12 +501,15 @@ class DeepLasiImportRequest(Request):
     join it with, so it writes ``KEY.tether`` beside ``output``. A reconstruction reads the
     ``.tdat`` coordinates when the set has a ``.tdat``, else the ``.mat`` ones. A file
     that exists is refused unless ``overwrite`` is set.
+
+    The command names no ``PROJECT_FIELD``: a folder of analysis-only acquisitions never
+    writes ``output``, so a recipe records the progress of this step in its per-user
+    checkpoint rather than in a project the step may not write.
     """
 
     COMMAND: ClassVar[str] = "deeplasi-import"
     VERSION: ClassVar[int] = 1
     PATH_FIELDS: ClassVar[tuple[str, ...]] = ("folder", "output")
-    PROJECT_FIELD: ClassVar[str | None] = "output"
 
     folder: str
     output: str
@@ -590,6 +593,7 @@ def _destinations(
     if output.is_dir():
         raise RequestRefused(f"{request.output} is a folder; give the project file to write")
     targets: dict[str, Path] = {}
+    by_name: dict[str, list[str]] = {}
     for fileset, mode in plan:
         if mode == RECONSTRUCT:
             targets[fileset.key] = output
@@ -601,6 +605,13 @@ def _destinations(
                     f"which is {request.output}; name another output"
                 )
             targets[fileset.key] = target
+            by_name.setdefault(target.name.casefold(), []).append(fileset.key)
+    for keys in by_name.values():
+        if len(keys) > 1:  # one file on a case-insensitive file system, as the wizard refuses
+            raise RequestRefused(
+                f"the analysis-only acquisitions {', '.join(keys)} write one file name "
+                "that differs only in case; import them from separate folders"
+            )
     if not request.overwrite:
         exist = sorted({str(t) for t in targets.values() if t.exists()})
         if exist:

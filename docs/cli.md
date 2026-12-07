@@ -1580,13 +1580,13 @@ tether run [-h] [--dry-run] [--resume] recipe
 as a job stored in the project that the step writes:
 
 - the `output` of `extract`,
-- the `project` of `reextract`, of `idealize` and of `map`,
+- the `project` of `reextract`, of `idealize`, of `map` and of `return-leg`,
 - the `into` of `batch`.
 
 The one part of the job names the recipe by the SHA-256 of its text, and the step by its number.
 Tether also records progress in its per-user state, for the path and the contents of the recipe.
 This includes the successful steps that write no single project, such as `map` without
-`project`, or `batch` without `into`. The run stops at the first failed step. A count-only extraction records progress
+`project`, `batch` without `into`, `hand-off` and `deeplasi-import`. The run stops at the first failed step. A count-only extraction records progress
 in the recipe checkpoint, and does not change the named project.
 
 **How `--resume` continues.** A run without `--resume` starts a new checkpoint. `--resume` tries
@@ -1813,8 +1813,9 @@ not on that list goes out as class `0`, and Tether counts these molecules in its
 
 - `0`: Tether wrote the file.
 - `1`: the write failed.
-- `2`: Tether refused before any write. The project cannot be found, the file exists and
-  `--overwrite` is not given, or the file is the project itself. Or a `molecule_key` is not in the
+- `2`: Tether refused before any write. The project cannot be found or does not open as a
+  project, or the file exists and `--overwrite` is not given. Or the file is a `.tether` project,
+  which Tether never writes into, even with `--overwrite`. Or a `molecule_key` is not in the
   project, or the project has no molecules.
 
 ### Example — hand off a project
@@ -1854,8 +1855,8 @@ tether return-leg [-h] [--model MODEL] [--model-name NAME] [--apply] [--windows 
 2. Tether never replaces an idealization. A name that the project already holds is refused. Give
    another with `--model-name`. A trace that tMAVEN did not fit is left out of the model.
 
-Tether matches by intensity, not by the row order of the file. tMAVEN can drop or reorder rows,
-so a row that matches no molecule is reported and never guessed. A window change makes the
+Tether matches by intensity, not by the row order of the file. The tMAVEN window can drop or
+reorder rows. A row that matches no molecule is reported and never guessed. A window change makes the
 idealizations of that molecule stale. A class that is not on the list of the condition is shown,
 and Tether does not write it.
 
@@ -1921,7 +1922,8 @@ was before it.
 - `1`: at least one acquisition failed. The output names each one and why.
 - `2`: Tether refused before any write. The folder cannot be read, or no acquisition in it can
   be imported. Or a project exists and `--overwrite` is not given, or an analysis-only
-  acquisition would write the project itself.
+  acquisition would write the project itself. Or two analysis-only acquisitions would write
+  names that differ only in case, which are one file on Windows and macOS.
 
 ### Example — a folder of two acquisitions
 

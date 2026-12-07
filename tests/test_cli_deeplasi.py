@@ -13,6 +13,7 @@ refusal before a write. They use the committed UCKOPSB fixtures of
 
 from __future__ import annotations
 
+import json
 import shutil
 from pathlib import Path
 
@@ -56,6 +57,38 @@ def _keys(project: Path) -> list[str]:
     )
 
 
+#: Identifiers that a project draws at random, so two imports of one file differ in them.
+_RANDOM_IDS = frozenset({"molecule_id", "movie_id", "condition_id", "condition_id_provisional"})
+
+
+def _content(project: Path) -> dict[str, dict[str, object]]:
+    """Each molecule of ``project`` by key: its fields but the random ids, and its arrays."""
+    import h5py  # noqa: PLC0415
+
+    with h5py.File(project, "r") as store:
+        table = store["molecules/table"][()]
+        arrays = {
+            f"{group}/{name}": store[group][name][()]
+            for group in ("traces", "patches")
+            if group in store
+            for name in store[group]
+        }
+        movies = sorted(
+            (row["sha256"], int(row["n_frames"]), int(row["height"]), int(row["width"]))
+            for row in store["movies/table"][()]
+        )
+    content: dict[str, dict[str, object]] = {"movies": {"rows": repr(movies)}}
+    for index, row in enumerate(table):
+        fields: dict[str, object] = {
+            name: repr(row[name].tolist() if hasattr(row[name], "tolist") else row[name])
+            for name in table.dtype.names
+            if name not in _RANDOM_IDS
+        }
+        fields.update({name: values[index].tobytes() for name, values in arrays.items()})
+        content[row["molecule_key"].decode()] = fields
+    return content
+
+
 def test_the_plan_is_the_wizard_default_plan(tmp_path: Path) -> None:
     discovery = deeplasi.discover_acquisitions(_folder(tmp_path))
 
@@ -85,7 +118,7 @@ def test_import_writes_what_the_wizard_executor_writes(tmp_path: Path, capsys) -
         p.name for p in (tmp_path / "cli").glob("*.tether")
     )
     for project in report.projects:
-        assert _keys(tmp_path / "cli" / project.name) == _keys(project)
+        assert _content(tmp_path / "cli" / project.name) == _content(project)
 
     lines = capsys.readouterr().out.splitlines()
     assert lines[0] == f"{folder}: 3 acquisition(s) imported, 0 failed, 1 skipped"
@@ -101,22 +134,28 @@ def test_import_writes_what_the_wizard_executor_writes(tmp_path: Path, capsys) -
 def test_import_calls_the_service_functions(tmp_path: Path, monkeypatch) -> None:
     folder = _folder(tmp_path, blocked=False)
     out = tmp_path / "run.tether"
-    calls: list[tuple[str, str, Path]] = []
+    calls: list[tuple[str, str, Path, str | None]] = []
     for name in ("reconstruct_acquisition", "append_acquisition", "import_analysis_only"):
         real = getattr(deeplasi, name)
 
         def recording(fileset, target, *args, _name=name, _real=real, **kwargs):
-            calls.append((_name, fileset.key, target))
+            calls.append((_name, fileset.key, target, kwargs.get("coordinate_source")))
             return _real(fileset, target, *args, **kwargs)
 
         monkeypatch.setattr(deeplasi, name, recording)
 
     assert main(["deeplasi-import", str(folder), "-o", str(out)]) == 0
     assert calls == [
-        ("reconstruct_acquisition", f"{_STEM}_010", out),
-        ("append_acquisition", f"{_STEM}_011", out),
-        ("import_analysis_only", f"{_STEM}_012", tmp_path / f"{_STEM}_012.tether"),
+        ("reconstruct_acquisition", f"{_STEM}_010", out, "tdat"),
+        ("append_acquisition", f"{_STEM}_011", out, "mat"),
+        ("import_analysis_only", f"{_STEM}_012", tmp_path / f"{_STEM}_012.tether", None),
     ]
+    wizard = {
+        planned.key: planned.coordinate_source
+        for planned in plan_discovery(deeplasi.discover_acquisitions(folder))
+        if planned.coordinate_source
+    }
+    assert {key: source for _, key, _, source in calls if source} == wizard
 
 
 def test_a_failed_acquisition_is_reported_and_the_rest_imported(tmp_path: Path, capsys) -> None:
@@ -175,3 +214,42 @@ def test_an_analysis_only_acquisition_may_not_write_the_project(tmp_path: Path, 
     assert main(["deeplasi-import", str(folder), "-o", str(out)]) == 2
     assert f"the analysis-only acquisition {_STEM}_012 writes" in capsys.readouterr().err
     assert not list(tmp_path.glob("*.tether"))
+
+
+def test_analysis_only_names_that_differ_only_in_case_are_refused(tmp_path: Path, capsys) -> None:
+    folder = tmp_path / "deeplasi"
+    for day, stem in (("day1", "Sample_tRNA_600nM"), ("day2", "sample_tRNA_600nM")):
+        (folder / day).mkdir(parents=True)
+        shutil.copy(_TXT, folder / day / f"DeepLASI_MAT_export_{stem}_010-donc-accc-w.txt")
+    out = tmp_path / "run.tether"
+
+    assert main(["deeplasi-import", str(folder), "-o", str(out), "--recursive"]) == 2
+    assert "differs only in case" in capsys.readouterr().err
+    assert not list(tmp_path.glob("*.tether"))
+
+
+def test_a_recipe_resumes_after_an_analysis_only_import(tmp_path: Path, capsys) -> None:
+    folder = _folder(tmp_path, blocked=False)
+    for movie in folder.glob("*.tif"):  # no movie: every acquisition is analysis-only
+        movie.unlink()
+    steps = [
+        {"command": "deeplasi-import", "version": 1, "fields": fields}
+        for fields in (
+            {"folder": "deeplasi", "output": "run.tether"},
+            {"folder": "missing", "output": "b.tether"},
+        )
+    ]
+    recipe = tmp_path / "recipe.json"
+    recipe.write_text(
+        json.dumps({"format": "tether-recipe", "version": 1, "steps": steps}), encoding="utf-8"
+    )
+
+    assert main(["run", str(recipe)]) != 0
+    written = sorted(p.name for p in tmp_path.glob("*.tether"))
+    assert written and "run.tether" not in written  # the step never writes its output
+    capsys.readouterr()
+
+    assert main(["run", str(recipe), "--resume"]) != 0
+    captured = capsys.readouterr()
+    assert "exists; pass overwrite" not in captured.out + captured.err  # step 1 is not run again
+    assert "cannot read the folder" in captured.out + captured.err  # step 2 is run again

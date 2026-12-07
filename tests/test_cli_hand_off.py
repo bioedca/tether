@@ -22,6 +22,7 @@ pytest.importorskip("scipy")
 from _analysis_store import build_store_with_channels  # noqa: E402
 from tether.cli import main  # noqa: E402
 from tether.idealize.smd import read_smd  # noqa: E402
+from tether.io.schema import SCHEMA_VERSION  # noqa: E402
 from tether.services import handoff  # noqa: E402
 
 
@@ -101,7 +102,7 @@ def test_hand_off_refuses_the_project_itself_and_a_missing_project(tmp_path: Pat
     before = project.read_bytes()
 
     assert main(["hand-off", str(project), "-o", str(project), "--overwrite"]) == 2
-    assert "must not be the source .tether project" in capsys.readouterr().err
+    assert "is a .tether project; name an SMD file" in capsys.readouterr().err
     assert project.read_bytes() == before
 
     assert main(["hand-off", str(tmp_path / "none.tether"), "-o", str(tmp_path / "o.hdf5")]) == 2
@@ -125,3 +126,37 @@ def test_a_recipe_holds_a_hand_off_and_stores_no_job_in_the_project(tmp_path: Pa
     assert main(["run", str(recipe)]) == 0
     assert read_smd(tmp_path / "from-recipe.hdf5").n_molecules == 3
     assert project.read_bytes() == before  # no job: the command never writes the project
+
+
+def test_hand_off_never_writes_into_another_project(tmp_path: Path, capsys) -> None:
+    (tmp_path / "a").mkdir()
+    (tmp_path / "b").mkdir()
+    project, _ = _project(tmp_path / "a")
+    other, _ = _project(tmp_path / "b")
+    before = other.read_bytes()
+
+    assert main(["hand-off", str(project), "-o", str(other), "--overwrite"]) == 2
+    assert "is a .tether project; name an SMD file" in capsys.readouterr().err
+    assert other.read_bytes() == before
+
+
+def test_hand_off_refuses_a_file_that_does_not_open_as_a_project(tmp_path: Path, capsys) -> None:
+    text = tmp_path / "text.tether"
+    text.write_text("hello", encoding="utf-8")
+    out = tmp_path / "o.hdf5"
+
+    assert main(["hand-off", str(text), "-o", str(out)]) == 2
+    assert f"cannot open {text}" in capsys.readouterr().err
+    assert not out.exists()
+
+
+def test_hand_off_refuses_a_project_newer_than_this_tether(tmp_path: Path, capsys) -> None:
+    h5py = pytest.importorskip("h5py")
+    project, _ = _project(tmp_path)
+    with h5py.File(project, "r+") as store:
+        store.attrs["schema_version"] = SCHEMA_VERSION + 5
+    out = tmp_path / "o.hdf5"
+
+    assert main(["hand-off", str(project), "-o", str(out)]) == 2
+    assert "newer than this app" in capsys.readouterr().err
+    assert not out.exists()
