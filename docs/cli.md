@@ -1000,9 +1000,9 @@ tether batch data --recursive --into experiment.tether
 - **A movie already in the project is skipped.** Tether knows a movie by its content, not by its
   name. So the same command run again appends no movie twice. Two copies of one file go in once.
   Tether hashes a movie to check this only when the project holds a movie of the same file size.
-- **A movie in the project stays there.** No command removes or replaces a movie. A pair given
-  again with its two files exchanged is another movie, so Tether appends it beside the swapped
-  one. To get a project without the swapped pair, run into a new project
+- **A movie in the project stays there.** No command removes a movie from a project. A pair
+  given again with its two files exchanged is another movie, so Tether appends it beside the
+  swapped one. To get a project without the swapped pair, run into a new project
   ([the donor-side check](#the-donor-side-check-in-the-batch-summary)).
 - **Correct and idealize run once, over the whole project,** after the last append. The dataset
   α and γ then come from the molecules of every movie.
@@ -1217,7 +1217,8 @@ reads `--pair` as the start of `--pair-tol`.
 
 **A rerun of a flagged pair adds a movie, and the swapped one stays.** The roles of the two files
 are part of the checksum of a pair, so the exchanged pair is another movie. No command removes a
-movie from a project. What to do depends on the run:
+movie from a project, and `tether reextract` refuses the exchanged files, because it finds the
+pair by the same checksum. What to do depends on the run:
 
 - **With a project for each movie**, the exchanged pair takes the name of its new donor file, as
   `cam2_011`. So the rerun writes a new project, and the project of the swapped pair stays.
@@ -1226,7 +1227,7 @@ movie from a project. What to do depends on the run:
   not change the swapped project, so move that project away first.
 - **With `--into`**, the exchanged pair is appended as a second movie. The correction and the
   idealization of the project then include both. To get a project without the swapped pair, run
-  the batch again into a new project, with the files of that pair exchanged.
+  the batch again into a new project. Give that pair with its files exchanged.
 
 **Exit codes**: see the `tether batch` column of the [exit-code table](#exit-codes).
 

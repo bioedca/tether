@@ -516,9 +516,11 @@ def test_an_exchanged_rerun_of_a_pair_adds_a_movie_and_keeps_the_swapped_one(
     assert _batch("--pair", d, a, "--into", project, "--no-idealize") == 0
     assert _batch("--pair", a, d, "--into", project, "--no-idealize") == 0
     with h5py.File(project, "r") as f:
-        hashes = {row["sha256"].decode() for row in f["movies/table"][:]}
+        hashes = [row["sha256"].decode() for row in f["movies/table"][:]]
     donor, acceptor = _hash_movie(d)[0], _hash_movie(a)[0]
-    assert hashes == {pair_sha256(donor, acceptor), pair_sha256(acceptor, donor)}
+    assert len(hashes) == 2  # appended, not skipped as the pair already in the project
+    assert pair_sha256(donor, acceptor) != pair_sha256(acceptor, donor)
+    assert sorted(hashes) == sorted([pair_sha256(donor, acceptor), pair_sha256(acceptor, donor)])
 
     exchanged = tmp_path / "exchanged.tether"
     assert cli.main(["extract", str(a), "--acceptor-movie", str(d), "-o", str(exchanged)]) == 0
