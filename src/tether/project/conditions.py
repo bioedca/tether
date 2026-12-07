@@ -747,9 +747,9 @@ def rekey_condition(
     calibration window edit sees the conditions either before the re-key or after it. With
     ``held``, the write also runs inside [`holding`][tether.project.lock.holding], so a lock
     that changed hands since the handle took it refuses the write. Without ``held``, it runs
-    inside [`writing`][tether.project.lock.writing], which makes the writer check of this
-    process inside the lock's guard, so a writer that took the lock while the re-key waited
-    refuses it.
+    inside ``tether.project.lock.writing``, which makes the writer check of this process
+    inside the lock's guard, so a writer that took the lock while the re-key waited refuses
+    it.
 
     **A re-key is an evidence change for the bleedthrough factors (#1770).** The factor
     records of the old id stay under it, and nothing is carried over. A destination whose
