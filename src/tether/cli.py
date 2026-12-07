@@ -162,12 +162,20 @@ def _warn_conflict_copies(project_path: str | os.PathLike[str]) -> None:
     The CLI's half of detect-and-surface: the same text the GUI's open-project banner
     shows ([`tether.services.notices.conflict_copy_warning`][]). Advisory only — it never
     changes the exit code and never touches the conflict copies.
+
+    Every command that prints the warning, ``tether export`` included, prints it here, so
+    the file names in it are escaped in one place where they are not printable, by the
+    rule ``tether batch`` uses for a movie name (#1616, #1727): a name holding a line break
+    or a terminal control sequence must not split the line or act on the terminal. A
+    printable name is unchanged.
     """
     from tether.services.notices import conflict_copy_warning
 
     warning = conflict_copy_warning(project_path)
     if warning is not None:
-        print(f"  warning: {warning}.", file=sys.stderr)
+        from tether.project.batch import _printable  # noqa: PLC0415, PLC2701 - one escaping rule
+
+        print(_printable(f"  warning: {warning}."), file=sys.stderr)
 
 
 def _warn_apparent_e() -> None:
