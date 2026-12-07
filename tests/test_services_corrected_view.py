@@ -276,3 +276,14 @@ def test_an_approved_project_draws_the_corrected_histogram_and_names_it(tmp_path
     assert apparent.figure.axes[0].get_xlabel() == "Apparent FRET efficiency $E$"
     apparent_texts = [t.get_text() for t in apparent.figure.axes[0].texts]
     assert apparent_texts and not any("without a valid correction" in t for t in apparent_texts)
+
+
+def test_an_unreadable_correction_state_refuses_corrected_e_with_the_reason(tmp_path) -> None:
+    from tether.services.plots import compose_plot
+
+    missing = tmp_path / "gone.tether"
+    outcome = compose_plot(
+        missing, "population_apparent_e_histogram", _series(), efficiency="corrected"
+    )
+    assert outcome.figure is None
+    assert "the correction state could not be read" in outcome.missing

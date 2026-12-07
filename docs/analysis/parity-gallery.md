@@ -396,9 +396,9 @@ total-variation distance (0.167) stays inside its frozen limit.
 **What it is.** One molecule's donor/acceptor (and total) intensity plus its per-frame FRET
 efficiency time-series, with right-column marginal probability histograms and the
 idealized/Viterbi state path overlaid on the FRET panel — Tether's per-trace **curation
-surface** (FR-ROUNDTRIP). The FRET axis reads *apparent E* (the uncorrected
-proximity ratio `A/(D+A)`). Once the project's correction is approved, **Corrected E** switches
-it to corrected E (#362) ([McCann 2010](#mccann2010); [Hellenkamp 2018](#hellenkamp2018)).
+surface** (FR-ROUNDTRIP). At the MVP the FRET axis reads *apparent E* (the uncorrected
+proximity ratio `A/(D+A)`), switching to corrected E at M3
+([McCann 2010](#mccann2010); [Hellenkamp 2018](#hellenkamp2018)).
 
 > **D1 closes the specification's "seven plots" requirement.** Unlike A1–C1, D1 is not a
 > population aggregate — it *is* the curation trace dock, whose tests assert
