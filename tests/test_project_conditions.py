@@ -593,6 +593,40 @@ def test_rekey_with_a_lock_that_changed_hands_writes_nothing(
     assert C.read_condition_audit(path).shape[0] == 0
 
 
+@pytest.mark.parametrize("released", [False, True])
+def test_project_rekey_refuses_a_lock_that_changed_hands(tmp_path: Path, released: bool) -> None:
+    """The handle passes the lock it holds, so a lock taken over refuses the re-key (#1770).
+
+    Released by its new owner, the taken-over lock leaves no sidecar, which the identity check
+    of ``_assert_writable`` alone reads as a file nobody holds.
+    """
+    path = _seed_raw(tmp_path, [("k0", _FILE_A10, _BOGUS)])
+    proj = Project(path, identity=HOST_A)
+    proj.acquire_lock()
+    thief = Project(path, identity=HOST_B)
+    thief.steal_lock()
+    if released:
+        thief.release_lock()
+    with pytest.raises(LockedError):
+        proj.rekey_condition(_BOGUS, parse_filename(_FILE_A10).key)
+    assert _condition_id_of(path, "k0") == _BOGUS
+    assert C.read_condition_audit(path).shape[0] == 0
+
+
+def test_project_rekey_with_its_held_lock_writes(tmp_path: Path) -> None:
+    """A handle that holds its lock re-keys, and keeps the lock (#1770)."""
+    path = _seed_raw(tmp_path, [("k0", _FILE_A10, _BOGUS)])
+    proj = Project(path, identity=HOST_A)
+    held = proj.acquire_lock()
+    try:
+        proj.rekey_condition(_BOGUS, parse_filename(_FILE_A10).key)
+        assert lock.read_lock(path).nonce == held.nonce  # type: ignore[union-attr]
+        proj.refresh_lock()
+    finally:
+        proj.release_lock()
+    assert _condition_id_of(path, "k0") == parse_filename(_FILE_A10).key.condition_id()
+
+
 def test_rekey_runs_under_the_transition_lock_of_the_project(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

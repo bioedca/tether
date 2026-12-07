@@ -22,7 +22,6 @@ import ast
 import json
 import subprocess
 import sys
-import textwrap
 import threading
 from pathlib import Path
 
@@ -738,45 +737,59 @@ def test_a_failed_factor_write_removes_the_approval_again(
     assert lf.leakage_factor(project.path, A) is None
 
 
-@pytest.mark.parametrize("point", ["before the approval", "after the approval"])
+_CRASH_CHILD = """
+import os
+import h5py
+from tether.project import approvals, leakage_factors as lf
+from tether.project.core import Project
+from tether.project.correction_states import Actor
+
+POINT, PATH, REPORT, CONDITION = {point!r}, {path!r}, {report!r}, {condition!r}
+
+if POINT == "before the approval":
+    # Flush whatever the write holds by then, and die before the approval is appended.
+    def crash(settings, approval):
+        settings.file.flush()
+        os._exit(17)
+
+    approvals._append_approval = crash
+else:
+    # Die as the factor rows begin, with no flush of our own: what is on disk is what the
+    # writer itself flushed after the approval.
+    real = h5py.Group.create_dataset
+
+    def crash(group, name, *args, **kwargs):
+        if name == "leakage_factors":
+            os._exit(17)
+        return real(group, name, *args, **kwargs)
+
+    h5py.Group.create_dataset = crash
+
+project = Project.open(PATH)
+project.acquire_lock()
+lf.set_leakage_factor(
+    project, CONDITION, alpha=0.08, source="manual", reference="by hand",
+    actor=Actor.person("Ana"), confirm=True, report=REPORT,
+)
+"""
+
+
+@pytest.mark.parametrize("point", ["before the approval", "at the factor rows"])
 def test_a_process_that_dies_between_the_two_rows_never_leaves_a_confirmation_without_approval(
     tmp_path: Path, report: Path, point: str
 ) -> None:
-    # The process dies, after a flush, at either side of the approval append; whatever
-    # was written by then is on disk. A confirmed version must always have its approval.
+    # The process dies at either side of the approval append. A confirmed version must
+    # always have its approval, and once the approval is appended it is on disk.
     path = tmp_path / "crash.tether"
     _store(path, [A])
-    code = textwrap.dedent(
-        f"""
-        import os
-        from tether.project import approvals, leakage_factors as lf
-        from tether.project.core import Project
-        from tether.project.correction_states import Actor
-
-        real = approvals._append_approval
-
-        def crash(settings, approval):
-            if {point!r} == "after the approval":
-                real(settings, approval)
-            settings.file.flush()
-            os._exit(17)
-
-        approvals._append_approval = crash
-        project = Project.open({str(path)!r})
-        project.acquire_lock()
-        lf.set_leakage_factor(
-            project, {A!r}, alpha=0.08, source="manual", reference="by hand",
-            actor=Actor.person("Ana"), confirm=True, report={str(report)!r},
-        )
-        """
-    )
+    code = _CRASH_CHILD.format(point=point, path=str(path), report=str(report), condition=A)
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=False)
     assert out.returncode == 17, out.stderr
     approved = {a.subject for a in approvals.read_approvals(path) if a.step == "alpha.confirm"}
     for version in lf.read_leakage_factors(path):
         assert not version.confirmed or lf.approval_subject(version.condition_id) in approved
     assert lf.missing_leakage_factors(path) == [A]  # nothing confirms A
-    assert approved == ({A} if point == "after the approval" else set())
+    assert approved == ({A} if point == "at the factor rows" else set())
 
 
 # --- a re-key in another thread (#1770) ---------------------------------------------------------

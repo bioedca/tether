@@ -49,8 +49,9 @@ factor holds the project in BLEEDTHROUGH_REQUIRED and leads CALIBRATION_STALE ba
   in CORRECTED_REVIEW and ANALYSIS_READY it sends the evidence-change event before the
   write, so the state is CALIBRATION_STALE. Every text that the write stores is checked
   first, so a text that the store cannot encode is refused before the event. The event's
-  note names the change requested, not a version, so a write that still fails after it (a
-  full disk) leaves no note that names a version the record does not hold.
+  note names the change requested, and names a version only when it confirms one that the
+  record already holds, so a write that still fails after it (a full disk) leaves no note
+  that names a version the record does not hold.
 * G03 has no edge from GAMMA_REVIEW or CALIBRATION_BLOCKED back to BLEEDTHROUGH_REQUIRED. A
   new version there must be confirmed in the same write, and a version set without its
   confirmation is refused.

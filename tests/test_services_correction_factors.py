@@ -242,11 +242,48 @@ def test_the_path_form_refuses_a_lock_that_this_process_holds(
     # Taking the lock again would write a new nonce over the holder's, and releasing it would
     # remove the sidecar: the holder's next write would fail with LockedError.
     nonce = holder.lock_owner().nonce  # type: ignore[union-attr]
-    with pytest.raises(CommandFailed, match="this process already holds the lock"):
+    with pytest.raises(CommandFailed, match="carries this process's identity"):
         _run(holder.path, report)
     assert read_lock(holder.path).nonce == nonce  # type: ignore[union-attr]
     holder.refresh_lock()
     assert lf.read_leakage_factors(holder.path) == []
+
+
+def test_the_path_form_refuses_a_holder_that_claims_just_before_it(
+    path: Path, report: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The refusal is the claim itself, not a read before it: a handle of this process that
+    # takes the lock just before the service's claim keeps it.
+    from tether.project import lock
+
+    real = lock.acquire
+    holder = Project.open(path)
+
+    def acquire(*args: object, **kwargs: object) -> object:
+        if kwargs.get("allow_existing_owner") is False and holder.lock_owner() is None:
+            holder.acquire_lock()
+        return real(*args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(lock, "acquire", acquire)
+    with pytest.raises(CommandFailed, match="carries this process's identity"):
+        _run(path, report)
+    holder.refresh_lock()
+    holder.release_lock()
+    assert lf.read_leakage_factors(path) == []
+
+
+def test_the_path_form_refuses_a_lock_this_process_left_behind(path: Path, report: Path) -> None:
+    # A handle dropped without its release leaves a sidecar with this process's identity.
+    # The path form cannot tell it from a live holder, so it refuses and says how to go on.
+    Project.open(path).acquire_lock()
+    with pytest.raises(CommandFailed, match="left it behind"):
+        _run(path, report)
+    assert lf.read_leakage_factors(path) == []
+    recovered = Project.open(path)
+    recovered.acquire_lock()  # the same identity takes it over
+    recovered.release_lock()
+    assert _run(path, report).factor.confirmed
+    assert read_lock(path) is None
 
 
 def test_the_two_forms_store_the_same_record(tmp_path: Path, report: Path) -> None:

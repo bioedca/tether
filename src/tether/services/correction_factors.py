@@ -14,7 +14,8 @@ handle that already holds the lock, as [`idealize.run_held`][tether.services.ide
 does (#1770): it neither takes nor releases the lock, so the caller keeps it. The application
 holds the lock of the open project for the whole session, so its bleedthrough page calls this
 one. [`set_bleedthrough_factor`][] refuses a project whose lock this process already holds,
-since taking and releasing that lock again would end the holder's lock under it.
+since taking and releasing that lock again would end the holder's lock under it; the
+refusal is the lock module's own strict claim, so no concurrent claim slips past it.
 
 A confirmation records a person's approval of the step ``alpha.confirm`` with its evidence, as
 ``tether approve`` does (ADR-0102), so it needs the report: a JSON file and the PNG images
@@ -89,33 +90,35 @@ def set_bleedthrough_factor(
     Raises [`RequestRefused`][tether.services.base.RequestRefused], and writes nothing,
     when the value, the source, the reference, the report or the name is not valid, or the
     project cannot be opened. Raises [`CommandFailed`][tether.services.base.CommandFailed]
-    when the project cannot be locked, this process already holds its lock, or the store
-    refuses the write: no molecule has the condition, a text cannot be stored, or the
-    correction state does not take the change.
+    when the project cannot be locked, its lock carries this process's identity (another
+    handle holds it, or one left it behind), or the store refuses the write: no molecule has
+    the condition, a text cannot be stored, or the correction state does not take the change.
     """
+    from tether.project import lock  # noqa: PLC0415
     from tether.project.core import Project  # noqa: PLC0415
-    from tether.project.lock import LockError, local_identity  # noqa: PLC0415
 
     value, name = _checked(alpha, source, reference, report=report, confirm=confirm, by=by)
+    me = lock.local_identity()
     try:
         opened = Project.open(project)
     except (OSError, ValueError) as exc:
         raise RequestRefused(f"cannot open {project}: {exc}") from exc
     try:
-        owner = opened.lock_owner()
-    except LockError:
-        owner = None  # a corrupt lock: the acquire below refuses it
-    if owner is not None and owner.identity == local_identity():
-        # Taking the lock again would write a new nonce over the holder's, and releasing it
-        # would remove it: the holder's next write would fail (#1770).
-        raise CommandFailed(
-            f"this process already holds the lock of {project}; set the factor on the "
-            "handle that holds it (set_bleedthrough_factor_held), which keeps the lock"
-        )
-    try:
-        opened.acquire_lock()
-    except LockError as exc:
+        # Strict: a lock that is already there is refused, this process's own included.
+        # Taking that one again would write a new nonce over its holder's, and releasing
+        # it would remove it, so the holder's next write would fail (#1770).
+        held = lock.acquire(opened.path, identity=me, allow_existing_owner=False)
+    except lock.LockedError as exc:
+        if exc.owner is not None and exc.owner.identity == me:
+            raise CommandFailed(
+                f"the lock of {project} carries this process's identity, so another handle "
+                "holds it or one left it behind; set the factor on the handle that holds it "
+                "(set_bleedthrough_factor_held), or release a lock left behind first"
+            ) from exc
         raise CommandFailed(f"cannot take the lock of {project}: {exc}") from exc
+    except lock.LockError as exc:
+        raise CommandFailed(f"cannot take the lock of {project}: {exc}") from exc
+    opened._held_lock = held  # the handle releases it, nonce-checked, below
     try:
         return _write(
             opened,

@@ -1403,7 +1403,8 @@ Its `by`, `actor` and `timestamp` say who confirmed the version and when.
 - **After approval.** A write is refused in `CALIBRATION_APPROVED`. In `CORRECTED_REVIEW` and
   `ANALYSIS_READY` it is the evidence-change event, and the state becomes `CALIBRATION_STALE`.
   The event is sent before the write. A text that the file cannot store is refused before
-  the event, and the event's note names the change requested, not a version.
+  the event. The event's note names the change requested. It names a version only when it
+  confirms a version that the record already holds.
   In `GAMMA_REVIEW` and `CALIBRATION_BLOCKED` a new version must be confirmed in the same write.
 
 The record does not change `/molecules.alpha` or `/settings/leakage`, and no formula changes.
