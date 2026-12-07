@@ -416,3 +416,24 @@ def test_with_no_molecule_shown_the_row_says_so(shell, tmp_path) -> None:
     for control in panel.controls:
         assert not control.isEnabled()
         assert control.toolTip() == NO_MOLECULE_TEXT
+
+
+def test_a_write_that_fails_says_so_and_keeps_the_row(shell, qtbot, tmp_path, monkeypatch) -> None:
+    from tether.project import Project
+
+    project, keys = _loaded(shell, tmp_path)
+    _reject(qtbot, shell)
+    before = _rows(project.path)
+
+    def failing(self, key, **_kwargs):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(Project, "reject", failing)
+    panel = shell.trace_dock.reject_reason
+    _choose(shell, "artifact")
+
+    assert shell.status_message == "Reject reason failed: disk full"
+    assert _rows(project.path) == before
+    assert _reason(project.path, keys[0]) == ("unspecified", "")
+    assert panel.reason == "unspecified"
+    assert "reject reason" not in shell.undo_action.text()

@@ -244,3 +244,28 @@ def test_a_name_with_a_joiner_is_a_curator_name(tmp_path: Path) -> None:
     path = _seed(tmp_path)
     assert _reject(path, "--reason", "artifact", "--by", "\u0645\u06cc\u200c\u0631\u0627") == 0
     assert _record(path)["labeler"] == "\u0645\u06cc\u200c\u0631\u0627"
+
+
+def test_a_project_that_cannot_be_read_exits_one(tmp_path: Path, capsys, monkeypatch) -> None:
+    path = _seed(tmp_path)
+
+    def unreadable(_path, _key):
+        raise OSError("the store cannot be read")
+
+    monkeypatch.setattr(L, "curation_label_of", unreadable)
+    assert _reject(path, "--reason", "artifact") == 1
+    assert "cannot read exp.tether: the store cannot be read" in capsys.readouterr().err
+    assert not lock.lock_path(path).exists()
+
+
+def test_a_write_that_fails_exits_one(tmp_path: Path, capsys, monkeypatch) -> None:
+    path = _seed(tmp_path)
+
+    def failing(self, key, **_kwargs):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(Project, "reject", failing)
+    assert _reject(path, "--reason", "artifact") == 1
+    assert "disk full" in capsys.readouterr().err
+    assert _counts(path) == (0, 0)
+    assert not lock.lock_path(path).exists()
