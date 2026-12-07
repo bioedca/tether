@@ -47,7 +47,13 @@ from tether.project.labels import (  # noqa: E402
     read_reject_log,
     reject_record_of,
 )
-from tether.project.lock import LockIdentity, acquire, file_identity, read_lock  # noqa: E402
+from tether.project.lock import (  # noqa: E402
+    LockedError,
+    LockIdentity,
+    acquire,
+    file_identity,
+    read_lock,
+)
 
 _ALL_LAYERS = frozenset(
     {
@@ -772,6 +778,55 @@ def test_a_project_that_appears_during_the_build_is_not_replaced(tmp_path, monke
     assert held is not None
     assert held.identity == another_writer
     assert not out.with_name(out.name + ".provenance.json").exists()
+    assert [p.name for p in tmp_path.iterdir() if p.name.endswith(".tmp")] == []
+
+
+def test_without_hard_links_a_project_that_appears_after_the_last_check_is_kept(
+    tmp_path, monkeypatch
+):
+    """The route without hard links refuses it as existing too (CodeRabbit on #1741).
+
+    The project appears and is locked after the last absence check, so the lock refuses
+    the reservation: still a project that appeared, not a lock on a free name.
+    """
+    project, _ = _source(tmp_path)
+    out = tmp_path / "new.tether"
+    another_writer = LockIdentity(host="another-host", user="another-user", pid=4242)
+    appeared: list[tuple[bytes, tuple[int, int] | None]] = []
+
+    def another_writer_creates_out_then_no_links(*_args, **_kwargs):
+        create_project(out)
+        acquire(out, identity=another_writer)
+        appeared.append((out.read_bytes(), file_identity(out)))
+        raise PermissionError("hard links are not supported here")
+
+    monkeypatch.setattr(os, "link", another_writer_creates_out_then_no_links)
+    with pytest.raises(FileExistsError, match=re.escape(str(out))):
+        export_subset_tether(project, out)
+
+    assert appeared == [(out.read_bytes(), file_identity(out))]
+    held = read_lock(out)
+    assert held is not None
+    assert held.identity == another_writer
+    assert [p.name for p in tmp_path.iterdir() if p.name.endswith(".tmp")] == []
+
+
+def test_without_hard_links_a_lock_on_a_name_still_free_is_refused_by_the_lock(
+    tmp_path, monkeypatch
+):
+    """Nothing appeared, so the refusal stays a ``LockedError`` naming the holder."""
+    project, _ = _source(tmp_path)
+    out = tmp_path / "new.tether"
+    acquire(out, identity=LockIdentity(host="another-host", user="another-user", pid=4242))
+
+    def no_links(*_args, **_kwargs):
+        raise PermissionError("hard links are not supported here")
+
+    monkeypatch.setattr(os, "link", no_links)
+    with pytest.raises(LockedError, match="held by another-user@another-host"):
+        export_subset_tether(project, out)
+
+    assert not out.exists()
     assert [p.name for p in tmp_path.iterdir() if p.name.endswith(".tmp")] == []
 
 

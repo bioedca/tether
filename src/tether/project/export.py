@@ -1147,18 +1147,23 @@ def _publish_new(staged: Path, out_path: Path) -> None:
     Raises
     ------
     FileExistsError
-        If an entry appeared at ``out_path`` during the export. It is left unchanged.
+        If an entry appeared at ``out_path`` during the export, with or without hard
+        links. It is left unchanged.
     LockedError
         On a filesystem without hard links, if ``out_path`` is still absent but
         another writer holds its lock. That publish reserves the name under the lock,
         so it is refused before anything is written at ``out_path``.
     """
     from tether.project._guarded_publish import publish_staged_project  # noqa: PLC0415
-    from tether.project.lock import PublishGuardRequiredError  # noqa: PLC0415
+    from tether.project.lock import LockedError, PublishGuardRequiredError  # noqa: PLC0415
 
     try:
         publish_staged_project(staged, out_path, publish_guard=None)
-    except PublishGuardRequiredError as exc:
+    except (PublishGuardRequiredError, LockedError) as exc:
+        # Without hard links the lock is taken before the name is reserved, so a
+        # project that appeared and is locked meanwhile is refused by its lock.
+        if isinstance(exc, LockedError) and not os.path.lexists(out_path):
+            raise
         raise FileExistsError(
             f"{out_path} appeared during the export and is kept; pass overwrite=True to replace it"
         ) from exc
