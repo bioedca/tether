@@ -127,6 +127,79 @@ def _text(value: object) -> str:
     return value.decode("utf-8") if isinstance(value, bytes) else str(value)
 
 
+def _check_approval(step: str, subject: str, by: str, actor: str) -> None:
+    """Refuse an unknown step, a blank subject or actor, and a ``by`` that is not known."""
+    if step not in APPROVAL_STEPS:
+        raise ValueError(f"unknown approval step {step!r} (known: {', '.join(APPROVAL_STEPS)})")
+    if not subject.strip():
+        raise ValueError("an approval needs a subject")
+    if by not in ("person", "policy"):
+        raise ValueError(f"an approval is by a 'person' or a 'policy', not {by!r}")
+    if not actor.strip():
+        raise ValueError(f"a {by} approval needs a name or a policy text")
+
+
+def _new_approval(
+    *,
+    step: str,
+    subject: str,
+    by: str,
+    actor: str,
+    report: str | Path,
+    recipe_sha256: str = "",
+    recipe_version: int = 0,
+) -> Approval:
+    """Return the approval to store, with the checksums of its evidence; write nothing.
+
+    Raises ``ValueError`` as [`record_approval`][] does. A writer that stores another record
+    in the same write as the approval (the bleedthrough factor of #926) builds it here and
+    appends it with [`_append_approval`][].
+    """
+    _check_approval(step, subject, by, actor)
+    files = report_files(report)
+    return Approval(
+        step=step,
+        subject=subject,
+        by=by,
+        actor=actor,
+        recipe_sha256=recipe_sha256,
+        recipe_version=int(recipe_version),
+        report=files,
+        timestamp=datetime.now(UTC).isoformat(timespec="microseconds"),
+        app_version=_app_version(),
+    )
+
+
+def _append_approval(settings: object, approval: Approval) -> None:
+    """Append ``approval`` to ``approvals`` in the open ``/settings`` group, created on first use.
+
+    The row is built before the dataset grows, and a failed write shrinks it back, so a
+    failed append leaves no empty row (the ``/settings/jobs`` idiom).
+    """
+    import h5py  # noqa: PLC0415
+    import numpy as np  # noqa: PLC0415
+
+    row = {
+        **{k: str(getattr(approval, k)) for k in _FIELDS},
+        "report": json.dumps(dict(approval.report), sort_keys=True),
+    }
+    string = h5py.string_dtype(encoding="utf-8")
+    dtype = np.dtype([(name, string) for name in _FIELDS])
+    block = np.zeros(1, dtype=dtype)
+    for name in _FIELDS:
+        block[name][0] = row[name]
+    if _DATASET not in settings:  # type: ignore[operator]
+        settings.create_dataset(_DATASET, shape=(0,), maxshape=(None,), dtype=dtype)  # type: ignore[attr-defined]
+    ds = settings[_DATASET]  # type: ignore[index]
+    n0 = ds.shape[0]
+    ds.resize((n0 + 1,))
+    try:
+        ds[n0:] = block
+    except BaseException:
+        ds.resize((n0,))
+        raise
+
+
 def record_approval(
     project: Project,
     *,
@@ -146,57 +219,27 @@ def record_approval(
     raise ``ValueError``.
     """
     import h5py  # noqa: PLC0415
-    import numpy as np  # noqa: PLC0415
 
     from tether.project import lock  # noqa: PLC0415
 
-    if step not in APPROVAL_STEPS:
-        raise ValueError(f"unknown approval step {step!r} (known: {', '.join(APPROVAL_STEPS)})")
-    if not subject.strip():
-        raise ValueError("an approval needs a subject")
-    if by not in ("person", "policy"):
-        raise ValueError(f"an approval is by a 'person' or a 'policy', not {by!r}")
-    if not actor.strip():
-        raise ValueError(f"a {by} approval needs a name or a policy text")
+    _check_approval(step, subject, by, actor)
     nonce = project._assert_held_lock()
     held = project._held_lock
     assert held is not None  # established by _assert_held_lock
-    files = report_files(report)
-    approval = Approval(
+    approval = _new_approval(
         step=step,
         subject=subject,
         by=by,
         actor=actor,
+        report=report,
         recipe_sha256=recipe_sha256,
-        recipe_version=int(recipe_version),
-        report=files,
-        timestamp=datetime.now(UTC).isoformat(timespec="microseconds"),
-        app_version=_app_version(),
+        recipe_version=recipe_version,
     )
-    row = {
-        **{k: str(getattr(approval, k)) for k in _FIELDS},
-        "report": json.dumps(files, sort_keys=True),
-    }
-    string = h5py.string_dtype(encoding="utf-8")
-    dtype = np.dtype([(name, string) for name in _FIELDS])
-    block = np.zeros(1, dtype=dtype)
-    for name in _FIELDS:
-        block[name][0] = row[name]
     with lock.holding(project.path, held):
         project._assert_writable()
         with h5py.File(project.path, "r+") as f:
             project._assert_held_lock(expected_nonce=nonce)
-            settings = f[_SETTINGS]
-            if _DATASET not in settings:
-                settings.create_dataset(_DATASET, shape=(0,), maxshape=(None,), dtype=dtype)
-            ds = settings[_DATASET]
-            n0 = ds.shape[0]
-            ds.resize((n0 + 1,))
-            try:
-                ds[n0:] = block
-            except BaseException:
-                ds.resize((n0,))
-                raise
+            _append_approval(f[_SETTINGS], approval)
     return approval
 
 

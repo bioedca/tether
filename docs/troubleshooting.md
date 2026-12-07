@@ -210,6 +210,9 @@ molecule, and your efficiencies are not corrected.
    show [apparent E](glossary.md#apparent-e).
 2. Or acquire traces that are long enough to show acceptor photobleaching in at least 10
    molecules.
+3. Or supply α and γ that you measured elsewhere. In the desktop application, the banner
+   **Corrections unavailable** offers this as **Enter α and γ…**
+   ([step 5](how-to/apply-corrections.md#5-if-the-desktop-application-says-corrections-unavailable)).
 
 **Why.** `compute_leakage_alpha` withholds α when fewer than
 `DEFAULT_MIN_QUALIFYING_TRACES = 10` donor-only tails qualify, and γ cannot run without α. The

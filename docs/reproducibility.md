@@ -175,6 +175,18 @@ the decision to withhold α.
 A condition whose α is withheld has its processed `alpha` and `gamma` set to `NaN`. The other
 conditions keep theirs.
 
+**`/settings/leakage_factors`**, written by `src/tether/project/leakage_factors.py`, records
+the factor α of each condition with its source and a version. The source is a donor-only
+sample, an estimate from the data, the literature, or a value entered by hand. Each version also
+has a reference text for that source, who set it, and who confirmed it and when. A change makes
+a new version and keeps the old one. The [project file reference](reference/tether-format.md#bleedthrough-factor-records)
+lists its fields.
+
+The record does not change the α that a correction uses. That α is still the processed `alpha`
+above. A frozen correction version will apply the confirmed factor
+([#929](https://github.com/bioedca/tether/issues/929)). Until then, cite the source of a
+confirmed factor with an α only when its value is the processed `alpha` of that condition.
+
 **`/settings/gamma`**, written by `src/tether/project/gamma.py`. Tether rewrites it on every γ
 pass. A leakage pass that withholds α removes it, because that pass clears the processed `gamma`
 rows. The pass estimates the detection-efficiency and quantum-yield ratio γ **per molecule**, at

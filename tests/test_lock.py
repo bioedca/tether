@@ -1982,3 +1982,125 @@ def test_release_after_a_staged_publish_reaches_a_stolen_name(tmp_path: Path) ->
     assert lock.release(second, stolen)
     assert not lock.lock_path(first).exists()
     assert list(lock.user_lock_dir().glob("*.identity.json")) == []
+
+
+# --- a claim that waits across a guarded replace (#1722) ----------------------
+
+_WAITING_THIEF = """
+import json
+import sys
+from contextlib import contextmanager
+from tether.project import lock
+from tether.project.lock import LockIdentity
+
+project, action = sys.argv[1:3]
+thief = LockIdentity(host="OTHER", user="bob", pid=999)
+real_guard = lock._lifecycle_guard
+
+
+@contextmanager
+def announced_guard(lp):
+    # The file's identity is resolved by now; say so before waiting for its sidecar guard.
+    if lp == lock.lock_path(project):
+        print("waiting", flush=True)
+    with real_guard(lp):
+        yield
+
+
+lock._lifecycle_guard = announced_guard
+print("ready", flush=True)
+sys.stdin.readline()
+if action == "steal":
+    taken, _prior = lock.steal_lock(project, identity=thief)
+else:
+    verdict = lock.lock_recovery(project, identity=thief, timeout_s=0.0)
+    taken, _prior = lock.recover_lock(project, verdict, identity=thief, timeout_s=0.0)
+print(json.dumps(taken.to_dict()), flush=True)
+"""
+
+
+@pytest.mark.parametrize("action", ["steal", "recover"])
+def test_a_claim_that_waits_across_a_guarded_replace_records_the_new_file(
+    tmp_path: Path, action: str
+) -> None:
+    """Another process steals (or takes over) while a guarded publish replaces the file.
+
+    The claim resolves the file's identity, then waits for the ``<file>.lock`` guard that
+    the publisher holds around ``os.replace``. Before #1722 it then recorded the old
+    inode, the publisher's release removed the new inode's record, and a hard link made
+    to the published file could be claimed while the thief held ``<file>.lock``.
+    """
+    project = tmp_path / "out.tether"
+    project.write_bytes(b"old")
+    if lock.file_identity(project) is None:
+        pytest.skip("this filesystem reports no file identity")
+    stage = tmp_path / "stage.tether"
+    stage.write_bytes(b"new")
+    thief = subprocess.Popen(
+        [sys.executable, "-c", _WAITING_THIEF, os.fspath(project), action],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        env=os.environ.copy(),
+    )
+    try:
+        assert thief.stdin is not None and thief.stdout is not None
+        assert thief.stdout.readline().strip() == "ready"
+        with lock.publish_lock(project) as guard:
+            held = lock.read_lock(project)
+            assert held is not None
+            with lock.replacement_identity(stage, project), lock.holding(project, held):
+                guard()
+                thief.stdin.write("\n")
+                thief.stdin.flush()
+                assert thief.stdout.readline().strip() == "waiting"
+                os.replace(stage, project)
+            # The publish ends only after the claim, so the thief always takes a held lock.
+            stdout, stderr = thief.communicate(timeout=60)
+    finally:
+        if thief.poll() is None:  # pragma: no cover - only when an assertion failed above
+            thief.kill()
+            thief.communicate()
+    assert thief.returncode == 0, stderr
+    taken = LockInfo.from_dict(json.loads(stdout.strip().splitlines()[-1]))
+
+    assert lock.read_lock(project) == taken
+    record = lock._read_identity_record(lock._identity_record_path(lock.file_identity(project)))
+    assert record is not None
+    assert record.info.nonce == taken.nonce
+    alias = tmp_path / "alias.tether"
+    try:
+        os.link(project, alias)
+    except OSError:  # pragma: no cover - filesystem without hard links
+        pytest.skip("this filesystem has no hard links")
+    with pytest.raises(LockedError) as refused:
+        lock.acquire(alias)
+    assert refused.value.owner == taken
+    assert lock.release(project, taken)
+    assert list(lock.user_lock_dir().glob("*.identity.json")) == []
+
+
+@pytest.mark.parametrize("action", ["steal", "recover"])
+def test_a_claim_refuses_a_file_replaced_on_every_attempt(
+    tmp_path: Path, monkeypatch, action: str
+) -> None:
+    """A file that is replaced again while each attempt waits is refused, and nothing is written."""
+    project = tmp_path / "out.tether"
+    project.write_bytes(b"x")
+    holder = lock.acquire(project, identity=HOST_B, now=datetime(2020, 1, 1, tzinfo=UTC))
+    verdict = lock.lock_recovery(project)
+    assert verdict is not None
+    assert verdict.action is lock.RecoveryAction.TAKE_OVER
+    records = {rp: rp.read_bytes() for rp in lock.user_lock_dir().glob("*.identity.json")}
+    inodes = iter(range(1000))
+
+    with monkeypatch.context() as patched, pytest.raises(LockedError):
+        patched.setattr(lock, "file_identity", lambda _path: (0, next(inodes)))
+        if action == "steal":
+            lock.steal_lock(project)
+        else:
+            lock.recover_lock(project, verdict)
+
+    assert lock.read_lock(project) == holder
+    assert {rp: rp.read_bytes() for rp in lock.user_lock_dir().glob("*.identity.json")} == records

@@ -1601,7 +1601,11 @@ def _add_approve_parser(subparsers: argparse._SubParsersAction, summary: str) ->
         "--by",
         default=None,
         metavar="NAME",
-        help="the name of the person (default: the curator name of new labels)",
+        help=(
+            "the name of the person (default: your operating-system login name, as for the "
+            "labeler of a label written from the command line; the curator name set in the "
+            "application is not read)"
+        ),
     )
 
 
