@@ -235,6 +235,29 @@ def test_declining_keeps_apparent_e_and_writes_nothing(shell, qtbot, tmp_path) -
     assert not shell.correction_failure_banner.isHidden()
 
 
+def test_a_declined_failure_shows_again_when_the_project_is_opened_again(shell, tmp_path) -> None:
+    project = _loaded(shell, tmp_path, passed=True)
+    assert shell.keep_apparent_e()
+    assert shell.correction_failure_banner.isHidden()
+
+    assert shell.close_project()
+    assert shell.load_project(project.path) is not None
+
+    assert not shell.correction_failure_banner.isHidden()
+
+
+def test_a_declined_failure_shows_again_when_the_open_project_is_opened_again(
+    shell, tmp_path
+) -> None:
+    project = _loaded(shell, tmp_path, passed=True)
+    assert shell.keep_apparent_e()
+    assert shell.correction_failure_banner.isHidden()
+
+    assert shell.load_project(project.path) is not None
+
+    assert not shell.correction_failure_banner.isHidden()
+
+
 def test_declining_with_nothing_shown_does_nothing(shell, tmp_path) -> None:
     assert shell.keep_apparent_e() is False
     _loaded(shell, tmp_path)

@@ -3852,6 +3852,8 @@ class TetherShell:
         self._close_generation_page()
         self._close_correction_summary()
         self._close_manual_factor_dialog()
+        # A failure the user declined shows again once a project is opened, the same one too.
+        self._failure_declined = None
         # The project being replaced keeps the molecule it shows now (#628).
         self._remember_position()
         self._project_path = Path(proj_path)
@@ -4386,6 +4388,7 @@ class TetherShell:
         self._reset_store_docks()
         self._close_correction_summary()
         self._close_manual_factor_dialog()
+        self._failure_declined = None
         self._project_path = None
         self._analysis_section.set_project(None)
         self._import_page.set_project(None, None)
@@ -5226,7 +5229,8 @@ class TetherShell:
 
         A read with no lock, so a browse-only window shows it too (its manual entry is off).
         It runs with each read of the readiness, and right after a correction write. A failure
-        the user declined stays hidden until the project records another one.
+        the user declined stays hidden until the project records another one, or until the
+        project is closed or opened again.
         """
         from tether.gui.corrections import failure_banner_text
         from tether.services.corrections import correction_failure
