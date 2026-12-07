@@ -71,8 +71,8 @@ def test_a_real_copy_with_a_nonprinting_name_is_named_escaped(tmp_path: Path, ca
 )
 @pytest.mark.parametrize(
     "argv",
-    [["info"], ["status"], ["export", "table"]],
-    ids=["info", "status", "export"],
+    [["info"], ["status"], ["export", "table"], ["hand-off"]],
+    ids=["info", "status", "export", "hand-off"],
 )
 def test_every_command_prints_the_same_escaped_line(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys, argv: list[str], name: str, shown: str
@@ -80,7 +80,10 @@ def test_every_command_prints_the_same_escaped_line(
     # One line, with no nonprinting character, that still names the copy, the same for each.
     path = _project(tmp_path)
     monkeypatch.setattr(lock, "conflict_copies", lambda p: [Path(p).with_name(name)])
-    extra = ["-o", str(tmp_path / "m.csv")] if argv[0] == "export" else []
+    extra = {
+        "export": ["-o", str(tmp_path / "m.csv")],
+        "hand-off": ["-o", str(tmp_path / "m.hdf5")],
+    }.get(argv[0], [])
 
     assert main([*argv, str(path), *extra]) == 0
 

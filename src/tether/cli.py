@@ -12,7 +12,10 @@ builds the command's request from its options, runs the command, and prints the 
 pipeline over many movies — see [`tether.services.batch`][]; ``tether idealize`` fits the
 molecules of one project, or refits its stale models — see [`tether.services.idealize`][];
 ``tether map create``, ``check`` and ``show`` make, check and print a channel map file
-for ``tether extract --map`` — see [`tether.cli_maps`][]. Their subcommands are made
+for ``tether extract --map`` — see [`tether.cli_maps`][]; ``tether hand-off`` and
+``tether return-leg`` run the standalone-tMAVEN round trip — see [`tether.services.handoff`][];
+``tether deeplasi-import`` makes a project from a folder of Deep-LASI files — see
+[`tether.services.deeplasi`][]. Their subcommands are made
 from [`tether.services.registry.COMMANDS`][], and [`unrouted_commands`][] names any
 registered command that has no route here. ``tether info`` prints a read-only summary of
 what a project holds — see [`tether.project.summary`][]. ``tether metadata`` shows and
@@ -32,6 +35,7 @@ heavy imaging/IO stack is imported only when a service command runs, so that
 from __future__ import annotations
 
 import argparse
+import contextlib
 import dataclasses
 import os
 import re
@@ -42,7 +46,20 @@ from typing import TYPE_CHECKING
 
 from tether import __version__
 from tether.cli_apertures import add_apertures_parser, run_apertures
+from tether.cli_deeplasi import (
+    add_deeplasi_import_parser,
+    deeplasi_import_request,
+    run_deeplasi_import,
+)
 from tether.cli_export import add_export_parser, run_export
+from tether.cli_handoff import (
+    add_hand_off_parser,
+    add_return_leg_parser,
+    hand_off_request,
+    return_leg_request,
+    run_hand_off,
+    run_return_leg,
+)
 from tether.cli_maps import (
     MAP_ROUTE,
     add_map_check_parser,
@@ -1892,24 +1909,29 @@ def _print_stop(args: argparse.Namespace, stop: object) -> None:
     print(f"  continue: {_command_line('tether', 'run', args.recipe, '--resume')}", file=sys.stderr)
 
 
-def _step_idealized(request: object | None, outcome: StepOutcome) -> bool:
+def _step_idealized(outcome: StepOutcome) -> bool:
     """Whether a step of a recipe idealized in this run, fitting states on apparent E (#933).
 
-    That is an ``idealize`` step that finished, or a ``batch`` step that idealizes and was not
-    deferred, whether it finished or failed: a batch that failed may have idealized a movie
-    first. A step skipped as done before ran in an earlier run, which printed the warning
-    then.
+    That is the step's ``fitted`` flag (#1773): an ``idealize`` step that fitted or refit a
+    model, or a ``batch`` step that idealized a movie. The flag follows the fit and not the
+    step's state, so a step that fitted and then could not record its checkpoint counts,
+    although it is ``failed`` and a resumed run runs it again. A ``stale_only`` step that
+    refit nothing does not, nor does a step whose command failed. A step skipped as done
+    before ran in an earlier run, which printed the warning then.
     """
-    if request is None:
-        return False
-    if outcome.command == "idealize":
-        return outcome.state == "done"
-    return (
-        outcome.command == "batch"
-        and bool(getattr(request, "idealize", False))
-        and outcome.state in {"done", "failed"}
-        and not outcome.deferred
-    )
+    return outcome.fitted
+
+
+def _warn_apparent_e_advisory() -> None:
+    """Print the apparent-E warning of ``tether run``, best-effort (#1773).
+
+    A stderr that cannot take the line costs nothing: a closed stream (``ValueError``), one
+    that cannot encode it (``UnicodeEncodeError``, a ``ValueError``) or a reader that has
+    gone (``OSError``). The error is swallowed, as ``BatchLog`` swallows a failing progress
+    display, so the recipe goes on with its next step and keeps its exit code.
+    """
+    with contextlib.suppress(OSError, ValueError):
+        _warn_apparent_e()
 
 
 def _run_recipe(args: argparse.Namespace) -> int:
@@ -1928,7 +1950,6 @@ def _run_recipe(args: argparse.Namespace) -> int:
                 print(line)
             return 0
         total = len(recipe.steps)
-        requests = {step.number: step.request for step in recipe.steps}
         warned = False
 
         def report(outcome: StepOutcome) -> None:
@@ -1936,9 +1957,9 @@ def _run_recipe(args: argparse.Namespace) -> int:
             text = f"step {outcome.number}/{total} {outcome.command}: {outcome.state}"
             print(text + (f": {outcome.message}" if outcome.message else ""))
             # Once a run, as soon as a step idealized: a run stopped later still warned.
-            if not warned and _step_idealized(requests.get(outcome.number), outcome):
+            if not warned and _step_idealized(outcome):
                 warned = True
-                _warn_apparent_e()
+                _warn_apparent_e_advisory()
 
         result = run_recipe(recipe, resume=args.resume, progress=report)
     except RecipeError as exc:
@@ -1978,6 +1999,11 @@ _ROUTES: dict[str, _Route] = {
     ),
     "open-composition": _Route(
         _add_open_composition_parser, _open_composition_request, _run_open_composition
+    ),
+    "hand-off": _Route(add_hand_off_parser, hand_off_request, run_hand_off),
+    "return-leg": _Route(add_return_leg_parser, return_leg_request, run_return_leg),
+    "deeplasi-import": _Route(
+        add_deeplasi_import_parser, deeplasi_import_request, run_deeplasi_import
     ),
 }
 

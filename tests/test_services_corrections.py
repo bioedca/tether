@@ -560,13 +560,43 @@ def test_a_failed_pass_in_bleedthrough_required_confirms_nothing(tmp_path, monke
         assert np.isnan(f["molecules"]["table"]["alpha"]).all()
 
 
-def test_a_lock_that_changes_hands_before_the_publish_records_no_override(
-    failed, monkeypatch
-) -> None:
+#: The events of an override in the start state, both sent to the staged copy before its publish.
+_STAGED_EVENTS = ["insufficient evidence", "sourced override"]
+
+
+def _record_sent(monkeypatch) -> list[str]:
+    """Record each event once it is sent: the list is complete only after the staged pass."""
+    real = cs.send_event
+    sent: list[str] = []
+
+    def send(project, event, *args, **kwargs):
+        status = real(project, event, *args, **kwargs)
+        sent.append(cs.CorrectionEvent(event).value)
+        return status
+
+    monkeypatch.setattr(cs, "send_event", send)
+    return sent
+
+
+def _keeps_its_factors_and_transitions(project, before: bytes) -> None:
+    assert _events(project.path) == []
+    with h5py.File(project.path, "r") as f:
+        assert np.isnan(f["molecules"]["table"]["alpha"]).all()
+        assert np.isnan(f["molecules"]["table"]["gamma"]).all()
+    assert set(_methods(project.path)) == {METHOD_APPARENT_UNAVAILABLE}
+    assert project.path.read_bytes() == before
+
+
+def test_a_lock_that_changes_hands_at_the_publish_records_no_override(failed, monkeypatch) -> None:
     from tether.project import lock
 
-    def stolen() -> None:
-        raise lock.LockedError(None, path=failed.lock_path)
+    sent = _record_sent(monkeypatch)
+    before = failed.path.read_bytes()
+
+    def stolen_at_the_publish() -> None:
+        # The staged pass and its events are done, so the check is the one before the publish.
+        if sent == _STAGED_EVENTS:
+            raise lock.LockedError(None, path=failed.lock_path)
 
     with pytest.raises(lock.LockedError):
         svc.apply_override(
@@ -575,24 +605,23 @@ def test_a_lock_that_changes_hands_before_the_publish_records_no_override(
             alpha=0.08,
             gamma=1.3,
             source=SOURCE,
-            write_guard=stolen,
+            write_guard=stolen_at_the_publish,
         )
 
-    assert _events(failed.path) == []
-    assert set(_methods(failed.path)) == {METHOD_APPARENT_UNAVAILABLE}
+    assert sent == _STAGED_EVENTS
+    _keeps_its_factors_and_transitions(failed, before)
 
 
-def test_a_lock_stolen_after_the_state_was_read_publishes_nothing(failed, monkeypatch) -> None:
+def test_a_lock_stolen_at_the_publish_publishes_nothing(failed, monkeypatch) -> None:
     from tether.project import lock
 
+    sent = _record_sent(monkeypatch)
     real = cs._held_nonce
-    calls: list[int] = []
 
-    def stolen_after_the_first(project):
-        calls.append(1)
-        return real(project) if len(calls) == 1 else "a successor's nonce"
+    def stolen_at_the_publish(project):
+        return "a successor's nonce" if sent == _STAGED_EVENTS else real(project)
 
-    monkeypatch.setattr(cs, "_held_nonce", stolen_after_the_first)
+    monkeypatch.setattr(cs, "_held_nonce", stolen_at_the_publish)
     before = failed.path.read_bytes()
 
     with pytest.raises(lock.LockedError):
@@ -600,7 +629,107 @@ def test_a_lock_stolen_after_the_state_was_read_publishes_nothing(failed, monkey
             failed, condition_id=_condition(failed.path), alpha=0.08, gamma=1.3, source=SOURCE
         )
 
-    assert failed.path.read_bytes() == before
+    assert sent == _STAGED_EVENTS
+    _keeps_its_factors_and_transitions(failed, before)
+
+
+@pytest.mark.parametrize(
+    ("conditions", "state"),
+    [(None, "GAMMA_REVIEW"), (["a", "a", "b", "b"], "CALIBRATION_BLOCKED")],
+)
+def test_a_failed_read_after_the_publish_still_reports_the_override(
+    tmp_path, monkeypatch, conditions, state
+) -> None:
+    from tether.project import correct
+
+    project = _store(tmp_path, alpha=[NAN] * 4, gamma=[NAN] * 4, conditions=conditions)
+    compute_corrected_fret(project.path)
+    cond = svc.correction_conditions(project.path)[0]
+    real_apply, real_state = correct.apply_sourced_override, svc.correction_state_name
+    published: list[bool] = []
+
+    def apply(*args, **kwargs):
+        summary = real_apply(*args, **kwargs)
+        published.append(True)
+        return summary
+
+    def state_name(path):
+        if published:
+            raise OSError("unable to open file")
+        return real_state(path)
+
+    monkeypatch.setattr(correct, "apply_sourced_override", apply)
+    monkeypatch.setattr(svc, "correction_state_name", state_name)
+
+    result = svc.apply_override(project, condition_id=cond, alpha=0.08, gamma=1.3, source=SOURCE)
+
+    # The values and their transitions are on disk, so the override is reported as applied.
+    assert published == [True]
+    assert result.state == state == real_state(project.path)
+    assert result.summary.override_condition_id == cond
+    assert _events(project.path)[1] == ("CALIBRATION_BLOCKED", "sourced override", "GAMMA_REVIEW")
+
+
+def test_a_second_call_waits_and_is_refused_once_the_first_recovered_the_condition(
+    failed, monkeypatch
+) -> None:
+    import threading
+
+    cond = _condition(failed.path)
+    inside, go, checked = threading.Event(), threading.Event(), threading.Event()
+    real = svc.override_refusal
+    outcome: dict[str, object] = {}
+
+    def refusal(path, **kwargs):
+        if threading.current_thread().name == "second":
+            checked.set()
+        return real(path, **kwargs)
+
+    def held_open() -> None:
+        if not inside.is_set():
+            inside.set()
+            assert go.wait(10)
+
+    def call(name: str, **values) -> None:
+        try:
+            outcome[name] = svc.apply_override(failed, condition_id=cond, **values)
+        except Exception as exc:  # noqa: BLE001 - the test reads what each call ended in
+            outcome[name] = exc
+
+    monkeypatch.setattr(svc, "override_refusal", refusal)
+    first = threading.Thread(
+        target=call,
+        args=("first",),
+        kwargs={"alpha": 0.08, "gamma": 1.3, "source": SOURCE, "write_guard": held_open},
+    )
+    second = threading.Thread(
+        target=call,
+        args=("second",),
+        kwargs={"alpha": 0.2, "gamma": 2.0, "source": "another sample"},
+        name="second",
+    )
+    first.start()
+    try:
+        assert inside.wait(10)
+        second.start()
+        # The first call holds the transition lock from its check to its publish.
+        assert not checked.wait(0.5)
+    finally:
+        go.set()
+        first.join(10)
+        if second.ident is not None:  # started
+            second.join(10)
+
+    assert outcome["first"].state == "GAMMA_REVIEW"
+    assert isinstance(outcome["second"], RequestRefused)
+    assert "records no correction failure" in str(outcome["second"])
+    # The second call replaced nothing: the first one's factors and transitions stay.
+    with h5py.File(failed.path, "r") as f:
+        np.testing.assert_array_equal(f["molecules"]["table"]["gamma"], [1.3] * 4)
+    assert _events(failed.path) == [
+        ("GAMMA_REVIEW", "insufficient evidence", "CALIBRATION_BLOCKED"),
+        ("CALIBRATION_BLOCKED", "sourced override", "GAMMA_REVIEW"),
+    ]
 
 
 def test_a_project_without_the_writer_lock_is_refused_before_any_write(failed) -> None:

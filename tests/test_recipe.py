@@ -15,6 +15,7 @@ import subprocess
 import sys
 import typing
 from pathlib import Path
+from types import SimpleNamespace
 from typing import ClassVar
 
 import h5py
@@ -29,6 +30,8 @@ from tether.project.lock import user_lock_dir
 from tether.services import ExtractRequest, IdealizeRequest, ReextractRequest, registry
 from tether.services import recipe as rc
 from tether.services.base import Request, RequestError, request_from_mapping
+from tether.services.batch import BatchResult
+from tether.services.idealize import IdealizeResult, ModelRefit
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_extract_cli import _make_movie  # noqa: E402, PLC2701 - the synthetic movie
@@ -1359,3 +1362,143 @@ def test_save_as_recipe_writes_the_jobs_in_the_order_they_completed(
     assert main(["run", str(first), "--resume"]) == 0
     reports = [Path(r.report).name for r in rc.recipe_from_project(tmp_path / "exp.tether")]
     assert reports == ["b.json", "gamma.json"]
+
+
+# --- whether a step fitted a model in this run (#1773) ----------------------------------------
+
+#: The stored model of a fit; only its presence counts.
+_MODEL = SimpleNamespace(model_name="vbconhmm")
+
+
+def _idealize_run(monkeypatch, result) -> list[str]:  # noqa: ANN001
+    """Make the ``idealize`` command answer ``result(project)``; return the projects it ran."""
+    ran: list[str] = []
+
+    def run(request, **_observers):  # noqa: ANN001, ANN003, ANN202
+        ran.append(request.project)
+        return result(Path(request.project))
+
+    _replace_run(monkeypatch, "idealize", run)
+    return ran
+
+
+@pytest.mark.parametrize(
+    ("result", "fitted"),
+    [
+        (lambda p: IdealizeResult(p, fitted=_MODEL), True),
+        (lambda p: IdealizeResult(p, refits=(ModelRefit("vbconhmm", 4, 1, _MODEL),)), True),
+        (lambda p: IdealizeResult(p, refits=(ModelRefit("vbconhmm", 4, 0, None),)), False),
+        (lambda p: IdealizeResult(p), False),
+    ],
+    ids=["fit", "refit", "stale-only-refit-nothing", "no-model"],
+)
+def test_an_idealize_step_is_fitted_when_it_fitted_or_refit_a_model(
+    tmp_path, monkeypatch, result, fitted
+) -> None:
+    _idealize_run(monkeypatch, result)
+    recipe = rc.read_recipe(_write(tmp_path, _recipe(_step("idealize", project="m.tether"))))
+    (outcome,) = rc.run_recipe(recipe).steps
+    assert outcome.state == "done"
+    assert outcome.fitted is fitted
+
+
+@pytest.mark.parametrize("where", ["checkpoint", "job"])
+def test_a_step_that_fitted_stays_fitted_when_recording_it_fails(
+    tmp_path, monkeypatch, where
+) -> None:
+    # The model is saved: the step is failed, so --resume runs it again, but it fitted.
+    _idealize_run(monkeypatch, lambda p: IdealizeResult(p, fitted=_MODEL))
+    recipe = rc.read_recipe(_write(tmp_path, _recipe(_step("idealize", project="m.tether"))))
+    if where == "checkpoint":
+        save = rc._save_checkpoint
+
+        def fail_progress(checkpoint: Path, state: rc._Checkpoint) -> None:
+            if state.completed == 1:
+                raise OSError("checkpoint storage is unavailable")
+            save(checkpoint, state)
+
+        monkeypatch.setattr(rc, "_save_checkpoint", fail_progress)
+        message = "cannot record recipe progress"
+    else:
+        Project.create(tmp_path / "m.tether")
+
+        def broken(*_args: object) -> None:
+            raise OSError("disk full")
+
+        monkeypatch.setattr(rc, "_record", broken)
+        message = "the step ran, but its job could not be stored"
+    (outcome,) = rc.run_recipe(recipe).steps
+    assert outcome.state == "failed" and message in outcome.message
+    assert outcome.fitted
+
+
+@pytest.mark.parametrize("where", ["command", "job"])
+def test_a_step_that_failed_before_it_fitted_is_not_fitted(tmp_path, monkeypatch, where) -> None:
+    from tether.services.base import CommandFailed
+
+    def fail(_project: Path) -> IdealizeResult:
+        raise CommandFailed("the sidecar stopped")
+
+    def broken(*_args: object) -> None:
+        raise OSError("disk full")
+
+    if where == "command":
+        ran = _idealize_run(monkeypatch, fail)
+    else:  # the job is not stored, so the command never runs
+        Project.create(tmp_path / "m.tether")
+        ran = _idealize_run(monkeypatch, lambda p: IdealizeResult(p, fitted=_MODEL))
+        monkeypatch.setattr(rc, "_queue", broken)
+    recipe = rc.read_recipe(_write(tmp_path, _recipe(_step("idealize", project="m.tether"))))
+    (outcome,) = rc.run_recipe(recipe).steps
+    assert outcome.state == "failed"
+    assert not outcome.fitted
+    assert len(ran) == (where == "command")
+
+
+def _batch_result(*statuses: str) -> BatchResult:
+    """A ``batch`` result whose movies ended their idealize stage with ``statuses``."""
+    from tether.project import batch as batch_mod
+
+    results = [
+        batch_mod.MovieResult(
+            job=SimpleNamespace(),
+            stages={batch_mod.STAGE_IDEALIZE: batch_mod.StageResult(batch_mod.STAGE_IDEALIZE, s)},
+        )
+        for s in statuses
+    ]
+    summary = batch_mod.BatchSummary(results=results, policy="fail", idealize_requested=True)
+    return BatchResult(summary=summary, log_path=Path("batch-log.jsonl"))
+
+
+@pytest.mark.parametrize(
+    ("statuses", "state", "fitted"),
+    [
+        (("done",), "done", True),
+        (("done", "failed"), "failed", True),
+        (("skipped",), "done", False),
+        (("deferred",), "done", False),
+        (("failed",), "failed", False),
+        (("not-requested",), "done", False),
+    ],
+    ids=["idealized", "idealized-then-failed", "checkpoint-hit", "deferred", "failed", "off"],
+)
+def test_a_batch_step_is_fitted_when_it_idealized_a_movie(
+    tmp_path, monkeypatch, statuses, state, fitted
+) -> None:
+    result = _batch_result(*statuses)
+    _replace_run(monkeypatch, "batch", lambda request, **_observers: result)
+    step = _step("batch", movies=["m.tif"], out_dir="out")
+    (outcome,) = rc.run_recipe(rc.read_recipe(_write(tmp_path, _recipe(step)))).steps
+    assert outcome.state == state
+    assert outcome.fitted is fitted
+
+
+def test_a_step_that_does_not_fit_and_a_skipped_step_are_not_fitted(tmp_path, monkeypatch):
+    _idealize_run(monkeypatch, lambda p: IdealizeResult(p, fitted=_MODEL))
+    _make_movie(tmp_path, name="m.tif")
+    path = _write(tmp_path, _recipe(_step(), _step("idealize", project="m.tether")))
+    extract, idealize = rc.run_recipe(rc.read_recipe(path)).steps
+    assert (extract.state, extract.fitted) == ("done", False)
+    assert (idealize.state, idealize.fitted) == ("done", True)
+    skipped = rc.run_recipe(rc.read_recipe(path), resume=True).steps
+    assert [(o.state, o.fitted) for o in skipped] == [("skipped", False), ("skipped", False)]

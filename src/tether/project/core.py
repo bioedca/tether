@@ -535,7 +535,8 @@ class Project:
 
         Delegates to [`conditions.rekey_condition`][tether.project.conditions.rekey_condition];
         refuses the write if the file
-        is locked by another writer (`_assert_writable`, §5.4).
+        is locked by another writer (`_assert_writable`, §5.4). When this handle holds the
+        lock, the write also checks that the lock is still the one it took (``held``, #1770).
         """
         from tether.project import conditions
 
@@ -548,6 +549,7 @@ class Project:
             labeler=labeler,
             reason=reason,
             timestamp=timestamp,
+            held=self._held_lock,
         )
 
     def read_condition_audit(self) -> np.ndarray:
