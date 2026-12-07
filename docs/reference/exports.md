@@ -540,7 +540,7 @@ operating system.
 | `/settings/condition_audit` (a condition re-key or merge) | `labeler` |
 | `/settings/lock_takeovers` (a lock that was recovered or taken over) | `holder_user` and `ousted_user` |
 | `/settings/jobs` | The `user` key of its `owner` object: the name of the last writer. |
-| `/settings/correction_transitions`, `/settings/gamma_contributors`, `/settings/gamma_contributor_decisions` and `/calibration_windows/table` | `actor`, when `by` is `person`. The `actor` of a `policy` row contains policy text and keeps its value. |
+| `/settings/correction_transitions`, `/settings/gamma_contributors`, `/settings/gamma_contributor_decisions`, `/settings/leakage_factors` and `/calibration_windows/table` | `actor`, when `by` is `person`. The `actor` of a `policy` row contains policy text and keeps its value. |
 
 `tether.project.export.USER_NAME_FIELDS` lists the plain fields.
 `tether.project.export.JSON_USER_KEYS` lists the JSON fields that hold a name under one key. Only

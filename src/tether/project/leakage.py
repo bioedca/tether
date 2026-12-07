@@ -406,7 +406,8 @@ def _stamp_leakage_settings(
     grp.attrs["ceiling"] = float(ceiling)
     grp.attrs["min_qualifying_traces"] = int(min_qualifying_traces)
     grp.attrs["intensity_quantity"] = intensity_quantity
-    # Additive (#624): each condition's factor, written so #926 can add its source and version.
+    # Additive (#624): each condition's factor. Its source and its version, and who confirmed
+    # it, are the record of tether.project.leakage_factors (#926).
     write_conditions(
         grp,
         [

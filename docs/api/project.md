@@ -65,6 +65,8 @@ It needs no write access to `bioedca/tether`.
 
 ::: tether.project.leakage
 
+::: tether.project.leakage_factors
+
 ::: tether.project.lock
 
 ::: tether.project.lock_takeovers
