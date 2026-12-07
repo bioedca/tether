@@ -1787,9 +1787,8 @@ series out of the layer list and never draws it.
 
 ## `tether label reject`
 
-Reject a molecule with a reason, or give the reject of a rejected molecule another reason
-(PRD §7.2). The trace dock of the application runs the same command, so both write the same
-rows.
+Reject a molecule with a reason, or give the reject of a rejected molecule another reason.
+The trace dock of the application runs the same command, so both write the same rows.
 
 ```text
 tether label reject [-h] --molecule KEY --reason CODE [--note TEXT] [--by NAME]
@@ -1818,16 +1817,18 @@ The code `threshold` is refused. A score threshold writes that code, with the th
 The reject is one row of `/labels` and one row of `/labels/reject_log`. Each row names the
 curator and the time. A molecule that is rejected already gets a new reject with the new reason.
 So both logs only gain rows, and the earlier reason stays on record. The same code and note
-again write nothing. A reason never changes which molecules an analysis uses. Only the reject
-does that.
+again write nothing.
+
+A reason never changes which molecules an analysis uses. Only the reject does that.
 
 **Exit codes:**
 
 - `0`: Tether wrote the reject, or the reject already had this code and note.
 - `1`: the write failed, for example because the project is locked.
-- `2`: Tether refused the reject before any write. The reasons are an unknown code, the code
-  `threshold`, the code `other` with no note, a project that cannot be opened and a molecule
-  that the project does not hold. The message names the codes that Tether accepts.
+- `2`: Tether refused the reject before any write. It refuses an unknown code, the code
+  `threshold` and the code `other` with no note. It also refuses a project that cannot be
+  opened and a molecule that the project does not hold. For an unknown code and for
+  `threshold`, the message names the codes that Tether accepts.
 
 ### Example — reject a molecule for drift
 
