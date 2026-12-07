@@ -4,19 +4,24 @@
 
 Pages link Tether's source as ``https://github.com/bioedca/tether/blob/main/...``. The site is
 versioned with ``mike``, so a reader of the ``1.0`` pages must reach the ``1.0`` code, not
-today's file on ``main``. ``scripts/mkdocs_hooks.py`` rewrites those links to the tag that
-``docs.yml`` passes in ``TETHER_DOCS_SOURCE_TAG``; with the variable unset the links stay on
-``main``. These tests cover both cases, run the rewrite over every page of the site, and guard
-the precondition that makes the rewrite complete: no page links a different branch or a commit.
+today's file on ``main``. The step before the build, ``scripts/docs_prebuild.py``, rewrites those
+links to the tag that ``docs.yml`` passes in ``TETHER_DOCS_SOURCE_TAG``; with the variable unset
+the links stay on ``main``. It was an MkDocs hook until Zensical, which runs no hook, made it a
+step (ADR-0161, #1545). These tests cover both cases, run the rewrite over every page of the site,
+and guard the precondition that makes the rewrite complete: no page links a different branch or a
+commit. The built-site test reads the folder that ``TETHER_BUILT_SITE`` names, which the required
+``docs-build`` job sets after the build; without the variable it skips.
 
 Stdlib-only apart from the ``yaml`` the base lock already carries, so it runs on the 3-OS
-``test`` matrix, which has no MkDocs.
+``test`` matrix, which builds no site.
 """
 
 from __future__ import annotations
 
 import importlib.util
+import os
 import re
+import shutil
 from pathlib import Path
 
 import pytest
@@ -24,14 +29,14 @@ import yaml
 
 _REPO = Path(__file__).resolve().parents[1]
 DOCS = _REPO / "docs"
-HOOKS = _REPO / "scripts" / "mkdocs_hooks.py"
+PREBUILD = _REPO / "scripts" / "docs_prebuild.py"
 
-_spec = importlib.util.spec_from_file_location("mkdocs_hooks", HOOKS)
+_spec = importlib.util.spec_from_file_location("docs_prebuild", PREBUILD)
 assert _spec is not None and _spec.loader is not None
-hooks = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(hooks)
+prebuild = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(prebuild)
 
-ENV = hooks.SOURCE_TAG_ENV
+ENV = prebuild.SOURCE_TAG_ENV
 BASE = "https://github.com/bioedca/tether"
 
 #: A link into this repository's files: ``blob/<ref>`` or ``tree/<ref>``, ``<ref>`` being one
@@ -61,37 +66,51 @@ def _site_pages() -> list[Path]:
     return sorted(p for p in DOCS.rglob("*.md") if built(p))
 
 
-# --- the hook ------------------------------------------------------------------------------
+# --- the step ------------------------------------------------------------------------------
 
 
-def test_release_build_points_source_links_at_the_tag(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv(ENV, "v9.9.9")
+def _checkout(root: Path, page: str) -> Path:
+    """A checkout at ``root`` with what the step reads, and ``page`` as ``docs/x.md``."""
+    (root / "schema").mkdir()
+    shutil.copyfile(_REPO / "schema" / "schema_frozen.json", root / "schema" / "schema_frozen.json")
+    shutil.copyfile(_REPO / "CITATION.cff", root / "CITATION.cff")
+    (root / "docs").mkdir()
+    target = root / "docs" / "x.md"
+    target.write_bytes(page.encode("utf-8"))
+    return target
+
+
+def test_release_build_points_source_links_at_the_tag(tmp_path: Path) -> None:
     page = (
-        f"See [`batch.py`]({BASE}/blob/main/x.py) and the [tree]({BASE}/tree/main/src).\n"
+        f"See [`batch.py`]({BASE}/blob/main/x.py) and the [tree]({BASE}/tree/main/src).\r\n"
         f"[ref]: {BASE}/blob/main/docs/x.md#anchor\n"
         f"The repository root: <{BASE}/tree/main>.\n"
         f"A bare link ends a sentence: {BASE}/tree/main.\n"
     )
-    out = hooks.on_page_markdown(page, page=None, config=None, files=None)
-    assert out == (
-        f"See [`batch.py`]({BASE}/blob/v9.9.9/x.py) and the [tree]({BASE}/tree/v9.9.9/src).\n"
-        f"[ref]: {BASE}/blob/v9.9.9/docs/x.md#anchor\n"
-        f"The repository root: <{BASE}/tree/v9.9.9>.\n"
-        f"A bare link ends a sentence: {BASE}/tree/v9.9.9.\n"
+    target = _checkout(tmp_path, page)
+    changed = prebuild.prepare(tmp_path, environ={ENV: "v9.9.9"})
+    # The bytes are kept as they are, so a Windows checkout keeps its line ends.
+    assert (
+        target.read_bytes()
+        == (
+            f"See [`batch.py`]({BASE}/blob/v9.9.9/x.py) and the [tree]({BASE}/tree/v9.9.9/src).\r\n"
+            f"[ref]: {BASE}/blob/v9.9.9/docs/x.md#anchor\n"
+            f"The repository root: <{BASE}/tree/v9.9.9>.\n"
+            f"A bare link ends a sentence: {BASE}/tree/v9.9.9.\n"
+        ).encode()
     )
+    assert changed == {target: page.encode("utf-8")}
+    prebuild.restore(changed)
+    assert target.read_bytes() == page.encode("utf-8")
 
 
 @pytest.mark.parametrize("value", [None, "", "   "])
-def test_no_tag_keeps_source_links_on_main(
-    monkeypatch: pytest.MonkeyPatch, value: str | None
-) -> None:
-    if value is None:
-        monkeypatch.delenv(ENV, raising=False)
-    else:
-        monkeypatch.setenv(ENV, value)
+def test_no_tag_keeps_source_links_on_main(tmp_path: Path, value: str | None) -> None:
     page = f"[`batch.py`]({BASE}/blob/main/x.py) and [src]({BASE}/tree/main/src)\n"
-    assert hooks.on_page_markdown(page, page=None, config=None, files=None) == page
-    assert hooks.on_config({"site_name": "Tether"}) == {"site_name": "Tether"}
+    target = _checkout(tmp_path, page)
+    environ = {} if value is None else {ENV: value}
+    assert prebuild.prepare(tmp_path, environ=environ) == {}
+    assert target.read_text(encoding="utf-8") == page
 
 
 def test_only_this_repositorys_main_is_rewritten() -> None:
@@ -100,26 +119,33 @@ def test_only_this_repositorys_main_is_rewritten() -> None:
         "https://github.com/jimporter/mike/blob/main/README.md "
         f"{BASE}/issues/600 {BASE}/releases/tag/v1.0.0 {BASE}/tree/v0.0.0"
     )
-    assert hooks.rewrite_source_links(untouched, "v9.9.9") == untouched
+    assert prebuild.rewrite_source_links(untouched, "v9.9.9") == untouched
 
 
 @pytest.mark.parametrize(
     "value", ["main", "1.0.0", "v1.0", "v1.0.0/../x", "v1.0.0 x", "dev", "v01.0.0", "v1.0.00"]
 )
 def test_a_value_that_is_not_a_release_tag_stops_the_build(
-    monkeypatch: pytest.MonkeyPatch, value: str
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], value: str
 ) -> None:
+    page = f"[x]({BASE}/blob/main/x.py)\n"
+    target = _checkout(tmp_path, page)
+    with pytest.raises(ValueError, match=ENV):
+        prebuild.prepare(tmp_path, environ={ENV: value})
+    # The tag is checked before the step writes anything.
+    assert target.read_text(encoding="utf-8") == page
+    assert not (tmp_path / prebuild.CITATION_PARTIAL).exists()
+    # The command says why and fails, so the deployment stops before `mike deploy`.
     monkeypatch.setenv(ENV, value)
-    with pytest.raises(ValueError, match=ENV):
-        hooks.on_config({})
-    with pytest.raises(ValueError, match=ENV):
-        hooks.on_page_markdown("", page=None, config=None, files=None)
+    monkeypatch.setattr(prebuild, "_REPO", tmp_path)
+    assert prebuild.main([]) == 2
+    assert ENV in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("tag", ["v1.0.0", "v10.2.33", "v1.0.0-rc3", "v1.0.0-rc-1", "v0.0.0"])
 def test_release_tags_are_accepted(tag: str) -> None:
     """The tags release.yml's `verify` job accepts (its TAG_ERE), and so ships."""
-    assert hooks.source_tag({ENV: tag}) == tag
+    assert prebuild.source_tag({ENV: tag}) == tag
 
 
 # --- the site ------------------------------------------------------------------------------
@@ -130,7 +156,7 @@ def test_a_release_build_leaves_no_source_link_on_main() -> None:
     rewritten = 0
     for page in pages:
         text = page.read_text(encoding="utf-8")
-        out = hooks.rewrite_source_links(text, "v9.9.9")
+        out = prebuild.rewrite_source_links(text, "v9.9.9")
         left = re.findall(r"bioedca/tether/(?:blob|tree)/main(?![\w-]|\.\w)", out)
         assert not left, f"{page.relative_to(_REPO)} keeps {len(left)} link(s) on main"
         rewritten += out.count("/v9.9.9")
@@ -140,7 +166,7 @@ def test_a_release_build_leaves_no_source_link_on_main() -> None:
 
 
 def test_no_page_links_a_branch_other_than_main_or_a_commit() -> None:
-    """The hook rewrites only ``main``, so a link to any other ref would escape it.
+    """The step rewrites only ``main``, so a link to any other ref would escape it.
 
     A version tag is allowed: it already names a release, as ``docs/release.md`` does for the
     first tag. A commit hash or a different branch is not.
@@ -149,7 +175,7 @@ def test_no_page_links_a_branch_other_than_main_or_a_commit() -> None:
     for page in _site_pages():
         for n, line in enumerate(page.read_text(encoding="utf-8").splitlines(), 1):
             for ref in _SOURCE_LINK.findall(line):
-                if ref != "main" and not hooks._TAG_RE.fullmatch(ref):
+                if ref != "main" and not prebuild._TAG_RE.fullmatch(ref):
                     bad.append(f"{page.relative_to(_REPO)}:{n}: {ref}")
     assert not bad, "source links that are not on main or on a version tag:\n" + "\n".join(bad)
 
@@ -159,21 +185,68 @@ def test_the_guard_pattern_sees_a_commit_and_a_branch() -> None:
     assert _SOURCE_LINK.findall(line) == ["0123abc", "feature", "main"]
 
 
+# --- the built site ------------------------------------------------------------------------
+
+#: A link into this repository's files on ``main``, as the built HTML writes it.
+_BUILT_MAIN_LINK = re.compile(r"github\.com/bioedca/tether/(?:blob|tree)/main(?![\w-]|\.\w)")
+
+
+def test_the_built_site_links_the_source_of_the_build() -> None:
+    """A release build links its tag; any other build keeps the links on ``main`` (#600)."""
+    named = os.environ.get("TETHER_BUILT_SITE")
+    if not named:
+        pytest.skip("TETHER_BUILT_SITE is not set; the docs-build job sets it after the build")
+    site = Path(named)
+    assert (site / "index.html").is_file(), f"no built site at {site}"
+    html = [page.read_text(encoding="utf-8") for page in sorted(site.rglob("*.html"))]
+    on_main = sum(len(_BUILT_MAIN_LINK.findall(text)) for text in html)
+    tag = prebuild.source_tag()
+    if tag is None:
+        # As in the rewrite test above: zero means that the count broke, not that all is well.
+        assert on_main >= 24, on_main
+        return
+    on_tag = re.compile(rf"github\.com/bioedca/tether/(?:blob|tree)/{re.escape(tag)}(?![\w-]|\.\w)")
+    assert on_main == 0, f"{on_main} source link(s) stay on main in a build of {tag}"
+    assert sum(len(on_tag.findall(text)) for text in html) >= 24
+
+
 # --- the wiring ----------------------------------------------------------------------------
 
 
-def test_mkdocs_registers_the_hook() -> None:
+def test_mkdocs_runs_no_hook() -> None:
+    """Zensical accepts a ``hooks:`` key, runs no hook and gives no warning (ADR-0161)."""
     text = (_REPO / "mkdocs.yml").read_text(encoding="utf-8")
-    # YAML keeps only the last of two equal keys, so a second `hooks:` list (from a merge of two
-    # PRs that each add a hook) would drop the first list's hooks without an error.
-    assert len(re.findall(r"^hooks:", text, flags=re.MULTILINE)) == 1
-    assert "scripts/mkdocs_hooks.py" in yaml.safe_load(text).get("hooks", [])
+    assert not re.findall(r"^hooks:", text, flags=re.MULTILINE)
+    assert "hooks" not in yaml.safe_load(text)
 
 
-def test_the_docs_deployment_passes_the_tag_it_builds_from() -> None:
-    workflow = yaml.safe_load(
-        (_REPO / ".github" / "workflows" / "docs.yml").read_text(encoding="utf-8")
-    )
-    steps = workflow["jobs"]["deploy"]["steps"]
-    (publish,) = [s for s in steps if "mike deploy" in s.get("run", "")]
-    assert publish["env"][ENV] == "${{ github.ref_type == 'tag' && github.ref_name || '' }}"
+def _steps(workflow: str, job: str) -> list[dict]:
+    path = _REPO / ".github" / "workflows" / workflow
+    return yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"][job]["steps"]
+
+
+def test_the_docs_deployment_runs_the_step_with_the_tag_it_builds_from() -> None:
+    steps = _steps("docs.yml", "deploy")
+    runs = [s.get("run", "") for s in steps]
+    (step,) = [s for s in steps if "scripts/docs_prebuild.py" in s.get("run", "")]
+    (deploy,) = [i for i, run in enumerate(runs) if "mike deploy" in run]
+    assert steps.index(step) < deploy, "the step must run before mike builds the site"
+    assert "--build" not in step["run"], "mike runs the build itself"
+    assert step["env"][ENV] == "${{ github.ref_type == 'tag' && github.ref_name || '' }}"
+
+
+def test_the_docs_gate_builds_through_the_step_and_reads_the_built_site() -> None:
+    steps = _steps("ci.yml", "docs-build")
+    runs = [s.get("run", "") for s in steps]
+    (build,) = [i for i, run in enumerate(runs) if "scripts/docs_prebuild.py --build" in run]
+    assert not any(re.search(r"^\s*mkdocs build", run, flags=re.MULTILINE) for run in runs)
+    (check,) = [i for i, s in enumerate(steps) if "TETHER_BUILT_SITE" in s.get("env", {})]
+    assert build < check
+    # The gate is not a release build, so its links stay on main.
+    assert ENV not in steps[build].get("env", {})
+    for test in (
+        "tests/test_docs_citation_head.py",
+        "tests/test_docs_source_links.py",
+        "tests/test_docs_published_data.py",
+    ):
+        assert test in runs[check], test

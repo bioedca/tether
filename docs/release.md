@@ -561,8 +561,8 @@ back would then publish unreleased docs under the released version. So would `ma
 during the build matrix of about 15 minutes.
 
 The source links follow the tag too. `docs.yml` sets `TETHER_DOCS_SOURCE_TAG` to the tag that it
-builds from. The build hook in `scripts/mkdocs_hooks.py` then points each `blob/main` and
-`tree/main` link at that tag. A run from `main`, such as `dev`, keeps the links on `main`.
+builds from. The step before the build, `scripts/docs_prebuild.py`, then points each `blob/main`
+and `tree/main` link at that tag. A run from `main`, such as `dev`, keeps the links on `main`.
 
 `mike` handles the canonical URLs of each version, not `mkdocs.yml`. `mike deploy` injects its own
 plugin and rewrites `site_url` to `<site_url>/<version>` at build time. So the published `1.0`
