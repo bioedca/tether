@@ -408,7 +408,7 @@ def exchanged_recipe_flags(
     """The movie's recipe flags exchanged, for a swapped remedy (#1730); ``""`` with none.
 
     A channel recipe (#1436) belongs to the optical path of its channel, as a layout's own
-    recipes do ([`_layout_remedy`][], #910). A rerun that makes the other half, rectangle,
+    recipes do (``_layout_remedy``, #910). A rerun that makes the other half, rectangle,
     map channel or file the donor therefore gives each recipe to the other flag; kept as
     they were, each recipe would run on the other channel with no message. The text names
     both flags with their values, ready to give to the rerun, such as ``--donor-recipe and
