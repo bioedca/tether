@@ -242,6 +242,21 @@ Extracted 27 molecule(s) -> wrong.tether
   warning: 27 of 27 bleach events are consistent with swapped donor and acceptor halves; extract this movie again with --donor-side left.
 ```
 
+**The remedy exchanges the recipe flags too.** A
+[channel recipe](#channel-recipes-turn-one-channel-after-the-split) belongs to the optical path
+of its channel, so it stays with its half. When you gave `--donor-recipe` or `--acceptor-recipe`,
+the remedy for swapped halves also exchanges the two flags, with their values. For a movie
+extracted with `--donor-side right --acceptor-recipe "flip h"`:
+
+```text
+  warning: 27 of 27 bleach events are consistent with swapped donor and acceptor halves; extract this movie again with --donor-side left, and with --donor-recipe and --acceptor-recipe exchanged (--donor-recipe 'flip h' --acceptor-recipe none).
+```
+
+If you keep the flags as they were, each recipe runs on the other channel, often with no error. A
+channel with no recipe gets `none`, so that `tether reextract` does not use its recorded recipe
+again. The remedies for a map file, a `.tmap`, a channel layout and a movie pair exchange the
+flags in the same way. With no recipe, the remedy is as above.
+
 Otherwise the command prints one `donor side:` line on standard output, for example
 `donor side: 32 of 32 bleach events agree with the donor side as extracted.` The check is
 **advisory**. It never changes the project or the exit code. Tether stores its result and its
@@ -260,7 +275,8 @@ middle of the trace:
 1. Find the frame where the acceptor bleaches. After it, the donor no longer transfers energy,
    so the *donor* trace steps **up** at that frame.
 2. If the trace that you labeled "donor" steps *down* while the other steps up, your halves are
-   swapped. Extract the movie again with the other value.
+   swapped. Extract the movie again with the other value, and with `--donor-recipe` and
+   `--acceptor-recipe` exchanged if you gave either.
 
 **Audit the value afterward.** Tether writes each `ExtractOptions` field, unchanged, into
 `/settings/extraction` in the project file. For a **natively registered** project, the
@@ -932,7 +948,9 @@ tether batch data --pair day2/cam1_010.tif day2/cam2_010.tif --into experiment.t
   Tether knows a pair by the checksum of both files. The donor file alone is another movie, so
   it does not resume the project of its pair.
 - When the [donor-side check](#the-donor-side-check-in-the-batch-summary) finds the channels of
-  a pair swapped, the remedy is to give the pair again with the two files exchanged.
+  a pair swapped, the remedy is to give the pair again with the two files exchanged. A pair
+  extracted with a channel recipe also exchanges `--donor-recipe` and `--acceptor-recipe`, with
+  their values, since each recipe stays with its file.
 
 The dry run names both files of a pair:
 
@@ -1164,7 +1182,9 @@ Exit code 0: every requested stage ran for every movie.
 The structured log carries the same finding, as a `donor-side-check` event with status
 `warning`. A movie with too few bleach events to check, or with no clear majority, adds nothing
 to the summary. To act on a flagged movie, extract it again with `tether extract` and the remedy
-that the message names.
+that the message names. For a movie extracted with a channel recipe, the remedy also names
+`--donor-recipe` and `--acceptor-recipe` exchanged, with the values that the movie's profile
+records, as `tether extract` does.
 
 **Exit codes**: see the `tether batch` column of the [exit-code table](#exit-codes).
 
