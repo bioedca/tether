@@ -382,8 +382,8 @@ def run_export(args: argparse.Namespace) -> int:
             print(f"{prog}: {exc}", file=sys.stderr)
             return 1
 
+    from tether.cli import _warn_conflict_copies
     from tether.project.lock import LockError
-    from tether.services.notices import conflict_copy_warning
 
     failed = 0
     for source, out in targets:
@@ -400,9 +400,8 @@ def run_export(args: argparse.Namespace) -> int:
             failed += 1
             continue
         print(f"Exported {result.n_molecules} molecule(s) -> {result.path}")
-        # The same advisory stderr line as tether info: a sync-conflict copy beside the
-        # source is named, never read or changed (PRD §5.4).
-        warning = conflict_copy_warning(source)
-        if warning is not None:
-            print(f"  warning: {warning}.", file=sys.stderr)
+        # The same advisory stderr line as tether info, from the same function, so its file
+        # names are escaped the same way (#1727): a sync-conflict copy beside the source is
+        # named, never read or changed (PRD §5.4).
+        _warn_conflict_copies(source)
     return 1 if failed else 0
