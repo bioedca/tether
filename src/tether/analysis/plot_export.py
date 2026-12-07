@@ -1157,7 +1157,8 @@ def render_histogram1d(
     ValueError
         If the series sequence is empty, a label is blank, repeated or not a string, or
         bin edges, value ranges, or density normalization differ. An overlay sequence
-        must have one entry per series. One overlay cannot serve several series.
+        must have one entry per series. One overlay cannot serve several series. A model
+        overlay is refused on a corrected-E histogram: its states were fitted on apparent E.
     TypeError
         If ``hist`` is neither a histogram nor an ordered sequence of ``(label, histogram)``
         pairs, or ``overlay`` is outside the types described above.
@@ -1186,6 +1187,7 @@ def render_histogram1d(
         "overlay",
         bare=series is None,
     )
+    _refuse_corrected_overlay([hist] if series is None else [h for _, h in series], overlays)  # type: ignore[list-item]
     if series is None or len(series) == 1:
         one = hist if series is None else series[0][1]
         fig = _one_histogram1d(one, overlay=overlays[0], title=title, figsize=figsize)  # type: ignore[arg-type]
@@ -1256,6 +1258,24 @@ def render_histogram1d(
         companions=_overlay_records(overlays),
     )
     return fig
+
+
+def _refuse_corrected_overlay(
+    hists: Sequence[Histogram1D | HistogramBootstrapCI],
+    overlays: Sequence[ModelGaussianOverlay | None],
+) -> None:
+    """Refuse a model overlay on a corrected-E histogram (PRD §7.2, #362).
+
+    The overlay is the idealized model's state Gaussians, fitted on apparent E: drawn on a
+    corrected-E axis it would mix the two in one figure.
+    """
+    for h, model in zip(hists, overlays, strict=True):
+        base = h.histogram if isinstance(h, HistogramBootstrapCI) else h
+        if model is not None and base.efficiency == "corrected":
+            raise ValueError(
+                "a model overlay cannot be drawn on a corrected-E histogram: "
+                "the model's states were fitted on apparent E"
+            )
 
 
 def _overlay_records(overlays: Sequence[ModelGaussianOverlay | None]) -> list[dict[str, object]]:

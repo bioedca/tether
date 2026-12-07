@@ -84,7 +84,8 @@ FRET efficiency (blue).
 
 Once the project's correction is approved, you can select **Corrected E** under the panel.
 The FRET plot then draws corrected E, and its axis says which E it shows. A molecule with no
-valid correction stays in apparent E, with a note on the FRET plot. See
+valid correction stays in apparent E, with a note on the FRET plot. Click the box with the
+mouse: it takes no keyboard focus, so Space still accepts the molecule. See
 [Where the corrected efficiency appears](apply-corrections.md#where-the-corrected-efficiency-appears).
 
 Readers with a red-green color-vision deficiency can tell these colors apart. For a

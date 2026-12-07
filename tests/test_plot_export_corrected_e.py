@@ -18,7 +18,7 @@ import pytest
 pytest.importorskip("matplotlib")
 
 from tether.analysis import plot_export as pe  # noqa: E402
-from tether.analysis.histogram import apparent_e_histogram  # noqa: E402
+from tether.analysis.histogram import apparent_e_histogram, model_gaussian_overlay  # noqa: E402
 from tether.analysis.plot_data import PlottedData, data_tables  # noqa: E402
 
 PINNED = "2026-12-07T00:00:00Z"
@@ -83,3 +83,30 @@ def test_the_provenance_and_the_data_table_name_the_efficiency(tmp_path) -> None
     assert units["bin_left"] == "dimensionless (corrected FRET efficiency E)"
     (apparent,) = data_tables(PlottedData("render_histogram1d", _hist(), {}))
     assert "apparent" in dict(zip(apparent.columns, apparent.units, strict=True))["bin_left"]
+
+
+def _model():
+    return model_gaussian_overlay(np.array([0.3, 0.7]), np.full(2, 0.01), np.full(2, 0.5))
+
+
+@pytest.mark.parametrize(
+    ("hist", "overlay"),
+    [
+        pytest.param(_hist("corrected"), _model(), id="bare"),
+        pytest.param([("all", _hist("corrected"))], [_model()], id="one-series"),
+        pytest.param(
+            [("WT", _hist("corrected")), ("mutant", _hist("corrected"))],
+            [None, _model()],
+            id="several-series",
+        ),
+    ],
+)
+def test_a_model_overlay_is_refused_on_a_corrected_histogram(hist, overlay) -> None:
+    # The model's states were fitted on apparent E: on a corrected axis they would mix the two.
+    with pytest.raises(ValueError, match="fitted on apparent E"):
+        pe.render_histogram1d(hist, overlay=overlay)
+
+
+def test_an_apparent_histogram_keeps_its_overlay_and_a_corrected_one_draws_without() -> None:
+    assert pe.render_histogram1d(_hist(), overlay=_model()).axes[0].get_lines()
+    pe.render_histogram1d([("WT", _hist("corrected")), ("mutant", _hist("corrected"))])

@@ -191,6 +191,21 @@ def test_an_unknown_efficiency_is_refused(tmp_path) -> None:
         population_apparent_e_histogram(project, efficiency="accurate")
 
 
+@pytest.mark.parametrize(
+    "histogram_fn", ["population_apparent_e_histogram", "population_apparent_e_histogram_ci"]
+)
+def test_a_corrected_histogram_refuses_raw_intensities(tmp_path, histogram_fn) -> None:
+    # corrected_fret is defined on background-subtracted intensities, never on the raw layer.
+    import tether.analysis.histogram as histogram
+
+    build = getattr(histogram, histogram_fn)
+    project, _keys, _, _ = _store(tmp_path)
+    with pytest.raises(ValueError, match="background-subtracted"):
+        build(project, efficiency="corrected", intensity_quantity="raw")
+    raw = build(project, intensity_quantity="raw")
+    assert getattr(raw, "histogram", raw).efficiency == "apparent"
+
+
 def test_a_corrected_histogram_with_no_valid_correction_counts_every_molecule_out(
     tmp_path,
 ) -> None:

@@ -232,3 +232,267 @@ def test_a_plot_that_pools_apparent_e_only_hides_the_choice_and_draws_apparent_e
     assert not page.efficiency_box.isHidden()
     assert page.efficiency == "corrected"
     assert page.figure.axes[0].get_xlabel() == "Corrected FRET efficiency $E$"
+
+
+def test_a_raw_layer_open_keeps_the_trace_panel_in_apparent_e(shell, tmp_path) -> None:
+    # Corrected E is defined on background-subtracted intensities, never on the raw layer.
+    project = _store(tmp_path, methods=_stamped())
+    assert shell.load_project(project.path) is not None
+    _approve(shell)
+    # Reopen the approved project on the raw layer, with no readiness read after the open.
+    assert shell.load_project(project.path, intensity_quantity="raw") is not None
+
+    dock, page = shell.trace_dock, shell.analysis_section
+    assert dock.trace.correction is None
+    assert not dock.efficiency_checkbox.isEnabled()
+    assert "raw layer" in dock.efficiency_checkbox.toolTip()
+    assert page.efficiency_box.isEnabled()  # Analyze reads the background-subtracted layer
+    page.efficiency_box.click()
+    assert dock.efficiency == "apparent"
+    assert dock.fret_plot.getAxis("left").labelText == "apparent E"
+    _, y = dock.fret_curve.getData()
+    np.testing.assert_array_equal(y, dock.trace.apparent_e)
+
+
+def test_a_correction_pass_gives_raw_layer_traces_no_factor(shell, qtbot, tmp_path) -> None:
+    project = _store(tmp_path)
+    assert shell.load_project(project.path, intensity_quantity="raw") is not None
+
+    assert shell.run_correction_pass(), shell.messages.latest.text
+    qtbot.waitUntil(lambda: not shell.is_idealizing, timeout=10_000)
+
+    assert shell.trace_dock.trace.correction is None
+
+
+def test_the_trace_panel_reads_the_factors_again_once_corrected_e_is_allowed(
+    shell, tmp_path
+) -> None:
+    import h5py
+
+    from tether.project.correct import METHOD_APPARENT_UNAVAILABLE
+
+    project = _store(tmp_path, methods=_stamped())
+    assert shell.load_project(project.path) is not None
+    assert shell.trace_dock.trace.correction == (ALPHA[0], GAMMA[0])
+    # Another writer withdraws the first molecule's correction before the approval.
+    with h5py.File(project.path, "r+") as f:
+        table = f["molecules"]["table"][:]
+        table["correction_method"][0] = METHOD_APPARENT_UNAVAILABLE
+        f["molecules"]["table"][:] = table
+    _approve(shell)
+
+    dock = shell.trace_dock
+    dock.efficiency_checkbox.click()
+    assert dock.trace.correction is None
+    assert dock.efficiency == "apparent"
+    assert dock.fret_plot.getAxis("left").labelText == "apparent E"
+
+
+def test_unread_factors_keep_the_trace_panel_in_apparent_e(shell, tmp_path, monkeypatch) -> None:
+    import tether.gui.shell as shell_module
+
+    project = _store(tmp_path, methods=_stamped())
+    assert shell.load_project(project.path) is not None
+
+    def unreadable(path):
+        raise OSError("the store could not be read")
+
+    monkeypatch.setattr(shell_module, "correction_factors", unreadable)
+    _approve(shell)
+
+    box = shell.trace_dock.efficiency_checkbox
+    assert not box.isEnabled()
+    assert "correction factors" in box.toolTip()
+    assert shell.analysis_section.efficiency_box.isEnabled()
+
+    monkeypatch.undo()
+    shell.refresh_readiness()
+    assert box.isEnabled()
+    assert shell.trace_dock.trace.correction == (ALPHA[0], GAMMA[0])
+
+
+def test_the_dock_box_takes_no_focus_so_space_still_accepts(
+    shell, qtbot, tmp_path, monkeypatch
+) -> None:
+    # A focused box would still take Space as accept, not as a toggle (PRD §7.3); the box
+    # takes no focus, so a click or Tab never leaves it looking as if Space toggled it.
+    from pyqtgraph.Qt import QtCore, QtWidgets
+
+    from tether.gui.curation import CurationAction, CurationController
+
+    project = _store(tmp_path, methods=_stamped())
+    assert shell.load_project(project.path) is not None
+    _approve(shell)
+    dispatched: list[object] = []
+    monkeypatch.setattr(
+        CurationController, "dispatch", lambda self, command: dispatched.append(command)
+    )
+    shell.window.show()
+    qtbot.waitExposed(shell.window)
+    shell.window.activateWindow()
+    shell.molecule_list.setFocus()
+    qtbot.waitUntil(lambda: QtWidgets.QApplication.focusWidget() is shell.molecule_list)
+    box = shell.trace_dock.efficiency_checkbox
+    assert box.focusPolicy() == QtCore.Qt.FocusPolicy.NoFocus
+
+    qtbot.mouseClick(box, QtCore.Qt.MouseButton.LeftButton, pos=QtCore.QPoint(8, box.height() // 2))
+    assert box.isChecked()
+    assert QtWidgets.QApplication.focusWidget() is shell.molecule_list
+
+    qtbot.keyClick(QtWidgets.QApplication.focusWidget(), QtCore.Qt.Key.Key_Space)
+    assert box.isChecked()
+    assert [c.action for c in dispatched] == [CurationAction.ACCEPT]
+    for _ in range(30):
+        qtbot.keyClick(QtWidgets.QApplication.focusWidget(), QtCore.Qt.Key.Key_Tab)
+        assert QtWidgets.QApplication.focusWidget() is not box
+
+
+def test_raw_views_handed_to_set_molecules_never_take_factors(shell, tmp_path) -> None:
+    from tether.gui.shell import traces_from_store
+
+    project = _store(tmp_path, methods=_stamped())
+    assert shell.load_project(project.path) is not None
+    _approve(shell)
+    shell.trace_dock.set_efficiency("corrected")
+    shell.set_molecules(traces_from_store(project, intensity_quantity="raw"))
+
+    dock = shell.trace_dock
+    assert dock.trace.correction is None
+    assert not dock.efficiency_checkbox.isEnabled()
+    assert "not opened from the project" in dock.efficiency_checkbox.toolTip()
+    dock.set_efficiency("corrected")
+    assert dock.fret_plot.getAxis("left").labelText == "apparent E"
+
+
+def test_views_handed_to_set_molecules_after_a_raw_open_are_not_called_raw(shell, tmp_path) -> None:
+    from tether.gui.shell import traces_from_store
+
+    project = _store(tmp_path, methods=_stamped())
+    assert shell.load_project(project.path) is not None
+    _approve(shell)
+    assert shell.load_project(project.path, intensity_quantity="raw") is not None
+    shell.set_molecules(traces_from_store(project))
+
+    tooltip = shell.trace_dock.efficiency_checkbox.toolTip()
+    assert "not opened from the project" in tooltip
+    assert "raw layer" not in tooltip
+
+
+def test_views_handed_to_set_molecules_draw_apparent_e_at_once(shell, tmp_path) -> None:
+    # Views that carry factors still draw apparent E: the shell cannot know their layer.
+    from tether.gui.shell import traces_from_store
+
+    project = _store(tmp_path, methods=_stamped())
+    assert shell.load_project(project.path) is not None
+    _approve(shell)
+    shell.trace_dock.set_efficiency("corrected")
+    shell.set_molecules(traces_from_store(project))
+
+    dock = shell.trace_dock
+    assert dock.trace.correction == (ALPHA[0], GAMMA[0])
+    assert not dock.efficiency_checkbox.isEnabled()
+    assert dock.efficiency == "apparent"
+    assert dock.fret_plot.getAxis("left").labelText == "apparent E"
+    assert shell.analysis_section.efficiency_box.isEnabled()
+
+
+def _unread_warnings(shell) -> list[str]:
+    return [m.text for m in shell.messages.history if "could not be read" in m.text]
+
+
+def test_a_failing_factor_read_is_reported_once(shell, tmp_path, monkeypatch) -> None:
+    import tether.gui.shell as shell_module
+
+    project = _store(tmp_path, methods=_stamped())
+    assert shell.load_project(project.path) is not None
+    _approve(shell)
+
+    def unreadable(path):
+        raise OSError("the store could not be read")
+
+    monkeypatch.setattr(shell_module, "correction_factors", unreadable)
+    before = len(_unread_warnings(shell))
+    for _ in range(3):
+        shell.refresh_readiness()
+    assert len(_unread_warnings(shell)) - before == 1
+    assert not shell.trace_dock.efficiency_checkbox.isEnabled()
+
+
+def test_a_reopen_with_unread_factors_reports_it_once(shell, tmp_path, monkeypatch) -> None:
+    # The readiness read inside load_project runs before the new traces are set (#362).
+    import tether.gui.shell as shell_module
+
+    project = _store(tmp_path, methods=_stamped())
+    assert shell.load_project(project.path) is not None
+    _approve(shell)
+
+    def unreadable(path):
+        raise OSError("the store could not be read")
+
+    monkeypatch.setattr(shell_module, "correction_factors", unreadable)
+    before = len(_unread_warnings(shell))
+    assert shell.load_project(project.path) is not None
+    assert len(_unread_warnings(shell)) - before == 1
+    assert not shell.trace_dock.efficiency_checkbox.isEnabled()
+    # A further reopen while the read still fails reports it again, once.
+    assert shell.load_project(project.path) is not None
+    assert len(_unread_warnings(shell)) - before == 2
+
+
+def test_a_trace_whose_stored_row_is_not_its_own_takes_no_factor(
+    shell, tmp_path, monkeypatch
+) -> None:
+    import tether.gui.shell as shell_module
+    from tether.services.curation import correction_factors
+
+    project = _store(tmp_path, methods=_stamped())
+    assert shell.load_project(project.path) is not None
+    _approve(shell)
+    dock = shell.trace_dock
+    assert dock.trace.correction == (ALPHA[0], GAMMA[0])
+
+    def reordered(path):
+        rows = correction_factors(path)
+        return (("another-molecule", rows[0][1]), *rows[1:])
+
+    monkeypatch.setattr(shell_module, "correction_factors", reordered)
+    shell.refresh_readiness()
+    dock.efficiency_checkbox.click()
+
+    assert dock.trace.correction is None
+    assert dock.efficiency == "apparent"
+    assert dock.fret_plot.getAxis("left").labelText == "apparent E"
+
+
+def test_an_open_reads_no_factors_for_the_previous_projects_traces(
+    shell, tmp_path, monkeypatch
+) -> None:
+    import tether.gui.shell as shell_module
+    from tether.project import correction_states as cs
+    from tether.project.core import Project
+    from tether.services.curation import correction_factors
+
+    (tmp_path / "a").mkdir()
+    (tmp_path / "b").mkdir()
+    first = _store(tmp_path / "a", methods=_stamped())
+    assert shell.load_project(first.path) is not None
+    _approve(shell)
+    second = _store(tmp_path / "b", methods=_stamped())
+    other = Project.open(second.path)
+    other.acquire_lock()
+    try:
+        cs.send_event(other, "approve", cs.Actor.person("curator"), gamma=1.1, factor_version="f1")
+    finally:
+        other.release_lock()
+    shown_before = shell.trace_dock.trace
+    reads: list[bool] = []
+
+    def recording(path):
+        # True when the read happens while the first project's trace is still shown.
+        reads.append(shell.trace_dock.trace is shown_before)
+        return correction_factors(path)
+
+    monkeypatch.setattr(shell_module, "correction_factors", recording)
+    assert shell.load_project(second.path) is not None
+    assert shell.trace_dock.efficiency_checkbox.isEnabled()
+    assert reads and not any(reads), reads

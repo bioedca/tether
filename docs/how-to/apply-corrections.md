@@ -230,6 +230,9 @@ start of the application shows apparent E.
 - In corrected E the trace panel hides the idealized path. Its states were fitted on apparent E.
 - Before the approval, and in CALIBRATION_STALE, the checkbox is off. Its tooltip gives the
   correction state.
+- If Tether cannot read the stored α and γ again, the trace panel's checkbox stays off. Its
+  tooltip says so. It turns on again after the next read that succeeds. The box on Analyze is
+  not affected.
 
 The other population plots, the idealization and the `mean_apparent_e` column of the molecule
 table all stay on apparent E. To report a corrected efficiency, compute it from the

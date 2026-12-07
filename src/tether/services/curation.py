@@ -490,7 +490,8 @@ class CurationTrace:
     correction
         The ``(α, γ)`` the row's corrected E applies, or ``None`` when the row carries no
         valid correction and its E is apparent E
-        ([`applied_factors`][tether.project.correct.applied_factors], #362).
+        ([`applied_factors`][tether.project.correct.applied_factors], #362), or when the
+        trace is on the ``"raw"`` layer.
     """
 
     molecule_key: str
@@ -512,8 +513,10 @@ def curation_traces(
     the row's slice of the layer ``intensity_quantity`` names through the frozen
     [`INTENSITY_QUANTITY_LAYERS`][tether.project.trace_layers.INTENSITY_QUANTITY_LAYERS]
     map: ``"corrected"``, the background-subtracted layer that round-trip and analysis-only
-    projects both hold (no α or γ applied to it), or ``"raw"``. Each trace also carries the
-    row's applied α and γ (``correction``), from which corrected E is computed (#362).
+    projects both hold (no α or γ applied to it), or ``"raw"``. Each trace of the
+    ``"corrected"`` layer also carries the row's applied α and γ (``correction``), from which
+    corrected E is computed (#362); a ``"raw"`` trace carries ``None``, because corrected E is
+    defined on background-subtracted intensities.
     Rejected molecules are included. A project with no molecule, or whose traces have no
     frame, gives ``()``.
 
@@ -550,7 +553,13 @@ def curation_traces(
     if max_t == 0:  # molecules but zero-width traces: nothing to draw
         return ()
     calibration = calibration_windows(project_path)  # positional, as /molecules (#928)
-    corrections = _row_corrections(molecules)
+    # α and γ apply to the background-subtracted layer only, the one corrected E is defined
+    # on: a "raw" trace carries none, and its E stays apparent E (#362).
+    corrections = (
+        _row_corrections(molecules)
+        if intensity_quantity == "corrected"
+        else (None,) * len(molecules)
+    )
     out = []
     for i, record in enumerate(molecules):
         lo, hi = resolved_frame_range(record["frame_range"], max_t)
@@ -588,9 +597,10 @@ def correction_factors(
 
     The factors are ``None`` for a row with no valid correction, whose E is apparent E: the
     rule of [`applied_factors`][tether.project.correct.applied_factors], which is also what
-    [`curation_traces`][] gives each trace. The trace panel reads it again after a correction
-    pass, so the corrected E it draws is the stored one (#362); it takes a row's factors only
-    where the row's key is its trace's, as it does for the curation states.
+    [`curation_traces`][] gives each trace of the ``"corrected"`` layer. The trace panel
+    reads it again after a correction pass and at each readiness read while corrected E is
+    allowed, so the corrected E it draws is the stored one (#362); it takes a row's factors
+    only where the row's key is its trace's, as it does for the curation states.
     """
     from tether.imaging.extract import read_molecules  # noqa: PLC0415
 

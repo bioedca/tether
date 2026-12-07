@@ -550,10 +550,16 @@ def _per_molecule_e(
     [`corrected_fret`][tether.fret.efficiency.corrected_fret] with each molecule's applied
     α and γ, and leaves out, counted in ``n_uncorrected``, each molecule that carries no
     valid correction ([`applied_factors`][tether.project.correct.applied_factors]): the
-    pool never mixes apparent and corrected E (PRD §7.2, #362).
+    pool never mixes apparent and corrected E (PRD §7.2, #362). It reads the
+    background-subtracted layer only: ``corrected_fret`` is defined on no other.
     """
     if efficiency not in _EFFICIENCIES:
         raise ValueError(f"efficiency must be one of {list(_EFFICIENCIES)}, got {efficiency!r}")
+    if efficiency == "corrected" and intensity_quantity != "corrected":
+        raise ValueError(
+            "efficiency='corrected' needs the background-subtracted intensities "
+            f"(intensity_quantity='corrected'), got intensity_quantity={intensity_quantity!r}"
+        )
     n_uncorrected = 0
     traces: list[np.ndarray] = []
     if efficiency == "apparent":
@@ -611,6 +617,8 @@ def population_apparent_e_histogram(
     intensity_quantity
         Which ``/traces`` layer feeds apparent E: ``"corrected"`` (default,
         background-subtracted — the apparent-E input at M2) or ``"raw"``.
+        ``efficiency="corrected"`` reads only ``"corrected"``: corrected E is defined on
+        background-subtracted intensities.
     bins, value_range, density
         Binning parameters (see [`apparent_e_histogram`][]).
     per_molecule_equal_weight
@@ -636,7 +644,8 @@ def population_apparent_e_histogram(
     Raises
     ------
     ValueError
-        ``efficiency`` is neither ``"apparent"`` nor ``"corrected"``.
+        ``efficiency`` is neither ``"apparent"`` nor ``"corrected"``, or it is
+        ``"corrected"`` with an ``intensity_quantity`` other than ``"corrected"``.
     """
     value_chunks, weight_chunks, n_uncorrected = _per_molecule_e(
         project,

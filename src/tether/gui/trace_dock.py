@@ -163,7 +163,8 @@ class TraceView:
     correction
         The ``(α, γ)`` the molecule's corrected E applies, or ``None`` (the default) when
         it carries no valid correction, as
-        [`correction_factors`][tether.services.curation.correction_factors] reads it (#362).
+        [`correction_factors`][tether.services.curation.correction_factors] reads it (#362),
+        or when the trace holds the raw layer, on which corrected E is not defined.
         α must be finite and γ finite and above 0: a withheld factor is ``None`` here,
         never a NaN.
     """
@@ -392,7 +393,7 @@ class TraceDock:
             )
 
         import pyqtgraph as pg
-        from pyqtgraph.Qt import QtWidgets
+        from pyqtgraph.Qt import QtCore, QtWidgets
 
         self._pg = pg
         self._trace: TraceView | None = None
@@ -435,6 +436,10 @@ class TraceDock:
         self._efficiency_checkbox.setChecked(False)
         self._efficiency_checkbox.setEnabled(False)  # until a state allows the corrected view
         self._efficiency_checkbox.setToolTip(f"Not available: {UNREAD_STATE_TEXT}.")
+        # It takes no keyboard focus (#362). The curation filter takes Space as accept even
+        # from a focused check box (PRD §7.3), so a box that Tab or a click could focus would
+        # look as if Space toggled it, and accept the molecule instead. A click toggles it.
+        self._efficiency_checkbox.setFocusPolicy(QtCore.Qt.FocusPolicy.NoFocus)
         self._efficiency_checkbox.toggled.connect(self._on_efficiency_checkbox_toggled)
         toggles.addWidget(self._efficiency_checkbox)
         toggles.addStretch(1)
@@ -627,8 +632,8 @@ class TraceDock:
     def efficiency_checkbox(self) -> QtWidgets.QCheckBox:
         """The apparent/corrected toggle ``QCheckBox``, **Corrected E** (#362).
 
-        Checked while the corrected side is chosen and available; off while the correction
-        state does not allow the corrected view ([`corrected_refusal`][]).
+        Checked while the corrected side is chosen and available; off while the corrected
+        view is not available ([`corrected_refusal`][]).
         """
         return self._efficiency_checkbox
 
@@ -798,9 +803,10 @@ class TraceDock:
     def efficiency(self) -> Efficiency:
         """The *effective* FRET efficiency of the FRET panel (#362).
 
-        ``"corrected"`` while the corrected side is chosen, the correction state allows it,
-        and the shown molecule carries a valid correction; ``"apparent"`` otherwise. With no
-        trace, the chosen side while it is available.
+        ``"corrected"`` while the corrected side is chosen, the corrected view is available
+        ([`corrected_refusal`][] is ``None``), and the shown molecule carries a valid
+        correction; ``"apparent"`` otherwise. With no trace, the chosen side while it is
+        available.
         """
         if self._efficiency != "corrected" or self._corrected_refusal is not None:
             return "apparent"
@@ -920,11 +926,13 @@ class TraceDock:
         self._render_efficiency()
 
     def set_corrected_refusal(self, refusal: str | None) -> None:
-        """Say whether the correction state allows the corrected view, and re-render (#362).
+        """Say whether the corrected view is available, and re-render (#362).
 
-        ``None`` means it does: from CALIBRATION_APPROVED on, as
+        ``None`` means it is. The correction state allows it from CALIBRATION_APPROVED on, as
         [`corrected_view_refusal`][tether.services.corrections.corrected_view_refusal]
-        decides. Otherwise ``refusal`` is the reason: the **Corrected E** checkbox is off and
+        decides, and the shell can still refuse it for a reason of its own, such as traces on
+        the raw layer or stored factors it could not read. Otherwise ``refusal`` is the
+        reason: the **Corrected E** checkbox is off and
         unchecked, its tooltip says why, and the panel shows apparent E. The chosen side is
         kept. Under the shell's gate ([`gate_efficiency`][]) the gate shows the reason.
         """
