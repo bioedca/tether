@@ -60,9 +60,10 @@ record of each condition in its correction version
 The record does not apply a factor and changes no formula. ``/molecules.alpha`` keeps the value
 that the leakage pass or a manual override gave it, and the leakage correction of PRD
 Appendix B.2, ``I_A,corr = I_A* − α·I_D*``, is unchanged. A frozen correction version applies
-the α the molecules carry, with which γ was measured, and keeps the record beside it as its
-source (#929). The symbol is Tether's α of Appendix B.1: MASH-FRET calls it ``bt`` and
-Deep-LASI ``β``.
+the α each molecule carries at the approval and keeps the record beside it as its source
+(#929). The α that γ was measured with is the ``alpha`` of each γ contributor row, which an
+α override after the γ pass does not change. The symbol is Tether's α of Appendix B.1:
+MASH-FRET calls it ``bt`` and Deep-LASI ``β``.
 
 ``/settings/leakage_factors`` is a lazily created, append-only compound dataset under the
 frozen ``/settings`` container, as ``/settings/approvals`` is (ADR-0126), so ``SCHEMA_VERSION``

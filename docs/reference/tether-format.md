@@ -1347,8 +1347,11 @@ field is a UTF-8 string:
 
 1. The keys are `alpha`, `gamma`, `source`, `factor_version`, `correction_version`, and the
    `guard` and `action` of the edge. The first row of a project that already held factors also
-   has `start_proposal`. The `factor_version` of `approve` and the `correction_version` of
-   `apply correction version` hold the number of a [correction version](#correction-versions).
+   has `start_proposal`. When `approve_correction_version` and `apply_correction_version` send
+   them, the `factor_version` of `approve` and the `correction_version` of
+   `apply correction version` hold the number of a stored
+   [correction version](#correction-versions). A transition sent another way, such as one from
+   before that version API, can hold a number that no stored version has.
 
 A scope with no row is in its start state: `APPARENT_REVIEW`, or `GAMMA_REVIEW` when
 `/settings/leakage`, `/settings/gamma` or `/settings/correction` exists. Such a project never
@@ -1540,8 +1543,10 @@ Both JSON objects have sorted keys and no spaces, and a factor that is not finit
 A read checks both SHA-256 values.
 
 - **What is frozen.** The values are the ones the molecules carry at the approval: the applied
-  `/molecules.alpha` and `/molecules.gamma`, which the γ evidence was measured with. The method
-  is `corrected` with a finite α and a γ above 0. It is `manual` where a molecule still carries
+  `/molecules.alpha` and `/molecules.gamma`. The α that γ was measured with is the `alpha` of
+  each contributor row. An α override after the γ pass changes the applied α and not that one.
+  An approval is refused while a molecule with frames carries no γ, as after a re-extraction.
+  The method is `corrected` with a finite α and a γ above 0. It is `manual` where a molecule still carries
   a manual factor that `/settings/correction` records. Otherwise it is
   `apparent-E (corrections unavailable)`. A correction pass with no override would stamp the
   manual molecules `corrected` instead.
@@ -1559,7 +1564,9 @@ A read checks both SHA-256 values.
   molecules still carry the version. Each movie it froze keeps the frozen generation, and each
   molecule it froze keeps its frozen factors and method. Any other molecule with frames stays on
   apparent E. A correction pass writes no `correction_version`. A γ or leakage pass or a new
-  generation rewrites the molecules and leaves the stamp, and then no version is applied.
+  generation rewrites the molecules and leaves the stamp, and then no version is applied. A
+  store with no row for a frozen movie, such as a subset export, cannot compare generations.
+  There a molecule of that movie that the version does not hold means no version is applied.
 - **A result of an older version.** `version_efficiency` calculates the corrected E of a
   molecule from a version again, from its frozen factors and the stored traces. The active
   generation of the molecule's movie must be the frozen one. A store with no row for the movie,

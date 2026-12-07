@@ -281,6 +281,50 @@ def test_a_condition_without_a_gamma_refuses_the_approval_and_publishes_nothing(
     assert cs.read_correction_state(path).state is S.GAMMA_REVIEW
 
 
+def _replace_the_molecules(path: Path) -> None:
+    """Write what a re-extraction leaves in /molecules: new ids, no factors and no method."""
+    with h5py.File(path, "r+") as f:
+        table = f["molecules"][TABLE][:]
+        table["molecule_id"] = [f"mol-new-{i}" for i in range(len(table))]
+        table["alpha"] = np.nan
+        table["gamma"] = np.nan
+        table["correction_method"] = ""
+        f["molecules"][TABLE][:] = table
+
+
+def test_a_gamma_from_before_a_re_extraction_is_not_approved(project: Project) -> None:
+    """The γ of /settings/gamma was measured on molecules a re-extraction replaced.
+
+    The new molecules carry no γ, so the approval waits for a γ pass; once one ran on them,
+    the approval freezes them corrected and the version is applied.
+    """
+    from tether.services.correction_versions import approval_refusal
+
+    path = project.path
+    _replace_the_molecules(path)
+    n_transitions = len(_transitions(path))
+    refusal = approval_refusal(path)
+    assert refusal is not None and "12 of its molecules carry no γ" in refusal
+    with pytest.raises(cs.CorrectionGuardError, match="12 of its molecules carry no γ"):
+        cv.approve_correction_version(project, ME)
+    assert len(_raw_rows(path)) == 0
+    assert len(_transitions(path)) == n_transitions
+    assert cs.read_correction_state(path).state is S.GAMMA_REVIEW
+
+    project.release_lock()
+    with h5py.File(path, "r+") as f:  # the leakage pass gives the new molecules their α
+        table = f["molecules"][TABLE][:]
+        table["alpha"] = 0.1
+        f["molecules"][TABLE][:] = table
+    compute_gamma(path)
+    project.acquire_lock()
+    assert approval_refusal(path) is None
+    version = cv.approve_correction_version(project, ME)
+    assert set(version.molecules) == {f"mol-new-{i}" for i in range(12)}
+    assert {m.method for m in version.molecules.values()} == {METHOD_CORRECTED}
+    assert cv.apply_correction_version(project, ME).n_corrected == 12
+
+
 def test_an_approval_sent_again_returns_the_version_it_froze(project: Project) -> None:
     first = cv.approve_correction_version(project, ME)
     again = cv.approve_correction_version(project, ME)
@@ -495,6 +539,32 @@ def test_a_result_is_calculated_again_in_a_subset_export(project: Project) -> No
     with h5py.File(out, "r") as f:
         assert f["movies"][TABLE].shape == (0,)
     np.testing.assert_array_equal(cv.version_efficiency(out, 1, molecule_id), expected)
+
+
+def test_a_subset_export_of_replaced_molecules_names_no_applied_version(
+    project: Project,
+) -> None:
+    """A subset export holds no generation to compare, nor the movies a version froze.
+
+    It keeps the stamp, so a molecule of a frozen movie that the version does not hold (one
+    of a later generation, for all the subset can tell) means no version is applied.
+    """
+    from tether.project.export import export_subset_tether
+
+    path = project.path
+    cv.approve_correction_version(project, ME)
+    cv.apply_correction_version(project, ME)
+    frozen = path.with_name("frozen.tether")
+    export_subset_tether(project, frozen)
+    assert cv.applied_correction_version(frozen) == 1
+
+    _replace_the_molecules(path)
+    replaced = path.with_name("replaced.tether")
+    export_subset_tether(project, replaced)
+    with h5py.File(replaced, "r") as f:
+        assert f["movies"][TABLE].shape == (0,)
+        assert f["settings"]["correction"].attrs[cv.STAMP_ATTR] == 1
+    assert cv.applied_correction_version(replaced) is None
 
 
 def test_applying_sent_again_changes_nothing(project: Project) -> None:

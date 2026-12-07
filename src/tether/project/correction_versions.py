@@ -25,7 +25,9 @@ inputs" (G02 note 04). This module keeps each approval as a version that does no
 
 **What is applied.** The factors a version freezes are the ones the molecules carry at the
 approval: the applied ``/molecules.alpha`` and ``/molecules.gamma`` that the leakage, γ and
-correction passes wrote (ADR-0029), and that the γ evidence was measured with. The method of a
+correction passes wrote (ADR-0029). The α that γ was measured with is the ``alpha`` of each
+row of the frozen γ evidence; an α override run after the γ pass changes the applied α and
+not that one. The method of a
 molecule is ``corrected`` with a finite α and a γ above 0, ``manual`` where the molecule still
 carries a manual factor that ``/settings/correction`` records (#361, #624), and ``apparent-E
 (corrections unavailable)`` otherwise. That is the rule
@@ -298,7 +300,9 @@ def applied_correction_version(path: str | Path) -> int | None:
     γ or leakage pass or a new trace generation rewrites ``/molecules`` and leaves the stamp:
     a movie the version froze has another active trace generation, a molecule it froze
     carries other factors or another method, or a molecule with frames it does not hold is
-    not on apparent E.
+    not on apparent E. A store with no row for a movie the version froze (a subset export)
+    cannot tell a molecule added since from one of a later generation, so there a molecule
+    with frames of that movie that the version does not hold un-names it too.
     """
     import h5py  # noqa: PLC0415
 
@@ -325,7 +329,9 @@ def applied_correction_version(path: str | Path) -> int | None:
         method = _text(table["correction_method"][i])
         if molecule is None:
             first, last = (int(v) for v in table["frame_range"][i])
-            if last > first and not _apparent(method):
+            movie = _text(table["movie_id"][i])
+            unconfirmed = movie in frozen.trace_generations and movie not in active
+            if last > first and (unconfirmed or not _apparent(method)):
                 return None
         elif (
             _number(table["alpha"][i]) != molecule.alpha
@@ -527,18 +533,29 @@ def _freeze(f: object) -> tuple[dict[str, object], dict[str, object]]:
     return factors, evidence
 
 
-def _guard_gamma(conditions: list[Mapping[str, object]]) -> tuple[float | None, str]:
+def _guard_gamma(
+    conditions: list[Mapping[str, object]], molecules: Mapping[str, Mapping[str, object]]
+) -> tuple[float | None, str]:
     """Return the γ that the *approve* guard reads, and the note that names each γ.
 
-    The guard holds when every condition has a finite γ above 0; it reads the γ of the
-    first condition then, and ``None`` otherwise (as the bleedthrough guard of #926 reads the
-    first condition's α). A condition whose movies carry different manual γ (#624) has no
-    one γ: it holds when each of them is finite and above 0.
+    The guard holds when every condition has a finite γ above 0 and each of its molecules
+    with frames carries one; it reads the γ of the first condition then, and ``None``
+    otherwise (as the bleedthrough guard of #926 reads the first condition's α). A condition
+    whose movies carry different manual γ (#624) has no one γ: it holds when each of them is
+    finite and above 0. A γ pass that applies a condition's γ gives each of its molecules
+    with frames a γ above 0, so a molecule with none came after the pass (a re-extraction,
+    an import): the γ was not measured on it, and the guard waits for a γ pass.
     """
     from tether.project.leakage_factors import approval_subject  # noqa: PLC0415
 
     if not conditions:
         return None, "the project has no molecule with frames, so no γ"
+    without: dict[str, int] = {}
+    for molecule in molecules.values():
+        gamma = molecule["gamma"]
+        if gamma is None or float(gamma) <= 0.0:  # type: ignore[arg-type]
+            cond = str(molecule["condition_id"])
+            without[cond] = without.get(cond, 0) + 1
     values: list[tuple[float | None, ...]] = []
     for c in conditions:
         one = _number(c["gamma"])  # type: ignore[arg-type]
@@ -546,11 +563,19 @@ def _guard_gamma(conditions: list[Mapping[str, object]]) -> tuple[float | None, 
         values.append(several if one is None and several else (one,))
     named = ", ".join(
         f"{approval_subject(str(c['condition_id']))} {'/'.join(repr(x) for x in v)}"
+        + _carry_none(without.get(str(c["condition_id"]), 0), v)
         for c, v in zip(conditions, values, strict=True)
     )
-    if any(x is None or x <= 0.0 for v in values for x in v):
+    if any(without.values()) or any(x is None or x <= 0.0 for v in values for x in v):
         return None, f"γ of each condition: {named}"
     return values[0][0], f"γ of each condition: {named}"
+
+
+def _carry_none(n: int, values: tuple[float | None, ...]) -> str:
+    """Return the note on the molecules of a condition with a γ that carry none, or ``""``."""
+    if not n or any(x is None or x <= 0.0 for x in values):
+        return ""
+    return f" ({n} of its molecules carry no γ: run the γ pass again)"
 
 
 # --- writes -----------------------------------------------------------------------------------
@@ -628,7 +653,8 @@ def approve_correction_version(
     In GAMMA_REVIEW this freezes the factors and their evidence (module docstring) as the
     next version and sends *approve*, by ``actor``, with the version as its
     ``factor_version`` and the γ of the first condition (the guard holds only when every
-    condition has a finite γ above 0). With ``report``, one ``gamma.approve`` approval of
+    condition has a finite γ above 0 that each of its molecules with frames carries). With
+    ``report``, one ``gamma.approve`` approval of
     each condition records the evidence (ADR-0102 §4), as ``tether approve`` would. The
     version, its transition and the approvals are published in one staged copy of the
     project, or not at all. Sent again right after it succeeded, it changes nothing and
@@ -642,7 +668,8 @@ def approve_correction_version(
     tether.project.correction_states.CorrectionTransitionError
         Outside GAMMA_REVIEW, before anything is written.
     tether.project.correction_states.CorrectionGuardError
-        When a condition has no finite γ above 0: nothing is published.
+        When a condition has no finite γ above 0, or a molecule with frames of it carries
+        none: nothing is published.
     ValueError
         When ``report`` is given and is not readable, before anything is written.
     tether.project.lock.LockedError
@@ -675,7 +702,7 @@ def approve_correction_version(
                 factors, evidence = _freeze(f)
                 numbers = [int(v) for v in _rows(f)["version"]]
             number = max(numbers, default=0) + 1
-            gamma, named = _guard_gamma(factors["conditions"])  # type: ignore[arg-type]
+            gamma, named = _guard_gamma(factors["conditions"], factors["molecules"])  # type: ignore[arg-type]
             text = f"correction version {number} frozen; {named}"
             try:
                 cs.send_event(
@@ -824,8 +851,9 @@ def apply_correction_version(
 
     Only the version that the last approval froze is applied: ``version``, when given, must be
     that one, so a caller that read an older approval is refused rather than given a newer
-    version. A version whose evidence went stale is not applied again; an approval makes a
-    new one (ADR-0103).
+    version. Applying does not read the stale marks of ADR-0103: a version whose evidence went
+    stale after the approval (a re-extraction) is still applied, and *finish review* refuses
+    it (#925). An approval then makes a new version, which supersedes those marks.
 
     Raises
     ------
