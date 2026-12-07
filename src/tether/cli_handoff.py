@@ -286,8 +286,10 @@ def run_return_leg(args: argparse.Namespace) -> int:
     if result.applied is not None:
         for line in _format_applied(result.applied):
             print(line)
-    elif result.report.window_changes or result.report.class_changes or (
-        result.report.model_path is not None
+    elif (
+        result.report.window_changes
+        or result.report.class_changes
+        or (result.report.model_path is not None)
     ):
         print(
             "nothing written; name the changes with --windows, --classes or --idealization "

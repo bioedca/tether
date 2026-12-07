@@ -83,8 +83,7 @@ def _line(entry: ImportedAcquisition) -> str:
         )
     assert entry.mode == ANALYSIS_ONLY
     return (
-        f"{entry.key}: imported analysis-only into {entry.output}, "
-        f"{entry.n_molecules} molecule(s)"
+        f"{entry.key}: imported analysis-only into {entry.output}, {entry.n_molecules} molecule(s)"
     )
 
 
