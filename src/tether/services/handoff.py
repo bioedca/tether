@@ -18,14 +18,25 @@ those of [`tether.project.handoff`][], and the application reaches them only her
 Each step passes the same intensity quantity to the core, so the outbound SMD and the
 intensity match of the return leg read the same ``/traces`` layer (§5.3).
 
-Like [`tether.services.movie_import`][], these are plain functions and not registered
-service commands: none has a command-line subcommand. The command-line route of the
-hand-off and its return leg is #1704. The core is imported only when a function runs.
+Two registered service commands run these functions from the command line and from a
+recipe (the parity rule, #1704):
+
+* ``tether hand-off`` ([`HandOffRequest`][], [`run_hand_off`][]) runs [`hand_off`][].
+* ``tether return-leg`` ([`ReturnLegRequest`][], [`run_return_leg`][]) runs
+  [`preview_return_leg`][], and with ``apply`` also [`apply_return_leg`][], through a
+  [`Project`][tether.project.core.Project] handle that holds the writer lock, as the
+  application's open project does.
+
+The core is imported only when a function runs.
 """
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+import dataclasses
+from pathlib import Path
+from typing import TYPE_CHECKING, ClassVar
+
+from tether.services.base import CommandFailed, Request, RequestRefused
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -34,7 +45,23 @@ if TYPE_CHECKING:
     from tether.project.core import Project
     from tether.project.handoff import AppliedReconcile, HandoffManifest, ReconcileReport
 
-__all__ = ["apply_return_leg", "hand_off", "preview_return_leg"]
+__all__ = [
+    "ALL",
+    "HandOffRequest",
+    "HandOffResult",
+    "ReturnLegRequest",
+    "ReturnLegResult",
+    "apply_return_leg",
+    "hand_off",
+    "preview_return_leg",
+    "run_hand_off",
+    "run_return_leg",
+]
+
+#: The word that names every change of one kind in [`ReturnLegRequest.windows`][] and
+#: [`ReturnLegRequest.classes`][]. A ``molecule_id`` is ``mol-`` and a hex string, so it is
+#: never this word.
+ALL = "all"
 
 
 def hand_off(
@@ -120,3 +147,259 @@ def apply_return_leg(
     if isinstance(project, _Project):
         return project.apply_reconcile(smd_path, require_held_lock=True, **kwargs)
     return apply_reconcile(project, smd_path, **kwargs)
+
+
+# --- the registered commands (#1704) ----------------------------------------------------
+
+
+@dataclasses.dataclass(frozen=True, kw_only=True)
+class HandOffRequest(Request):
+    """Hand the molecules ``molecules`` of ``project`` to tMAVEN as the SMD file ``output``.
+
+    ``molecules`` holds ``molecule_key`` values, in the order of the SMD rows; empty hands
+    off every molecule, as the application's **Hand-off** menu does. An ``output`` that
+    exists is refused unless ``overwrite`` is set, the answer to the application's replace
+    prompt; [`hand_off`][] then replaces the SMD's ``dataset`` group. An ``output`` that is
+    a ``.tether`` project is refused even with ``overwrite``, since the hand-off would
+    write into it without its writer lock. The command reads the project and never
+    writes it, so a recipe stores no job in it.
+    """
+
+    COMMAND: ClassVar[str] = "hand-off"
+    VERSION: ClassVar[int] = 1
+    PATH_FIELDS: ClassVar[tuple[str, ...]] = ("project", "output")
+
+    project: str
+    output: str
+    molecules: tuple[str, ...] = ()
+    overwrite: bool = False
+
+
+@dataclasses.dataclass(frozen=True)
+class HandOffResult:
+    """The outcome of ``hand-off``: the project read and the manifest of the SMD written."""
+
+    project: Path
+    manifest: HandoffManifest
+
+
+def _is_project(path: Path) -> bool:
+    """Tell whether ``path`` is an HDF5 file that carries the ``.tether`` format marker."""
+    import h5py  # noqa: PLC0415
+
+    from tether.io.schema import FORMAT_TAG  # noqa: PLC0415
+
+    try:
+        with h5py.File(path, "r") as store:
+            marker = store.attrs.get("format")
+    except OSError:
+        return False
+    if isinstance(marker, bytes):
+        marker = marker.decode("utf-8", "replace")
+    return marker == FORMAT_TAG
+
+
+def run_hand_off(request: HandOffRequest) -> HandOffResult:
+    """Write the SMD of ``request``; refuse a missing project or an output that exists.
+
+    The project must open as a compatible ``.tether`` project, as the application opens
+    it. The errors of [`hand_off`][] that come before its write (an unknown
+    ``molecule_key``, a project with no molecules, the project itself as the output) are
+    refusals; an error of the file system is a failed command.
+    """
+    from tether.io.schema import assert_is_compatible_project  # noqa: PLC0415
+
+    project = Path(request.project)
+    output = Path(request.output)
+    if not project.is_file():
+        raise RequestRefused(f"no project {request.project}")
+    try:
+        assert_is_compatible_project(project)
+    except (OSError, ValueError) as exc:
+        raise RequestRefused(f"cannot open {request.project}: {exc}") from exc
+    if output.is_dir():
+        raise RequestRefused(f"{request.output} is a folder; give the SMD file to write")
+    if output.exists() and not request.overwrite:
+        raise RequestRefused(
+            f"{request.output} exists; pass overwrite to replace its dataset or name another file"
+        )
+    if output.exists() and _is_project(output):
+        raise RequestRefused(f"{request.output} is a .tether project; name an SMD file to write")
+    try:
+        manifest = hand_off(project, list(request.molecules) or None, out_path=output)
+    except (KeyError, ValueError) as exc:
+        raise RequestRefused(_reason(exc)) from exc
+    except OSError as exc:
+        raise CommandFailed(f"cannot write {request.output}: {exc}") from exc
+    return HandOffResult(project=project, manifest=manifest)
+
+
+@dataclasses.dataclass(frozen=True, kw_only=True)
+class ReturnLegRequest(Request):
+    """Read the return leg ``smd`` of ``project``, and with ``apply`` write what it names.
+
+    Without ``apply`` the command only reads: it matches each returning trace to its
+    molecule and reports each window and class change and the model of ``model``
+    ([`preview_return_leg`][]). With ``apply`` it writes the changes that the person named
+    ([`apply_return_leg`][]): the window change of each ``molecule_id`` in ``windows``, the
+    class change of each in ``classes`` (the word [`ALL`][] names every change of its
+    kind), and with ``idealization`` the model of ``model`` as the new idealization
+    ``model_name`` (``None`` is ``tmaven-import``). A name the project already holds is
+    refused, as the application refuses it. A ``molecule_id`` with no change of that kind
+    in the return leg is refused, since the application offers only the changes it
+    shows.
+    """
+
+    COMMAND: ClassVar[str] = "return-leg"
+    VERSION: ClassVar[int] = 1
+    PATH_FIELDS: ClassVar[tuple[str, ...]] = ("project", "smd", "model")
+    PROJECT_FIELD: ClassVar[str | None] = "project"
+
+    project: str
+    smd: str
+    model: str | None = None
+    model_name: str | None = None
+    apply: bool = False
+    windows: tuple[str, ...] = ()
+    classes: tuple[str, ...] = ()
+    idealization: bool = False
+
+
+@dataclasses.dataclass(frozen=True)
+class ReturnLegResult:
+    """The outcome of ``return-leg``: the report it read, and what ``apply`` wrote.
+
+    ``applied`` is ``None`` when the request did not ``apply``.
+    """
+
+    project: Path
+    report: ReconcileReport
+    applied: AppliedReconcile | None = None
+
+
+def _reason(exc: BaseException) -> str:
+    """Return the message of ``exc``, a `KeyError` without the quotes it adds."""
+    if isinstance(exc, KeyError) and exc.args:
+        return str(exc.args[0])
+    return str(exc)
+
+
+def _accepted_ids(field: str, ids: tuple[str, ...]) -> bool | tuple[str, ...]:
+    """Return ``True`` for [`ALL`][], else the ``molecule_id`` values; refuse a mix."""
+    if ALL in ids:
+        if len(set(ids)) > 1:
+            raise RequestRefused(f"{field}: give {ALL} or molecule ids, not both")
+        return True
+    return tuple(dict.fromkeys(ids))
+
+
+def _check_return_leg(request: ReturnLegRequest) -> None:
+    """Refuse what ``request`` gets wrong before any file is read."""
+    named = [
+        name
+        for name, given in (
+            ("windows", request.windows),
+            ("classes", request.classes),
+            ("idealization", request.idealization),
+        )
+        if given
+    ]
+    if named and not request.apply:
+        raise RequestRefused(f"{', '.join(named)} name changes to write; pass apply to write them")
+    if request.apply and not named:
+        raise RequestRefused("apply writes the changes that windows, classes or idealization name")
+    if request.idealization and request.model is None:
+        raise RequestRefused("idealization imports the model of model; name the model file")
+    if request.model_name is not None:
+        from tether.project import idealize as core  # noqa: PLC0415
+        from tether.services.idealize import _refuse_bad_model_name  # noqa: PLC0415, PLC2701
+
+        _refuse_bad_model_name(request.model_name, core)  # the rule of tether idealize
+    for name in ("project", "smd", "model"):
+        value = getattr(request, name)
+        if value is not None and not Path(value).is_file():
+            raise RequestRefused(f"no {name} file {value}")
+
+
+def _refuse_unknown_ids(
+    report: ReconcileReport,
+    windows: bool | tuple[str, ...],
+    classes: bool | tuple[str, ...],
+) -> None:
+    """Refuse a named ``molecule_id`` that has no change of that kind in ``report``."""
+    for kind, ids, changed in (
+        ("window", windows, {t.molecule_id for t in report.window_changes}),
+        ("class", classes, {t.molecule_id for t in report.class_changes}),
+    ):
+        if isinstance(ids, bool):
+            continue
+        unknown = [mid for mid in ids if mid not in changed]
+        if unknown:
+            raise RequestRefused(
+                f"the return leg has no {kind} change for {', '.join(unknown)}; "
+                "run without apply to see the changes"
+            )
+
+
+def run_return_leg(request: ReturnLegRequest) -> ReturnLegResult:
+    """Preview the return leg of ``request``, and with ``apply`` write what it names.
+
+    With ``apply`` the command opens the project, takes its writer lock, reads the return
+    leg again under the lock and writes through the handle with
+    [`apply_return_leg`][], so each write is refused once another writer has taken the
+    lock over. An idealization written before a later write is refused stays in the
+    project.
+    """
+    from tether.project.core import Project  # noqa: PLC0415
+    from tether.project.lock import LockError  # noqa: PLC0415
+
+    _check_return_leg(request)
+    windows = _accepted_ids("windows", request.windows)
+    classes = _accepted_ids("classes", request.classes)
+    try:
+        project = Project.open(request.project)
+    except (OSError, ValueError) as exc:
+        raise RequestRefused(f"cannot open {request.project}: {exc}") from exc
+    options = {
+        "model_path": request.model,
+        "model_name": request.model_name,
+    }
+    if not request.apply:
+        try:
+            report = preview_return_leg(project.path, request.smd, **options)
+        except (KeyError, OSError, ValueError) as exc:
+            raise CommandFailed(
+                f"cannot read the return leg {request.smd}: {_reason(exc)}"
+            ) from exc
+        return ReturnLegResult(project=project.path, report=report)
+    try:
+        project.acquire_lock()
+    except (LockError, OSError) as exc:
+        raise CommandFailed(f"cannot take the lock of {request.project}: {exc}") from exc
+    try:
+        try:
+            report = preview_return_leg(project.path, request.smd, **options)
+        except (KeyError, OSError, ValueError) as exc:
+            raise CommandFailed(
+                f"cannot read the return leg {request.smd}: {_reason(exc)}"
+            ) from exc
+        _refuse_unknown_ids(report, windows, classes)
+        if request.idealization and report.model_name in project.list_idealizations():
+            raise RequestRefused(
+                f"{request.project} already has the model {report.model_name!r}; "
+                "name another with model_name"
+            )
+        try:
+            applied = apply_return_leg(
+                project,
+                request.smd,
+                **options,
+                accept_windows=windows,
+                accept_classes=classes,
+                import_idealization=request.idealization,
+            )
+        except (KeyError, LockError, OSError, ValueError) as exc:
+            raise CommandFailed(_reason(exc)) from exc
+    finally:
+        project.release_lock()
+    return ReturnLegResult(project=project.path, report=report, applied=applied)

@@ -2,14 +2,18 @@
   SPDX-FileCopyrightText: 2026 The Tether Authors <bioedca@u.northwestern.edu>
   SPDX-License-Identifier: GPL-3.0-or-later
 
-  The citation metadata in the HTML head (#599). scripts/docs_citation_hook.py reads
-  CITATION.cff when the site builds and puts the values in config.extra.citation:
+  The citation metadata in the HTML head (#599). The step before the build,
+  scripts/docs_prebuild.py, reads CITATION.cff and writes partials/citation.html beside this file
+  (ADR-0161, contract item 3: Zensical runs no MkDocs hook). That partial holds
 
-  * json_ld: a schema.org SoftwareSourceCode record, on every page;
-  * meta: the citation_* tags, on the pages that `pages` names (the landing page and the
-    citing page).
+  * a schema.org SoftwareSourceCode record, on every page;
+  * the citation_* tags, on the landing page and the citing page.
 
-  The page description itself needs no override: Material writes the `description` of a
+  .gitignore lists the partial. A build that skips the step stops here, on a missing template,
+  so no page is published without the record. Run `python scripts/docs_prebuild.py` once, or
+  build with `python scripts/docs_prebuild.py --build`.
+
+  The page description itself needs no override: the theme writes the `description` of a
   page's front matter into its <meta name="description">.
 
   Everything here is static text. Nothing loads from another host, so the "no third-party
@@ -20,13 +24,5 @@
 
 {% block extrahead %}
   {{ super() }}
-  {% set citation = config.extra.citation %}
-  {% if citation %}
-    <script type="application/ld+json">{{ citation.json_ld }}</script>
-    {% if page and page.file and page.file.src_uri in citation.pages %}
-      {% for name, content in citation.meta %}
-        <meta name="{{ name }}" content="{{ content | e }}">
-      {% endfor %}
-    {% endif %}
-  {% endif %}
+  {% include "partials/citation.html" %}
 {% endblock %}

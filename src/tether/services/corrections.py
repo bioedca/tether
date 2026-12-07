@@ -469,28 +469,52 @@ def apply_override(
     override for ``condition_id`` and the transitions that record ``alpha``, ``gamma`` and
     ``source``, published together or not at all. ``project`` holds the single-writer lock;
     ``write_guard`` is the caller's check of it, as for [`run_correction_pass`][].
+
+    The check, the publish and the read of the state after it run under one hold of the lock
+    that serializes the project's transitions in this process. A second call that shares
+    ``project`` waits, then checks the state the first one left, so it is refused when the
+    first left no failure to recover from. While another condition still fails, the check
+    passes, and a second call for the same condition replaces the first one's values, as two
+    calls in a row do. A read of the state that fails after the publish (an ``OSError``) does
+    not undo it: the result then gives the state that the published transitions end in.
     """
     from tether.project import correction_states as cs  # noqa: PLC0415
     from tether.project.correct import apply_sourced_override  # noqa: PLC0415
 
     path = project.path
-    refusal = override_refusal(
-        path, condition_id=condition_id, alpha=alpha, gamma=gamma, source=source
-    )
-    if refusal is not None:
-        raise RequestRefused(f"the manual α and γ are not available: {refusal}")
-    summary = apply_sourced_override(
-        project,
-        condition_id=condition_id,
-        alpha=alpha,
-        gamma=float(gamma),
-        source=source.strip(),
-        actor=cs.Actor.person(),
-        note=f"manual α and γ for the condition {condition_id!r}, from the correction-failure "
-        "banner",
-        write_guard=write_guard,
-    )
-    return CorrectionPassResult(summary=summary, state=correction_state_name(path))
+    with cs._transition_lock(path):
+        refusal = override_refusal(
+            path, condition_id=condition_id, alpha=alpha, gamma=gamma, source=source
+        )
+        if refusal is not None:
+            raise RequestRefused(f"the manual α and γ are not available: {refusal}")
+        summary = apply_sourced_override(
+            project,
+            condition_id=condition_id,
+            alpha=alpha,
+            gamma=float(gamma),
+            source=source.strip(),
+            actor=cs.Actor.person(),
+            note=f"manual α and γ for the condition {condition_id!r}, from the "
+            "correction-failure banner",
+            write_guard=write_guard,
+        )
+        try:
+            state = correction_state_name(path)
+        except OSError:
+            state = _state_after_override(summary)
+    return CorrectionPassResult(summary=summary, state=state)
+
+
+def _state_after_override(summary: CorrectionSummary) -> str:
+    """Return the state the transitions of a published override end in.
+
+    [`apply_sourced_override`][tether.project.correct.apply_sourced_override] leaves the
+    project in GAMMA_REVIEW, or in CALIBRATION_BLOCKED when *insufficient evidence* follows
+    because a condition of the pass still has no corrected molecule.
+    """
+    blocked = any(c.total_failure for c in summary.conditions)
+    return _BLOCKED if blocked else "GAMMA_REVIEW"
 
 
 #: The donor of Tether's FRET pair: a donor-only sample is a Cy3-only one (PRD Appendix B).

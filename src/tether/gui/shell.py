@@ -5480,8 +5480,8 @@ class TetherShell:
             self._status(
                 f"Load a donor-only sample: not added: {', '.join(unmarked)}. A donor-only "
                 "movie needs the donor-only marker Cy3_only in its file name, set off by "
-                "underscores or spaces (as in WCBN_Cy3_only_001.tif); rename it and load it "
-                "again.",
+                "underscores or spaces (as in WCBN_Cy3_only_001.tif). Rename a movie only if "
+                "it is of a donor-only sample, then load it again.",
                 Level.WARNING,
             )
         return started
