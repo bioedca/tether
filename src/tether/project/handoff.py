@@ -46,6 +46,9 @@ Return leg — [`read_return_leg`][] (preview) + [`apply_reconcile`][] (commit)
 from __future__ import annotations
 
 import os
+import shutil
+import stat
+import tempfile
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -377,6 +380,146 @@ class _ReconcileState:
 
 
 # --------------------------------------------------------------------------- #
+def _is_project(path: Path) -> bool:
+    """Tell whether ``path`` is an HDF5 file that carries the ``.tether`` format marker."""
+    import h5py
+
+    from tether.io.schema import FORMAT_TAG
+
+    try:
+        with h5py.File(path, "r") as store:
+            marker = store.attrs.get("format")
+    except OSError:
+        return False
+    if isinstance(marker, bytes):
+        marker = marker.decode("utf-8", "replace")
+    return marker == FORMAT_TAG
+
+
+def _not_a_project(path: Path, shown: Path) -> None:
+    if _is_project(path):
+        raise ValueError(f"{shown} is a .tether project; name an SMD file to write")
+
+
+def _identity(st: os.stat_result) -> tuple[int, int, int, int]:
+    """The fields that tell one file, and one version of it, from another."""
+    return (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns)
+
+
+def _output_state(out: Path) -> os.stat_result | None:
+    """Return what is at ``out`` without following a link; ``None`` when nothing is.
+
+    A symbolic link, or anything that is not a regular file, is refused: the hand-off
+    writes the SMD file itself and never through a link into another file (#1774).
+    """
+    try:
+        st = os.lstat(out)
+    except FileNotFoundError:
+        return None
+    if stat.S_ISLNK(st.st_mode):
+        raise ValueError(f"{out} is a symbolic link; name the SMD file itself")
+    if not stat.S_ISREG(st.st_mode):
+        raise ValueError(f"{out} is not a file; name the SMD file to write")
+    return st
+
+
+def _changed(out: Path) -> FileExistsError:
+    return FileExistsError(
+        f"{out} changed while the hand-off was written; it was left as it was. Hand off again"
+    )
+
+
+def _copy_unchanged(out: Path, before: os.stat_result, copy: Path) -> None:
+    """Copy the file at ``out`` to ``copy``, refusing if it is not the file ``before`` saw."""
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+    try:
+        fd = os.open(out, flags)
+    except OSError as exc:
+        try:
+            now = os.lstat(out)
+        except FileNotFoundError:
+            raise _changed(out) from exc
+        if _identity(now) != _identity(before) or stat.S_ISLNK(now.st_mode):
+            raise _changed(out) from exc
+        raise
+    with os.fdopen(fd, "rb") as src:
+        opened = os.fstat(src.fileno())
+        if os.name == "nt":
+            # Windows may report the file id of an open file differently from lstat's,
+            # so compare what both report alike, and read the name again.
+            same = (opened.st_size, opened.st_mtime_ns) == (before.st_size, before.st_mtime_ns)
+            same = same and _identity(os.lstat(out)) == _identity(before)
+        else:
+            same = _identity(opened) == _identity(before)
+        if not same:
+            raise _changed(out)
+        with copy.open("xb") as dst:
+            shutil.copyfileobj(src, dst)
+
+
+def _publish_new(written: Path, out: Path) -> None:
+    """Give ``written`` the name ``out``, refusing if anything is at ``out`` by then.
+
+    A hard link is created only where the name is free, and never follows a link at
+    ``out``. Where the file system has no hard links, ``out`` is created exclusively and
+    the bytes are copied into it, which equally never opens a file that was there.
+    """
+    try:
+        os.link(written, out)
+    except FileExistsError as exc:
+        raise _appeared(out) from exc
+    except OSError:
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
+        try:
+            fd = os.open(out, flags, 0o666)
+        except FileExistsError as exc:
+            raise _appeared(out) from exc
+        try:
+            with os.fdopen(fd, "wb") as dst, written.open("rb") as src:
+                shutil.copyfileobj(src, dst)
+        except BaseException:
+            out.unlink(missing_ok=True)
+            raise
+
+
+def _appeared(out: Path) -> FileExistsError:
+    return FileExistsError(
+        f"{out} appeared while the hand-off was written; it was left as it was. "
+        "Name another file, or hand off again to replace it"
+    )
+
+
+def _write_beside(out: Path, before: os.stat_result | None, write: Callable[[Path], None]) -> None:
+    """Run ``write`` on a file beside ``out``, then publish it under the name ``out``.
+
+    ``before`` is what was at ``out`` when the hand-off started. With nothing there, the
+    written file takes the name only while it is still free. With a file there, ``write``
+    edits a copy of it, and the name is checked again right before the copy replaces the
+    file: a different or changed file there is refused. The rename swaps the name and does
+    not write into the file that held it, so a file put there in the instant between the
+    check and the rename loses the name but keeps its bytes (#1774).
+    """
+    workdir = Path(tempfile.mkdtemp(prefix=f".{out.name}.", suffix=".tmp", dir=out.parent))
+    try:
+        written = workdir / out.name
+        if before is not None:
+            _copy_unchanged(out, before, written)
+            _not_a_project(written, out)
+        write(written)
+        if before is None:
+            _publish_new(written, out)
+            return
+        try:
+            now = os.lstat(out)
+        except FileNotFoundError as exc:
+            raise _changed(out) from exc
+        if _identity(now) != _identity(before) or stat.S_ISLNK(now.st_mode):
+            raise _changed(out)
+        os.replace(written, out)
+    finally:
+        shutil.rmtree(workdir, ignore_errors=True)
+
+
 # Outbound leg
 # --------------------------------------------------------------------------- #
 def hand_off_to_tmaven(
@@ -388,6 +531,14 @@ def hand_off_to_tmaven(
     overwrite: bool = True,
 ) -> HandoffManifest:
     """Export selected molecules to an SMD the standalone tMAVEN GUI opens directly.
+
+    The SMD is written under a temporary name in the folder of ``out_path`` and then
+    takes that name (#1774). With nothing at ``out_path`` when the hand-off starts, it
+    takes the name only while the name is still free. With a file there, a copy of that
+    file is edited, and the name is checked again right before the copy replaces it. A
+    file that appeared, or a different or changed file, raises `FileExistsError`, which
+    names the path, and what is there is left as it was. A symbolic link at ``out_path``,
+    or a ``.tether`` project, is refused with `ValueError`.
 
     Parameters
     ----------
@@ -415,6 +566,9 @@ def hand_off_to_tmaven(
     out = Path(out_path)
     if _same_file(path, out):
         raise ValueError("hand-off destination must not be the source .tether project")
+    before = _output_state(out)
+    if before is not None:
+        _not_a_project(out, out)
     molecules = read_molecules(path)
     if molecules.shape[0] == 0:
         raise ValueError(f"{path.name} has no extracted molecules to hand off")
@@ -445,22 +599,25 @@ def hand_off_to_tmaven(
     donor_xy = np.stack([molecules["donor_xy"][i] for i in rows]).astype("float64")
     acceptor_xy = np.stack([molecules["acceptor_xy"][i] for i in rows]).astype("float64")
 
-    write_smd(
-        out,
-        raw,
-        source_names=[path.name],
-        # Each molecule's category rides along as its tMAVEN class through its
-        # condition's lookup, and the per-trace analysis windows ride along, so the
-        # GUI opens with both set (§7.4, ADR-0125).
-        classes=classes,
-        pre_list=pre,
-        post_list=post,
-        donor_xy=donor_xy,
-        acceptor_xy=acceptor_xy,
-        molecule_keys=sel_keys,
-        molecule_ids=sel_ids,
-        overwrite=overwrite,
-    )
+    def write(target: Path) -> None:
+        write_smd(
+            target,
+            raw,
+            source_names=[path.name],
+            # Each molecule's category rides along as its tMAVEN class through its
+            # condition's lookup, and the per-trace analysis windows ride along, so the
+            # GUI opens with both set (§7.4, ADR-0125).
+            classes=classes,
+            pre_list=pre,
+            post_list=post,
+            donor_xy=donor_xy,
+            acceptor_xy=acceptor_xy,
+            molecule_keys=sel_keys,
+            molecule_ids=sel_ids,
+            overwrite=overwrite,
+        )
+
+    _write_beside(out, before, write)
     return HandoffManifest(
         path=out,
         intensity_quantity=intensity_quantity,

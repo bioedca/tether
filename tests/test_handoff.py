@@ -22,6 +22,7 @@ PR-B GUI follow-up.
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 
 import pytest
@@ -387,6 +388,112 @@ def test_hand_off_rejects_source_project_and_file_aliases(tmp_path, alias_kind):
 
     with h5py.File(proj.path, "r") as h5:
         assert "dataset" not in h5
+
+
+def _symlink_or_skip(target: Path, link: Path) -> None:
+    try:
+        os.symlink(target, link)
+    except (OSError, NotImplementedError) as exc:  # Windows without the privilege
+        pytest.skip(f"cannot create a symbolic link here: {exc}")
+
+
+def _placing_read(monkeypatch, place) -> None:
+    """Run ``place()`` when the hand-off reads the project: after its checks, before its write."""
+    import tether.project.handoff as core
+
+    real = core.read_molecules
+
+    def read_then_place(path):
+        result = real(path)
+        place()
+        return result
+
+    monkeypatch.setattr(core, "read_molecules", read_then_place)
+
+
+def test_hand_off_never_modifies_a_project_placed_at_the_output_during_the_run(
+    tmp_path, monkeypatch
+):
+    """#1774: a project created at the output name after the check keeps its bytes."""
+    proj, _ = _build_store(tmp_path / "p.tether", _step_trace(2, 10), _step_trace(2, 10))
+    out = tmp_path / "out.hdf5"
+    _placing_read(monkeypatch, lambda: create_project(out))
+
+    with pytest.raises(FileExistsError, match=re.escape(str(out))):
+        hand_off_to_tmaven(proj, out_path=out)
+    with h5py.File(out, "r") as h5:
+        assert "dataset" not in h5  # the placed project was left as it was
+    assert not [p for p in tmp_path.iterdir() if p.name.startswith(".out.hdf5")]
+
+
+def test_hand_off_never_modifies_a_project_put_over_an_earlier_export(tmp_path, monkeypatch):
+    """#1774: replacing an earlier SMD with a project during the run is refused."""
+    proj, _ = _build_store(tmp_path / "p.tether", _step_trace(2, 10), _step_trace(2, 10))
+    out = tmp_path / "out.hdf5"
+    hand_off_to_tmaven(proj, out_path=out)
+    other = create_project(tmp_path / "other.tether")
+    _placing_read(monkeypatch, lambda: os.replace(other, out))
+
+    with pytest.raises(FileExistsError, match="changed while"):
+        hand_off_to_tmaven(proj, out_path=out)
+    with h5py.File(out, "r") as h5:
+        assert "dataset" not in h5
+
+
+def test_hand_off_never_follows_the_source_linked_at_the_output_during_the_run(
+    tmp_path, monkeypatch
+):
+    """#1774: a symbolic link to the source placed during the run is not written through."""
+    proj, _ = _build_store(tmp_path / "p.tether", _step_trace(2, 10), _step_trace(2, 10))
+    out = tmp_path / "out.hdf5"
+    _symlink_or_skip(tmp_path / "missing", tmp_path / "probe")  # skip early where links fail
+    _placing_read(monkeypatch, lambda: os.symlink(proj.path, out))
+
+    with pytest.raises(FileExistsError, match="appeared while"):
+        hand_off_to_tmaven(proj, out_path=out)
+    assert out.is_symlink()
+    with h5py.File(proj.path, "r") as h5:
+        assert "dataset" not in h5
+
+
+def test_hand_off_refuses_a_symbolic_link_at_the_output(tmp_path):
+    """#1774: a link at the output name is refused, and the file it names is not written."""
+    proj, keys = _build_store(tmp_path / "p.tether", _step_trace(2, 10), _step_trace(2, 10))
+    target = tmp_path / "target.hdf5"
+    hand_off_to_tmaven(proj, [keys[0]], out_path=target)
+    held = target.read_bytes()
+    out = tmp_path / "link.hdf5"
+    _symlink_or_skip(target, out)
+
+    with pytest.raises(ValueError, match="symbolic link"):
+        hand_off_to_tmaven(proj, out_path=out)
+    assert target.read_bytes() == held
+
+
+def test_hand_off_refuses_a_project_at_the_output_even_with_overwrite(tmp_path):
+    """#1774: the core refuses a ``.tether`` output itself, for every caller."""
+    proj, _ = _build_store(tmp_path / "p.tether", _step_trace(2, 10), _step_trace(2, 10))
+    other = create_project(tmp_path / "other.hdf5")
+    held = other.read_bytes()
+
+    with pytest.raises(ValueError, match="is a .tether project"):
+        hand_off_to_tmaven(proj, out_path=other, overwrite=True)
+    assert other.read_bytes() == held
+
+
+def test_hand_off_over_an_earlier_export_keeps_its_other_groups(tmp_path):
+    """Replacing the ``dataset`` group of an SMD keeps the rest of the file."""
+    proj, keys = _build_store(tmp_path / "p.tether", _step_trace(3, 10), _step_trace(3, 10))
+    out = tmp_path / "out.hdf5"
+    hand_off_to_tmaven(proj, [keys[0]], out_path=out)
+    with h5py.File(out, "a") as h5:
+        h5.create_group("notes").attrs["by"] = "tMAVEN"
+
+    hand_off_to_tmaven(proj, out_path=out)
+    assert read_smd(out).molecule_keys == keys
+    with h5py.File(out, "r") as h5:
+        assert h5["notes"].attrs["by"] == "tMAVEN"
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["out.hdf5", "p.tether"]
 
 
 # --------------------------------------------------------------------------- #
