@@ -211,7 +211,7 @@ Tether rejects a file that is missing one as not a project. Do not assume that a
 | `/settings/correction_transitions` | absent | `send_event` (`src/tether/project/correction_states.py`) |
 | `/settings/gamma_contributors`, `/settings/gamma_contributor_decisions` | absent | `compute_gamma` (`src/tether/project/gamma.py`) / `set_gamma_contributor` (`src/tether/project/gamma_contributors.py`) |
 | `/settings/approvals` | absent | `record_approval` (`src/tether/project/approvals.py`), which `tether approve` and a recipe policy call |
-| `/settings/leakage_factors` | absent | `set_leakage_factor` / `confirm_leakage_factor` (`src/tether/project/leakage_factors.py`) |
+| `/settings/leakage_factors` | absent | `set_leakage_factor` / `confirm_leakage_factor` (`src/tether/project/leakage_factors.py`), and `rekey_condition` (`src/tether/project/conditions.py`) for a re-key's destination |
 | `/settings/correction_versions` | absent | `approve_correction_version` (`src/tether/project/correction_versions.py`) |
 | `/models/<condition_id>` | no | `record_model_reference` (`src/tether/project/model_artifact.py`) |
 
@@ -1384,13 +1384,17 @@ Its `by`, `actor` and `timestamp` say who confirmed the version and when.
 
 - **Versions.** Each value that is set is a new version, so a change of a confirmed factor
   never changes the confirmed version. The same value, source and reference as the latest
-  version make no new version.
+  version make no new version, except the version that a re-key adds (below).
 - **The confirm rule.** Only the latest version of a condition can be confirmed. Its `alpha`
   must be finite and in [0, 0.3]. The bound 0.3 is the leakage acceptance ceiling
   (`LEAKAGE_CEILING` in `src/tether/fret/leakage.py`). The version must also have a
   `source` and a `reference` that is not blank. A confirmation also writes one row of
   `/settings/approvals`, step `alpha.confirm`, with the condition as its subject
   (`(unassigned)` for an empty `condition_id`). Both rows are written in one write.
+- **The order of the two rows.** The order is for recovery, not atomicity, since an HDF5
+  write is not transactional. The approval row is written and flushed first, then the
+  `confirm` row. A crash between them leaves at worst an approval with no `confirm` row,
+  which confirms nothing. It never leaves a confirmed factor with no approval.
 - **The correction state.** The factor of a condition is missing while its latest version is
   absent or not confirmed. In `BLEEDTHROUGH_REQUIRED`, a confirmation moves the state to
   `GAMMA_REVIEW` only once no condition of the molecules has a missing factor. From
@@ -1406,7 +1410,17 @@ Its `by`, `actor` and `timestamp` say who confirmed the version and when.
   [correction version](#correction-versions).
 - **After approval.** A write is refused in `CALIBRATION_APPROVED`. In `CORRECTED_REVIEW` and
   `ANALYSIS_READY` it is the evidence-change event, and the state becomes `CALIBRATION_STALE`.
+  The event is sent before the write. A text that the file cannot store is refused before
+  the event. The event's note names the change requested. It names a version only when it
+  confirms a version that the record already holds.
   In `GAMMA_REVIEW` and `CALIBRATION_BLOCKED` a new version must be confirmed in the same write.
+- **A re-key.** A re-key or merge of conditions is an evidence change for its destination.
+  When the latest version of the destination is confirmed, the re-key first adds a `set` row.
+  It is a new version with the same `alpha`, `source` and `reference`, set by the person who
+  re-keyed. The destination's factor is then missing until that version is confirmed. The
+  rows of the old id stay under it, and nothing is carried over. The state rules above are
+  those of a factor write: a re-key sends no event and no state refuses it
+  ([#1786](https://github.com/bioedca/tether/issues/1786)).
 
 The record does not change `/molecules.alpha` or `/settings/leakage`, and no formula changes.
 

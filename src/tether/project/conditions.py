@@ -62,6 +62,8 @@ if TYPE_CHECKING:
 
     import numpy as np
 
+    from tether.project.lock import LockInfo
+
 __all__ = [
     "UNCATEGORIZED_CLASS",
     "CategoryDifference",
@@ -711,6 +713,7 @@ def rekey_condition(
     labeler: str | None = None,
     reason: str = "",
     timestamp: str | None = None,
+    held: LockInfo | None = None,
 ) -> RekeyResult:
     """Transactionally re-key every molecule on ``from_condition_id`` → ``to_key`` (PRD §5.1).
 
@@ -735,6 +738,27 @@ def rekey_condition(
     correction into an empty destination (nothing collapses) needs no confirmation. Use
     [`preview_rekey`][] to inspect the effect (and ``is_merge``) beforehand.
 
+    **Serialized with the correction-state writers (#1770).** The re-key runs under the
+    transition lock of the project file
+    ([`send_event`][tether.project.correction_states.send_event] takes the same one), so it
+    never commits between the reads of a guard that a correction-state writer of another
+    thread holds and the event it sends: a confirmation of a bleedthrough factor
+    ([`tether.project.leakage_factors`][]), *calculate again*, a γ contributor decision or a
+    calibration window edit sees the conditions either before the re-key or after it. With
+    ``held``, the write also runs inside [`holding`][tether.project.lock.holding], so a lock
+    that changed hands since the handle took it refuses the write. Without ``held``, it runs
+    inside ``tether.project.lock.writing``, which makes the writer check of this process
+    inside the lock's guard, so a writer that took the lock while the re-key waited refuses
+    it.
+
+    **A re-key is an evidence change for the bleedthrough factors (#1770).** The factor
+    records of the old id stay under it, and nothing is carried over. A destination whose
+    latest factor version is confirmed, a merge target or an id that held molecules before,
+    gets a new version with the same value, source and reference, set by ``labeler``, before
+    the molecules move. Its factor then reads as missing until that version is confirmed
+    again ([`tether.project.leakage_factors`][]). A new id has no factor record, so it reads
+    as missing already.
+
     Parameters
     ----------
     path:
@@ -755,6 +779,10 @@ def rekey_condition(
         Free-text audit note (e.g. ``"filename mis-parse: Tbox→T-box"``).
     timestamp:
         Offset-aware ISO-8601 stamp; defaults to now (UTC). Validated before any write.
+    held:
+        The single-writer lock that the caller's handle holds
+        ([`Project.rekey_condition`][tether.project.core.Project.rekey_condition] passes its
+        own), or ``None`` for a caller that holds none.
 
     Returns
     -------
@@ -765,16 +793,18 @@ def rekey_condition(
     ------
     ValueError
         If ``from_condition_id`` is empty, ``to_key`` hashes back to it (a no-op
-        re-key), ``timestamp`` is not an offset-aware ISO-8601 string, or ``labeler``,
-        ``reason`` or ``timestamp`` contains a NUL character. Nothing is written.
+        re-key), ``timestamp`` is not an offset-aware ISO-8601 string, ``labeler``,
+        ``reason`` or ``timestamp`` contains a NUL character, or the destination's factor
+        needs a new version and ``labeler`` is blank or not valid text. Nothing is written.
     KeyError
         If no ``/molecules`` row carries ``from_condition_id`` (never a silent no-op).
     ConfirmationRequired
         If the operation is a merge and ``confirm`` is not ``True``.
+    tether.project.lock.LockedError
+        If ``held`` is given and the sidecar no longer carries its nonce, or ``held`` is
+        ``None`` and another writer holds the project's lock when the write starts. Nothing
+        is written.
     """
-    import h5py  # noqa: PLC0415
-    import numpy as np  # noqa: PLC0415
-
     from tether.project.labels import default_labeler  # noqa: PLC0415
 
     if not from_condition_id:
@@ -789,6 +819,29 @@ def rekey_condition(
     _refuse_nul_audit_text(labeler=labeler, reason=reason, timestamp=timestamp)
     path = Path(path)
 
+    from tether.project import correction_states, lock  # noqa: PLC0415
+
+    with correction_states._transition_lock(path):
+        # The writer check runs after the wait for the transition lock, inside the lock's guard.
+        guard = lock.writing(path) if held is None else lock.holding(path, held)
+        with guard:
+            return _rekey(path, from_condition_id, to_key, confirm, labeler, timestamp, reason)
+
+
+def _rekey(
+    path: Path,
+    from_condition_id: str,
+    to_key: ConditionKey,
+    confirm: bool,
+    labeler: str,
+    timestamp: str,
+    reason: str,
+) -> RekeyResult:
+    """Write the re-key that ``rekey_condition`` checked, under its locks."""
+    import h5py  # noqa: PLC0415
+    import numpy as np  # noqa: PLC0415
+
+    to_id = to_key.condition_id()
     with h5py.File(path, "r+") as f:
         mol_table = f[_MOLECULES][TABLE]
         data = mol_table[:]  # full structured copy (single read → single write-back)
@@ -806,6 +859,12 @@ def rekey_condition(
                 f"pass confirm=True to merge (PRD §5.1)"
             )
         event = _MERGE_EVENT if is_merge else _REKEY_EVENT
+
+        # 0) A confirmed bleedthrough factor of the destination is asked to be confirmed
+        #    again, before any molecule moves (#1770).
+        from tether.project.leakage_factors import _reconfirm_after_rekey  # noqa: PLC0415
+
+        _reconfirm_after_rekey(f, to_id, labeler=labeler, timestamp=timestamp)
 
         # 1) Destination /conditions row exists (from the corrected key) before any
         #    molecule references it — so the re-key never leaves a dangling reference.
