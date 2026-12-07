@@ -59,6 +59,8 @@ from pathlib import Path
 from types import TracebackType
 from typing import IO, TYPE_CHECKING, Any
 
+from tether.project.correction_states import AnalysisMode
+
 if TYPE_CHECKING:
     from tether.idealize.supervisor import ProbeResult, SidecarSupervision
 
@@ -74,6 +76,7 @@ __all__ = [
     "STATUS_NOT_REQUESTED",
     "STATUS_WARNING",
     "STATUS_DEFERRED",
+    "ANALYSIS_MODE_APPARENT",
     "POLICY_WARN",
     "POLICY_FAIL",
     "POLICIES",
@@ -103,6 +106,10 @@ STATUS_BLOCKED = "blocked"  #: an upstream stage did not complete, so this could
 STATUS_NOT_REQUESTED = "not-requested"  #: idealize when ``idealize=False``
 STATUS_WARNING = "warning"  #: a non-fatal issue (e.g. provenance stamping failed)
 STATUS_DEFERRED = "deferred"  #: idealize skipped this run — sidecar unavailable at startup
+
+#: The ``analysis_mode`` of a finished idealization's log record (#933): no fit applies the
+#: leakage factor α or γ, so each reads apparent E.
+ANALYSIS_MODE_APPARENT = AnalysisMode.APPARENT.value
 
 #: Statuses that count as "this stage is satisfied" for downstream gating + checkpoint.
 _OK_STATUSES = frozenset({STATUS_DONE, STATUS_SKIPPED})
@@ -449,8 +456,13 @@ class BatchLog:
         status: str,
         detail: str = "",
         error: str | None = None,
+        analysis_mode: str | None = None,
     ) -> dict[str, Any]:
-        """Record one stage transition; returns the stored record."""
+        """Record one stage transition; returns the stored record.
+
+        ``analysis_mode`` names the FRET efficiency that a finished idealization fitted
+        (#933): ``"apparent"`` today, since no fit applies the leakage factor α or γ.
+        """
         record: dict[str, Any] = {
             "movie": movie,
             "stage": stage,
@@ -459,6 +471,8 @@ class BatchLog:
         }
         if error is not None:
             record["error"] = error
+        if analysis_mode is not None:
+            record["analysis_mode"] = analysis_mode
         self.records.append(record)
         if self._fh is not None:
             self._fh.write(json.dumps(record) + "\n")
@@ -1270,7 +1284,13 @@ class _Recorder:
     movie_sha256: str | None = None
 
     def record(
-        self, stage: str, status: str, *, detail: str = "", error: str | None = None
+        self,
+        stage: str,
+        status: str,
+        *,
+        detail: str = "",
+        error: str | None = None,
+        analysis_mode: str | None = None,
     ) -> StageResult:
         sr = StageResult(stage=stage, status=status, detail=detail, error=error)
         self.stages[stage] = sr
@@ -1280,6 +1300,7 @@ class _Recorder:
             status=status,
             detail=detail,
             error=error,
+            analysis_mode=analysis_mode,
         )
         return sr
 
@@ -1916,7 +1937,12 @@ def _do_idealize(
             ownership_guard()
     except Exception as exc:  # SidecarError / RestartsExhausted / any lower-level failure
         return rec.record(STAGE_IDEALIZE, STATUS_FAILED, error=str(exc)).ok
-    return rec.record(STAGE_IDEALIZE, STATUS_DONE, detail=_idealize_detail(stored)).ok
+    return rec.record(
+        STAGE_IDEALIZE,
+        STATUS_DONE,
+        detail=_idealize_detail(stored),
+        analysis_mode=ANALYSIS_MODE_APPARENT,
+    ).ok
 
 
 # --- Every movie into one project (--into, #1151) ----------------------------

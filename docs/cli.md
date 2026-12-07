@@ -2526,6 +2526,10 @@ The warning is advisory. It does not change stdout or the exit code. A command t
 nothing, such as `tether idealize --stale-only` with no stale model, prints no warning. A
 `tether idealize` that fails prints none either, even when it refit a model before the failure.
 
+`tether batch` also writes the mode into its JSONL structured log. The record of each
+idealization that finished carries `"analysis_mode": "apparent"`. A skipped, failed or deferred
+idealization fitted nothing in that run, so its record has no mode.
+
 `tether run` prints the warning once, as soon as a step that idealizes ends. That is an
 `idealize` step that finished, or a `batch` step that idealizes and was not deferred. A failed
 `batch` step counts, because it may have idealized a movie before it failed. A step skipped as
