@@ -1595,8 +1595,8 @@ def render_transition_density(
         ax.plot([lo, hi], [lo, hi], color="w", lw=0.8, ls=":", alpha=0.7)
         ax.set_xlim(d.signal_range)
         ax.set_ylim(d.signal_range)
-        ax.set_xlabel("Initial $E$")
-        ax.set_ylabel("Final $E$")
+        ax.set_xlabel("Initial apparent $E$")
+        ax.set_ylabel("Final apparent $E$")
         ax.set_aspect("equal")
         ax.set_title(_drawn(label))
         ax.annotate(
@@ -1681,8 +1681,8 @@ def _one_transition_density(
     ax.plot([lo, hi], [lo, hi], color="w", lw=0.8, ls=":", alpha=0.7)
     ax.set_xlim(counts_tdp.signal_range)
     ax.set_ylim(counts_tdp.signal_range)
-    ax.set_xlabel("Initial $E$")
-    ax.set_ylabel("Final $E$")
+    ax.set_xlabel("Initial apparent $E$")
+    ax.set_ylabel("Final apparent $E$")
     ax.set_aspect("equal")
     ax.set_title(title)
     ax.annotate(
@@ -1805,7 +1805,7 @@ def render_dwell_survival(
             label=f"{_drawn(label)} · state {a.state} (N = {a.n_molecules})",
         )
         handles.append(points)
-        note = f"{_drawn(label)}: {a.n_dwells} dwells · level {a.level:.2f}"
+        note = f"{_drawn(label)}: {a.n_dwells} dwells · apparent E level {a.level:.2f}"
         if ok and a.fit is not None:
             fit = a.fit
             (curve,) = ax.semilogy(
@@ -1900,7 +1900,8 @@ def _one_dwell_survival(
     ax.set_title(heading)
     ax.legend(loc="upper right", fontsize=8, frameon=False)
     ax.annotate(
-        f"{analysis.n_dwells} dwells · N = {analysis.n_molecules} · level {analysis.level:.2f}",
+        f"{analysis.n_dwells} dwells · N = {analysis.n_molecules}"
+        f" · apparent E level {analysis.level:.2f}",
         xy=(0.03, 0.03),
         xycoords="axes fraction",
         ha="left",
@@ -3223,7 +3224,7 @@ def render_state_number_elbow(
         ax.set_xticks(sorted(probed))
         _series_legend(ax, handles, loc="upper right", fontsize=8, frameon=False)
     ax.set_xlabel("Number of clusters $k$")
-    ax.set_ylabel("Within-cluster RMSE of $E$")
+    ax.set_ylabel("Within-cluster RMSE of apparent $E$")
     ax.set_title(title)
     notes.append("The elbow is a hint; the HMM state count is of record")
     ax.annotate(
@@ -3279,7 +3280,7 @@ def _one_state_number_elbow(
     else:
         note = "No elbow (fewer than three k, or a flat curve)"
     ax.set_xlabel("Number of clusters $k$")
-    ax.set_ylabel("Within-cluster RMSE of $E$")
+    ax.set_ylabel("Within-cluster RMSE of apparent $E$")
     ax.set_title(title)
     if ks.size:
         ax.legend(loc="upper right", fontsize=8, frameon=False)
@@ -3622,7 +3623,7 @@ def _successive_panel(
     ax.set_ylim(lo, hi)
     ax.set_aspect("equal")
     ax.set_xlabel("Apparent FRET efficiency $E$ at frame $i$")
-    ax.set_ylabel("$E$ at frame $i + 1$")
+    ax.set_ylabel("Apparent FRET efficiency $E$ at frame $i + 1$")
     ax.annotate(
         f"{_count(cloud.n_pairs, 'pair')} · N = {cloud.n_molecules}"
         f" · {_count(cloud.n_centroids, 'centroid')}",

@@ -96,6 +96,7 @@ if TYPE_CHECKING:
     from tether.project.readiness import ProjectReadiness
     from tether.project.summary import CurationCounts, ProjectSummary
     from tether.services.import_movies import ImportedMovie
+    from tether.services.recipe import StepOutcome
 
 
 #: The attribute of the parsed namespace that names the extraction flags given on the
@@ -175,6 +176,19 @@ def _warn_conflict_copies(project_path: str | os.PathLike[str]) -> None:
         from tether.project.batch import _printable  # noqa: PLC0415, PLC2701 - one escaping rule
 
         print(_printable(f"  warning: {warning}."), file=sys.stderr)
+
+
+def _warn_apparent_e() -> None:
+    """Print the apparent-E warning on stderr, after a command analyzed apparent E (#933).
+
+    It is the sentence of [`tether.services.notices.apparent_e_warning`][], which the Analyze
+    section shows above each plot of apparent E: no command applies the leakage factor α or
+    γ to what it fits or summarizes. Here it names the guide's file, where the application
+    links its page. Advisory only: stdout and the exit code are unchanged.
+    """
+    from tether.services.notices import apparent_e_warning
+
+    print(f"  warning: {apparent_e_warning()}.", file=sys.stderr)
 
 
 #: The ``--frame-steps`` help text of ``extract``, ``reextract`` and ``batch`` (#1435).
@@ -1076,6 +1090,16 @@ def _batch_request(args: argparse.Namespace) -> BatchRequest:
     )
 
 
+def _idealized_any(summary: BatchSummary) -> bool:
+    """Whether a batch run idealized at least one movie: fitted states on apparent E (#933)."""
+    from tether.project.batch import STAGE_IDEALIZE, STATUS_DONE  # noqa: PLC0415
+
+    return any(
+        (stage := r.stages.get(STAGE_IDEALIZE)) is not None and stage.status == STATUS_DONE
+        for r in summary.results
+    )
+
+
 def _run_batch(args: argparse.Namespace) -> int:
     """Handle ``tether batch``; exit 2 if it refused to start, 1 if it or a stage failed.
 
@@ -1111,6 +1135,8 @@ def _run_batch(args: argparse.Namespace) -> int:
     # do not name them.
     for movie_result in result.summary.results:
         _warn_conflict_copies(movie_result.job.output_path)
+    if _idealized_any(result.summary):
+        _warn_apparent_e()
     print(f"  structured log: {result.log_path}", file=sys.stderr)
     return code
 
@@ -1578,6 +1604,8 @@ def _run_idealize(args: argparse.Namespace) -> int:
         print(f"tether idealize: {exc}", file=sys.stderr)
         return 1
     print(_format_idealize(result))
+    if result.fitted is not None or any(r.refit is not None for r in result.refits):
+        _warn_apparent_e()
     return 0
 
 
@@ -1864,6 +1892,26 @@ def _print_stop(args: argparse.Namespace, stop: object) -> None:
     print(f"  continue: {_command_line('tether', 'run', args.recipe, '--resume')}", file=sys.stderr)
 
 
+def _step_idealized(request: object | None, outcome: StepOutcome) -> bool:
+    """Whether a step of a recipe idealized in this run, fitting states on apparent E (#933).
+
+    That is an ``idealize`` step that finished, or a ``batch`` step that idealizes and was not
+    deferred, whether it finished or failed: a batch that failed may have idealized a movie
+    first. A step skipped as done before ran in an earlier run, which printed the warning
+    then.
+    """
+    if request is None:
+        return False
+    if outcome.command == "idealize":
+        return outcome.state == "done"
+    return (
+        outcome.command == "batch"
+        and bool(getattr(request, "idealize", False))
+        and outcome.state in {"done", "failed"}
+        and not outcome.deferred
+    )
+
+
 def _run_recipe(args: argparse.Namespace) -> int:
     """Handle ``tether run``: ``0``, ``1`` failed, ``2`` refused, ``3`` deferred, ``4`` stop."""
     from tether.services.recipe import (  # noqa: PLC0415
@@ -1880,10 +1928,17 @@ def _run_recipe(args: argparse.Namespace) -> int:
                 print(line)
             return 0
         total = len(recipe.steps)
+        requests = {step.number: step.request for step in recipe.steps}
+        warned = False
 
-        def report(outcome: object) -> None:
+        def report(outcome: StepOutcome) -> None:
+            nonlocal warned
             text = f"step {outcome.number}/{total} {outcome.command}: {outcome.state}"
             print(text + (f": {outcome.message}" if outcome.message else ""))
+            # Once a run, as soon as a step idealized: a run stopped later still warned.
+            if not warned and _step_idealized(requests.get(outcome.number), outcome):
+                warned = True
+                _warn_apparent_e()
 
         result = run_recipe(recipe, resume=args.resume, progress=report)
     except RecipeError as exc:

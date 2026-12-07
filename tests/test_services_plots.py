@@ -255,3 +255,29 @@ def test_the_presets_are_the_one_click_selections_of_the_project(modelled) -> No
     for groups in presets.values():
         assert sum(s.n_molecules for s in groups) == len(keys)
     assert plots.idealization_models(path) == [MODEL]
+
+
+# --- apparent E (#933) ----------------------------------------------------------
+
+
+def test_the_plots_of_e_are_every_plot_but_the_four_that_draw_no_e() -> None:
+    no_e = {
+        "population_cross_correlation",
+        "population_anticorrelation_events",
+        "population_transition_prob_histogram",
+        "population_state_number",
+    }
+    assert SIXTEEN - no_e == plots.APPARENT_E_PLOTS
+
+
+@pytest.mark.parametrize("plot_id", [spec.id for spec in PLOTS])
+def test_each_value_of_e_a_figure_names_is_called_apparent(modelled, plot_id) -> None:
+    # #933: no population function applies α or γ, so every E a figure names is apparent E
+    # and says so; exactly the plots of APPARENT_E_PLOTS name one.
+    path, keys = modelled
+    for series in ([PlotSeries(ALL_MOLECULES, None)], _two(path, keys)):
+        outcome = compose_plot(path, plot_id, series, model_name=MODEL)
+        assert outcome.drawn, outcome.missing
+        named = [t for t in _texts(outcome.figure) if "$E$" in t or " E " in f" {t} "]
+        assert bool(named) == (plot_id in plots.APPARENT_E_PLOTS), (plot_id, named)
+        assert all("apparent" in t.lower() for t in named), (plot_id, named)

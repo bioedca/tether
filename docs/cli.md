@@ -1124,11 +1124,13 @@ plain text with no cursor control. So a redirected stderr or the log file of a s
 the same as a terminal.
 
 **stdout does not change at any level.** It holds only the end-of-run summary and its
-`Exit code` line. So a script that reads stdout is not affected. Two lines on stderr do not
+`Exit code` line. So a script that reads stdout is not affected. These lines on stderr do not
 depend on the level:
 
 - the `structured log:` path at the end,
-- a failed stage, which Python's logging prints as `movie · stage: failed — reason`.
+- a failed stage, which Python's logging prints as `movie · stage: failed — reason`,
+- the [apparent-E warning](#the-apparent-e-warning), just before the log's path, when the run
+  idealized a movie.
 
 ### How policy `fail` behaves on resume
 
@@ -2010,6 +2012,9 @@ The corrections stage also names the correction state of the project
 3. the first stale stage,
 4. the first stage that is not ready.
 
+Once curation is ready, the corrections come before a stale stage after them, such as a
+stale fit. A fit made before the corrections apply goes stale again when they do.
+
 A stage that is not available is never the next step. The step for a stale fit is
 `tether idealize PROJECT --stale-only`. A fit imported from standalone tMAVEN is the exception,
 because that command never refits it. For such a fit, the step is to give its molecules to tMAVEN
@@ -2101,6 +2106,9 @@ project can come from `tether extract`, or be one that you curated or corrected 
 frame. Tether stores it in the project as an idealization model. With `--stale-only`, the command
 refits each model whose inputs changed after its fit. [Idealize traces into FRET
 states](how-to/idealize.md) explains the methods and what to do with the result.
+
+The fit reads apparent E, so the command prints the
+[apparent-E warning](#the-apparent-e-warning) on stderr.
 
 ```text
 tether idealize [-h] [--method {vbconhmm,ebhmm}] [--nstates N | --nstates-grid LIST]
@@ -2339,7 +2347,8 @@ Exported 455 molecule(s) -> tables/movie_011.csv
 
 Write one CSV row per molecule: the stored per-molecule fields and the apparent-E summary
 ([Molecule-table CSV](reference/exports.md#1-molecule-table-csv)). The table includes rejected
-molecules, with `reject` in the `curation_label` column.
+molecules, with `reject` in the `curation_label` column. The command prints the
+[apparent-E warning](#the-apparent-e-warning) on stderr.
 
 ```text
 tether export table [-h] -o OUTPUT [--overwrite]
@@ -2523,6 +2532,42 @@ The match is by file name only. So Tether also lists a project that you named
 `movie-donoronly.tether` on purpose, and you can ignore the line for it. The application shows
 the same text in the Browser when you open the project.
 
+## The apparent-E warning
+
+No `tether` command applies the leakage factor α or γ to what it fits or summarizes. So these
+commands read apparent E:
+
+- `tether idealize`, when it fits or refits a model,
+- `tether batch`, when it idealizes a movie,
+- `tether export table`, which writes the apparent-E summary,
+- `tether run`, when a step of the recipe idealizes in this run.
+
+Apparent E is not corrected for bleedthrough and γ, so its values cannot be compared between
+setups. After it finishes, each of these commands adds one warning line to stderr:
+
+```text
+  warning: This analysis reads apparent E, which is not corrected for bleedthrough (α) or γ, so its values cannot be compared between setups. From apparent E to corrected E: see docs/how-to/apply-corrections.md.
+```
+
+The warning is advisory. It does not change stdout or the exit code. A command that fitted
+nothing, such as `tether idealize --stale-only` with no stale model, prints no warning. A
+`tether idealize` that fails prints none either, even when it refit a model before the failure.
+
+`tether batch` also writes the mode into its JSONL structured log. The record of each
+idealization that finished carries `"analysis_mode": "apparent"`. A skipped, failed or deferred
+idealization fitted nothing in that run, so its record has no mode.
+
+`tether run` prints the warning once, as soon as a step that idealizes ends. That is an
+`idealize` step that finished, or a `batch` step that idealizes and was not deferred. A failed
+`batch` step counts, because it may have idealized a movie before it failed. A step skipped as
+done before does not count: the run that did it printed the warning.
+
+The Analyze section of the application shows the same sentence above each plot of apparent E,
+after the corrections too. It links the guide where the command line names its file. Its
+**Go to corrections** button opens Curate and correct.
+[Correct a dataset for leakage (α) and gamma (γ)](how-to/apply-corrections.md) leads from
+apparent E to corrected E.
+
 ## Service commands
 
 `tether extract`, `tether reextract`, `tether batch`, `tether import`, `tether idealize`,
@@ -2661,6 +2706,7 @@ The summary gives the detail for each movie and each stage. The JSONL structured
 writes to `<out-dir>/batch-log.jsonl` holds the same detail. stderr carries these lines:
 
 - the [progress lines](#progress-while-the-batch-runs), none with `--quiet`,
+- the [apparent-E warning](#the-apparent-e-warning), when the run idealized a movie,
 - the path of the log,
 - startup refusals.
 
