@@ -36,7 +36,14 @@ from tether.services.compositions import (
     SaveCompositionResult,
 )
 from tether.services.curation import LabelRejectRequest, LabelRejectResult
+from tether.services.deeplasi import DeepLasiImportRequest, DeepLasiImportResult
 from tether.services.extract import ExtractRequest, ExtractResult
+from tether.services.handoff import (
+    HandOffRequest,
+    HandOffResult,
+    ReturnLegRequest,
+    ReturnLegResult,
+)
 from tether.services.idealize import IdealizeRequest, IdealizeResult, SidecarUnavailable
 from tether.services.import_movies import ImportRequest, ImportResult
 from tether.services.maps import (
@@ -71,8 +78,12 @@ __all__ = [
     "BatchRequest",
     "BatchResult",
     "CommandFailed",
+    "DeepLasiImportRequest",
+    "DeepLasiImportResult",
     "ExtractRequest",
     "ExtractResult",
+    "HandOffRequest",
+    "HandOffResult",
     "IdealizeRequest",
     "IdealizeResult",
     "ImportRequest",
@@ -94,6 +105,8 @@ __all__ = [
     "Request",
     "RequestError",
     "RequestRefused",
+    "ReturnLegRequest",
+    "ReturnLegResult",
     "SaveCompositionRequest",
     "SaveCompositionResult",
     "ServiceCommand",

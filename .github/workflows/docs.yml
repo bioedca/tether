@@ -2,9 +2,11 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
 # docs — versioned documentation publishing (PRD §9 M9, NFR-PKG). The required
-# `docs-build` job in ci.yml builds the site with `mkdocs build --strict` on every
-# PR (the merge gate); THIS workflow only *publishes* the built site, versioned
-# with `mike`, to the `gh-pages` branch that GitHub Pages serves.
+# `docs-build` job in ci.yml builds the site with `python scripts/docs_prebuild.py
+# --build` (the step before the build, then `mkdocs build --strict`) on every PR
+# (the merge gate); THIS workflow only *publishes* the built site, versioned with
+# `mike`, to the `gh-pages` branch that GitHub Pages serves. It runs the same step
+# before `mike deploy`, which runs the build itself.
 #
 # NON-GATING BY CONSTRUCTION: it triggers ONLY on a published release and on manual
 # `workflow_dispatch` — never on pull_request/push/merge_group — so it never reports
@@ -105,15 +107,22 @@ jobs:
           fi
           echo "label=$label" >> "$GITHUB_OUTPUT"
           echo "Publishing docs version '$label' (from '$raw')."
+      # The three jobs that were MkDocs hooks, which Zensical does not run (ADR-0161, #1545):
+      # the citation head of CITATION.cff (#599), the served copy of schema/schema_frozen.json
+      # (#612) and the release source links (#600). The step rewrites the pages of this
+      # checkout in place, and the runner discards the checkout after the job.
+      - name: Prepare the docs build (citation head, served schema, source links)
+        env:
+          # The tag this run checked out and builds from (release.yml dispatches with
+          # `--ref "$TAG"`; a Release event runs on its tag too). scripts/docs_prebuild.py
+          # points every `blob/main` source link at it, so the 1.0 docs link the 1.0 code
+          # (#600). A run from a branch -- the `dev` deployment from main -- sets it empty,
+          # and the links stay on main. A value that is not a release tag stops the job here.
+          TETHER_DOCS_SOURCE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+        run: python scripts/docs_prebuild.py
       - name: Publish versioned docs (mike -> gh-pages)
         env:
           VERSION_LABEL: ${{ steps.ver.outputs.label }}
-          # The tag this run checked out and builds from (release.yml dispatches with
-          # `--ref "$TAG"`; a Release event runs on its tag too). scripts/mkdocs_hooks.py
-          # points every `blob/main` source link at it, so the 1.0 docs link the 1.0 code
-          # (#600). A run from a branch -- the `dev` deployment from main -- sets it empty,
-          # and the links stay on main.
-          TETHER_DOCS_SOURCE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
         run: |
           set -euo pipefail
           mike deploy --push --update-aliases "$VERSION_LABEL" latest

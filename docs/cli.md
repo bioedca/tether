@@ -23,6 +23,9 @@ The command line has these subcommands:
 | [`tether approve`](#tether-approve) | Records that a person approved a step. |
 | [`tether save-composition`](#tether-save-composition) | Saves a plot composition of the plot builder to a file. |
 | [`tether open-composition`](#tether-open-composition) | Reads a saved plot composition and names each series that cannot be found. |
+| [`tether hand-off`](#tether-hand-off) | Writes the molecules of a project to an SMD file for the standalone tMAVEN window. |
+| [`tether return-leg`](#tether-return-leg) | Reads what the SMD file that tMAVEN saved changes, and writes the changes that you name. |
+| [`tether deeplasi-import`](#tether-deeplasi-import) | Makes a project from a folder of Deep-LASI files, without re-extraction. |
 | [`tether label reject`](#tether-label-reject) | Rejects a molecule with a reason, or gives its reject another reason. |
 | [`tether info`](#tether-info) | Reads projects and prints a summary. It changes nothing. |
 | [`tether status`](#tether-status) | Reads a project and prints which steps are complete, which are stale and what to do next. |
@@ -1599,13 +1602,13 @@ tether run [-h] [--dry-run] [--resume] recipe
 as a job stored in the project that the step writes:
 
 - the `output` of `extract`,
-- the `project` of `reextract`, of `idealize` and of `map`,
+- the `project` of `reextract`, of `idealize`, of `map` and of `return-leg`,
 - the `into` of `batch`.
 
 The one part of the job names the recipe by the SHA-256 of its text, and the step by its number.
 Tether also records progress in its per-user state, for the path and the contents of the recipe.
 This includes the successful steps that write no single project, such as `map` without
-`project`, or `batch` without `into`. The run stops at the first failed step. A count-only extraction records progress
+`project`, `batch` without `into`, `hand-off` and `deeplasi-import`. The run stops at the first failed step. A count-only extraction records progress
 in the recipe checkpoint, and does not change the named project.
 
 **How `--resume` continues.** A run without `--resume` starts a new checkpoint. `--resume` tries
@@ -1805,6 +1808,153 @@ series out of the layer list and never draws it.
   what is missing.
 - `2`: Tether refused the file. It cannot be read, it is not a plot composition, or it is of a
   format version that this Tether does not read.
+
+## `tether hand-off`
+
+Write the molecules of a project to an SMD file that the standalone tMAVEN window opens. The file
+holds the intensity traces of each molecule, its analysis window and its class. **Hand-off → Hand
+to tMAVEN…** in the application runs the same function. Tether reads the project and changes
+nothing in it.
+
+```text
+tether hand-off [-h] -o SMD [--molecule KEY] [--overwrite] project
+```
+
+| Argument | Default | Meaning |
+|---|---|---|
+| `project` | required | The `.tether` project to hand off. |
+| `-o SMD`, `--output SMD` | required | The SMD file to write, an `.hdf5` file. |
+| `--molecule KEY` | every molecule | A `molecule_key` to hand off. Give it once for each molecule, in the order of the rows of the file. |
+| `--overwrite` | off | Write into an SMD file that exists. Tether replaces its `dataset` group. |
+
+The SMD file holds the corrected intensities, which are the background-subtracted traces. The class
+of each molecule is the number of its category on the list of its condition. A category that is
+not on that list goes out as class `0`, and Tether counts these molecules in its output.
+
+**Exit codes:**
+
+- `0`: Tether wrote the file.
+- `1`: the write failed.
+- `2`: Tether refused before any write. The project cannot be found or does not open as a
+  project, or the file exists and `--overwrite` is not given. Or the file is a `.tether` project,
+  even with `--overwrite`. Or a `molecule_key` is not in the project, or the project has no
+  molecules.
+
+### Example — hand off a project
+
+```console
+$ tether hand-off exp.tether -o exp-tmaven.hdf5
+exp-tmaven.hdf5: 212 molecule(s) of exp.tether, corrected intensities
+```
+
+## `tether return-leg`
+
+Read the SMD file that standalone tMAVEN saved, and match each returning trace to its molecule by
+its intensities. Print each change of an analysis window and of a class, and the returning model.
+With `--apply`, write the changes that you name. **Hand-off → Import return leg…** in the
+application runs the same functions. There, you accept each change in a prompt.
+
+```text
+tether return-leg [-h] [--model MODEL] [--model-name NAME] [--apply] [--windows ID]
+                  [--classes ID] [--idealization]
+                  project smd
+```
+
+| Argument | Default | Meaning |
+|---|---|---|
+| `project` | required | The `.tether` project that the molecules were handed off from. |
+| `smd` | required | The SMD file that tMAVEN saved, an `.hdf5` file. |
+| `--model MODEL` | none | The tMAVEN model file that came back with the SMD file. |
+| `--model-name NAME` | `tmaven-import` | The name of the idealization that `--idealization` writes. |
+| `--apply` | off | Write the changes that `--windows`, `--classes` and `--idealization` name (note 1). |
+| `--windows ID` | none | A `molecule_id` whose window change to write, or `all`. Give it once for each molecule. |
+| `--classes ID` | none | A `molecule_id` whose class change to write, or `all`. Give it once for each molecule. |
+| `--idealization` | off | Write the model of `--model` as a new idealization of the project (note 2). |
+
+1. Without `--apply`, Tether only reads. With `--apply`, it takes the writer lock of the project
+   and reads the return leg again under the lock. Then it writes what you named. A `molecule_id`
+   that has no change of that kind is refused, and Tether writes nothing.
+2. Tether never replaces an idealization. A name that the project already holds is refused. Give
+   another with `--model-name`. A trace that tMAVEN did not fit is left out of the model.
+
+Tether matches by intensity, not by the row order of the file. The tMAVEN window can drop or
+reorder rows. A row that matches no molecule is reported and never guessed. A window change makes the
+idealizations of that molecule stale. A class that is not on the list of the condition is shown,
+and Tether does not write it.
+
+**Exit codes:**
+
+- `0`: Tether read the return leg, and with `--apply` wrote what you named.
+- `1`: the return leg could not be read, or the write failed. Another writer holds the project,
+  for example.
+- `2`: Tether refused before any write. A file cannot be found, or a change is named without
+  `--apply`, or `--apply` names no change. Or `--idealization` has no `--model`, or a name or a
+  `molecule_id` is refused.
+
+### Example — read a return leg, then write one window change
+
+```console
+$ tether return-leg exp.tether exp-tmaven.hdf5
+exp-tmaven.hdf5: 212 returning trace(s) matched to molecules of exp.tether
+  window mol-3f2a9c1e0b7d4a5e8f6c2b1a0d9e8f7c: frames 0-1200 -> 0-845
+nothing written; name the changes with --windows, --classes or --idealization and pass --apply
+$ tether return-leg exp.tether exp-tmaven.hdf5 --apply --windows mol-3f2a9c1e0b7d4a5e8f6c2b1a0d9e8f7c
+exp-tmaven.hdf5: 212 returning trace(s) matched to molecules of exp.tether
+  window mol-3f2a9c1e0b7d4a5e8f6c2b1a0d9e8f7c: frames 0-1200 -> 0-845
+written: 1 window(s), 0 class(es)
+  stale: the idealizations of 1 molecule(s) whose window changed
+```
+
+## `tether deeplasi-import`
+
+Make a project from a folder of Deep-LASI files, without re-extraction. **Import → Deep-LASI
+bundle…** in the application runs the same functions through its wizard. The command takes the
+plan that the wizard proposes before you change it.
+[Compatibility](compatibility.md) tells what each legacy file holds.
+
+```text
+tether deeplasi-import [-h] -o PROJECT [--recursive] [--overwrite] folder
+```
+
+| Argument | Default | Meaning |
+|---|---|---|
+| `folder` | required | The folder of Deep-LASI files. |
+| `-o PROJECT`, `--output PROJECT` | required | The `.tether` project that the reconstructions go into. |
+| `--recursive` | off | Read the sub-folders too. |
+| `--overwrite` | off | Replace a project that exists. Tether refuses a project that another writer has open. |
+
+Tether groups the files of the folder into acquisitions by their names. Then it imports each
+acquisition in one of two ways:
+
+- **Reconstructed**, when the acquisition has a movie and a `.mat`. Tether reads the traces from
+  the `.mat` and hashes the movie. It reads the coordinates from the `.tdat` when there is one,
+  else from the `.mat`. The first reconstruction makes the project, and each later one adds its
+  movie to it.
+- **Analysis-only**, when the acquisition has an SMD or a `.txt` but cannot be reconstructed. It
+  has no coordinates to add to the project, so Tether writes `KEY.tether` beside the project.
+  `KEY` is the name of the acquisition.
+
+An acquisition that neither way can take is skipped, and the output names what it lacks. If one
+acquisition fails, Tether goes on with the next one. A failed acquisition leaves the project as it
+was before it.
+
+**Exit codes:**
+
+- `0`: Tether imported every acquisition that it can import.
+- `1`: at least one acquisition failed. The output names each one and why.
+- `2`: Tether refused before any write. The folder cannot be read, or no acquisition in it can
+  be imported. Or a project exists and `--overwrite` is not given, or an analysis-only
+  acquisition would write the project itself. Or two analysis-only acquisitions would write
+  names that differ only in case, which are one file on Windows and macOS.
+
+### Example — a folder of two acquisitions
+
+```console
+$ tether deeplasi-import deeplasi-run/ -o run.tether
+deeplasi-run: 2 acquisition(s) imported, 0 failed, 0 skipped
+  Bla_UCKOPSB_T-box_35pM_tRNA_600nM_010: reconstructed into run.tether, 18 molecule(s), .mat coordinates
+  Bla_UCKOPSB_T-box_35pM_tRNA_600nM_011: appended to run.tether, 18 molecule(s), .mat coordinates
+```
 
 ## `tether label reject`
 
@@ -2566,7 +2716,9 @@ project that a command opened at these times:
 - after `tether batch` finishes,
 - after `tether import`, when at least one of its movies is in the project, added or already
   there,
-- when `tether info`, `tether metadata`, `tether status` or `tether export` reads a project.
+- after `tether deeplasi-import` writes its projects,
+- when `tether info`, `tether metadata`, `tether status`, `tether export`, `tether hand-off` or
+  `tether return-leg` reads a project.
 
 It looks for files beside the project in the two documented naming forms:
 `<stem>-<COMPUTERNAME>.tether` and `<stem> (<...>).tether`. A match adds one warning line to
@@ -2629,11 +2781,11 @@ apparent E to corrected E.
 ## Service commands
 
 `tether extract`, `tether reextract`, `tether batch`, `tether import`, `tether idealize`,
-`tether map create`,
-`tether map check`, `tether map show`, `tether approve`, `tether save-composition`,
-`tether open-composition` and `tether label reject` are each the
-command-line route of one *service command*
-([ADR-0100](adr/0100-service-commands-are-the-one-way-to-run-an-action.md)). A service command
+`tether map create`, `tether map check` and `tether map show` are each the command-line route
+of one *service command*
+([ADR-0100](adr/0100-service-commands-are-the-one-way-to-run-an-action.md)). So are
+`tether approve`, `tether save-composition`, `tether open-composition`, `tether hand-off`,
+`tether return-leg`, `tether deeplasi-import` and `tether label reject`. A service command
 is the one implementation of an action ([why](#why-the-command-line-runs-service-commands)). The
 command line only reads your options into the *request* of the command, runs the command and
 prints the result.
@@ -2654,6 +2806,9 @@ The table comes from the registry in `tether.services.registry`. A test fails if
 | `tether approve` | `tether.services.approve.ApproveRequest` (version 1) | `tether.services.approve.ApproveResult` | record that a person approved a step that needs a person |
 | `tether save-composition` | `tether.services.compositions.SaveCompositionRequest` (version 1) | `tether.services.compositions.SaveCompositionResult` | save a plot composition of the plot builder to a file (no trace data) |
 | `tether open-composition` | `tether.services.compositions.OpenCompositionRequest` (version 1) | `tether.services.compositions.OpenCompositionResult` | open a saved plot composition and name each series that cannot be found |
+| `tether hand-off` | `tether.services.handoff.HandOffRequest` (version 1) | `tether.services.handoff.HandOffResult` | write the molecules of a .tether project to an SMD file for standalone tMAVEN |
+| `tether return-leg` | `tether.services.handoff.ReturnLegRequest` (version 1) | `tether.services.handoff.ReturnLegResult` | read what a tMAVEN return leg changes, and write the changes a person names |
+| `tether deeplasi-import` | `tether.services.deeplasi.DeepLasiImportRequest` (version 1) | `tether.services.deeplasi.DeepLasiImportResult` | import the Deep-LASI acquisitions of a folder into a .tether project |
 | `tether label reject` | `tether.services.curation.LabelRejectRequest` (version 1) | `tether.services.curation.LabelRejectResult` | reject a molecule of a .tether project with a reason, or give its reject another |
 <!-- service-commands:end -->
 
