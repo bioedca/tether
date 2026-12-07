@@ -142,6 +142,30 @@ def test_one_failed_condition_of_two_is_due_and_named(tmp_path) -> None:
     assert svc.correction_conditions(project.path) == ("cond-a", "cond-b")
 
 
+def test_a_pass_scoped_to_one_movie_fails_every_molecule_only_if_every_condition_fails(
+    tmp_path,
+) -> None:
+    # An appended acquisition (movie m2) without usable factors beside a corrected condition.
+    project = _store(
+        tmp_path,
+        alpha=[0.1, 0.1, NAN, NAN],
+        gamma=[1.2, 1.2, NAN, NAN],
+        conditions=["cond-a", "cond-a", "cond-b", "cond-b"],
+    )
+    with h5py.File(project.path, "r+") as f:
+        table = f["molecules"]["table"][:]
+        table["movie_id"][2:] = "m2"
+        f["molecules"]["table"][:] = table
+    compute_corrected_fret(project.path)
+    summary = compute_corrected_fret(project.path, movie_id="m2")
+    assert summary.total_failure  # of the molecules of m2 only
+
+    failure = svc.correction_failure(project.path)
+
+    assert failure.conditions == ("cond-b",)
+    assert failure.every_molecule is False
+
+
 def test_calibration_blocked_is_due_without_a_recorded_failure(tmp_path) -> None:
     project = _store(tmp_path, alpha=[0.1] * 4, gamma=[NAN] * 4)
     cs.send_event(project, cs.CorrectionEvent.INSUFFICIENT_EVIDENCE, ME)

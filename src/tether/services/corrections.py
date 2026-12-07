@@ -285,7 +285,10 @@ def _text(value: object) -> str:
 def _failed_conditions(path: str | PathLike[str]) -> tuple[tuple[str, ...], bool, str]:
     """Return what the last pass recorded: the failed conditions, every molecule, its time.
 
-    A pass that kept apparent E by choice, or examined no molecule, records no failure. A
+    A pass that kept apparent E by choice, or examined no molecule, records no failure. The
+    failure is of every molecule when every condition the stamp records failed: a pass
+    scoped to one movie, as for an appended acquisition, stamps its own molecules alone in
+    ``total_failure``, while the records it carries keep the other conditions' outcome. A
     pass from before #624 records no conditions; its failure is then of every molecule, and
     of the conditions of the molecules it examined.
     """
@@ -301,16 +304,14 @@ def _failed_conditions(path: str | PathLike[str]) -> tuple[tuple[str, ...], bool
         created = _text(attrs.get("created_utc", ""))
         if bool(attrs.get("apparent_e_only", False)) or int(attrs.get("n_molecules", 0)) <= 0:
             return (), False, created
-        every = bool(attrs.get("total_failure", False))
+        stamped_failure = bool(attrs.get("total_failure", False))
         recorded = read_conditions(stamp)
     if recorded is None:
-        return (correction_conditions(path) if every else ()), every, created
-    failed = tuple(
-        str(c["condition_id"])
-        for c in recorded
-        if c.get("total_failure") and int(c.get("n_molecules", 0) or 0) > 0
-    )
-    return failed, every, created
+        failed = correction_conditions(path) if stamped_failure else ()
+        return failed, stamped_failure, created
+    examined = [c for c in recorded if int(c.get("n_molecules", 0) or 0) > 0]
+    failed = tuple(str(c["condition_id"]) for c in examined if c.get("total_failure"))
+    return failed, bool(examined) and len(failed) == len(examined), created
 
 
 def correction_failure(path: str | PathLike[str]) -> CorrectionFailure | None:
