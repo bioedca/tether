@@ -4,8 +4,9 @@
 
 Qt-free: [`correction_failure`][tether.services.corrections.correction_failure] decides when
 the banner of the window is due, and
-[`apply_override`][tether.services.corrections.apply_override] is its manual recovery, an
-event of G03 followed by the pass with the override. Each test reads the real ``.tether``.
+[`apply_override`][tether.services.corrections.apply_override] is its manual recovery, the
+pass with the override and the events of G03 that record it, published together. Each test
+reads the real ``.tether``.
 """
 
 from __future__ import annotations
@@ -336,26 +337,92 @@ def _broken_pass(monkeypatch) -> None:
     monkeypatch.setattr(correct, "compute_corrected_fret", broken)
 
 
-def test_a_failed_pass_leaves_the_project_blocked_and_the_entry_offered(
-    failed, monkeypatch
-) -> None:
+def test_a_failed_pass_changes_nothing_and_the_entry_is_offered_again(failed, monkeypatch) -> None:
     _broken_pass(monkeypatch)
     cond = _condition(failed.path)
+    before = failed.path.read_bytes()
 
     with pytest.raises(OSError, match="disk full"):
         svc.apply_override(failed, condition_id=cond, alpha=0.08, gamma=1.3, source=SOURCE)
 
-    # Only the move to the blocked state is on record: no row claims the unapplied factor.
-    assert _events(failed.path) == [
-        ("GAMMA_REVIEW", "insufficient evidence", "CALIBRATION_BLOCKED"),
-    ]
-    assert set(_methods(failed.path)) == {METHOD_APPARENT_UNAVAILABLE}
+    # The events and the pass publish together: none of them is on record.
+    assert failed.path.read_bytes() == before
+    assert _events(failed.path) == []
     failure = svc.correction_failure(failed.path)
-    assert failure is not None and failure.state == "CALIBRATION_BLOCKED"
+    assert failure is not None and failure.state == "GAMMA_REVIEW"
     monkeypatch.undo()
     result = svc.apply_override(failed, condition_id=cond, alpha=0.08, gamma=1.3, source=SOURCE)
     assert result.state == "GAMMA_REVIEW"
     assert set(_methods(failed.path)) == {METHOD_MANUAL}
+
+
+def _failing_send(monkeypatch, event: str) -> None:
+    real = cs.send_event
+
+    def send(project, sent, *args, **kwargs):
+        if cs.CorrectionEvent(sent).value == event:
+            raise OSError("unable to lock file")
+        return real(project, sent, *args, **kwargs)
+
+    monkeypatch.setattr(cs, "send_event", send)
+
+
+def test_an_event_that_fails_after_the_pass_publishes_nothing(tmp_path, monkeypatch) -> None:
+    # The last condition in apparent E, in BLEEDTHROUGH_REQUIRED: the event is its only way out.
+    project = _store(tmp_path, alpha=[NAN] * 4, gamma=[NAN] * 4, factors=False)
+    cs.send_event(project, cs.CorrectionEvent.FINISH_INITIAL_CURATION, ME)
+    compute_corrected_fret(project.path)
+    cond = _condition(project.path)
+    before = project.path.read_bytes()
+    _failing_send(monkeypatch, "confirm bleedthrough factor")
+
+    with pytest.raises(OSError, match="unable to lock file"):
+        svc.apply_override(project, condition_id=cond, alpha=0.07, gamma=1.3, source=SOURCE)
+
+    # No molecule carries the values, so the entry is offered again and succeeds.
+    assert project.path.read_bytes() == before
+    assert svc.correction_failure(project.path).state == "BLEEDTHROUGH_REQUIRED"
+    monkeypatch.undo()
+    result = svc.apply_override(project, condition_id=cond, alpha=0.07, gamma=1.3, source=SOURCE)
+    assert result.state == "GAMMA_REVIEW"
+    assert set(_methods(project.path)) == {METHOD_MANUAL}
+
+
+def test_a_follow_up_that_fails_publishes_nothing(tmp_path, monkeypatch) -> None:
+    project = _store(tmp_path, alpha=[NAN] * 4, gamma=[NAN] * 4, conditions=["a", "a", "b", "b"])
+    compute_corrected_fret(project.path)
+    before = project.path.read_bytes()
+    real = cs.send_event
+    sent: list[str] = []
+
+    def send(project, event, *args, **kwargs):
+        sent.append(cs.CorrectionEvent(event).value)
+        if len(sent) == 3:  # the insufficient evidence that follows the override
+            raise OSError("unable to lock file")
+        return real(project, event, *args, **kwargs)
+
+    monkeypatch.setattr(cs, "send_event", send)
+
+    with pytest.raises(OSError, match="unable to lock file"):
+        svc.apply_override(project, condition_id="a", alpha=0.1, gamma=1.2, source=SOURCE)
+
+    assert sent == ["insufficient evidence", "sourced override", "insufficient evidence"]
+    assert project.path.read_bytes() == before
+
+
+def test_the_core_refuses_a_state_with_no_failure_to_recover_from(tmp_path) -> None:
+    from tether.project.correct import apply_sourced_override
+
+    project = _store(tmp_path, alpha=[0.1] * 4, gamma=[1.2] * 4, factors=False)
+    assert cs.read_correction_state(project.path).state.value == "APPARENT_REVIEW"
+    before = project.path.read_bytes()
+
+    with pytest.raises(cs.CorrectionTransitionError, match="APPARENT_REVIEW"):
+        apply_sourced_override(
+            project, condition_id=_condition(project.path), gamma=1.3, source=SOURCE, actor=ME
+        )
+
+    assert project.path.read_bytes() == before
 
 
 def test_a_failed_pass_in_calibration_blocked_leaves_it_blocked(tmp_path, monkeypatch) -> None:
@@ -412,8 +479,29 @@ def test_a_lock_that_changes_hands_before_the_publish_records_no_override(
             write_guard=stolen,
         )
 
-    assert [e for _, e, _ in _events(failed.path)] == ["insufficient evidence"]
+    assert _events(failed.path) == []
     assert set(_methods(failed.path)) == {METHOD_APPARENT_UNAVAILABLE}
+
+
+def test_a_lock_stolen_after_the_state_was_read_publishes_nothing(failed, monkeypatch) -> None:
+    from tether.project import lock
+
+    real = cs._held_nonce
+    calls: list[int] = []
+
+    def stolen_after_the_first(project):
+        calls.append(1)
+        return real(project) if len(calls) == 1 else "a successor's nonce"
+
+    monkeypatch.setattr(cs, "_held_nonce", stolen_after_the_first)
+    before = failed.path.read_bytes()
+
+    with pytest.raises(lock.LockedError):
+        svc.apply_override(
+            failed, condition_id=_condition(failed.path), alpha=0.08, gamma=1.3, source=SOURCE
+        )
+
+    assert failed.path.read_bytes() == before
 
 
 def test_a_project_without_the_writer_lock_is_refused_before_any_write(failed) -> None:
@@ -480,24 +568,6 @@ def test_a_confirmed_alpha_for_one_condition_leaves_the_other_blocked(tmp_path) 
     assert "leakage factor" in svc.override_refusal(
         project.path, condition_id="b", alpha=None, gamma=1.3, source=SOURCE
     )
-
-
-def test_a_failure_that_cannot_be_read_again_refuses(failed, monkeypatch) -> None:
-    calls = iter([None])
-    real = svc.override_refusal
-
-    def passes_then_gone(*args, **kwargs):
-        assert real(*args, **kwargs) is None
-        monkeypatch.setattr(svc, "correction_failure", lambda path: next(calls))
-        return None
-
-    monkeypatch.setattr(svc, "override_refusal", passes_then_gone)
-    before = failed.path.read_bytes()
-    with pytest.raises(RequestRefused, match="nothing failed"):
-        svc.apply_override(
-            failed, condition_id=_condition(failed.path), alpha=0.1, gamma=1.2, source=SOURCE
-        )
-    assert failed.path.read_bytes() == before
 
 
 # --- the donor-only marker -----------------------------------------------------------------

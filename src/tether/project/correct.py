@@ -82,6 +82,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import numpy as np
 
@@ -95,6 +96,10 @@ from tether.project._condition_scope import (
 )
 from tether.project._guarded_publish import guarded_project_write
 
+if TYPE_CHECKING:
+    from tether.project.core import Project
+    from tether.project.correction_states import Actor
+
 __all__ = [
     "METHOD_APPARENT_TOGGLE",
     "METHOD_APPARENT_UNAVAILABLE",
@@ -102,6 +107,7 @@ __all__ = [
     "METHOD_MANUAL",
     "ConditionCorrection",
     "CorrectionSummary",
+    "apply_sourced_override",
     "compute_corrected_fret",
 ]
 
@@ -458,6 +464,120 @@ def compute_corrected_fret(
         conditions=tuple(per_condition),
         override_condition_id=applied_target,
     )
+
+
+def apply_sourced_override(
+    project: Project,
+    *,
+    condition_id: str,
+    gamma: float,
+    source: str,
+    actor: Actor,
+    alpha: float | None = None,
+    note: str = "",
+    write_guard: Callable[[], None] | None = None,
+) -> CorrectionSummary:
+    """Apply a manual α and γ to one condition and record the sourced override, in one publish.
+
+    The manual recovery from a correction failure (#361). The pass with the override
+    ([`compute_corrected_fret`][] with ``alpha_override``, ``gamma_override`` and
+    ``condition_id``) and the G03 transitions that record it are written to one staged copy
+    of the project and published together, or not at all: no row claims a factor that no
+    molecule carries, and no applied factor is left without its row. The transitions, by
+    ``actor``, each with ``alpha``, ``gamma``, ``source`` and ``note`` in its row:
+
+    * CALIBRATION_BLOCKED sends *sourced override* (to GAMMA_REVIEW).
+    * GAMMA_REVIEW has no override edge, so it first sends *insufficient evidence*, the move
+      a withheld factor makes there (ADR-0158), then the override.
+    * BLEEDTHROUGH_REQUIRED sends *confirm bleedthrough factor* (to GAMMA_REVIEW).
+
+    While the pass leaves another condition with no corrected molecule, *insufficient
+    evidence* follows, naming it: the project has one correction state, blocked while any
+    condition's factor is withheld (ADR-0158).
+
+    ``project`` holds the single-writer lock: the publish is bound to its nonce and to the
+    caller's ``write_guard``, and the project's transitions in this process wait meanwhile.
+
+    Raises
+    ------
+    tether.project.correction_states.CorrectionTransitionError
+        If the correction state is none of the three, before anything is written.
+    tether.project.correction_states.CorrectionGuardError
+        If the values do not satisfy the transition's guard (γ valid and a ``source``; in
+        BLEEDTHROUGH_REQUIRED a finite ``alpha``): nothing is published.
+    ValueError
+        As [`compute_corrected_fret`][] raises it: nothing is published.
+    tether.project.lock.LockedError
+        If ``project`` does not hold the writer lock, before anything is written, or if the
+        lock changes hands before the publish.
+    """
+    from tether.project import correction_states as cs  # noqa: PLC0415
+    from tether.project import lock  # noqa: PLC0415
+
+    states = cs.CorrectionState
+    with cs._transition_lock(project.path):
+        state = cs.read_correction_state(project.path).state
+        if state not in {
+            states.CALIBRATION_BLOCKED,
+            states.GAMMA_REVIEW,
+            states.BLEEDTHROUGH_REQUIRED,
+        }:
+            raise cs.CorrectionTransitionError(
+                f"a sourced manual α and γ recover from a failure, not from the state {state}"
+            )
+        # The publish is bound to the writer lock held now, so the staged copy is used
+        # even when the caller gives no guard of its own.
+        epoch = cs._held_nonce(project)
+
+        def guard() -> None:
+            if cs._held_nonce(project) != epoch:
+                raise lock.LockedError(lock.read_lock(project.path), path=project.lock_path)
+            if write_guard is not None:
+                write_guard()
+
+        with guarded_project_write(project.path, write_guard=guard, label="override") as staged:
+            if state is states.GAMMA_REVIEW:
+                cs.send_event(
+                    project,
+                    cs.CorrectionEvent.INSUFFICIENT_EVIDENCE,
+                    actor,
+                    note="a condition stays in apparent E, so a sourced manual α and γ follow",
+                    into=staged,
+                )
+            # The stage nests: the pass writes into the staged copy in place.
+            summary = compute_corrected_fret(
+                staged,
+                alpha_override=alpha,
+                gamma_override=gamma,
+                condition_id=condition_id,
+                write_guard=guard,
+            )
+            event = (
+                cs.CorrectionEvent.CONFIRM_BLEEDTHROUGH
+                if state is states.BLEEDTHROUGH_REQUIRED
+                else cs.CorrectionEvent.OVERRIDE
+            )
+            cs.send_event(
+                project,
+                event,
+                actor,
+                alpha=alpha,
+                gamma=gamma,
+                source=source,
+                note=note,
+                into=staged,
+            )
+            withheld = [c.condition_id for c in summary.conditions if c.total_failure]
+            if withheld:
+                named = ", ".join(repr(c) for c in withheld)
+                cs.send_event(
+                    project,
+                    cs.CorrectionEvent.INSUFFICIENT_EVIDENCE,
+                    actor,
+                    note=f"the condition(s) {named} stay in apparent E",
+                    into=staged,
+                )
+    return summary
 
 
 def _override_condition(groups: dict[str, list[int]], condition_id: str | None) -> str | None:

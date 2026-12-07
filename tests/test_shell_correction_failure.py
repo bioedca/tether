@@ -403,7 +403,6 @@ def test_manual_entry_is_off_while_it_runs(shell, qtbot, tmp_path, monkeypatch) 
         return real(*args, **kwargs)
 
     monkeypatch.setattr(correct, "compute_corrected_fret", held_open)
-    shell._queue_readiness_refresh()  # as the end of the last pass queues it
     assert shell.apply_manual_factors(
         condition_id=_condition(project.path), alpha=0.08, gamma=1.3, source=SOURCE
     )
@@ -413,12 +412,9 @@ def test_manual_entry_is_off_while_it_runs(shell, qtbot, tmp_path, monkeypatch) 
         assert not manual.isEnabled()
         assert "background task" in manual.toolTip()
         assert shell.run_correction_pass() is False
-        # No queued read of the file runs on this thread while the events append to it.
-        assert not shell._readiness_refresh_timer.isActive()
     finally:
         go.set()
     _wait(shell, qtbot)
-    assert shell._readiness_refresh_timer.isActive()  # the held-back refresh runs now
 
 
 def test_a_failed_entry_is_reported_and_the_banner_stays(

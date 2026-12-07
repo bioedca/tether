@@ -5271,13 +5271,13 @@ class TetherShell:
     def load_donor_only_sample(self, paths: Any | None = None) -> bool:
         """Recovery action: add the movies of a donor-only sample to Prepare's Import list.
 
-        Without ``paths`` it asks for the movies. It opens Prepare, where the movies are read
-        on the Import dock's worker, and returns whether that read started. Only a movie whose
-        file name carries the donor-only marker (``Cy3_only``) is added, since Tether reads
-        any other as a FRET or acceptor-only movie; the others are named in a warning. Tether
-        does not estimate α from the sample itself: the α measured on it comes back through
-        **Enter α and γ…** with the sample as its source. It writes nothing to the open
-        project, and it is open in a browse-only window too.
+        Without ``paths`` it asks for the movies, and returns whether their read started. Only
+        a movie whose file name carries the donor-only marker (``Cy3_only``) is added, since
+        Tether reads any other as a FRET or acceptor-only movie; the others are named in a
+        warning. When one is added, it opens Prepare, where the Import dock's worker reads
+        the movies. Tether does not estimate α from the sample itself: the α measured on it
+        comes back through **Enter α and γ…** with the sample as its source. It writes
+        nothing to the open project, and it is open in a browse-only window too.
         """
         from tether.gui.messages import Level
         from tether.services.corrections import donor_only_dye
@@ -5389,12 +5389,13 @@ class TetherShell:
         """Apply a manual α and γ to one condition, in the background; return whether it started.
 
         It is [`apply_override`][tether.services.corrections.apply_override]: the pass with
-        the override, which stamps the condition's molecules ``manual``, then the event that
-        leaves the blocked state, with the values and their ``source``. Every value is
-        checked first ([`override_refusal`][tether.services.corrections.override_refusal]), so
-        a γ that is not above 0 is refused before anything is written. It runs on the
-        background-task service bound to the session lock, as
-        [`run_correction_pass`][] does. A refusal is a status message and starts nothing.
+        the override, which stamps the condition's molecules ``manual``, and the event that
+        leaves the blocked state, with the values and their ``source``, published together.
+        Every value is checked first
+        ([`override_refusal`][tether.services.corrections.override_refusal]), so a γ that is
+        not above 0 is refused before anything is written. It runs on the background-task
+        service bound to the session lock, as [`run_correction_pass`][] does. A refusal is a
+        status message and starts nothing.
         """
         from tether.services.corrections import apply_override, override_refusal
 
@@ -5458,11 +5459,6 @@ class TetherShell:
         )
         if started is None:
             _drop_publishing_path(publishing, token)
-        else:
-            # Its events append to the live file in place. A queued read of that file on
-            # this thread, such as the refresh after the last pass, could hold it open
-            # then (h5py's file lock), so the refresh waits for the task to end.
-            self._readiness_refresh_timer.stop()
         self._sync_project_write_controls()
         return started is not None
 
@@ -5475,13 +5471,12 @@ class TetherShell:
         self._sync_project_write_controls()
         if self._curation_project is None:
             self._retry_session_release()
-        # The refresh held back while the task ran (apply_manual_factors) reads the file now.
-        self._queue_readiness_refresh()
         if outcome.state is not TaskState.DONE:
             self._refresh_project_lock()
             self.sync_correction_failure_banner()
             self._status(f"Enter α and γ failed: {outcome.error}", Level.ERROR)
             return
+        self._queue_readiness_refresh()
         self._queue_states_refresh()  # a changed factor makes a fit stale (#1423)
         self.sync_correction_failure_banner()
         result = outcome.value

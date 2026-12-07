@@ -64,11 +64,11 @@ the transition row of the event that leaves the state:
 The project has one correction state, so while another condition is still in apparent E
 the override is followed by *insufficient evidence*, and the project stays
 CALIBRATION_BLOCKED until that condition gets its values too. Otherwise it ends in
-GAMMA_REVIEW with the manual factor as its proposal. As for a γ contributor decision, only
-the move to a state that cannot be approved goes before the pass, and the move back goes
-after it is published: a pass that fails leaves the project blocked (or in
-BLEEDTHROUGH_REQUIRED), no row claims a factor that no molecule carries, and the banner
-offers the entry again. Loading a donor-only sample sends nothing: the sample is new
+GAMMA_REVIEW with the manual factor as its proposal. The pass and its transitions are
+written to one staged copy of the project and published together, or not at all
+([`apply_sourced_override`][tether.project.correct.apply_sourced_override]): a pass or an
+event that fails changes nothing, no row claims a factor that no molecule carries, and the
+banner offers the entry again. Loading a donor-only sample sends nothing: the sample is new
 evidence only once a pass reads it.
 
 Like [`tether.services.sources`][], this is not a registered service command: it has no
@@ -251,7 +251,6 @@ FAILURE_STATES: frozenset[str] = frozenset(
 
 _BLOCKED = "CALIBRATION_BLOCKED"
 _BLEEDTHROUGH = "BLEEDTHROUGH_REQUIRED"
-_GAMMA_REVIEW = "GAMMA_REVIEW"
 
 
 @dataclasses.dataclass(frozen=True)
@@ -428,104 +427,35 @@ def apply_override(
 ) -> CorrectionPassResult:
     """Apply a manual α and γ to one condition, the recovery from a correction failure.
 
-    [`override_refusal`][], read now, must pass, and ``project`` must hold the single-writer
-    lock; otherwise this raises and writes nothing. In GAMMA_REVIEW it then sends
-    *insufficient evidence*, so the project cannot be approved while the pass runs. It runs
-    [`compute_corrected_fret`][tether.project.correct.compute_corrected_fret] with the override
-    for ``condition_id``, and only once that pass is published sends the event that leaves
-    the blocked state, by the person
-    ([`Actor.person`][tether.project.correction_states.Actor.person]), with ``alpha``,
-    ``gamma`` and ``source`` in its transition row. While another condition is still in
-    apparent E it sends *insufficient evidence* again: the project has one correction state,
-    blocked while any condition's factor is withheld (ADR-0158). ``write_guard`` is the
-    caller's check of the lock, as for [`run_correction_pass`][].
-
-    Raises
-    ------
-    tether.services.base.RequestRefused
-        If [`override_refusal`][] gives a reason, before anything is written.
-    tether.project.lock.LockedError
-        If ``project`` does not hold the writer lock, before anything is written, or if the
-        lock changes hands before the pass is published.
+    [`override_refusal`][], read now, must pass, or this raises
+    [`RequestRefused`][tether.services.base.RequestRefused] and writes nothing. Then it is
+    [`apply_sourced_override`][tether.project.correct.apply_sourced_override], by the person
+    ([`Actor.person`][tether.project.correction_states.Actor.person]): the pass with the
+    override for ``condition_id`` and the transitions that record ``alpha``, ``gamma`` and
+    ``source``, published together or not at all. ``project`` holds the single-writer lock;
+    ``write_guard`` is the caller's check of it, as for [`run_correction_pass`][].
     """
     from tether.project import correction_states as cs  # noqa: PLC0415
-    from tether.project import lock  # noqa: PLC0415
-    from tether.project.correct import compute_corrected_fret  # noqa: PLC0415
+    from tether.project.correct import apply_sourced_override  # noqa: PLC0415
 
     path = project.path
-    # The transitions of this project wait while the state is read, the pass runs and the
-    # events are sent, as for a γ contributor decision, so no other transition lands in
-    # between (the lock is reentrant for send_event).
-    with cs._transition_lock(path):
-        refusal = override_refusal(
-            path, condition_id=condition_id, alpha=alpha, gamma=gamma, source=source
-        )
-        if refusal is not None:
-            raise RequestRefused(f"the manual α and γ are not available: {refusal}")
-        failure = correction_failure(path)
-        if failure is None:  # override_refusal has just read one; a writer removed it since
-            raise RequestRefused("the manual α and γ are not available: nothing failed")
-        # The writer lock must be held, and be this writer's, before anything is written:
-        # the pass is bound to its nonce, as each event is, and to the caller's guard.
-        epoch = cs._held_nonce(project)
-
-        def guard() -> None:
-            if cs._held_nonce(project) != epoch:
-                raise lock.LockedError(lock.read_lock(path), path=project.lock_path)
-            if write_guard is not None:
-                write_guard()
-
-        actor = cs.Actor.person()
-        if failure.state == _GAMMA_REVIEW:
-            # A move to a state that cannot be approved goes before the write (ADR-0158), as
-            # for a γ contributor decision: a pass that fails then leaves the project blocked.
-            cs.send_event(
-                project,
-                cs.CorrectionEvent.INSUFFICIENT_EVIDENCE,
-                actor,
-                note=f"the last correction pass left {_named(failure.conditions)} in apparent E",
-            )
-        summary = compute_corrected_fret(
-            path,
-            alpha_override=alpha,
-            gamma_override=float(gamma),
-            condition_id=condition_id,
-            write_guard=guard,
-        )
-        # The move back goes after the write, so no event claims a factor that no molecule
-        # carries. Its guard holds: override_refusal checked the same values.
-        note = (
-            f"manual α and γ for the condition {condition_id!r}, from the correction-failure banner"
-        )
-        event = (
-            cs.CorrectionEvent.CONFIRM_BLEEDTHROUGH
-            if failure.state == _BLEEDTHROUGH
-            else cs.CorrectionEvent.OVERRIDE
-        )
-        cs.send_event(
-            project,
-            event,
-            actor,
-            alpha=alpha,
-            gamma=float(gamma),
-            source=source.strip(),
-            note=note,
-        )
-        # One state for the project: it stays blocked while a condition is in apparent E.
-        left = correction_failure(path)
-        if left is not None and left.state == _GAMMA_REVIEW:
-            cs.send_event(
-                project,
-                cs.CorrectionEvent.INSUFFICIENT_EVIDENCE,
-                actor,
-                note=f"{_named(left.conditions)} still in apparent E after the manual α and γ",
-            )
-        return CorrectionPassResult(summary=summary, state=correction_state_name(path))
-
-
-def _named(conditions: tuple[str, ...]) -> str:
-    """Name conditions in a transition note, as ``the condition(s) 'a', 'b'``."""
-    return "the condition(s) " + ", ".join(repr(c) for c in conditions)
+    refusal = override_refusal(
+        path, condition_id=condition_id, alpha=alpha, gamma=gamma, source=source
+    )
+    if refusal is not None:
+        raise RequestRefused(f"the manual α and γ are not available: {refusal}")
+    summary = apply_sourced_override(
+        project,
+        condition_id=condition_id,
+        alpha=alpha,
+        gamma=float(gamma),
+        source=source.strip(),
+        actor=cs.Actor.person(),
+        note=f"manual α and γ for the condition {condition_id!r}, from the correction-failure "
+        "banner",
+        write_guard=write_guard,
+    )
+    return CorrectionPassResult(summary=summary, state=correction_state_name(path))
 
 
 #: The donor of Tether's FRET pair: a donor-only sample is a Cy3-only one (PRD Appendix B).
