@@ -58,6 +58,7 @@ __all__ = [
     "about_rows",
     "about_text",
     "build_commit",
+    "docs_page_url",
     "docs_url",
     "log_folder",
     "open_external",
@@ -92,6 +93,24 @@ def docs_url(version: str = __version__, page: str = "") -> str:
     match = _FINAL_RELEASE.match(version)
     label = f"{match.group(1)}.{match.group(2)}" if match else "latest"
     return f"{DOCS_ROOT}{label}/{page}"
+
+
+def docs_page_url(source: str, version: str = __version__) -> str:
+    """The published URL of the documentation page whose source file is ``source``.
+
+    ``source`` is the page's file in the repository, such as
+    ``"docs/how-to/apply-corrections.md"``. mkdocs publishes each page as a directory
+    (``how-to/apply-corrections/``, an ``index.md`` as its folder), under the version label
+    of [`docs_url`][].
+    """
+    page = source.removeprefix("docs/").removesuffix(".md")
+    if page == "index":
+        page = ""
+    elif page.endswith("/index"):
+        page = page.removesuffix("index")
+    else:
+        page += "/"
+    return docs_url(version, page)
 
 
 def build_commit(version: str = __version__, commit_id: str | None = None) -> str | None:

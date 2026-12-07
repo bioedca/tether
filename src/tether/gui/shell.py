@@ -269,6 +269,9 @@ _UNKNOWN_LAYER_CORRECTED_TEXT = (
 _UNREAD_FACTORS_CORRECTED_TEXT = (
     "corrected E needs the stored correction factors, and they could not be read"
 )
+#: What **Go to corrections** reports when the corrections stage is done (#933). The plots of
+#: the Analyze section read apparent E all the same.
+_CORRECTIONS_DONE_TEXT = "The corrections are done. The Analyze plots still read apparent E."
 
 # Initial acquisition treats the same host/user/PID as one identity. Separate shells
 # in one QApplication therefore need an additional process-local ownership boundary
@@ -885,7 +888,12 @@ class TetherShell:
         # Matplotlib only when it first draws a figure, so the default shell stays light.
         from tether.gui.analysis_section import AnalysisSection
 
-        self._analysis_section = AnalysisSection(status=lambda text: self._status(text))
+        self._analysis_section = AnalysisSection(
+            status=lambda text: self._status(text),
+            # The apparent-E warning's action (#933). The lambda defers: the sections
+            # are built after this page.
+            go_to_corrections=lambda: self.go_to_corrections(),
+        )
         # The static overlap-view seam: molecule_key -> patch + NN distance. None (no
         # project) leaves the dock unbuilt; make_store_overlap(project) wires the real
         # per-molecule neighbour report. The dock is built lazily on the first
@@ -1607,6 +1615,29 @@ class TetherShell:
             return None
         self.set_section(step.section)
         return step.section
+
+    def go_to_corrections(self) -> str:
+        """Open Curate and correct, where the corrections are made (#933).
+
+        This is **Go to corrections** on the Analyze section's apparent-E warning. It reads
+        the readiness record again, so a correction made since the last read counts. The
+        status bar then names the next step of the corrections stage, when one is left,
+        which is the step ``tether status`` gives once the stages before it are done. When
+        the corrections are done, it says so. Return the id of the section that shows.
+        """
+        readiness = self.refresh_readiness()
+        self.set_section(CURATE_SECTION)
+        if readiness is None:
+            return CURATE_SECTION
+        try:
+            stage = readiness.stage("corrections")
+        except (AttributeError, KeyError):
+            return CURATE_SECTION
+        if stage.action:
+            self._status(f"Next correction step: {stage.action}")
+        elif stage.state.done:
+            self._status(_CORRECTIONS_DONE_TEXT)
+        return CURATE_SECTION
 
     def require(
         self, control: Any, stage: str, *, rule: Callable[[], str | None] | None = None

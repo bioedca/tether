@@ -1,6 +1,9 @@
 # SPDX-FileCopyrightText: 2026 The Tether Authors <bioedca@u.northwestern.edu>
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The conflict-copy notice that the application and the command line both show (#560)."""
+"""The notices that the application and the command line both show.
+
+The conflict-copy notice (#560) and the apparent-E warning (#933).
+"""
 
 from __future__ import annotations
 
@@ -14,7 +17,14 @@ pytest.importorskip("numpy")
 from tether.io.schema import create_project  # noqa: E402
 from tether.project import lock  # noqa: E402
 from tether.project.lock import LockIdentity  # noqa: E402
-from tether.services.notices import conflict_copy_warning  # noqa: E402
+from tether.services.notices import (  # noqa: E402
+    APPARENT_E_GUIDE,
+    APPARENT_E_TEXT,
+    apparent_e_warning,
+    conflict_copy_warning,
+)
+
+ROOT = Path(__file__).resolve().parents[1]
 
 HOST_A = LockIdentity(host="HOST-A", user="alice", pid=111)
 
@@ -63,3 +73,18 @@ def test_the_warning_never_raises_when_the_folder_cannot_be_listed(
     monkeypatch.setattr(lock, "conflict_copies", _boom)
 
     assert conflict_copy_warning(tmp_path / "exp.tether") is None
+
+
+def test_the_apparent_e_warning_says_why_and_names_the_guide() -> None:
+    # #933: one text for the Analyze section and the commands that analyze apparent E.
+    warning = apparent_e_warning()
+    assert warning == f"{APPARENT_E_TEXT}. From apparent E to corrected E: see {APPARENT_E_GUIDE}"
+    assert "apparent E" in warning
+    assert "bleedthrough (α) or γ" in warning
+    assert "cannot be compared between setups" in warning
+    assert (ROOT / APPARENT_E_GUIDE).is_file()
+    # The plots read apparent E after the corrections too, so it never says "first".
+    assert "first" not in warning
+    # The application names the guide by the words of its link; the sentence is the same.
+    linked = apparent_e_warning("the corrections guide")
+    assert linked == warning.replace(APPARENT_E_GUIDE, "the corrections guide")

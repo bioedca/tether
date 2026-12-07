@@ -245,6 +245,37 @@ def test_a_swapped_pair_is_told_to_exchange_its_two_files(tmp_path, channels, mo
     assert "8 of 9 bleach events are consistent with swapped donor and acceptor files" in err
     assert "cam2.tif as the movie and cam1.tif as --acceptor-movie" in err
     assert "--donor-side" not in err
+    assert "recipe" not in err  # with no recipe the remedy reads as before (#1730)
+
+
+def test_a_swapped_pair_is_told_to_exchange_its_recipe_flags_too(
+    tmp_path, channels, monkeypatch, capsys
+):
+    # #1730, the issue's second reproduction: a recipe belongs to its file's optical path,
+    # so the files and the recipe flags are exchanged together. Two flips cancel, so the
+    # pair still registers, and the recipe's text is the one the remedy must move.
+    from tether.imaging.side_check import VERDICT_SWAPPED, DonorSideCheck
+
+    swapped = DonorSideCheck(verdict=VERDICT_SWAPPED, n_molecules=9, n_consistent=1, n_swapped=8)
+    real = cli.run_service
+
+    def with_swapped_check(request, **kwargs):
+        result = real(request, **kwargs)
+        summary = dataclasses.replace(result.summary, donor_side_check=swapped)
+        return dataclasses.replace(result, summary=summary)
+
+    monkeypatch.setattr(cli, "run_service", with_swapped_check)
+    d = _write(tmp_path / "cam1.tif", channels[0])
+    a = _write(tmp_path / "cam2.tif", channels[1])
+    argv = [str(d), "--acceptor-movie", str(a), "-o", str(tmp_path / "p.tether")]
+    assert _extract(*argv, "--acceptor-recipe", "flip h, flip h") == 0
+    err = capsys.readouterr().err
+    assert (
+        "extract the pair again with the two files exchanged (cam2.tif as the movie and "
+        "cam1.tif as --acceptor-movie), and with --donor-recipe and --acceptor-recipe "
+        "exchanged (--donor-recipe 'flip h, flip h' --acceptor-recipe none)."
+    ) in err
+    assert "--donor-side" not in err
 
 
 def test_count_only_counts_a_movie_pair_and_writes_nothing(tmp_path, channels, capsys) -> None:

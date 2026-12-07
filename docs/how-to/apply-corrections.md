@@ -282,6 +282,11 @@ table all stay on apparent E. To report a corrected efficiency, compute it from 
 exported factors, as
 [Reading the exports elsewhere](../reference/exports.md#reading-the-exports-elsewhere) shows.
 
+The Analyze section of the application shows a warning above each plot of apparent E. You
+cannot hide the warning for good. Its **Go to corrections** button opens Curate and correct.
+The commands that read apparent E print the same warning on stderr
+([The apparent-E warning](../cli.md#the-apparent-e-warning)).
+
 The project records the settings that the α, γ and correction steps used. Photobleach
 detection records none of its own.
 
