@@ -1182,9 +1182,8 @@ Exit code 0: every requested stage ran for every movie.
 The structured log carries the same finding, as a `donor-side-check` event with status
 `warning`. A movie with too few bleach events to check, or with no clear majority, adds nothing
 to the summary. To act on a flagged movie, extract it again with `tether extract` and the remedy
-that the message names. For a movie extracted with a channel recipe, the remedy also names
-`--donor-recipe` and `--acceptor-recipe` exchanged, with the values that the movie's profile
-records, as `tether extract` does.
+that the message names. For a movie with a channel recipe, the remedy also exchanges
+`--donor-recipe` and `--acceptor-recipe`. It names the values that the movie's profile records.
 
 **Exit codes**: see the `tether batch` column of the [exit-code table](#exit-codes).
 
