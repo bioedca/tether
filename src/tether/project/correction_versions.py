@@ -9,10 +9,12 @@ inputs" (G02 note 04). This module keeps each approval as a version that does no
 * [`approve_correction_version`][] freezes, in one write, what the corrected E of the project
   is made from: for each molecule with frames its applied ``alpha`` and ``gamma`` and the
   correction method they give, for each condition its bleedthrough factor record (#926, the
-  latest version, confirmed or not) and its γ with the source, the active trace generation of
+  latest version, which must be confirmed) and its γ with the source, the active trace generation of
   each movie, and the γ evidence table with the contributor decisions (#927). The version is
   one row of ``/settings/correction_versions``, and the same write sends *approve* with the
   version as its ``factor_version`` (#925). Each approval makes a new version: 1, 2, …
+  It is refused while a condition of the molecules has no confirmed bleedthrough factor
+  (#1761).
 * [`apply_correction_version`][] applies the approved version: in one write it gives each
   frozen molecule its frozen factors and method, stamps ``/settings/correction`` with the
   ``correction_version`` (and the per-condition record of the pass), and sends *apply
@@ -34,9 +36,8 @@ carries a manual factor that ``/settings/correction`` records (#361, #624), and 
 [`compute_corrected_fret`][tether.project.correct.compute_corrected_fret] applies to a
 condition it does not override; a pass with no override at all would stamp the manual molecules
 ``corrected``. The apparent-E toggle of a pass is not frozen: a version is the corrected E of
-the project. The latest factor record of each condition is frozen beside the factors, or
-``null`` when it has none; it is not their source, can hold another α, and does not replace
-them.
+the project. The latest factor record of each condition is frozen beside the factors; it is
+not their source, can hold another α, and does not replace them.
 
 **Never changed, never deleted.** ``/settings/correction_versions`` is a lazily created,
 append-only compound dataset under the frozen ``/settings`` container, as
@@ -534,6 +535,29 @@ def _freeze(f: object) -> tuple[dict[str, object], dict[str, object]]:
     return factors, evidence
 
 
+def _guard_alpha(f: object) -> str | None:
+    """Return why a missing bleedthrough factor refuses the approval, or ``None`` (#1761).
+
+    PRD §7.2: "A missing α or an unapproved γ blocks corrected review and corrected
+    analysis". A factor is missing while a condition of the molecules has no confirmed latest
+    version of its record (``missing_leakage_factors``).
+    The guard of *approve* reads γ alone (ADR-0131 §2), and a project that opens in
+    GAMMA_REVIEW (ADR-0131 §6) or left BLEEDTHROUGH_REQUIRED by a *confirm bleedthrough
+    factor* that another caller sent can hold a missing factor, so the approval checks the
+    record itself before it sends the event, as a factor write checks the state before its
+    own write.
+    """
+    from tether.project.leakage_factors import _missing_in, approval_subject  # noqa: PLC0415
+
+    missing = _missing_in(f)
+    if not missing:
+        return None
+    names = ", ".join(approval_subject(c) for c in missing)
+    return (
+        f"each condition needs a confirmed bleedthrough factor (missing or not confirmed: {names})"
+    )
+
+
 def _guard_gamma(
     conditions: list[Mapping[str, object]], molecules: Mapping[str, Mapping[str, object]]
 ) -> tuple[float | None, str]:
@@ -654,7 +678,9 @@ def approve_correction_version(
     In GAMMA_REVIEW this freezes the factors and their evidence (module docstring) as the
     next version and sends *approve*, by ``actor``, with the version as its
     ``factor_version`` and the γ of the first condition (the guard holds only when every
-    condition has a finite γ above 0 that each of its molecules with frames carries). With
+    condition has a finite γ above 0 that each of its molecules with frames carries). Before
+    the event, each condition of the molecules must have a confirmed bleedthrough factor
+    record (#926): the guard of *approve* does not read the record, so this does (#1761). With
     ``report``, one ``gamma.approve`` approval of
     each condition records the evidence (ADR-0102 §4), as ``tether approve`` would. The
     version, its transition and the approvals are published in one staged copy of the
@@ -669,8 +695,9 @@ def approve_correction_version(
     tether.project.correction_states.CorrectionTransitionError
         Outside GAMMA_REVIEW, before anything is written.
     tether.project.correction_states.CorrectionGuardError
-        When a condition has no finite γ above 0, or a molecule with frames of it carries
-        none: nothing is published.
+        When a condition of the molecules has no confirmed bleedthrough factor (the message
+        names each one), when a condition has no finite γ above 0, or when a molecule with
+        frames of it carries none: nothing is published.
     ValueError
         When ``report`` is given and is not readable, before anything is written.
     tether.project.lock.LockedError
@@ -700,8 +727,11 @@ def approve_correction_version(
             import h5py  # noqa: PLC0415
 
             with h5py.File(staged, "r") as f:
+                missing = _guard_alpha(f)
                 factors, evidence = _freeze(f)
                 numbers = [int(v) for v in _rows(f)["version"]]
+            if missing is not None:
+                raise cs.CorrectionGuardError(missing)
             number = max(numbers, default=0) + 1
             gamma, named = _guard_gamma(factors["conditions"], factors["molecules"])  # type: ignore[arg-type]
             text = f"correction version {number} frozen; {named}"

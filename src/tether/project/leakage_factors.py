@@ -52,9 +52,10 @@ the project holds ``/settings/leakage``, ``/settings/gamma`` or ``/settings/corr
 that start, also one that withheld α. Such a project can have a missing factor, and G03 has no
 edge from GAMMA_REVIEW to BLEEDTHROUGH_REQUIRED. The guards of
 [`send_event`][tether.project.correction_states.send_event] read the values that the caller
-passes, not this record (ADR-0131 §2): *confirm bleedthrough factor* sent by another caller,
-and *approve*, whose guard is γ alone, do not read it (#1761). An approval freezes the latest
-record of each condition in its correction version
+passes, not this record (ADR-0131 §2): *confirm bleedthrough factor* sent by another caller
+does not read it, and the guard of *approve* reads γ alone. The approval reads it before it
+sends *approve*: it is refused, naming each condition, while a factor is missing (#1761), and
+it freezes the latest record of each condition in its correction version
 ([`tether.project.correction_versions`][], #929).
 
 The record does not apply a factor and changes no formula. ``/molecules.alpha`` keeps the value
@@ -308,10 +309,31 @@ def missing_leakage_factors(path: str | Path) -> list[str]:
     not confirmed. While this list is not empty, a confirmation through this module sends no
     *confirm bleedthrough factor* and [`calculate_again`][] goes to BLEEDTHROUGH_REQUIRED. It is
     a read and moves no state: a project in another state can have a missing factor (module
-    docstring).
+    docstring), and an approval of the factors is refused while it is not empty
+    ([`tether.project.correction_versions`][], #1761).
     """
-    latest = current_leakage_factors(path)
-    return [c for c in _conditions(path) if c not in latest or not latest[c].confirmed]
+    import h5py  # noqa: PLC0415
+
+    with h5py.File(path, "r") as f:
+        return _missing_in(f)
+
+
+def _missing_in(f: object) -> list[str]:
+    """Return [`missing_leakage_factors`][] read from the open project file ``f``."""
+    from tether.io.schema import TABLE  # noqa: PLC0415
+
+    molecules = f.get(_MOLECULES)  # type: ignore[attr-defined]
+    if molecules is None or TABLE not in molecules:
+        return []
+    conditions = dict.fromkeys(_text(v) for v in molecules[TABLE]["condition_id"])
+    latest: dict[str, LeakageFactor] = {}
+    for version in _versions(_rows(f)):
+        if (
+            version.condition_id not in latest
+            or version.version > latest[version.condition_id].version
+        ):
+            latest[version.condition_id] = version
+    return [c for c in conditions if c not in latest or not latest[c].confirmed]
 
 
 # --- the correction state ---------------------------------------------------------------------
