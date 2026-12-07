@@ -1384,6 +1384,10 @@ Its `by`, `actor` and `timestamp` say who confirmed the version and when.
   `source` and a `reference` that is not blank. A confirmation also writes one row of
   `/settings/approvals`, step `alpha.confirm`, with the condition as its subject
   (`(unassigned)` for an empty `condition_id`). Both rows are written in one write.
+- **The order of the two rows.** The order is for recovery, not atomicity, since an HDF5
+  write is not transactional. The approval row is written and flushed first, then the
+  `confirm` row. A crash between them leaves at worst an approval with no `confirm` row,
+  which confirms nothing. It never leaves a confirmed factor with no approval.
 - **The correction state.** The factor of a condition is missing while its latest version is
   absent or not confirmed. In `BLEEDTHROUGH_REQUIRED`, a confirmation moves the state to
   `GAMMA_REVIEW` only once no condition of the molecules has a missing factor. From
@@ -1398,6 +1402,8 @@ Its `by`, `actor` and `timestamp` say who confirmed the version and when.
   factor records is [#929](https://github.com/bioedca/tether/issues/929).
 - **After approval.** A write is refused in `CALIBRATION_APPROVED`. In `CORRECTED_REVIEW` and
   `ANALYSIS_READY` it is the evidence-change event, and the state becomes `CALIBRATION_STALE`.
+  The event is sent before the write. A text that the file cannot store is refused before
+  the event, and the event's note names the change requested, not a version.
   In `GAMMA_REVIEW` and `CALIBRATION_BLOCKED` a new version must be confirmed in the same write.
 
 The record does not change `/molecules.alpha` or `/settings/leakage`, and no formula changes.

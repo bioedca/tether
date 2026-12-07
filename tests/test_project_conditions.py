@@ -14,6 +14,7 @@ M0-frozen schema.
 
 from __future__ import annotations
 
+import threading
 from pathlib import Path
 
 import pytest
@@ -554,6 +555,77 @@ def test_project_rekey_refuses_foreign_lock(tmp_path: Path) -> None:
     proj = Project(path, identity=HOST_A)
     with pytest.raises(LockedError):
         proj.rekey_condition(_BOGUS, parse_filename(_FILE_A10).key)
+
+
+def test_rekey_with_the_lock_a_handle_holds_writes(tmp_path: Path) -> None:
+    """``held`` runs the write inside ``lock.holding`` and it commits (#1770)."""
+    path = _seed_raw(tmp_path, [("k0", _FILE_A10, _BOGUS)])
+    correct_key = parse_filename(_FILE_A10).key
+    proj = Project(path, identity=HOST_A)
+    held = proj.acquire_lock()
+    try:
+        result = C.rekey_condition(path, _BOGUS, correct_key, held=held)
+    finally:
+        proj.release_lock()
+    assert result.to_condition_id == correct_key.condition_id()
+    assert _condition_id_of(path, "k0") == correct_key.condition_id()
+
+
+@pytest.mark.parametrize("released", [False, True])
+def test_rekey_with_a_lock_that_changed_hands_writes_nothing(
+    tmp_path: Path, released: bool
+) -> None:
+    """A lock taken over since the handle took it refuses the re-key, released or not (#1770).
+
+    A taken-over lock that its new owner released leaves no sidecar, which the identity
+    check of ``_assert_writable`` reads as unlocked; ``held`` refuses it too.
+    """
+    path = _seed_raw(tmp_path, [("k0", _FILE_A10, _BOGUS)])
+    proj = Project(path, identity=HOST_A)
+    held = proj.acquire_lock()
+    thief = Project(path, identity=HOST_B)
+    thief.steal_lock()
+    if released:
+        thief.release_lock()
+    with pytest.raises(LockedError):
+        C.rekey_condition(path, _BOGUS, parse_filename(_FILE_A10).key, held=held)
+    assert _condition_id_of(path, "k0") == _BOGUS
+    assert C.read_condition_audit(path).shape[0] == 0
+
+
+def test_rekey_runs_under_the_transition_lock_of_the_project(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The re-key holds the lock that serializes correction-state transitions (#1770)."""
+    from tether.project import correction_states
+
+    path = _seed_raw(tmp_path, [("k0", _FILE_A10, _BOGUS)])
+    transition = correction_states._transition_lock(path)
+    held_during_write: list[bool] = []
+    real = C._append_condition_audit
+
+    def free_for_another_thread() -> bool:
+        # The lock is reentrant, so only another thread can tell whether this one holds it.
+        got: list[bool] = []
+
+        def probe() -> None:
+            got.append(transition.acquire(blocking=False))
+            if got[-1]:
+                transition.release()
+
+        worker = threading.Thread(target=probe)
+        worker.start()
+        worker.join(5)
+        return got == [True]
+
+    def audit(*args: object, **kwargs: object) -> object:
+        held_during_write.append(not free_for_another_thread())
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(C, "_append_condition_audit", audit)
+    C.rekey_condition(path, _BOGUS, parse_filename(_FILE_A10).key)
+    assert held_during_write == [True]
+    assert free_for_another_thread()
 
 
 # --- editable per-condition category list (M4 PR-3, §9 M4) --------------------

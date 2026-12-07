@@ -29,6 +29,12 @@ condition can be confirmed. A confirmation is also one row of ``/settings/approv
 step ``alpha.confirm`` with the condition as its subject and the evidence of its report
 ([`tether.project.approvals`][]), written in the same write as the ``confirm`` row.
 
+**The order of a confirmation's two rows is for recovery, not atomicity.** HDF5 ``r+`` is not
+transactional. The approval is appended first and flushed, then the ``confirm`` row, so a
+process that dies between them leaves at worst an approval with no ``confirm`` row, which
+confirms nothing, never a confirmed factor with no approval. An error in the write removes
+both rows again.
+
 **The correction state (#925).** The factor of a condition is *missing* while its latest
 version is absent or not confirmed ([`missing_leakage_factors`][]). When this module sends
 *confirm bleedthrough factor* or *calculate again*, their guard reads the record: a missing
@@ -41,7 +47,10 @@ factor holds the project in BLEEDTHROUGH_REQUIRED and leads CALIBRATION_STALE ba
   BLEEDTHROUGH_REQUIRED while a factor is missing, otherwise to GAMMA_REVIEW.
 * A write after approval changes the frozen evidence. It is refused in CALIBRATION_APPROVED;
   in CORRECTED_REVIEW and ANALYSIS_READY it sends the evidence-change event before the
-  write, so the state is CALIBRATION_STALE.
+  write, so the state is CALIBRATION_STALE. Every text that the write stores is checked
+  first, so a text that the store cannot encode is refused before the event. The event's
+  note names the change requested, not a version, so a write that still fails after it (a
+  full disk) leaves no note that names a version the record does not hold.
 * G03 has no edge from GAMMA_REVIEW or CALIBRATION_BLOCKED back to BLEEDTHROUGH_REQUIRED. A
   new version there must be confirmed in the same write, and a version set without its
   confirmation is refused.
@@ -84,6 +93,7 @@ from tether.fret.leakage import LEAKAGE_CEILING
 from tether.project.correction_states import Actor
 
 if TYPE_CHECKING:
+    from tether.project.approvals import Approval
     from tether.project.core import Project
     from tether.project.correction_states import CorrectionStatus
 
@@ -428,9 +438,10 @@ def set_leakage_factor(
     Raises
     ------
     ValueError
-        If ``alpha`` is not a finite number, ``source`` is not known, or a confirmation is
-        asked for a factor that the confirm rule refuses or with no readable report. Nothing
-        is written.
+        If ``alpha`` is not a finite number, ``source`` is not known, a confirmation is
+        asked for a factor that the confirm rule refuses or with no readable report, or a
+        text to store is not valid UTF-8 or holds a NUL character. Nothing is written, and
+        no event is sent.
     KeyError
         If no molecule of the project has ``condition_id``.
     tether.project.correction_states.CorrectionTransitionError
@@ -470,8 +481,9 @@ def confirm_leakage_factor(
     Raises
     ------
     ValueError
-        If the version is not the latest one, the confirm rule refuses it, or the report is
-        not readable. Nothing is written.
+        If the version is not the latest one, the confirm rule refuses it, the report is
+        not readable, or a text to store is not valid UTF-8 or holds a NUL character.
+        Nothing is written, and no event is sent.
     KeyError
         If no molecule of the project has ``condition_id``.
     tether.project.correction_states.CorrectionTransitionError
@@ -550,9 +562,28 @@ def _record(
         if confirm
         else None
     )
-    word = "confirmed" if target is not None else ("set and confirmed" if confirm else "set")
-    note = f"bleedthrough factor of {approval_subject(condition_id)} version {number} {word}"
-    _before_write(project, actor, new_version=target is None, confirm=confirm, note=note)
+    # Every text the write stores is checked before the evidence-change event, so a text that
+    # the store cannot encode never leaves the project stale over a write that cannot happen.
+    _refuse_unstorable(
+        {
+            "condition_id": condition_id,
+            "source": source,
+            "reference": reference,
+            "by": actor.by,
+            "actor": actor.name,
+            "app_version": _app_version(),
+        },
+        {}
+        if approval is None
+        else {f"approval {k}": v for k, v in approvals._approval_row(approval).items()},
+    )
+    _before_write(
+        project,
+        actor,
+        new_version=target is None,
+        confirm=confirm,
+        note=_request_note(condition_id, target, alpha=alpha, confirm=confirm),
+    )
 
     stamp = datetime.now(UTC).isoformat(timespec="microseconds")
     actions = ([_SET] if target is None else []) + ([_CONFIRM] if confirm else [])
@@ -573,24 +604,88 @@ def _record(
         project._assert_writable()
         with h5py.File(path, "r+") as f:
             project._assert_held_lock(expected_nonce=nonce)
-            settings = f[_SETTINGS]
-            if _DATASET not in settings:
-                settings.create_dataset(_DATASET, shape=(0,), maxshape=(None,), dtype=FACTORS_DTYPE)
-            ds = settings[_DATASET]
-            n0 = ds.shape[0]
-            ds.resize((n0 + len(actions),))
-            try:
-                ds[n0:] = block
-                if approval is not None:
-                    approvals._append_approval(settings, approval)
-            except BaseException:
-                ds.resize((n0,))
-                raise
+            _append_rows(f, block, approval)
     factor = leakage_factor(path, condition_id)
     assert factor is not None  # written above
     if confirm:
         _send_confirmation(project, actor, factor)
     return factor
+
+
+def _append_rows(f: object, block: np.ndarray, approval: Approval | None) -> None:
+    """Append the ``alpha.confirm`` approval, then the factor rows, in the open file ``f``.
+
+    HDF5 ``r+`` is not transactional, so the two appends are ordered for recovery, not
+    atomicity: the approval goes first and is flushed before the ``confirm`` row is written.
+    A process that dies between them leaves at worst an approval with no ``confirm`` row,
+    which confirms nothing, and never a confirmed factor with no approval. An error that the
+    write raises shrinks both datasets back, so it leaves neither row.
+    """
+    from tether.project import approvals  # noqa: PLC0415
+
+    settings = f[_SETTINGS]  # type: ignore[index]
+    approvals_before = (
+        approvals._append_approval(settings, approval) if approval is not None else None
+    )
+    try:
+        if approvals_before is not None:
+            f.flush()  # type: ignore[attr-defined]
+        if _DATASET not in settings:
+            settings.create_dataset(_DATASET, shape=(0,), maxshape=(None,), dtype=FACTORS_DTYPE)
+        ds = settings[_DATASET]
+        n0 = ds.shape[0]
+        ds.resize((n0 + len(block),))
+        try:
+            ds[n0:] = block
+        except BaseException:
+            ds.resize((n0,))
+            raise
+    except BaseException:
+        if approvals_before is not None:
+            approvals._shrink_approvals(settings, approvals_before)
+        raise
+
+
+def _refuse_unstorable(*fields: dict[str, str]) -> None:
+    """Refuse a text that the store cannot hold, before anything is written.
+
+    h5py stores each text as UTF-8 with no NUL character: a lone surrogate (a code point in
+    U+D800 to U+DFFF, which a file name read with ``surrogateescape`` can carry) raises
+    ``UnicodeEncodeError`` and a NUL ``ValueError``, both in the middle of the write. Raises
+    ``ValueError`` naming the field instead.
+    """
+    for texts in fields:
+        for name, text in texts.items():
+            try:
+                text.encode("utf-8")
+            except UnicodeEncodeError as exc:
+                raise ValueError(
+                    f"the {name} of a bleedthrough factor cannot be stored: {text!r} is not "
+                    f"valid text ({exc.reason} at position {exc.start})"
+                ) from None
+            if "\x00" in text:
+                raise ValueError(
+                    f"the {name} of a bleedthrough factor cannot be stored: {text!r} holds a "
+                    "NUL character"
+                )
+
+
+def _request_note(
+    condition_id: str, target: LeakageFactor | None, *, alpha: float, confirm: bool
+) -> str:
+    """Return the note of an evidence-change event: the change asked for, sent before the write.
+
+    It names the requested change, not a version that the write would store, so a write that
+    fails after the event leaves no note that names a version the record does not hold. Only
+    a confirmation of a stored version names that version, since the record holds it.
+    """
+    subject = approval_subject(condition_id)
+    if target is not None:
+        return (
+            f"requested: confirm version {target.version} of the bleedthrough factor of {subject}"
+        )
+    word = "set and confirm" if confirm else "set"
+    return f"requested: {word} a new bleedthrough factor of {subject}, alpha {alpha!r}"
 
 
 def _before_write(

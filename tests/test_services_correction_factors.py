@@ -2,9 +2,11 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """The Qt-free command that sets and confirms a bleedthrough factor with its source (#926).
 
-``tether correct`` (#656) and the bleedthrough page (#930) call
-``tether.services.correction_factors.set_bleedthrough_factor``. These tests lock what it
-refuses before it opens the project, what it writes, and what it reports.
+``tether correct`` (#656) calls
+``tether.services.correction_factors.set_bleedthrough_factor``, and the bleedthrough page
+(#930) its held form ``set_bleedthrough_factor_held``. These tests lock what they refuse
+before they write, what they write, what they report, and that neither drops a lock that the
+same process holds (#1770).
 """
 
 from __future__ import annotations
@@ -25,7 +27,10 @@ from tether.project.core import Project  # noqa: E402
 from tether.project.lock import LockIdentity, read_lock  # noqa: E402
 from tether.services import registry  # noqa: E402
 from tether.services.base import CommandFailed, RequestRefused  # noqa: E402
-from tether.services.correction_factors import set_bleedthrough_factor  # noqa: E402
+from tether.services.correction_factors import (  # noqa: E402
+    set_bleedthrough_factor,
+    set_bleedthrough_factor_held,
+)
 
 A, B = "cond-a", "cond-b"
 
@@ -160,6 +165,106 @@ def test_a_state_that_does_not_take_the_change_fails(path: Path, report: Path) -
     with pytest.raises(CommandFailed, match="frozen in CALIBRATION_APPROVED"):
         _run(path, report, alpha=0.1)
     assert read_lock(path) is None
+
+
+# --- a caller that holds the lock (#1770) ---------------------------------------------------
+
+
+_VALUES = {
+    "alpha": 0.08,
+    "source": "donor-only-sample",
+    "reference": "donly.tether",
+    "by": "Ana",
+}
+
+
+@pytest.fixture
+def holder(path: Path):
+    """A handle that holds the project's lock, as the application's open project does."""
+    project = Project.open(path)
+    project.acquire_lock()
+    yield project
+    project.release_lock()
+
+
+def test_the_held_form_keeps_the_callers_lock(holder: Project, report: Path) -> None:
+    nonce = holder.lock_owner().nonce  # type: ignore[union-attr]
+    first = set_bleedthrough_factor_held(holder, A, report=report, **_VALUES)
+    assert first.factor.confirmed and first.missing == (B,)
+    assert read_lock(holder.path).nonce == nonce  # type: ignore[union-attr]
+    holder.refresh_lock()  # the caller's next retained-lock write still works
+    second = set_bleedthrough_factor_held(holder, B, report=report, **{**_VALUES, "alpha": 0.06})
+    assert second.missing == ()
+    assert read_lock(holder.path).nonce == nonce  # type: ignore[union-attr]
+    assert [a.subject for a in approvals.read_approvals(holder.path)] == [A, B]
+
+
+def test_the_held_form_keeps_the_lock_when_the_store_refuses(holder: Project, report: Path) -> None:
+    nonce = holder.lock_owner().nonce  # type: ignore[union-attr]
+    with pytest.raises(CommandFailed, match="no molecule of the project has the condition"):
+        set_bleedthrough_factor_held(holder, "cond-zzz", report=report, **_VALUES)
+    assert read_lock(holder.path).nonce == nonce  # type: ignore[union-attr]
+    holder.refresh_lock()
+
+
+def test_the_held_form_refuses_a_request_before_it_writes(holder: Project, report: Path) -> None:
+    before = holder.path.read_bytes()
+    with pytest.raises(RequestRefused, match="outside the valid range"):
+        set_bleedthrough_factor_held(holder, A, report=report, **{**_VALUES, "alpha": 0.31})
+    with pytest.raises(RequestRefused, match="needs its report"):
+        set_bleedthrough_factor_held(holder, A, report=None, **_VALUES)
+    assert holder.path.read_bytes() == before
+    holder.refresh_lock()
+
+
+def test_the_held_form_needs_a_handle_that_holds_the_lock(path: Path, report: Path) -> None:
+    unlocked = Project.open(path)
+    with pytest.raises(CommandFailed):
+        set_bleedthrough_factor_held(unlocked, A, report=report, **_VALUES)
+    assert read_lock(path) is None
+    assert lf.read_leakage_factors(path) == []
+
+
+def test_the_held_form_refuses_a_lock_taken_over(holder: Project, report: Path) -> None:
+    thief = Project(holder.path, identity=LockIdentity("other-host", "someone", 4242))
+    thief.steal_lock()
+    try:
+        with pytest.raises(CommandFailed):
+            set_bleedthrough_factor_held(holder, A, report=report, **_VALUES)
+    finally:
+        thief.release_lock()
+    assert lf.read_leakage_factors(holder.path) == []
+
+
+def test_the_path_form_refuses_a_lock_that_this_process_holds(
+    holder: Project, report: Path
+) -> None:
+    # Taking the lock again would write a new nonce over the holder's, and releasing it would
+    # remove the sidecar: the holder's next write would fail with LockedError.
+    nonce = holder.lock_owner().nonce  # type: ignore[union-attr]
+    with pytest.raises(CommandFailed, match="this process already holds the lock"):
+        _run(holder.path, report)
+    assert read_lock(holder.path).nonce == nonce  # type: ignore[union-attr]
+    holder.refresh_lock()
+    assert lf.read_leakage_factors(holder.path) == []
+
+
+def test_the_two_forms_store_the_same_record(tmp_path: Path, report: Path) -> None:
+    paths = []
+    for name in ("by-path.tether", "held.tether"):
+        out = tmp_path / name
+        _store(out, [A, B])
+        paths.append(out)
+    by_path = _run(paths[0], report)
+    project = Project.open(paths[1])
+    project.acquire_lock()
+    try:
+        held = set_bleedthrough_factor_held(project, A, report=report, **_VALUES)
+    finally:
+        project.release_lock()
+    keep = ("condition_id", "version", "alpha", "source", "reference", "set_by", "confirmed_by")
+    assert [getattr(by_path.factor, k) for k in keep] == [getattr(held.factor, k) for k in keep]
+    assert (by_path.state, by_path.missing) == (held.state, held.missing)
 
 
 def test_it_is_not_a_registered_command_until_tether_correct_routes_it() -> None:

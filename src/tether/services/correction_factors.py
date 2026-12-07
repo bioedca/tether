@@ -9,14 +9,21 @@ project, takes its single-writer lock, writes the record with
 lock. The record, its versions, the confirm rule and how the correction state (G03, #925)
 follows are those of [`tether.project.leakage_factors`][].
 
+[`set_bleedthrough_factor_held`][] does the same on a [`Project`][tether.project.core.Project]
+handle that already holds the lock, as [`idealize.run_held`][tether.services.idealize.run_held]
+does (#1770): it neither takes nor releases the lock, so the caller keeps it. The application
+holds the lock of the open project for the whole session, so its bleedthrough page calls this
+one. [`set_bleedthrough_factor`][] refuses a project whose lock this process already holds,
+since taking and releasing that lock again would end the holder's lock under it.
+
 A confirmation records a person's approval of the step ``alpha.confirm`` with its evidence, as
 ``tether approve`` does (ADR-0102), so it needs the report: a JSON file and the PNG images
 beside it whose names start with its stem.
 
 Like [`tether.services.corrections`][], this is not a registered service command: it has no
 command-line subcommand of its own. ``tether correct`` (#656) adds the option that calls it,
-and the bleedthrough page of the application (#930) calls it too. It imports the core only
-when it runs (ADR-0100).
+and the bleedthrough page of the application (#930) calls the held form. It imports the
+core only when it runs (ADR-0100).
 """
 
 from __future__ import annotations
@@ -31,9 +38,10 @@ from tether.services.base import CommandFailed, RequestRefused
 if TYPE_CHECKING:
     from os import PathLike
 
+    from tether.project.core import Project
     from tether.project.leakage_factors import LeakageFactor
 
-__all__ = ["BleedthroughFactorResult", "set_bleedthrough_factor"]
+__all__ = ["BleedthroughFactorResult", "set_bleedthrough_factor", "set_bleedthrough_factor_held"]
 
 
 @dataclasses.dataclass(frozen=True)
@@ -75,23 +83,106 @@ def set_bleedthrough_factor(
     confirmed or not. ``by`` is the name of the person; ``None`` reads it as the ``labeler`` of a
     curation label is ([`default_labeler`][tether.project.labels.default_labeler]).
 
+    It takes the project's single-writer lock and releases it. A caller that holds the lock
+    calls [`set_bleedthrough_factor_held`][] with its handle instead.
+
     Raises [`RequestRefused`][tether.services.base.RequestRefused], and writes nothing,
     when the value, the source, the reference, the report or the name is not valid, or the
     project cannot be opened. Raises [`CommandFailed`][tether.services.base.CommandFailed]
-    when the project cannot be locked or the store refuses the write: no molecule has the
-    condition, or the correction state does not take the change.
+    when the project cannot be locked, this process already holds its lock, or the store
+    refuses the write: no molecule has the condition, a text cannot be stored, or the
+    correction state does not take the change.
     """
-    from tether.project.approvals import report_files  # noqa: PLC0415
     from tether.project.core import Project  # noqa: PLC0415
-    from tether.project.correction_states import Actor, read_correction_state  # noqa: PLC0415
-    from tether.project.labels import default_labeler  # noqa: PLC0415
-    from tether.project.leakage_factors import (  # noqa: PLC0415
-        SOURCES,
-        confirm_problem,
-        missing_leakage_factors,
-        set_leakage_factor,
+    from tether.project.lock import LockError, local_identity  # noqa: PLC0415
+
+    value, name = _checked(alpha, source, reference, report=report, confirm=confirm, by=by)
+    try:
+        opened = Project.open(project)
+    except (OSError, ValueError) as exc:
+        raise RequestRefused(f"cannot open {project}: {exc}") from exc
+    try:
+        owner = opened.lock_owner()
+    except LockError:
+        owner = None  # a corrupt lock: the acquire below refuses it
+    if owner is not None and owner.identity == local_identity():
+        # Taking the lock again would write a new nonce over the holder's, and releasing it
+        # would remove it: the holder's next write would fail (#1770).
+        raise CommandFailed(
+            f"this process already holds the lock of {project}; set the factor on the "
+            "handle that holds it (set_bleedthrough_factor_held), which keeps the lock"
+        )
+    try:
+        opened.acquire_lock()
+    except LockError as exc:
+        raise CommandFailed(f"cannot take the lock of {project}: {exc}") from exc
+    try:
+        return _write(
+            opened,
+            condition_id,
+            alpha=value,
+            source=source,
+            reference=reference,
+            report=report,
+            confirm=confirm,
+            name=name,
+        )
+    finally:
+        opened.release_lock()
+
+
+def set_bleedthrough_factor_held(
+    project: Project,
+    condition_id: str,
+    *,
+    alpha: float,
+    source: str,
+    reference: str,
+    report: str | PathLike[str] | None = None,
+    confirm: bool = True,
+    by: str | None = None,
+) -> BleedthroughFactorResult:
+    """Set the bleedthrough factor on a ``project`` handle that already holds the lock.
+
+    The same command as [`set_bleedthrough_factor`][], with the same arguments, checks and
+    errors, on the caller's open [`Project`][tether.project.core.Project] instead of a path.
+    It neither takes nor releases the project's single-writer lock: the write checks the
+    exact lock that the handle holds, and the caller keeps it after the call, whatever the
+    outcome. The application's bleedthrough page (#930) calls it with the handle of the open
+    project, as "Idealize project…" calls
+    [`idealize.run_held`][tether.services.idealize.run_held].
+
+    Raises [`RequestRefused`][tether.services.base.RequestRefused], and writes nothing,
+    when the value, the source, the reference, the report or the name is not valid. Raises
+    [`CommandFailed`][tether.services.base.CommandFailed] when the handle does not hold the
+    project's lock, or the store refuses the write, as [`set_bleedthrough_factor`][] says.
+    """
+    value, name = _checked(alpha, source, reference, report=report, confirm=confirm, by=by)
+    return _write(
+        project,
+        condition_id,
+        alpha=value,
+        source=source,
+        reference=reference,
+        report=report,
+        confirm=confirm,
+        name=name,
     )
-    from tether.project.lock import LockError  # noqa: PLC0415
+
+
+def _checked(
+    alpha: float,
+    source: str,
+    reference: str,
+    *,
+    report: str | PathLike[str] | None,
+    confirm: bool,
+    by: str | None,
+) -> tuple[float, str]:
+    """Return the factor and the person's name, or refuse the request before any write."""
+    from tether.project.approvals import report_files  # noqa: PLC0415
+    from tether.project.labels import default_labeler  # noqa: PLC0415
+    from tether.project.leakage_factors import SOURCES, confirm_problem  # noqa: PLC0415
 
     try:
         value = float(alpha)
@@ -116,33 +207,45 @@ def set_bleedthrough_factor(
     name = by if by is not None else default_labeler()
     if not name.strip():
         raise RequestRefused("a bleedthrough factor needs the name of the person")
-    try:
-        opened = Project.open(project)
-    except (OSError, ValueError) as exc:
-        raise RequestRefused(f"cannot open {project}: {exc}") from exc
-    try:
-        opened.acquire_lock()
-    except LockError as exc:
-        raise CommandFailed(f"cannot take the lock of {project}: {exc}") from exc
+    return value, name
+
+
+def _write(
+    project: Project,
+    condition_id: str,
+    *,
+    alpha: float,
+    source: str,
+    reference: str,
+    report: str | PathLike[str] | None,
+    confirm: bool,
+    name: str,
+) -> BleedthroughFactorResult:
+    """Write the factor on ``project``, whose handle holds the lock, and read the outcome."""
+    from tether.project.correction_states import Actor, read_correction_state  # noqa: PLC0415
+    from tether.project.leakage_factors import (  # noqa: PLC0415
+        missing_leakage_factors,
+        set_leakage_factor,
+    )
+    from tether.project.lock import LockError  # noqa: PLC0415
+
     try:
         factor = set_leakage_factor(
-            opened,
+            project,
             condition_id,
-            alpha=value,
+            alpha=alpha,
             source=source,
             reference=reference,
             actor=Actor.person(name),
             confirm=confirm,
             report=report,
         )
-        state = read_correction_state(opened.path).state.value
-        missing = tuple(missing_leakage_factors(opened.path))
+        state = read_correction_state(project.path).state.value
+        missing = tuple(missing_leakage_factors(project.path))
     except KeyError as exc:
         raise CommandFailed(str(exc.args[0]) if exc.args else str(exc)) from exc
     except (LockError, OSError, ValueError) as exc:
         raise CommandFailed(str(exc)) from exc
-    finally:
-        opened.release_lock()
     return BleedthroughFactorResult(
-        project=opened.path, factor=factor, state=state, missing=missing
+        project=project.path, factor=factor, state=state, missing=missing
     )
