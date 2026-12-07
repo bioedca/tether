@@ -19,6 +19,13 @@ that record:
   the confirmed version, and every version stays readable ([`read_leakage_factors`][]).
   Setting the value, source and reference that the latest version holds makes no new
   version.
+* A re-key or merge of conditions
+  ([`rekey_condition`][tether.project.conditions.rekey_condition]) is an evidence change for
+  its destination (#1770). When the latest version of the destination is confirmed, the
+  re-key adds a new version with the same value, source and reference, set by the person who
+  re-keyed, so the factor of the destination is missing until that version is confirmed. The
+  records of the old id stay under it, and nothing is carried over. The re-key sends no event
+  of the correction state and no state refuses it (#1786).
 
 **The confirm rule** ([`confirm_problem`][]). A version can be confirmed only when its α is
 finite and in ``[0, LEAKAGE_CEILING]``, and it has a source: one of [`SOURCES`][] and a
@@ -33,7 +40,7 @@ step ``alpha.confirm`` with the condition as its subject and the evidence of its
 transactional. The approval is appended first and flushed, then the ``confirm`` row, so a
 process that dies between them leaves at worst an approval with no ``confirm`` row, which
 confirms nothing, never a confirmed factor with no approval. An error in the write removes
-both rows again.
+both rows again; when the factor rows cannot be removed, the approval stays with them.
 
 **The correction state (#925).** The factor of a condition is *missing* while its latest
 version is absent or not confirmed ([`missing_leakage_factors`][]). When this module sends
@@ -620,7 +627,8 @@ def _append_rows(f: object, block: np.ndarray, approval: Approval | None) -> Non
     atomicity: the approval goes first and is flushed before the ``confirm`` row is written.
     A process that dies between them leaves at worst an approval with no ``confirm`` row,
     which confirms nothing, and never a confirmed factor with no approval. An error that the
-    write raises shrinks both datasets back, so it leaves neither row.
+    write raises shrinks both datasets back, so it leaves neither row. When the factor rows
+    cannot be shrunk back, the approval stays too, since a ``confirm`` row may stay.
     """
     from tether.project import approvals  # noqa: PLC0415
 
@@ -628,6 +636,7 @@ def _append_rows(f: object, block: np.ndarray, approval: Approval | None) -> Non
     approvals_before = (
         approvals._append_approval(settings, approval) if approval is not None else None
     )
+    factor_rows_absent = True
     try:
         if approvals_before is not None:
             f.flush()  # type: ignore[attr-defined]
@@ -635,16 +644,63 @@ def _append_rows(f: object, block: np.ndarray, approval: Approval | None) -> Non
             settings.create_dataset(_DATASET, shape=(0,), maxshape=(None,), dtype=FACTORS_DTYPE)
         ds = settings[_DATASET]
         n0 = ds.shape[0]
+        factor_rows_absent = False  # from here until the rows are known to be gone again
         ds.resize((n0 + len(block),))
         try:
             ds[n0:] = block
         except BaseException:
             ds.resize((n0,))
+            factor_rows_absent = True
             raise
     except BaseException:
-        if approvals_before is not None:
+        # A confirm row that may still be there keeps its approval.
+        if approvals_before is not None and factor_rows_absent:
             approvals._shrink_approvals(settings, approvals_before)
         raise
+
+
+def _reconfirm_after_rekey(f: object, condition_id: str, *, labeler: str, timestamp: str) -> None:
+    """Ask for the factor of a re-key's destination to be confirmed again (#1770).
+
+    A re-key is an evidence change: the molecules of the destination ``condition_id`` are no
+    longer the ones its factor was confirmed for. When the latest version of that condition
+    is confirmed, this appends one ``set`` row in the open file ``f``: a new version with the
+    same value, source and reference, set by the person who re-keyed (``labeler``) at the
+    time of the re-key. The factor of the destination then reads as missing until that
+    version is confirmed. A destination whose latest version is absent or not confirmed reads
+    as missing already and gets no row. The records of the re-key's old id stay as they are,
+    and nothing is carried over from them.
+
+    It runs before the re-key writes anything else, and the row is flushed, so a process that
+    dies after it leaves at worst a version to confirm, never re-keyed molecules under a
+    confirmation that is older than the re-key. Raises ``ValueError``, with nothing written,
+    when the version is needed and ``labeler`` is blank or cannot be stored.
+    """
+    latest: LeakageFactor | None = None
+    for version in _versions(_rows(f)):
+        if version.condition_id == condition_id and (
+            latest is None or version.version > latest.version
+        ):
+            latest = version
+    if latest is None or not latest.confirmed:
+        return
+    actor = Actor.person(labeler)  # a blank name would make the record unreadable
+    _refuse_unstorable({"actor": actor.name, "app_version": _app_version()})
+    stamp = datetime.fromisoformat(timestamp).astimezone(UTC).isoformat(timespec="microseconds")
+    block = np.zeros(1, dtype=FACTORS_DTYPE)
+    row = block[0]
+    row["condition_id"] = condition_id
+    row["version"] = latest.version + 1
+    row["action"] = _SET
+    row["alpha"] = latest.alpha
+    row["source"] = latest.source
+    row["reference"] = latest.reference
+    row["by"] = actor.by
+    row["actor"] = actor.name
+    row["timestamp"] = stamp
+    row["app_version"] = _app_version()
+    _append_rows(f, block, None)
+    f.flush()  # type: ignore[attr-defined]
 
 
 def _refuse_unstorable(*fields: dict[str, str]) -> None:

@@ -12,19 +12,20 @@ follows are those of [`tether.project.leakage_factors`][].
 [`set_bleedthrough_factor_held`][] does the same on a [`Project`][tether.project.core.Project]
 handle that already holds the lock, as [`idealize.run_held`][tether.services.idealize.run_held]
 does (#1770): it neither takes nor releases the lock, so the caller keeps it. The application
-holds the lock of the open project for the whole session, so its bleedthrough page calls this
-one. [`set_bleedthrough_factor`][] refuses a project whose lock this process already holds,
-since taking and releasing that lock again would end the holder's lock under it; the
-refusal is the lock module's own strict claim, so no concurrent claim slips past it.
+holds the lock of the open project for the whole session, so its bleedthrough page (#930) is to
+call this one; nothing calls it yet. [`set_bleedthrough_factor`][] refuses a project whose lock
+this process already holds, since taking and releasing that lock again would end the holder's
+lock under it; the refusal is the lock module's own strict claim, so no concurrent claim slips
+past it.
 
 A confirmation records a person's approval of the step ``alpha.confirm`` with its evidence, as
 ``tether approve`` does (ADR-0102), so it needs the report: a JSON file and the PNG images
 beside it whose names start with its stem.
 
 Like [`tether.services.corrections`][], this is not a registered service command: it has no
-command-line subcommand of its own. ``tether correct`` (#656) adds the option that calls it,
-and the bleedthrough page of the application (#930) calls the held form. It imports the
-core only when it runs (ADR-0100).
+command-line subcommand of its own. ``tether correct`` (#656) is to add the option that calls
+it, and the bleedthrough page of the application (#930) the call of the held form. It imports
+the core only when it runs (ADR-0100).
 """
 
 from __future__ import annotations
@@ -151,9 +152,9 @@ def set_bleedthrough_factor_held(
     errors, on the caller's open [`Project`][tether.project.core.Project] instead of a path.
     It neither takes nor releases the project's single-writer lock: the write checks the
     exact lock that the handle holds, and the caller keeps it after the call, whatever the
-    outcome. The application's bleedthrough page (#930) calls it with the handle of the open
-    project, as "Idealize project…" calls
-    [`idealize.run_held`][tether.services.idealize.run_held].
+    outcome. The application's bleedthrough page (#930) is to call it with the handle of the
+    open project, as "Idealize project…" calls
+    [`idealize.run_held`][tether.services.idealize.run_held]; nothing calls it yet.
 
     Raises [`RequestRefused`][tether.services.base.RequestRefused], and writes nothing,
     when the value, the source, the reference, the report or the name is not valid. Raises

@@ -662,6 +662,39 @@ def test_rekey_runs_under_the_transition_lock_of_the_project(
     assert free_for_another_thread()
 
 
+@pytest.mark.parametrize("through_handle", [False, True])
+def test_rekey_without_a_lock_refuses_a_writer_that_claimed_while_it_waited(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, through_handle: bool
+) -> None:
+    """A writer that takes the lock during the wait for the transition lock wins (#1770).
+
+    The handle's writer check runs before that wait, when nobody holds the lock, so the
+    re-key checks again inside the lock's guard and writes nothing.
+    """
+    from contextlib import contextmanager
+
+    from tether.project import correction_states
+
+    path = _seed_raw(tmp_path, [("k0", _FILE_A10, _BOGUS)])
+    real = correction_states._transition_lock
+
+    @contextmanager
+    def claimed_meanwhile(project_path: Path):  # noqa: ANN202 - a test double
+        with real(project_path):
+            lock.acquire(project_path, identity=HOST_B)
+            yield
+
+    monkeypatch.setattr(correction_states, "_transition_lock", claimed_meanwhile)
+    key = parse_filename(_FILE_A10).key
+    with pytest.raises(LockedError):
+        if through_handle:
+            Project(path, identity=HOST_A).rekey_condition(_BOGUS, key)
+        else:
+            C.rekey_condition(path, _BOGUS, key)
+    assert _condition_id_of(path, "k0") == _BOGUS
+    assert C.read_condition_audit(path).shape[0] == 0
+
+
 # --- editable per-condition category list (M4 PR-3, §9 M4) --------------------
 
 

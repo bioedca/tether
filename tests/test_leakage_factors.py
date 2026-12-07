@@ -737,6 +737,33 @@ def test_a_failed_factor_write_removes_the_approval_again(
     assert lf.leakage_factor(project.path, A) is None
 
 
+def test_factor_rows_that_cannot_be_removed_keep_their_approval(
+    project: Project, report: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _confirmed(project, report, B)
+    real_set, real_resize = h5py.Dataset.__setitem__, h5py.Dataset.resize
+    rows = {"before": _n_rows(project.path)}
+
+    def fail_write(ds: h5py.Dataset, key: object, value: object) -> None:
+        if ds.name == "/settings/leakage_factors":
+            raise OSError("disk full")
+        real_set(ds, key, value)
+
+    def fail_shrink(ds: h5py.Dataset, size: object, axis: int | None = None) -> None:
+        if ds.name == "/settings/leakage_factors" and size == (rows["before"],):
+            raise OSError("disk full")
+        real_resize(ds, size, axis)
+
+    monkeypatch.setattr(h5py.Dataset, "__setitem__", fail_write)
+    monkeypatch.setattr(h5py.Dataset, "resize", fail_shrink)
+    with pytest.raises(OSError, match="disk full"):
+        _confirmed(project, report, A)
+    monkeypatch.undo()
+    # The factor dataset kept its two new rows, so A's approval stays with them.
+    assert _n_rows(project.path) == rows["before"] + 2
+    assert [a.subject for a in approvals.read_approvals(project.path)] == [B, A]
+
+
 _CRASH_CHILD = """
 import os
 import h5py
@@ -885,6 +912,96 @@ def test_a_confirmation_in_another_thread_waits_for_a_rekey(
     assert len(errors) == 1 and isinstance(errors[0], KeyError)
     assert _state(project) is S.BLEEDTHROUGH_REQUIRED
     assert lf.missing_leakage_factors(project.path) == [C]
+
+
+# --- a re-key is an evidence change for its destination (#1770) ---------------------------------
+
+_KEY_D = parse_filename("Bla_UCKOPSB_T-box_35pM_tRNA_900nM_010.tif").key
+D = _KEY_D.condition_id()
+
+
+@pytest.fixture
+def merging(tmp_path: Path) -> Project:
+    """A project whose molecules are on A and on C, a condition that a key names."""
+    path = tmp_path / "m.tether"
+    _store(path, [A, A, C])
+    proj = Project.open(path)
+    proj.acquire_lock()
+    yield proj
+    proj.release_lock()
+
+
+def test_a_merge_into_a_confirmed_condition_asks_to_confirm_its_factor_again(
+    merging: Project, report: Path
+) -> None:
+    _confirmed(merging, report, A)
+    first = _confirmed(merging, report, C, alpha=0.06)
+    assert lf.missing_leakage_factors(merging.path) == []
+    merging.rekey_condition(A, _KEY_C, confirm=True, labeler="merger")
+    assert lf.missing_leakage_factors(merging.path) == [C]
+    again = lf.leakage_factor(merging.path, C)
+    assert again is not None and not again.confirmed
+    assert again.version == first.version + 1
+    assert (again.alpha, again.source, again.reference) == (first.alpha, first.source, REF)
+    assert again.set_by == cs.Actor.person("merger")
+    # The old id keeps its record, and nothing is carried over from it.
+    assert lf.leakage_factor(merging.path, A).confirmed  # type: ignore[union-attr]
+    assert [v.version for v in lf.read_leakage_factors(merging.path, C)] == [1, 2]
+    lf.confirm_leakage_factor(merging, C, version=again.version, actor=ME, report=report)
+    assert lf.missing_leakage_factors(merging.path) == []
+
+
+def test_a_rekey_back_into_an_id_with_a_confirmed_factor_asks_to_confirm_it_again(
+    merging: Project, report: Path
+) -> None:
+    _confirmed(merging, report, A)
+    _confirmed(merging, report, C)
+    merging.rekey_condition(C, _KEY_D)  # C now holds no molecule, and D has no record
+    assert lf.missing_leakage_factors(merging.path) == [D]
+    assert lf.read_leakage_factors(merging.path, D) == []
+    merging.rekey_condition(D, _KEY_C)  # back into C: not a merge, and C's factor is old
+    assert lf.missing_leakage_factors(merging.path) == [C]
+    assert [v.confirmed for v in lf.read_leakage_factors(merging.path, C)] == [True, False]
+    assert lf.read_leakage_factors(merging.path, D) == []
+
+
+def test_a_rekey_into_a_condition_whose_factor_is_not_confirmed_adds_no_version(
+    merging: Project,
+) -> None:
+    _set(merging, C)
+    merging.rekey_condition(A, _KEY_C, confirm=True)
+    assert [v.version for v in lf.read_leakage_factors(merging.path, C)] == [1]
+    assert lf.missing_leakage_factors(merging.path) == [C]
+
+
+def test_the_new_version_is_written_before_the_molecules_move(
+    merging: Project, report: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tether.project import conditions
+
+    _confirmed(merging, report, C)
+
+    def fail(*args: object, **kwargs: object) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(conditions, "_ensure_condition_row", fail)
+    with pytest.raises(OSError, match="disk full"):
+        merging.rekey_condition(A, _KEY_C, confirm=True)
+    monkeypatch.undo()
+    # The molecules did not move, and C's factor is to be confirmed again: never the reverse.
+    assert _condition_ids(merging.path) == [A, A, C]
+    assert lf.missing_leakage_factors(merging.path) == [A, C]
+
+
+def test_a_rekey_that_needs_a_new_version_refuses_a_blank_labeler(
+    merging: Project, report: Path
+) -> None:
+    _confirmed(merging, report, C)
+    with pytest.raises(ValueError, match="needs a name"):
+        merging.rekey_condition(A, _KEY_C, confirm=True, labeler="  ")
+    assert _condition_ids(merging.path) == [A, A, C]
+    assert [v.version for v in lf.read_leakage_factors(merging.path, C)] == [1]
+    assert merging.read_condition_audit().shape[0] == 0
 
 
 # --- a copy for sharing -------------------------------------------------------------------------

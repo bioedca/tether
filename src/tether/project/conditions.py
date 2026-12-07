@@ -746,9 +746,18 @@ def rekey_condition(
     ([`tether.project.leakage_factors`][]), *calculate again*, a γ contributor decision or a
     calibration window edit sees the conditions either before the re-key or after it. With
     ``held``, the write also runs inside [`holding`][tether.project.lock.holding], so a lock
-    that changed hands since the handle took it refuses the write. A re-key keeps the
-    bleedthrough factor records under the old id: the new id has no factor until one is set
-    and confirmed for it.
+    that changed hands since the handle took it refuses the write. Without ``held``, it runs
+    inside [`writing`][tether.project.lock.writing], which makes the writer check of this
+    process inside the lock's guard, so a writer that took the lock while the re-key waited
+    refuses it.
+
+    **A re-key is an evidence change for the bleedthrough factors (#1770).** The factor
+    records of the old id stay under it, and nothing is carried over. A destination whose
+    latest factor version is confirmed, a merge target or an id that held molecules before,
+    gets a new version with the same value, source and reference, set by ``labeler``, before
+    the molecules move. Its factor then reads as missing until that version is confirmed
+    again ([`tether.project.leakage_factors`][]). A new id has no factor record, so it reads
+    as missing already.
 
     Parameters
     ----------
@@ -784,14 +793,17 @@ def rekey_condition(
     ------
     ValueError
         If ``from_condition_id`` is empty, ``to_key`` hashes back to it (a no-op
-        re-key), ``timestamp`` is not an offset-aware ISO-8601 string, or ``labeler``,
-        ``reason`` or ``timestamp`` contains a NUL character. Nothing is written.
+        re-key), ``timestamp`` is not an offset-aware ISO-8601 string, ``labeler``,
+        ``reason`` or ``timestamp`` contains a NUL character, or the destination's factor
+        needs a new version and ``labeler`` is blank or not valid text. Nothing is written.
     KeyError
         If no ``/molecules`` row carries ``from_condition_id`` (never a silent no-op).
     ConfirmationRequired
         If the operation is a merge and ``confirm`` is not ``True``.
     tether.project.lock.LockedError
-        If ``held`` is given and the sidecar no longer carries its nonce. Nothing is written.
+        If ``held`` is given and the sidecar no longer carries its nonce, or ``held`` is
+        ``None`` and another writer holds the project's lock when the write starts. Nothing
+        is written.
     """
     from tether.project.labels import default_labeler  # noqa: PLC0415
 
@@ -810,9 +822,9 @@ def rekey_condition(
     from tether.project import correction_states, lock  # noqa: PLC0415
 
     with correction_states._transition_lock(path):
-        if held is None:
-            return _rekey(path, from_condition_id, to_key, confirm, labeler, timestamp, reason)
-        with lock.holding(path, held):
+        # The writer check runs after the wait for the transition lock, inside the lock's guard.
+        guard = lock.writing(path) if held is None else lock.holding(path, held)
+        with guard:
             return _rekey(path, from_condition_id, to_key, confirm, labeler, timestamp, reason)
 
 
@@ -847,6 +859,12 @@ def _rekey(
                 f"pass confirm=True to merge (PRD §5.1)"
             )
         event = _MERGE_EVENT if is_merge else _REKEY_EVENT
+
+        # 0) A confirmed bleedthrough factor of the destination is asked to be confirmed
+        #    again, before any molecule moves (#1770).
+        from tether.project.leakage_factors import _reconfirm_after_rekey  # noqa: PLC0415
+
+        _reconfirm_after_rekey(f, to_id, labeler=labeler, timestamp=timestamp)
 
         # 1) Destination /conditions row exists (from the corrected key) before any
         #    molecule references it — so the re-key never leaves a dangling reference.
