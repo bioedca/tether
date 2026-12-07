@@ -772,13 +772,32 @@ def _refuse_reason(reason: str, note: str) -> None:
         raise RequestRefused("the reason 'other' needs a note that says the reason")
 
 
+#: The two format characters a name may hold: scripts such as Persian need the zero-width
+#: non-joiner and joiner inside ordinary names, as the application's curator name allows.
+_NAME_JOINERS = frozenset("\u200c\u200d")
+
+
 def _labeler_of(request: LabelRejectRequest) -> str:
-    """Return the curator of ``request``: its ``by``, else the default labeler, never blank."""
+    """Return the curator of ``request``: its ``by``, else the default labeler.
+
+    Refused before any write: a blank name, and a name with a character in Unicode category
+    ``C`` (a control or format character, a surrogate the store cannot encode, a private-use
+    or unassigned code point) or a line or paragraph separator, the characters the
+    application refuses in a curator name. A refused name would make the ``labeler`` column
+    unreadable or misleading, or fail only after ``/labels`` had grown.
+    """
+    import unicodedata  # noqa: PLC0415
+
     from tether.project.labels import default_labeler  # noqa: PLC0415
 
     name = request.by if request.by is not None else default_labeler()
-    if not name.strip():
+    if not name.translate({ord(ch): None for ch in _NAME_JOINERS}).strip():
         raise RequestRefused("a reject needs the name of the curator (--by)")
+    if any(
+        ch not in _NAME_JOINERS and (unicodedata.category(ch)[0] == "C" or ch in "\u2028\u2029")
+        for ch in name
+    ):
+        raise RequestRefused(f"the curator name {name!r} has a control character; give another")
     return name
 
 

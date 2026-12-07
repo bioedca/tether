@@ -1166,8 +1166,10 @@ class TetherShell:
         self._unreject_button.clicked.connect(
             lambda: self._controller.dispatch(Command(CurationAction.UNREJECT))
         )
-        # The trace dock's Set reason (#1496) writes through the label reject command.
+        # The trace dock's Set reason (#1496) writes through the label reject command. Its
+        # controls need an open project, and a gate says what else they are waiting for.
         self._trace_dock.reject_reason.connect_apply(self._on_reject_reason_chosen)
+        self._trace_dock.reject_reason.gate(self.require)
         # The saved keymap (#635): tether-gui passes default_keymap_path(); a bare or test
         # shell passes nothing and starts with the defaults. A file that cannot be used
         # gives the defaults and one message, and stays as it is on disk.
@@ -3537,7 +3539,11 @@ class TetherShell:
         """
         enabled = self._curation_read_only_reason is None and self._idealize_future is None
         self._unreject_button.setEnabled(enabled)
-        self._trace_dock.reject_reason.set_editable(enabled)
+        if self._idealize_future is not None:
+            off = "Not available: Idealize in progress; wait for it to finish."
+        else:
+            off = f"Not available: the project is read-only: {self._curation_read_only_reason}"
+        self._trace_dock.reject_reason.set_editable(enabled, "" if enabled else off)
         self._act_import.setEnabled(enabled)
         self._act_validate_conditions.setEnabled(enabled)
         self._act_import_deeplasi.setEnabled(self._idealize_future is None)
@@ -5353,10 +5359,14 @@ class TetherShell:
         """Write the reason chosen in the trace dock, then give the keys back to the list.
 
         Focus left on **Set reason** would keep ``Space`` and ``Enter`` (#832), so the next
-        accept key would press the button instead.
+        accept key would press the button instead. The focus moves once the key that set
+        the reason is handled: ``Enter`` in the note field is still on its way up the
+        widgets, and with the list focused the curation keymap would read it as a jump.
         """
+        from pyqtgraph.Qt import QtCore
+
         self.set_reject_reason(reason, note)
-        self._molecule_list.setFocus()
+        QtCore.QTimer.singleShot(0, self._molecule_list, self._molecule_list.setFocus)
 
     def _show_reject_reason(self) -> None:
         """Show the reason of the selected molecule's reject in the trace dock (#1496).

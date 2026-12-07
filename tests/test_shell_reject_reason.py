@@ -24,6 +24,11 @@ import pytest
 
 pytest.importorskip("h5py")
 
+from tether.gui.reject_reason import (  # noqa: E402
+    CHOOSE_A_REASON_TEXT,
+    NO_MOLECULE_TEXT,
+    NO_REJECT_TEXT,
+)
 from tether.project import labels  # noqa: E402
 
 _HAS_QT = all(importlib.util.find_spec(m) is not None for m in ("pyqtgraph", "PySide6"))
@@ -253,8 +258,19 @@ def test_the_row_shows_a_threshold_reject_with_its_value_and_offers_no_threshold
 
     assert panel.reason == "threshold"
     assert panel.current_label.text() == "threshold (value 0.25)"
-    assert panel.reason_box.currentText() == "unspecified"
-    assert shell.set_reject_reason("artifact")
+    # The list selects no code, so Set reason waits for a choice rather than replacing the
+    # threshold reject with "unspecified"; the list and the note field stay on.
+    assert panel.reason_box.currentIndex() == -1
+    assert panel.reason_box.isEnabled() and panel.note_field.isEnabled()
+    assert not panel.apply_button.isEnabled()
+    assert panel.apply_button.toolTip() == CHOOSE_A_REASON_TEXT
+    before = _rows(project.path)
+    panel.apply_button.click()
+    assert _rows(project.path) == before
+
+    panel.choose("artifact")
+    assert panel.apply_button.isEnabled()
+    panel.apply_button.click()
     assert _reason(project.path, keys[0]) == ("artifact", "")
 
     assert shell.undo(), shell.status_message
@@ -267,7 +283,10 @@ def test_the_row_is_off_for_a_molecule_that_is_not_rejected(shell, qtbot, tmp_pa
     panel = shell.trace_dock.reject_reason
     assert panel.reason is None
     assert panel.current_label.text() == "not rejected"
-    assert not panel.apply_button.isEnabled()
+    for control in panel.controls:
+        assert not control.isEnabled()
+        assert control.toolTip() == NO_REJECT_TEXT
+        assert control.accessibleDescription() == NO_REJECT_TEXT
     before = _rows(project.path)
 
     assert not shell.set_reject_reason("artifact")
@@ -318,9 +337,82 @@ def test_the_row_is_off_in_a_read_only_project(shell, qtbot, tmp_path) -> None:
         shell.molecule_list.setCurrentRow(0)
         panel = shell.trace_dock.reject_reason
         assert panel.reason == "artifact"  # still shown
-        assert not panel.apply_button.isEnabled()
+        for control in panel.controls:
+            assert not control.isEnabled()
+            assert control.toolTip().startswith("Not available: the project is read-only: ")
 
         assert not shell.set_reject_reason("low-signal")
         assert shell.status_message.startswith("Reject reason unavailable: project is read-only")
     finally:
         assert lock.release(project.path, other)
+
+
+def test_enter_in_the_note_field_sets_the_reason_and_jumps_nowhere(
+    shell, qtbot, tmp_path, monkeypatch
+) -> None:
+    # The focus goes back to the list only after Enter is handled: moved while Enter was still
+    # on its way up the widgets, the curation keymap read it as a jump to the movie spot.
+    from pyqtgraph.Qt import QtCore, QtWidgets
+
+    from tether.gui.curation import CurationController
+
+    project, keys = _loaded(shell, tmp_path)
+    _reject(qtbot, shell)
+    shell.window.show()
+    qtbot.waitExposed(shell.window)
+    shell.window.activateWindow()
+    panel = shell.trace_dock.reject_reason
+    panel.choose("low-signal", "dim acceptor")
+    panel.note_field.setFocus()
+    qtbot.waitUntil(lambda: QtWidgets.QApplication.focusWidget() is panel.note_field)
+    dispatched: list[object] = []
+    real_dispatch = CurationController.dispatch
+
+    def record(self, command):
+        dispatched.append(command)
+        return real_dispatch(self, command)
+
+    monkeypatch.setattr(CurationController, "dispatch", record)
+
+    qtbot.keyClick(panel.note_field, QtCore.Qt.Key.Key_Return)
+
+    assert dispatched == []
+    qtbot.waitUntil(lambda: QtWidgets.QApplication.focusWidget() is shell.molecule_list)
+    assert _reason(project.path, keys[0]) == ("low-signal", "dim acceptor")
+    assert shell.status_message == f"Reject reason of {keys[0]}: low-signal"
+    assert shell.molecule_list.currentRow() == 0
+
+
+def test_a_refresh_of_the_list_keeps_a_choice_not_yet_set(shell, qtbot, tmp_path) -> None:
+    project, keys = _loaded(shell, tmp_path)
+    _reject(qtbot, shell)
+    panel = shell.trace_dock.reject_reason
+    panel.choose("other", "two spots")
+
+    shell._queue_states_refresh()
+    shell._refresh_states_if_due()
+
+    assert panel.reason_box.currentText() == "other"
+    assert panel.note_field.text() == "two spots"
+    panel.apply_button.click()
+    assert _reason(project.path, keys[0]) == ("other", "two spots")
+    # Once written, the row shows the stored reason again.
+    assert panel.current_label.text() == "other — two spots"
+
+
+def test_with_no_project_the_row_says_a_project_is_needed(shell) -> None:
+    from tether.gui.requirements import NO_PROJECT_TEXT
+
+    panel = shell.trace_dock.reject_reason
+    for control in panel.controls:
+        assert not control.isEnabled()
+        assert control.toolTip() == NO_PROJECT_TEXT
+
+
+def test_with_no_molecule_shown_the_row_says_so(shell, tmp_path) -> None:
+    _loaded(shell, tmp_path)
+    shell.trace_dock.clear()
+    panel = shell.trace_dock.reject_reason
+    for control in panel.controls:
+        assert not control.isEnabled()
+        assert control.toolTip() == NO_MOLECULE_TEXT

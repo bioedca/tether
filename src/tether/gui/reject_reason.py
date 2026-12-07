@@ -17,14 +17,16 @@ shown molecule's reject and lets the curator choose another:
   ``tether label reject`` write the same rows.
 
 The row is presentational: it writes nothing and reads no project. Its controls are
-enabled only while the shown molecule is rejected and the project can be written. Like
-the dock, it imports Qt only when it is built.
+enabled only while the shown molecule is rejected and the project can be written, and
+**Set reason** only while a code is chosen. In the application the shell's requirement
+gates own that state ([`RejectReasonPanel.gate`][]), so each control says why it is off.
+Like the dock, it imports Qt only when it is built.
 """
 
 from __future__ import annotations
 
 import math
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from tether.services.curation import choosable_reject_reasons, reject_reason_meanings
 
@@ -33,10 +35,29 @@ if TYPE_CHECKING:
 
     from pyqtgraph.Qt import QtWidgets
 
-__all__ = ["NOT_REJECTED_TEXT", "RejectReasonPanel", "reason_text"]
+__all__ = [
+    "CHOOSE_A_REASON_TEXT",
+    "NOT_REJECTED_TEXT",
+    "NO_MOLECULE_TEXT",
+    "NO_REJECT_TEXT",
+    "RejectReasonPanel",
+    "reason_text",
+]
 
 #: What the row shows while the shown molecule is not rejected.
 NOT_REJECTED_TEXT = "not rejected"
+
+#: Why the controls are off while no molecule is shown.
+NO_MOLECULE_TEXT = "Not available: no molecule is selected."
+
+#: Why the controls are off while the shown molecule is not rejected.
+NO_REJECT_TEXT = "Not available: the selected molecule is not rejected. Reject it first."
+
+#: Why **Set reason** is off while the list selects no code (a ``threshold`` reject).
+CHOOSE_A_REASON_TEXT = "Not available: choose a reason in the list first."
+
+#: Why the controls are off when the shell gives no reason of its own.
+_NOT_WRITABLE_TEXT = "Not available: the project cannot be written now."
 
 
 def reason_text(reason: str, note: str = "", value: float | None = None) -> str:
@@ -55,7 +76,8 @@ class RejectReasonPanel:
     Construct it with a live ``QApplication``. [`show_reason`][] shows the reject of the
     shown molecule (``None``: not rejected) and [`clear`][] empties the row when no
     molecule is shown. [`connect_apply`][] registers a callback that **Set reason** (or
-    ``Enter`` in the note field) calls with the chosen code and note.
+    ``Enter`` in the note field) calls with the chosen code and note. [`gate`][] hands
+    the enabled state of the controls to the shell's requirement gates.
     """
 
     def __init__(self) -> None:
@@ -65,7 +87,10 @@ class RejectReasonPanel:
         self._meanings = reject_reason_meanings()
         self._callbacks: list[Callable[[str, str], object]] = []
         self._reason: str | None = None
+        self._shown: tuple[str | None, str, float | None] | None = None
         self._editable = True
+        self._off_text = ""
+        self._gates: tuple[Any, ...] = ()
 
         self._widget = QtWidgets.QWidget()
         row = QtWidgets.QHBoxLayout(self._widget)
@@ -82,6 +107,7 @@ class RejectReasonPanel:
         # A focused combo box keeps its own keys (Space opens it, the arrows change the
         # entry), as the molecule filter does, so a key here never curates a molecule.
         self._box.setProperty("tetherTextEntry", True)
+        self._box.currentIndexChanged.connect(lambda _index: self._sync_enabled())
         self._note = QtWidgets.QLineEdit()
         self._note.setAccessibleName("Note of the reject reason")
         self._note.setPlaceholderText("Note (the reason 'other' needs one)")
@@ -132,18 +158,50 @@ class RejectReasonPanel:
         return self._choices
 
     @property
+    def controls(self) -> tuple[Any, ...]:
+        """The list, the note field and **Set reason**: the controls that can be off."""
+        return (self._box, self._note, self._button)
+
+    @property
     def reason(self) -> str | None:
         """The reason the row shows, or ``None`` for a molecule not rejected or none shown."""
         return self._reason
+
+    def unavailable_reason(self, *, choice: bool = False) -> str | None:
+        """Why the controls are off, or ``None`` when they are on.
+
+        Off while the project cannot be written (the reason the shell gave to
+        [`set_editable`][]), while no molecule is shown and while the shown molecule is not
+        rejected. With ``choice``, the reason of **Set reason**: also off while the list
+        selects no code.
+        """
+        if not self._editable:
+            return self._off_text or _NOT_WRITABLE_TEXT
+        if self._shown is None:
+            return NO_MOLECULE_TEXT
+        if self._reason is None:
+            return NO_REJECT_TEXT
+        if choice and self._box.currentIndex() < 0:
+            return CHOOSE_A_REASON_TEXT
+        return None
 
     # --- display -------------------------------------------------------------
 
     def show_reason(self, reason: str | None, note: str = "", value: float | None = None) -> None:
         """Show the reject of the shown molecule; ``reason`` ``None`` means it is not rejected.
 
-        The list selects ``reason`` when a curator may choose it, else ``unspecified``, and
-        the note field takes ``note``, so **Set reason** with no change writes nothing new.
+        The list selects ``reason`` and the note field takes ``note``. A ``threshold``
+        reject selects no code and empties the note, so **Set reason** waits for a choice
+        rather than replacing the threshold reject. Shown again with the same reject (a
+        refresh of the list), the row keeps what the curator has chosen and typed.
         """
+        if value is not None and not math.isfinite(value):
+            value = None
+        shown = (reason, note, value)
+        if shown == self._shown:
+            self._sync_enabled()
+            return
+        self._shown = shown
         self._reason = reason
         if reason is None:
             self._current.setText(NOT_REJECTED_TEXT)
@@ -152,23 +210,44 @@ class RejectReasonPanel:
         else:
             self._current.setText(reason_text(reason, note, value))
             self._current.setToolTip(self._meanings.get(reason, ""))
-            code = reason if reason in self._choices else self._choices[0]
-            self._box.setCurrentIndex(self._choices.index(code))
-            self._note.setText(note if reason in self._choices else "")
+            choosable = reason in self._choices
+            self._box.setCurrentIndex(self._choices.index(reason) if choosable else -1)
+            self._note.setText(note if choosable else "")
         self._sync_enabled()
 
     def clear(self) -> None:
         """Empty the row: no molecule is shown."""
+        self._shown = None
         self._reason = None
         self._current.setText("")
         self._current.setToolTip("")
         self._note.clear()
         self._sync_enabled()
 
-    def set_editable(self, editable: bool) -> None:
-        """Enable the controls only while the project can be written (and a reject is shown)."""
+    def set_editable(self, editable: bool, reason: str = "") -> None:
+        """Enable the controls only while the project can be written (and a reject is shown).
+
+        ``reason`` says why the project cannot be written; the gates show it.
+        """
         self._editable = bool(editable)
+        self._off_text = "" if editable else reason
         self._sync_enabled()
+
+    def gate(self, require: Callable[..., Any]) -> None:
+        """Hand the enabled state of the controls to the shell's requirement gates (#898).
+
+        ``require`` is [`TetherShell.require`][tether.gui.shell.TetherShell.require]. Each
+        control needs an open project, and its rule is [`unavailable_reason`][] (with
+        ``choice`` for **Set reason**). From then on the gates own the enabled state, the
+        tooltip and the accessible description of the controls.
+        """
+        from tether.gui.requirements import PROJECT_OPEN
+
+        self._gates = (
+            require(self._box, PROJECT_OPEN, rule=self.unavailable_reason),
+            require(self._note, PROJECT_OPEN, rule=self.unavailable_reason),
+            require(self._button, PROJECT_OPEN, rule=lambda: self.unavailable_reason(choice=True)),
+        )
 
     def choose(self, reason: str, note: str = "") -> None:
         """Select ``reason`` in the list and write ``note`` in the note field (no write)."""
@@ -184,12 +263,17 @@ class RejectReasonPanel:
         self._callbacks.clear()
 
     def _sync_enabled(self) -> None:
-        enabled = self._editable and self._reason is not None
-        for control in (self._box, self._note, self._button):
-            control.setEnabled(enabled)
+        if self._gates:
+            for gate in self._gates:
+                gate.recheck()
+            return
+        on = self.unavailable_reason() is None
+        self._box.setEnabled(on)
+        self._note.setEnabled(on)
+        self._button.setEnabled(self.unavailable_reason(choice=True) is None)
 
     def _apply(self) -> None:
-        if self._reason is None or not self._editable:
+        if self.unavailable_reason(choice=True) is not None:
             return
         reason = self._choices[self._box.currentIndex()]
         note = self._note.text()

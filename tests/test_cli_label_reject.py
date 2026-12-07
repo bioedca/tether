@@ -214,9 +214,33 @@ def test_the_codes_the_parser_names_are_the_codes_a_curator_may_choose() -> None
         ({"reason": "threshold"}, "score threshold"),
         ({"reason": "other"}, "needs a note"),
         ({"reason": "artifact", "by": "  "}, "curator"),
+        ({"reason": "artifact", "by": "\u200d"}, "curator"),
+        ({"reason": "artifact", "by": "a\x00b"}, "control character"),
+        ({"reason": "artifact", "by": "a\nb"}, "control character"),
+        ({"reason": "artifact", "by": "ana\u202e"}, "control character"),
+        ({"reason": "artifact", "by": "\udcff"}, "control character"),
+        ({"reason": "artifact", "by": "line\u2028break"}, "control character"),
     ],
 )
 def test_the_service_refuses_before_it_opens_the_project(fields: dict, match: str) -> None:
     request = curation.LabelRejectRequest(project="never-opened.tether", molecule="k1", **fields)
     with pytest.raises(RequestRefused, match=match):
         curation.run(request)
+
+
+def test_a_curator_name_the_store_cannot_hold_is_refused_before_any_write(
+    tmp_path: Path, capsys
+) -> None:
+    # An argument that is not valid UTF-8 reaches Python as a lone surrogate. Written, it
+    # failed only after /labels had grown by a blank row.
+    path = _seed(tmp_path)
+    assert _reject(path, "--reason", "artifact", "--by", "\udcff") == 2
+    assert "control character" in capsys.readouterr().err
+    assert _counts(path) == (0, 0)
+
+
+def test_a_name_with_a_joiner_is_a_curator_name(tmp_path: Path) -> None:
+    # Persian and other scripts need the zero-width non-joiner inside ordinary names.
+    path = _seed(tmp_path)
+    assert _reject(path, "--reason", "artifact", "--by", "\u0645\u06cc\u200c\u0631\u0627") == 0
+    assert _record(path)["labeler"] == "\u0645\u06cc\u200c\u0631\u0627"

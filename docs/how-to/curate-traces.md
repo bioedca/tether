@@ -282,19 +282,23 @@ The reasons are these:
 - `other`: another reason, which the note says.
 
 The list leaves out `threshold`. A score threshold writes that reason, with the threshold
-value, and the row shows it. The reason `other` with no note is refused, and nothing is written.
-The status bar then reads `Reject reason refused` and the cause. The row's controls are off for
-a molecule that is not rejected and in a read-only project.
+value, and the row shows it. For such a reject the list selects no reason, so choose one before
+**Set reason**.
+
+The reason `other` with no note is refused, and nothing is written. The status bar then reads
+`Reject reason refused` and the cause. The row's controls are off for a molecule that is not
+rejected and in a read-only project. Point at a control to see why it is off.
 
 **Edit → Undo** takes a reason change back. The menu reads, for example,
 **Undo reject reason of mol-0412**. A reason never changes which molecules an analysis uses.
 Only the reject does that.
 
 The command line gives a reason with the same rows, through
-[`tether label reject`](../cli.md#tether-label-reject). Close the application window first:
+[`tether label reject`](../cli.md#tether-label-reject). It records your login name unless you
+give your curator name with `--by`. Close the application window first:
 
 ```console
-tether label reject movie.tether --molecule 9f3c2a71 --reason other --note "two spots merge"
+tether label reject movie.tether --molecule 9f3c2a71 --reason other --note "two spots merge" --by ana
 ```
 
 ## 4. Set a category and the analysis window

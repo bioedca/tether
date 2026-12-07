@@ -1661,7 +1661,7 @@ def _label_actions(subparsers: argparse._SubParsersAction) -> argparse._SubParse
     label = subparsers.add_parser(
         "label",
         help="write the curation label of a molecule",
-        description="The curation labels of the molecules of a .tether project (PRD §7.5).",
+        description="The curation labels of the molecules of a .tether project.",
     )
     return label.add_subparsers(dest="label_action", metavar="<action>", required=True)
 
@@ -1672,9 +1672,9 @@ def _add_label_reject_parser(subparsers: argparse._SubParsersAction, summary: st
         "reject",
         help=summary,
         description=(
-            "Reject a molecule with a reason, as the trace dock of the application does "
-            "(PRD §7.2). A molecule that is rejected already gets the new reason by a new "
-            "reject: the label log and the reject log only gain rows. Exit codes: 0 "
+            "Reject a molecule with a reason, as the trace dock of the application does. "
+            "A molecule that is rejected already gets the new reason by a new reject: the "
+            "label log and the reject log only gain rows. Exit codes: 0 "
             "written, or the reject already has this reason and note; 1 failed; 2 refused "
             "(nothing written)."
         ),
@@ -1702,7 +1702,10 @@ def _add_label_reject_parser(subparsers: argparse._SubParsersAction, summary: st
         "--by",
         default=None,
         metavar="NAME",
-        help="the name of the curator (default: the curator name of new labels)",
+        help=(
+            "the name of the curator (default: your login name; the command line does not "
+            "read the curator name set in the application)"
+        ),
     )
     reject.set_defaults(**{LABEL_ROUTE: "label reject"})
 

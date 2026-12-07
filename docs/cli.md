@@ -1788,7 +1788,9 @@ series out of the layer list and never draws it.
 ## `tether label reject`
 
 Reject a molecule with a reason, or give the reject of a rejected molecule another reason.
-The trace dock of the application runs the same command, so both write the same rows.
+The trace dock of the application runs the same command, so both write the same rows. The
+command line does not read the curator name set in the application. To record that name, give
+it with `--by`.
 
 ```text
 tether label reject [-h] --molecule KEY --reason CODE [--note TEXT] [--by NAME]
@@ -1801,7 +1803,7 @@ tether label reject [-h] --molecule KEY --reason CODE [--note TEXT] [--by NAME]
 | `--molecule KEY` | required | The `molecule_key` of the molecule. |
 | `--reason CODE` | required | The reason code. The next table gives each code. |
 | `--note TEXT` | none | More about the reason. The code `other` needs a note. |
-| `--by NAME` | the curator name of new labels | The name of the curator. |
+| `--by NAME` | your login name | The name of the curator. |
 
 | Code | Meaning |
 |---|---|
@@ -1837,8 +1839,8 @@ $ tether label reject exp.tether --molecule 9f3c2a71 --reason artifact --note "d
 exp.tether: rejected 9f3c2a71 with the reason artifact (drift at 40 s)
 ```
 
-On a molecule that is rejected already, the line reads `the reject of 9f3c2a71 now has the
-reason artifact` instead.
+On a molecule that is rejected already with another reason, the line reads
+`exp.tether: the reject of 9f3c2a71 now has the reason artifact (drift at 40 s)` instead.
 
 ## `tether info`
 
