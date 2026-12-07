@@ -27,7 +27,8 @@
 min_collected = 4011
 # Each of the three legs is three higher since #1013 added three Python-Markdown parity tests.
 # 28 since #1354 added the two cmd.exe round-trip tests that run only on Windows (test_recipe.py).
-max_skipped = 28
+# Each of the three legs is one higher since #186 added a fourth Python-Markdown render test.
+max_skipped = 29
 
 [jobs."test (macos-latest)"]
 min_collected = 4011
@@ -38,14 +39,16 @@ min_collected = 4011
 # 77: main's 76 plus the extraction page's real-viewer test of #350 (test_gui_extraction.py).
 # 79 since #1563 added two shell movie-panel rebuild tests behind needs_gl.
 # 80 since #1656 added the replaced-file rebuild test behind the same gate.
-max_skipped = 80
+# 81 since #186 added a Python-Markdown render test (test_docs_links.py).
+max_skipped = 81
 
 [jobs."test (windows-latest)"]
 min_collected = 4011
 # main's 53, plus two source-registry tests that replace an open file (#1356).
 # 66: plus the eleven composition-save lock tests of #1543, which are POSIX only.
 # 67: plus the replaced-file movie-panel rebuild test of #1656, which needs a mapped file replaced.
-max_skipped = 67
+# 68: plus the Python-Markdown render test of the extension rows of #186 (test_docs_links.py).
+max_skipped = 68
 
 [jobs."sidecar / parity"]
 min_collected = 26
@@ -191,6 +194,14 @@ reason = "could not import 'markdown': No module named 'markdown'"
 jobs = ["test (ubuntu-latest)", "test (macos-latest)", "test (windows-latest)"]
 why = """The base lock has no Python-Markdown. The docs-build job installs the Markdown of the \
 docs build and runs this test with TETHER_REQUIRE_PYTHON_MARKDOWN=1, so there a skip fails (#1013)."""
+
+[[skip]]
+test = "tests/test_docs_links.py::test_the_extension_rows_render_as_python_markdown_does"
+reason = "could not import 'markdown': No module named 'markdown'"
+jobs = ["test (ubuntu-latest)", "test (macos-latest)", "test (windows-latest)"]
+why = """The base lock has no Python-Markdown or pymdown-extensions. The docs-build job installs \
+both at the versions of the docs build and runs this test with TETHER_REQUIRE_PYTHON_MARKDOWN=1, \
+so there a skip fails (#186)."""
 
 [[skip]]
 test = "tests/test_docs_examples.py::test_the_attrs_fence_rows_render_as_python_markdown_does"
