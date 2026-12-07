@@ -353,6 +353,24 @@ def test_a_return_leg_preview_step_stores_no_job_and_takes_no_lock(tmp_path, cap
     assert "job stored in: (no project; not stored)" in capsys.readouterr().out
 
 
+def test_the_recipe_asks_each_request_whether_it_writes_its_project() -> None:
+    # The read-only rule lives in one place: the request says whether it writes (#1755).
+    @dataclasses.dataclass(frozen=True, kw_only=True)
+    class _Reads(Request):
+        COMMAND: ClassVar[str] = "reads"
+        PROJECT_FIELD: ClassVar[str | None] = "project"
+        project: str
+        write: bool = False
+
+        def writes_project(self) -> bool:
+            return self.write
+
+    assert rc._project_of(_Reads(project="p.tether")) is None
+    assert rc._project_of(_Reads(project="p.tether", write=True)) == "p.tether"
+    assert rc._project_of(ExtractRequest(movie="m.tif", output="m.tether")) == "m.tether"
+    assert rc._project_of(ExtractRequest(movie="m.tif", output="m.tether", count_only=True)) is None
+
+
 def test_a_return_leg_step_that_applies_stores_its_job_under_the_lock(tmp_path, capsys) -> None:
     pytest.importorskip("scipy")
     from test_cli_return_leg import _return_leg, _store  # noqa: PLC0415, PLC2701
