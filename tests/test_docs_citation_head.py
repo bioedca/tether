@@ -11,15 +11,18 @@ FAIR4RS F2 and F4 ask for rich metadata where people search. These tests keep fo
 * ``scripts/docs_citation_hook.py`` turns ``CITATION.cff`` into a schema.org
   ``SoftwareSourceCode`` record and the ``citation_*`` meta tags, and nothing in the record can
   close its ``<script>`` element;
+* the step before the build, ``scripts/docs_prebuild.py``, writes them to the partial that
+  ``overrides/main.html`` includes, and no value in it can open template syntax. ``mkdocs.yml``
+  has no ``hooks:`` key, because Zensical runs no MkDocs hook (ADR-0161, #1545);
 * the **built** site carries that record on every page and the meta tags on the landing and
   citing pages, with the DOI, license and authors of ``CITATION.cff``. Those tests read the
   folder that ``TETHER_BUILT_SITE`` names, which the required ``docs-build`` job sets after
-  ``mkdocs build --strict``; without the variable they skip, because the 3-OS matrix does not
-  install MkDocs.
+  the build; without the variable they skip, because the 3-OS matrix builds no site.
 
 ``tests/test_docs_site_brand.py`` checks that the built head loads nothing from another host.
 
-Stdlib plus PyYAML (base lock and the docs toolchain both carry it).
+Stdlib plus PyYAML (base lock and the docs toolchain both carry it). The partial is rendered with
+Jinja2, which the base lock carries too.
 """
 
 from __future__ import annotations
@@ -41,6 +44,7 @@ _REPO = Path(__file__).resolve().parents[1]
 DOCS = _REPO / "docs"
 CFF = _REPO / "CITATION.cff"
 HOOK = _REPO / "scripts" / "docs_citation_hook.py"
+PREBUILD = _REPO / "scripts" / "docs_prebuild.py"
 TEMPLATE = _REPO / "overrides" / "main.html"
 
 #: Search engines cut a longer snippet (the limit the issue names).
@@ -51,6 +55,11 @@ assert _spec is not None and _spec.loader is not None
 hook = importlib.util.module_from_spec(_spec)
 sys.modules[_spec.name] = hook
 _spec.loader.exec_module(hook)
+
+_prebuild_spec = importlib.util.spec_from_file_location("docs_prebuild_citation", PREBUILD)
+assert _prebuild_spec is not None and _prebuild_spec.loader is not None
+prebuild = importlib.util.module_from_spec(_prebuild_spec)
+_prebuild_spec.loader.exec_module(prebuild)
 
 
 def _config() -> dict:
@@ -179,21 +188,76 @@ def test_a_citation_file_without_a_doi_stops_the_build(tmp_path: Path) -> None:
         hook.load_cff(cff)
 
 
-def test_on_config_reads_the_citation_file_beside_mkdocs_yml() -> None:
-    config = SimpleNamespace(config_file_path=str(_REPO / "mkdocs.yml"), extra={})
-    assert hook.on_config(config) is config
-    citation = config.extra["citation"]
-    assert json.loads(citation["json_ld"]) == hook.json_ld(_cff())
-    assert citation["pages"] == ["index.md", "citing.md"]
+def _render(partial: str, page: object) -> str:
+    """``partial`` rendered as MkDocs renders a theme template, for one ``page``."""
+    jinja2 = pytest.importorskip("jinja2")
+    return jinja2.Environment(autoescape=False).from_string(partial).render(page=page)
 
 
-def test_mkdocs_loads_the_hook_and_the_template_extends_the_head() -> None:
+def test_the_step_writes_the_head_that_main_html_includes(tmp_path: Path) -> None:
+    (tmp_path / "CITATION.cff").write_bytes(CFF.read_bytes())
+    written = prebuild.write_citation_head(tmp_path)
+    assert written == tmp_path / prebuild.CITATION_PARTIAL
+    partial = written.read_text(encoding="utf-8")
+    assert partial == hook.head_partial(_cff())
+
+    for page, url in (("index.md", ""), ("citing.md", "citing/"), ("install.md", "install/")):
+        head = _Head()
+        head.feed(f"<head>{_render(partial, SimpleNamespace(url=url))}</head>")
+        assert [json.loads(text) for text in head.json_ld] == [hook.json_ld(_cff())]
+        tags = hook.citation_meta(_cff()) if page in hook.CITATION_PAGES else []
+        assert head.meta == tags, page
+    # The 404 page: MkDocs renders it with no page. It keeps the record and gets no tags.
+    head = _Head()
+    head.feed(f"<head>{_render(partial, None)}</head>")
+    assert len(head.json_ld) == 1 and head.meta == []
+
+
+def test_no_value_of_the_citation_file_can_open_template_syntax() -> None:
+    cff = dict(_cff())
+    cff["title"] = 'T {{ page.url }} {% if x %} {# c #} "q" <b> & {{{'
+    cff["abstract"] = "{{ 1 + 1 }} {%- raw %} {#"
+    partial = hook.head_partial(cff)
+    head = _Head()
+    head.feed(f"<head>{_render(partial, SimpleNamespace(url=''))}</head>")
+    (record,) = [json.loads(text) for text in head.json_ld]
+    assert record["name"] == cff["title"]
+    assert record["description"] == cff["abstract"]
+    assert ("citation_title", cff["title"]) in head.meta
+
+
+@pytest.mark.parametrize(
+    ("src", "url"),
+    [
+        ("index.md", ""),
+        ("citing.md", "citing/"),
+        ("how-to/idealize.md", "how-to/idealize/"),
+        ("adr/README.md", "adr/"),
+        ("api/index.md", "api/"),
+    ],
+)
+def test_page_url_is_the_url_the_generators_give(src: str, url: str) -> None:
+    assert hook.page_url(src) == url
+
+
+def test_mkdocs_runs_no_hook_and_the_template_includes_the_head() -> None:
     config = _config()
-    assert "scripts/docs_citation_hook.py" in config["hooks"]
-    assert (_REPO / config["theme"]["custom_dir"] / "main.html") == TEMPLATE
+    # Zensical accepts the key, runs no hook and gives no warning (ADR-0161, #1545).
+    assert "hooks" not in config
+    custom_dir = _REPO / config["theme"]["custom_dir"]
+    assert (custom_dir / "main.html") == TEMPLATE
+    assert (_REPO / prebuild.CITATION_PARTIAL).parent == custom_dir / "partials"
     template = TEMPLATE.read_text(encoding="utf-8")
     assert '{% extends "base.html" %}' in template
     assert "{% block extrahead %}" in template and "{{ super() }}" in template
+    # No `ignore missing`: a build that skipped the step stops here instead of losing the head.
+    assert '{% include "partials/citation.html" %}' in template
+    assert prebuild.CITATION_PARTIAL.endswith("/partials/citation.html")
+
+
+def test_git_ignores_the_written_head() -> None:
+    ignore = (_REPO / ".gitignore").read_text(encoding="utf-8").splitlines()
+    assert f"/{prebuild.CITATION_PARTIAL}" in ignore
 
 
 # --- The built site --------------------------------------------------------------------------

@@ -183,15 +183,19 @@ _MKDOCS_YML = DOCS.parent / "mkdocs.yml"
 # `mkdocs.yml` `exclude_docs:` — not part of the site, so neither walked nor linkable.
 _EXCLUDED = {DOCS / "PRD.md"}
 
-# Files the site serves that are not under docs/: ``scripts/mkdocs_hooks.py`` adds each one to the
-# build from its repository path (#612). A link to one resolves when that source file exists.
-_hooks_spec = importlib.util.spec_from_file_location(
-    "mkdocs_hooks_links", DOCS.parent / "scripts" / "mkdocs_hooks.py"
+# Files the site serves that are not under docs/: ``scripts/docs_prebuild.py``, the step before the
+# build, copies each one under docs/ from its repository path (#612, #1545). A link to one resolves
+# when that source file exists, whether or not the step has run in this checkout.
+_prebuild_spec = importlib.util.spec_from_file_location(
+    "docs_prebuild_links", DOCS.parent / "scripts" / "docs_prebuild.py"
 )
-assert _hooks_spec is not None and _hooks_spec.loader is not None
-_hooks = importlib.util.module_from_spec(_hooks_spec)
-_hooks_spec.loader.exec_module(_hooks)
-_GENERATED = {(DOCS / site).resolve(): source for site, source in _hooks.PUBLISHED_FILES.items()}
+assert _prebuild_spec is not None and _prebuild_spec.loader is not None
+_prebuild = importlib.util.module_from_spec(_prebuild_spec)
+_prebuild_spec.loader.exec_module(_prebuild)
+_GENERATED = {
+    (DOCS / site).resolve(): DOCS.parent / source
+    for site, source in _prebuild.PUBLISHED_FILES.items()
+}
 
 _UNSUPPORTED = "unsupported Markdown form, the checker cannot vouch for it"
 
@@ -1890,7 +1894,7 @@ def _target_problem(source: Path, target: str) -> str | None:
         if resolved in _EXCLUDED:
             return "target is excluded from the site by mkdocs.yml exclude_docs"
         if resolved in _GENERATED:
-            return None if _GENERATED[resolved].is_file() else "the hook's source file is missing"
+            return None if _GENERATED[resolved].is_file() else "the step's source file is missing"
         if not resolved.exists():
             return "no such file"
         if resolved.is_dir():

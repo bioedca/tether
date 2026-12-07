@@ -45,7 +45,8 @@ def conflict_copy_warning(project_path: str | Path) -> str | None:
 
     The application (when it opens a project) and the command line (``tether extract``,
     ``tether reextract``, ``tether batch``, ``tether import``, ``tether info``,
-    ``tether metadata``, ``tether status`` and ``tether export``) show this same text. The
+    ``tether metadata``, ``tether status``, ``tether export``, ``tether hand-off``,
+    ``tether return-leg`` and ``tether deeplasi-import``) show this same text. The
     names are returned as they are; the command line escapes a nonprinting character when
     it prints the line, in one place (``tether.cli._warn_conflict_copies``, #1727). It
     names every sibling that

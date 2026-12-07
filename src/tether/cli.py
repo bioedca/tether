@@ -12,7 +12,10 @@ builds the command's request from its options, runs the command, and prints the 
 pipeline over many movies — see [`tether.services.batch`][]; ``tether idealize`` fits the
 molecules of one project, or refits its stale models — see [`tether.services.idealize`][];
 ``tether map create``, ``check`` and ``show`` make, check and print a channel map file
-for ``tether extract --map`` — see [`tether.cli_maps`][]. Their subcommands are made
+for ``tether extract --map`` — see [`tether.cli_maps`][]; ``tether hand-off`` and
+``tether return-leg`` run the standalone-tMAVEN round trip — see [`tether.services.handoff`][];
+``tether deeplasi-import`` makes a project from a folder of Deep-LASI files — see
+[`tether.services.deeplasi`][]. Their subcommands are made
 from [`tether.services.registry.COMMANDS`][], and [`unrouted_commands`][] names any
 registered command that has no route here. ``tether info`` prints a read-only summary of
 what a project holds — see [`tether.project.summary`][]. ``tether metadata`` shows and
@@ -42,7 +45,20 @@ from typing import TYPE_CHECKING
 
 from tether import __version__
 from tether.cli_apertures import add_apertures_parser, run_apertures
+from tether.cli_deeplasi import (
+    add_deeplasi_import_parser,
+    deeplasi_import_request,
+    run_deeplasi_import,
+)
 from tether.cli_export import add_export_parser, run_export
+from tether.cli_handoff import (
+    add_hand_off_parser,
+    add_return_leg_parser,
+    hand_off_request,
+    return_leg_request,
+    run_hand_off,
+    run_return_leg,
+)
 from tether.cli_maps import (
     MAP_ROUTE,
     add_map_check_parser,
@@ -1978,6 +1994,11 @@ _ROUTES: dict[str, _Route] = {
     ),
     "open-composition": _Route(
         _add_open_composition_parser, _open_composition_request, _run_open_composition
+    ),
+    "hand-off": _Route(add_hand_off_parser, hand_off_request, run_hand_off),
+    "return-leg": _Route(add_return_leg_parser, return_leg_request, run_return_leg),
+    "deeplasi-import": _Route(
+        add_deeplasi_import_parser, deeplasi_import_request, run_deeplasi_import
     ),
 }
 

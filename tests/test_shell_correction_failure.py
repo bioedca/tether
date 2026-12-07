@@ -546,12 +546,15 @@ def test_a_store_that_cannot_be_read_refuses_the_entry(shell, tmp_path, monkeypa
 def test_loading_a_donor_only_sample_opens_prepare_and_lists_the_movies(
     shell, qtbot, tmp_path
 ) -> None:
+    import tifffile
+
     from tether.gui.shell import PREPARE_SECTION
 
     project = _loaded(shell, tmp_path, passed=True)
     before = project.path.read_bytes()
     movie = tmp_path / "DeepLASI_DATA_Cy3_only_WCBN_15pM_001.tif"
-    movie.write_bytes(b"not a movie")
+    frames = np.random.default_rng(5).integers(0, 1000, size=(6, 32, 64)).astype("uint16")
+    tifffile.imwrite(movie, frames, photometric="minisblack")
 
     assert shell.load_donor_only_sample([movie])
 
@@ -560,6 +563,7 @@ def test_loading_a_donor_only_sample_opens_prepare_and_lists_the_movies(
     assert "reading 1 movie(s) into the Import list" in shell.messages.latest.text
     assert "added" not in shell.messages.latest.text
     qtbot.waitUntil(lambda: not shell.import_page.busy, timeout=10_000)
+    assert [entry.name for entry in shell.import_page.entries] == [movie.name]
     assert project.path.read_bytes() == before  # nothing is written to the open project
 
 
@@ -587,10 +591,12 @@ def test_a_movie_without_the_donor_only_marker_is_named_and_not_added(
 
     assert added == []
     assert shell.section == section
-    assert f"not added: {movie.name}" in shell.messages.latest.text
-    assert "Cy3_only in its file name, set off by underscores or spaces" in (
-        shell.messages.latest.text
-    )
+    text = shell.messages.latest.text
+    assert f"not added: {movie.name}" in text
+    assert "Cy3_only in its file name, set off by underscores or spaces" in text
+    # A movie of another sample is never to be renamed into a donor-only one.
+    assert "Rename a movie only if it is of a donor-only sample, then load it again." in text
+    assert "rename it and load it again" not in text
     assert shell.messages.latest.level is Level.WARNING
 
 

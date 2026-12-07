@@ -161,8 +161,12 @@ jobs:
         # Pinned toolchain shared with the release-time docs.yml publish so the
         # gate and the deploy build with an identical mkdocs/material/mike.
         run: python -m pip install -r requirements-docs.txt
+      # The step before the build writes the citation head of CITATION.cff and the served copy of
+      # schema/schema_frozen.json, and on a release points the source links at the tag: the three
+      # jobs that were MkDocs hooks, which Zensical does not run (ADR-0161, #1545). `--build` then
+      # runs `mkdocs build --strict` into site/. It is the same one command as a local full build.
       - name: Build docs (strict)
-        run: mkdocs build --strict --site-dir site
+        run: python scripts/docs_prebuild.py --build
       # The docs guards copy Python-Markdown's fence and attr-list rules and model its inline
       # parse rather than importing it, and the base lock carries no Markdown, so the 3-OS
       # matrix skips the parity tests. This job installs the pinned Markdown the docs build
@@ -178,13 +182,14 @@ jobs:
       # The built site may load no font, image, stylesheet or script from another host, so the
       # "no third-party asset requests" sentence of docs/privacy.md stays true (#674), and each
       # page head carries its description and the citation metadata of CITATION.cff (#599). The
-      # 3-OS matrix has no MkDocs and so no built site; it runs the source checks of the same
-      # files and skips the built-site tests, which TETHER_BUILT_SITE turns on here. The same
-      # variable checks that the site serves the three deposit files unchanged (#612).
+      # 3-OS matrix builds no site; it runs the source checks of the same files and skips the
+      # built-site tests, which TETHER_BUILT_SITE turns on here. The same variable checks the
+      # other two jobs of the step: the site serves the three deposit files unchanged (#612), and
+      # its source links stay on main, as a build that is not a release keeps them (#600).
       - name: Built site loads nothing from another host and carries the citation metadata
         env:
           TETHER_BUILT_SITE: site
-        run: python -m pytest -v tests/test_docs_site_brand.py tests/test_docs_citation_head.py tests/test_docs_published_data.py
+        run: python -m pytest -v tests/test_docs_site_brand.py tests/test_docs_citation_head.py tests/test_docs_published_data.py tests/test_docs_source_links.py
       # The rendered site, so a reviewer can open the page a docs PR changes instead of
       # inferring it from markdown (#183). `--strict` only sees links it can resolve, so
       # the rendered HTML is the one place an unresolved `[text][key]` is visible as text.
