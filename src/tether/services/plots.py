@@ -40,6 +40,10 @@ movies have **different** frame times, or series that differ from each other, ar
 with the reason; nothing is averaged or defaulted. The ``dt`` each series used and where it
 came from travel into an export's provenance ([`SeriesFrameTime.record`][]).
 
+**Apparent E** (#933). No population function applies the leakage factor α or γ, so every
+plot that draws a value of E draws apparent E ([`APPARENT_E_PLOTS`][]), and the Analyze section
+shows the apparent-E warning above it. Each axis of E says "apparent".
+
 A plot whose prerequisites are missing — no series, no idealization model, a state the
 model does not have — is not drawn: [`compose_plot`][] returns a [`PlotOutcome`][] whose
 ``missing`` names what is missing, and the section shows that text in place of a figure. It
@@ -66,6 +70,7 @@ if TYPE_CHECKING:
 
 __all__ = [
     "ALL_MOLECULES",
+    "APPARENT_E_PLOTS",
     "PLOTS",
     "PRESET_TITLES",
     "STALE_REASON",
@@ -541,6 +546,29 @@ _BY_ID: dict[str, PlotSpec] = {spec.id: spec for spec in PLOTS}
 
 #: The plots with a time axis or a rate, which take their ``dt`` from the movies (#376).
 TIME_PLOTS: frozenset[str] = frozenset(spec.id for spec in PLOTS if spec.time_keyword)
+
+#: The plots that draw values of the FRET efficiency E: on an axis, or (the dwell times) as
+#: each state's level in the legend. Every one reads **apparent E** — no population function
+#: applies the leakage factor α or γ — so the Analyze section shows the apparent-E warning
+#: above each (#933, [`tether.services.notices.apparent_e_warning`][]). The intensity
+#: cross-correlation, the anticorrelation events, the transition probabilities and the
+#: state number draw no value of E, and carry no warning.
+APPARENT_E_PLOTS: frozenset[str] = frozenset(
+    {
+        "population_apparent_e_histogram",
+        "population_apparent_e_histogram_ci",
+        "per_condition_apparent_e_histograms",
+        "population_time_signal_histogram2d",
+        "population_raw_fret_cloud",
+        "population_fret_cloud_alpha_shape",
+        "population_fret_cloud_state_number_elbow",
+        "population_successive_frame_cloud",
+        "population_model_gaussian_overlay",
+        "population_transition_sync_histogram2d",
+        "population_transition_density",
+        "population_dwell_times",
+    }
+)
 
 
 def plot_spec(plot_id: str) -> PlotSpec:

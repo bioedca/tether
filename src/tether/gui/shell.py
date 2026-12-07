@@ -865,7 +865,12 @@ class TetherShell:
         # Matplotlib only when it first draws a figure, so the default shell stays light.
         from tether.gui.analysis_section import AnalysisSection
 
-        self._analysis_section = AnalysisSection(status=lambda text: self._status(text))
+        self._analysis_section = AnalysisSection(
+            status=lambda text: self._status(text),
+            # The apparent-E warning's action (#933). The lambda defers: the sections
+            # are built after this page.
+            go_to_corrections=lambda: self.go_to_corrections(),
+        )
         # The static overlap-view seam: molecule_key -> patch + NN distance. None (no
         # project) leaves the dock unbuilt; make_store_overlap(project) wires the real
         # per-molecule neighbour report. The dock is built lazily on the first
@@ -1523,6 +1528,23 @@ class TetherShell:
             return None
         self.set_section(step.section)
         return step.section
+
+    def go_to_corrections(self) -> str:
+        """Open Curate and correct, where the corrections are made (#933).
+
+        This is **Go to corrections** on the Analyze section's apparent-E warning. The status
+        bar then names the next step of the corrections stage of the readiness record, when
+        one is left, which is the step ``tether status`` gives once the stages before it are
+        done. Return the id of the section that shows.
+        """
+        self.set_section(CURATE_SECTION)
+        action = ""
+        if self._readiness is not None:
+            with suppress(AttributeError, KeyError):
+                action = self._readiness.stage("corrections").action
+        if action:
+            self._status(f"Next correction step: {action}")
+        return CURATE_SECTION
 
     def require(
         self, control: Any, stage: str, *, rule: Callable[[], str | None] | None = None

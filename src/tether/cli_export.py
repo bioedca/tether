@@ -383,7 +383,7 @@ def run_export(args: argparse.Namespace) -> int:
             return 1
 
     from tether.project.lock import LockError
-    from tether.services.notices import conflict_copy_warning
+    from tether.services.notices import apparent_e_warning, conflict_copy_warning
 
     failed = 0
     for source, out in targets:
@@ -405,4 +405,8 @@ def run_export(args: argparse.Namespace) -> int:
         warning = conflict_copy_warning(source)
         if warning is not None:
             print(f"  warning: {warning}.", file=sys.stderr)
+    if form == "table" and failed < len(targets):
+        # The table's mean and median E are apparent E: no α or γ is applied (#933). The
+        # same text as the Analyze section's warning, once for the run.
+        print(f"  warning: {apparent_e_warning()}.", file=sys.stderr)
     return 1 if failed else 0

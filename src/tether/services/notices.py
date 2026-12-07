@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 The Tether Authors <bioedca@u.northwestern.edu>
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Advisory notices that every front end shows when it opens a project.
+"""Advisory notices that every front end shows, on opening a project or beside an analysis.
 
 A notice reads and never writes, so it is not an action: it has no request, no recipe step
 and no command-line subcommand, and it is a plain function here rather than a registered
@@ -11,13 +11,33 @@ Like a command, it imports the core only when it runs.
 [`conflict_copy_warning`][] is the first: the OneDrive/SharePoint conflict copies that
 [`tether.project.lock.conflict_copies`][] finds beside a project are *detected, not
 prevented*, and named to the user (PRD §5.4).
+
+[`apparent_e_warning`][] is the second (#933): an analysis of apparent E is not corrected for
+the leakage factor α or γ, so its values cannot be compared between setups (PRD §7.2). The
+Analyze section shows it above each plot of apparent E, with **Go to corrections**, and the
+commands that analyze apparent E print it on stderr.
 """
 
 from __future__ import annotations
 
 from pathlib import Path
 
-__all__ = ["conflict_copy_warning"]
+__all__ = [
+    "APPARENT_E_GUIDE",
+    "APPARENT_E_TEXT",
+    "apparent_e_warning",
+    "conflict_copy_warning",
+]
+
+#: The guide that leads from apparent E to corrected E, as its file in the documentation
+#: sources. The application opens its published page; the command line names the file.
+APPARENT_E_GUIDE = "docs/how-to/apply-corrections.md"
+
+#: What the apparent-E warning says, before it names [`APPARENT_E_GUIDE`][].
+APPARENT_E_TEXT = (
+    "This analysis reads apparent E, which is not corrected for bleedthrough (α) or γ, "
+    "so its values cannot be compared between setups. Apply the corrections first"
+)
 
 
 def conflict_copy_warning(project_path: str | Path) -> str | None:
@@ -50,3 +70,16 @@ def conflict_copy_warning(project_path: str | Path) -> str | None:
         f"{len(copies)} possible OneDrive/SharePoint conflict {noun} beside {p.name}: "
         f"{names}. Tether does not merge or delete {pronoun}; compare and reconcile by hand"
     )
+
+
+def apparent_e_warning() -> str:
+    """Return the one-line warning for an analysis of apparent E (#933, PRD §7.2).
+
+    Every population plot and every ``tether`` command that summarizes or fits the FRET
+    efficiency reads apparent E today: none applies the leakage factor α or γ. The
+    application (above each plot of apparent E, which a person cannot hide for good) and the
+    command line (``tether idealize``, ``tether batch`` when it idealizes, ``tether export
+    table`` and ``tether run`` when a step idealizes, on stderr) show this same text. It ends
+    by naming the guide, [`APPARENT_E_GUIDE`][], whose procedure leads to corrected E.
+    """
+    return f"{APPARENT_E_TEXT}: see {APPARENT_E_GUIDE}"

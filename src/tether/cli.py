@@ -96,6 +96,7 @@ if TYPE_CHECKING:
     from tether.project.readiness import ProjectReadiness
     from tether.project.summary import CurationCounts, ProjectSummary
     from tether.services.import_movies import ImportedMovie
+    from tether.services.recipe import Recipe, RecipeRun
 
 
 #: The attribute of the parsed namespace that names the extraction flags given on the
@@ -167,6 +168,19 @@ def _warn_conflict_copies(project_path: str | os.PathLike[str]) -> None:
     warning = conflict_copy_warning(project_path)
     if warning is not None:
         print(f"  warning: {warning}.", file=sys.stderr)
+
+
+def _warn_apparent_e() -> None:
+    """Print the apparent-E warning on stderr, after a command analyzed apparent E (#933).
+
+    The same text that the Analyze section shows above each plot of apparent E
+    ([`tether.services.notices.apparent_e_warning`][]): no command applies the leakage factor
+    α or γ to what it fits or summarizes. Advisory only: stdout and the exit code are
+    unchanged.
+    """
+    from tether.services.notices import apparent_e_warning
+
+    print(f"  warning: {apparent_e_warning()}.", file=sys.stderr)
 
 
 #: The ``--frame-steps`` help text of ``extract``, ``reextract`` and ``batch`` (#1435).
@@ -1060,6 +1074,16 @@ def _batch_request(args: argparse.Namespace) -> BatchRequest:
     )
 
 
+def _idealized_any(summary: BatchSummary) -> bool:
+    """Whether a batch run idealized at least one movie: fitted states on apparent E (#933)."""
+    from tether.project.batch import STAGE_IDEALIZE, STATUS_DONE  # noqa: PLC0415
+
+    return any(
+        (stage := r.stages.get(STAGE_IDEALIZE)) is not None and stage.status == STATUS_DONE
+        for r in summary.results
+    )
+
+
 def _run_batch(args: argparse.Namespace) -> int:
     """Handle ``tether batch``; exit 2 if it refused to start, 1 if it or a stage failed.
 
@@ -1095,6 +1119,8 @@ def _run_batch(args: argparse.Namespace) -> int:
     # do not name them.
     for movie_result in result.summary.results:
         _warn_conflict_copies(movie_result.job.output_path)
+    if _idealized_any(result.summary):
+        _warn_apparent_e()
     print(f"  structured log: {result.log_path}", file=sys.stderr)
     return code
 
@@ -1562,6 +1588,8 @@ def _run_idealize(args: argparse.Namespace) -> int:
         print(f"tether idealize: {exc}", file=sys.stderr)
         return 1
     print(_format_idealize(result))
+    if result.fitted is not None or any(r.refit is not None for r in result.refits):
+        _warn_apparent_e()
     return 0
 
 
@@ -1844,6 +1872,27 @@ def _print_stop(args: argparse.Namespace, stop: object) -> None:
     print(f"  continue: {_command_line('tether', 'run', args.recipe, '--resume')}", file=sys.stderr)
 
 
+def _recipe_idealized(recipe: Recipe, result: RecipeRun) -> bool:
+    """Whether a recipe run finished a step that idealizes: ``idealize``, or ``batch`` with it.
+
+    Such a step fitted states on apparent E (#933). A step skipped as done before ran in an
+    earlier run, which printed the warning then, and a ``batch`` whose idealization was
+    deferred fitted nothing.
+    """
+    requests = {step.number: step.request for step in recipe.steps}
+    for outcome in result.steps:
+        request = requests.get(outcome.number)
+        if outcome.state != "done" or request is None:
+            continue
+        if outcome.command == "idealize" or (
+            outcome.command == "batch"
+            and getattr(request, "idealize", False)
+            and not outcome.deferred
+        ):
+            return True
+    return False
+
+
 def _run_recipe(args: argparse.Namespace) -> int:
     """Handle ``tether run``: ``0``, ``1`` failed, ``2`` refused, ``3`` deferred, ``4`` stop."""
     from tether.services.recipe import (  # noqa: PLC0415
@@ -1869,6 +1918,8 @@ def _run_recipe(args: argparse.Namespace) -> int:
     except RecipeError as exc:
         print(f"tether run: {exc}", file=sys.stderr)
         return 2
+    if _recipe_idealized(recipe, result):
+        _warn_apparent_e()
     if result.failed:
         resume = _command_line("tether", "run", args.recipe, "--resume")
         print(f"tether run: a step failed; fix it and continue with {resume}", file=sys.stderr)

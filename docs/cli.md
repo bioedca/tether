@@ -2083,6 +2083,9 @@ frame. Tether stores it in the project as an idealization model. With `--stale-o
 refits each model whose inputs changed after its fit. [Idealize traces into FRET
 states](how-to/idealize.md) explains the methods and what to do with the result.
 
+The fit reads apparent E, so the command prints the
+[apparent-E warning](#the-apparent-e-warning) on stderr.
+
 ```text
 tether idealize [-h] [--method {vbconhmm,ebhmm}] [--nstates N | --nstates-grid LIST]
                 [--model-name NAME] [--condition ID] [--include-rejected] [--overwrite]
@@ -2320,7 +2323,8 @@ Exported 455 molecule(s) -> tables/movie_011.csv
 
 Write one CSV row per molecule: the stored per-molecule fields and the apparent-E summary
 ([Molecule-table CSV](reference/exports.md#1-molecule-table-csv)). The table includes rejected
-molecules, with `reject` in the `curation_label` column.
+molecules, with `reject` in the `curation_label` column. The command prints the
+[apparent-E warning](#the-apparent-e-warning) on stderr.
 
 ```text
 tether export table [-h] -o OUTPUT [--overwrite]
@@ -2495,6 +2499,31 @@ not change.
 The match is by file name only. So Tether also lists a project that you named
 `movie-donoronly.tether` on purpose, and you can ignore the line for it. The application shows
 the same text in the Browser when you open the project.
+
+## The apparent-E warning
+
+No `tether` command applies the leakage factor α or γ to what it fits or summarizes. So these
+commands read apparent E:
+
+- `tether idealize`, when it fits or refits a model,
+- `tether batch`, when it idealizes a movie,
+- `tether export table`, which writes the apparent-E summary,
+- `tether run`, when a step of the recipe idealizes.
+
+Apparent E is not corrected for bleedthrough and γ, so its values cannot be compared between
+setups. After it finishes, each of these commands adds one warning line to stderr:
+
+```text
+  warning: This analysis reads apparent E, which is not corrected for bleedthrough (α) or γ, so its values cannot be compared between setups. Apply the corrections first: see docs/how-to/apply-corrections.md.
+```
+
+The warning is advisory. It does not change stdout or the exit code. A command that fitted
+nothing, such as `tether idealize --stale-only` with no stale model, prints no warning.
+
+The Analyze section of the application shows the same text above each plot of apparent E. Its
+**Go to corrections** button opens Curate and correct.
+[Correct a dataset for leakage (α) and gamma (γ)](how-to/apply-corrections.md) leads from
+apparent E to corrected E.
 
 ## Service commands
 

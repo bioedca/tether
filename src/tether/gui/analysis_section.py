@@ -44,6 +44,13 @@ drawn in frames — its axis says so — with a warning above the figure; a seri
 have different frame times is refused with the reason. The status line names each series'
 frame time, and an export's provenance records the ``dt`` and its source.
 
+**Apparent E** (#933, PRD §7.2). No plot applies the leakage factor α or γ yet, so each plot
+that draws a value of E ([`APPARENT_E_PLOTS`][tether.services.plots.APPARENT_E_PLOTS]) shows
+the apparent-E warning above the figure while a project is open: the text of
+[`apparent_e_warning`][tether.services.notices.apparent_e_warning], a link to the corrections
+guide, and **Go to corrections**, which opens Curate and correct in the shell. The warning has
+no close button and keeps no setting: it shows again on every draw of such a plot.
+
 **Disabled controls** (#1505, FR-WORKFLOW-4). In the shell, *Add selection* and *Remove*
 are gated by [`TetherShell.require`][tether.gui.shell.TetherShell.require] through
 [`AnalysisSection.gate_buttons`][]: with no project open each is off and its
@@ -63,6 +70,7 @@ canvas on the first draw, so importing this module costs neither. Constructing a
 
 from __future__ import annotations
 
+import html
 from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -75,8 +83,10 @@ from tether.services.compositions import (
     SaveCompositionResult,
     series_text,
 )
+from tether.services.notices import APPARENT_E_GUIDE, APPARENT_E_TEXT
 from tether.services.plots import (
     ALL_MOLECULES,
+    APPARENT_E_PLOTS,
     PLOTS,
     PRESET_TITLES,
     PlotOutcome,
@@ -94,10 +104,16 @@ if TYPE_CHECKING:
     from matplotlib.figure import Figure
     from pyqtgraph.Qt import QtWidgets
 
-__all__ = ["NO_SERIES_TEXT", "AnalysisSection"]
+__all__ = ["GO_TO_CORRECTIONS_TEXT", "NO_SERIES_TEXT", "AnalysisSection"]
 
 #: Why *Remove* is off while a project is open: no series of the layer list is selected.
 NO_SERIES_TEXT = "Not available: no series is selected. Select a series in the layer list first."
+
+#: The action of the apparent-E warning (#933): it opens Curate and correct.
+GO_TO_CORRECTIONS_TEXT = "Go to corrections"
+
+#: The words of the apparent-E warning's link to the guide (``APPARENT_E_GUIDE``).
+_GUIDE_LINK_TEXT = "the corrections guide"
 
 #: The file filter of the composition dialogs.
 _COMPOSITION_FILTER = "Plot composition (*.json);;All files (*)"
@@ -162,6 +178,8 @@ class AnalysisSection:
     ``status`` receives a one-line message after each draw (the shell's status bar).
     ``frame_times`` reads a project's verified frame time for each ``movie_id`` (``None``
     where there is none); the default is the shell's ``_movie_frame_times`` (#376).
+    ``go_to_corrections`` is what **Go to corrections** on the apparent-E warning does (the
+    shell opens Curate and correct, #933); without it the warning shows no such button.
     Use as a context manager or call [`close`][].
     """
 
@@ -170,11 +188,16 @@ class AnalysisSection:
         *,
         status: Callable[[str], None] | None = None,
         frame_times: Callable[[Path], Mapping[str, float | None]] | None = None,
+        go_to_corrections: Callable[[], object] | None = None,
     ) -> None:
         from pyqtgraph.Qt import QtCore, QtWidgets
 
+        from tether.gui import about
+
         self._status = status
         self._frame_times = frame_times
+        self._go_to_corrections = go_to_corrections
+        self._guide_url = about.docs_page_url(APPARENT_E_GUIDE)
         self._project: Path | None = None
         self._series: list[PlotSeries] = []
         self._outcome: PlotOutcome = PlotOutcome(PLOTS[0].id, missing="")
@@ -256,6 +279,34 @@ class AnalysisSection:
         figure_side = QtWidgets.QWidget()
         figure_column = QtWidgets.QVBoxLayout(figure_side)
         figure_column.setContentsMargins(0, 0, 0, 0)
+        # The apparent-E warning (#933): above the figure, with no way to hide it for good.
+        self._apparent_warning = QtWidgets.QWidget()
+        self._apparent_warning.setObjectName("analysis-apparent-e-warning")
+        apparent_row = QtWidgets.QHBoxLayout(self._apparent_warning)
+        apparent_row.setContentsMargins(0, 0, 0, 0)
+        self._apparent_label = QtWidgets.QLabel()
+        self._apparent_label.setObjectName("analysis-apparent-e-text")
+        self._apparent_label.setWordWrap(True)
+        self._apparent_label.setProperty("tetherRole", "caution")
+        self._apparent_label.setTextFormat(QtCore.Qt.TextFormat.RichText)
+        self._apparent_label.setTextInteractionFlags(
+            QtCore.Qt.TextInteractionFlag.TextBrowserInteraction
+        )
+        self._apparent_label.setText(
+            f"{html.escape(APPARENT_E_TEXT)}: see "
+            f'<a href="{html.escape(self._guide_url, quote=True)}">{_GUIDE_LINK_TEXT}</a>.'
+        )
+        # The accessible name replaces the shown text for a screen reader: it carries it.
+        self._apparent_label.setAccessibleName(f"Apparent-E warning: {self._apparent_text()}")
+        self._apparent_label.linkActivated.connect(lambda _url: self.open_corrections_guide())
+        apparent_row.addWidget(self._apparent_label, 1)
+        self._go_to_button = QtWidgets.QPushButton(GO_TO_CORRECTIONS_TEXT)
+        self._go_to_button.setObjectName("analysis-go-to-corrections")
+        self._go_to_button.setVisible(go_to_corrections is not None)
+        self._go_to_button.clicked.connect(lambda _c=False: self.go_to_corrections())
+        apparent_row.addWidget(self._go_to_button)
+        self._apparent_warning.setVisible(False)
+        figure_column.addWidget(self._apparent_warning)
         self._stale_warning = QtWidgets.QLabel()
         self._stale_warning.setObjectName("analysis-stale-warning")
         self._stale_warning.setWordWrap(True)
@@ -346,6 +397,26 @@ class AnalysisSection:
     def stale_warning_text(self) -> str | None:
         """The warning above the figure (the overlay over stale fits), or ``None``."""
         return self._stale_warning.text() if self._outcome.warnings else None
+
+    @property
+    def apparent_e_warning_text(self) -> str | None:
+        """The apparent-E warning's text while it shows (#933), or ``None``.
+
+        It shows while a project is open and the plot draws values of E
+        ([`APPARENT_E_PLOTS`][tether.services.plots.APPARENT_E_PLOTS]), whether or not a
+        figure could be drawn.
+        """
+        return self._apparent_text() if self._shows_apparent_e() else None
+
+    @property
+    def go_to_corrections_button(self) -> QtWidgets.QPushButton:
+        """**Go to corrections** on the apparent-E warning; shown when the page has its action."""
+        return self._go_to_button
+
+    @property
+    def corrections_guide_url(self) -> str:
+        """The published page of the corrections guide that the apparent-E warning links to."""
+        return self._guide_url
 
     @property
     def save_button(self) -> QtWidgets.QPushButton:
@@ -678,12 +749,39 @@ class AnalysisSection:
             previous.setParent(None)
             previous.deleteLater()
         self._outcome = outcome
+        self._apparent_warning.setVisible(self._shows_apparent_e())
         self._stale_warning.setText("\n".join(outcome.warnings))
         self._stale_warning.setVisible(bool(outcome.warnings))
         self._sync_layer_texts()
         self._sync_buttons()
         if announce and self._status is not None and outcome.drawn:
             self._status(_drawn_message(outcome))
+
+    # --- the apparent-E warning (#933) ----------------------------------------
+
+    def _shows_apparent_e(self) -> bool:
+        """Whether the apparent-E warning shows: a project is open, the plot draws E."""
+        return self._project is not None and self.plot_id in APPARENT_E_PLOTS
+
+    @staticmethod
+    def _apparent_text() -> str:
+        """Return the warning as plain text: the shared notice, the link named by its words."""
+        return f"{APPARENT_E_TEXT}: see {_GUIDE_LINK_TEXT}."
+
+    def go_to_corrections(self) -> None:
+        """Do what **Go to corrections** does: the action the page was given, if any."""
+        if self._go_to_corrections is not None:
+            self._go_to_corrections()
+
+    def open_corrections_guide(self) -> bool:
+        """Open the corrections guide in the web browser; say in the status bar if it opened."""
+        from tether.gui import about  # noqa: PLC0415
+
+        opened = about.open_external(self._guide_url)
+        if self._status is not None:
+            url = self._guide_url
+            self._status(f"Opened {url}" if opened else f"Could not open {url}")
+        return opened
 
     # --- controls ------------------------------------------------------------
 
