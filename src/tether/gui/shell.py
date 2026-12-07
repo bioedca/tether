@@ -5380,27 +5380,25 @@ class TetherShell:
             return reason
         if self._correction_failure is None:
             return "the project records no correction failure"
+        if not self._correction_failure.conditions:
+            return "no condition failed, so no condition takes the values here"
         return None
 
     def show_manual_factor_dialog(self) -> Any | None:
         """Open the dialog of the manual α and γ (#361); return it, or ``None`` if off.
 
-        It lists the conditions of the project, the first one that failed chosen. **Apply**
-        runs [`apply_manual_factors`][]; a refusal shows in the dialog.
+        It lists only the conditions that failed, the first one chosen (#1769): a corrected
+        condition, or one kept in apparent E by choice, is not offered. **Apply** runs
+        [`apply_manual_factors`][]; a refusal shows in the dialog.
         """
         from tether.gui.corrections import ManualFactorDialog, ManualFactors
-        from tether.services.corrections import correction_conditions
 
         reason = self._manual_factors_unavailable()
         failure, project = self._correction_failure, self._curation_project
         if reason is not None or failure is None or project is None:
             self._status(f"Enter α and γ unavailable: {reason}")
             return None
-        try:
-            conditions = correction_conditions(project.path)
-        except Exception as exc:  # noqa: BLE001 - keep the GUI alive, report the cause
-            self._status(f"Enter α and γ unavailable: the conditions could not be read: {exc}")
-            return None
+        conditions = failure.conditions
 
         def submit(values: ManualFactors) -> str | None:
             if values.gamma is None:  # pragma: no cover - the dialog requires a γ

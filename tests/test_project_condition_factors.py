@@ -36,6 +36,7 @@ from tether.fret.leakage import estimate_leakage_alpha  # noqa: E402
 from tether.imaging.extract import read_molecules  # noqa: E402
 from tether.io.schema import TABLE  # noqa: E402
 from tether.project.correct import (  # noqa: E402
+    METHOD_APPARENT_TOGGLE,
     METHOD_APPARENT_UNAVAILABLE,
     METHOD_CORRECTED,
     METHOD_MANUAL,
@@ -706,3 +707,41 @@ def test_two_movies_of_a_condition_keep_their_different_manual_factors(
         12,
     )
     assert "gamma_manual" not in _conditions(path, "correction")["cond-B"]
+
+
+def test_an_override_keeps_apparent_e_by_choice_on_the_other_conditions(tmp_path: Path) -> None:
+    # Decision 1 of #1769: a pass targets the condition its override names, so a molecule of
+    # another condition kept in apparent E by choice keeps that stamp, though its factors are
+    # usable. A pass with no override targets every condition, so the toggle round-trips.
+    path = tmp_path / "ab.tether"
+    _two_condition_project(path)
+    compute_corrected_fret(path, apparent_e_only=True)
+
+    summary = compute_corrected_fret(path, gamma_override=0.9, condition_id="cond-B")
+
+    methods = _text(read_molecules(path)["correction_method"])
+    assert methods == [METHOD_APPARENT_TOGGLE] * 12 + [METHOD_MANUAL] * 12
+    assert (summary.n_apparent, summary.n_manual, summary.n_corrected) == (12, 12, 0)
+    # Kept by choice is no failure, though no molecule of cond-A carries a correction.
+    assert summary.failed_conditions == ()
+    entry = _conditions(path, "correction")["cond-A"]
+    assert (entry["n_apparent"], entry["total_failure"]) == (12, True)
+
+    # A pass with no override restamps every condition, the manual one too (as before #624).
+    compute_corrected_fret(path)
+
+    assert _text(read_molecules(path)["correction_method"]) == [METHOD_CORRECTED] * 24
+
+
+def test_failed_conditions_name_only_the_conditions_with_no_factor(tmp_path: Path) -> None:
+    path = tmp_path / "ab.tether"
+    _two_condition_project(path)
+    with h5py.File(path, "r+") as f:
+        table = f["molecules"][TABLE][:]
+        table["gamma"][12:] = np.nan
+        f["molecules"][TABLE][:] = table
+
+    summary = compute_corrected_fret(path)
+
+    assert summary.failed_conditions == ("cond-B",)
+    assert compute_corrected_fret(path, apparent_e_only=True).failed_conditions == ()

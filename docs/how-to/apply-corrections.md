@@ -233,7 +233,8 @@ The banner offers two ways out, and a way to decline both:
   **Prepare**. Each file name needs the marker `Cy3_only`, set off by underscores or spaces,
   as in `WCBN_Cy3_only_001.tif`. A movie without it is not added, and the message names it.
   Rename a movie only if it is of a donor-only sample, then load it again.
-- **Enter α and γ…** applies values of your own to one condition, as step 3 does.
+- **Enter α and γ…** applies values of your own to one condition, as step 3 does. It offers
+  only the conditions whose correction failed.
 - **Keep apparent E** hides the banner. Nothing is written, and the project stays as it is.
 
 Extract a donor-only sample into a project of its own. Use
@@ -244,7 +245,8 @@ yourself, then enter it as below, with the sample as its source.
 To enter α and γ:
 
 1. Select **Enter α and γ…**.
-2. Choose the condition. The first condition that stays at apparent E is chosen for you.
+2. Choose the condition. The list holds only the conditions that stay at apparent E for want
+   of a factor. The first one is chosen for you.
 3. Type γ. It must be a finite number above 0.
 4. Type α. Leave it empty only when every molecule of the condition already has one. In the
    correction state BLEEDTHROUGH_REQUIRED, α is required even then.
@@ -258,6 +260,11 @@ their source and your user name with its correction state.
 That state is GAMMA_REVIEW afterwards. While another condition still stays at apparent E, the
 state is CALIBRATION_BLOCKED instead, and the banner names that condition. Enter its values too.
 If the correction itself fails, no molecule changes, and the banner offers the entry again.
+
+A condition that you kept at apparent E on purpose is not a failure. The banner does not offer
+it, and entering values for another condition leaves it at apparent E. A corrected condition is
+not offered either. To replace the factors of a condition that did not fail, use step 3. When
+no condition failed, **Enter α and γ…** is off. Hold the pointer over it to see the reason.
 
 ## Where the corrected efficiency appears
 

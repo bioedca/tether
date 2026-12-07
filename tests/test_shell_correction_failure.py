@@ -358,10 +358,8 @@ def test_the_dialog_applies_the_values_or_keeps_open_with_the_reason(
     dialog = shell.manual_factor_dialog
     assert dialog is not None and dialog.dialog.isVisible()
     assert dialog.condition.currentData() == "cond-b"  # the failed condition first
-    assert [dialog.condition.itemData(i) for i in range(dialog.condition.count())] == [
-        "cond-a",
-        "cond-b",
-    ]
+    # Only the failed condition is offered: cond-a is corrected (#1769).
+    assert [dialog.condition.itemData(i) for i in range(dialog.condition.count())] == ["cond-b"]
 
     dialog.gamma.setText("not a number")
     assert dialog.apply() is False
@@ -415,7 +413,8 @@ def test_calibration_blocked_shows_the_banner_and_the_override_is_its_way_out(
 ) -> None:
     from tether.project import correction_states as cs
 
-    project = _loaded(shell, tmp_path, alpha=(0.1,) * 4, gamma=(NAN,) * 4)
+    # A pass stamps the condition failed: the recovery takes only a failed condition (#1769).
+    project = _loaded(shell, tmp_path, alpha=(0.1,) * 4, gamma=(NAN,) * 4, passed=True)
     cs.send_event(shell.curation_project, "insufficient evidence", cs.Actor.person("curator"))
     shell.refresh_readiness()
     assert "CALIBRATION_BLOCKED" in shell.correction_failure_text.text()
@@ -510,18 +509,62 @@ def test_a_store_that_cannot_be_read_shows_no_banner(shell, tmp_path, monkeypatc
     assert shell.show_manual_factor_dialog() is None
 
 
-def test_the_dialog_reports_conditions_it_cannot_read(shell, tmp_path, monkeypatch) -> None:
-    from tether.services import corrections
+def test_the_entry_is_off_in_calibration_blocked_with_no_failed_condition(shell, tmp_path) -> None:
+    from tether.project import correction_states as cs
 
-    _loaded(shell, tmp_path, passed=True)
+    # Every molecule corrected, then blocked: no condition to recover (#1769).
+    project = _loaded(shell, tmp_path, alpha=(0.1,) * 4, gamma=(1.2,) * 4, passed=True)
+    cs.send_event(shell.curation_project, "insufficient evidence", cs.Actor.person("curator"))
+    shell.refresh_readiness()
+    assert not shell.correction_failure_banner.isHidden()
+    before = project.path.read_bytes()
 
-    def unreadable(path):
-        raise OSError("unreadable")
-
-    monkeypatch.setattr(corrections, "correction_conditions", unreadable)
-
+    assert not shell.correction_failure_actions[1].isEnabled()
+    assert "no condition failed" in shell.correction_failure_actions[1].toolTip()
     assert shell.show_manual_factor_dialog() is None
-    assert "the conditions could not be read: unreadable" in shell.messages.latest.text
+    assert "no condition failed" in shell.messages.latest.text
+    assert not shell.apply_manual_factors(
+        condition_id=_condition(project.path), alpha=0.1, gamma=1.3, source=SOURCE
+    )
+    assert project.path.read_bytes() == before
+
+
+def test_a_condition_kept_in_apparent_e_by_choice_is_not_offered_and_keeps_it(
+    shell, qtbot, tmp_path
+) -> None:
+    import h5py
+
+    from tether.imaging.extract import read_molecules
+    from tether.project.correct import (
+        METHOD_APPARENT_TOGGLE,
+        METHOD_MANUAL,
+        compute_corrected_fret,
+    )
+
+    # cond-a kept in apparent E by choice; cond-b, an appended acquisition, failed (#1769).
+    project = _store(
+        tmp_path,
+        alpha=(0.1, 0.1, NAN, NAN),
+        gamma=(1.2, 1.2, NAN, NAN),
+        conditions=["cond-a", "cond-a", "cond-b", "cond-b"],
+    )
+    with h5py.File(project.path, "r+") as f:
+        table = f["molecules"]["table"][:]
+        table["movie_id"][2:] = "m2"
+        f["molecules"]["table"][:] = table
+    compute_corrected_fret(project.path, apparent_e_only=True)
+    compute_corrected_fret(project.path, movie_id="m2")
+    assert shell.load_project(project.path) is not None
+
+    dialog = shell.show_manual_factor_dialog()
+    assert dialog is not None
+    assert [dialog.condition.itemData(i) for i in range(dialog.condition.count())] == ["cond-b"]
+    dialog.close()
+    _apply(shell, qtbot, condition_id="cond-b")
+
+    methods = [_text(m) for m in read_molecules(project.path)["correction_method"]]
+    assert methods == [METHOD_APPARENT_TOGGLE] * 2 + [METHOD_MANUAL] * 2
+    assert shell.correction_failure_banner.isHidden()
 
 
 def test_a_store_that_cannot_be_read_refuses_the_entry(shell, tmp_path, monkeypatch) -> None:
