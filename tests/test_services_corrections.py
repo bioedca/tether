@@ -166,6 +166,58 @@ def test_a_pass_scoped_to_one_movie_fails_every_molecule_only_if_every_condition
     assert failure.every_molecule is False
 
 
+def _two_movies(tmp_path):
+    """cond-a in movie 1 with factors, cond-b in movie m2 without: an appended acquisition."""
+    project = _store(
+        tmp_path,
+        alpha=[0.1, 0.1, NAN, NAN],
+        gamma=[1.2, 1.2, NAN, NAN],
+        conditions=["cond-a", "cond-a", "cond-b", "cond-b"],
+    )
+    with h5py.File(project.path, "r+") as f:
+        table = f["molecules"]["table"][:]
+        table["movie_id"][2:] = "m2"
+        f["molecules"]["table"][:] = table
+    return project
+
+
+def test_apparent_e_by_choice_stays_no_failure_after_a_pass_scoped_to_another_movie(
+    tmp_path,
+) -> None:
+    # The scoped pass carries cond-a's record as the apparent-E-by-choice pass wrote it,
+    # which counts no correction there; its molecules still carry their α and γ.
+    project = _two_movies(tmp_path)
+    compute_corrected_fret(project.path, apparent_e_only=True)
+    compute_corrected_fret(project.path, movie_id="m2")
+
+    failure = svc.correction_failure(project.path)
+
+    assert failure is not None
+    assert failure.conditions == ("cond-b",)
+    assert failure.every_molecule is False
+
+
+def test_a_pass_before_conditions_were_recorded_names_only_the_conditions_that_failed(
+    tmp_path,
+) -> None:
+    # Before #624 a pass scoped to one movie stamped its own failure and no condition.
+    project = _two_movies(tmp_path)
+    compute_corrected_fret(project.path)
+    compute_corrected_fret(project.path, movie_id="m2")
+    with h5py.File(project.path, "r+") as f:
+        attrs = f["settings"]["correction"].attrs
+        assert bool(attrs["total_failure"])
+        for name in ("conditions", "n_conditions"):
+            if name in attrs:
+                del attrs[name]
+
+    failure = svc.correction_failure(project.path)
+
+    assert failure is not None
+    assert failure.conditions == ("cond-b",)
+    assert failure.every_molecule is False
+
+
 def test_calibration_blocked_is_due_without_a_recorded_failure(tmp_path) -> None:
     project = _store(tmp_path, alpha=[0.1] * 4, gamma=[NAN] * 4)
     cs.send_event(project, cs.CorrectionEvent.INSUFFICIENT_EVIDENCE, ME)
@@ -190,6 +242,11 @@ def test_apparent_review_is_not_due(tmp_path) -> None:
     [
         (("approve",), "CALIBRATION_APPROVED"),
         (("approve", "apply correction version"), "CORRECTED_REVIEW"),
+        # The pass runs there, but its way out is to calculate the factors again.
+        (
+            ("approve", "apply correction version", "calibration evidence changes"),
+            "CALIBRATION_STALE",
+        ),
     ],
 )
 def test_other_states_are_not_due_whatever_the_last_pass_recorded(failed, events, state) -> None:
@@ -257,10 +314,14 @@ def test_the_override_is_refused_and_nothing_is_written(failed, values, words) -
 
 def test_the_override_is_refused_outside_a_failure(tmp_path) -> None:
     project = _store(tmp_path, alpha=[0.1] * 4, gamma=[1.2] * 4)
-    compute_corrected_fret(project.path)
     args = {"condition_id": _condition(project.path), "alpha": 0.1, "gamma": 1.2, "source": SOURCE}
+    why = "the project records no correction failure, so there is nothing to recover from"
 
-    assert "nothing failed" in svc.override_refusal(project.path, **args)
+    assert svc.override_refusal(project.path, **args) == why  # no pass has run
+    compute_corrected_fret(project.path, apparent_e_only=True)
+    assert svc.override_refusal(project.path, **args) == why  # apparent E by choice
+    compute_corrected_fret(project.path)
+    assert svc.override_refusal(project.path, **args) == why  # every molecule corrected
     cs.send_event(project, cs.CorrectionEvent.APPROVE, ME, gamma=1.1, factor_version="f1")
     assert "CALIBRATION_APPROVED" in svc.override_refusal(project.path, **args)
 

@@ -41,12 +41,14 @@ correction, that condition stays in apparent E with the method
 ``apparent-E (corrections unavailable)`` stamped, and the application shows a banner with
 two recovery actions: load a donor-only sample, or enter a manual α and γ for the condition
 with their source. [`correction_failure`][] reads whether the banner is due. It is the view
-of CALIBRATION_BLOCKED (G03), shown in that state whatever the last pass recorded, and of
-BLEEDTHROUGH_REQUIRED and GAMMA_REVIEW when the last pass recorded a condition none of
-whose molecules carries a correction. GAMMA_REVIEW is there because a pass sends no event:
-a pass, or ``tether batch``, that corrected nothing leaves a project in its start state,
-GAMMA_REVIEW, and that is where the failure is met in practice. A pass that kept apparent E
-by choice is no failure.
+of CALIBRATION_BLOCKED (G03), shown in that state whatever the molecules carry, and of
+BLEEDTHROUGH_REQUIRED and GAMMA_REVIEW when a condition has failed: every molecule of it
+with frames carries that method. GAMMA_REVIEW is there because a pass sends no event: a
+pass, or ``tether batch``, that corrected nothing leaves a project in its start state,
+GAMMA_REVIEW, and that is where the failure is met in practice. The molecules decide, not
+the provenance record of the last pass: a pass scoped to one movie, as for an appended
+acquisition, carries the other conditions' records as an earlier pass wrote them. A
+molecule kept in apparent E by choice (``apparent-E (user toggle)``) is no failure.
 
 [`apply_override`][] is the manual recovery. It refuses, and writes nothing, unless
 [`override_refusal`][] passes: a recorded failure, a condition of the project, a finite
@@ -262,11 +264,14 @@ class CorrectionFailure:
     state
         The name of the correction state (G03), one of [`FAILURE_STATES`][].
     conditions
-        The conditions the last correction pass left wholly in apparent E, in the order they
-        first appear in ``/molecules``: none of their molecules carries a correction. Empty in
-        CALIBRATION_BLOCKED when the last pass recorded none.
+        The conditions that failed, in the order they first appear in ``/molecules``: every
+        molecule of them with frames carries the method ``apparent-E (corrections
+        unavailable)``, so none carries a correction or was kept in apparent E by choice.
+        Empty in CALIBRATION_BLOCKED when no condition failed.
     every_molecule
-        Whether the last pass left every molecule it examined in apparent E.
+        Whether every condition with frames failed, so that no molecule of the project
+        carries a correction. A pass scoped to one movie that corrected none of its molecules
+        leaves it ``False`` while a molecule of another movie stays corrected.
     key
         Names this reading of the failure: it changes with each correction pass and each
         transition, so a banner dismissed for one failure shows again for the next.
@@ -283,42 +288,44 @@ def _text(value: object) -> str:
 
 
 def _failed_conditions(path: str | PathLike[str]) -> tuple[tuple[str, ...], bool, str]:
-    """Return what the last pass recorded: the failed conditions, every molecule, its time.
+    """Return the failed conditions, whether they are every condition, and the pass's time.
 
-    A pass that kept apparent E by choice, or examined no molecule, records no failure. The
-    failure is of every molecule when every condition the stamp records failed: a pass
-    scoped to one movie, as for an appended acquisition, stamps its own molecules alone in
-    ``total_failure``, while the records it carries keep the other conditions' outcome. A
-    pass from before #624 records no conditions; its failure is then of every molecule, and
-    of the conditions of the molecules it examined.
+    A condition has failed when every molecule of it with frames carries
+    [`METHOD_APPARENT_UNAVAILABLE`][tether.project.correct.METHOD_APPARENT_UNAVAILABLE]. The
+    molecules decide rather than ``/settings/correction``, whose records can be older than
+    the molecules they describe: a pass scoped to one movie carries the other conditions'
+    records as an earlier pass wrote them, an apparent-E-by-choice pass among them, and a
+    pass from before #624 records no condition at all. A project with no correction pass
+    records no failure, and the time is ``""``.
     """
     import h5py  # noqa: PLC0415
 
-    from tether.project._condition_scope import read_conditions  # noqa: PLC0415
+    from tether.io.schema import TABLE  # noqa: PLC0415
+    from tether.project.correct import METHOD_APPARENT_UNAVAILABLE  # noqa: PLC0415
 
     with h5py.File(path, "r") as f:
         stamp = f["settings"].get("correction")
         if stamp is None:
             return (), False, ""
-        attrs = stamp.attrs
-        created = _text(attrs.get("created_utc", ""))
-        if bool(attrs.get("apparent_e_only", False)) or int(attrs.get("n_molecules", 0)) <= 0:
-            return (), False, created
-        stamped_failure = bool(attrs.get("total_failure", False))
-        recorded = read_conditions(stamp)
-    if recorded is None:
-        failed = correction_conditions(path) if stamped_failure else ()
-        return failed, stamped_failure, created
-    examined = [c for c in recorded if int(c.get("n_molecules", 0) or 0) > 0]
-    failed = tuple(str(c["condition_id"]) for c in examined if c.get("total_failure"))
-    return failed, bool(examined) and len(failed) == len(examined), created
+        created = _text(stamp.attrs.get("created_utc", ""))
+        table = f["molecules"][TABLE][()]
+    methods: dict[str, set[str]] = {}
+    for row in table:
+        first, last = (int(v) for v in row["frame_range"])
+        if last > first:
+            methods.setdefault(_text(row["condition_id"]), set()).add(
+                _text(row["correction_method"])
+            )
+    failed = tuple(c for c, seen in methods.items() if seen == {METHOD_APPARENT_UNAVAILABLE})
+    return failed, bool(failed) and len(failed) == len(methods), created
 
 
 def correction_failure(path: str | PathLike[str]) -> CorrectionFailure | None:
     """Return the total correction failure the project at ``path`` records, else ``None``.
 
-    It is due in CALIBRATION_BLOCKED, and in BLEEDTHROUGH_REQUIRED or GAMMA_REVIEW when the
-    last correction pass left a condition wholly in apparent E. A read with no lock.
+    It is due in CALIBRATION_BLOCKED, and in BLEEDTHROUGH_REQUIRED or GAMMA_REVIEW when a
+    condition has failed: every molecule of it with frames carries the method
+    ``apparent-E (corrections unavailable)``. A read with no lock.
     """
     from tether.project.correction_states import read_correction_state  # noqa: PLC0415
 
@@ -407,7 +414,7 @@ def override_refusal(
             f"failure, in {', '.join(sorted(FAILURE_STATES))}"
         )
     if correction_failure(path) is None:
-        return "the last correction pass left no condition in apparent E, so nothing failed"
+        return "the project records no correction failure, so there is nothing to recover from"
     if condition_id not in correction_conditions(path):
         return f"no molecule with frames has the condition {condition_id!r}"
     if alpha is None and state == _BLEEDTHROUGH:
@@ -467,7 +474,9 @@ def donor_only_dye(name: str) -> str:
     """Return the donor dye when a movie's file name marks a donor-only sample, else ``""``.
 
     The marker (``Cy3_only``, ``Cy3 only`` or ``Cy3only``) is how Tether tells a donor-only
-    sample from a FRET movie: it is the ``dye`` of the condition key
+    sample from a FRET movie. It counts only as a part of its own, set off by underscores or
+    spaces: ``WCBN_Cy3_only_001.tif`` carries it, ``WCBN_Cy3_only-001.tif`` does not. It is
+    the ``dye`` of the condition key
     ([`parse_filename`][tether.io.filename.parse_filename]), so the sample gets a condition
     of its own. A name without it is read as a FRET movie, and an acceptor-only marker
     (``Cy5_only``) gives ``""`` too: α cannot be measured on an acceptor-only sample.

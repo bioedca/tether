@@ -233,12 +233,15 @@ def parse_factor(text: str, name: str, *, required: bool) -> float | None:
 class ManualFactorDialog:
     """Enter a manual α and γ for one condition with their source (#361).
 
-    ``conditions`` are the conditions of the project, and ``failed`` those the last pass left
-    in apparent E; the first failed one is chosen at the start. ``submit`` takes the
-    [`ManualFactors`][] read on **Apply** and returns why they were not applied, or ``None``:
-    the dialog then closes. A reason, or a number that does not parse, shows in the dialog
-    and keeps it open. The dialog is modal to its window, so the project cannot close under
-    it, and opening it never blocks the caller.
+    ``conditions`` are the conditions of the project, and ``failed`` those whose molecules
+    all stay in apparent E for want of a factor; the first failed one is chosen at the
+    start. ``submit`` takes the [`ManualFactors`][] read on **Apply** and returns why it
+    refused them, or ``None`` once it accepted them: the dialog then closes. The shell
+    accepts them when their application starts in the background; a failure of that
+    application shows in the status bar, and the banner offers the entry again. A reason,
+    or a number that does not parse, shows in the dialog and keeps it open. The dialog is
+    modal to its window, so the project cannot close under it, and opening it never blocks
+    the caller.
     """
 
     def __init__(
@@ -319,7 +322,7 @@ class ManualFactorDialog:
         )
 
     def apply(self) -> bool:
-        """Submit the fields; close and return ``True`` when they were applied."""
+        """Submit the fields; close and return ``True`` when ``submit`` accepted them."""
         try:
             reason = self._submit(self.values())
         except ValueError as exc:

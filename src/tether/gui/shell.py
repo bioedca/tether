@@ -1061,8 +1061,9 @@ class TetherShell:
         self._donor_only_button = QtWidgets.QPushButton("Load a donor-only sample…")
         self._donor_only_button.setAccessibleName("Load a donor-only sample")
         self._donor_only_button.setToolTip(
-            "Add the movies of a donor-only sample to the Import list of Prepare. Its "
-            "file name needs Cy3_only. Extract it with donor-anchored colocalization."
+            "Add the movies of a donor-only sample to the Import list of Prepare. Each "
+            "file name needs Cy3_only set off by underscores or spaces, as in "
+            "WCBN_Cy3_only_001.tif. Extract it with donor-anchored colocalization."
         )
         self._donor_only_button.clicked.connect(lambda: self.load_donor_only_sample())
         self._manual_factor_button = QtWidgets.QPushButton("Enter α and γ…")
@@ -5253,31 +5254,40 @@ class TetherShell:
     def keep_apparent_e(self) -> bool:
         """Decline both recovery actions: hide the banner and write nothing (#361).
 
-        The project stays in apparent E as the last pass stamped it, with the method
-        ``apparent-E (corrections unavailable)``, and in its correction state. Returns
-        whether a shown failure was declined.
+        The project stays as it is, in its correction state. A condition that failed keeps
+        the method ``apparent-E (corrections unavailable)`` its molecules carry. In
+        CALIBRATION_BLOCKED, which shows the banner when no condition failed too, each
+        molecule keeps the method it carries, and the status says so. Returns whether a
+        shown failure was declined.
         """
         failure, path = self._correction_failure, self._project_path
         if failure is None or path is None:
             return False
         self._failure_declined = (path, failure.key)
         self.sync_correction_failure_banner()
-        self._status(
-            "Kept apparent E: no factor was applied, and the project is as it was. Apparent-E "
-            "analysis stays possible."
-        )
+        if failure.conditions:
+            self._status(
+                "Kept apparent E: no factor was applied, and the project is as it was. "
+                "Apparent-E analysis stays possible."
+            )
+        else:
+            self._status(
+                "Declined: no factor was applied, and the project is as it was, in the "
+                f"correction state {failure.state}. Apparent-E analysis stays possible."
+            )
         return True
 
     def load_donor_only_sample(self, paths: Any | None = None) -> bool:
         """Recovery action: add the movies of a donor-only sample to Prepare's Import list.
 
         Without ``paths`` it asks for the movies, and returns whether their read started. Only
-        a movie whose file name carries the donor-only marker (``Cy3_only``) is added, since
-        Tether reads any other as a FRET or acceptor-only movie; the others are named in a
-        warning. When one is added, it opens Prepare, where the Import dock's worker reads
-        the movies. Tether does not estimate α from the sample itself: the α measured on it
-        comes back through **Enter α and γ…** with the sample as its source. It writes
-        nothing to the open project, and it is open in a browse-only window too.
+        a movie whose file name carries the donor-only marker (``Cy3_only``, set off by
+        underscores or spaces) is added, since Tether reads any other as a FRET or
+        acceptor-only movie; the others are named in a warning. When one is added, it opens
+        Prepare, where the Import dock's worker reads the movies. Tether does not estimate α
+        from the sample itself: the α measured on it comes back through **Enter α and γ…**
+        with the sample as its source. It writes nothing to the open project, and it is open
+        in a browse-only window too.
         """
         from tether.gui.messages import Level
         from tether.services.corrections import donor_only_dye
@@ -5305,8 +5315,9 @@ class TetherShell:
         if unmarked:
             self._status(
                 f"Load a donor-only sample: not added: {', '.join(unmarked)}. A donor-only "
-                "movie needs the donor-only marker (Cy3_only) in its file name; rename it "
-                "and load it again.",
+                "movie needs the donor-only marker Cy3_only in its file name, set off by "
+                "underscores or spaces (as in WCBN_Cy3_only_001.tif); rename it and load it "
+                "again.",
                 Level.WARNING,
             )
         return started
@@ -5338,8 +5349,8 @@ class TetherShell:
     def show_manual_factor_dialog(self) -> Any | None:
         """Open the dialog of the manual α and γ (#361); return it, or ``None`` if off.
 
-        It lists the conditions of the project, the first one the last pass left in apparent
-        E chosen. **Apply** runs [`apply_manual_factors`][]; a refusal shows in the dialog.
+        It lists the conditions of the project, the first one that failed chosen. **Apply**
+        runs [`apply_manual_factors`][]; a refusal shows in the dialog.
         """
         from tether.gui.corrections import ManualFactorDialog, ManualFactors
         from tether.services.corrections import correction_conditions
@@ -5372,8 +5383,14 @@ class TetherShell:
             conditions, submit, failed=failure.conditions, state=failure.state, parent=self._window
         )
         self._manual_factor_dialog = dialog
+        dialog.dialog.finished.connect(lambda _result: self._forget_manual_factor_dialog(dialog))
         dialog.show()
         return dialog
+
+    def _forget_manual_factor_dialog(self, dialog: Any) -> None:
+        """Forget the manual α and γ dialog once it closes, unless another one replaced it."""
+        if self._manual_factor_dialog is dialog:
+            self._manual_factor_dialog = None
 
     def _close_manual_factor_dialog(self) -> None:
         """Close the manual α and γ dialog with the project its conditions belong to."""

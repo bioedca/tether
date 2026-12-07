@@ -356,10 +356,24 @@ def test_the_dialog_applies_the_values_or_keeps_open_with_the_reason(
     _wait(shell, qtbot)
 
     assert not dialog.dialog.isVisible()
+    assert shell.manual_factor_dialog is None  # a closed dialog is not the open one
     from tether.imaging.extract import read_molecules
 
     methods = [_text(m) for m in read_molecules(project.path)["correction_method"]]
     assert methods[2:] == [METHOD_MANUAL] * 2
+
+
+def test_a_cancelled_dialog_is_forgotten_and_a_new_one_is_kept(shell, tmp_path) -> None:
+    _loaded(shell, tmp_path, passed=True)
+    first = shell.show_manual_factor_dialog()
+    second = shell.show_manual_factor_dialog()  # opening it again replaces the first
+    assert first is not None and second is not None and second is not first
+    assert shell.manual_factor_dialog is second
+
+    second.dialog.reject()
+
+    assert not second.dialog.isVisible()
+    assert shell.manual_factor_dialog is None
 
 
 def test_the_dialog_closes_with_the_project(shell, tmp_path) -> None:
@@ -388,6 +402,27 @@ def test_calibration_blocked_shows_the_banner_and_the_override_is_its_way_out(
     last = cs.read_correction_transitions(project.path)[-1]
     assert (last.from_state.value, last.event.value) == ("CALIBRATION_BLOCKED", "sourced override")
     assert shell.correction_failure_banner.isHidden()
+
+
+def test_declining_in_calibration_blocked_with_no_failed_condition_says_so(shell, tmp_path) -> None:
+    from tether.project import correction_states as cs
+    from tether.project.correct import METHOD_CORRECTED
+
+    # Every molecule corrected, then blocked by a withheld factor (ADR-0158).
+    project = _loaded(shell, tmp_path, alpha=(0.1,) * 4, gamma=(1.2,) * 4, passed=True)
+    cs.send_event(shell.curation_project, "insufficient evidence", cs.Actor.person("curator"))
+    shell.refresh_readiness()
+    assert not shell.correction_failure_banner.isHidden()
+    before = project.path.read_bytes()
+
+    assert shell.keep_apparent_e()
+
+    assert shell.correction_failure_banner.isHidden()
+    assert project.path.read_bytes() == before
+    assert _methods(project.path) == {METHOD_CORRECTED}
+    text = shell.messages.latest.text
+    assert "Kept apparent E" not in text
+    assert "Declined" in text and "CALIBRATION_BLOCKED" in text
 
 
 def test_manual_entry_is_off_while_it_runs(shell, qtbot, tmp_path, monkeypatch) -> None:
@@ -510,6 +545,7 @@ def test_loading_a_donor_only_sample_opens_prepare_and_lists_the_movies(
     [
         "Bla_UCKOPSB_T-box_35pM_tRNA_600nM_010.tif",  # a FRET movie
         "DeepLASI_DATA_Cy5_only_WCBN_001.tif",  # an acceptor-only movie
+        "WCBN_Cy3_only-001.tif",  # the marker is not set off by an underscore or a space
     ],
 )
 def test_a_movie_without_the_donor_only_marker_is_named_and_not_added(
@@ -529,7 +565,9 @@ def test_a_movie_without_the_donor_only_marker_is_named_and_not_added(
     assert added == []
     assert shell.section == section
     assert f"not added: {movie.name}" in shell.messages.latest.text
-    assert "Cy3_only" in shell.messages.latest.text
+    assert "Cy3_only in its file name, set off by underscores or spaces" in (
+        shell.messages.latest.text
+    )
     assert shell.messages.latest.level is Level.WARNING
 
 

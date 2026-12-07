@@ -220,15 +220,19 @@ Hold the pointer over the item to see the reason.
 
 A condition none of whose molecules has both factors stays at apparent E. The desktop
 application then shows a banner in the Browser of **Curate and correct**. It shows after a
-correction pass, and when you open such a project. It also shows in the correction state
-CALIBRATION_BLOCKED. The banner does not block the window, and apparent-E analysis stays
-possible.
+correction pass, and when you open such a project. The banner does not block the window, and
+apparent-E analysis stays possible.
+
+The banner shows in the correction states BLEEDTHROUGH_REQUIRED and GAMMA_REVIEW. It also
+shows in CALIBRATION_BLOCKED. It does not show in CALIBRATION_STALE, where the factors must
+be calculated again first.
 
 The banner offers two ways out, and a way to decline both:
 
 - **Load a donor-only sample…** adds the movies of a donor-only sample to the Import list of
-  **Prepare**. Each file name needs the marker `Cy3_only`. A movie without it is not added, and
-  the message names it. Rename the file, then load it again.
+  **Prepare**. Each file name needs the marker `Cy3_only`, set off by underscores or spaces,
+  as in `WCBN_Cy3_only_001.tif`. A movie without it is not added, and the message names it.
+  Rename the file, then load it again.
 - **Enter α and γ…** applies values of your own to one condition, as step 3 does.
 - **Keep apparent E** hides the banner. Nothing is written, and the project stays as it is.
 
