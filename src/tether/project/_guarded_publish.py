@@ -13,10 +13,14 @@ from shutil import copy2
 from tempfile import mkstemp
 
 from tether.project.lock import (
+    CorruptLockError,
     LockError,
     PublishGuardRequiredError,
     file_identity,
+    holding,
+    lock_path,
     publish_lock,
+    read_lock,
     replacement_identity,
 )
 
@@ -59,22 +63,26 @@ def publish_staged_project(
 ) -> None:
     """Publish a complete, closed ``stage`` project onto ``destination`` atomically.
 
-    With a ``publish_guard`` the guard runs immediately before one ``os.replace``.
+    With a ``publish_guard`` the guard runs immediately before one ``os.replace``, and
+    both run inside [`holding`][tether.project.lock.holding] on the lock record that
+    ``<destination>.lock`` carries, so a steal by another process waits for the replace
+    to end instead of landing between the check and the move (#1720, ADR-0112).
     Without one the destination must not exist: the stage is hard-linked to the new
     name, which fails rather than replaces if another writer created it meanwhile,
     and is then unlinked. Where the filesystem has no hard links, the destination's
     writer lock is taken, an exclusive create reserves the name the same way, and
-    ``os.replace`` fills it.
+    ``os.replace`` fills it under the same order.
 
     Raises
     ------
     PublishGuardRequiredError
         If ``publish_guard`` is ``None`` and ``destination`` exists.
+    LockError
+        If ``publish_guard`` refuses, the lock record changed before the replace, or
+        ``destination`` holds no lock record for the guard to prove.
     """
     if publish_guard is not None:
-        publish_guard()
-        with replacement_identity(stage, destination):
-            os.replace(stage, destination)
+        _replace_while_held(stage, destination, publish_guard)
         return
     require_publish_guard(destination, None)
     try:
@@ -89,6 +97,39 @@ def publish_staged_project(
         _publish_over_reserved_name(stage, destination)
         return
     Path(stage).unlink()
+
+
+def _replace_while_held(
+    stage: str | Path, destination: str | Path, publish_guard: Callable[[], None]
+) -> None:
+    """Run ``publish_guard`` and one ``os.replace`` of ``stage`` onto ``destination`` while held.
+
+    The order is the application's (``tether.services.exports._publish``): the identity
+    record moves with the file outside the lock's lifecycle guard
+    ([`replacement_identity`][tether.project.lock.replacement_identity]), and the check
+    and the replace both run inside [`holding`][tether.project.lock.holding] on the record
+    that ``<destination>.lock`` carries. Every acquire, steal, refresh and release takes
+    that guard too, so a steal that starts after the check waits until the replace has
+    ended (#1720, ADR-0112). A record that changed before ``holding`` is refused there;
+    one that changed before it was read fails ``publish_guard`` inside it.
+
+    Raises
+    ------
+    LockError
+        If ``publish_guard`` refuses, or the lock record changed before the replace.
+        With no readable lock record on ``destination`` the guard still runs, so it
+        reports the loss in its own words, and a guard that passes anyway is refused.
+    """
+    try:
+        held = read_lock(destination)
+    except CorruptLockError:
+        held = None
+    if held is None:
+        publish_guard()
+        raise LockError(f"{lock_path(destination)} lock ownership changed before publish")
+    with replacement_identity(stage, destination), holding(destination, held):
+        publish_guard()
+        os.replace(stage, destination)
 
 
 def _publish_over_reserved_name(stage: str | Path, destination: str | Path) -> None:
@@ -106,9 +147,7 @@ def _publish_over_reserved_name(stage: str | Path, destination: str | Path) -> N
         os.close(fd)
         placeholder = file_identity(destination)
         try:
-            guard()
-            with replacement_identity(stage, destination):
-                os.replace(stage, destination)
+            _replace_while_held(stage, destination, guard)
         except BaseException:
             # Remove only this call's own empty placeholder: after a lock steal the
             # name may already hold the successor's project.

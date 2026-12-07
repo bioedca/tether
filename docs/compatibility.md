@@ -16,11 +16,12 @@ Tether reads **uncompressed multi-page TIFF movies from a single camera**. The c
 **split side by side, down the vertical midline, into a left and a right half**. One half is
 the donor channel and the other half is the acceptor channel. The movie is recorded with **one
 excitation laser** and **two colors**. That is the dual-view TIRF geometry that the whole
-pipeline is built around. It is the only geometry that the `tether extract` and `tether batch`
-commands split by.
+pipeline is built around. It is the split that the `tether extract` and `tether batch` commands
+make by default.
 
-From Python, Tether extracts other single-camera layouts with a channel layout. These are a
-top/bottom (stacked) export, or two channels at two free rectangles of the frame. See
+Tether extracts other single-camera layouts with a channel layout. These are a top/bottom
+(stacked) export, or two channels at two free rectangles of the frame. The command line takes
+one with `--channel-layout`, and Python with `ExtractOptions(channel_layout=…)`. See
 [Acquisition geometry](#acquisition-geometry). A Deep-LASI `.tmap` whose crops for each channel
 describe the stacked tiles also splits at those crops with `--tmap`. That combination is
 untested, so treat it as unsupported.
@@ -46,7 +47,7 @@ TIFF (see [ND2 movies](#nd2-movies)).
 | Dimensions | exactly 3-D: `(frames, height, width)` |
 | Codecs that can be lossy | **refused by name** (JPEG, JPEG 2000, JPEG XR, JPEG XL, WebP, LERC). The TIFF tags do not show whether a file used a lossless mode, so Tether refuses these codecs rather than guess. Export again from the original acquisition |
 | Pixel type | one real sample per pixel: an unsigned or signed integer, or a float, in either byte order; the reference acquisition is 16-bit unsigned big-endian, and byte order is preserved end to end. RGB, palette and complex pixels are refused |
-| Geometry | one frame containing both channels; side by side, split down the vertical midline, from the command line; side by side, top and bottom, or two equal rectangles from Python (`ExtractOptions(channel_layout=…)`) |
+| Geometry | one frame containing both channels. By default, the command line splits it side by side, down the vertical midline. `--channel-layout` splits it side by side, top and bottom, or at two equal rectangles instead. From Python, `ExtractOptions(channel_layout=…)` takes the same layouts ([Acquisition geometry](#acquisition-geometry)) |
 
 The reader is `tether.io.movie.MovieReader`. It refuses a file and does not guess. It raises
 `ValueError` when:
@@ -143,16 +144,25 @@ By default, Tether splits each frame into a left half and a right half. It treat
 donor and the other as acceptor. You declare which half is which, with `--donor-side` (default
 `left`).
 
-For other optical layouts, `ExtractOptions(channel_layout=…)` takes a `ChannelLayout`
-(`tether.imaging.layout`) from Python. A `top-bottom` layout has the channels one above the other,
-stacked and not rotated, with the donor `top` or `bottom`. A `rectangles` layout has one free
-`[y1, x1, y2, x2]` rectangle for each channel, 1-based and inclusive. The two channels must be the same
-size, so Tether refuses a layout that gives two different sizes. It also refuses a rectangle
-outside the frame. Overlapping rectangles give a warning.
+For other optical layouts, give a channel layout. `tether extract`, `tether batch` and
+`tether import` take one with `--channel-layout`
+([Channel layout, movie pairs and the reader](cli.md#channel-layout-movie-pairs-and-the-reader)).
+From Python, `ExtractOptions(channel_layout=…)` takes a `ChannelLayout` (`tether.imaging.layout`).
+
+A `top-bottom` layout has the channels one above the other, stacked and not rotated, with the
+donor `top` or `bottom` (`--layout-donor`). A `rectangles` layout has one free `[y1, x1, y2, x2]`
+rectangle for each channel, 1-based and inclusive (`--donor-rect` and `--acceptor-rect`). The two
+channels must be the same size, so Tether refuses a layout that gives two different sizes. It
+also refuses a rectangle outside the frame. Overlapping rectangles give a warning.
 
 A channel that the optics turn or mirror takes a recipe (#910,
-`tether.imaging.recipe.ChannelRecipe`): `ChannelLayout(donor_recipe=…, acceptor_recipe=…)`. A
-recipe is an ordered list of steps that run on the cut of the channel. These are the steps:
+`tether.imaging.recipe.ChannelRecipe`). `tether extract`, `tether reextract` and `tether batch`
+take one with `--donor-recipe` and `--acceptor-recipe`
+([Channel recipes: turn one channel after the split](cli.md#channel-recipes-turn-one-channel-after-the-split)).
+From Python, `extract_movie(…, donor_recipe=…, acceptor_recipe=…)` gives the same recipes. A
+layout can also carry its own, `ChannelLayout(donor_recipe=…, acceptor_recipe=…)`, which run
+first. A recipe is an ordered list of steps that run on the cut of the channel. These are the
+steps:
 
 - `rotate` by 90, 180 or 270 degrees clockwise.
 - `flip` the rows (`v`), the columns (`h`) or both.
@@ -164,26 +174,33 @@ must remove that part, or Tether refuses the recipe. After the recipes, the two 
 the same size. With a recipe, two `rectangles` of different size are allowed when the recipes
 make the channels equal.
 
-Tether stores the layout of each movie, with its recipes, as `/movies/layouts/<movie_id>` in the
-project. There is no command-line option for a layout or a recipe yet. An extraction profile
-cannot hold a recipe yet.
+Tether stores the layout of each movie, with its own recipes, as `/movies/layouts/<movie_id>` in
+the project. When you give `--donor-recipe` or `--acceptor-recipe`, the movie's profile in
+`/settings/extraction` stores them as `channel_recipes`. An
+[extraction profile](cli.md#extraction-profiles) holds a layout in four fields, but it has no
+field for a recipe. So give the recipe options beside `--profile`.
 
-A setup with two cameras writes the donor and the acceptor to two files. From Python,
-`extract_movie(donor_movie, output, acceptor_movie=acceptor_movie)` reads the two files as one
-acquisition (#909, `tether.io.pair`). Each file is one whole channel. Thus no layout applies,
-and Tether does not use `--donor-side`.
+A setup with two cameras writes the donor and the acceptor to two files. Tether reads the two
+files as one acquisition, a movie pair (#909, `tether.io.pair`). Each file is one whole channel.
+Thus no layout applies, and Tether does not use `--donor-side`.
+
+On the command line, `tether extract` takes the donor file as its movie and the acceptor file
+with `--acceptor-movie`. `tether batch --pair DONOR ACCEPTOR` takes each pair of a batch
+([Channel layout, movie pairs and the reader](cli.md#channel-layout-movie-pairs-and-the-reader)).
+From Python, `extract_movie(donor_movie, output, acceptor_movie=acceptor_movie)` reads a pair.
 
 The two movies must have the same frame count, frame time, pixel type and frame size. If not,
 Tether refuses the pair and names each difference. Tether does not align two movies in time.
 
-`add_movie_to_project` and `reextract_movie` also take `acceptor_movie`. The project keeps one
-`/movies` row for the pair. Its source registry keeps both files with their roles, `donor` and
-`acceptor`. A map between the two cameras comes from a bead file pair, through
-`tether.imaging.beadmap.bead_map_pair_from_files`.
+`tether import --acceptor-movie` adds a pair to a project, and `tether reextract --acceptor-movie`
+extracts a pair again. From Python, `add_movie_to_project` and `reextract_movie` take
+`acceptor_movie`. The project keeps one `/movies` row for the pair. Its source registry keeps
+both files with their roles, `donor` and `acceptor`. A map between the two cameras comes from a
+bead file pair, through `tether.imaging.beadmap.bead_map_pair_from_files`.
 
 Tether refuses a `.tmap` or a map of one camera frame for a pair. It also refuses a pair map for
-one movie. There is no command-line option for a pair yet. The movie panel does not show a pair
-yet. It lists the pair grayed out and names it (#1405).
+one movie. The movie panel does not show a pair yet. It lists the pair grayed out and names it
+(#1405).
 [ADR-0151](adr/0151-a-movie-pair-is-one-movies-row-named-by-the-checksum-of-both-files.md)
 records these rules.
 
@@ -198,12 +215,12 @@ a change to the layout. It does not name `--donor-side`. For a half layout, give
 the donor. For a `rectangles` layout, exchange `donor_rect` and `acceptor_rect`. A layout with a recipe
 exchanges `donor_recipe` and `acceptor_recipe` as well.
 
-**`--donor-side` is a `tether extract` flag only.** The headless batch runner (`tether batch`)
-does not expose it. Its service command,
-[`tether.services.batch.run`](https://github.com/bioedca/tether/blob/main/src/tether/services/batch.py),
-builds its `MovieJob`s without an `ExtractOptions`. So every movie in a batch run uses the
-default **left** donor. If your acquisition puts the donor on the right, do one of these:
+**The headless batch runner (`tether batch`) has no `--donor-side` flag.** Without a layout
+option or a profile, every movie in a batch run uses the default **left** donor. If your
+acquisition puts the donor on the right, do one of these:
 
+- Give `--channel-layout side-by-side --layout-donor right`.
+- Give a `--profile` whose `donor_side` is `right`.
 - Run each movie through `tether extract`.
 - Supply a `.tmap`. Its reference channel then defines the donor.
 - Drive `tether.project.batch.run_batch` from Python with
