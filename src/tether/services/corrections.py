@@ -6,8 +6,9 @@
 [`compute_corrected_fret`][tether.project.correct.compute_corrected_fret] over the whole
 project: it stamps each molecule's ``correction_method`` and ``correction_confidence`` from
 the applied ``/molecules.alpha`` and ``/molecules.gamma`` and writes the
-``/settings/correction`` provenance. It adds no override: a manual α or γ with its source
-is the *sourced override* of the review pages (#930).
+``/settings/correction`` provenance. It adds no override. The one manual α and γ the
+application takes is the recovery from a total correction failure below
+([`apply_override`][]); the review pages of #930 build on it.
 
 **The correction states (G03, #925).** The pass is not an event of the state machine, and
 it sends none: the event it belongs to, *apply correction version*, applies a frozen
@@ -35,8 +36,39 @@ acquisition appended with factors of its own, ADR-0117) cannot take one project-
 override back either. So the pass is refused while any molecule is stamped ``manual`` or
 ``/settings/correction`` holds a finite override ([`manual_factor_refusal`][]).
 
+**A total correction failure (#361).** When no molecule of a condition carries a
+correction, that condition stays in apparent E with the method
+``apparent-E (corrections unavailable)`` stamped, and the application shows a banner with
+two recovery actions: load a donor-only sample, or enter a manual α and γ for the condition
+with their source. [`correction_failure`][] reads whether the banner is due. It is the view
+of CALIBRATION_BLOCKED (G03), shown in that state whatever the last pass recorded, and of
+BLEEDTHROUGH_REQUIRED and GAMMA_REVIEW when the last pass recorded a condition none of
+whose molecules carries a correction. GAMMA_REVIEW is there because a pass sends no event:
+a pass, or ``tether batch``, that corrected nothing leaves a project in its start state,
+GAMMA_REVIEW, and that is where the failure is met in practice. A pass that kept apparent E
+by choice is no failure.
+
+[`apply_override`][] is the manual recovery. It refuses, and writes nothing, unless
+[`override_refusal`][] passes: a recorded failure, a condition of the project, a finite
+γ above 0, a finite α (required in BLEEDTHROUGH_REQUIRED and wherever a molecule of the
+condition has none) and a source text. Then it sends the event that leaves the state, with
+the values and the source stored in its transition row, and runs the pass with the override
+for that condition, which stamps its molecules ``manual``:
+
+* CALIBRATION_BLOCKED sends *sourced override* (to GAMMA_REVIEW).
+* GAMMA_REVIEW has no override edge, so it first sends *insufficient evidence*, the move a
+  withheld factor makes there (ADR-0158), then the override; the project ends in
+  GAMMA_REVIEW with the manual factor as its proposal.
+* BLEEDTHROUGH_REQUIRED sends *confirm bleedthrough factor*, whose guard is the same α
+  valid and sourced (to GAMMA_REVIEW).
+
+The events are stored before the pass is published, as a γ re-pass does, so a pass that
+fails leaves the move on record and the banner offers the entry again. Loading a donor-only
+sample sends nothing: the sample is new evidence only once a pass reads it.
+
 Like [`tether.services.sources`][], this is not a registered service command: it has no
-command-line subcommand (``tether batch`` runs the same pass as its correct stage). It
+command-line subcommand (``tether batch`` runs the same pass as its correct stage). The
+command-line route of the manual factors is ``tether correct`` (#656), still to come. It
 imports the core only when it runs (ADR-0100).
 """
 
@@ -51,14 +83,22 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from os import PathLike
 
+    from tether.project.core import Project
     from tether.project.correct import CorrectionSummary
 
 __all__ = [
+    "FAILURE_STATES",
     "PASS_STATES",
+    "CorrectionFailure",
     "CorrectionPassResult",
+    "apply_override",
+    "correction_conditions",
+    "correction_failure",
     "correction_pass_refusal",
     "correction_state_name",
+    "donor_only_dye",
     "manual_factor_refusal",
+    "override_refusal",
     "pass_refusal",
     "run_correction_pass",
 ]
@@ -193,3 +233,249 @@ def run_correction_pass(
         raise RequestRefused(f"the correction pass is not available: {refusal}")
     summary = compute_corrected_fret(path, apparent_e_only=apparent_e_only, write_guard=write_guard)
     return CorrectionPassResult(summary=summary, state=correction_state_name(path))
+
+
+# --- a total correction failure and its manual recovery (#361) ---------------------------------
+
+#: The correction states (G03) in which a total correction failure is shown and recovered
+#: from, by name: CALIBRATION_BLOCKED always, the other two when the last pass recorded one.
+FAILURE_STATES: frozenset[str] = frozenset(
+    {"BLEEDTHROUGH_REQUIRED", "GAMMA_REVIEW", "CALIBRATION_BLOCKED"}
+)
+
+_BLOCKED = "CALIBRATION_BLOCKED"
+_BLEEDTHROUGH = "BLEEDTHROUGH_REQUIRED"
+_GAMMA_REVIEW = "GAMMA_REVIEW"
+
+
+@dataclasses.dataclass(frozen=True)
+class CorrectionFailure:
+    """A total correction failure that a project records, as [`correction_failure`][] reads it.
+
+    Attributes
+    ----------
+    state
+        The name of the correction state (G03), one of [`FAILURE_STATES`][].
+    conditions
+        The conditions the last correction pass left wholly in apparent E, in the order they
+        first appear in ``/molecules``: none of their molecules carries a correction. Empty in
+        CALIBRATION_BLOCKED when the last pass recorded none.
+    every_molecule
+        Whether the last pass left every molecule it examined in apparent E.
+    key
+        Names this reading of the failure: it changes with each correction pass and each
+        transition, so a banner dismissed for one failure shows again for the next.
+    """
+
+    state: str
+    conditions: tuple[str, ...]
+    every_molecule: bool
+    key: str
+
+
+def _text(value: object) -> str:
+    return value.decode("utf-8") if isinstance(value, bytes) else str(value)
+
+
+def _failed_conditions(path: str | PathLike[str]) -> tuple[tuple[str, ...], bool, str]:
+    """Return what the last pass recorded: the failed conditions, every molecule, its time.
+
+    A pass that kept apparent E by choice, or examined no molecule, records no failure. A
+    pass from before #624 records no conditions; its failure is then of every molecule, and
+    of the conditions of the molecules it examined.
+    """
+    import h5py  # noqa: PLC0415
+
+    from tether.project._condition_scope import read_conditions  # noqa: PLC0415
+
+    with h5py.File(path, "r") as f:
+        stamp = f["settings"].get("correction")
+        if stamp is None:
+            return (), False, ""
+        attrs = stamp.attrs
+        created = _text(attrs.get("created_utc", ""))
+        if bool(attrs.get("apparent_e_only", False)) or int(attrs.get("n_molecules", 0)) <= 0:
+            return (), False, created
+        every = bool(attrs.get("total_failure", False))
+        recorded = read_conditions(stamp)
+    if recorded is None:
+        return (correction_conditions(path) if every else ()), every, created
+    failed = tuple(
+        str(c["condition_id"])
+        for c in recorded
+        if c.get("total_failure") and int(c.get("n_molecules", 0) or 0) > 0
+    )
+    return failed, every, created
+
+
+def correction_failure(path: str | PathLike[str]) -> CorrectionFailure | None:
+    """Return the total correction failure the project at ``path`` records, else ``None``.
+
+    It is due in CALIBRATION_BLOCKED, and in BLEEDTHROUGH_REQUIRED or GAMMA_REVIEW when the
+    last correction pass left a condition wholly in apparent E. A read with no lock.
+    """
+    from tether.project.correction_states import read_correction_state  # noqa: PLC0415
+
+    status = read_correction_state(path)
+    state = status.state.value
+    if state not in FAILURE_STATES:
+        return None
+    conditions, every, created = _failed_conditions(path)
+    if state != _BLOCKED and not conditions:
+        return None
+    last = "" if status.last is None else status.last.timestamp
+    return CorrectionFailure(
+        state=state, conditions=conditions, every_molecule=every, key=f"{state}|{created}|{last}"
+    )
+
+
+def correction_conditions(path: str | PathLike[str]) -> tuple[str, ...]:
+    """Return the conditions a correction pass examines, in first-seen order (a read).
+
+    They are the ``condition_id`` of each molecule with frames, as the pass groups them:
+    ``""`` is the condition of molecules that carry none.
+    """
+    import h5py  # noqa: PLC0415
+
+    from tether.io.schema import TABLE  # noqa: PLC0415
+
+    with h5py.File(path, "r") as f:
+        table = f["molecules"][TABLE][()]
+    seen: dict[str, None] = {}
+    for row in table:
+        first, last = (int(v) for v in row["frame_range"])
+        if last > first:
+            seen.setdefault(_text(row["condition_id"]), None)
+    return tuple(seen)
+
+
+def _condition_lacks_alpha(path: str | PathLike[str], condition_id: str) -> bool:
+    """Return whether a molecule with frames of ``condition_id`` has no finite α (a read)."""
+    import h5py  # noqa: PLC0415
+    import numpy as np  # noqa: PLC0415
+
+    from tether.io.schema import TABLE  # noqa: PLC0415
+
+    with h5py.File(path, "r") as f:
+        table = f["molecules"][TABLE][()]
+    return any(
+        int(row["frame_range"][1]) > int(row["frame_range"][0])
+        and _text(row["condition_id"]) == condition_id
+        and not np.isfinite(float(row["alpha"]))
+        for row in table
+    )
+
+
+def _finite(value: float | None) -> bool:
+    import math  # noqa: PLC0415
+
+    return value is not None and math.isfinite(float(value))
+
+
+def override_refusal(
+    path: str | PathLike[str],
+    *,
+    condition_id: str,
+    alpha: float | None,
+    gamma: float | None,
+    source: str,
+) -> str | None:
+    """Return why the manual α and γ may not be applied now, else ``None`` (a read).
+
+    They need a recorded failure ([`correction_failure`][]), a ``condition_id`` of the
+    project ([`correction_conditions`][]), a finite ``gamma`` above 0, a finite ``alpha``
+    when one is given, and a ``source`` that is not blank. ``alpha`` may be left out only
+    where every molecule of the condition already carries a finite α, and not in
+    BLEEDTHROUGH_REQUIRED, whose way out is a sourced α. The text completes "… because …".
+    """
+    if not _finite(gamma) or float(gamma) <= 0.0:
+        return f"γ must be a finite number above 0, and {gamma!r} is not (a non-physical γ)"
+    if alpha is not None and not _finite(alpha):
+        return f"α must be a finite number, and {alpha!r} is not"
+    if not source.strip():
+        return "the values need a source: name the sample or the calibration they come from"
+    state = correction_state_name(path)
+    if state not in FAILURE_STATES:
+        return (
+            f"the correction state is {state}, and a manual α and γ recover only from a "
+            f"failure, in {', '.join(sorted(FAILURE_STATES))}"
+        )
+    if correction_failure(path) is None:
+        return "the last correction pass left no condition in apparent E, so nothing failed"
+    if condition_id not in correction_conditions(path):
+        return f"no molecule with frames has the condition {condition_id!r}"
+    if alpha is None and state == _BLEEDTHROUGH:
+        return f"the correction state is {state}, so give the leakage factor α with its source"
+    if alpha is None and _condition_lacks_alpha(path, condition_id):
+        return "a molecule of this condition has no leakage factor α, so give α too"
+    return None
+
+
+def apply_override(
+    project: Project,
+    *,
+    condition_id: str,
+    alpha: float | None,
+    gamma: float,
+    source: str,
+    write_guard: Callable[[], None] | None = None,
+) -> CorrectionPassResult:
+    """Apply a manual α and γ to one condition, the recovery from a correction failure.
+
+    [`override_refusal`][], read now, must pass, or this raises
+    [`RequestRefused`][tether.services.base.RequestRefused] and writes nothing. Then it sends
+    the event that leaves the correction state, by the person
+    ([`Actor.person`][tether.project.correction_states.Actor.person]), with ``alpha``,
+    ``gamma`` and ``source`` in its transition row, and runs
+    [`compute_corrected_fret`][tether.project.correct.compute_corrected_fret] with the override
+    for ``condition_id``. ``project`` holds the single-writer lock, as each event needs;
+    ``write_guard`` is the caller's check of it, as for [`run_correction_pass`][].
+    """
+    from tether.project import correction_states as cs  # noqa: PLC0415
+    from tether.project.correct import compute_corrected_fret  # noqa: PLC0415
+
+    path = project.path
+    refusal = override_refusal(
+        path, condition_id=condition_id, alpha=alpha, gamma=gamma, source=source
+    )
+    if refusal is not None:
+        raise RequestRefused(f"the manual α and γ are not available: {refusal}")
+    failure = correction_failure(path)
+    if failure is None:  # override_refusal has just read one; a writer removed it since
+        raise RequestRefused("the manual α and γ are not available: nothing failed")
+    actor = cs.Actor.person()
+    note = f"manual α and γ for the condition {condition_id!r}, from the correction-failure banner"
+    values = {"alpha": alpha, "gamma": float(gamma), "source": source.strip(), "note": note}
+    if failure.state == _GAMMA_REVIEW:
+        failed = ", ".join(repr(c) for c in failure.conditions)
+        cs.send_event(
+            project,
+            cs.CorrectionEvent.INSUFFICIENT_EVIDENCE,
+            actor,
+            note=f"the last correction pass left the condition(s) {failed} in apparent E",
+        )
+    if failure.state == _BLEEDTHROUGH:
+        cs.send_event(project, cs.CorrectionEvent.CONFIRM_BLEEDTHROUGH, actor, **values)
+    else:
+        cs.send_event(project, cs.CorrectionEvent.OVERRIDE, actor, **values)
+    summary = compute_corrected_fret(
+        path,
+        alpha_override=alpha,
+        gamma_override=float(gamma),
+        condition_id=condition_id,
+        write_guard=write_guard,
+    )
+    return CorrectionPassResult(summary=summary, state=correction_state_name(path))
+
+
+def donor_only_dye(name: str) -> str:
+    """Return the dye of the single-dye marker in a movie's file name, or ``""`` if none.
+
+    The marker (``Cy3_only``, ``Cy3 only`` or ``Cy3only``) is how Tether tells a donor-only
+    sample from a FRET movie: it is the ``dye`` of the condition key
+    ([`parse_filename`][tether.io.filename.parse_filename]), so the sample gets a condition
+    of its own. A name without it is read as a FRET movie.
+    """
+    from tether.io.filename import parse_filename  # noqa: PLC0415
+
+    return parse_filename(name).key.dye

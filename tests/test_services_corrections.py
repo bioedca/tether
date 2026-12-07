@@ -1,0 +1,381 @@
+# SPDX-FileCopyrightText: 2026 The Tether Authors <bioedca@u.northwestern.edu>
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""A total correction failure and its manual recovery, as the services read and apply them (#361).
+
+Qt-free: [`correction_failure`][tether.services.corrections.correction_failure] decides when
+the banner of the window is due, and
+[`apply_override`][tether.services.corrections.apply_override] is its manual recovery, an
+event of G03 followed by the pass with the override. Each test reads the real ``.tether``.
+"""
+
+from __future__ import annotations
+
+import h5py
+import numpy as np
+import pytest
+
+from tether.project import correction_states as cs
+from tether.project.correct import (
+    METHOD_APPARENT_UNAVAILABLE,
+    METHOD_CORRECTED,
+    METHOD_MANUAL,
+    compute_corrected_fret,
+)
+from tether.services import corrections as svc
+from tether.services.base import RequestRefused
+
+N_FRAMES = 40
+NAN = float("nan")
+ME = cs.Actor.person("tester")
+SOURCE = "donor-only sample of 2026-11-02"
+
+
+_HELD: list = []
+
+
+@pytest.fixture(autouse=True)
+def _release_locks():
+    yield
+    while _HELD:
+        _HELD.pop().release_lock()
+
+
+def _store(tmp_path, *, alpha, gamma, conditions=None, factors=True):
+    """A real, locked ``.tether`` whose molecules carry the applied α and γ given.
+
+    ``conditions`` sets each molecule's ``condition_id``. ``factors`` writes
+    ``/settings/leakage`` and ``/settings/gamma`` as the α and γ passes do, so the project
+    starts in GAMMA_REVIEW; without them it starts in APPARENT_REVIEW.
+    """
+    from _analysis_store import build_store_with_channels
+
+    n = len(alpha)
+    rng = np.random.default_rng(3)
+    donor = rng.normal(600.0, 15.0, size=(n, N_FRAMES))
+    acceptor = rng.normal(400.0, 15.0, size=(n, N_FRAMES))
+    project, _keys = build_store_with_channels(tmp_path, donor, acceptor, name="fail.tether")
+    with h5py.File(project.path, "r+") as f:
+        table = f["molecules"]["table"][:]
+        table["alpha"] = alpha
+        table["gamma"] = gamma
+        if conditions is not None:
+            table["condition_id"] = conditions
+        f["molecules"]["table"][:] = table
+        if factors:
+            f["settings"].create_group("leakage").attrs["alpha"] = 0.1
+            f["settings"].create_group("gamma").attrs["gamma"] = 1.1
+    project.acquire_lock()
+    _HELD.append(project)
+    return project
+
+
+@pytest.fixture
+def failed(tmp_path):
+    """Four molecules of one condition, none with a factor, after a pass: a total failure."""
+    project = _store(tmp_path, alpha=[NAN] * 4, gamma=[NAN] * 4)
+    compute_corrected_fret(project.path)
+    return project
+
+
+def _methods(path) -> list[str]:
+    with h5py.File(path, "r") as f:
+        return [
+            m.decode() if isinstance(m, bytes) else str(m)
+            for m in f["molecules"]["table"]["correction_method"]
+        ]
+
+
+def _events(path) -> list[tuple[str, str, str]]:
+    return [
+        (r.from_state.value, r.event.value, r.to_state.value)
+        for r in cs.read_correction_transitions(path)
+    ]
+
+
+def _condition(path) -> str:
+    (only,) = svc.correction_conditions(path)
+    return only
+
+
+# --- when the banner is due ----------------------------------------------------------------
+
+
+def test_a_total_failure_in_the_start_state_is_due_with_its_condition(failed) -> None:
+    failure = svc.correction_failure(failed.path)
+
+    assert failure is not None
+    assert failure.state == "GAMMA_REVIEW"
+    assert failure.conditions == (_condition(failed.path),)
+    assert failure.every_molecule is True
+    assert set(_methods(failed.path)) == {METHOD_APPARENT_UNAVAILABLE}
+
+
+def test_apparent_e_by_choice_is_no_failure(tmp_path) -> None:
+    project = _store(tmp_path, alpha=[NAN] * 4, gamma=[NAN] * 4)
+    compute_corrected_fret(project.path, apparent_e_only=True)
+
+    assert svc.correction_failure(project.path) is None
+
+
+def test_a_project_with_corrected_molecules_and_no_pass_is_not_due(tmp_path) -> None:
+    project = _store(tmp_path, alpha=[0.1] * 4, gamma=[1.2] * 4)
+    assert svc.correction_failure(project.path) is None  # no pass yet
+    compute_corrected_fret(project.path)
+    assert svc.correction_failure(project.path) is None  # every molecule corrected
+
+
+def test_one_failed_condition_of_two_is_due_and_named(tmp_path) -> None:
+    project = _store(
+        tmp_path,
+        alpha=[0.1, 0.1, NAN, NAN],
+        gamma=[1.2, 1.2, NAN, NAN],
+        conditions=["cond-a", "cond-a", "cond-b", "cond-b"],
+    )
+    compute_corrected_fret(project.path)
+
+    failure = svc.correction_failure(project.path)
+
+    assert failure is not None
+    assert failure.conditions == ("cond-b",)
+    assert failure.every_molecule is False
+    assert svc.correction_conditions(project.path) == ("cond-a", "cond-b")
+
+
+def test_calibration_blocked_is_due_without_a_recorded_failure(tmp_path) -> None:
+    project = _store(tmp_path, alpha=[0.1] * 4, gamma=[NAN] * 4)
+    cs.send_event(project, cs.CorrectionEvent.INSUFFICIENT_EVIDENCE, ME)
+
+    failure = svc.correction_failure(project.path)
+
+    assert failure is not None
+    assert failure.state == "CALIBRATION_BLOCKED"
+    assert failure.conditions == ()
+
+
+def test_apparent_review_is_not_due(tmp_path) -> None:
+    # A project with no factor yet: a pass would store one and leave this state (ADR-0131).
+    project = _store(tmp_path, alpha=[NAN] * 4, gamma=[NAN] * 4, factors=False)
+
+    assert svc.correction_state_name(project.path) == "APPARENT_REVIEW"
+    assert svc.correction_failure(project.path) is None
+
+
+@pytest.mark.parametrize(
+    ("events", "state"),
+    [
+        (("approve",), "CALIBRATION_APPROVED"),
+        (("approve", "apply correction version"), "CORRECTED_REVIEW"),
+    ],
+)
+def test_other_states_are_not_due_whatever_the_last_pass_recorded(failed, events, state) -> None:
+    for event in events:
+        cs.send_event(failed, event, ME, gamma=1.1, factor_version="f1", correction_version="c1")
+
+    assert svc.correction_state_name(failed.path) == state
+    assert svc.correction_failure(failed.path) is None
+
+
+def test_a_pass_before_conditions_were_recorded_fails_every_molecule(failed) -> None:
+    with h5py.File(failed.path, "r+") as f:
+        del f["settings"]["correction"].attrs["conditions"]
+
+    failure = svc.correction_failure(failed.path)
+
+    assert failure is not None
+    assert failure.every_molecule is True
+    assert failure.conditions == (_condition(failed.path),)
+
+
+def test_the_key_changes_with_each_pass_and_each_transition(failed) -> None:
+    first = svc.correction_failure(failed.path)
+    compute_corrected_fret(failed.path)
+    second = svc.correction_failure(failed.path)
+    cs.send_event(failed, cs.CorrectionEvent.INSUFFICIENT_EVIDENCE, ME)
+    third = svc.correction_failure(failed.path)
+
+    assert first is not None and second is not None and third is not None
+    assert len({first.key, second.key, third.key}) == 3
+
+
+# --- what the manual recovery refuses, before any write --------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("values", "words"),
+    [
+        ({"gamma": 0.0}, "above 0"),
+        ({"gamma": -1.2}, "above 0"),
+        ({"gamma": NAN}, "above 0"),
+        ({"gamma": None}, "above 0"),
+        ({"alpha": float("inf")}, "α must be a finite number"),
+        ({"source": "   "}, "source"),
+        ({"condition_id": "cond-nowhere"}, "no molecule with frames"),
+        ({"alpha": None}, "has no leakage factor α"),
+    ],
+)
+def test_the_override_is_refused_and_nothing_is_written(failed, values, words) -> None:
+    args = {
+        "condition_id": _condition(failed.path),
+        "alpha": 0.1,
+        "gamma": 1.2,
+        "source": SOURCE,
+        **values,
+    }
+    before = failed.path.read_bytes()
+
+    assert words in svc.override_refusal(failed.path, **args)
+    with pytest.raises(RequestRefused, match="not available"):
+        svc.apply_override(failed, **args)
+
+    assert failed.path.read_bytes() == before
+
+
+def test_the_override_is_refused_outside_a_failure(tmp_path) -> None:
+    project = _store(tmp_path, alpha=[0.1] * 4, gamma=[1.2] * 4)
+    compute_corrected_fret(project.path)
+    args = {"condition_id": _condition(project.path), "alpha": 0.1, "gamma": 1.2, "source": SOURCE}
+
+    assert "nothing failed" in svc.override_refusal(project.path, **args)
+    cs.send_event(project, cs.CorrectionEvent.APPROVE, ME, gamma=1.1, factor_version="f1")
+    assert "CALIBRATION_APPROVED" in svc.override_refusal(project.path, **args)
+
+
+def test_alpha_may_be_left_out_where_every_molecule_carries_one(tmp_path) -> None:
+    project = _store(tmp_path, alpha=[0.1] * 4, gamma=[NAN] * 4)
+    compute_corrected_fret(project.path)
+    args = {"condition_id": _condition(project.path), "gamma": 1.2, "source": SOURCE}
+
+    assert svc.override_refusal(project.path, alpha=None, **args) is None
+
+
+# --- what the manual recovery writes ---------------------------------------------------------
+
+
+def test_in_the_start_state_the_override_records_the_block_and_the_sourced_override(
+    failed,
+) -> None:
+    cond = _condition(failed.path)
+
+    result = svc.apply_override(failed, condition_id=cond, alpha=0.08, gamma=1.3, source=SOURCE)
+
+    assert result.state == "GAMMA_REVIEW"
+    assert result.summary.override_condition_id == cond
+    assert result.summary.n_manual == 4
+    assert set(_methods(failed.path)) == {METHOD_MANUAL}
+    assert _events(failed.path) == [
+        ("GAMMA_REVIEW", "insufficient evidence", "CALIBRATION_BLOCKED"),
+        ("CALIBRATION_BLOCKED", "sourced override", "GAMMA_REVIEW"),
+    ]
+    override = cs.read_correction_transitions(failed.path)[-1]
+    assert override.detail["source"] == SOURCE
+    assert override.detail["alpha"] == 0.08
+    assert override.detail["gamma"] == 1.3
+    assert override.actor.by == "person"
+    # The manual factor is the proposal of GAMMA_REVIEW, and no failure is left.
+    assert cs.read_correction_state(failed.path).proposal == {"alpha": 0.08, "gamma": 1.3}
+    assert svc.correction_failure(failed.path) is None
+
+
+def test_in_calibration_blocked_the_override_is_the_way_out(tmp_path) -> None:
+    project = _store(tmp_path, alpha=[0.1] * 4, gamma=[NAN] * 4)
+    compute_corrected_fret(project.path)
+    cs.send_event(project, cs.CorrectionEvent.INSUFFICIENT_EVIDENCE, ME)
+    cond = _condition(project.path)
+
+    result = svc.apply_override(project, condition_id=cond, alpha=None, gamma=1.3, source=SOURCE)
+
+    assert result.state == "GAMMA_REVIEW"
+    assert _events(project.path)[-1] == ("CALIBRATION_BLOCKED", "sourced override", "GAMMA_REVIEW")
+    assert "alpha" not in cs.read_correction_transitions(project.path)[-1].detail
+    assert set(_methods(project.path)) == {METHOD_MANUAL}
+    with h5py.File(project.path, "r") as f:
+        np.testing.assert_array_equal(f["molecules"]["table"]["alpha"], [0.1] * 4)
+        np.testing.assert_array_equal(f["molecules"]["table"]["gamma"], [1.3] * 4)
+
+
+def test_in_bleedthrough_required_the_override_confirms_a_sourced_alpha(tmp_path) -> None:
+    project = _store(tmp_path, alpha=[NAN] * 4, gamma=[NAN] * 4, factors=False)
+    cs.send_event(project, cs.CorrectionEvent.FINISH_INITIAL_CURATION, ME)
+    compute_corrected_fret(project.path)
+    assert svc.correction_failure(project.path).state == "BLEEDTHROUGH_REQUIRED"
+    cond = _condition(project.path)
+    args = {"condition_id": cond, "gamma": 1.3, "source": SOURCE}
+
+    assert "BLEEDTHROUGH_REQUIRED" in svc.override_refusal(project.path, alpha=None, **args)
+    result = svc.apply_override(project, alpha=0.07, **args)
+
+    assert result.state == "GAMMA_REVIEW"
+    assert _events(project.path)[-1] == (
+        "BLEEDTHROUGH_REQUIRED",
+        "confirm bleedthrough factor",
+        "GAMMA_REVIEW",
+    )
+    assert set(_methods(project.path)) == {METHOD_MANUAL}
+
+
+def test_the_override_applies_to_its_condition_only(tmp_path) -> None:
+    project = _store(
+        tmp_path,
+        alpha=[0.1, 0.1, NAN, NAN],
+        gamma=[1.2, 1.2, NAN, NAN],
+        conditions=["cond-a", "cond-a", "cond-b", "cond-b"],
+    )
+    compute_corrected_fret(project.path)
+
+    svc.apply_override(project, condition_id="cond-b", alpha=0.09, gamma=1.4, source=SOURCE)
+
+    assert _methods(project.path) == [METHOD_CORRECTED] * 2 + [METHOD_MANUAL] * 2
+
+
+def test_a_failed_pass_leaves_the_move_on_record_and_the_entry_offered(failed, monkeypatch) -> None:
+    from tether.project import correct
+
+    def broken(*args, **kwargs):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(correct, "compute_corrected_fret", broken)
+    cond = _condition(failed.path)
+
+    with pytest.raises(OSError, match="disk full"):
+        svc.apply_override(failed, condition_id=cond, alpha=0.08, gamma=1.3, source=SOURCE)
+
+    # The molecules are as the failed pass left them, and the banner is still due.
+    assert set(_methods(failed.path)) == {METHOD_APPARENT_UNAVAILABLE}
+    failure = svc.correction_failure(failed.path)
+    assert failure is not None and failure.state == "GAMMA_REVIEW"
+    monkeypatch.undo()
+    svc.apply_override(failed, condition_id=cond, alpha=0.08, gamma=1.3, source=SOURCE)
+    assert set(_methods(failed.path)) == {METHOD_MANUAL}
+
+
+def test_a_failure_that_cannot_be_read_again_refuses(failed, monkeypatch) -> None:
+    calls = iter([None])
+    real = svc.override_refusal
+
+    def passes_then_gone(*args, **kwargs):
+        assert real(*args, **kwargs) is None
+        monkeypatch.setattr(svc, "correction_failure", lambda path: next(calls))
+        return None
+
+    monkeypatch.setattr(svc, "override_refusal", passes_then_gone)
+    before = failed.path.read_bytes()
+    with pytest.raises(RequestRefused, match="nothing failed"):
+        svc.apply_override(
+            failed, condition_id=_condition(failed.path), alpha=0.1, gamma=1.2, source=SOURCE
+        )
+    assert failed.path.read_bytes() == before
+
+
+# --- the donor-only marker -----------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("name", "dye"),
+    [
+        ("DeepLASI_DATA_Cy3_only_WCBN_2ndreplicate_15pM_001.tif", "Cy3"),
+        ("sample_cy3only_001.tif", "Cy3"),
+        ("Bla_UCKOPSB_T-box_35pM_tRNA_600nM_010.tif", ""),
+    ],
+)
+def test_the_donor_only_marker_is_read_from_the_file_name(name, dye) -> None:
+    assert svc.donor_only_dye(name) == dye

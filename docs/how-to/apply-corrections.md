@@ -26,7 +26,8 @@ shortened stays as it was. New α and γ settings take full effect.
   `~/tether/envs/tether/bin/python` on Linux and `~/Tether/envs/tether/bin/python` on macOS.
   On Windows, it is `$env:USERPROFILE\Tether\envs\tether\python.exe`. There is no menu
   item or `tether` command for the first three steps. The last step is also in the desktop
-  application ([step 4](#4-run-the-last-step-in-the-desktop-application)).
+  application ([step 4](#4-run-the-last-step-in-the-desktop-application)). When the correction
+  fails, so is step 3 ([step 5](#5-if-the-desktop-application-says-corrections-unavailable)).
 - Molecules whose **acceptor bleaches before their donor**. Each needs a good stretch of
   signal on each side of that moment. Tether measures α on the frames after the acceptor
   bleaches and before the donor does. It measures γ on the step where the acceptor bleaches.
@@ -196,7 +197,7 @@ of the project. The window shows the result of this project only. So it closes
 when you close the project or open another one.
 
 This menu item does not estimate α or γ. It does not take a value of your own either. For
-those, use steps 1 and 3.
+those, use steps 1 and 3, or step 5 when the correction failed.
 
 Two results look alike but are different:
 
@@ -210,10 +211,44 @@ The menu item is available only in some correction states. Before Tether stores 
 approval. Those states are CALIBRATION_APPROVED, CORRECTED_REVIEW and ANALYSIS_READY. There,
 a new pass would change the corrected traces behind the approval or the review.
 
-The item is off, too, when the project holds a factor that you supplied in step 3. A
-pass from the menu would mark those molecules as estimated. Run step 3 again instead.
+The item is off, too, when the project holds a factor that you supplied in step 3 or step 5.
+A pass from the menu would mark those molecules as estimated. Run step 3 again instead.
 
 Hold the pointer over the item to see the reason.
+
+## 5. If the desktop application says corrections unavailable
+
+A condition none of whose molecules has both factors stays at apparent E. The desktop
+application then shows a banner in the Browser of **Curate and correct**. It shows after a
+correction pass, and when you open such a project. It also shows in the correction state
+CALIBRATION_BLOCKED. The banner does not block the window, and apparent-E analysis stays
+possible.
+
+The banner offers two ways out, and a way to decline both:
+
+- **Load a donor-only sample…** adds the movies of a donor-only sample to the Import list of
+  **Prepare**. Each file name needs the marker `Cy3_only`. Without it, Tether reads the movie
+  as a FRET movie.
+- **Enter α and γ…** applies values of your own to one condition, as step 3 does.
+- **Keep apparent E** hides the banner. Nothing is written, and the project stays as it is.
+
+Extract a donor-only sample into a project of its own. Use
+[donor-anchored colocalization](../glossary.md#donor-anchored-colocalization), because its
+molecules have no acceptor. Tether does not estimate α from that sample. Measure α on it
+yourself, then enter it as below, with the sample as its source.
+
+To enter α and γ:
+
+1. Select **Enter α and γ…**.
+2. Choose the condition. The first condition that stays at apparent E is chosen for you.
+3. Type γ. It must be a number above 0.
+4. Type α. Leave it empty only when every molecule of the condition already has one.
+5. Type the source, for example the sample or the calibration that you measured them on.
+6. Select **Apply**.
+
+A value that Tether refuses stays in the window, with the reason. Nothing is written then. Once
+applied, the molecules of that condition are marked `manual`. The project records the values,
+their source and your user name with its correction state. That state is GAMMA_REVIEW afterwards.
 
 ## Where the corrected efficiency appears
 
