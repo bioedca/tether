@@ -227,8 +227,8 @@ possible.
 The banner offers two ways out, and a way to decline both:
 
 - **Load a donor-only sample…** adds the movies of a donor-only sample to the Import list of
-  **Prepare**. Each file name needs the marker `Cy3_only`. Without it, Tether reads the movie
-  as a FRET movie.
+  **Prepare**. Each file name needs the marker `Cy3_only`. A movie without it is not added, and
+  the message names it. Rename the file, then load it again.
 - **Enter α and γ…** applies values of your own to one condition, as step 3 does.
 - **Keep apparent E** hides the banner. Nothing is written, and the project stays as it is.
 
@@ -248,7 +248,11 @@ To enter α and γ:
 
 A value that Tether refuses stays in the window, with the reason. Nothing is written then. Once
 applied, the molecules of that condition are marked `manual`. The project records the values,
-their source and your user name with its correction state. That state is GAMMA_REVIEW afterwards.
+their source and your user name with its correction state.
+
+That state is GAMMA_REVIEW afterwards. While another condition still stays at apparent E, the
+state is CALIBRATION_BLOCKED instead, and the banner names that condition. Enter its values too.
+If the correction itself fails, no molecule changes, and the banner offers the entry again.
 
 ## Where the corrected efficiency appears
 

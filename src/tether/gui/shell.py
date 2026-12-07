@@ -5117,7 +5117,7 @@ class TetherShell:
 
     def _finish_correction_pass(self, outcome: TaskOutcome) -> None:
         """Apply a finished correction pass on the main thread: show it, or say why not."""
-        from tether.gui.corrections import BANNER_FAILURE, CorrectionSummaryDialog
+        from tether.gui.corrections import BANNER_FAILURE
         from tether.gui.messages import Level
         from tether.gui.tasks import TaskState
 
@@ -5134,11 +5134,7 @@ class TetherShell:
         self._queue_states_refresh()  # a changed correction method makes a fit stale (#1423)
         self.sync_correction_failure_banner()
         result = outcome.value
-        if self._correction_summary is not None:
-            self._correction_summary.close()
-        summary = CorrectionSummaryDialog(result, parent=self._window)
-        self._correction_summary = summary
-        summary.show()
+        summary = self._show_correction_summary(result)
         s = result.summary
         line = (
             f"Correction pass: {s.n_corrected + s.n_manual} of {s.n_molecules} molecules "
@@ -5148,6 +5144,16 @@ class TetherShell:
             self._status(f"{line}. {summary.banner.text()}", Level.WARNING)
         else:
             self._status(line)
+
+    def _show_correction_summary(self, result: CorrectionPassResult) -> Any:
+        """Show the summary of a finished pass in place of the last one, and return it."""
+        from tether.gui.corrections import CorrectionSummaryDialog
+
+        self._close_correction_summary()
+        summary = CorrectionSummaryDialog(result, parent=self._window)
+        self._correction_summary = summary
+        summary.show()
+        return summary
 
     def _correction_pass_dialog(self) -> None:  # pragma: no cover - interactive dialog
         """Menu entry: ask whether to keep apparent E by choice, then run the pass."""
@@ -5266,12 +5272,12 @@ class TetherShell:
         """Recovery action: add the movies of a donor-only sample to Prepare's Import list.
 
         Without ``paths`` it asks for the movies. It opens Prepare, where the movies are read
-        on the Import dock's worker, and returns whether that read started. A movie's file
-        name must carry the donor-only marker (``Cy3_only``) for Tether to read it as one; a
-        name without it is named in a warning. Tether does not estimate α from the sample
-        itself: the α measured on it comes back through **Enter α and γ…** with the sample as
-        its source. It writes nothing to the open project, and it is open in a browse-only
-        window too.
+        on the Import dock's worker, and returns whether that read started. Only a movie whose
+        file name carries the donor-only marker (``Cy3_only``) is added, since Tether reads
+        any other as a FRET or acceptor-only movie; the others are named in a warning. Tether
+        does not estimate α from the sample itself: the α measured on it comes back through
+        **Enter α and γ…** with the sample as its source. It writes nothing to the open
+        project, and it is open in a browse-only window too.
         """
         from tether.gui.messages import Level
         from tether.services.corrections import donor_only_dye
@@ -5282,21 +5288,26 @@ class TetherShell:
         if not files:
             self._status("Load a donor-only sample: no movie chosen")
             return False
-        if PREPARE_SECTION in self._sections.visible_ids:
-            self.set_section(PREPARE_SECTION)
-        started = self._import_page.add_movies(files)
+        marked = [f for f in files if donor_only_dye(f.name)]
         unmarked = [f.name for f in files if not donor_only_dye(f.name)]
+        started = False
+        if marked:
+            if PREPARE_SECTION in self._sections.visible_ids:
+                self.set_section(PREPARE_SECTION)
+            started = self._import_page.add_movies(marked)
+        if started:
+            self._status(
+                f"Load a donor-only sample: reading {len(marked)} movie(s) into the Import "
+                "list. Once they are listed, extract them into a project of their own with "
+                "donor-anchored colocalization, then enter the α measured on them under "
+                "Enter α and γ."
+            )
         if unmarked:
             self._status(
-                "Load a donor-only sample: no donor-only marker (Cy3_only) in "
-                f"{', '.join(unmarked)}, so Tether reads it as a FRET movie. Rename it first.",
+                f"Load a donor-only sample: not added: {', '.join(unmarked)}. A donor-only "
+                "movie needs the donor-only marker (Cy3_only) in its file name; rename it "
+                "and load it again.",
                 Level.WARNING,
-            )
-        elif started:
-            self._status(
-                f"Load a donor-only sample: {len(files)} movie(s) added to the Import list. "
-                "Extract them into a project of their own with donor-anchored colocalization, "
-                "then enter the α measured on them under Enter α and γ."
             )
         return started
 
@@ -5377,9 +5388,9 @@ class TetherShell:
     ) -> bool:
         """Apply a manual α and γ to one condition, in the background; return whether it started.
 
-        It is [`apply_override`][tether.services.corrections.apply_override]: the event that
-        leaves the correction state, with the values and their ``source``, then the pass with
-        the override, which stamps the condition's molecules ``manual``. Every value is
+        It is [`apply_override`][tether.services.corrections.apply_override]: the pass with
+        the override, which stamps the condition's molecules ``manual``, then the event that
+        leaves the blocked state, with the values and their ``source``. Every value is
         checked first ([`override_refusal`][tether.services.corrections.override_refusal]), so
         a γ that is not above 0 is refused before anything is written. It runs on the
         background-task service bound to the session lock, as
@@ -5447,6 +5458,11 @@ class TetherShell:
         )
         if started is None:
             _drop_publishing_path(publishing, token)
+        else:
+            # Its events append to the live file in place. A queued read of that file on
+            # this thread, such as the refresh after the last pass, could hold it open
+            # then (h5py's file lock), so the refresh waits for the task to end.
+            self._readiness_refresh_timer.stop()
         self._sync_project_write_controls()
         return started is not None
 
@@ -5459,15 +5475,18 @@ class TetherShell:
         self._sync_project_write_controls()
         if self._curation_project is None:
             self._retry_session_release()
+        # The refresh held back while the task ran (apply_manual_factors) reads the file now.
+        self._queue_readiness_refresh()
         if outcome.state is not TaskState.DONE:
             self._refresh_project_lock()
             self.sync_correction_failure_banner()
             self._status(f"Enter α and γ failed: {outcome.error}", Level.ERROR)
             return
-        self._queue_readiness_refresh()
         self._queue_states_refresh()  # a changed factor makes a fit stale (#1423)
         self.sync_correction_failure_banner()
         result = outcome.value
+        # It was a correction pass: its summary replaces the one of the pass that failed.
+        self._show_correction_summary(result)
         target = result.summary.override_condition_id
         if target is None:
             self._status(

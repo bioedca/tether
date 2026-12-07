@@ -38,9 +38,9 @@ the lab's typical pure-FRET acquisitions lacking a clean acceptor-bleach step). 
 not make every frame finite: a frame whose denominator is zero gives NaN, because the ratio
 is not defined there ([`tether.fret.corrected_fret`][]). For apparent E that is a frame
 with zero total intensity; for corrected E it is a zero ``I_A,corr + γ·I_D,corr``, so a
-frame with both channels at zero is NaN in both. The GUI
-banner + recovery actions that surface this state are a follow-up GUI PR; this is the
-headless decision + provenance they read.
+frame with both channels at zero is NaN in both. This is the headless decision and
+provenance that the application's correction-failure banner and its two recovery actions
+read ([`tether.services.corrections`][], #361).
 
 **Per condition (#624).** The §7.2 total-correction-failure rule is evaluated for each
 condition as well as for the pass: a condition none of whose molecules carries a

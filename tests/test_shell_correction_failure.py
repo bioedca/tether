@@ -276,6 +276,24 @@ def test_manual_entry_routes_to_the_correction_with_the_override(
     assert shell.curation_project is not None  # the window keeps its lock
 
 
+def test_the_summary_of_the_failed_pass_gives_way_to_the_manual_one(shell, qtbot, tmp_path) -> None:
+    from tether.gui.corrections import BANNER_FAILURE
+
+    project = _loaded(shell, tmp_path)
+    assert shell.run_correction_pass()
+    _wait(shell, qtbot)
+    failed = shell.correction_summary
+    assert failed.banner_kind == BANNER_FAILURE
+
+    _apply(shell, qtbot, condition_id=_condition(project.path))
+
+    summary = shell.correction_summary
+    assert summary is not failed
+    assert not failed.dialog.isVisible()
+    assert summary.dialog.isVisible()
+    assert summary.banner_kind != BANNER_FAILURE
+
+
 @pytest.mark.parametrize("gamma", [0.0, -1.2, NAN])
 def test_a_non_physical_gamma_is_rejected_before_any_write(
     shell, tmp_path, monkeypatch, gamma
@@ -385,6 +403,7 @@ def test_manual_entry_is_off_while_it_runs(shell, qtbot, tmp_path, monkeypatch) 
         return real(*args, **kwargs)
 
     monkeypatch.setattr(correct, "compute_corrected_fret", held_open)
+    shell._queue_readiness_refresh()  # as the end of the last pass queues it
     assert shell.apply_manual_factors(
         condition_id=_condition(project.path), alpha=0.08, gamma=1.3, source=SOURCE
     )
@@ -394,9 +413,12 @@ def test_manual_entry_is_off_while_it_runs(shell, qtbot, tmp_path, monkeypatch) 
         assert not manual.isEnabled()
         assert "background task" in manual.toolTip()
         assert shell.run_correction_pass() is False
+        # No queued read of the file runs on this thread while the events append to it.
+        assert not shell._readiness_refresh_timer.isActive()
     finally:
         go.set()
     _wait(shell, qtbot)
+    assert shell._readiness_refresh_timer.isActive()  # the held-back refresh runs now
 
 
 def test_a_failed_entry_is_reported_and_the_banner_stays(
@@ -500,24 +522,62 @@ def test_loading_a_donor_only_sample_opens_prepare_and_lists_the_movies(
     assert shell.load_donor_only_sample([movie])
 
     assert shell.section == PREPARE_SECTION
-    assert "1 movie(s) added to the Import list" in shell.messages.latest.text
+    # The read has only started: the Import dock says itself what it added.
+    assert "reading 1 movie(s) into the Import list" in shell.messages.latest.text
+    assert "added" not in shell.messages.latest.text
     qtbot.waitUntil(lambda: not shell.import_page.busy, timeout=10_000)
     assert project.path.read_bytes() == before  # nothing is written to the open project
 
 
-def test_a_movie_without_the_donor_only_marker_is_named(shell, qtbot, tmp_path) -> None:
+@pytest.mark.parametrize(
+    "name",
+    [
+        "Bla_UCKOPSB_T-box_35pM_tRNA_600nM_010.tif",  # a FRET movie
+        "DeepLASI_DATA_Cy5_only_WCBN_001.tif",  # an acceptor-only movie
+    ],
+)
+def test_a_movie_without_the_donor_only_marker_is_named_and_not_added(
+    shell, tmp_path, monkeypatch, name
+) -> None:
     from tether.gui.messages import Level
 
     _loaded(shell, tmp_path, passed=True)
-    movie = tmp_path / "Bla_UCKOPSB_T-box_35pM_tRNA_600nM_010.tif"
+    section = shell.section
+    movie = tmp_path / name
     movie.write_bytes(b"not a movie")
+    added: list = []
+    monkeypatch.setattr(shell.import_page, "add_movies", lambda files: added.extend(files))
 
-    shell.load_donor_only_sample([movie])
+    assert shell.load_donor_only_sample([movie]) is False
 
-    assert movie.name in shell.messages.latest.text
-    assert "no donor-only marker" in shell.messages.latest.text
+    assert added == []
+    assert shell.section == section
+    assert f"not added: {movie.name}" in shell.messages.latest.text
+    assert "Cy3_only" in shell.messages.latest.text
     assert shell.messages.latest.level is Level.WARNING
-    qtbot.waitUntil(lambda: not shell.import_page.busy, timeout=10_000)
+
+
+def test_only_the_marked_movies_of_a_choice_are_added(shell, tmp_path, monkeypatch) -> None:
+    from tether.gui.messages import Level
+
+    _loaded(shell, tmp_path, passed=True)
+    marked = tmp_path / "DeepLASI_DATA_Cy3_only_WCBN_15pM_001.tif"
+    unmarked = tmp_path / "Bla_UCKOPSB_T-box_35pM_tRNA_600nM_010.tif"
+    added: list = []
+
+    def add_movies(files) -> bool:
+        added.extend(files)
+        return True
+
+    monkeypatch.setattr(shell.import_page, "add_movies", add_movies)
+
+    assert shell.load_donor_only_sample([marked, unmarked])
+
+    assert added == [marked]
+    texts = [m.text for m in shell.messages.history[-2:]]
+    assert "reading 1 movie(s)" in texts[0]
+    assert f"not added: {unmarked.name}" in texts[1]
+    assert shell.messages.latest.level is Level.WARNING
 
 
 def test_loading_no_movie_does_nothing(shell, tmp_path, monkeypatch) -> None:

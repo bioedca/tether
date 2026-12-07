@@ -327,25 +327,159 @@ def test_the_override_applies_to_its_condition_only(tmp_path) -> None:
     assert _methods(project.path) == [METHOD_CORRECTED] * 2 + [METHOD_MANUAL] * 2
 
 
-def test_a_failed_pass_leaves_the_move_on_record_and_the_entry_offered(failed, monkeypatch) -> None:
+def _broken_pass(monkeypatch) -> None:
     from tether.project import correct
 
     def broken(*args, **kwargs):
         raise OSError("disk full")
 
     monkeypatch.setattr(correct, "compute_corrected_fret", broken)
+
+
+def test_a_failed_pass_leaves_the_project_blocked_and_the_entry_offered(
+    failed, monkeypatch
+) -> None:
+    _broken_pass(monkeypatch)
     cond = _condition(failed.path)
 
     with pytest.raises(OSError, match="disk full"):
         svc.apply_override(failed, condition_id=cond, alpha=0.08, gamma=1.3, source=SOURCE)
 
-    # The molecules are as the failed pass left them, and the banner is still due.
+    # Only the move to the blocked state is on record: no row claims the unapplied factor.
+    assert _events(failed.path) == [
+        ("GAMMA_REVIEW", "insufficient evidence", "CALIBRATION_BLOCKED"),
+    ]
     assert set(_methods(failed.path)) == {METHOD_APPARENT_UNAVAILABLE}
     failure = svc.correction_failure(failed.path)
-    assert failure is not None and failure.state == "GAMMA_REVIEW"
+    assert failure is not None and failure.state == "CALIBRATION_BLOCKED"
     monkeypatch.undo()
-    svc.apply_override(failed, condition_id=cond, alpha=0.08, gamma=1.3, source=SOURCE)
+    result = svc.apply_override(failed, condition_id=cond, alpha=0.08, gamma=1.3, source=SOURCE)
+    assert result.state == "GAMMA_REVIEW"
     assert set(_methods(failed.path)) == {METHOD_MANUAL}
+
+
+def test_a_failed_pass_in_calibration_blocked_leaves_it_blocked(tmp_path, monkeypatch) -> None:
+    # Blocked after a pass that corrected every molecule, so no failure is recorded.
+    project = _store(tmp_path, alpha=[0.1] * 4, gamma=[1.2] * 4)
+    compute_corrected_fret(project.path)
+    cs.send_event(project, cs.CorrectionEvent.INSUFFICIENT_EVIDENCE, ME)
+    events = _events(project.path)
+    _broken_pass(monkeypatch)
+
+    with pytest.raises(OSError, match="disk full"):
+        svc.apply_override(
+            project, condition_id=_condition(project.path), alpha=None, gamma=1.3, source=SOURCE
+        )
+
+    assert _events(project.path) == events
+    assert svc.correction_failure(project.path).state == "CALIBRATION_BLOCKED"
+    assert set(_methods(project.path)) == {METHOD_CORRECTED}
+
+
+def test_a_failed_pass_in_bleedthrough_required_confirms_nothing(tmp_path, monkeypatch) -> None:
+    project = _store(tmp_path, alpha=[NAN] * 4, gamma=[NAN] * 4, factors=False)
+    cs.send_event(project, cs.CorrectionEvent.FINISH_INITIAL_CURATION, ME)
+    compute_corrected_fret(project.path)
+    events = _events(project.path)
+    _broken_pass(monkeypatch)
+
+    with pytest.raises(OSError, match="disk full"):
+        svc.apply_override(
+            project, condition_id=_condition(project.path), alpha=0.07, gamma=1.3, source=SOURCE
+        )
+
+    assert _events(project.path) == events
+    assert svc.correction_failure(project.path).state == "BLEEDTHROUGH_REQUIRED"
+    with h5py.File(project.path, "r") as f:
+        assert np.isnan(f["molecules"]["table"]["alpha"]).all()
+
+
+def test_a_lock_that_changes_hands_before_the_publish_records_no_override(
+    failed, monkeypatch
+) -> None:
+    from tether.project import lock
+
+    def stolen() -> None:
+        raise lock.LockedError(None, path=failed.lock_path)
+
+    with pytest.raises(lock.LockedError):
+        svc.apply_override(
+            failed,
+            condition_id=_condition(failed.path),
+            alpha=0.08,
+            gamma=1.3,
+            source=SOURCE,
+            write_guard=stolen,
+        )
+
+    assert [e for _, e, _ in _events(failed.path)] == ["insufficient evidence"]
+    assert set(_methods(failed.path)) == {METHOD_APPARENT_UNAVAILABLE}
+
+
+def test_a_project_without_the_writer_lock_is_refused_before_any_write(failed) -> None:
+    from tether.project import lock
+
+    _HELD.remove(failed)
+    assert failed.release_lock()
+    before = failed.path.read_bytes()
+
+    with pytest.raises(lock.LockedError):
+        svc.apply_override(
+            failed, condition_id=_condition(failed.path), alpha=0.08, gamma=1.3, source=SOURCE
+        )
+
+    assert failed.path.read_bytes() == before
+
+
+def test_the_project_stays_blocked_while_another_condition_is_in_apparent_e(tmp_path) -> None:
+    project = _store(tmp_path, alpha=[NAN] * 4, gamma=[NAN] * 4, conditions=["a", "a", "b", "b"])
+    compute_corrected_fret(project.path)
+    assert svc.correction_failure(project.path).conditions == ("a", "b")
+
+    result = svc.apply_override(project, condition_id="a", alpha=0.1, gamma=1.2, source=SOURCE)
+
+    # ADR-0158: one state for the project, blocked while any condition's factor is withheld.
+    assert result.state == "CALIBRATION_BLOCKED"
+    assert _events(project.path) == [
+        ("GAMMA_REVIEW", "insufficient evidence", "CALIBRATION_BLOCKED"),
+        ("CALIBRATION_BLOCKED", "sourced override", "GAMMA_REVIEW"),
+        ("GAMMA_REVIEW", "insufficient evidence", "CALIBRATION_BLOCKED"),
+    ]
+    assert "'b'" in cs.read_correction_transitions(project.path)[-1].detail["note"]
+    left = svc.correction_failure(project.path)
+    assert (left.state, left.conditions) == ("CALIBRATION_BLOCKED", ("b",))
+
+    result = svc.apply_override(project, condition_id="b", alpha=0.2, gamma=1.4, source=SOURCE)
+
+    assert result.state == "GAMMA_REVIEW"
+    assert _events(project.path)[-1] == ("CALIBRATION_BLOCKED", "sourced override", "GAMMA_REVIEW")
+    assert svc.correction_failure(project.path) is None
+    assert set(_methods(project.path)) == {METHOD_MANUAL}
+
+
+def test_a_confirmed_alpha_for_one_condition_leaves_the_other_blocked(tmp_path) -> None:
+    project = _store(
+        tmp_path,
+        alpha=[NAN] * 4,
+        gamma=[NAN] * 4,
+        conditions=["a", "a", "b", "b"],
+        factors=False,
+    )
+    cs.send_event(project, cs.CorrectionEvent.FINISH_INITIAL_CURATION, ME)
+    compute_corrected_fret(project.path)
+
+    result = svc.apply_override(project, condition_id="a", alpha=0.07, gamma=1.3, source=SOURCE)
+
+    assert result.state == "CALIBRATION_BLOCKED"
+    assert _events(project.path)[-2:] == [
+        ("BLEEDTHROUGH_REQUIRED", "confirm bleedthrough factor", "GAMMA_REVIEW"),
+        ("GAMMA_REVIEW", "insufficient evidence", "CALIBRATION_BLOCKED"),
+    ]
+    assert svc.correction_failure(project.path).conditions == ("b",)
+    # The condition left in apparent E has no α, so its override needs one.
+    assert "leakage factor" in svc.override_refusal(
+        project.path, condition_id="b", alpha=None, gamma=1.3, source=SOURCE
+    )
 
 
 def test_a_failure_that_cannot_be_read_again_refuses(failed, monkeypatch) -> None:
@@ -375,6 +509,9 @@ def test_a_failure_that_cannot_be_read_again_refuses(failed, monkeypatch) -> Non
         ("DeepLASI_DATA_Cy3_only_WCBN_2ndreplicate_15pM_001.tif", "Cy3"),
         ("sample_cy3only_001.tif", "Cy3"),
         ("Bla_UCKOPSB_T-box_35pM_tRNA_600nM_010.tif", ""),
+        # An acceptor-only sample is no donor-only one: α cannot be measured on it.
+        ("DeepLASI_DATA_Cy5_only_WCBN_001.tif", ""),
+        ("sample_cy5only_001.tif", ""),
     ],
 )
 def test_the_donor_only_marker_is_read_from_the_file_name(name, dye) -> None:
