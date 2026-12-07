@@ -650,7 +650,9 @@ def test_rekey_runs_under_the_transition_lock_of_the_project(
         worker = threading.Thread(target=probe)
         worker.start()
         worker.join(5)
-        return got == [True]
+        # A probe that did not finish gave no answer; it must not read as "held" (#1787).
+        assert not worker.is_alive() and len(got) == 1, "the probe did not finish"
+        return got[0]
 
     def audit(*args: object, **kwargs: object) -> object:
         held_during_write.append(not free_for_another_thread())

@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import ast
 import json
+import os
 import subprocess
 import sys
 import threading
@@ -780,6 +781,17 @@ if POINT == "before the approval":
         os._exit(17)
 
     approvals._append_approval = crash
+elif POINT == "at the first append":
+    # The factor dataset is already there: die as its first append begins, with no flush of
+    # our own, so what is on disk is what the writer itself flushed after the approval (#1787).
+    real_resize = h5py.Dataset.resize
+
+    def crash(dataset, size, axis=None):
+        if dataset.name == "/settings/leakage_factors":
+            os._exit(17)
+        return real_resize(dataset, size, axis)
+
+    h5py.Dataset.resize = crash
 else:
     # Die as the factor rows begin, with no flush of our own: what is on disk is what the
     # writer itself flushed after the approval.
@@ -801,7 +813,9 @@ lf.set_leakage_factor(
 """
 
 
-@pytest.mark.parametrize("point", ["before the approval", "at the factor rows"])
+@pytest.mark.parametrize(
+    "point", ["before the approval", "at the factor rows", "at the first append"]
+)
 def test_a_process_that_dies_between_the_two_rows_never_leaves_a_confirmation_without_approval(
     tmp_path: Path, report: Path, point: str
 ) -> None:
@@ -809,6 +823,15 @@ def test_a_process_that_dies_between_the_two_rows_never_leaves_a_confirmation_wi
     # always have its approval, and once the approval is appended it is on disk.
     path = tmp_path / "crash.tether"
     _store(path, [A])
+    rows = 0
+    if point == "at the first append":
+        # A version that is not confirmed creates the factor dataset before the child runs.
+        draft = Project.open(path)
+        draft.acquire_lock()
+        _set(draft, A, alpha=0.05, source="manual", reference="a draft")
+        draft.release_lock()
+        rows = _n_rows(path)
+        assert rows > 0
     code = _CRASH_CHILD.format(point=point, path=str(path), report=str(report), condition=A)
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=False)
     assert out.returncode == 17, out.stderr
@@ -816,7 +839,8 @@ def test_a_process_that_dies_between_the_two_rows_never_leaves_a_confirmation_wi
     for version in lf.read_leakage_factors(path):
         assert not version.confirmed or lf.approval_subject(version.condition_id) in approved
     assert lf.missing_leakage_factors(path) == [A]  # nothing confirms A
-    assert approved == ({A} if point == "at the factor rows" else set())
+    assert approved == (set() if point == "before the approval" else {A})
+    assert _n_rows(path) == rows  # the child died before any factor row of its own
 
 
 # --- a re-key in another thread (#1770) ---------------------------------------------------------
@@ -830,17 +854,52 @@ def _condition_ids(path: Path) -> list[str]:
         return [v.decode() for v in f["molecules"][TABLE]["condition_id"]]
 
 
+class _ReachedLock:
+    """The project's transition lock, which sets ``reached`` when ``thread`` asks for it.
+
+    A thread test that signals before its worker reaches the lock passes even when the
+    worker never takes it (#1787), so the signal comes from the lock's own acquisition:
+    once ``reached`` is set, the worker is at the lock, held or blocked.
+    """
+
+    def __init__(self, inner: object, reached: threading.Event) -> None:
+        self._inner = inner
+        self._reached = reached
+        self.thread: threading.Thread | None = None
+
+    def acquire(self, blocking: bool = True, timeout: float = -1) -> bool:
+        if threading.current_thread() is self.thread:
+            self._reached.set()
+        return self._inner.acquire(blocking, timeout)  # type: ignore[attr-defined]
+
+    def release(self) -> None:
+        self._inner.release()  # type: ignore[attr-defined]
+
+    def __enter__(self) -> bool:
+        return self.acquire()
+
+    def __exit__(self, *exc: object) -> None:
+        self.release()
+
+
+def _signal_at_the_transition_lock(
+    project: Project, reached: threading.Event, monkeypatch: pytest.MonkeyPatch
+) -> _ReachedLock:
+    lock = _ReachedLock(cs._transition_lock(project.path), reached)
+    monkeypatch.setitem(cs._TRANSITION_LOCKS, os.path.realpath(project.path), lock)
+    return lock
+
+
 def test_a_rekey_in_another_thread_waits_for_a_confirmation(
     project: Project, report: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _drive(project, E.FINISH_INITIAL_CURATION)
     _confirmed(project, report, A)
-    started, done = threading.Event(), threading.Event()
+    reached, done = threading.Event(), threading.Event()
     errors: list[BaseException] = []
     during: list[list[str]] = []
 
     def rekey() -> None:
-        started.set()
         try:
             project.rekey_condition(B, _KEY_C, reason="mis-parse")
         except BaseException as exc:  # noqa: BLE001 - reported below
@@ -849,14 +908,15 @@ def test_a_rekey_in_another_thread_waits_for_a_confirmation(
             done.set()
 
     worker = threading.Thread(target=rekey)
+    _signal_at_the_transition_lock(project, reached, monkeypatch).thread = worker
     real = lf._conditions
 
     def conditions(path: str | Path) -> list[str]:
         read = real(path)
-        if not worker.is_alive() and not started.is_set():
+        if worker.ident is None:
             # The confirmation of B has read the conditions under its transition lock.
             worker.start()
-            assert started.wait(5)
+            assert reached.wait(5)  # the re-key is at the transition lock
             assert not done.wait(0.5)  # the re-key waits for the confirmation to finish
             during.append(_condition_ids(Path(path)))
         return read
@@ -882,11 +942,10 @@ def test_a_confirmation_in_another_thread_waits_for_a_rekey(
 
     _drive(project, E.FINISH_INITIAL_CURATION)
     _confirmed(project, report, A)
-    started, done = threading.Event(), threading.Event()
+    reached, done = threading.Event(), threading.Event()
     errors: list[BaseException] = []
 
     def confirm() -> None:
-        started.set()
         try:
             _confirmed(project, report, B)
         except BaseException as exc:  # noqa: BLE001 - reported below
@@ -895,12 +954,13 @@ def test_a_confirmation_in_another_thread_waits_for_a_rekey(
             done.set()
 
     worker = threading.Thread(target=confirm)
+    _signal_at_the_transition_lock(project, reached, monkeypatch).thread = worker
     real = conditions._append_condition_audit
 
     def audit(*args: object, **kwargs: object) -> object:
         # The re-key has rewritten /molecules; the confirmation must not read it half-way.
         worker.start()
-        assert started.wait(5)
+        assert reached.wait(5)  # the confirmation is at the transition lock
         assert not done.wait(0.5)  # the confirmation waits for the re-key to finish
         return real(*args, **kwargs)
 
