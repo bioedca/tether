@@ -86,6 +86,24 @@ plugins:
             heading_level: 2
             members_order: source
 
+# The Markdown extensions of every page, as #186 sets them. MkDocs adds toc and tables by
+# itself, but the list names them, because another generator can need the full list
+# (#1544). Do not set a custom slugify: it changes the id of each heading. Add no other
+# extension. tests/test_docs_links.py models this exact list, in this order, and fails when
+# the two differ: check the model against a real render before you change the list. The
+# pymdownx ones come from pymdown-extensions, pinned in requirements-docs.txt. Pages use
+# two kinds of callout only, note and warning (docs/stylesheets/site.css gives their look).
+markdown_extensions:
+  - toc:
+      permalink: true
+  - tables
+  - admonition
+  - pymdownx.superfences
+  - pymdownx.tabbed:
+      alternate_style: true
+  - attr_list
+  - md_in_html
+
 nav:
   # Two top-level groups, decided on #181 (2026-07-27, confirmed 2026-07-31): what a lab
   # scientist needs, and what only the project and its maintainers act on. Every page under

@@ -30,13 +30,17 @@ walk is ``docs/**/*.md`` minus ``docs/PRD.md``, which ``mkdocs.yml`` excludes fr
 is the version ``requirements-docs.txt`` pins for the docs build (#1013). The model is
 stdlib only (``re``, ``html.parser``, ``pathlib``), like ``tests/test_adr_index.py``:
 ``python-markdown`` is not in the base conda-lock, so it cannot be imported on the 3-OS
-``test`` matrix. ``mkdocs.yml`` leaves Markdown at mkdocs' default extensions (``toc``,
-``tables``, ``fenced_code``), and a test below fails if it names any. What this module
-promises is narrower than "the renderer's verdict on any page". It promises this:
+``test`` matrix. ``mkdocs.yml`` names the Markdown extensions in ``_EXTENSIONS`` (#186):
+``toc`` with permalinks, ``tables``, ``admonition``, ``pymdownx.superfences``,
+``pymdownx.tabbed``, ``attr_list`` and ``md_in_html``, the ``pymdownx`` ones from
+pymdown-extensions 13.1.2, which ``requirements-docs.txt`` pins too. A test below fails if
+the two lists differ. What this module promises is narrower than "the renderer's verdict on
+any page". It promises this:
 
 * the forms listed below are modelled, most of them with Python-Markdown's own regular
   expressions and procedures, copied and named. Each is pinned here by a test whose page
-  was rendered with Python-Markdown 3.11.4. A seeded differential test,
+  was rendered with Python-Markdown 3.11.4 and, since #186, that list. A seeded
+  differential test,
   :func:`test_the_model_matches_python_markdown`, also compares the model with an
   instrumented real render over generated pages built from these forms: heading ids, link
   targets, and which reference uses stay literal. It needs ``python-markdown``, so the
@@ -54,9 +58,15 @@ reference use, by design and not as a gap: a citation key such as
 The modelled forms:
 
 * whitespace as ``NormalizeWhitespace`` leaves it, with tabs expanded to four spaces;
-* fenced blocks, by ``FENCED_BLOCK_RE`` itself, so only at the root. A fence-shaped line
-  anywhere else, inside a blockquote or indented, is ordinary text to the renderer and
-  here too: its backticks pair as code spans and its other lines are read;
+* fenced blocks as ``pymdownx.superfences`` finds them, by its own ``RE_NESTED_FENCE_START``
+  and its line-by-line walk (``_superfences``): at the root, inside blockquotes and in
+  indented content such as a list item. Each becomes one line of the block that holds it,
+  so a fence does not end a list or a paragraph, and nothing in it is read;
+* admonitions (``!!!``) and tabs (``===``) whose marker is at column zero
+  (``_containers``). Their content, indented four spaces, is read as a page of its own:
+  its headings get ids and its links are checked;
+* an attribute list at the end of a heading (``attr_list``'s ``HEADER_RE``). An ``id`` in
+  it is the heading's id; any other key leaves the slug as it was;
 * HTML comments, read in page order as ``html.parser`` reads them, so nothing inside one
   opens a comment or a block of its own; one that opens a line is stashed whole by
   ``HtmlBlockPreprocessor``, and so is a comment that starts later on that line, in the
@@ -102,10 +112,11 @@ The modelled forms:
   an image gives none, and an undefined reference stays as written. Emphasis markers are
   read by ``DelimiterProcessor``'s own boundary patterns (``_delimiter_boundary``) where
   they pair flat, one pair open at a time, or not at all: a paired marker is dropped and
-  an unpaired one stays, so ``# _a_b`` slugs ``_a_b`` (#1385). The de-duplication
-  starts empty. ``toc`` seeds it only from ids that are already elements when it runs,
-  and with mkdocs' default extensions no element has one: raw HTML, ``<a id>`` included,
-  is stashed before ``toc`` runs (#515).
+  an unpaired one stays, so ``# _a_b`` slugs ``_a_b`` (#1385). ``toc`` seeds the
+  de-duplication from the ids that are already elements when it runs: the ids that
+  heading attribute lists set, which it never changes, and the ``__tabbed_N_M`` ids of
+  tabs, which no heading may meet. Raw HTML, ``<a id>`` included, is stashed before
+  ``toc`` runs, so it seeds nothing (#515).
 
 These forms are refused, because how the renderer reads them depends on context that the
 model does not track:
@@ -128,13 +139,21 @@ model does not track:
   block is a table and structure if it is not;
 * an HTML ``id`` or ``name`` on a line of an indented block that is not certainly code,
   which is code after a paragraph and prose inside a list;
-* an ``<a>`` tag that ``html.parser`` cannot read as one start tag.
+* an ``<a>`` tag that ``html.parser`` cannot read as one start tag;
+* an attribute list that sets an ``id``, a ``name`` or a link target anywhere but at the
+  end of a heading; a heading attribute list with markup in it or an empty ``id``; another
+  brace in a heading; and a heading id that may meet a tab's ``__tabbed_`` id;
+* a fence opener with an attribute list or options, which ``superfences`` validates, and a
+  setext underline right after a fence, which makes the fence part of a heading;
+* an admonition or tab inside a blockquote or indented, a link, image or tag in its title,
+  an HTML tag or comment that opens a line of its content, and a line that is not indented
+  right after it with no blank line between;
+* a raw HTML block with a ``markdown`` attribute, whose content ``md_in_html`` parses.
 
 Some forms are read *short* on purpose. A heading or definition that the model cannot
 place is not counted, for example one in a list item's indented continuation or a
 definition inside a blockquote. Leaving one out can only make a link to it fail. For the
-same reason ambiguous indentation is read as prose, including inside a blockquote or
-immediately after a fence without a blank line.
+same reason ambiguous indentation is read as prose, including inside a blockquote.
 """
 
 from __future__ import annotations
@@ -155,6 +174,7 @@ from pathlib import Path
 
 import pytest
 
+from _docs_source import attr_list as _attr_list
 from _docs_source import python_markdown as _python_markdown
 
 DOCS = Path(__file__).resolve().parents[1] / "docs"
@@ -175,24 +195,62 @@ _GENERATED = {(DOCS / site).resolve(): source for site, source in _hooks.PUBLISH
 
 _UNSUPPORTED = "unsupported Markdown form, the checker cannot vouch for it"
 
+#: The extensions ``mkdocs.yml`` names under its extension key, in order, with their settings
+#: (#186). The model reads the forms they add. A test holds the file to this list, so a change
+#: to either one re-checks the model against a real render.
+_EXTENSIONS: tuple[tuple[str, dict[str, object]], ...] = (
+    ("toc", {"permalink": True}),
+    ("tables", {}),
+    ("admonition", {}),
+    ("pymdownx.superfences", {}),
+    ("pymdownx.tabbed", {"alternate_style": True}),
+    ("attr_list", {}),
+    ("md_in_html", {}),
+)
+#: What MkDocs 1.6.1 loads before that list (``builtins`` of its ``markdown_extensions`` option).
+#: superfences takes over the preprocessor that ``fenced_code`` registers, under the same name.
+_MKDOCS_BUILTINS = ("toc", "tables", "fenced_code")
+
 # --- Python-Markdown 3.11, copied rather than paraphrased -------------------------------
 # Each pattern names the Python-Markdown attribute it is copied from, so a reader can diff
 # it against the renderer instead of trusting a description of it.
 
 _TAB = 4  # Markdown.tab_length
-# fenced_code.FencedBlockPreprocessor.FENCED_BLOCK_RE: `^` at the root only.
-_FENCED_BLOCK_RE = re.compile(
-    r"""
-(?P<fence>^(?:~{3,}|`{3,}))[ ]*                          # opening fence
-((\{(?P<attrs>[^\n]*)\})|                                # (optional {attrs} or
-(\.?(?P<lang>[\w#.+-]*)[ ]*)?                            # optional (.)lang
-(hl_lines=(?P<quot>"|')(?P<hl_lines>.*?)(?P=quot)[ ]*)?) # optional hl_lines)
-\n                                                       # newline (end of opening fence)
-(?P<code>.*?)(?<=\n)                                     # the code block
-(?P=fence)[ ]*$                                          # closing fence
-""",
-    re.MULTILINE | re.DOTALL | re.VERBOSE,
+# pymdownx.superfences.RE_NESTED_FENCE_START (13.1.2), matched after the line's prefix of `>`
+# and spaces. superfences takes over the fence preprocessor that `fenced_code` registers, so
+# this, not `fenced_code`'s root-only rule, finds the site's fences (#186).
+_FENCE_START_RE = re.compile(
+    r"""(?x)
+    (?P<fence>~{3,}|`{3,})
+    (?:[ \t]*\.?(?P<lang>[\w#.+-]+)(?=[\t ]|$))?  # Language
+    (?:
+        [ \t]*(\{(?P<attrs>[^\n]*)\}) |  # Optional attributes or
+        (?P<options>
+            (?:
+                (?:[ \t]*[a-zA-Z][a-zA-Z0-9_]*(?:=(?P<quot>"|').*?(?P=quot))?)(?=[\t ]|$)  # Options
+            )+
+        ) |
+        (?P<unrecognized>
+            (?:([ \t]*[^\s]+)(?=[\t ]|$))+
+        )
+    )?[ \t]*$
+    """
 )
+# pymdownx.superfences.PREFIX_CHARS: what may stand in front of a fence.
+_FENCE_PREFIX = frozenset("> \t")
+# admonition.AdmonitionProcessor.RE (3.11.4) and pymdownx.tabbed.TabbedProcessor.START
+# (13.1.2), each matched against one whole line rather than searched for in a block.
+_ADMONITION_RE = re.compile(r'!!! ?([\w\-]+(?: +[\w\-]+)*)(?: +"(.*?)")? *')
+_TABBED_RE = re.compile(r'={3}(\+|\+!|!\+|!)? +"(.*?)" *')
+# attr_list.AttrListTreeprocessor.BASE_RE and HEADER_RE (3.11.4).
+_ATTR_BASE = r"\{\:?[ ]*([^\}\n ][^\n]*)\}"
+_ATTR_HEADER_RE = re.compile(rf"[ ]+{_ATTR_BASE}[ ]*$")
+_ATTR_ANY_RE = re.compile(_ATTR_BASE)
+# The keys of an attribute list that make an anchor or a link the model would not see.
+_ATTR_ANCHOR_KEYS = frozenset({"id", "name", "href", "src"})
+# pymdownx.tabbed names each tab's radio input `__tabbed_<set>_<tab>`. The ids are in the tree
+# before `toc` runs, so they seed its de-duplication.
+_TAB_ID_RE = re.compile(r"__tabbed_\d+_\d+")
 # blockprocessors.HashHeaderProcessor.RE (3.11.4), matched against one whole line. A line
 # ending in a single backslash is therefore no heading, as it is not to the renderer.
 _HASH_HEADER_RE = re.compile(r"(?P<level>#{1,6})(?P<header>(?:\\.|[^\\#]|#+(?=[^#\n]))*?)#*")
@@ -322,6 +380,10 @@ _GONE = "\x02"
 # marked apart (see `_emphasis_hazard`).
 _STASHED = "\x04"
 _BRACKETED = "\x05"
+# A line of a fence that superfences found. The renderer swaps the whole fence for one line,
+# its prefix and a placeholder; each of its lines becomes its prefix and this character, which
+# no pass reads, so the page keeps its line numbers (#186).
+_FENCE = "\x06"
 
 
 def _blank_spans(text: str, spans: tuple[tuple[int, int], ...]) -> str:
@@ -447,6 +509,176 @@ def _raw_html_blocks(text: str) -> tuple[tuple[int, int], ...]:
         spans.append((start, line_end))
         pos = line_end
     return tuple(spans)
+
+
+def _superfences(lines: list[str], problems: list[tuple[int, str]]) -> list[str]:
+    """``SuperFencesBlockPreprocessor.search_nested`` (13.1.2), copied: the fences, made inert.
+
+    A fence opens on any line whose prefix of ``>`` and spaces is followed by a fence that
+    ``_FENCE_START_RE`` reads: at the root, in a blockquote, or indented, as in a list item or
+    an admonition. Each line after it must keep that prefix, or the fence is dropped and the
+    line that broke it is not read as an opener; a quoted fence may lose its markers only on
+    an empty line. It closes on its own fence string at that prefix, and one that never closes
+    is text. An opener with an attribute list or options is refused, because superfences
+    validates them; one with any other words after the language is no fence, as it is to the
+    renderer with ``relaxed_headers`` off.
+
+    The renderer puts one line, the prefix and a placeholder, in the fence's place, inside the
+    block that holds it: unlike ``fenced_code``, it adds no blank line, so text on the lines
+    next to the fence stays in the same paragraph. Each line of the fence becomes the prefix
+    and ``_FENCE`` here, which keeps it in that block. A setext underline after a fence would
+    make a heading of the placeholder, so it is refused.
+    """
+    out = list(lines)
+    fence: tuple[int, str, int, re.Pattern[str]] | None = None
+    empty = 0
+    for count, line in enumerate(lines):
+        if fence is None:
+            ws_len = 0
+            while ws_len < len(line) and line[ws_len] in _FENCE_PREFIX:
+                ws_len += 1
+            m = _FENCE_START_RE.match(line, ws_len)
+            if m is None or m["unrecognized"]:
+                continue
+            if m["attrs"] is not None or m["options"]:
+                problems.append(
+                    (
+                        count,
+                        "a fence opener with an attribute list or options, "
+                        "which superfences validates",
+                    )
+                )
+                continue
+            ws = line[:ws_len]
+            # NESTED_FENCE_END: the opener's own fence string, then only spaces or tabs.
+            fence, empty = (count, ws, ws.count(">"), re.compile(m["fence"] + r"[ \t]*$")), 0
+            continue
+        start, ws0, level0, end_re = fence
+        k = 0  # parse_fence_line: the prefix, at most as long as the opener's
+        while k < len(line) and k < len(ws0) and line[k] in _FENCE_PREFIX:
+            k += 1
+        ws, content = line[:k], line[k:]
+        level = ws.count(">")
+        closes = False
+        if level0:  # eval_quoted
+            if level > level0:
+                fence = None
+            elif content == "":
+                empty += 1
+            elif len(ws) < len(ws0) or (empty and level < level0):
+                fence = None
+            elif end_re.match(content):
+                closes = True
+            else:
+                empty = 0
+        elif level == 0:  # eval_fence
+            if not (ws + content).strip():
+                empty += 1
+            elif len(ws) != len(ws0) and content != "":
+                fence = None
+            elif end_re.match(content) and not content.startswith((" ", "\t")):
+                closes = True
+            else:
+                empty = 0
+        else:
+            fence = None  # a blockquote line in a fence that is not quoted
+        if closes:
+            for j in range(start, count + 1):
+                out[j] = ws0 + _FENCE
+            nxt = lines[count + 1] if count + 1 < len(lines) else ""
+            depth = 0
+            while (q := _QUOTE_RE.match(nxt)) is not None and depth < level0:
+                nxt, depth = nxt[q.end() :], depth + 1
+            if _SETEXT_UNDERLINE_RE.fullmatch(nxt.lstrip(" ")):
+                problems.append(
+                    (count + 1, "a setext underline right after a fence, which makes it a heading")
+                )
+            fence = None
+    return out
+
+
+def _containers(lines: list[str], hidden: set[int], problems: list[tuple[int, str]]) -> list[str]:
+    """Admonitions and tabs, opened up: each marker blanked and its content moved out four columns.
+
+    ``admonition`` and ``pymdownx.tabbed`` take a marker line at column zero of a block, the
+    lines indented four spaces after it, and each later block that opens four spaces in, and
+    parse that content, four columns out, as Markdown inside the block (#186). A marker line
+    cuts the block it is in, so it is blanked here, and the content is moved out, so the rest of
+    the model reads it in page order with its line numbers kept. A marker in the content then
+    sits at column zero and opens a nested one in turn.
+
+    Refused: a marker anywhere else (inside a blockquote, or indented, as in a list item), a
+    title with a link, an image or an HTML tag (the renderer reads the title inline), a line
+    of the content that opens with an HTML tag or comment (four columns in, it is not a raw
+    block, but moved out it would be), and a line that is not indented right after the content
+    with no blank line before it, which the renderer makes a block of its own. Lines in a raw
+    HTML block or a stashed comment (``hidden``) are not read.
+    """
+    out = list(lines)
+
+    def marker(row: str) -> re.Match[str] | None:
+        return _ADMONITION_RE.fullmatch(row) or _TABBED_RE.fullmatch(row)
+
+    i = 0
+    while i < len(out):
+        row = out[i]
+        m = None if i in hidden else marker(row)
+        if m is None:
+            prefix = len(row) - len(row.lstrip("> "))
+            if prefix and i not in hidden and marker(row[prefix:]):
+                problems.append(
+                    (i, "an admonition or a tab inside a blockquote or indented, as in a list item")
+                )
+            i += 1
+            continue
+        if m.group(2) and re.search(r"[\[<]", m.group(2)):
+            problems.append(
+                (i, "a link, an image or an HTML tag in the title of an admonition or a tab")
+            )
+        out[i] = ""
+        j, blank = i + 1, False
+        while j < len(out):
+            row = out[j]
+            if not row:
+                blank, j = True, j + 1
+                continue
+            if row.startswith(" " * _TAB):
+                out[j] = row[_TAB:]
+                if re.match(r"[ ]{0,3}<", out[j]):
+                    problems.append(
+                        (j, "an HTML tag or comment that opens a line of an admonition or a tab")
+                    )
+                blank, j = False, j + 1
+                continue
+            if not blank and marker(row) is None:
+                problems.append(
+                    (
+                        j,
+                        "a line that is not indented right after an admonition or a tab, "
+                        "which the renderer makes a block of its own",
+                    )
+                )
+            break
+        i += 1
+    return out
+
+
+def _page_text(source: str) -> tuple[str, list[tuple[int, str]]]:
+    """The page as the block passes read it, and the forms the two passes above refused.
+
+    Whitespace is normalised, the fences made inert, and admonitions and tabs opened up, each
+    pass keeping the line numbers. Raw HTML blocks and stashed comments are found after the
+    fences, as the renderer's HTML preprocessor runs after superfences', and hide their lines
+    from the container pass.
+    """
+    problems: list[tuple[int, str]] = []
+    lines = _superfences(_normalize(source).split("\n"), problems)
+    text = "\n".join(lines)
+    comments = _comments(text)
+    spans = _stashed_comments(text, comments) + _raw_html_blocks(_blank_spans(text, comments))
+    starts = _line_starts(lines)
+    hidden = {k for k, offset in enumerate(starts) if any(a <= offset < b for a, b in spans)}
+    return "\n".join(_containers(lines, hidden, problems)), problems
 
 
 # --- block structure ---------------------------------------------------------------------
@@ -623,12 +855,13 @@ def _mark_code(lines: list[_Line], units: list[_Unit]) -> None:
 
 
 def _code_blocks(
-    lines: list[_Line], units: list[_Unit], source: list[str], masked: str, fence_ends: set[int]
+    lines: list[_Line], units: list[_Unit], source: list[str], masked: str
 ) -> set[int]:
     """Find root code blocks whose preceding sibling cannot be a list.
 
     Across source blanks, skip indented runs and reference-only blocks that can leave
-    the same list in place. A fence or a standalone line comment ends a preceding list.
+    the same list in place. A standalone line comment ends a preceding list. A fence does
+    not: superfences leaves its placeholder in the block that holds it (#186).
     """
     masked_lines = masked.split("\n")
 
@@ -642,7 +875,7 @@ def _code_blocks(
         while True:
             while k >= 0 and not source[k]:
                 k -= 1
-            if k < 0 or k in fence_ends:
+            if k < 0:
                 return True
             start = k
             while start > 0 and source[start - 1]:
@@ -1168,7 +1401,7 @@ def _line_starts(lines: list[str]) -> list[int]:
 
 @cache
 def _doc(path: Path) -> _Doc:
-    text = _normalize(path.read_text(encoding="utf-8"))
+    text, refused = _page_text(path.read_text(encoding="utf-8"))
     lines_ = text.split("\n")
     starts = tuple(_line_starts(lines_))
     problems: list[str] = []
@@ -1177,13 +1410,9 @@ def _doc(path: Path) -> _Doc:
         line = bisect.bisect_right(starts, offset)
         problems.append(f"{_rel(path)}:{line}: {_UNSUPPORTED}: {what}")
 
-    fence_ends: set[int] = set()
-
-    def blank_fence(match: re.Match[str]) -> str:
-        fence_ends.add(bisect.bisect_right(starts, match.end()) - 1)
-        return re.sub(r"[^\n]", " ", match.group())
-
-    fenced = _FENCED_BLOCK_RE.sub(blank_fence, text)
+    for k, what in refused:
+        problem(starts[k], what)
+    fenced = text
     comments = _comments(fenced)
     # Found before the comment and raw-block passes it would mislead, and reported once the
     # code is known: a tag in a code span or an indented code block is text, not a tag.
@@ -1209,7 +1438,7 @@ def _doc(path: Path) -> _Doc:
     lines = _lines(md)
     tables = _table_lines(lines)
     units = _units(lines, tables, problem)
-    code = _code_blocks(lines, units, lines_, md, fence_ends)
+    code = _code_blocks(lines, units, lines_, md)
     defs = _definitions(lines, units, tables, code, problem)
     _mark_code(lines, units)
     definitions = frozenset(d.key for d in defs)
@@ -1271,6 +1500,17 @@ def _doc(path: Path) -> _Doc:
                 if not in_code and not any(s_ <= offset - a < e_ for s_, e_ in spans):
                     problem(offset, hazard)
         view = _mask_escapes(view)
+        if unit.heading is None:
+            # An attribute list in a paragraph, a list item or a table cell that sets an id, a
+            # name or a link target makes an anchor or a link the model does not see (#186).
+            # Each `{` is read as the start of a list, as `attr_list` would read one there.
+            for brace in re.finditer(r"\{", view):
+                m = _ATTR_ANY_RE.match(view, brace.start())
+                if m and _ATTR_ANCHOR_KEYS & {k for k, _ in _attr_list(m.group(1))[0]}:
+                    problem(
+                        a + brace.start(),
+                        "an attribute list that sets an id, a name or a link target",
+                    )
         nodes: list[_Node] = []
         tries: list[tuple[_Try, int]] = []  # each with the end of its segment
         hidden: list[tuple[int, int]] = []
@@ -1344,6 +1584,9 @@ def _doc(path: Path) -> _Doc:
         parser.close()
         if len(_A_TAG_RE.findall(chunk)) != sum(1 for t in parser.tags if t[0] == "a"):
             problem(a, "an <a> tag html.parser cannot read as one start tag")
+        if any("markdown" in attrs for _, attrs, _ in parser.tags):
+            # md_in_html parses such a block as Markdown and puts its ids in the tree (#186).
+            problem(a, "a raw HTML block with a markdown attribute, which md_in_html parses")
         for name, attrs, (row, col) in parser.tags:
             offset = starts[bisect.bisect_right(starts, a) - 1 + row - 1] + col
             tags.append((offset, name, attrs))
@@ -1357,7 +1600,14 @@ def _doc(path: Path) -> _Doc:
             problem(offset, hazard)
     for unit in units:
         if unit.heading is not None:
-            why = _heading_read(unit.heading, definitions)[1]
+            raw_text, ident, why = _heading_attrs(unit.heading)
+            if why is None:
+                # Read either way: a bracket the inline pass reads twice is refused whether
+                # or not an attribute list gives the heading its id.
+                slug_text, why = _heading_read(raw_text, definitions)
+                ident = _slugify(slug_text) if ident is None else ident
+            if why is None and ident.startswith("__tabbed_"):
+                why = "a heading id that may meet the ids pymdownx.tabbed gives its tabs"
             if why is not None:
                 problem(lines[unit.first].start, why)
     headings = tuple(u.heading for u in units if u.heading is not None)
@@ -1432,6 +1682,40 @@ def _emphasis_pairs(scope: str, nested: bool = False) -> tuple[str | None, list[
         else:
             return "emphasis markers in a heading that may nest or pair unevenly", []
     return None, paired
+
+
+def _heading_attrs(raw: str) -> tuple[str, str | None, str | None]:
+    """A heading's attribute list as ``attr_list`` reads it: the text left, the id, why refused.
+
+    ``attr_list`` runs after the inline patterns, on the heading's last run of text: a list at
+    the end after a space (``HEADER_RE``), so not in a code span and not escaped. It is taken
+    whole or not at all (``strict``), and the ``#`` marks before it go with it. Its last ``id``
+    (``#x`` or ``id=x``) is the heading's id, which ``toc`` keeps as it is and which seeds its
+    de-duplication (#186). Refused: an empty id, and any other brace in the heading, since a
+    list after a link, code or emphasis in it would drop text from the slug or set an id.
+    """
+    view = _mask_escapes(_mask_code(raw)[0])
+    ident = None
+    m = _ATTR_HEADER_RE.search(view)
+    if m is not None:
+        pairs, refused = _attr_list(m.group(1))
+        # The masks keep each offset, so the source of the list is at the same place in
+        # `raw`. Read it there: the view has an escape or a code span already masked.
+        if re.search(r"[*`\\<&\[]", raw[m.start(1) : m.end(1)]):
+            # The inline patterns run before `attr_list` takes the list off, so a marker,
+            # an escape, a code span or a tag in it would change what they make of the
+            # heading and of its id (#1752 review).
+            return raw, None, "a heading attribute list with markup characters in it"
+        if not refused:
+            raw, view = raw[: m.start()].rstrip("#").rstrip(), view[: m.start()]
+            for key, value in pairs:
+                if key == "id":
+                    ident = value or ""
+    if ident == "":
+        return raw, None, "a heading attribute list with an empty id"
+    if "{" in view:
+        return raw, ident, "a brace in a heading, which attr_list may read as an attribute list"
+    return raw, ident, None
 
 
 def _heading_read(raw: str, definitions: frozenset[str]) -> tuple[str, str | None]:
@@ -1526,8 +1810,13 @@ def _heading_text(raw: str, definitions: frozenset[str]) -> str:
 def _anchors(path: Path) -> frozenset[str]:
     """Every fragment a page serves: heading slugs, any element's ``id``, an ``<a name>``."""
     doc = _doc(path)
-    ids: set[str] = set()
-    for raw in doc.headings:
+    read = [_heading_attrs(raw) for raw in doc.headings]
+    # `toc` seeds its de-duplication with every id already in the tree: here, the ids that
+    # attribute lists give headings (#186). Raw HTML is stashed, so it seeds nothing (#515).
+    ids: set[str] = {ident for _, ident, _ in read if ident is not None}
+    for raw, ident, _ in read:
+        if ident is not None:
+            continue
         slug = _slugify(_heading_text(raw, doc.definitions))
         while slug in ids or not slug:
             m = re.match(r"^(.*)_([0-9]+)$", slug)
@@ -1890,23 +2179,32 @@ def test_raw_html_blocks_hold_no_headings_or_definitions(
 
 
 # --- forms a naive parse reads differently from the renderer (#511) ---------------------
-# Each body below was rendered with Python-Markdown 3.11 and mkdocs' default extensions.
+# Each body below was rendered with Python-Markdown 3.11 and mkdocs' default extensions,
+# before #186. A body the site's list reads differently moved to `_EXTENSION_ROWS`.
 # The first five passed silently at 60061f6, one per review finding; the rest pin forms the
 # parse models now, and the refusals that bound it.
 
 
-def test_a_fence_inside_a_blockquote_is_text(
+def test_a_fence_inside_a_blockquote_or_a_list_item_is_code(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """``fenced_code`` works at the root only, so a quoted fence hides nothing."""
+    """superfences finds a fence behind any prefix of ``>`` and spaces, so it hides its text.
+
+    Python-Markdown 3.11.4 with the site's extensions renders the first two as code blocks,
+    in the quote and in the item (#186). The third never closes, so its reference stays
+    literal. On the second page a lazy line drops the fence, and its backticks then pair as a
+    code span.
+    """
     body = (
         "# A\n\n"
         "> ~~~\n> see [x][missing]\n> ~~~\n\n"
-        "> ```\n> [y][missing] sits in a code span, since the backticks pair\n> ```\n"
+        "- item\n\n    ```\n    [z][missing] is code\n    ```\n\n"
+        "> ```\n> [v][missing] closes nothing\n"
     )
-    out = _check(tmp_path, monkeypatch, {"a.md": body})
+    lazy = "# B\n\n> ```\nlazy [w][missing] breaks it\n> ```\n"
+    out = _check(tmp_path, monkeypatch, {"a.md": body, "b.md": lazy})
     assert len(out) == 1, out
-    assert out[0].startswith("docs/a.md:4: reference-style link [x][missing]")
+    assert out[0].startswith("docs/a.md:14: reference-style link [v][missing]"), out
 
 
 def test_name_is_an_anchor_only_on_an_a_tag(
@@ -2010,7 +2308,8 @@ def test_a_form_outside_the_model_fails_loudly(
     assert out[0].startswith(f"docs/a.md:{line}: {_UNSUPPORTED}: {what}"), out
 
 
-# These fixtures were rendered with Python-Markdown 3.11.4 (`toc`, `tables`, `fenced_code`).
+# These fixtures were rendered with Python-Markdown 3.11.4 (`toc`, `tables`, `fenced_code`),
+# before #186; the one the site's list reads differently is in `_EXTENSION_ROWS`.
 @pytest.mark.parametrize(
     "body",
     [
@@ -2026,8 +2325,6 @@ def test_a_form_outside_the_model_fails_loudly(
         # The list is a child of the quote, so the code is still at the root.
         pytest.param("> - item\n\n    x[a][b]\n", id="after-quote"),
         pytest.param("Text\n* item\n\n    x[a][b]\n", id="after-lazy-item-marker"),
-        # The fence separates the list from the indented code.
-        pytest.param("- item\n```\nc\n```\n\n    x[a][b]\n", id="after-fence-and-blank"),
     ],
 )
 def test_an_indented_code_block_after_a_blank_line_is_code(
@@ -2169,9 +2466,10 @@ def test_a_defined_reference_takes_its_span_before_the_link_pass(
 
 # --- one row per closed gap (#1013) and per emphasis form (#1385) ----------------------
 # Each row is a page, the checker's verdict on it, and a piece of what Python-Markdown
-# 3.11.4 renders for it (`toc`, `tables`, `fenced_code`, as MkDocs configures them). The
-# verdict was read off that render; `test_the_gap_rows_render_as_python_markdown_does`
-# keeps the piece true of the installed renderer.
+# 3.11.4 renders for it: first with `toc`, `tables` and `fenced_code`, as MkDocs configured
+# them, and since #186 with the site's list (`_renderer`), permalinks left out. The verdict
+# was read off that render; `test_the_gap_rows_render_as_python_markdown_does` keeps the
+# piece true of the installed renderer.
 _REF = "definition in this file, so it renders as literal text"
 _GAP_ROWS = [
     pytest.param(
@@ -2334,31 +2632,213 @@ def test_a_closed_gap_is_read_as_the_renderer_reads_it(
 
 def test_the_gap_rows_render_as_python_markdown_does() -> None:
     """One test for all the rows, so the 3-OS matrix, which has no Markdown, skips it once."""
-    markdown = _python_markdown("markdown")
-    assert markdown.__version__ == _MARKDOWN_VERSION
     for row in _GAP_ROWS:
         body, _, rendered = row.values
-        html = markdown.markdown("# A\n\n" + body, extensions=["toc", "tables", "fenced_code"])
+        html = _PERMALINK_RE.sub("", _render("# A\n\n" + body))
         assert rendered in html, (row.id, html)
 
 
-# --- heading-id de-duplication is not seeded (#515) -------------------------------------
+# --- one row per form the site's extensions add (#186) -----------------------------------
+# Each row is a page, the checker's verdict on it, and a piece of what Python-Markdown 3.11.4
+# and pymdown-extensions 13.1.2 render for it with the site's list (`_renderer`), permalinks
+# left out. The verdict was read off that render, and
+# `test_the_extension_rows_render_as_python_markdown_does` keeps the piece true of the
+# installed renderer. A refusal is the loud outcome: the render shows what the model would
+# have to follow to read the form.
+_NO = f"{_UNSUPPORTED}: "
+_EXTENSION_ROWS = [
+    pytest.param(
+        "!!! note\n    See [t][nokey] and [x](missing.md).\n",
+        [
+            f"docs/a.md:4: reference-style link [t][nokey] has no [nokey]: {_REF}",
+            "docs/a.md:4: link to 'missing.md': no such file",
+        ],
+        '<p class="admonition-title">Note</p>\n<p>See [t][nokey] and <a href="missing.md">x</a>',
+        id="admonition-content-is-markdown",
+    ),
+    pytest.param(
+        '!!! warning "Read first"\n    ## Inside\n\n[ok](#inside)\n',
+        [],
+        '<p class="admonition-title">Read first</p>\n<h2 id="inside">Inside</h2>',
+        id="a-heading-in-an-admonition-has-an-id",
+    ),
+    pytest.param(
+        # The tab's own id is real, but the model does not count it: the safe way to fail.
+        '=== "One"\n    ## In a tab\n\n=== "Two"\n    Text.\n\n'
+        "[ok](#in-a-tab) [bad](#__tabbed_1_1)\n",
+        [
+            "docs/a.md:9: link to '#__tabbed_1_1': no heading or HTML anchor '#__tabbed_1_1' in "
+            "docs/a.md"
+        ],
+        '<div class="tabbed-block">\n<h2 id="in-a-tab">In a tab</h2>',
+        id="a-heading-in-a-tab-has-an-id",
+    ),
+    pytest.param(
+        "!!! note\n    ```\n    [t][nokey]\n    ```\n",
+        [],
+        '<p class="admonition-title">Note</p>\n<div class="highlight"><pre><span></span><code>'
+        "[t][nokey]",
+        id="a-fence-in-an-admonition-is-code",
+    ),
+    pytest.param(
+        # fenced_code put blank lines around a fence; superfences does not, so the list goes on.
+        "- item\n```\nc\n```\n\n    x[a][b]\n",
+        [f"docs/a.md:8: reference-style link [a][b] has no [b]: {_REF}"],
+        "</code></pre></div></p>\n<p>x[a][b]</p>\n</li>",
+        id="a-fence-stays-in-the-list-item-before-it",
+    ),
+    pytest.param(
+        "## Title {#custom}\n\n[ok](#custom) [bad](#title-custom)\n",
+        [
+            "docs/a.md:5: link to '#title-custom': no heading or HTML anchor '#title-custom' in "
+            "docs/a.md"
+        ],
+        '<h2 id="custom">Title</h2>',
+        id="a-heading-attribute-list-sets-the-id",
+    ),
+    pytest.param(
+        "## Title {.wide}\n\n[ok](#title)\n",
+        [],
+        '<h2 class="wide" id="title">Title</h2>',
+        id="a-heading-attribute-list-leaves-the-slug",
+    ),
+    pytest.param(
+        # The escape is read before the list is taken off, so the id is `a_b` (#1752 review).
+        "## Title {#a\\_b}\n\n[ok](#a_b)\n",
+        [
+            f"docs/a.md:3: {_NO}a heading attribute list with markup characters in it",
+            "docs/a.md:5: link to '#a_b': no heading or HTML anchor '#a_b' in docs/a.md",
+        ],
+        '<h2 id="a_b">Title</h2>',
+        id="refused-an-escape-in-a-heading-attribute-list",
+    ),
+    pytest.param(
+        "## Title {#a`b`}\n\n[ok](#ab)\n",
+        [
+            f"docs/a.md:3: {_NO}a heading attribute list with markup characters in it",
+            "docs/a.md:5: link to '#ab': no heading or HTML anchor '#ab' in docs/a.md",
+        ],
+        '<h2 id="title-ab">Title {#a<code>b</code>}</h2>',
+        id="refused-a-code-span-in-a-heading-attribute-list",
+    ),
+    pytest.param(
+        "Para.\n{: #here }\n",
+        [f"docs/a.md:4: {_NO}an attribute list that sets an id, a name or a link target"],
+        '<p id="here">Para.</p>',
+        id="refused-an-id-on-a-paragraph",
+    ),
+    pytest.param(
+        "a | b\n--|--\n1 {#cell} | 2\n",
+        [f"docs/a.md:5: {_NO}an attribute list that sets an id, a name or a link target"],
+        '<td id="cell">1</td>',
+        id="refused-an-id-on-a-table-cell",
+    ),
+    pytest.param(
+        "[x](a.md){href=b.md}\n",
+        [f"docs/a.md:3: {_NO}an attribute list that sets an id, a name or a link target"],
+        '<p><a href="b.md">x</a></p>',
+        id="refused-a-link-target-from-an-attribute-list",
+    ),
+    pytest.param(
+        "## [a](b.md){.c} text\n",
+        [
+            f"docs/a.md:3: {_NO}a brace in a heading, which attr_list may read as an "
+            "attribute list",
+            "docs/a.md:3: link to 'b.md': no such file",
+        ],
+        '<h2 id="a-text"><a class="c" href="b.md">a</a> text</h2>',
+        id="refused-an-attribute-list-inside-a-heading",
+    ),
+    pytest.param(
+        '<div markdown="1" id="m">\n\n## Inside\n\n</div>\n',
+        [f"docs/a.md:3: {_NO}a raw HTML block with a markdown attribute, which md_in_html parses"],
+        '<div id="m">\n<h2 id="inside">Inside</h2>',
+        id="refused-a-markdown-block",
+    ),
+    pytest.param(
+        "- item\n\n    !!! note\n        x\n",
+        [
+            f"docs/a.md:5: {_NO}an admonition or a tab inside a blockquote or indented, as in "
+            "a list item"
+        ],
+        '<p>item</p>\n<div class="admonition note">',
+        id="refused-an-admonition-in-a-list-item",
+    ),
+    pytest.param(
+        '!!! note "[x](missing.md)"\n    y\n',
+        [
+            f"docs/a.md:3: {_NO}a link, an image or an HTML tag in the title of an admonition "
+            "or a tab"
+        ],
+        '<p class="admonition-title"><a href="missing.md">x</a></p>',
+        id="refused-a-link-in-a-title",
+    ),
+    pytest.param(
+        '!!! note\n    <div id="d">x</div>\n',
+        [f"docs/a.md:4: {_NO}an HTML tag or comment that opens a line of an admonition or a tab"],
+        '<p><div id="d">x</div></p>',
+        id="refused-a-tag-that-opens-a-line-of-content",
+    ),
+    pytest.param(
+        "!!! note\n    a\nb [t][nokey]\n",
+        [
+            f"docs/a.md:5: {_NO}a line that is not indented right after an admonition or a tab, "
+            "which the renderer makes a block of its own",
+            f"docs/a.md:5: reference-style link [t][nokey] has no [nokey]: {_REF}",
+        ],
+        "<p>a</p>\n</div>\n<p>b [t][nokey]</p>",
+        id="refused-a-line-out-of-the-content-with-no-blank",
+    ),
+    pytest.param(
+        '```bash title="x"\ncode\n```\n',
+        [
+            f"docs/a.md:3: {_NO}a fence opener with an attribute list or options, "
+            "which superfences validates"
+        ],
+        '<span class="filename">x</span>',
+        id="refused-fence-options",
+    ),
+    pytest.param(
+        "```\nc\n```\n---\n",
+        [f"docs/a.md:6: {_NO}a setext underline right after a fence, which makes it a heading"],
+        '<h2 id="c"><div class="highlight">',
+        id="refused-an-underline-after-a-fence",
+    ),
+]
+
+
+@pytest.mark.parametrize(("body", "expected", "rendered"), _EXTENSION_ROWS)
+def test_an_extension_form_is_read_as_the_renderer_reads_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, body: str, expected: list[str], rendered: str
+) -> None:
+    assert _check(tmp_path, monkeypatch, {"a.md": "# A\n\n" + body}) == expected
+
+
+def test_the_extension_rows_render_as_python_markdown_does() -> None:
+    """One test for all the rows, so the 3-OS matrix, which has no Markdown, skips it once."""
+    for row in _EXTENSION_ROWS:
+        body, _, rendered = row.values
+        html = _PERMALINK_RE.sub("", _render("# A\n\n" + body))
+        assert rendered in html, (row.id, html)
+
+
+# --- heading-id de-duplication: raw HTML does not seed it, attribute lists do -------------
 # Python-Markdown's ``toc`` seeds its ``used_ids`` from the ids of elements already in the
-# tree. Raw HTML is stashed before ``toc`` runs, so an ``<a id>`` never seeds it. Only an
-# extension such as ``attr_list`` (``{#foo}``) or ``md_in_html`` could, and ``mkdocs.yml``
-# enables neither.
+# tree. Raw HTML is stashed before ``toc`` runs, so an ``<a id>`` never seeds it (#515). An
+# ``attr_list`` id on a heading is in the tree, so it does, even for a heading before it (#186).
 
 
-def test_raw_html_ids_do_not_seed_heading_deduplication(
+def test_raw_html_ids_do_not_seed_heading_deduplication_but_attribute_lists_do(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """``<a id="foo">`` plus two ``## Foo`` gives ``foo`` and ``foo_1``, as the site does.
 
-    Checked with a real ``mkdocs build`` of this repository's ``mkdocs.yml`` (mkdocs 1.6.1,
-    mkdocs-material 9.8.1, Python-Markdown 3.11.3): the page rendered ``<h2 id="foo">``,
-    ``<h2 id="foo_1">``, ``<h2 id="bar">`` and ``<h2 id="baz-baz">``. Seeded ids would have
-    made the headings ``foo_1``, ``foo_2`` and ``bar_1``. With ``attr_list`` off, ``{#baz}``
-    is heading text.
+    Checked against Python-Markdown 3.11.4 with the site's extensions (#186): the page renders
+    ``<h2 id="foo">``, ``<h2 id="foo_1">``, ``<h2 id="bar">``, ``<h2 id="baz">``,
+    ``<h2 id="qux_1">`` and ``<h2 id="qux">``. The attribute list ``{#qux}`` on the last
+    heading seeds the de-duplication, so the ``## Qux`` above it is ``qux_1``. A real
+    ``mkdocs build`` of this repository's ``mkdocs.yml`` (mkdocs 1.6.1, mkdocs-material 9.8.1,
+    Python-Markdown 3.11.3) rendered the raw-HTML half the same way before #186.
     """
     body = (
         "# A\n\n"
@@ -2367,23 +2847,60 @@ def test_raw_html_ids_do_not_seed_heading_deduplication(
         'Inline <span id="bar">x</span>.\n\n'
         "## Bar\n\n"
         "## Baz {#baz}\n\n"
-        "[ok](#foo) [ok](#foo_1) [ok](#bar) [ok](#baz-baz)\n"
-        "[bad](#foo_2)\n[bad](#bar_1)\n[bad](#baz)\n"
+        "## Qux\n\n## Other {#qux}\n\n"
+        "[ok](#foo) [ok](#foo_1) [ok](#bar) [ok](#baz) [ok](#qux) [ok](#qux_1)\n"
+        "[bad](#foo_2)\n[bad](#bar_1)\n[bad](#baz-baz)\n[bad](#other)\n"
     )
     out = _check(tmp_path, monkeypatch, {"a.md": body})
-    assert [o.split(":", 2)[1] for o in out] == ["16", "17", "18"], out
-    assert "'#foo_2'" in out[0] and "'#bar_1'" in out[1] and "'#baz'" in out[2]
+    assert [o.split(":", 2)[1] for o in out] == ["20", "21", "22", "23"], out
+    assert "'#foo_2'" in out[0] and "'#bar_1'" in out[1] and "'#baz-baz'" in out[2], out
+    assert "'#other'" in out[3], out
 
 
 # --- the model against the renderer (#1013) ---------------------------------------------
+
+
+def _renderer():
+    """A Python-Markdown that renders as the docs build does: MkDocs' builtins, then the list.
+
+    ``mkdocs`` reduces ``builtins + markdown_extensions`` to its first occurrences, in order.
+    It needs Python-Markdown and pymdown-extensions, which the base lock does not carry, so a
+    test that calls it skips on the 3-OS matrix and runs in the required ``docs-build`` job.
+    """
+    markdown = _python_markdown("markdown")
+    metadata = _python_markdown("importlib.metadata")
+    assert markdown.__version__ == _MARKDOWN_VERSION, (
+        f"the docs build uses Python-Markdown {markdown.__version__}; the model follows "
+        f"{_MARKDOWN_VERSION}. Re-check the model against the new version, then update both."
+    )
+    pymdown = metadata.version("pymdown-extensions")
+    assert pymdown == _PYMDOWN_VERSION, (
+        f"the docs build uses pymdown-extensions {pymdown}; the model follows "
+        f"{_PYMDOWN_VERSION}. Re-check the model against the new version, then update both."
+    )
+    names = list(dict.fromkeys([*_MKDOCS_BUILTINS, *(name for name, _ in _EXTENSIONS)]))
+    configs = {name: dict(config) for name, config in _EXTENSIONS if config}
+    return markdown.Markdown(extensions=names, extension_configs=configs)
+
+
+def _render(source: str) -> str:
+    return _renderer().convert(source)
+
+
+#: The link ``toc`` adds at the end of each heading (``permalink: true``), once the heading's
+#: id is set. The rows below leave it out of the piece they compare.
+_PERMALINK_RE = re.compile(r'<a class="headerlink" href="#[^"]*" title="Permanent link">&para;</a>')
+
 # A differential test: generated pages built from the modelled forms, each read by the
 # model and rendered by the real Python-Markdown, must agree on three things. It needs
 # Python-Markdown, which the base lock does not carry, so the 3-OS matrix skips it; the
 # required `docs-build` job installs the pinned docs toolchain and sets
 # `TETHER_REQUIRE_PYTHON_MARKDOWN=1`, which turns the skip into a failure (#517).
 
-#: The renderer the model follows: `requirements-docs.txt` pins it for the docs build.
+#: The renderer the model follows, and its extensions: `requirements-docs.txt` pins both for
+#: the docs build.
 _MARKDOWN_VERSION = "3.11.4"
+_PYMDOWN_VERSION = "13.1.2"
 _FUZZ_SEED = 1013
 _FUZZ_PAGES = 4000
 #: The share of a heading's pieces that are emphasis markers (#1385).
@@ -2453,32 +2970,51 @@ def _fuzz_page(rng: random.Random) -> str:
     def line(heading: bool = False) -> str:
         return "".join(atom(heading) for _ in range(rng.randint(1, 8)))
 
-    out = []
-    for _ in range(rng.randint(1, 7)):
-        kind = rng.random()
-        if kind < 0.22:
-            out.append("#" * rng.randint(1, 3) + " " + line(heading=True))
-        elif kind < 0.27:
-            out.append(rng.choice(("## Same", "## Same", "## Same_1")))
-        elif kind < 0.30:
-            out += ["", line(heading=True), rng.choice(("===", "---"))]
-        elif kind < 0.38:
-            out.append(f"[{rng.choice(words)}]: D{next(serial)}.md")
-        elif kind < 0.45:
-            out.append("> " + line())
-        elif kind < 0.49:
-            out += ["", "```", line(), "```"]
-        elif kind < 0.52:
-            out += ["", "    " + line()]
-        elif kind < 0.55:
-            out += ["", "<!-- c -->"]
-        elif kind < 0.58:
-            out += ["", f'<div id="d{next(serial)}">', "", "text", "", "</div>"]
-        else:
-            out.append(line())
-        if rng.random() < 0.6:
-            out.append("")
-    return "\n".join(out) + "\n"
+    def heading() -> str:
+        # A trailing attribute list, with an id or not (#186).
+        attrs = ("",) * 6 + (f" {{#h{next(serial)}}}", " {#same}", " {.c}", " {: #same .c}")
+        return "#" * rng.randint(1, 3) + " " + line(heading=True) + rng.choice(attrs)
+
+    def blocks(depth: int) -> list[str]:
+        """The blocks of the page, or of an admonition or a tab ``depth`` levels down."""
+        out: list[str] = []
+        for _ in range(rng.randint(1, 7 if depth == 0 else 3)):
+            kind = rng.random()
+            if kind < 0.20:
+                out.append(heading())
+            elif kind < 0.25:
+                out.append(rng.choice(("## Same", "## Same", "## Same_1")))
+            elif kind < 0.28:
+                out += ["", line(heading=True), rng.choice(("===", "---"))]
+            elif kind < 0.35:
+                out.append(f"[{rng.choice(words)}]: D{next(serial)}.md")
+            elif kind < 0.41:
+                out.append("> " + line())
+            elif kind < 0.45:
+                out += ["", "```", line(), "```"]
+            elif kind < 0.47:  # superfences reads a quoted fence (#186)
+                out += ["", "> ```", "> " + line(), "> ```"]
+            elif kind < 0.49:  # and a fence in a list item
+                out += ["", "- " + line(), "", "    ```", "    " + line(), "    ```"]
+            elif kind < 0.52:
+                out += ["", "    " + line()]
+            elif kind < 0.55 and depth == 0:
+                out += ["", "<!-- c -->"]
+            elif kind < 0.58 and depth == 0:
+                out += ["", f'<div id="d{next(serial)}">', "", "text", "", "</div>"]
+            elif kind < 0.68 and depth < 2:  # an admonition or a tab, its content Markdown
+                marker = rng.choice(
+                    ("!!! note", "!!! warning", f'!!! note "{w()}"', '=== "One"', '=== "Two"')
+                )
+                inner = ["    " + row if row else "" for row in blocks(depth + 1)]
+                out += ["", marker, *inner, ""]
+            else:
+                out.append(line())
+            if rng.random() < 0.6:
+                out.append("")
+        return out
+
+    return "\n".join(blocks(0)) + "\n"
 
 
 def _model_reading(path: Path) -> tuple[list[str], list[str], list[str]] | None:
@@ -2515,6 +3051,8 @@ class _Rendered(HTMLParser):
             self.anchors.add(found["id"])
         if tag == "a" and found.get("name"):
             self.anchors.add(found["name"])
+        # The model does not count a tab's own id: a link to one fails, the safe way (#186).
+        self.anchors -= {a for a in self.anchors if _TAB_ID_RE.fullmatch(a)}
         self.links += [v for k, v in attrs if k in ("href", "src") and v and v.startswith("L")]
 
     def handle_endtag(self, tag: str) -> None:
@@ -2535,10 +3073,7 @@ def test_the_model_matches_python_markdown(tmp_path: Path, monkeypatch: pytest.M
     """
     markdown = _python_markdown("markdown")
     inline = _python_markdown("markdown.inlinepatterns")
-    assert markdown.__version__ == _MARKDOWN_VERSION, (
-        f"the docs build uses Python-Markdown {markdown.__version__}; the model follows "
-        f"{_MARKDOWN_VERSION}. Re-check the model against the new version, then update both."
-    )
+    renderer = _renderer()
     # The emphasis patterns the slug model copies are the renderer's own (#1385).
     delimiters = markdown.Markdown().delimiters.delimiters
     assert {t: d.boundary.pattern for t, d in delimiters.items()} == {
@@ -2580,7 +3115,8 @@ def test_the_model_matches_python_markdown(tmp_path: Path, monkeypatch: pytest.M
                 continue
             tried.clear()
             rendered = _Rendered()
-            rendered.feed(markdown.markdown(source, extensions=["toc", "tables", "fenced_code"]))
+            renderer.reset()
+            rendered.feed(renderer.convert(source))
             if rendered.loose_emphasis:
                 # A heading line the renderer did not read as one put emphasis in a
                 # paragraph, which is outside the model (#1385): skipped, as a refusal is.
@@ -2591,7 +3127,7 @@ def test_the_model_matches_python_markdown(tmp_path: Path, monkeypatch: pytest.M
                 sorted(k for k in tried if "zz" not in k),
                 sorted(rendered.links),
             )
-            if any(row.startswith(" " * _TAB) for row in source.split("\n")):
+            if any(row.startswith(" " * _TAB) for row in _page_text(source)[0].split("\n")):
                 # Ambiguous indentation is read as prose on purpose, which can only report
                 # more: hold such a page to the safe direction alone. The model may find
                 # extra undefined keys and extra targets to check, and fewer anchors.
@@ -2611,24 +3147,87 @@ def test_the_model_matches_python_markdown(tmp_path: Path, monkeypatch: pytest.M
     assert read >= _FUZZ_PAGES * 0.7, f"the model refused {_FUZZ_PAGES - read} of {_FUZZ_PAGES}"
 
 
-def test_mkdocs_yml_names_no_markdown_extension() -> None:
-    """The model above assumes mkdocs' default extensions; adding one must re-check it.
+def _configured_extensions(text: str) -> list[tuple[str, dict[str, object]]]:
+    """The extension list of ``mkdocs.yml``, read with the standard library.
 
-    The literal word ``markdown_extensions`` fails anywhere in the file, comments included,
-    so the plain, quoted, explicit ``? key`` and flow-mapping spellings of the key all
-    fail, wherever a ``#`` sits on the line. A key spelled with an escape sequence, such
-    as ``"markdown_\\x65xtensions"``, is not caught: the module stays stdlib only, so the
-    file is not parsed as YAML. A stray use of the word in a value or comment fails too,
-    which errs loud.
+    The file names the key once, on a line of its own at column zero, as a block list: each
+    item a bare name, or a name and a colon with its settings one level deeper, each
+    ``key: value`` with a value of ``true``, ``false``, a whole number or one plain word. A
+    comment line and a comment after an item are skipped. Any other shape fails, so a list
+    this cannot read is never taken for one it can. The word anywhere else in the file fails
+    too, comments included, as a second key or a flow-mapping spelling would hide a list.
     """
-    named = [
-        line
-        for line in _MKDOCS_YML.read_text(encoding="utf-8").splitlines()
-        if "markdown_extensions" in line
-    ]
-    assert not named, (
-        "mkdocs.yml now sets markdown_extensions. An extension such as attr_list or "
-        "md_in_html puts ids in the tree before toc runs, so they seed the heading "
-        "de-duplication that _anchors() models as empty (#515). Check _anchors() against "
-        "a real mkdocs build before enabling one."
+    key = "markdown_" + "extensions"
+    lines = text.splitlines()
+    named = [k for k, line in enumerate(lines) if key in line]
+    assert len(named) == 1 and lines[named[0]] == f"{key}:", (
+        f"mkdocs.yml must name {key} once, as a block key at column zero: {named}"
     )
+    out: list[tuple[str, dict[str, object]]] = []
+    for line in lines[named[0] + 1 :]:
+        line = re.sub(r"\s+#.*$", "", line)
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        if not line.startswith((" ", "-")):
+            break
+        if item := re.fullmatch(r"  - ([\w.]+):?", line):
+            out.append((item[1], {}))
+        elif (setting := re.fullmatch(r"      (\w+): ([\w.-]+)", line)) and out:
+            value = setting[2]
+            out[-1][1][setting[1]] = (
+                {"true": True, "false": False}[value]
+                if value in ("true", "false")
+                else int(value)
+                if value.isdigit()
+                else value
+            )
+        else:
+            raise AssertionError(f"mkdocs.yml: a line of {key} this cannot read: {line!r}")
+    assert out, f"mkdocs.yml: {key} holds no list this can read"
+    return out
+
+
+def test_mkdocs_yml_names_the_modelled_extensions() -> None:
+    """``mkdocs.yml`` names the extensions the model reads, in its order and with its settings.
+
+    Each extension changes the forms the renderer reads, so the model above follows the list
+    in ``_EXTENSIONS`` (#186). A change to the list in ``mkdocs.yml`` fails here until the
+    model and its differential test are checked against a real render with the new list.
+    """
+    configured = _configured_extensions(_MKDOCS_YML.read_text(encoding="utf-8"))
+    assert configured == [(name, dict(config)) for name, config in _EXTENSIONS], (
+        "mkdocs.yml and the model name different Markdown extensions. Each one changes how the "
+        "renderer reads a page: check the model against a real render with the new list, then "
+        "update _EXTENSIONS."
+    )
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        pytest.param("site_name: x\n", id="no-key"),
+        pytest.param("markdown_extensions: [toc]\n", id="flow-list"),
+        pytest.param(
+            "markdown_extensions:\n  - toc\nmarkdown_extensions:\n  - tables\n", id="twice"
+        ),
+        pytest.param("# markdown_extensions\nmarkdown_extensions:\n  - toc\n", id="in-a-comment"),
+        pytest.param("markdown_extensions:\n  - toc:\n      slugify: !!python/name:x\n", id="tag"),
+        pytest.param("markdown_extensions:\n- toc\n", id="other-indent"),
+    ],
+)
+def test_an_extension_list_the_reader_cannot_read_fails(text: str) -> None:
+    with pytest.raises((AssertionError, KeyError)):
+        _configured_extensions(text)
+
+
+def test_the_extension_list_reader_reads_settings() -> None:
+    text = (
+        "theme: x\nmarkdown_extensions:\n  # the list\n  - toc:\n      permalink: true\n"
+        "  - tables  # a note\n  - pymdownx.tabbed:\n      alternate_style: false\n"
+        "      depth: 3\n\nnav: []\n"
+    )
+    assert _configured_extensions(text) == [
+        ("toc", {"permalink": True}),
+        ("tables", {}),
+        ("pymdownx.tabbed", {"alternate_style": False, "depth": 3}),
+    ]
