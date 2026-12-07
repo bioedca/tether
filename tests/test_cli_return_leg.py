@@ -264,3 +264,53 @@ def test_the_lines_it_prints_are_escaped(tmp_path: Path, capsys, monkeypatch) ->
     out = capsys.readouterr().out
     assert "\x1b" not in out
     assert "model \\x1b[31mred" in out
+
+
+def test_a_file_that_is_not_a_project_is_refused(tmp_path: Path, capsys) -> None:
+    project = _store(tmp_path)
+    ret = _return_leg(tmp_path, project)
+    text = tmp_path / "text.tether"
+    text.write_text("hello", encoding="utf-8")
+
+    assert main(["return-leg", str(text), str(ret)]) == 2
+    assert f"cannot open {text}" in capsys.readouterr().err
+
+
+def test_a_return_leg_unreadable_under_the_lock_fails_and_releases_it(
+    tmp_path: Path, capsys
+) -> None:
+    project = _store(tmp_path)
+    broken = tmp_path / "broken.hdf5"
+    broken.write_bytes(b"not an hdf5 file")
+
+    assert main(["return-leg", str(project), str(broken), "--apply", "--windows", "all"]) == 1
+    assert "cannot read the return leg" in capsys.readouterr().err
+    assert lock.read_lock(project) is None
+
+
+def test_a_write_that_fails_is_reported_and_releases_the_lock(
+    tmp_path: Path, capsys, monkeypatch
+) -> None:
+    project = _store(tmp_path)
+    ret = _return_leg(tmp_path, project, post=[10, _T, _T])
+
+    def failing(*_args, **_kwargs):
+        raise ValueError("the write failed")
+
+    monkeypatch.setattr(handoff, "apply_return_leg", failing)
+
+    assert main(["return-leg", str(project), str(ret), "--apply", "--windows", "all"]) == 1
+    assert "the write failed" in capsys.readouterr().err
+    assert lock.read_lock(project) is None
+    np.testing.assert_array_equal(read_molecules(project)["analysis_window"][0], [0, _T])
+
+
+def test_the_service_given_a_path_writes_under_the_core_lock(tmp_path: Path) -> None:
+    project = _store(tmp_path)
+    ret = _return_leg(tmp_path, project, post=[10, _T, _T])
+
+    applied = handoff.apply_return_leg(project, ret, accept_windows=True)
+
+    assert len(applied.windows_applied) == 1
+    np.testing.assert_array_equal(read_molecules(project)["analysis_window"][0], [0, 10])
+    assert lock.read_lock(project) is None

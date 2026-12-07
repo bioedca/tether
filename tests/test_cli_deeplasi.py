@@ -253,3 +253,34 @@ def test_a_recipe_resumes_after_an_analysis_only_import(tmp_path: Path, capsys) 
     captured = capsys.readouterr()
     assert "exists; pass overwrite" not in captured.out + captured.err  # step 1 is not run again
     assert "cannot read the folder" in captured.out + captured.err  # step 2 is run again
+
+
+def test_a_folder_as_the_output_is_refused(tmp_path: Path, capsys) -> None:
+    folder = _folder(tmp_path, blocked=False, analysis_only=False)
+    out = tmp_path / "out"
+    out.mkdir()
+
+    assert main(["deeplasi-import", str(folder), "-o", str(out)]) == 2
+    assert "is a folder; give the project file to write" in capsys.readouterr().err
+    assert not list(out.iterdir())
+
+
+def test_an_output_folder_that_cannot_be_made_fails_with_1(tmp_path: Path, capsys) -> None:
+    folder = _folder(tmp_path, blocked=False, analysis_only=False)
+    blocker = tmp_path / "blocker"
+    blocker.write_text("a file where the folder should be", encoding="utf-8")
+
+    assert main(["deeplasi-import", str(folder), "-o", str(blocker / "run.tether")]) == 1
+    assert "cannot make the folder of" in capsys.readouterr().err
+
+
+def test_each_import_function_refuses_a_set_it_cannot_take(tmp_path: Path) -> None:
+    by_key = {a.key: a for a in deeplasi.discover_acquisitions(_folder(tmp_path)).acquisitions}
+
+    with pytest.raises(ValueError, match="cannot reconstruct: needs a movie and a .mat"):
+        deeplasi.reconstruct_acquisition(
+            by_key[f"{_STEM}_012"], tmp_path / "a.tether", coordinate_source="mat"
+        )
+    with pytest.raises(ValueError, match="no SMD or .txt intensity source"):
+        deeplasi.import_analysis_only(by_key[f"{_STEM}_013"], tmp_path / "b.tether")
+    assert not list(tmp_path.glob("*.tether"))

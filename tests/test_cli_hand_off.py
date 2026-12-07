@@ -160,3 +160,36 @@ def test_hand_off_refuses_a_project_newer_than_this_tether(tmp_path: Path, capsy
     assert main(["hand-off", str(project), "-o", str(out)]) == 2
     assert "newer than this app" in capsys.readouterr().err
     assert not out.exists()
+
+
+def test_hand_off_refuses_a_folder_as_the_output(tmp_path: Path, capsys) -> None:
+    project, _ = _project(tmp_path)
+    folder = tmp_path / "out"
+    folder.mkdir()
+
+    assert main(["hand-off", str(project), "-o", str(folder)]) == 2
+    assert "is a folder; give the SMD file to write" in capsys.readouterr().err
+    assert not list(folder.iterdir())
+
+
+def test_hand_off_refuses_a_project_marker_stored_as_bytes(tmp_path: Path, capsys) -> None:
+    h5py = pytest.importorskip("h5py")
+    project, _ = _project(tmp_path)
+    other = tmp_path / "other.hdf5"
+    with h5py.File(other, "w") as store:
+        store.attrs["format"] = np.bytes_(b"tether-project")
+    before = other.read_bytes()
+
+    assert main(["hand-off", str(project), "-o", str(other), "--overwrite"]) == 2
+    assert "is a .tether project; name an SMD file" in capsys.readouterr().err
+    assert other.read_bytes() == before
+
+
+def test_hand_off_over_a_file_that_is_not_hdf5_fails_with_1(tmp_path: Path, capsys) -> None:
+    project, _ = _project(tmp_path)
+    out = tmp_path / "notes.hdf5"
+    out.write_text("not an HDF5 file", encoding="utf-8")
+
+    assert main(["hand-off", str(project), "-o", str(out), "--overwrite"]) == 1
+    assert f"cannot write {out}" in capsys.readouterr().err
+    assert out.read_text(encoding="utf-8") == "not an HDF5 file"
