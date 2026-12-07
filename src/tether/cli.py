@@ -669,16 +669,24 @@ def _run_extract(args: argparse.Namespace) -> int:
             # A --map run names its map file, never the .tmap it did not use.
             map_file=None if request.map_path is None else os.path.basename(request.map_path),
             channel_layout=summary.channel_layout,
+            # A recipe follows its channel, so the remedy exchanges the flags too (#1730).
+            donor_recipe=summary.donor_recipe,
+            acceptor_recipe=summary.acceptor_recipe,
         )
         if check.swapped and request.acceptor_movie is not None:
+            from tether.imaging.side_check import exchanged_recipe_flags  # noqa: PLC0415
+
             # A pair takes no --donor-side and no layout: its channels are its two files,
-            # so the remedy is to exchange them (#914).
+            # so the remedy is to exchange them (#914), and each file's recipe with it.
             note = (
                 f"{check.n_swapped} of {check.n_events} bleach events are consistent with "
                 "swapped donor and acceptor files; extract the pair again with the two files "
                 f"exchanged ({os.path.basename(request.acceptor_movie)} as the movie and "
                 f"{os.path.basename(request.movie)} as --acceptor-movie)"
             )
+            flags = exchanged_recipe_flags(summary.donor_recipe, summary.acceptor_recipe)
+            if flags:
+                note = f"{note}, and with {flags}"
         if check.swapped:
             print(f"  warning: {note}.", file=sys.stderr)
         else:
@@ -1601,7 +1609,11 @@ def _add_approve_parser(subparsers: argparse._SubParsersAction, summary: str) ->
         "--by",
         default=None,
         metavar="NAME",
-        help="the name of the person (default: the curator name of new labels)",
+        help=(
+            "the name of the person (default: your operating-system login name, as for the "
+            "labeler of a label written from the command line; the curator name set in the "
+            "application is not read)"
+        ),
     )
 
 
