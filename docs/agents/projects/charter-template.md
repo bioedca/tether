@@ -41,6 +41,7 @@ the `Fence` section as one glob per bullet, in backticks.
 ### Exit criteria
 
 - Every issue above is merged or returned to the pool with a note.
+- Every follow-up issue of the sprint is in this charter or has a place on the sprint map.
 - <Anything else that must be true.>
 
 ### Budget

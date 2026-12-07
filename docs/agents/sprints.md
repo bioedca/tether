@@ -155,6 +155,34 @@ it, the coordinator confirms that no pull request that joined under it is still 
 merged or left the queue. After that, a pull request of a returned issue merges only under a merge
 answer of its own.
 
+## Follow-ups
+
+A sprint settles its own follow-ups before it ends, so that no later session has to place them.
+
+- **Every follow-up is an issue.** A thread that defers a finding files its issue, as `AGENTS.md`
+  §Review asks, and tells the coordinator. Before the sprint report, the coordinator files an
+  issue for each finding that a thread only noted, or says in the report why it is dropped.
+- **Every follow-up issue gets one of three places before the charter closes:**
+    - **this sprint**, when it fits the fence and the budget: it joins the charter by a change
+      to the charter ([Merging](#merging)) and is approved like any other issue;
+    - **a later sprint**, chosen by the files it needs and the hot spot that sprint holds: it
+      goes on that sprint's row of the [sprint map](projects/sprint-map.md);
+    - **outside the waves**, with the reason: after `v1.0.0`, parked on a named blocker, or a
+      tracker.
+- **One desk card carries the placements.** The coordinator opens one issue for the change to the
+  sprint map, which lists each follow-up with its proposed place, and posts one card that asks
+  for its approval at its hash ([The desk](#the-desk)). The answer authorizes that change.
+- **One change to the sprint map ends the sprint.** The pull request that marks the sprint done
+  also adds the placements. A thread works that issue. It is outside the charter, so its pull
+  request merges under a merge answer of its own.
+- **The charter does not close before that.** Every follow-up issue is in the charter or has its
+  place on the sprint map on `main`, and the sprint report lists each with its place.
+
+A follow-up that declares "maintainer decision required" is placed like the others. The
+coordinator of the sprint that receives it asks its question.
+
+A thread still solves its claimed item and takes no follow-up into its own pull request.
+
 ## The review dashboard
 
 `review-dashboard.yml` rewrites one pinned issue, titled `Review dashboard`, through
