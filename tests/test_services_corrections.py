@@ -410,6 +410,20 @@ def test_a_follow_up_that_fails_publishes_nothing(tmp_path, monkeypatch) -> None
     assert project.path.read_bytes() == before
 
 
+def test_the_core_publishes_nothing_when_no_molecule_takes_the_values(failed) -> None:
+    from tether.project.correct import apply_sourced_override
+
+    before = failed.path.read_bytes()
+
+    # Without α, the molecules (none with an α of its own) cannot take the manual γ.
+    with pytest.raises(ValueError, match="took the manual values"):
+        apply_sourced_override(
+            failed, condition_id=_condition(failed.path), gamma=1.3, source=SOURCE, actor=ME
+        )
+
+    assert failed.path.read_bytes() == before
+
+
 def test_the_core_refuses_a_state_with_no_failure_to_recover_from(tmp_path) -> None:
     from tether.project.correct import apply_sourced_override
 

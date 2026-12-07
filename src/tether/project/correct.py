@@ -483,17 +483,20 @@ def apply_sourced_override(
     ([`compute_corrected_fret`][] with ``alpha_override``, ``gamma_override`` and
     ``condition_id``) and the G03 transitions that record it are written to one staged copy
     of the project and published together, or not at all: no row claims a factor that no
-    molecule carries, and no applied factor is left without its row. The transitions, by
-    ``actor``, each with ``alpha``, ``gamma``, ``source`` and ``note`` in its row:
+    molecule carries, and no applied factor is left without its row. A pass in which no
+    molecule of ``condition_id`` takes the values publishes nothing. The transitions, by
+    ``actor``:
 
     * CALIBRATION_BLOCKED sends *sourced override* (to GAMMA_REVIEW).
     * GAMMA_REVIEW has no override edge, so it first sends *insufficient evidence*, the move
       a withheld factor makes there (ADR-0158), then the override.
     * BLEEDTHROUGH_REQUIRED sends *confirm bleedthrough factor* (to GAMMA_REVIEW).
 
-    While the pass leaves another condition with no corrected molecule, *insufficient
-    evidence* follows, naming it: the project has one correction state, blocked while any
-    condition's factor is withheld (ADR-0158).
+    The override, or the confirmed factor, carries ``alpha``, ``gamma``, ``source`` and
+    ``note`` in its row. While the pass leaves any condition with no corrected molecule,
+    *insufficient evidence* follows, naming those conditions: the project has one correction
+    state, blocked while any condition's factor is withheld (ADR-0158). Each *insufficient
+    evidence* row carries a note of its own.
 
     ``project`` holds the single-writer lock: the publish is bound to its nonce and to the
     caller's ``write_guard``, and the project's transitions in this process wait meanwhile.
@@ -503,10 +506,12 @@ def apply_sourced_override(
     tether.project.correction_states.CorrectionTransitionError
         If the correction state is none of the three, before anything is written.
     tether.project.correction_states.CorrectionGuardError
-        If the values do not satisfy the transition's guard (γ valid and a ``source``; in
-        BLEEDTHROUGH_REQUIRED a finite ``alpha``): nothing is published.
+        If ``source`` is blank, or ``alpha`` is missing in BLEEDTHROUGH_REQUIRED: nothing is
+        published.
     ValueError
-        As [`compute_corrected_fret`][] raises it: nothing is published.
+        If ``gamma`` is not finite and above 0 or ``alpha`` is not finite, as
+        [`compute_corrected_fret`][] raises it, or if no molecule of ``condition_id`` takes the
+        values (each needs a finite α, its own or ``alpha``): nothing is published.
     tether.project.lock.LockedError
         If ``project`` does not hold the writer lock, before anything is written, or if the
         lock changes hands before the publish.
@@ -552,6 +557,11 @@ def apply_sourced_override(
                 condition_id=condition_id,
                 write_guard=guard,
             )
+            if summary.override_condition_id is None:
+                raise ValueError(
+                    f"no molecule of the condition {condition_id!r} took the manual values: "
+                    "each needs a finite α, its own or the one given"
+                )
             event = (
                 cs.CorrectionEvent.CONFIRM_BLEEDTHROUGH
                 if state is states.BLEEDTHROUGH_REQUIRED

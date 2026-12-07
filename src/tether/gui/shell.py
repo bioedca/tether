@@ -5482,14 +5482,8 @@ class TetherShell:
         result = outcome.value
         # It was a correction pass: its summary replaces the one of the pass that failed.
         self._show_correction_summary(result)
+        # A pass in which no molecule took the values publishes nothing and fails above.
         target = result.summary.override_condition_id
-        if target is None:
-            self._status(
-                f"Enter α and γ: no molecule could take the values (state {result.state}). "
-                "A molecule needs both factors.",
-                Level.WARNING,
-            )
-            return
         (counts,) = (c for c in result.summary.conditions if c.condition_id == target)
         self._status(
             f"Enter α and γ: {counts.n_manual} of {counts.n_molecules} molecules of "

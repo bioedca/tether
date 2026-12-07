@@ -436,26 +436,6 @@ def test_a_failed_entry_is_reported_and_the_banner_stays(
     assert not shell.correction_failure_banner.isHidden()
 
 
-def test_an_entry_no_molecule_could_take_is_a_warning(shell, qtbot, tmp_path, monkeypatch) -> None:
-    from dataclasses import replace
-
-    from tether.gui.messages import Level
-    from tether.services import corrections
-
-    project = _loaded(shell, tmp_path, passed=True)
-    real = corrections.apply_override
-
-    def none_applied(*args, **kwargs):
-        result = real(*args, **kwargs)
-        return replace(result, summary=replace(result.summary, override_condition_id=None))
-
-    monkeypatch.setattr(corrections, "apply_override", none_applied)
-    _apply(shell, qtbot, condition_id=_condition(project.path))
-
-    assert "no molecule could take the values" in shell.messages.latest.text
-    assert shell.messages.latest.level is Level.WARNING
-
-
 def test_a_store_that_cannot_be_read_shows_no_banner(shell, tmp_path, monkeypatch) -> None:
     from tether.services import corrections
 
