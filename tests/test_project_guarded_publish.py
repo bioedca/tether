@@ -26,6 +26,7 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+import threading
 import time
 from collections.abc import Callable
 from contextlib import contextmanager
@@ -674,13 +675,29 @@ def test_guarded_publish_rechecks_ownership_after_same_version_stamp_reads(
 # --- #1720: a steal started after the publish check waits for the replace ----
 
 #: Another process that steals the lock on a line from stdin and prints its new nonce.
+#: It prints ``stealing`` as its steal reaches the lifecycle guard of ``<file>.lock``, so the
+#: test knows the steal is running before it watches whether the steal waits.
 _THIEF_SCRIPT = """
 import sys
+from contextlib import contextmanager
 from tether.project import lock
 
+project = sys.argv[1]
+real_guard = lock._lifecycle_guard
+announced = []
+
+@contextmanager
+def announcing_guard(lp):
+    if lp == lock.lock_path(project) and not announced:
+        announced.append(True)
+        print("stealing", flush=True)
+    with real_guard(lp):
+        yield
+
+lock._lifecycle_guard = announcing_guard
 print("ready", flush=True)
 sys.stdin.readline()
-new, _ = lock.steal_lock(sys.argv[1])
+new, _ = lock.steal_lock(project)
 print(new.nonce, flush=True)
 """
 
@@ -690,10 +707,11 @@ _EXISTING = b"existing project"
 class _Thief:
     """A second process that steals ``destination``'s lock once the publish check has passed.
 
-    ``guard(check)`` wraps a lock check: after ``check`` passes, the thief is told to steal
-    and the guard pauses, so a steal that is free to run finishes before the replace. The
-    ``os.replace`` onto ``destination`` notes whether the thief is still running (its steal
-    waiting) and which nonce the lock carries at that moment.
+    ``guard(check)`` wraps a lock check: after ``check`` passes, the thief is told to steal,
+    the guard waits until the steal has reached the lock's lifecycle guard, and then pauses,
+    so a steal that is free to run finishes before the replace. The ``os.replace`` onto
+    ``destination`` notes whether the thief is still running (its steal waiting) and which
+    nonce the lock carries at that moment.
     """
 
     def __init__(self, destination: Path) -> None:
@@ -724,6 +742,8 @@ class _Thief:
                 assert self._process.stdin is not None
                 self._process.stdin.write("\n")
                 self._process.stdin.flush()
+                stealing = self._read_line(timeout=30)
+                assert stealing == "stealing", f"the steal did not start: {stealing!r}"
                 # A steal that can run now has the time to finish before the replace.
                 time.sleep(1.0)
 
@@ -742,20 +762,38 @@ class _Thief:
 
         monkeypatch.setattr(os, "replace", replace)
 
+    def _read_line(self, *, timeout: float) -> str:
+        """Read one line of the thief's output, waiting at most ``timeout`` seconds."""
+        assert self._process.stdout is not None
+        stdout = self._process.stdout
+        lines: list[str] = []
+        reader = threading.Thread(target=lambda: lines.append(stdout.readline()), daemon=True)
+        reader.start()
+        reader.join(timeout)
+        return lines[0].strip() if lines else ""
+
     def finish(self) -> int:
-        stolen, errors = self._process.communicate(timeout=30)
-        self._done = True
-        self.stolen, self.errors = stolen.strip(), self.errors + errors
-        return self._process.returncode
+        returncode = self._process.wait(timeout=30)
+        assert self._process.stdout is not None
+        self.stolen = self._process.stdout.read().strip()
+        self._close()
+        return returncode
 
     def kill(self) -> None:
         if self._done:
             return
         if self._process.poll() is None:
             self._process.kill()
-        _out, errors = self._process.communicate()
+        self._process.wait(timeout=30)
+        self._close()
+
+    def _close(self) -> None:
+        if self._process.stderr is not None:
+            self.errors += self._process.stderr.read()
+        for stream in (self._process.stdin, self._process.stdout, self._process.stderr):
+            if stream is not None:
+                stream.close()
         self._done = True
-        self.errors += errors or ""
 
 
 def _publish_a_staged_project(tmp_path: Path, out: Path, guard: Callable[[], None]) -> None:
