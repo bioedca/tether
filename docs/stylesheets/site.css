@@ -65,3 +65,54 @@
 [data-md-color-scheme] {
   --md-footer-fg-color--lighter: #8d969c;
 }
+
+/*
+ * Callouts (#186). A page writes `!!! note` or `!!! warning` and no other kind. The design
+ * record (docs/maintainers/site-design.md, "Callout") gives a callout three parts: a vertical
+ * line, an icon and a label. The brand has no state color, so these rules replace Material's
+ * blue and orange. A warning differs from a note by its heavier, darker line, its icon and
+ * its label, and never by a hue. The callout sits on the page ground, so each text in it has
+ * the contrast that it has on the page: text 17.8:1 (light) and 16.3:1 (dark), label 7.6:1
+ * and 9.5:1. tests/test_docs_site_brand.py computes these. #1557 gives the final style.
+ */
+[data-md-color-scheme="default"] {
+  --tether-callout-line: #b6bdc2; /* the "strong line" of the design: the rule of a note */
+}
+[data-md-color-scheme="slate"] {
+  --tether-callout-line: #4b535a;
+}
+.md-typeset .admonition.note,
+.md-typeset .admonition.warning {
+  color: var(--md-default-fg-color);
+  background-color: transparent;
+  border: 0;
+  border-inline-start: 2px solid var(--tether-callout-line);
+  border-radius: 0;
+  box-shadow: none;
+}
+/* The rule of a warning: 4 px in the strong color, which is the text color. */
+.md-typeset .admonition.warning {
+  border-inline-start: 4px solid var(--md-default-fg-color);
+}
+.md-typeset .admonition.note:focus-within,
+.md-typeset .admonition.warning:focus-within {
+  box-shadow: none;
+}
+/* The label: Red Hat Display 700 in capitals, 0.74 of the body text (0.8rem in Material). */
+.md-typeset .admonition.note > .admonition-title,
+.md-typeset .admonition.warning > .admonition-title {
+  font-family: "Red Hat Display", var(--md-text-font-family);
+  font-size: 0.592rem;
+  font-weight: 700;
+  letter-spacing: 0.17em;
+  text-transform: uppercase;
+  color: var(--md-default-fg-color--light);
+  background-color: transparent;
+}
+/* The icon: Material's own pencil and triangle, in the label color and the strong color. */
+.md-typeset .admonition.note > .admonition-title::before {
+  background-color: var(--md-default-fg-color--light);
+}
+.md-typeset .admonition.warning > .admonition-title::before {
+  background-color: var(--md-default-fg-color);
+}

@@ -12,6 +12,8 @@ heading font and new images, so these tests keep that sentence true:
   the copies that ``tests/test_brand_kit.py`` pins), with ``OFL.txt`` beside them, and every
   ``@font-face`` URL resolves to one of them;
 * the home page shows the lockup once for each scheme, with alternative text;
+* pages write two kinds of callout only, a note and a warning, and the stylesheet gives them
+  brand grays and no state color, with each text at 7:1 or more on the page ground (#186);
 * no stylesheet under ``docs/`` and no theme override under ``overrides/`` loads a font, an
   image, a stylesheet or a script from another host;
 * the **built** site does the same, page by page. That test reads the folder that
@@ -31,6 +33,7 @@ Stdlib plus PyYAML (base lock and the docs toolchain both carry it).
 
 from __future__ import annotations
 
+import json
 import os
 import re
 from html.parser import HTMLParser
@@ -47,6 +50,11 @@ PRIVACY = DOCS / "privacy.md"
 FONTS = DOCS / "assets" / "fonts"
 GUI_FONTS = _REPO / "src" / "tether" / "gui" / "assets" / "brand" / "fonts"
 FONT_FILES = ("RedHatDisplay-Medium.ttf", "RedHatDisplay-Bold.ttf")
+BRAND_CSS = DOCS / "assets" / "brand" / "brand.css"
+SITE_CSS = DOCS / "stylesheets" / "site.css"
+TOKENS = _REPO / "src" / "tether" / "gui" / "assets" / "brand" / "tokens.json"
+#: The two kinds of callout that a page may write (#186).
+CALLOUT_KINDS = ("note", "warning")
 
 #: ``<link rel>`` values that make the browser fetch or connect to the ``href``.
 FETCHING_RELS = frozenset(
@@ -267,6 +275,78 @@ def test_no_source_stylesheet_or_override_loads_from_another_host() -> None:
     files = sorted(DOCS.rglob("*.css")) + sorted(OVERRIDES.rglob("*.html"))
     assert {p.name for p in files} >= {"brand.css", "site.css", "copyright.html"}
     assert _foreign(files, _REPO) == {}
+
+
+# --- Callouts (#186) ----------------------------------------------------------------------------
+
+
+def _contrast(first: str, second: str) -> float:
+    """The WCAG 2.1 contrast ratio of two ``#rrggbb`` colors."""
+
+    def luminance(color: str) -> float:
+        channels = [int(color[i : i + 2], 16) / 255 for i in (1, 3, 5)]
+        r, g, b = (c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4 for c in channels)
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+    high, low = sorted((luminance(first), luminance(second)), reverse=True)
+    return (high + 0.05) / (low + 0.05)
+
+
+def _scheme_colors(scheme: str) -> dict[str, str]:
+    """The ``--name: #rrggbb`` values that brand.css and then site.css set for one scheme."""
+    found: dict[str, str] = {}
+    for path in (BRAND_CSS, SITE_CSS):
+        text = path.read_text(encoding="utf-8")
+        for block in re.findall(rf'\[data-md-color-scheme="{scheme}"\]\s*\{{(.*?)\}}', text, re.S):
+            found.update(re.findall(r"(--[\w-]+):\s*(#[0-9a-fA-F]{6})\b", block))
+    return found
+
+
+def _callout_rules() -> str:
+    """The callout section of site.css, after its opening comment."""
+    _, found, rest = SITE_CSS.read_text(encoding="utf-8").partition("Callouts (#186)")
+    assert found, "site.css has no callout section"
+    return rest.split("*/", 1)[1]
+
+
+def test_pages_write_the_two_kinds_of_callout_only() -> None:
+    kinds = {}
+    for page in sorted(DOCS.rglob("*.md")):
+        for number, line in enumerate(page.read_text(encoding="utf-8").splitlines(), 1):
+            if page != DOCS / "PRD.md" and (match := re.match(r"\s*!!! ?([\w-]+)", line)):
+                kinds[f"{page.relative_to(_REPO).as_posix()}:{number}"] = match.group(1)
+    assert kinds and set(kinds.values()) <= set(CALLOUT_KINDS), kinds
+
+
+def test_a_warning_differs_from_a_note_without_a_hue() -> None:
+    """Line, icon and label tell the two kinds apart. Each color is a brand gray (Q3 of #671)."""
+    rules = _callout_rules()
+    grays = set(json.loads(TOKENS.read_text(encoding="utf-8"))["neutral"].values())
+    assert set(re.findall(r"#[0-9a-fA-F]{6}\b", rules)) <= grays
+    assert set(re.findall(r"var\((--[\w-]+)\)", rules)) == {
+        "--md-default-fg-color",
+        "--md-default-fg-color--light",
+        "--md-text-font-family",
+        "--tether-callout-line",
+    }
+    for scheme in ("default", "slate"):
+        assert _scheme_colors(scheme)["--tether-callout-line"] in grays, scheme
+    # The warning's own rule, not the one it shares with the note: a 4 px line in the strong
+    # color, which is the text color.
+    (warning,) = re.findall(r"(?<!,\n)\.md-typeset \.admonition\.warning \{(.*?)\}", rules, re.S)
+    assert "border-inline-start: 4px solid var(--md-default-fg-color);" in warning
+
+
+@pytest.mark.parametrize("scheme", ["default", "slate"])
+def test_each_text_in_a_callout_has_7_to_1_on_the_page_ground(scheme: str) -> None:
+    rules = _callout_rules()
+    assert "background-color: transparent;" in rules  # the callout sits on the page ground
+    texts = set(re.findall(r"(?<![-\w])color:\s*var\((--[\w-]+)\)", rules))
+    assert texts == {"--md-default-fg-color", "--md-default-fg-color--light"}
+    colors = _scheme_colors(scheme)
+    ground = colors["--md-default-bg-color"]
+    for name in (*sorted(texts), "--md-typeset-a-color"):  # a link in a callout too
+        assert _contrast(colors[name], ground) >= 7, (scheme, name, colors[name], ground)
 
 
 # --- The built site ----------------------------------------------------------------------------
