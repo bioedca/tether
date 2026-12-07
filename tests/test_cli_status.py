@@ -611,12 +611,12 @@ _NOT_APPROVED = ("APPARENT_REVIEW", "BLEEDTHROUGH_REQUIRED", "GAMMA_REVIEW", "CA
 _APPROVED_UNREVIEWED = ("CALIBRATION_APPROVED", "CORRECTED_REVIEW", "CALIBRATION_STALE")
 
 
-def _curated(tmp_path: Path, state: str = "APPARENT_REVIEW") -> Path:
+def _curated(tmp_path: Path, state: str = "APPARENT_REVIEW", *, stale: bool = False) -> Path:
     """The mapped store with every molecule accepted, its correction state driven to ``state``."""
     from test_correction_states import GOOD, PATH
     from tether.imaging.extract import read_molecules
 
-    path = _store(tmp_path)
+    path = _store(tmp_path, stale=stale)
     keys = [k.decode() for k in read_molecules(path)["molecule_key"]]
     project = Project(path)
     with project.write_lock():
@@ -644,6 +644,27 @@ def test_curated_traces_with_no_finished_correction_lead_to_the_correction_steps
         "section": "curate",
         "action": rd._CORRECTION_ACTIONS[state],
     }
+
+
+@pytest.mark.parametrize("state", ["APPARENT_REVIEW", "CORRECTED_REVIEW", "CALIBRATION_STALE"])
+def test_the_correction_step_comes_before_a_stale_fit(tmp_path: Path, state: str) -> None:
+    # A refit made before the corrections apply goes stale again once they do, because a
+    # fit's input hash folds the effective α and γ. So the corrections come first.
+    r = rd.read_project_readiness(_curated(tmp_path, state, stale=True))
+    assert r.stage("fits").state is rd.StageState.STALE
+    assert r.next_step == rd.NextStep("corrections", "curate", rd._CORRECTION_ACTIONS[state])
+
+
+def test_a_stale_fit_comes_first_once_the_corrections_are_done(tmp_path: Path) -> None:
+    r = rd.read_project_readiness(_curated(tmp_path, "ANALYSIS_READY", stale=True))
+    assert r.next_step.stage == "fits"
+    assert r.next_step.action == rd._REFIT_ACTION
+
+
+def test_a_stale_fit_comes_first_while_the_curation_is_open(tmp_path: Path) -> None:
+    r = rd.read_project_readiness(_store(tmp_path, stale=True))
+    assert r.stage("curation").state is not rd.StageState.READY
+    assert r.next_step.stage == "fits"
 
 
 def test_a_finished_correction_review_leaves_no_correction_step(tmp_path: Path) -> None:

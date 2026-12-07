@@ -548,11 +548,12 @@ _BY_ID: dict[str, PlotSpec] = {spec.id: spec for spec in PLOTS}
 TIME_PLOTS: frozenset[str] = frozenset(spec.id for spec in PLOTS if spec.time_keyword)
 
 #: The plots that draw values of the FRET efficiency E: on an axis, or (the dwell times) as
-#: each state's level in the legend. Every one reads **apparent E** — no population function
-#: applies the leakage factor α or γ — so the Analyze section shows the apparent-E warning
-#: above each (#933, [`tether.services.notices.apparent_e_warning`][]). The intensity
-#: cross-correlation, the anticorrelation events, the transition probabilities and the
-#: state number draw no value of E, and carry no warning.
+#: the level in the note of each state's dwells. Every one reads **apparent E** — no
+#: population function applies the leakage factor α or γ — so the Analyze section shows
+#: the apparent-E warning above each (#933,
+#: [`tether.services.notices.apparent_e_warning`][]). The intensity cross-correlation, the
+#: anticorrelation events, the transition probabilities and the state number draw no value
+#: of E, and carry no warning.
 APPARENT_E_PLOTS: frozenset[str] = frozenset(
     {
         "population_apparent_e_histogram",

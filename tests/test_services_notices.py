@@ -78,8 +78,13 @@ def test_the_warning_never_raises_when_the_folder_cannot_be_listed(
 def test_the_apparent_e_warning_says_why_and_names_the_guide() -> None:
     # #933: one text for the Analyze section and the commands that analyze apparent E.
     warning = apparent_e_warning()
-    assert warning == f"{APPARENT_E_TEXT}: see {APPARENT_E_GUIDE}"
+    assert warning == f"{APPARENT_E_TEXT}. From apparent E to corrected E: see {APPARENT_E_GUIDE}"
     assert "apparent E" in warning
     assert "bleedthrough (α) or γ" in warning
     assert "cannot be compared between setups" in warning
     assert (ROOT / APPARENT_E_GUIDE).is_file()
+    # The plots read apparent E after the corrections too, so it never says "first".
+    assert "first" not in warning
+    # The application names the guide by the words of its link; the sentence is the same.
+    linked = apparent_e_warning("the corrections guide")
+    assert linked == warning.replace(APPARENT_E_GUIDE, "the corrections guide")

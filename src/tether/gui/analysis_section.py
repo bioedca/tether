@@ -46,10 +46,12 @@ frame time, and an export's provenance records the ``dt`` and its source.
 
 **Apparent E** (#933, PRD §7.2). No plot applies the leakage factor α or γ yet, so each plot
 that draws a value of E ([`APPARENT_E_PLOTS`][tether.services.plots.APPARENT_E_PLOTS]) shows
-the apparent-E warning above the figure while a project is open: the text of
-[`apparent_e_warning`][tether.services.notices.apparent_e_warning], a link to the corrections
-guide, and **Go to corrections**, which opens Curate and correct in the shell. The warning has
-no close button and keeps no setting: it shows again on every draw of such a plot.
+the apparent-E warning above the figure while a project is open, after the corrections too.
+It says the sentence of
+[`apparent_e_warning`][tether.services.notices.apparent_e_warning] that the command line
+prints, with a link to the corrections guide where the command line names its file, and has
+**Go to corrections**, which opens Curate and correct in the shell. The warning has no close
+button and keeps no setting: it shows again on every draw of such a plot.
 
 **Disabled controls** (#1505, FR-WORKFLOW-4). In the shell, *Add selection* and *Remove*
 are gated by [`TetherShell.require`][tether.gui.shell.TetherShell.require] through
@@ -83,7 +85,7 @@ from tether.services.compositions import (
     SaveCompositionResult,
     series_text,
 )
-from tether.services.notices import APPARENT_E_GUIDE, APPARENT_E_TEXT
+from tether.services.notices import APPARENT_E_GUIDE, apparent_e_warning
 from tether.services.plots import (
     ALL_MOLECULES,
     APPARENT_E_PLOTS,
@@ -293,7 +295,7 @@ class AnalysisSection:
             QtCore.Qt.TextInteractionFlag.TextBrowserInteraction
         )
         self._apparent_label.setText(
-            f"{html.escape(APPARENT_E_TEXT)}: see "
+            f"{html.escape(apparent_e_warning(''))}"
             f'<a href="{html.escape(self._guide_url, quote=True)}">{_GUIDE_LINK_TEXT}</a>.'
         )
         # The accessible name replaces the shown text for a screen reader: it carries it.
@@ -766,7 +768,7 @@ class AnalysisSection:
     @staticmethod
     def _apparent_text() -> str:
         """Return the warning as plain text: the shared notice, the link named by its words."""
-        return f"{APPARENT_E_TEXT}: see {_GUIDE_LINK_TEXT}."
+        return f"{apparent_e_warning(_GUIDE_LINK_TEXT)}."
 
     def go_to_corrections(self) -> None:
         """Do what **Go to corrections** does: the action the page was given, if any."""

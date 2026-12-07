@@ -25,7 +25,11 @@ import pytest
 
 pytest.importorskip("h5py")
 
-from tether.services.notices import APPARENT_E_GUIDE, APPARENT_E_TEXT  # noqa: E402
+from tether.services.notices import (  # noqa: E402
+    APPARENT_E_GUIDE,
+    APPARENT_E_TEXT,
+    apparent_e_warning,
+)
 from tether.services.plots import APPARENT_E_PLOTS, PLOTS  # noqa: E402
 
 _HAS_QT = all(importlib.util.find_spec(m) is not None for m in ("pyqtgraph", "PySide6"))
@@ -35,7 +39,7 @@ pytestmark = [
 ]
 
 ROOT = Path(__file__).resolve().parents[1]
-_TEXT = f"{APPARENT_E_TEXT}: see the corrections guide."
+_TEXT = f"{apparent_e_warning('the corrections guide')}."
 
 
 @pytest.fixture
@@ -218,3 +222,31 @@ def test_the_shell_names_the_next_correction_step(section_shell, tmp_path):
     assert shell.go_to_corrections() == "curate"
     assert shell.section == "curate"
     assert shell.status_message == f"Next correction step: {action}"
+
+
+def test_go_to_corrections_reads_the_readiness_again(section_shell, tmp_path):
+    # A record read before a correction must not name a step that is already done.
+    from test_cli_status import _curated
+    from tether.project import readiness as rd
+
+    (tmp_path / "before").mkdir()
+    (tmp_path / "now").mkdir()
+    before = _curated(tmp_path / "before", "APPARENT_REVIEW")
+    now = _curated(tmp_path / "now", "GAMMA_REVIEW")
+    shell = section_shell("analyze", project=now)
+    shell._readiness = rd.read_project_readiness(before)
+    assert shell.go_to_corrections() == "curate"
+    action = rd._CORRECTION_ACTIONS["GAMMA_REVIEW"]
+    assert shell.status_message == f"Next correction step: {action}"
+
+
+def test_go_to_corrections_says_when_the_corrections_are_done(section_shell, tmp_path):
+    from test_cli_status import _curated
+    from tether.gui import shell as shell_mod
+
+    (tmp_path / "done").mkdir()
+    shell = section_shell("analyze", project=_curated(tmp_path / "done", "ANALYSIS_READY"))
+    page = shell.analysis_section
+    assert _shows(page)  # the plots read apparent E after the corrections too
+    assert shell.go_to_corrections() == "curate"
+    assert shell.status_message == shell_mod._CORRECTIONS_DONE_TEXT

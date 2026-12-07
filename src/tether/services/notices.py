@@ -33,10 +33,10 @@ __all__ = [
 #: sources. The application opens its published page; the command line names the file.
 APPARENT_E_GUIDE = "docs/how-to/apply-corrections.md"
 
-#: What the apparent-E warning says, before it names [`APPARENT_E_GUIDE`][].
+#: Why the apparent-E warning shows: its first sentence, before it points to the guide.
 APPARENT_E_TEXT = (
     "This analysis reads apparent E, which is not corrected for bleedthrough (α) or γ, "
-    "so its values cannot be compared between setups. Apply the corrections first"
+    "so its values cannot be compared between setups"
 )
 
 
@@ -72,14 +72,18 @@ def conflict_copy_warning(project_path: str | Path) -> str | None:
     )
 
 
-def apparent_e_warning() -> str:
+def apparent_e_warning(guide: str = APPARENT_E_GUIDE) -> str:
     """Return the one-line warning for an analysis of apparent E (#933, PRD §7.2).
 
-    Every population plot and every ``tether`` command that summarizes or fits the FRET
-    efficiency reads apparent E today: none applies the leakage factor α or γ. The
-    application (above each plot of apparent E, which a person cannot hide for good) and the
-    command line (``tether idealize``, ``tether batch`` when it idealizes, ``tether export
-    table`` and ``tether run`` when a step idealizes, on stderr) show this same text. It ends
-    by naming the guide, [`APPARENT_E_GUIDE`][], whose procedure leads to corrected E.
+    Every plot of E in the Analyze section and every ``tether`` command that summarizes or
+    fits E reads apparent E today: none applies the leakage factor α or γ, before or after
+    the corrections. The application shows this warning above each plot of apparent E,
+    where a person cannot hide it for good. The command line prints it on stderr from
+    ``tether idealize``, ``tether batch`` when it idealizes, ``tether export table`` and
+    ``tether run`` when a step idealizes.
+
+    The warning ends by naming ``guide``, the guide whose procedure leads to corrected E.
+    The command line names its file, [`APPARENT_E_GUIDE`][], the default. The application
+    passes the words of a link to its published page, so both say the same sentence.
     """
-    return f"{APPARENT_E_TEXT}: see {APPARENT_E_GUIDE}"
+    return f"{APPARENT_E_TEXT}. From apparent E to corrected E: see {guide}"

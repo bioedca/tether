@@ -148,50 +148,88 @@ def _step(number: int, command: str, *, idealize: bool = True):
     return SimpleNamespace(number=number, request=request)
 
 
-def _outcome(number: int, command: str, state: str = "done", *, deferred: bool = False):
-    return SimpleNamespace(number=number, command=command, state=state, deferred=deferred)
+def _outcome(
+    number: int, command: str, state: str = "done", *, deferred: bool = False, message: str = ""
+):
+    return SimpleNamespace(
+        number=number, command=command, state=state, deferred=deferred, message=message
+    )
 
 
 @pytest.mark.parametrize(
-    ("steps", "outcomes", "warns"),
+    ("step", "outcome", "warns"),
     [
-        ([_step(1, "idealize")], [_outcome(1, "idealize")], True),
-        ([_step(1, "batch")], [_outcome(1, "batch")], True),
-        ([_step(1, "batch", idealize=False)], [_outcome(1, "batch")], False),
-        ([_step(1, "batch")], [_outcome(1, "batch", deferred=True)], False),
-        ([_step(1, "idealize")], [_outcome(1, "idealize", "skipped")], False),
-        ([_step(1, "idealize")], [_outcome(1, "idealize", "failed")], False),
-        ([_step(1, "extract")], [_outcome(1, "extract")], False),
+        (_step(1, "idealize"), _outcome(1, "idealize"), True),
+        (_step(1, "batch"), _outcome(1, "batch"), True),
+        (_step(1, "batch"), _outcome(1, "batch", "failed"), True),
+        (_step(1, "batch", idealize=False), _outcome(1, "batch"), False),
+        (_step(1, "batch"), _outcome(1, "batch", deferred=True), False),
+        (_step(1, "idealize"), _outcome(1, "idealize", "skipped"), False),
+        (_step(1, "idealize"), _outcome(1, "idealize", "failed"), False),
+        (_step(1, "extract"), _outcome(1, "extract"), False),
+        (None, _outcome(1, "idealize"), False),
     ],
     ids=[
         "idealize",
         "batch",
+        "batch-failed",
         "batch-no-idealize",
         "batch-deferred",
         "skipped",
         "failed",
         "extract",
+        "unknown-step",
     ],
 )
-def test_a_recipe_warns_when_a_step_idealized(steps, outcomes, warns) -> None:
+def test_a_recipe_step_that_idealized_warns(step, outcome, warns) -> None:
+    request = None if step is None else step.request
+    assert cli._step_idealized(request, outcome) is warns
+
+
+def _fake_recipe(monkeypatch, steps, outcomes, *, then=None) -> None:
+    import tether.services.recipe as recipe_mod
+
     recipe = SimpleNamespace(steps=tuple(steps))
-    result = SimpleNamespace(steps=tuple(outcomes))
-    assert cli._recipe_idealized(recipe, result) is warns
+    run = SimpleNamespace(steps=tuple(outcomes), failed=False, stop=None, deferred=False)
+
+    def fake_run(_recipe, *, resume, progress):
+        for outcome in outcomes:
+            progress(outcome)
+        if then is not None:
+            raise then
+        return run
+
+    monkeypatch.setattr(recipe_mod, "read_recipe", lambda _p: recipe)
+    monkeypatch.setattr(recipe_mod, "run_recipe", fake_run)
 
 
 def test_run_prints_the_warning_once_after_an_idealizing_step(
     tmp_path, monkeypatch, capsys
 ) -> None:
-    import tether.services.recipe as recipe_mod
-
-    recipe = SimpleNamespace(steps=(_step(1, "idealize"), _step(2, "idealize")))
-    run = SimpleNamespace(
-        steps=(_outcome(1, "idealize"), _outcome(2, "idealize")),
-        failed=False,
-        stop=None,
-        deferred=False,
-    )
-    monkeypatch.setattr(recipe_mod, "read_recipe", lambda _p: recipe)
-    monkeypatch.setattr(recipe_mod, "run_recipe", lambda *_a, **_k: run)
+    steps = (_step(1, "idealize"), _step(2, "idealize"))
+    outcomes = (_outcome(1, "idealize"), _outcome(2, "idealize"))
+    _fake_recipe(monkeypatch, steps, outcomes)
     assert main(["run", str(tmp_path / "recipe.json")]) == 0
-    assert capsys.readouterr().err == WARNING
+    out, err = capsys.readouterr()
+    assert err == WARNING
+    assert out == "step 1/2 idealize: done\nstep 2/2 idealize: done\n"
+
+
+def test_a_run_that_stops_after_an_idealizing_step_has_warned(
+    tmp_path, monkeypatch, capsys
+) -> None:
+    # A later step that stops the run does not lose the warning: a resumed run skips the
+    # idealize step as done before, and so would never print it.
+    from tether.services.recipe import RecipeError
+
+    steps = (_step(1, "idealize"), _step(2, "extract"))
+    outcomes = (_outcome(1, "idealize"),)
+    _fake_recipe(monkeypatch, steps, outcomes, then=RecipeError("stopped"))
+    assert main(["run", str(tmp_path / "recipe.json")]) == 2
+    assert capsys.readouterr().err == WARNING + "tether run: stopped\n"
+
+
+def test_a_run_with_no_idealizing_step_does_not_warn(tmp_path, monkeypatch, capsys) -> None:
+    _fake_recipe(monkeypatch, (_step(1, "extract"),), (_outcome(1, "extract"),))
+    assert main(["run", str(tmp_path / "recipe.json")]) == 0
+    assert capsys.readouterr().err == ""

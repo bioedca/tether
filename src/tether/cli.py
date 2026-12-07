@@ -96,7 +96,7 @@ if TYPE_CHECKING:
     from tether.project.readiness import ProjectReadiness
     from tether.project.summary import CurationCounts, ProjectSummary
     from tether.services.import_movies import ImportedMovie
-    from tether.services.recipe import Recipe, RecipeRun
+    from tether.services.recipe import StepOutcome
 
 
 #: The attribute of the parsed namespace that names the extraction flags given on the
@@ -173,10 +173,10 @@ def _warn_conflict_copies(project_path: str | os.PathLike[str]) -> None:
 def _warn_apparent_e() -> None:
     """Print the apparent-E warning on stderr, after a command analyzed apparent E (#933).
 
-    The same text that the Analyze section shows above each plot of apparent E
-    ([`tether.services.notices.apparent_e_warning`][]): no command applies the leakage factor
-    α or γ to what it fits or summarizes. Advisory only: stdout and the exit code are
-    unchanged.
+    It is the sentence of [`tether.services.notices.apparent_e_warning`][], which the Analyze
+    section shows above each plot of apparent E: no command applies the leakage factor α or
+    γ to what it fits or summarizes. Here it names the guide's file, where the application
+    links its page. Advisory only: stdout and the exit code are unchanged.
     """
     from tether.services.notices import apparent_e_warning
 
@@ -1872,25 +1872,24 @@ def _print_stop(args: argparse.Namespace, stop: object) -> None:
     print(f"  continue: {_command_line('tether', 'run', args.recipe, '--resume')}", file=sys.stderr)
 
 
-def _recipe_idealized(recipe: Recipe, result: RecipeRun) -> bool:
-    """Whether a recipe run finished a step that idealizes: ``idealize``, or ``batch`` with it.
+def _step_idealized(request: object | None, outcome: StepOutcome) -> bool:
+    """Whether a step of a recipe idealized in this run, fitting states on apparent E (#933).
 
-    Such a step fitted states on apparent E (#933). A step skipped as done before ran in an
-    earlier run, which printed the warning then, and a ``batch`` whose idealization was
-    deferred fitted nothing.
+    That is an ``idealize`` step that finished, or a ``batch`` step that idealizes and was not
+    deferred, whether it finished or failed: a batch that failed may have idealized a movie
+    first. A step skipped as done before ran in an earlier run, which printed the warning
+    then.
     """
-    requests = {step.number: step.request for step in recipe.steps}
-    for outcome in result.steps:
-        request = requests.get(outcome.number)
-        if outcome.state != "done" or request is None:
-            continue
-        if outcome.command == "idealize" or (
-            outcome.command == "batch"
-            and getattr(request, "idealize", False)
-            and not outcome.deferred
-        ):
-            return True
-    return False
+    if request is None:
+        return False
+    if outcome.command == "idealize":
+        return outcome.state == "done"
+    return (
+        outcome.command == "batch"
+        and bool(getattr(request, "idealize", False))
+        and outcome.state in {"done", "failed"}
+        and not outcome.deferred
+    )
 
 
 def _run_recipe(args: argparse.Namespace) -> int:
@@ -1909,17 +1908,22 @@ def _run_recipe(args: argparse.Namespace) -> int:
                 print(line)
             return 0
         total = len(recipe.steps)
+        requests = {step.number: step.request for step in recipe.steps}
+        warned = False
 
-        def report(outcome: object) -> None:
+        def report(outcome: StepOutcome) -> None:
+            nonlocal warned
             text = f"step {outcome.number}/{total} {outcome.command}: {outcome.state}"
             print(text + (f": {outcome.message}" if outcome.message else ""))
+            # Once a run, as soon as a step idealized: a run stopped later still warned.
+            if not warned and _step_idealized(requests.get(outcome.number), outcome):
+                warned = True
+                _warn_apparent_e()
 
         result = run_recipe(recipe, resume=args.resume, progress=report)
     except RecipeError as exc:
         print(f"tether run: {exc}", file=sys.stderr)
         return 2
-    if _recipe_idealized(recipe, result):
-        _warn_apparent_e()
     if result.failed:
         resume = _command_line("tether", "run", args.recipe, "--resume")
         print(f"tether run: a step failed; fix it and continue with {resume}", file=sys.stderr)

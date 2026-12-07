@@ -250,6 +250,10 @@ _RELINK_RUNNING = "a source of the project is being linked again; wait for it to
 #: project made from imported traces.
 _NO_MOVIE_TEXT = "Not available: the project has no movie."
 
+#: What **Go to corrections** reports when the corrections stage is done (#933). The plots of
+#: the Analyze section read apparent E all the same.
+_CORRECTIONS_DONE_TEXT = "The corrections are done. The Analyze plots still read apparent E."
+
 # Initial acquisition treats the same host/user/PID as one identity. Separate shells
 # in one QApplication therefore need an additional process-local ownership boundary
 # or they can both become writable before retained-session refresh takes over.
@@ -1532,18 +1536,24 @@ class TetherShell:
     def go_to_corrections(self) -> str:
         """Open Curate and correct, where the corrections are made (#933).
 
-        This is **Go to corrections** on the Analyze section's apparent-E warning. The status
-        bar then names the next step of the corrections stage of the readiness record, when
-        one is left, which is the step ``tether status`` gives once the stages before it are
-        done. Return the id of the section that shows.
+        This is **Go to corrections** on the Analyze section's apparent-E warning. It reads
+        the readiness record again, so a correction made since the last read counts. The
+        status bar then names the next step of the corrections stage, when one is left,
+        which is the step ``tether status`` gives once the stages before it are done. When
+        the corrections are done, it says so. Return the id of the section that shows.
         """
+        readiness = self.refresh_readiness()
         self.set_section(CURATE_SECTION)
-        action = ""
-        if self._readiness is not None:
-            with suppress(AttributeError, KeyError):
-                action = self._readiness.stage("corrections").action
-        if action:
-            self._status(f"Next correction step: {action}")
+        if readiness is None:
+            return CURATE_SECTION
+        try:
+            stage = readiness.stage("corrections")
+        except (AttributeError, KeyError):
+            return CURATE_SECTION
+        if stage.action:
+            self._status(f"Next correction step: {stage.action}")
+        elif stage.state.done:
+            self._status(_CORRECTIONS_DONE_TEXT)
         return CURATE_SECTION
 
     def require(
