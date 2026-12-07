@@ -87,6 +87,8 @@ __all__ = [
     "BatchLog",
     "BatchProgress",
     "TextProgress",
+    "ProjectReplacedError",
+    "refuse_replaced_project",
     "run_batch",
     "run_batch_into",
 ]
@@ -1987,6 +1989,52 @@ def _do_idealize(
 # --- Every movie into one project (--into, #1151) ----------------------------
 
 
+class ProjectReplacedError(RuntimeError):
+    """The project at a run's path is no longer the one the run wrote into (#1777).
+
+    Raised by [`refuse_replaced_project`][] when a run that puts several movies into one
+    project finds, before its next append, that the file at the path no longer holds a
+    movie the run itself put there or found there: another writer replaced the project,
+    or removed it, between two of the run's writes.
+    """
+
+
+def refuse_replaced_project(project: Path, movie_id: str) -> None:
+    """Refuse ``project`` unless it still holds the movie ``movie_id`` (#1777).
+
+    A run that writes several movies into one project (``tether batch --into``,
+    ``tether deeplasi-import``, the Deep-LASI wizard's one-project layout) takes the
+    project's writer lock again for each append, so another authorized writer may
+    replace the file between two of them. Each publish replaces the file, so its inode
+    cannot tell the run's own project from a replacement; a movie id can, because each
+    is drawn at random when the movie is first written. ``movie_id`` is the first
+    movie the run put into ``project`` or found in it. The caller holds the writer lock,
+    so the answer holds until the append publishes.
+
+    Raises
+    ------
+    ProjectReplacedError
+        If ``project`` is not there, or holds no movie ``movie_id``. The message names
+        the path.
+    """
+    import h5py  # noqa: PLC0415
+
+    from tether.io.schema import TABLE  # noqa: PLC0415
+
+    if not os.path.lexists(project):
+        raise ProjectReplacedError(
+            f"{project} is no longer there; this run wrote movie {movie_id!r} into it, "
+            "so nothing more is appended"
+        )
+    with h5py.File(project, "r") as f:
+        ids = {_as_text(v) for v in f["movies"][TABLE]["movie_id"]}
+    if movie_id not in ids:
+        raise ProjectReplacedError(
+            f"{project} was replaced by another project since this run wrote movie "
+            f"{movie_id!r} into it; nothing is appended to the replacement"
+        )
+
+
 def run_batch_into(
     jobs: Sequence[MovieJob],
     project: str | Path,
@@ -2102,6 +2150,9 @@ def run_batch_into(
         donor_sides: list[dict[str, Any] | None] = []
         stamp_safe = True
         total = len(jobs)
+        # The first movie this run put into the project or found there: each later append
+        # refuses a project that no longer holds it (#1777).
+        anchor: str | None = None
         for index, job in enumerate(jobs, start=1):
             if progress is not None:
                 with contextlib.suppress(Exception):
@@ -2117,8 +2168,10 @@ def run_batch_into(
                     options=extract_options,
                     create=_extract,
                     append=_append,
+                    anchor=anchor,
                 )
                 stamp_safe = stamp_safe and rec.canonical_write_safe
+                anchor = anchor if anchor is not None else movie_id
             except Exception as exc:  # a log-sink / infra failure must not kill the queue
                 _safe_event(
                     log, movie=job.label, stage="batch", status=STATUS_FAILED, error=str(exc)
@@ -2275,10 +2328,14 @@ def _do_append(
     options: Any,
     create: Callable[..., Any],
     append: Callable[..., Any],
+    anchor: str | None = None,
 ) -> str | None:
     """Run (or skip) one movie's extract stage into ``project``; return its ``movie_id``.
 
-    ``None`` means the movie is not in the project (its extract stage failed).
+    ``None`` means the movie is not in the project (its extract stage failed). ``anchor``
+    is the first movie the run put into the project or found there; once it is set the
+    project is never created again, and the append under the writer lock refuses a
+    project that no longer holds it ([`refuse_replaced_project`][], #1777).
     """
     refused = _refused_reader(job)  # before the project is read, as in _do_extract
     if refused is not None:
@@ -2295,7 +2352,7 @@ def _do_append(
     if existing is not None:
         return _skip_present(rec, project, existing)
     refuse = policy == POLICY_FAIL
-    creating = not os.path.lexists(project)
+    creating = anchor is None and not os.path.lexists(project)
     try:
         if creating:
             # A new path is published only while it is still absent, so no lock is
@@ -2319,6 +2376,8 @@ def _do_append(
                 # The append itself marks the project stages unfinished, in the publish
                 # that adds the movie (#1243).
                 guard()
+                if anchor is not None:
+                    refuse_replaced_project(project, anchor)
                 _assert_output_not_newer(project)
                 existing = _read_movie_match(project, job.movie_path, job.acceptor_path)
                 if existing is None:
