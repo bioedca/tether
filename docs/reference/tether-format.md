@@ -1385,11 +1385,17 @@ Its `by`, `actor` and `timestamp` say who confirmed the version and when.
   `/settings/approvals`, step `alpha.confirm`, with the condition as its subject
   (`(unassigned)` for an empty `condition_id`). Both rows are written in one write.
 - **The correction state.** The factor of a condition is missing while its latest version is
-  absent or not confirmed. A missing factor keeps the project in `BLEEDTHROUGH_REQUIRED`. Once
-  no condition of the molecules has a missing factor, a confirmation in
-  `BLEEDTHROUGH_REQUIRED` moves the state to `GAMMA_REVIEW`. From `CALIBRATION_STALE`,
-  `calculate_again` moves it to `BLEEDTHROUGH_REQUIRED` while a factor is missing, otherwise to
-  `GAMMA_REVIEW`.
+  absent or not confirmed. In `BLEEDTHROUGH_REQUIRED`, a confirmation moves the state to
+  `GAMMA_REVIEW` only once no condition of the molecules has a missing factor. From
+  `CALIBRATION_STALE`, `calculate_again` moves it to `BLEEDTHROUGH_REQUIRED` while a factor is
+  missing, otherwise to `GAMMA_REVIEW`.
+- **Where the record does not decide.** A project that starts in `GAMMA_REVIEW` under the
+  start-state rule above can have a missing factor. Any leakage, γ or correction pass before
+  the first transition gives that start. No edge leads from there to
+  `BLEEDTHROUGH_REQUIRED`. The guards of the state machine read the values that the caller
+  passes, not this record, and approval does not read it yet
+  ([#1761](https://github.com/bioedca/tether/issues/1761)). A correction version that holds the
+  factor records is [#929](https://github.com/bioedca/tether/issues/929).
 - **After approval.** A write is refused in `CALIBRATION_APPROVED`. In `CORRECTED_REVIEW` and
   `ANALYSIS_READY` it is the evidence-change event, and the state becomes `CALIBRATION_STALE`.
   In `GAMMA_REVIEW` and `CALIBRATION_BLOCKED` a new version must be confirmed in the same write.

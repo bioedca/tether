@@ -30,8 +30,9 @@ step ``alpha.confirm`` with the condition as its subject and the evidence of its
 ([`tether.project.approvals`][]), written in the same write as the ``confirm`` row.
 
 **The correction state (#925).** The factor of a condition is *missing* while its latest
-version is absent or not confirmed ([`missing_leakage_factors`][]), and a missing factor keeps
-the project in BLEEDTHROUGH_REQUIRED:
+version is absent or not confirmed ([`missing_leakage_factors`][]). When this module sends
+*confirm bleedthrough factor* or *calculate again*, their guard reads the record: a missing
+factor holds the project in BLEEDTHROUGH_REQUIRED and leads CALIBRATION_STALE back there.
 
 * A confirmation in BLEEDTHROUGH_REQUIRED sends *confirm bleedthrough factor* (to
   GAMMA_REVIEW) after the write, once no condition of the project has a missing factor. A
@@ -41,9 +42,19 @@ the project in BLEEDTHROUGH_REQUIRED:
 * A write after approval changes the frozen evidence. It is refused in CALIBRATION_APPROVED;
   in CORRECTED_REVIEW and ANALYSIS_READY it sends the evidence-change event before the
   write, so the state is CALIBRATION_STALE.
-* In GAMMA_REVIEW and CALIBRATION_BLOCKED γ is reviewed after a confirmed α, and G03 has no
-  edge back to BLEEDTHROUGH_REQUIRED. A new version there must be confirmed in the same write,
-  and a version set without its confirmation is refused.
+* G03 has no edge from GAMMA_REVIEW or CALIBRATION_BLOCKED back to BLEEDTHROUGH_REQUIRED. A
+  new version there must be confirmed in the same write, and a version set without its
+  confirmation is refused.
+
+The record does not decide every state. A scope with no transition starts in GAMMA_REVIEW when
+the project holds ``/settings/leakage``, ``/settings/gamma`` or ``/settings/correction``
+(ADR-0131 §6), so any leakage, γ or correction pass that runs before the first transition gives
+that start, also one that withheld α. Such a project can have a missing factor, and G03 has no
+edge from GAMMA_REVIEW to BLEEDTHROUGH_REQUIRED. The guards of
+[`send_event`][tether.project.correction_states.send_event] read the values that the caller
+passes, not this record (ADR-0131 §2): *confirm bleedthrough factor* sent by another caller,
+and *approve*, whose guard is γ alone, do not read it (#1761). An approval that writes a
+correction version holding the factor records is #929.
 
 The record does not apply a factor and changes no formula. ``/molecules.alpha`` keeps the value
 that the leakage pass or a manual override gave it, and the leakage correction of PRD
@@ -291,7 +302,10 @@ def missing_leakage_factors(path: str | Path) -> list[str]:
     """Return the conditions whose factor is missing, in ``/molecules`` order (a read).
 
     A factor is missing for a condition of the molecules when its latest version is absent or
-    not confirmed. While this list is not empty the project stays in BLEEDTHROUGH_REQUIRED.
+    not confirmed. While this list is not empty, a confirmation through this module sends no
+    *confirm bleedthrough factor* and [`calculate_again`][] goes to BLEEDTHROUGH_REQUIRED. It is
+    a read and moves no state: a project in another state can have a missing factor (module
+    docstring).
     """
     latest = current_leakage_factors(path)
     return [c for c in _conditions(path) if c not in latest or not latest[c].confirmed]
@@ -601,8 +615,8 @@ def _before_write(
         )
     ):
         raise cs.CorrectionTransitionError(
-            f"in {state} γ is reviewed after a confirmed bleedthrough factor, and G03 has no "
-            "way back to BLEEDTHROUGH_REQUIRED; set the new factor and confirm it in one step"
+            f"G03 has no way from {state} back to BLEEDTHROUGH_REQUIRED, so a new bleedthrough "
+            "factor cannot wait there unconfirmed; set the new factor and confirm it in one step"
         )
     if state is cs.CorrectionState.CORRECTED_REVIEW:
         cs.send_event(project, cs.CorrectionEvent.CALIBRATION_EVIDENCE_CHANGES, actor, note=note)

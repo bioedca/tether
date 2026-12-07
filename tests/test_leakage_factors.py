@@ -8,7 +8,9 @@ Locks the acceptance criteria of #926:
   confirmed it and when, stored as additive data under ``/settings`` (no schema change);
 * a factor with no source, or outside ``[0, LEAKAGE_CEILING]``, cannot be confirmed;
 * a change of a confirmed factor makes a new version, and the old version stays readable;
-* a missing factor gives the state BLEEDTHROUGH_REQUIRED through the correction states (#925);
+* through the correction states (#925), a missing factor holds BLEEDTHROUGH_REQUIRED and leads
+  CALIBRATION_STALE back to it; a factor confirmed in a project that starts in GAMMA_REVIEW
+  leaves it there;
 * the symbol is α and no formula changes: the record leaves the stored factors as they were.
 
 Headless; runs in the base CI matrix. No frozen oracle or tolerance is touched.
@@ -532,11 +534,14 @@ def test_a_project_that_opens_in_gamma_review_takes_a_confirmed_factor(
     path = tmp_path / "old.tether"
     _store(path, [A])
     with h5py.File(path, "r+") as f:
-        f["settings"].create_group("leakage").attrs["alpha"] = 0.09  # a pass from before #926
+        f["settings"].create_group("leakage").attrs["alpha"] = 0.09  # a pass, no transition yet
     proj = Project.open(path)
     proj.acquire_lock()
     try:
         assert _state(proj) is S.GAMMA_REVIEW
+        assert lf.missing_leakage_factors(proj.path) == [A]  # missing, and still GAMMA_REVIEW
+        with pytest.raises(cs.CorrectionTransitionError, match="confirm it in one step"):
+            _set(proj, source=lf.SOURCE_ESTIMATED, reference="tail")
         factor = _confirmed(proj, report, source=lf.SOURCE_ESTIMATED, reference="tail")
         assert factor.confirmed and _state(proj) is S.GAMMA_REVIEW
     finally:
