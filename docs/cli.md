@@ -1815,8 +1815,8 @@ not on that list goes out as class `0`, and Tether counts these molecules in its
 - `1`: the write failed.
 - `2`: Tether refused before any write. The project cannot be found or does not open as a
   project, or the file exists and `--overwrite` is not given. Or the file is a `.tether` project,
-  which Tether never writes into, even with `--overwrite`. Or a `molecule_key` is not in the
-  project, or the project has no molecules.
+  even with `--overwrite`. Or a `molecule_key` is not in the project, or the project has no
+  molecules.
 
 ### Example — hand off a project
 

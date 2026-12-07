@@ -346,8 +346,9 @@ def run_return_leg(request: ReturnLegRequest) -> ReturnLegResult:
 
     With ``apply`` the command opens the project, takes its writer lock, reads the return
     leg again under the lock and writes through the handle with
-    [`apply_return_leg`][], so another writer can neither change the project between the
-    read and the write nor take the lock over during the write.
+    [`apply_return_leg`][], so each write is refused once another writer has taken the
+    lock over. An idealization written before a later write is refused stays in the
+    project.
     """
     from tether.project.core import Project  # noqa: PLC0415
     from tether.project.lock import LockError  # noqa: PLC0415
