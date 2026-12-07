@@ -2697,7 +2697,7 @@ commands read apparent E:
 - `tether idealize`, when it fits or refits a model,
 - `tether batch`, when it idealizes a movie,
 - `tether export table`, which writes the apparent-E summary,
-- `tether run`, when a step of the recipe idealizes in this run.
+- `tether run`, when a step of the recipe fits a model in this run.
 
 Apparent E is not corrected for bleedthrough and γ, so its values cannot be compared between
 setups. After it finishes, each of these commands adds one warning line to stderr:
@@ -2714,10 +2714,18 @@ nothing, such as `tether idealize --stale-only` with no stale model, prints no w
 idealization that finished carries `"analysis_mode": "apparent"`. A skipped, failed or deferred
 idealization fitted nothing in that run, so its record has no mode.
 
-`tether run` prints the warning once, as soon as a step that idealizes ends. That is an
-`idealize` step that finished, or a `batch` step that idealizes and was not deferred. A failed
-`batch` step counts, because it may have idealized a movie before it failed. A step skipped as
-done before does not count: the run that did it printed the warning.
+`tether run` prints the warning once, as soon as a step ends that fitted a model in this run.
+That is an `idealize` step that fitted or refit a model, or a `batch` step that idealized a
+movie. Such a step counts also when it failed after the fit. For example, its checkpoint could
+not be written, or another movie of the batch failed.
+
+A step that fitted nothing does not count, such as an `idealize` step with `stale_only` that
+found no stale model. Nor does a step whose command failed, just as a `tether idealize` that
+fails prints none. A step skipped as done before does not count either: the run that did it
+printed the warning.
+
+If stderr cannot take the warning line, `tether run` ignores the error. The recipe goes on with
+its next step, and its exit code does not change.
 
 The Analyze section of the application shows the same sentence above each plot of apparent E,
 after the corrections too. It links the guide where the command line names its file. Its
