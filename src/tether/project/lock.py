@@ -1069,6 +1069,28 @@ def _blocking_identity_record(project_path: str | Path) -> _IdentityRecord | Non
     return record if _identity_record_is_live(record) else None
 
 
+class _FileReplacedError(Exception):
+    """The file a claim resolved was replaced while the claim waited for its guard (#1722)."""
+
+
+def _check_not_replaced(project_path: str | Path, rp: Path | None) -> None:
+    """Raise `_FileReplacedError` unless ``project_path`` still names the file of ``rp``.
+
+    A claim resolves the file's identity when it takes the identity guard, before it
+    waits for the ``<file>.lock`` guard. A guarded publish replaces the file while it
+    holds that guard ([`holding`][]), so a claim that waited there would record the
+    old inode, and the new one could be claimed through a hard link. The caller holds
+    the ``<file>.lock`` guard, so no guarded publish can replace the file after this.
+    """
+    identity = file_identity(project_path)
+    if (None if identity is None else _identity_record_path(identity)) != rp:
+        raise _FileReplacedError(os.fspath(project_path))
+
+
+#: How many times a claim starts again because the file was replaced while it waited.
+_REPLACED_CLAIM_ATTEMPTS = 5
+
+
 @contextmanager
 def _identity_guard(project_path: str | Path, *, claim: bool) -> Iterator[Path | None]:
     """Hold the per-user identity guard; yield this file's record path, or ``None``.
@@ -1302,7 +1324,34 @@ def _claim(
     (ADR-0112). A record from this spelling hands its taken-over names on to the new
     claim, so a renewed claim still releases them. ``prior`` is the ousted owner, for
     [`steal_lock`][].
+
+    A claim that waited for ``<file>.lock`` across a guarded replace starts again, so
+    the record names the file the path points to now (#1722); a file replaced on every
+    attempt is refused with [`LockedError`][].
     """
+    for _attempt in range(_REPLACED_CLAIM_ATTEMPTS):
+        with suppress(_FileReplacedError):
+            return _claim_once(
+                project_path,
+                identity=identity,
+                timeout_s=timeout_s,
+                steal=steal,
+                allow_existing_owner=allow_existing_owner,
+                now=now,
+            )
+    raise LockedError(None, path=lock_path(project_path))
+
+
+def _claim_once(
+    project_path: str | Path,
+    *,
+    identity: LockIdentity,
+    timeout_s: float,
+    steal: bool,
+    allow_existing_owner: bool,
+    now: datetime | None,
+) -> tuple[LockInfo, LockInfo | None]:
+    """One attempt of `_claim`; raises `_FileReplacedError` before any write."""
     lp = lock_path(project_path)
     with _identity_guard(project_path, claim=True) as rp:
         record = _read_identity_record(rp) if rp is not None else None
@@ -1316,6 +1365,7 @@ def _claim(
             assert record is not None
             raise _identity_locked_error(record, timeout_s=timeout_s, now=now)
         with _lifecycle_guard(lp):
+            _check_not_replaced(project_path, rp)
             prior, _corrupt = _read_tolerant(lp)
             info = _acquire_without_guard(
                 lp,
@@ -1807,10 +1857,31 @@ def recover_lock(
     writable under the returned lock:
     [`Project.record_lock_takeover`][tether.project.core.Project.record_lock_takeover]
     (#1099, ADR-0121). This function never writes the ``.tether`` itself.
+
+    A recovery that waited for ``<file>.lock`` across a guarded replace starts again,
+    as a claim does, so the identity record names the file the path points to now
+    (#1722); a file replaced on every attempt raises [`LockedError`][].
     """
     if expected.action is RecoveryAction.NONE:
         raise LockedError(expected.owner, corrupt=expected.corrupt, path=lock_path(project_path))
     identity = identity if identity is not None else local_identity()
+    for _attempt in range(_REPLACED_CLAIM_ATTEMPTS):
+        with suppress(_FileReplacedError):
+            return _recover_once(
+                project_path, expected, identity=identity, timeout_s=timeout_s, now=now
+            )
+    raise LockedError(None, path=lock_path(project_path))
+
+
+def _recover_once(
+    project_path: str | Path,
+    expected: LockRecovery,
+    *,
+    identity: LockIdentity,
+    timeout_s: float,
+    now: datetime | None,
+) -> tuple[LockInfo, LockInfo | None]:
+    """One attempt of `recover_lock`; raises `_FileReplacedError` before any write."""
     lp = lock_path(project_path)
     # The identity guard comes before the sidecar guard, as in every claim (ADR-0112).
     with (
@@ -1832,6 +1903,7 @@ def recover_lock(
             order = {os.path.normcase(os.path.abspath(path)): path for path in (lp, judged)}
             for key in sorted(order):
                 guards.enter_context(_lifecycle_guard(order[key]))
+            _check_not_replaced(project_path, rp)
             if alias:
                 assert record is not None
                 # Judge the holder's lock, unless this name carries a lock of its

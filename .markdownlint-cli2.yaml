@@ -33,6 +33,11 @@ config:
   # README, the docs home page and the wiki open with a logo block, and the pull-request
   # template opens with a comment, so the first line is not always the top heading.
   MD041: false
+  # A callout (`!!! note`, `!!! warning`, #186) indents its paragraphs by four spaces. The
+  # linter reads Markdown as CommonMark, which has no callouts: the first paragraph joins the
+  # `!!!` line, and each paragraph after a blank line is an indented code block. This rule
+  # would then flag every callout of two paragraphs on a page with a fenced code block.
+  MD046: false
   # Emphasis uses "*" (every emphasis in the corpus on 2026-11-16 but 4).
   MD049:
     style: asterisk

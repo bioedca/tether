@@ -924,6 +924,11 @@ class TetherShell:
         self._active_conditions_dialog: Any | None = None
         # The summary of the last correction pass (#360), shown non-modal, or None.
         self._correction_summary: Any | None = None
+        # The total correction failure the open project records (#361), as last read, the
+        # (project, failure) the user declined, and the open manual α and γ dialog.
+        self._correction_failure: Any | None = None
+        self._failure_declined: tuple[Path, str] | None = None
+        self._manual_factor_dialog: Any | None = None
         # A fit abandoned by shell close remains a writer until its Future settles.
         # Keep that Future separate from the visible idealization state so the
         # nonce-safe release timer waits for the writer and retries teardown errors.
@@ -1041,6 +1046,50 @@ class TetherShell:
         self._conflict_copy_banner.setTextFormat(QtCore.Qt.TextFormat.PlainText)
         self._conflict_copy_banner.setProperty("tetherRole", "caution")
         self._conflict_copy_banner.hide()
+        # The total-correction-failure banner (#361, PRD §7.2): a non-blocking warning with
+        # its two recovery actions, never a dialog. It is a widget of its own in the same
+        # column as the read-only banner, so both can show at once and never overlap.
+        self._failure_banner = QtWidgets.QWidget()
+        self._failure_banner.setObjectName("correction-failure-banner")
+        failure_column = QtWidgets.QVBoxLayout(self._failure_banner)
+        failure_column.setContentsMargins(0, 0, 0, 0)
+        self._failure_text = QtWidgets.QLabel()
+        self._failure_text.setWordWrap(True)
+        self._failure_text.setTextFormat(QtCore.Qt.TextFormat.PlainText)
+        self._failure_text.setProperty("tetherRole", "caution")
+        failure_column.addWidget(self._failure_text)
+        self._donor_only_button = QtWidgets.QPushButton("Load a donor-only sample…")
+        self._donor_only_button.setAccessibleName("Load a donor-only sample")
+        self._donor_only_button.setToolTip(
+            "Add the movies of a donor-only sample to the Import list of Prepare. Each "
+            "file name needs Cy3_only set off by underscores or spaces, as in "
+            "WCBN_Cy3_only_001.tif. Extract it with donor-anchored colocalization."
+        )
+        self._donor_only_button.clicked.connect(lambda: self.load_donor_only_sample())
+        self._manual_factor_button = QtWidgets.QPushButton("Enter α and γ…")
+        self._manual_factor_button.setAccessibleName("Enter a manual α and γ")
+        self._manual_factor_button.setToolTip(
+            "Enter a leakage factor α and a γ for one condition, with their source. Its "
+            "molecules are then corrected and marked manual."
+        )
+        self._manual_factor_button.clicked.connect(lambda: self.show_manual_factor_dialog())
+        self._keep_apparent_button = QtWidgets.QPushButton("Keep apparent E")
+        self._keep_apparent_button.setAccessibleName("Keep apparent E and hide the banner")
+        self._keep_apparent_button.setToolTip(
+            "Decline both: the project stays in apparent E as it is, and nothing is written."
+        )
+        self._keep_apparent_button.clicked.connect(lambda: self.keep_apparent_e())
+        failure_actions = QtWidgets.QHBoxLayout()
+        failure_actions.addWidget(self._donor_only_button)
+        failure_actions.addWidget(self._manual_factor_button)
+        failure_actions.addWidget(self._keep_apparent_button)
+        failure_actions.addStretch(1)
+        failure_column.addLayout(failure_actions)
+        self._failure_banner.hide()
+        # Off without a writable, idle session or with nothing to recover from (G03).
+        self._manual_factor_gate = self.require(
+            self._manual_factor_button, PROJECT_OPEN, rule=self._manual_factors_unavailable
+        )
         # The banner's lock actions (#626), shown only when the lock allows one.
         self._recover_button = QtWidgets.QPushButton("Recover")
         self._recover_button.setAccessibleName("Recover the project lock")
@@ -1080,6 +1129,7 @@ class TetherShell:
         lock_actions.addStretch(1)
         vbox.addLayout(lock_actions)
         vbox.addWidget(self._conflict_copy_banner)
+        vbox.addWidget(self._failure_banner)
         vbox.addWidget(molecules_title)
         vbox.addWidget(self._molecule_view.header)
         vbox.addWidget(self._molecule_view.filter_box)
@@ -1565,8 +1615,10 @@ class TetherShell:
     def _sync_guided(self) -> None:
         """Show the next step of the readiness record on the section bar (#897).
 
-        The gated controls (#898) follow the same record.
+        The gated controls (#898) follow the same record, and so does the banner of a
+        total correction failure (#361).
         """
+        self.sync_correction_failure_banner()
         for gate in self._requirement_gates:
             gate.update(self._readiness)
         step = guided_step(self._readiness, self._sections)
@@ -3536,6 +3588,7 @@ class TetherShell:
         self._act_import.setEnabled(enabled)
         self._act_validate_conditions.setEnabled(enabled)
         self._act_import_deeplasi.setEnabled(self._idealize_future is None)
+        self._manual_factor_gate.recheck()
 
     def _idealization_blocks_write(self, feature: str) -> bool:
         """Report and reject a source-project mutation while another writer owns HDF5.
@@ -3798,6 +3851,9 @@ class TetherShell:
         self._reset_store_docks()
         self._close_generation_page()
         self._close_correction_summary()
+        self._close_manual_factor_dialog()
+        # A failure the user declined shows again once a project is opened, the same one too.
+        self._failure_declined = None
         # The project being replaced keeps the molecule it shows now (#628).
         self._remember_position()
         self._project_path = Path(proj_path)
@@ -4331,6 +4387,8 @@ class TetherShell:
         self._conditions = None
         self._reset_store_docks()
         self._close_correction_summary()
+        self._close_manual_factor_dialog()
+        self._failure_declined = None
         self._project_path = None
         self._analysis_section.set_project(None)
         self._import_page.set_project(None, None)
@@ -4963,19 +5021,25 @@ class TetherShell:
         """
         from tether.services.corrections import pass_refusal
 
+        reason = self._correction_write_unavailable()
+        if reason is not None or self._curation_project is None:
+            return reason
+        try:
+            return pass_refusal(self._curation_project.path)
+        except Exception as exc:  # noqa: BLE001 - a state that cannot be read refuses the pass
+            return f"the correction state could not be read: {exc}"
+
+    def _correction_write_unavailable(self) -> str | None:
+        """Why no correction write can start now: a busy or browse-only session, else ``None``."""
         if self._idealize_future is not None:
             return "a background task is running; wait for it to finish"
         if self._import_page.writing:
             return _RELINK_RUNNING
-        project = self._curation_project
-        if project is None:
+        if self._curation_project is None:
             reason = self._curation_read_only_reason or "load a writable project first"
             prefix = "project is read-only: " if self._curation_read_only_reason else ""
             return f"{prefix}{reason}"
-        try:
-            return pass_refusal(project.path)
-        except Exception as exc:  # noqa: BLE001 - a state that cannot be read refuses the pass
-            return f"the correction state could not be read: {exc}"
+        return None
 
     def sync_correction_controls(self) -> None:
         """Enable **Run correction pass…** from the correction state, with the reason if not.
@@ -5057,7 +5121,7 @@ class TetherShell:
 
     def _finish_correction_pass(self, outcome: TaskOutcome) -> None:
         """Apply a finished correction pass on the main thread: show it, or say why not."""
-        from tether.gui.corrections import BANNER_FAILURE, CorrectionSummaryDialog
+        from tether.gui.corrections import BANNER_FAILURE
         from tether.gui.messages import Level
         from tether.gui.tasks import TaskState
 
@@ -5072,12 +5136,9 @@ class TetherShell:
             return
         self._queue_readiness_refresh()
         self._queue_states_refresh()  # a changed correction method makes a fit stale (#1423)
+        self.sync_correction_failure_banner()
         result = outcome.value
-        if self._correction_summary is not None:
-            self._correction_summary.close()
-        summary = CorrectionSummaryDialog(result, parent=self._window)
-        self._correction_summary = summary
-        summary.show()
+        summary = self._show_correction_summary(result)
         s = result.summary
         line = (
             f"Correction pass: {s.n_corrected + s.n_manual} of {s.n_molecules} molecules "
@@ -5087,6 +5148,16 @@ class TetherShell:
             self._status(f"{line}. {summary.banner.text()}", Level.WARNING)
         else:
             self._status(line)
+
+    def _show_correction_summary(self, result: CorrectionPassResult) -> Any:
+        """Show the summary of a finished pass in place of the last one, and return it."""
+        from tether.gui.corrections import CorrectionSummaryDialog
+
+        self._close_correction_summary()
+        summary = CorrectionSummaryDialog(result, parent=self._window)
+        self._correction_summary = summary
+        summary.show()
+        return summary
 
     def _correction_pass_dialog(self) -> None:  # pragma: no cover - interactive dialog
         """Menu entry: ask whether to keep apparent E by choice, then run the pass."""
@@ -5107,6 +5178,338 @@ class TetherShell:
             self._status("Correction pass cancelled")
             return
         self.run_correction_pass(apparent_e_only=only.isChecked())
+
+    # --- a total correction failure and its recovery (§7.2, #361) --------------
+
+    @property
+    def correction_failure_banner(self) -> QtWidgets.QWidget:
+        """The Browser banner of a total correction failure (#361).
+
+        [`sync_correction_failure_banner`][] shows it while the open project records one
+        ([`correction_failure`][tether.services.corrections.correction_failure]), with its
+        text and its two recovery actions ([`correction_failure_actions`][]). It never
+        blocks the window, and it is a widget of its own beside the
+        [`read_only_banner`][], so both can show at once.
+        """
+        return self._failure_banner
+
+    @property
+    def correction_failure_text(self) -> QtWidgets.QLabel:
+        """The text of [`correction_failure_banner`][]."""
+        return self._failure_text
+
+    @property
+    def correction_failure_actions(self) -> tuple[QtWidgets.QPushButton, QtWidgets.QPushButton]:
+        """The two recovery actions: **Load a donor-only sample…** and **Enter α and γ…**."""
+        return (self._donor_only_button, self._manual_factor_button)
+
+    @property
+    def keep_apparent_e_button(self) -> QtWidgets.QPushButton:
+        """**Keep apparent E**, which declines both actions ([`keep_apparent_e`][])."""
+        return self._keep_apparent_button
+
+    @property
+    def correction_failure(self) -> Any | None:
+        """The [`CorrectionFailure`][tether.services.corrections.CorrectionFailure] last read.
+
+        ``None`` when no project is open, or it records no failure, or it could not be read.
+        """
+        return self._correction_failure
+
+    @property
+    def manual_factor_dialog(self) -> Any | None:
+        """The open manual α and γ dialog, or ``None``.
+
+        A [`ManualFactorDialog`][tether.gui.corrections.ManualFactorDialog].
+        """
+        return self._manual_factor_dialog
+
+    def sync_correction_failure_banner(self) -> None:
+        """Show the banner for the failure the open project records, or hide it.
+
+        A read with no lock, so a browse-only window shows it too (its manual entry is off).
+        It runs with each read of the readiness, and right after a correction write. A failure
+        the user declined stays hidden until the project records another one, or until the
+        project is closed or opened again.
+        """
+        from tether.gui.corrections import failure_banner_text
+        from tether.services.corrections import correction_failure
+
+        failure = None
+        path = self._project_path
+        if path is not None:
+            try:
+                failure = correction_failure(path)
+            except Exception:  # noqa: BLE001 - a store that cannot be read shows no banner
+                failure = None
+        self._correction_failure = failure
+        if failure is None or (path, failure.key) == self._failure_declined:
+            self._failure_text.clear()
+            self._failure_text.setAccessibleName("")
+            self._failure_banner.hide()
+        else:
+            text = failure_banner_text(failure)
+            self._failure_text.setText(text)
+            # The accessible name replaces the shown text for a screen reader.
+            self._failure_text.setAccessibleName(f"Correction failure: {text}")
+            self._failure_banner.show()
+        self._manual_factor_gate.recheck()
+
+    def keep_apparent_e(self) -> bool:
+        """Decline both recovery actions: hide the banner and write nothing (#361).
+
+        The project stays as it is, in its correction state. A condition that failed keeps
+        the method ``apparent-E (corrections unavailable)`` its molecules carry. In
+        CALIBRATION_BLOCKED, which shows the banner when no condition failed too, each
+        molecule keeps the method it carries, and the status says so. Returns whether a
+        shown failure was declined.
+        """
+        failure, path = self._correction_failure, self._project_path
+        if failure is None or path is None:
+            return False
+        self._failure_declined = (path, failure.key)
+        self.sync_correction_failure_banner()
+        if failure.conditions:
+            self._status(
+                "Kept apparent E: no factor was applied, and the project is as it was. "
+                "Apparent-E analysis stays possible."
+            )
+        else:
+            self._status(
+                "Declined: no factor was applied, and the project is as it was, in the "
+                f"correction state {failure.state}. Apparent-E analysis stays possible."
+            )
+        return True
+
+    def load_donor_only_sample(self, paths: Any | None = None) -> bool:
+        """Recovery action: add the movies of a donor-only sample to Prepare's Import list.
+
+        Without ``paths`` it asks for the movies, and returns whether their read started. Only
+        a movie whose file name carries the donor-only marker (``Cy3_only``, set off by
+        underscores or spaces) is added, since Tether reads any other as a FRET or
+        acceptor-only movie; the others are named in a warning. When one is added, it opens
+        Prepare, where the Import dock's worker reads the movies. Tether does not estimate α
+        from the sample itself: the α measured on it comes back through **Enter α and γ…**
+        with the sample as its source. It writes nothing to the open project, and it is open
+        in a browse-only window too.
+        """
+        from tether.gui.messages import Level
+        from tether.services.corrections import donor_only_dye
+
+        if paths is None:
+            paths = self._ask_donor_only_movies()
+        files = [Path(p) for p in paths]
+        if not files:
+            self._status("Load a donor-only sample: no movie chosen")
+            return False
+        marked = [f for f in files if donor_only_dye(f.name)]
+        unmarked = [f.name for f in files if not donor_only_dye(f.name)]
+        started = False
+        if marked:
+            if PREPARE_SECTION in self._sections.visible_ids:
+                self.set_section(PREPARE_SECTION)
+            started = self._import_page.add_movies(marked)
+        if started:
+            self._status(
+                f"Load a donor-only sample: reading {len(marked)} movie(s) into the Import "
+                "list. Once they are listed, extract them into a project of their own with "
+                "donor-anchored colocalization, then enter the α measured on them under "
+                "Enter α and γ."
+            )
+        if unmarked:
+            self._status(
+                f"Load a donor-only sample: not added: {', '.join(unmarked)}. A donor-only "
+                "movie needs the donor-only marker Cy3_only in its file name, set off by "
+                "underscores or spaces (as in WCBN_Cy3_only_001.tif); rename it and load it "
+                "again.",
+                Level.WARNING,
+            )
+        return started
+
+    def _ask_donor_only_movies(self) -> list[str]:  # pragma: no cover - interactive dialog
+        """Ask for the movies of a donor-only sample."""
+        from pyqtgraph.Qt import QtWidgets
+
+        from tether.services.movies import movie_file_suffixes
+
+        suffixes = " ".join(f"*{s}" for s in movie_file_suffixes())
+        paths, _ = QtWidgets.QFileDialog.getOpenFileNames(
+            self._window,
+            "Load a donor-only sample",
+            "",
+            f"Movies ({suffixes});;All files (*)",
+        )
+        return list(paths)
+
+    def _manual_factors_unavailable(self) -> str | None:
+        """Why **Enter α and γ…** is off: the session, or nothing to recover from (#361)."""
+        reason = self._correction_write_unavailable()
+        if reason is not None:
+            return reason
+        if self._correction_failure is None:
+            return "the project records no correction failure"
+        return None
+
+    def show_manual_factor_dialog(self) -> Any | None:
+        """Open the dialog of the manual α and γ (#361); return it, or ``None`` if off.
+
+        It lists the conditions of the project, the first one that failed chosen. **Apply**
+        runs [`apply_manual_factors`][]; a refusal shows in the dialog.
+        """
+        from tether.gui.corrections import ManualFactorDialog, ManualFactors
+        from tether.services.corrections import correction_conditions
+
+        reason = self._manual_factors_unavailable()
+        failure, project = self._correction_failure, self._curation_project
+        if reason is not None or failure is None or project is None:
+            self._status(f"Enter α and γ unavailable: {reason}")
+            return None
+        try:
+            conditions = correction_conditions(project.path)
+        except Exception as exc:  # noqa: BLE001 - keep the GUI alive, report the cause
+            self._status(f"Enter α and γ unavailable: the conditions could not be read: {exc}")
+            return None
+
+        def submit(values: ManualFactors) -> str | None:
+            if values.gamma is None:  # pragma: no cover - the dialog requires a γ
+                return "γ: enter a number"
+            if self.apply_manual_factors(
+                condition_id=values.condition_id,
+                alpha=values.alpha,
+                gamma=values.gamma,
+                source=values.source,
+            ):
+                return None
+            return self.messages.latest.text
+
+        self._close_manual_factor_dialog()
+        dialog = ManualFactorDialog(
+            conditions, submit, failed=failure.conditions, state=failure.state, parent=self._window
+        )
+        self._manual_factor_dialog = dialog
+        dialog.dialog.finished.connect(lambda _result: self._forget_manual_factor_dialog(dialog))
+        dialog.show()
+        return dialog
+
+    def _forget_manual_factor_dialog(self, dialog: Any) -> None:
+        """Forget the manual α and γ dialog once it closes, unless another one replaced it."""
+        if self._manual_factor_dialog is dialog:
+            self._manual_factor_dialog = None
+
+    def _close_manual_factor_dialog(self) -> None:
+        """Close the manual α and γ dialog with the project its conditions belong to."""
+        dialog = self._manual_factor_dialog
+        self._manual_factor_dialog = None
+        if dialog is not None:
+            with suppress(RuntimeError):  # the window already deleted the dialog
+                dialog.close()
+
+    def apply_manual_factors(
+        self, *, condition_id: str, alpha: float | None, gamma: float, source: str
+    ) -> bool:
+        """Apply a manual α and γ to one condition, in the background; return whether it started.
+
+        It is [`apply_override`][tether.services.corrections.apply_override]: the pass with
+        the override, which stamps the condition's molecules ``manual``, and the event that
+        leaves the blocked state, with the values and their ``source``, published together.
+        Every value is checked first
+        ([`override_refusal`][tether.services.corrections.override_refusal]), so a γ that is
+        not above 0 is refused before anything is written. It runs on the background-task
+        service bound to the session lock, as [`run_correction_pass`][] does. A refusal is a
+        status message and starts nothing.
+        """
+        from tether.services.corrections import apply_override, override_refusal
+
+        verb = "Enter α and γ"
+        if self._curation_project is not None:
+            self._refresh_project_lock()
+        reason = self._manual_factors_unavailable()
+        project = self._curation_project
+        if reason is None and project is not None:
+            try:
+                reason = override_refusal(
+                    project.path,
+                    condition_id=condition_id,
+                    alpha=alpha,
+                    gamma=gamma,
+                    source=source,
+                )
+            except Exception as exc:  # noqa: BLE001 - a store that cannot be read refuses
+                reason = f"the project could not be read: {exc}"
+        if reason is None and project is not None:
+            try:
+                nonce = project._assert_held_lock()
+            except Exception:  # noqa: BLE001 - fail closed: any doubt about ownership refuses
+                self._refresh_project_lock()
+                reason = self._curation_read_only_reason or "the session lock is not held"
+        if reason is not None or project is None:
+            self._status(f"{verb} unavailable: {reason}")
+            return False
+
+        def guard() -> None:
+            project._assert_held_lock(expected_nonce=nonce)
+
+        claimed = self._claimed_project_key
+        token = self._project_owner_token
+        # The pass publishes a new file, as the correction pass does: hold the path until
+        # the window's claim moves to it.
+        publishing = _hold_publishing_path(project.path, token)
+
+        def task() -> CorrectionPassResult:
+            try:
+                return apply_override(
+                    project,
+                    condition_id=condition_id,
+                    alpha=alpha,
+                    gamma=gamma,
+                    source=source,
+                    write_guard=guard,
+                )
+            finally:
+                rebound = _rebind_gui_project(claimed, project.path, token)
+                if rebound != claimed:
+                    self._claimed_project_key = rebound
+                _drop_publishing_path(publishing, token)
+
+        self._status("Applying the manual α and γ…")
+        started = self._tasks.start(
+            task,
+            context=project.path,
+            label="Manual α and γ",
+            on_finished=self._finish_manual_factors,
+        )
+        if started is None:
+            _drop_publishing_path(publishing, token)
+        self._sync_project_write_controls()
+        return started is not None
+
+    def _finish_manual_factors(self, outcome: TaskOutcome) -> None:
+        """Apply finished manual factors on the main thread: say what changed, or why not."""
+        from tether.gui.corrections import condition_label
+        from tether.gui.messages import Level
+        from tether.gui.tasks import TaskState
+
+        self._sync_project_write_controls()
+        if self._curation_project is None:
+            self._retry_session_release()
+        if outcome.state is not TaskState.DONE:
+            self._refresh_project_lock()
+            self.sync_correction_failure_banner()
+            self._status(f"Enter α and γ failed: {outcome.error}", Level.ERROR)
+            return
+        self._queue_readiness_refresh()
+        self._queue_states_refresh()  # a changed factor makes a fit stale (#1423)
+        self.sync_correction_failure_banner()
+        result = outcome.value
+        # It was a correction pass: its summary replaces the one of the pass that failed.
+        self._show_correction_summary(result)
+        # A pass in which no molecule took the values publishes nothing and fails above.
+        target = result.summary.override_condition_id
+        (counts,) = (c for c in result.summary.conditions if c.condition_id == target)
+        self._status(
+            f"Enter α and γ: {counts.n_manual} of {counts.n_molecules} molecules of "
+            f"{condition_label(target)} corrected with the manual values (state {result.state})"
+        )
 
     # --- legacy (M7 Deep-LASI re-analysis bundle import, §7.8) ---------------
 
@@ -6506,6 +6909,7 @@ class TetherShell:
         if self._correction_summary is not None:
             self._correction_summary.close()
             self._correction_summary = None
+        self._close_manual_factor_dialog()
         if session_project is not None and future is not None and not future.done():
             # Keep both lifecycle ownership records until the abandoned writer
             # settles. The repeating timer then attempts release and keeps retrying

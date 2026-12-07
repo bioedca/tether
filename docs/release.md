@@ -619,8 +619,9 @@ version.
 The site currently carries a placeholder `dev` tree, created by hand before any release existed.
 You can remove it once `1.0` is published **and** verified as above.
 
-> **Do not run this command before `1.0` is live.** At present `latest` aliases `dev`. Deleting
-> `dev` first takes the published site down until the stable tree replaces it.
+!!! warning
+    Do not run this command before `1.0` is live. Today, `latest` is an alias of `dev`. If you
+    delete `dev` first, the published site is not available until the stable tree replaces it.
 
 ```bash
 mike delete --push dev

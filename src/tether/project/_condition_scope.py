@@ -11,8 +11,9 @@ group the rows the same way.
 
 The per-condition provenance is one additive attribute, ``conditions``, on each pass's
 ``/settings`` group: a JSON list with one object for each condition, in the order the condition
-first appears in ``/molecules``. Each object names its ``condition_id``; later records (the
-factor source and version of #926) add keys to these objects rather than new attributes.
+first appears in ``/molecules``. Each object names its ``condition_id``. The source and the
+version of a condition's α are a record of their own, ``/settings/leakage_factors``
+([`tether.project.leakage_factors`][], #926).
 """
 
 from __future__ import annotations
