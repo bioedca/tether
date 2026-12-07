@@ -8,9 +8,10 @@ description: "What a Tether installer and the offline bundle contain, and how to
 must check that a download is genuine. It assumes you can run a command in a terminal. It does
 not assume you know conda.
 
-> **Looking to install Tether?** To download, install and run Tether step by step, follow
-> [Install Tether](install.md). Maintainers building the installers themselves want
-> [Building the installers](maintainers/building-installers.md).
+!!! note
+    To download, install and run Tether step by step, follow [Install Tether](install.md). To
+    build the installers yourself, follow
+    [Building the installers](maintainers/building-installers.md).
 
 Tether ships as a **self-contained desktop installer** for Windows, macOS and Linux,
 built with [`constructor`](https://conda.github.io/constructor/). One installer bundles

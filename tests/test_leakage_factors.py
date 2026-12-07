@@ -1,0 +1,622 @@
+# SPDX-FileCopyrightText: 2026 The Tether Authors <bioedca@u.northwestern.edu>
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""The bleedthrough factor of each condition as a record with a source and a version (#926).
+
+Locks the acceptance criteria of #926:
+
+* the record has the value, the source, a reference text, the condition, a version, and who
+  confirmed it and when, stored as additive data under ``/settings`` (no schema change);
+* a factor with no source, or outside ``[0, LEAKAGE_CEILING]``, cannot be confirmed;
+* a change of a confirmed factor makes a new version, and the old version stays readable;
+* through the correction states (#925), a missing factor holds BLEEDTHROUGH_REQUIRED and leads
+  CALIBRATION_STALE back to it; a factor confirmed in a project that starts in GAMMA_REVIEW
+  leaves it there;
+* the symbol is α and no formula changes: the record leaves the stored factors as they were.
+
+Headless; runs in the base CI matrix. No frozen oracle or tolerance is touched.
+"""
+
+from __future__ import annotations
+
+import ast
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+pytest.importorskip("numpy")
+pytest.importorskip("h5py")
+
+import h5py  # noqa: E402
+import numpy as np  # noqa: E402
+
+from test_project_gamma import _build_store  # noqa: E402, PLC2701
+from tether.fret.leakage import LEAKAGE_CEILING  # noqa: E402
+from tether.io.schema import SCHEMA_VERSION, TABLE  # noqa: E402
+from tether.project import approvals  # noqa: E402
+from tether.project import correction_states as cs  # noqa: E402
+from tether.project import leakage_factors as lf  # noqa: E402
+from tether.project.core import Project  # noqa: E402
+from tether.project.lock import LockedError, LockIdentity  # noqa: E402
+
+ROOT = Path(__file__).resolve().parents[1]
+SOURCE = ROOT / "src" / "tether" / "project" / "leakage_factors.py"
+FORMAT_PAGE = ROOT / "docs" / "reference" / "tether-format.md"
+EXPORTS_PAGE = ROOT / "docs" / "reference" / "exports.md"
+_QT = ("PySide6", "PySide2", "PyQt6", "PyQt5", "shiboken6", "qtpy", "pyqtgraph", "napari")
+
+S = cs.CorrectionState
+E = cs.CorrectionEvent
+ME = cs.Actor.person("tester")
+A, B = "cond-a", "cond-b"
+REF = "donly-2026-10.tether, 41 donor-only molecules"
+
+
+def _store(path: Path, conditions: list[str]) -> None:
+    """Write a project whose molecules carry ``conditions``, one molecule each, α set."""
+    n = len(conditions)
+    _build_store(path, np.full((n, 60), 200.0), np.full((n, 60), 30.0))
+    with h5py.File(path, "r+") as f:
+        table = f["molecules"][TABLE][:]
+        for i, cond in enumerate(conditions):
+            table["condition_id"][i] = cond
+            table["alpha"][i] = 0.09
+        f["molecules"][TABLE][:] = table
+
+
+@pytest.fixture
+def report(tmp_path: Path) -> Path:
+    path = tmp_path / "alpha.json"
+    path.write_text(json.dumps({"alpha": 0.08}), encoding="utf-8")
+    (tmp_path / "alpha-tails.png").write_bytes(b"\x89PNG fake")
+    return path
+
+
+@pytest.fixture
+def project(tmp_path: Path) -> Project:
+    path = tmp_path / "p.tether"
+    _store(path, [A, A, B])
+    proj = Project.open(path)
+    proj.acquire_lock()
+    yield proj
+    proj.release_lock()
+
+
+def _set(project: Project, cond: str = A, **kw: object) -> lf.LeakageFactor:
+    values = {"alpha": 0.08, "source": lf.SOURCE_DONOR_ONLY, "reference": REF, "actor": ME}
+    return lf.set_leakage_factor(project, cond, **{**values, **kw})
+
+
+def _confirmed(project: Project, report: Path, cond: str = A, **kw: object) -> lf.LeakageFactor:
+    return _set(project, cond, confirm=True, report=report, **kw)
+
+
+def _n_rows(path: Path) -> int:
+    with h5py.File(path, "r") as f:
+        settings = f["settings"]
+        return settings["leakage_factors"].shape[0] if "leakage_factors" in settings else 0
+
+
+def _state(project: Project) -> cs.CorrectionState:
+    return cs.read_correction_state(project.path).state
+
+
+def _drive(project: Project, *events: cs.CorrectionEvent, **values: object) -> None:
+    for event in events:
+        cs.send_event(project, event, ME, **values)
+
+
+# --- Qt-free ------------------------------------------------------------------------------------
+
+
+def test_the_module_imports_no_qt_and_no_gui_module() -> None:
+    names: set[str] = set()
+    for n in ast.walk(ast.parse(SOURCE.read_text(encoding="utf-8"))):
+        if isinstance(n, ast.Import):
+            names.update(a.name for a in n.names)
+        elif isinstance(n, ast.ImportFrom) and n.module:
+            names.add(n.module)
+    assert {m for m in names if m.split(".")[0] in _QT or m.startswith("tether.gui")} == set()
+    code = (
+        "import sys, tether.project.leakage_factors, tether.services.correction_factors\n"
+        f"qt = {_QT!r}\n"
+        "print([m for m in sys.modules if m.split('.')[0] in qt or m.startswith('tether.gui')])"
+    )
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
+    assert out.stdout.strip() == "[]"
+
+
+# --- the record ---------------------------------------------------------------------------------
+
+
+def test_a_project_without_the_dataset_has_no_record(project: Project) -> None:
+    assert lf.read_leakage_factors(project.path) == []
+    assert lf.current_leakage_factors(project.path) == {}
+    assert lf.leakage_factor(project.path, A) is None
+    assert lf.missing_leakage_factors(project.path) == [A, B]
+    with h5py.File(project.path, "r") as f:
+        assert "leakage_factors" not in f["settings"]
+
+
+def test_the_record_holds_every_field_of_the_issue(project: Project, report: Path) -> None:
+    factor = _confirmed(project, report, reference=f"  {REF}  ")
+    assert factor.condition_id == A
+    assert factor.version == 1
+    assert factor.alpha == 0.08
+    assert factor.source == "donor-only-sample"
+    assert factor.reference == REF  # stripped
+    assert factor.set_by == ME and factor.set_at
+    assert factor.confirmed and factor.confirmed_by == ME
+    assert factor.confirmed_at >= factor.set_at
+    assert factor.app_version
+    assert lf.read_leakage_factors(project.path) == [factor]
+
+
+def test_the_record_is_an_append_only_dataset_under_settings(
+    project: Project, report: Path
+) -> None:
+    _confirmed(project, report)
+    with h5py.File(project.path, "r") as f:
+        ds = f["settings"]["leakage_factors"]
+        assert ds.maxshape == (None,)
+        assert ds.dtype == lf.FACTORS_DTYPE
+        assert [r.decode() if isinstance(r, bytes) else r for r in ds["action"]] == [
+            "set",
+            "confirm",
+        ]
+        assert int(f.attrs["schema_version"]) == SCHEMA_VERSION
+
+
+def test_the_store_layout_is_on_the_format_and_export_pages(project: Project, report: Path) -> None:
+    _confirmed(project, report)
+    page = FORMAT_PAGE.read_text(encoding="utf-8")
+    assert "/settings/leakage_factors" in page
+    for name in lf.FACTORS_DTYPE.names or ():
+        assert f"`{name}`" in page
+    for source in lf.SOURCES:
+        assert f"`{source}`" in page
+    assert "/settings/leakage_factors" in EXPORTS_PAGE.read_text(encoding="utf-8")
+
+
+def test_the_four_sources_and_no_other() -> None:
+    assert lf.SOURCES == ("donor-only-sample", "estimated", "literature", "manual")
+
+
+def test_an_unknown_source_or_a_value_that_is_not_finite_is_never_stored(
+    project: Project,
+) -> None:
+    with pytest.raises(ValueError, match="unknown source"):
+        _set(project, source="guess")
+    for bad in (float("nan"), float("inf"), "a lot"):
+        with pytest.raises(ValueError, match="bleedthrough factor"):
+            _set(project, alpha=bad)
+    assert _n_rows(project.path) == 0
+
+
+def test_a_condition_no_molecule_has_is_refused(project: Project) -> None:
+    with pytest.raises(KeyError, match="cond-zzz"):
+        _set(project, "cond-zzz")
+    assert _n_rows(project.path) == 0
+
+
+# --- the confirm rule ---------------------------------------------------------------------------
+
+
+def test_a_factor_with_no_source_cannot_be_confirmed(project: Project, report: Path) -> None:
+    draft = _set(project, source="", reference="")
+    assert not draft.confirmed
+    assert "no source" in (draft.problem or "")
+    with pytest.raises(ValueError, match="no source"):
+        lf.confirm_leakage_factor(project, A, version=1, actor=ME, report=report)
+    with pytest.raises(ValueError, match="no source"):
+        _confirmed(project, report, source="")
+    assert _n_rows(project.path) == 1
+    assert approvals.read_approvals(project.path) == []
+    assert lf.missing_leakage_factors(project.path) == [A, B]
+
+
+def test_a_source_with_no_reference_text_cannot_be_confirmed(
+    project: Project, report: Path
+) -> None:
+    with pytest.raises(ValueError, match="no reference text"):
+        _confirmed(project, report, source=lf.SOURCE_LITERATURE, reference="   ")
+    assert _n_rows(project.path) == 0
+
+
+@pytest.mark.parametrize("alpha", [-0.001, LEAKAGE_CEILING + 1e-9, 0.5])
+def test_a_factor_outside_the_valid_range_cannot_be_confirmed(
+    project: Project, report: Path, alpha: float
+) -> None:
+    draft = _set(project, alpha=alpha)  # stored as a version, but not confirmable
+    assert "outside the valid range" in (draft.problem or "")
+    with pytest.raises(ValueError, match="outside the valid range"):
+        lf.confirm_leakage_factor(project, A, version=draft.version, actor=ME, report=report)
+    assert not lf.leakage_factor(project.path, A).confirmed  # type: ignore[union-attr]
+
+
+@pytest.mark.parametrize("alpha", [0.0, LEAKAGE_CEILING])
+def test_the_range_is_closed_at_both_ends(project: Project, report: Path, alpha: float) -> None:
+    assert _confirmed(project, report, alpha=alpha).confirmed
+
+
+def test_the_range_is_the_registered_leakage_ceiling() -> None:
+    assert lf.confirm_problem(LEAKAGE_CEILING, "manual", "typed") is None
+    assert lf.confirm_problem(np.nextafter(LEAKAGE_CEILING, 1.0), "manual", "typed")
+
+
+def test_a_confirmation_needs_its_report(project: Project, tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="needs its report"):
+        _set(project, confirm=True, report=None)
+    with pytest.raises(ValueError, match=r"\.json"):
+        _set(project, confirm=True, report=tmp_path / "missing.json")
+    assert _n_rows(project.path) == 0
+
+
+def test_a_confirmation_is_one_approval_row_with_its_report(project: Project, report: Path) -> None:
+    _confirmed(project, report)
+    (row,) = approvals.read_approvals(project.path)
+    assert (row.step, row.subject, row.by, row.actor) == ("alpha.confirm", A, "person", "tester")
+    assert set(row.report) == {"alpha.json", "alpha-tails.png"}
+    assert approvals.find_approval(project.path, "alpha.confirm", A) == row
+
+
+def test_the_unassigned_condition_has_a_subject(tmp_path: Path, report: Path) -> None:
+    path = tmp_path / "u.tether"
+    _store(path, ["", ""])
+    proj = Project.open(path)
+    proj.acquire_lock()
+    try:
+        factor = _confirmed(proj, report, cond="")
+    finally:
+        proj.release_lock()
+    assert factor.condition_id == ""
+    (row,) = approvals.read_approvals(path)
+    assert row.subject == lf.UNASSIGNED_SUBJECT == lf.approval_subject("")
+
+
+def test_a_policy_can_confirm_and_the_record_says_so(project: Project, report: Path) -> None:
+    policy = cs.Actor.policy('{"rule":"value","step":"alpha.confirm"}')
+    factor = _confirmed(project, report, actor=policy, source=lf.SOURCE_LITERATURE)
+    assert factor.confirmed_by == policy
+    assert approvals.read_approvals(project.path)[0].by == "policy"
+
+
+# --- versions -----------------------------------------------------------------------------------
+
+
+def test_a_change_of_a_confirmed_factor_is_a_new_version_and_the_old_stays_readable(
+    project: Project, report: Path
+) -> None:
+    first = _confirmed(project, report)
+    second = _set(project, alpha=0.11, source=lf.SOURCE_LITERATURE, reference="Hellenkamp 2018")
+    assert (second.version, second.confirmed) == (2, False)
+    versions = lf.read_leakage_factors(project.path, A)
+    assert versions == [first, second]
+    assert versions[0].confirmed and versions[0].alpha == 0.08
+    assert lf.leakage_factor(project.path, A) == second
+    assert lf.missing_leakage_factors(project.path) == [A, B]
+
+
+def test_the_same_value_again_writes_no_version(project: Project, report: Path) -> None:
+    first = _confirmed(project, report)
+    n = _n_rows(project.path)
+    assert _set(project) == first
+    assert _confirmed(project, report) == first
+    assert _n_rows(project.path) == n
+    assert len(approvals.read_approvals(project.path)) == 1
+
+
+def test_confirming_a_stored_version_later(project: Project, report: Path) -> None:
+    draft = _set(project, source=lf.SOURCE_ESTIMATED, reference="post-acceptor-bleach-tail")
+    other = cs.Actor.person("reviewer")
+    confirmed = lf.confirm_leakage_factor(project, A, version=1, actor=other, report=report)
+    assert (confirmed.version, confirmed.set_by, confirmed.confirmed_by) == (1, ME, other)
+    assert confirmed.alpha == draft.alpha
+    # Setting the same value with a confirmation confirms the stored version, too.
+    _set(project, B, confirm=False)
+    assert _confirmed(project, report, cond=B).version == 1
+
+
+def test_only_the_latest_version_can_be_confirmed(project: Project, report: Path) -> None:
+    _set(project)
+    _set(project, alpha=0.1)
+    with pytest.raises(ValueError, match="latest version is 2"):
+        lf.confirm_leakage_factor(project, A, version=1, actor=ME, report=report)
+    with pytest.raises(ValueError, match="no version"):
+        lf.confirm_leakage_factor(project, B, version=1, actor=ME, report=report)
+
+
+def test_versions_count_for_each_condition(project: Project, report: Path) -> None:
+    _set(project, A)
+    _set(project, A, alpha=0.1)
+    assert _set(project, B).version == 1
+    assert sorted((f.condition_id, f.version) for f in lf.read_leakage_factors(project.path)) == [
+        (A, 1),
+        (A, 2),
+        (B, 1),
+    ]
+
+
+def test_a_confirm_row_that_does_not_repeat_its_version_confirms_nothing(
+    project: Project,
+) -> None:
+    _set(project)
+    stray = np.zeros(1, dtype=lf.FACTORS_DTYPE)
+    for name, value in {
+        "condition_id": A,
+        "version": 1,
+        "action": "confirm",
+        "alpha": 0.2,  # not the value of version 1
+        "source": lf.SOURCE_DONOR_ONLY,
+        "reference": REF,
+        "by": "person",
+        "actor": "tester",
+        "timestamp": "2026-12-07T00:00:00+00:00",
+        "app_version": "0",
+    }.items():
+        stray[name][0] = value
+    with h5py.File(project.path, "r+") as f:
+        ds = f["settings"]["leakage_factors"]
+        ds.resize((2,))
+        ds[1:] = stray
+    assert not lf.leakage_factor(project.path, A).confirmed  # type: ignore[union-attr]
+
+
+# --- the correction state (#925) ----------------------------------------------------------------
+
+
+def test_a_missing_factor_keeps_the_project_in_bleedthrough_required(
+    project: Project, report: Path
+) -> None:
+    _drive(project, E.FINISH_INITIAL_CURATION)
+    _confirmed(project, report, A)
+    assert _state(project) is S.BLEEDTHROUGH_REQUIRED
+    assert lf.missing_leakage_factors(project.path) == [B]
+    _confirmed(project, report, B, alpha=0.07, source=lf.SOURCE_MANUAL, reference="typed in")
+    status = cs.read_correction_state(project.path)
+    assert status.state is S.GAMMA_REVIEW
+    last = status.last
+    assert last is not None and last.event is E.CONFIRM_BLEEDTHROUGH
+    assert last.detail["alpha"] == 0.07
+    assert last.detail["source"] == "manual: typed in"
+    assert last.detail["note"] == f"confirmed bleedthrough factors: {A} version 1, {B} version 1"
+
+
+def test_an_unconfirmed_factor_is_missing(project: Project, report: Path) -> None:
+    _drive(project, E.FINISH_INITIAL_CURATION)
+    _confirmed(project, report, A)
+    _set(project, B)  # set, not confirmed
+    assert _state(project) is S.BLEEDTHROUGH_REQUIRED
+    assert lf.missing_leakage_factors(project.path) == [B]
+
+
+def test_a_confirmation_before_the_state_needs_it_is_sent_on_a_later_confirm(
+    project: Project, report: Path
+) -> None:
+    _confirmed(project, report, A)
+    _confirmed(project, report, B)
+    assert _state(project) is S.APPARENT_REVIEW  # finish initial curation is a person's act
+    _drive(project, E.FINISH_INITIAL_CURATION)
+    rows = _n_rows(project.path)
+    _confirmed(project, report, B)  # writes nothing, sends the event
+    assert _n_rows(project.path) == rows
+    assert _state(project) is S.GAMMA_REVIEW
+
+
+def test_a_retry_sends_a_confirmation_event_that_failed(
+    project: Project, report: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _drive(project, E.FINISH_INITIAL_CURATION)
+    _confirmed(project, report, A)
+    real = cs.send_event
+
+    def fail(*args: object, **kwargs: object) -> object:
+        raise LockedError(None)
+
+    monkeypatch.setattr(cs, "send_event", fail)
+    with pytest.raises(LockedError):
+        _confirmed(project, report, B)
+    assert lf.leakage_factor(project.path, B).confirmed  # type: ignore[union-attr]
+    assert _state(project) is S.BLEEDTHROUGH_REQUIRED
+    monkeypatch.setattr(cs, "send_event", real)
+    _confirmed(project, report, B)
+    assert _state(project) is S.GAMMA_REVIEW
+    assert len(approvals.read_approvals(project.path)) == 2
+
+
+def _to_stale(project: Project) -> None:
+    _drive(project, E.FINISH_INITIAL_CURATION)
+    cs.send_event(project, E.CONFIRM_BLEEDTHROUGH, ME, alpha=0.08, source="donor-only")
+    cs.send_event(project, E.APPROVE, ME, gamma=1.1, factor_version="fv1")
+    cs.send_event(project, E.APPLY_CORRECTION, ME, correction_version="cv1")
+    cs.send_event(project, E.CALIBRATION_EVIDENCE_CHANGES, ME)
+    assert _state(project) is S.CALIBRATION_STALE
+
+
+def test_calculate_again_with_a_missing_factor_goes_to_bleedthrough_required(
+    project: Project, report: Path
+) -> None:
+    _to_stale(project)
+    _confirmed(project, report, A)
+    _set(project, B)  # not confirmed
+    status = lf.calculate_again(project, ME)
+    assert status.state is S.BLEEDTHROUGH_REQUIRED
+    assert status.last is not None and "alpha" not in status.last.detail
+    assert status.last.detail["note"] == f"bleedthrough factor missing or not confirmed: {B}"
+    # Confirming the last one leaves BLEEDTHROUGH_REQUIRED.
+    _confirmed(project, report, B)
+    assert _state(project) is S.GAMMA_REVIEW
+
+
+def test_calculate_again_with_every_factor_confirmed_goes_to_gamma_review(
+    project: Project, report: Path
+) -> None:
+    _to_stale(project)
+    _confirmed(project, report, A)
+    _confirmed(project, report, B, alpha=0.06)
+    status = lf.calculate_again(project, ME)
+    assert status.state is S.GAMMA_REVIEW
+    assert status.last is not None
+    assert status.last.detail["alpha"] == 0.08  # the first condition's
+    assert status.last.detail["guard"] == "bleedthrough factor valid"
+
+
+def test_calculate_again_with_no_record_goes_to_bleedthrough_required(project: Project) -> None:
+    _to_stale(project)
+    assert lf.calculate_again(project, ME).state is S.BLEEDTHROUGH_REQUIRED
+
+
+def test_a_change_is_refused_while_the_factors_are_frozen(project: Project, report: Path) -> None:
+    _drive(project, E.FINISH_INITIAL_CURATION)
+    _confirmed(project, report, A)
+    _confirmed(project, report, B)
+    cs.send_event(project, E.APPROVE, ME, gamma=1.1, factor_version="fv1")
+    rows = _n_rows(project.path)
+    with pytest.raises(cs.CorrectionTransitionError, match="frozen"):
+        _set(project, alpha=0.1)
+    with pytest.raises(cs.CorrectionTransitionError, match="frozen"):
+        _confirmed(project, report, alpha=0.1)
+    assert _n_rows(project.path) == rows
+    assert _state(project) is S.CALIBRATION_APPROVED
+    assert _set(project).version == 1  # the same value changes nothing, so it is not refused
+
+
+@pytest.mark.parametrize(
+    ("events", "edge"),
+    [
+        ((E.APPLY_CORRECTION,), E.CALIBRATION_EVIDENCE_CHANGES),
+        ((E.APPLY_CORRECTION, E.FINISH_REVIEW), E.FACTOR_EVIDENCE_CHANGES),
+    ],
+)
+def test_a_change_after_approval_makes_the_calibration_stale(
+    project: Project, report: Path, events: tuple[cs.CorrectionEvent, ...], edge: object
+) -> None:
+    _drive(project, E.FINISH_INITIAL_CURATION)
+    _confirmed(project, report, A)
+    _confirmed(project, report, B)
+    cs.send_event(project, E.APPROVE, ME, gamma=1.1, factor_version="fv1")
+    for event in events:
+        cs.send_event(project, event, ME, correction_version="cv1")
+    changed = _set(project, alpha=0.1)
+    assert changed.version == 2
+    status = cs.read_correction_state(project.path)
+    assert status.state is S.CALIBRATION_STALE
+    assert status.last is not None and status.last.event is edge
+    assert status.last.detail["note"] == f"bleedthrough factor of {A} version 2 set"
+    # A missing factor now leads back to BLEEDTHROUGH_REQUIRED.
+    assert lf.calculate_again(project, ME).state is S.BLEEDTHROUGH_REQUIRED
+
+
+@pytest.mark.parametrize("blocked", [False, True])
+def test_in_gamma_review_a_new_factor_is_confirmed_in_the_same_step(
+    project: Project, report: Path, blocked: bool
+) -> None:
+    _drive(project, E.FINISH_INITIAL_CURATION)
+    _confirmed(project, report, A)
+    _confirmed(project, report, B)
+    if blocked:
+        cs.send_event(project, E.INSUFFICIENT_EVIDENCE, ME)
+    state = _state(project)
+    with pytest.raises(cs.CorrectionTransitionError, match="confirm it in one step"):
+        _set(project, alpha=0.1)
+    assert lf.leakage_factor(project.path, A).version == 1  # type: ignore[union-attr]
+    changed = _confirmed(project, report, alpha=0.1)
+    assert (changed.version, changed.confirmed) == (2, True)
+    assert _state(project) is state
+    assert lf.missing_leakage_factors(project.path) == []
+
+
+def test_a_project_that_opens_in_gamma_review_takes_a_confirmed_factor(
+    tmp_path: Path, report: Path
+) -> None:
+    path = tmp_path / "old.tether"
+    _store(path, [A])
+    with h5py.File(path, "r+") as f:
+        f["settings"].create_group("leakage").attrs["alpha"] = 0.09  # a pass, no transition yet
+    proj = Project.open(path)
+    proj.acquire_lock()
+    try:
+        assert _state(proj) is S.GAMMA_REVIEW
+        assert lf.missing_leakage_factors(proj.path) == [A]  # missing, and still GAMMA_REVIEW
+        with pytest.raises(cs.CorrectionTransitionError, match="confirm it in one step"):
+            _set(proj, source=lf.SOURCE_ESTIMATED, reference="tail")
+        factor = _confirmed(proj, report, source=lf.SOURCE_ESTIMATED, reference="tail")
+        assert factor.confirmed and _state(proj) is S.GAMMA_REVIEW
+    finally:
+        proj.release_lock()
+
+
+# --- the formula and the stored factors do not change -------------------------------------------
+
+
+def test_the_record_leaves_the_stored_factors_as_they_were(project: Project, report: Path) -> None:
+    with h5py.File(project.path, "r") as f:
+        before = f["molecules"][TABLE][:]
+    _confirmed(project, report, alpha=0.2)
+    _set(project, B, alpha=0.25)
+    with h5py.File(project.path, "r") as f:
+        after = f["molecules"][TABLE][:]
+        assert "leakage" not in f["settings"] and "correction" not in f["settings"]
+    np.testing.assert_array_equal(after["alpha"], before["alpha"])
+    np.testing.assert_array_equal(after["gamma"], before["gamma"])
+
+
+# --- the lock -----------------------------------------------------------------------------------
+
+
+def test_a_write_needs_the_retained_writer_lock(tmp_path: Path, report: Path) -> None:
+    path = tmp_path / "p.tether"
+    _store(path, [A])
+    unlocked = Project.open(path)
+    with pytest.raises(LockedError):
+        _set(unlocked)
+    with pytest.raises(LockedError):
+        _confirmed(unlocked, report)
+    assert lf.read_leakage_factors(path) == []  # a read takes no lock
+
+
+def test_a_lock_taken_over_before_the_write_refuses_it(project: Project, report: Path) -> None:
+    thief = Project(project.path, identity=LockIdentity("other-host", "someone", 4242))
+    thief.steal_lock()
+    with pytest.raises(LockedError):
+        _confirmed(project, report)
+    assert _n_rows(project.path) == 0
+    assert approvals.read_approvals(project.path) == []
+
+
+def test_a_failed_approval_append_leaves_no_factor_row(
+    project: Project, report: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fail(settings: object, approval: object) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(approvals, "_append_approval", fail)
+    with pytest.raises(OSError, match="disk full"):
+        _confirmed(project, report)
+    assert _n_rows(project.path) == 0
+
+
+# --- a copy for sharing -------------------------------------------------------------------------
+
+
+def test_a_copy_for_sharing_aliases_a_person_and_keeps_a_policy(
+    project: Project, report: Path, tmp_path: Path
+) -> None:
+    from tether.project.export import export_subset_tether
+
+    _confirmed(project, report, A)
+    policy = cs.Actor.policy('{"rule":"value"}')
+    _confirmed(project, report, B, actor=policy, source=lf.SOURCE_LITERATURE)
+    project.release_lock()
+    try:
+        out = tmp_path / "share.tether"
+        export_subset_tether(project.path, out, curator_alias="curator")
+    finally:
+        project.acquire_lock()
+    copied = lf.read_leakage_factors(out)
+    assert {f.condition_id: f.confirmed_by for f in copied} == {
+        A: cs.Actor.person("curator-1"),
+        B: policy,
+    }

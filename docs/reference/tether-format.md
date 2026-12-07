@@ -211,6 +211,7 @@ Tether rejects a file that is missing one as not a project. Do not assume that a
 | `/settings/correction_transitions` | absent | `send_event` (`src/tether/project/correction_states.py`) |
 | `/settings/gamma_contributors`, `/settings/gamma_contributor_decisions` | absent | `compute_gamma` (`src/tether/project/gamma.py`) / `set_gamma_contributor` (`src/tether/project/gamma_contributors.py`) |
 | `/settings/approvals` | absent | `record_approval` (`src/tether/project/approvals.py`), which `tether approve` and a recipe policy call |
+| `/settings/leakage_factors` | absent | `set_leakage_factor` / `confirm_leakage_factor` (`src/tether/project/leakage_factors.py`) |
 | `/models/<condition_id>` | no | `record_model_reference` (`src/tether/project/model_artifact.py`) |
 
 **Notes**
@@ -1129,9 +1130,9 @@ have no coordinates.
 ## `/settings` — provenance of each pipeline stage
 
 Empty until a stage runs. Every child is a **group carrying scalar attributes and no datasets**,
-with ten exceptions. `condition_audit`, `molecule_audit`, `lock_takeovers`, `jobs`,
+with eleven exceptions. `condition_audit`, `molecule_audit`, `lock_takeovers`, `jobs`,
 `recorded_inputs`, `stale_marks`, `correction_transitions`, `gamma_contributors`,
-`gamma_contributor_decisions` and `approvals` are datasets.
+`gamma_contributor_decisions`, `approvals` and `leakage_factors` are datasets.
 
 | Child | Written by | Lifecycle |
 |---|---|---|
@@ -1150,6 +1151,7 @@ with ten exceptions. `condition_audit`, `molecule_audit`, `lock_takeovers`, `job
 | `correction_transitions` | `tether.project.correction_states` | A **dataset**: the append-only transitions of the correction states, created when it is first needed (ADR-0131). |
 | `gamma_contributors` | `compute_gamma` (`src/tether/project/gamma.py`) | A **dataset**: the γ evidence table, one row for each examined molecule. Each γ pass replaces it (note 3). |
 | `gamma_contributor_decisions` | `tether.project.gamma_contributors` | A **dataset**: the append-only exclusions and inclusions of γ contributors by a person or a recipe policy, created when it is first needed. |
+| `leakage_factors` | `tether.project.leakage_factors` | A **dataset**: the append-only versions of the bleedthrough factor α of each condition and their confirmations, created when it is first needed. |
 
 **Notes**
 
@@ -1348,6 +1350,57 @@ A scope with no row is in its start state: `APPARENT_REVIEW`, or `GAMMA_REVIEW` 
 `/settings/leakage`, `/settings/gamma` or `/settings/correction` exists. Such a project never
 reads as approved. A corrected analysis is refused in every state except `ANALYSIS_READY`, and an
 apparent-E analysis is never refused.
+
+### Bleedthrough factor records
+
+`/settings/leakage_factors` holds the bleedthrough (leakage) factor α of each condition as a
+record with a source and a version
+([#926](https://github.com/bioedca/tether/issues/926)). The symbol is Tether's α, and no
+formula changes. A `set` row is one version of a condition's factor, and a `confirm` row confirms
+one version. The rows are append-only, so every version stays readable:
+
+| Field | Type | Shape | Unit | Empty value | Meaning |
+|---|---|---|---|---|---|
+| `condition_id` | `str:utf-8` | scalar | — | `""` (unassigned) | The condition, as `/molecules.condition_id`. |
+| `version` | `i4` | scalar | — | — | The version of the condition's factor: 1, 2, … |
+| `action` | `str:utf-8` | scalar | — | — | `set` (a new version) or `confirm` (a confirmation of the version). |
+| `alpha` | `f8` | scalar | dimensionless | — | The factor α. |
+| `source` | `str:utf-8` | scalar | — | `""` (no source) | `donor-only-sample` (measured on a donor-only sample), `estimated` (estimated from the data), `literature` or `manual` (entered by hand). |
+| `reference` | `str:utf-8` | scalar | — | `""` | The reference text of the source, such as the donor-only project or the citation. |
+| `by` | `str:utf-8` | scalar | — | — | `person` or `policy`. |
+| `actor` | `str:utf-8` | scalar | — | — | The person's name, or the policy text of the recipe. |
+| `timestamp` | `str:utf-8` | scalar | — | — | When the version was set or confirmed (ISO-8601 UTC). |
+| `app_version` | `str:utf-8` | scalar | — | — | The writing Tether version. |
+
+A `confirm` row repeats the `alpha`, `source` and `reference` of the version that it confirms.
+Its `by`, `actor` and `timestamp` say who confirmed the version and when.
+
+- **Versions.** Each value that is set is a new version, so a change of a confirmed factor
+  never changes the confirmed version. The same value, source and reference as the latest
+  version make no new version.
+- **The confirm rule.** Only the latest version of a condition can be confirmed. Its `alpha`
+  must be finite and in [0, 0.3]. The bound 0.3 is the leakage acceptance ceiling
+  (`LEAKAGE_CEILING` in `src/tether/fret/leakage.py`). The version must also have a
+  `source` and a `reference` that is not blank. A confirmation also writes one row of
+  `/settings/approvals`, step `alpha.confirm`, with the condition as its subject
+  (`(unassigned)` for an empty `condition_id`). Both rows are written in one write.
+- **The correction state.** The factor of a condition is missing while its latest version is
+  absent or not confirmed. In `BLEEDTHROUGH_REQUIRED`, a confirmation moves the state to
+  `GAMMA_REVIEW` only once no condition of the molecules has a missing factor. From
+  `CALIBRATION_STALE`, `calculate_again` moves it to `BLEEDTHROUGH_REQUIRED` while a factor is
+  missing, otherwise to `GAMMA_REVIEW`.
+- **Where the record does not decide.** A project that starts in `GAMMA_REVIEW` under the
+  start-state rule above can have a missing factor. Any leakage, γ or correction pass before
+  the first transition gives that start. No edge leads from there to
+  `BLEEDTHROUGH_REQUIRED`. The guards of the state machine read the values that the caller
+  passes, not this record, and approval does not read it yet
+  ([#1761](https://github.com/bioedca/tether/issues/1761)). A correction version that holds the
+  factor records is [#929](https://github.com/bioedca/tether/issues/929).
+- **After approval.** A write is refused in `CALIBRATION_APPROVED`. In `CORRECTED_REVIEW` and
+  `ANALYSIS_READY` it is the evidence-change event, and the state becomes `CALIBRATION_STALE`.
+  In `GAMMA_REVIEW` and `CALIBRATION_BLOCKED` a new version must be confirmed in the same write.
+
+The record does not change `/molecules.alpha` or `/settings/leakage`, and no formula changes.
 
 ### γ evidence table
 

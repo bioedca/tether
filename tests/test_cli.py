@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import argparse
 import json
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -498,3 +499,37 @@ def test_batch_help_states_the_four_exit_codes() -> None:
     for code, meaning in BATCH_EXIT_MEANINGS.items():
         assert f"  {code}  {meaning}" in text.splitlines()
     assert "1 takes precedence over 3." in text
+
+
+# --- tether approve --by (#1758) ---------------------------------------------
+
+
+def test_approve_by_help_and_page_name_the_login_name_it_records(tmp_path, monkeypatch) -> None:
+    """``tether approve`` without ``--by`` records the login name, and its help and page say so.
+
+    The default is ``default_labeler``: the operating-system login name, the same default as
+    the ``labeler`` of a label written from the command line. The help once named "the curator
+    name of new labels", which reads as the curator name set in the application (#1758).
+    """
+    pytest.importorskip("h5py")
+    from tether.project.approvals import read_approvals  # noqa: PLC0415 - keep HDF5 lazy
+    from tether.project.core import Project  # noqa: PLC0415
+
+    monkeypatch.setattr("getpass.getuser", lambda: "login-1758")
+    project = tmp_path / "exp.tether"
+    Project.create(project)
+    report = tmp_path / "gamma.json"
+    report.write_text('{"gamma": 1.1}', encoding="utf-8")
+    argv = ["approve", str(project), "gamma.approve", "--subject", "c1", "--report", str(report)]
+    assert main(argv) == 0
+    (approval,) = read_approvals(project)
+    assert (approval.by, approval.actor) == ("person", "login-1758")
+
+    approve = build_parser()._subparsers._group_actions[0].choices["approve"]  # noqa: SLF001
+    (by,) = [a for a in approve._actions if "--by" in a.option_strings]  # noqa: SLF001
+    page = Path(__file__).resolve().parents[1] / "docs" / "cli.md"
+    section = page.read_text(encoding="utf-8").split("## `tether approve`", 1)[1]
+    (row,) = [line for line in section.split("\n## ", 1)[0].splitlines() if "`--by NAME`" in line]
+    for text in (by.help, row):
+        assert "login name" in text, text
+        assert "curator name of new labels" not in text, text
