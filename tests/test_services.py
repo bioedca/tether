@@ -71,6 +71,9 @@ _SAMPLE_ARGV: dict[str, list[str]] = {
         "all",
     ],
     "open-composition": ["open-composition", "c.json"],
+    "hand-off": ["hand-off", "p.tether", "-o", "out.hdf5"],
+    "return-leg": ["return-leg", "p.tether", "ret.hdf5"],
+    "deeplasi-import": ["deeplasi-import", "folder", "-o", "out.tether"],
 }
 _SAMPLE_REQUIRED: dict[str, dict[str, Any]] = {
     "extract": {"movie": "movie.tif", "output": "out.tether"},
@@ -94,6 +97,9 @@ _SAMPLE_REQUIRED: dict[str, dict[str, Any]] = {
         "series": ("all",),
     },
     "open-composition": {"path": "c.json"},
+    "hand-off": {"project": "p.tether", "output": "out.hdf5"},
+    "return-leg": {"project": "p.tether", "smd": "ret.hdf5"},
+    "deeplasi-import": {"folder": "folder", "output": "out.tether"},
 }
 
 
@@ -114,6 +120,9 @@ def test_the_registry_names_each_command_once_with_its_types() -> None:
         "approve",
         "save-composition",
         "open-composition",
+        "hand-off",
+        "return-leg",
+        "deeplasi-import",
     ]
     assert len(set(names)) == len(names)
     for entry in services.COMMANDS:
