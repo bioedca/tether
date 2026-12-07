@@ -36,19 +36,25 @@ On validated UCKOPSB data the two sources are coordinate-identical
 (``tests/test_recover.py``), so the fallback is faithful; a general ``.tdat``→traced
 alignment is future work in [`tether.io.recover`][].
 
-Like [`tether.services.movie_import`][], these are plain functions and not registered
-service commands: none has a command-line subcommand. The command-line route of the
-Deep-LASI import is #1704. The core is imported only when a function runs.
+The registered service command ``deeplasi-import`` runs these functions from the command
+line and from a recipe (the parity rule, #1704): ``tether deeplasi-import``
+([`DeepLasiImportRequest`][], [`run_import`][]) discovers the acquisitions of a folder and
+imports each that can be imported, with the plan the wizard proposes before a person edits
+it ([`default_mode`][]) and its one-project layout. The core is imported only when a
+function runs.
 """
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, ClassVar
 from uuid import uuid4
+
+from tether.services.base import CommandFailed, Request, RequestRefused
 
 if TYPE_CHECKING:
     from pathlib import PurePath
@@ -64,11 +70,19 @@ if TYPE_CHECKING:
     from tether.project.reconstruct import ReconstructionSummary
 
 __all__ = [
+    "ANALYSIS_ONLY",
+    "RECONSTRUCT",
+    "SKIP",
+    "DeepLasiImportRequest",
+    "DeepLasiImportResult",
+    "ImportedAcquisition",
     "Reconstruction",
     "append_acquisition",
+    "default_mode",
     "discover_acquisitions",
     "import_analysis_only",
     "reconstruct_acquisition",
+    "run_import",
 ]
 
 #: 1 MiB streaming read for the movie hash — matches ``tether.project.extract._hash_movie``.
@@ -446,3 +460,245 @@ def import_analysis_only(
             overwrite=overwrite,
             publish_guard=guard,
         )
+
+
+# --------------------------------------------------------------------------- #
+# the registered command (#1704)
+# --------------------------------------------------------------------------- #
+
+#: An acquisition that is reconstructed: it has a movie and a ``.mat``.
+RECONSTRUCT = "reconstruct"
+#: An acquisition that is imported analysis-only: it has an SMD or a bare ``.txt``.
+ANALYSIS_ONLY = "analysis_only"
+#: An acquisition that neither import can take.
+SKIP = "skip"
+
+
+def default_mode(fileset: AcquisitionFileSet) -> str:
+    """Return the mode the application's wizard proposes for ``fileset`` (PRD §7.8).
+
+    [`RECONSTRUCT`][] when the set has a movie and a ``.mat`` (the traces of a
+    reconstruction are in the ``.mat``), else [`ANALYSIS_ONLY`][] when it has an SMD or a
+    bare ``.txt``, else [`SKIP`][]. These are the values of the wizard's ``WizardMode``,
+    and a test holds this rule equal to the plan it proposes
+    (``tether.gui.deeplasi_wizard.plan_discovery``).
+    """
+    if fileset.movie is not None and fileset.mat is not None:
+        return RECONSTRUCT
+    if fileset.smd is not None or fileset.txt is not None:
+        return ANALYSIS_ONLY
+    return SKIP
+
+
+@dataclasses.dataclass(frozen=True, kw_only=True)
+class DeepLasiImportRequest(Request):
+    """Import the Deep-LASI acquisitions of ``folder`` into the project ``output``.
+
+    The command discovers the acquisitions of ``folder`` (and of its sub-folders with
+    ``recursive``) and imports each with its [`default_mode`][]. Every reconstruction goes
+    into ``output``: the first creates it and each later one is appended, as the wizard's
+    one-project layout does. An analysis-only acquisition has no movie or coordinates to
+    join it with, so it writes ``KEY.tether`` beside ``output``. A reconstruction reads the
+    ``.tdat`` coordinates when the set has a ``.tdat``, else the ``.mat`` ones. A file
+    that exists is refused unless ``overwrite`` is set.
+    """
+
+    COMMAND: ClassVar[str] = "deeplasi-import"
+    VERSION: ClassVar[int] = 1
+    PATH_FIELDS: ClassVar[tuple[str, ...]] = ("folder", "output")
+    PROJECT_FIELD: ClassVar[str | None] = "output"
+
+    folder: str
+    output: str
+    recursive: bool = False
+    overwrite: bool = False
+
+
+@dataclass(frozen=True)
+class ImportedAcquisition:
+    """What ``deeplasi-import`` did with one discovered acquisition.
+
+    ``mode`` is its [`default_mode`][] and ``output`` the project it was written to
+    (``None`` for a skipped one). ``ok`` says whether the import succeeded; ``error`` is
+    the ``"Type: message"`` reason of a failed import and ``reason`` why a set was
+    skipped. ``coordinate_source`` is the source a reconstruction used, ``appended``
+    whether it was appended to ``output`` rather than creating it, and ``warnings`` the
+    advisories of discovery and of the import.
+    """
+
+    key: str
+    mode: str
+    output: Path | None
+    ok: bool
+    n_molecules: int = 0
+    coordinate_source: str = ""
+    appended: bool = False
+    error: str = ""
+    reason: str = ""
+    warnings: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class DeepLasiImportResult:
+    """The outcome of ``deeplasi-import``: one entry for each discovered acquisition.
+
+    ``unpaired`` are the SMD files that matched no acquisition and ``ignored`` the files
+    of no Deep-LASI role, both reported by discovery and never imported.
+    """
+
+    folder: Path
+    output: Path
+    acquisitions: tuple[ImportedAcquisition, ...]
+    unpaired: tuple[Path, ...] = ()
+    ignored: tuple[Path, ...] = ()
+
+    @property
+    def n_imported(self) -> int:
+        """How many acquisitions were imported."""
+        return sum(1 for a in self.acquisitions if a.ok)
+
+    @property
+    def n_failed(self) -> int:
+        """How many acquisitions failed to import (a skipped one has not failed)."""
+        return sum(1 for a in self.acquisitions if a.mode != SKIP and not a.ok)
+
+    @property
+    def n_skipped(self) -> int:
+        """How many acquisitions neither import can take."""
+        return sum(1 for a in self.acquisitions if a.mode == SKIP)
+
+
+def _skip_reason(fileset: AcquisitionFileSet) -> str:
+    """Why neither import can take ``fileset``, in the words of the wizard."""
+    present = [
+        name
+        for name, path in (("movie", fileset.movie), (".tdat", fileset.tdat), (".mat", fileset.mat))
+        if path is not None
+    ]
+    have = ", ".join(present) or "no importable files"
+    return (
+        f"has {have} but no movie+.mat pair for round-trip and no SMD/.txt "
+        "intensity source for analysis-only"
+    )
+
+
+def _destinations(
+    request: DeepLasiImportRequest, plan: list[tuple[AcquisitionFileSet, str]]
+) -> dict[str, Path]:
+    """Map each runnable acquisition to its project; refuse a clash or a file that exists."""
+    output = Path(request.output)
+    if output.is_dir():
+        raise RequestRefused(f"{request.output} is a folder; give the project file to write")
+    targets: dict[str, Path] = {}
+    for fileset, mode in plan:
+        if mode == RECONSTRUCT:
+            targets[fileset.key] = output
+        elif mode == ANALYSIS_ONLY:
+            target = output.parent / f"{fileset.key}.tether"
+            if target.name.casefold() == output.name.casefold():
+                raise RequestRefused(
+                    f"the analysis-only acquisition {fileset.key} writes {target.name}, "
+                    f"which is {request.output}; name another output"
+                )
+            targets[fileset.key] = target
+    if not request.overwrite:
+        exist = sorted({str(t) for t in targets.values() if t.exists()})
+        if exist:
+            raise RequestRefused(
+                f"{', '.join(exist)} exists; pass overwrite to replace it or name another output"
+            )
+    return targets
+
+
+def run_import(request: DeepLasiImportRequest) -> DeepLasiImportResult:
+    """Discover and import the acquisitions of ``request.folder`` (fail-soft).
+
+    Refuses, before any write, a folder that does not exist, a folder with no acquisition
+    that either import can take, and an output that exists without ``overwrite``. Each
+    import then runs on its own: a failed one is recorded with its reason and the next one
+    runs, as the wizard's executor does. Each write is atomic, so a failed acquisition
+    leaves no partial project and leaves ``output`` as it was.
+    """
+    folder = Path(request.folder)
+    output = Path(request.output)
+    try:
+        discovery = discover_acquisitions(folder, recursive=request.recursive)
+    except OSError as exc:
+        raise RequestRefused(f"cannot read the folder {request.folder}: {exc}") from exc
+    plan = [(fileset, default_mode(fileset)) for fileset in discovery.acquisitions]
+    if not any(mode != SKIP for _, mode in plan):
+        raise RequestRefused(
+            f"{request.folder} has no Deep-LASI acquisition with a movie and a .mat, "
+            "or with an SMD or a .txt"
+        )
+    targets = _destinations(request, plan)
+    try:
+        output.parent.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        raise CommandFailed(f"cannot make the folder of {request.output}: {exc}") from exc
+    done: list[ImportedAcquisition] = []
+    created = False  # whether a reconstruction of this run has written output yet
+    for fileset, mode in plan:
+        if mode == SKIP:
+            reason = _skip_reason(fileset)
+            done.append(
+                ImportedAcquisition(
+                    key=fileset.key,
+                    mode=mode,
+                    output=None,
+                    ok=False,
+                    reason=reason,
+                    warnings=fileset.warnings,
+                )
+            )
+            continue
+        target = targets[fileset.key]
+        append = mode == RECONSTRUCT and created
+        try:
+            if mode == RECONSTRUCT:
+                source = "tdat" if fileset.tdat is not None else "mat"
+                if append:
+                    rebuilt = append_acquisition(fileset, target, coordinate_source=source)
+                else:
+                    rebuilt = reconstruct_acquisition(
+                        fileset, target, coordinate_source=source, overwrite=request.overwrite
+                    )
+                    created = True
+                entry = ImportedAcquisition(
+                    key=fileset.key,
+                    mode=mode,
+                    output=target,
+                    ok=True,
+                    n_molecules=int(rebuilt.summary.n_molecules),
+                    coordinate_source=rebuilt.coordinate_source,
+                    appended=append,
+                    warnings=fileset.warnings + rebuilt.warnings,
+                )
+            else:
+                summary = import_analysis_only(fileset, target, overwrite=request.overwrite)
+                entry = ImportedAcquisition(
+                    key=fileset.key,
+                    mode=mode,
+                    output=target,
+                    ok=True,
+                    n_molecules=int(summary.n_molecules),
+                    warnings=fileset.warnings,
+                )
+        except Exception as exc:  # noqa: BLE001 - fail-soft, as the wizard's executor is
+            entry = ImportedAcquisition(
+                key=fileset.key,
+                mode=mode,
+                output=target,
+                ok=False,
+                appended=append,
+                error=f"{type(exc).__name__}: {exc}",
+                warnings=fileset.warnings,
+            )
+        done.append(entry)
+    return DeepLasiImportResult(
+        folder=folder,
+        output=output,
+        acquisitions=tuple(done),
+        unpaired=discovery.unpaired,
+        ignored=discovery.ignored,
+    )
