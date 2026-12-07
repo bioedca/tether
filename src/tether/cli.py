@@ -35,6 +35,7 @@ heavy imaging/IO stack is imported only when a service command runs, so that
 from __future__ import annotations
 
 import argparse
+import contextlib
 import dataclasses
 import os
 import re
@@ -1908,24 +1909,29 @@ def _print_stop(args: argparse.Namespace, stop: object) -> None:
     print(f"  continue: {_command_line('tether', 'run', args.recipe, '--resume')}", file=sys.stderr)
 
 
-def _step_idealized(request: object | None, outcome: StepOutcome) -> bool:
+def _step_idealized(outcome: StepOutcome) -> bool:
     """Whether a step of a recipe idealized in this run, fitting states on apparent E (#933).
 
-    That is an ``idealize`` step that finished, or a ``batch`` step that idealizes and was not
-    deferred, whether it finished or failed: a batch that failed may have idealized a movie
-    first. A step skipped as done before ran in an earlier run, which printed the warning
-    then.
+    That is the step's ``fitted`` flag (#1773): an ``idealize`` step that fitted or refit a
+    model, or a ``batch`` step that idealized a movie. The flag follows the fit and not the
+    step's state, so a step that fitted and then could not record its checkpoint counts,
+    although it is ``failed`` and a resumed run runs it again. A ``stale_only`` step that
+    refit nothing does not, nor does a step whose command failed. A step skipped as done
+    before ran in an earlier run, which printed the warning then.
     """
-    if request is None:
-        return False
-    if outcome.command == "idealize":
-        return outcome.state == "done"
-    return (
-        outcome.command == "batch"
-        and bool(getattr(request, "idealize", False))
-        and outcome.state in {"done", "failed"}
-        and not outcome.deferred
-    )
+    return outcome.fitted
+
+
+def _warn_apparent_e_advisory() -> None:
+    """Print the apparent-E warning of ``tether run``, best-effort (#1773).
+
+    A stderr that cannot take the line costs nothing: a closed stream (``ValueError``), one
+    that cannot encode it (``UnicodeEncodeError``, a ``ValueError``) or a reader that has
+    gone (``OSError``). The error is swallowed, as ``BatchLog`` swallows a failing progress
+    display, so the recipe goes on with its next step and keeps its exit code.
+    """
+    with contextlib.suppress(OSError, ValueError):
+        _warn_apparent_e()
 
 
 def _run_recipe(args: argparse.Namespace) -> int:
@@ -1944,7 +1950,6 @@ def _run_recipe(args: argparse.Namespace) -> int:
                 print(line)
             return 0
         total = len(recipe.steps)
-        requests = {step.number: step.request for step in recipe.steps}
         warned = False
 
         def report(outcome: StepOutcome) -> None:
@@ -1952,9 +1957,9 @@ def _run_recipe(args: argparse.Namespace) -> int:
             text = f"step {outcome.number}/{total} {outcome.command}: {outcome.state}"
             print(text + (f": {outcome.message}" if outcome.message else ""))
             # Once a run, as soon as a step idealized: a run stopped later still warned.
-            if not warned and _step_idealized(requests.get(outcome.number), outcome):
+            if not warned and _step_idealized(outcome):
                 warned = True
-                _warn_apparent_e()
+                _warn_apparent_e_advisory()
 
         result = run_recipe(recipe, resume=args.resume, progress=report)
     except RecipeError as exc:
