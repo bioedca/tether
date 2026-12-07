@@ -69,8 +69,10 @@ def set_bleedthrough_factor(
     ``reference`` the reference text of that source. With ``confirm`` (the default) the
     factor is confirmed in the same write, which needs a factor that the confirm rule admits
     ([`confirm_problem`][tether.project.leakage_factors.confirm_problem]) and the evidence
-    ``report``. With ``confirm=False`` the value is stored as a version that is not
-    confirmed. ``by`` is the name of the person; ``None`` reads it as the ``labeler`` of a
+    ``report``. With ``confirm=False`` the call adds no confirmation: a value, source and
+    reference that differ from the latest version are stored as a new version that is not
+    confirmed, and the same three store no version and return the latest version as it is,
+    confirmed or not. ``by`` is the name of the person; ``None`` reads it as the ``labeler`` of a
     curation label is ([`default_labeler`][tether.project.labels.default_labeler]).
 
     Raises [`RequestRefused`][tether.services.base.RequestRefused], and writes nothing,
