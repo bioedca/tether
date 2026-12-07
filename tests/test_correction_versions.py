@@ -1,0 +1,524 @@
+# SPDX-FileCopyrightText: 2026 The Tether Authors <bioedca@u.northwestern.edu>
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Frozen correction versions and "apply correction version" (#929).
+
+Locks the acceptance criteria of #929:
+
+* an approval writes a correction version that holds the factor records and the evidence
+  table, and no later action changes it;
+* corrected E is stamped with the version that made it;
+* a project is approved, its evidence changes, it is approved again, and a result of the
+  first version is calculated again with equal numbers;
+* no version is deleted.
+
+``tether status`` is locked in ``tests/test_cli_status.py``. Headless; runs in the base CI
+matrix. No frozen oracle or tolerance is touched.
+"""
+
+from __future__ import annotations
+
+import ast
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+pytest.importorskip("numpy")
+pytest.importorskip("h5py")
+
+import h5py  # noqa: E402
+import numpy as np  # noqa: E402
+
+from test_project_gamma import _gamma_store  # noqa: E402, PLC2701
+from tether.fret import corrected_fret  # noqa: E402
+from tether.io.schema import SCHEMA_VERSION, TABLE  # noqa: E402
+from tether.project import approvals  # noqa: E402
+from tether.project import correction_states as cs  # noqa: E402
+from tether.project import correction_versions as cv  # noqa: E402
+from tether.project import leakage_factors as lf  # noqa: E402
+from tether.project.core import Project  # noqa: E402
+from tether.project.correct import (  # noqa: E402
+    METHOD_APPARENT_UNAVAILABLE,
+    METHOD_CORRECTED,
+    METHOD_MANUAL,
+    compute_corrected_fret,
+)
+from tether.project.gamma import compute_gamma  # noqa: E402
+from tether.project.gamma_contributors import set_gamma_contributor  # noqa: E402
+from tether.project.lock import LockedError  # noqa: E402
+
+ROOT = Path(__file__).resolve().parents[1]
+SOURCES = (
+    ROOT / "src" / "tether" / "project" / "correction_versions.py",
+    ROOT / "src" / "tether" / "services" / "correction_versions.py",
+)
+_QT = ("PySide6", "PySide2", "PyQt6", "PyQt5", "shiboken6", "qtpy", "pyqtgraph", "napari")
+
+S = cs.CorrectionState
+E = cs.CorrectionEvent
+ME = cs.Actor.person("tester")
+A, B = "cond-a", "cond-b"
+REF = "donly-2026-10.tether, 41 donor-only molecules"
+
+
+def _text(value: object) -> str:
+    return value.decode("utf-8") if isinstance(value, bytes) else str(value)
+
+
+def _conditions(path: Path, conditions: list[str]) -> None:
+    with h5py.File(path, "r+") as f:
+        table = f["molecules"][TABLE][:]
+        for i, cond in enumerate(conditions):
+            table["condition_id"][i] = cond
+        f["molecules"][TABLE][:] = table
+
+
+@pytest.fixture
+def report(tmp_path: Path) -> Path:
+    path = tmp_path / "gamma.json"
+    path.write_text(json.dumps({"gamma": 1.2}), encoding="utf-8")
+    (tmp_path / "gamma-contributors.png").write_bytes(b"\x89PNG fake")
+    return path
+
+
+def _confirm_factors(project: Project, report: Path, *conditions: str, alpha: float = 0.1) -> None:
+    for cond in conditions:
+        lf.set_leakage_factor(
+            project,
+            cond,
+            alpha=alpha,
+            source=lf.SOURCE_DONOR_ONLY,
+            reference=REF,
+            actor=ME,
+            confirm=True,
+            report=report,
+        )
+
+
+@pytest.fixture
+def project(tmp_path: Path, report: Path) -> Project:
+    """Twelve molecules of one condition with a γ pass: GAMMA_REVIEW, with α confirmed."""
+    path = tmp_path / "v.tether"
+    _gamma_store(path, n_mol=12, gamma_true=1.2, alpha=0.1)
+    _conditions(path, [A] * 12)
+    compute_gamma(path)
+    proj = Project.open(path)
+    proj.acquire_lock()
+    _confirm_factors(proj, report, A)
+    yield proj
+    proj.release_lock()
+
+
+def _molecules(path: Path) -> np.ndarray:
+    with h5py.File(path, "r") as f:
+        return f["molecules"][TABLE][()]
+
+
+def _efficiency_now(path: Path) -> dict[str, np.ndarray]:
+    """The corrected E of each molecule from the factors the molecules carry now."""
+    out = {}
+    with h5py.File(path, "r") as f:
+        table = f["molecules"][TABLE][()]
+        donor = f["traces"]["donor_corrected"][()]
+        acceptor = f["traces"]["acceptor_corrected"][()]
+    for i, row in enumerate(table):
+        first, last = (int(v) for v in row["frame_range"])
+        out[_text(row["molecule_id"])] = corrected_fret(
+            donor[i, first:last],
+            acceptor[i, first:last],
+            alpha=float(row["alpha"]),
+            gamma=float(row["gamma"]),
+        )
+    return out
+
+
+def _raw_rows(path: Path) -> np.ndarray:
+    with h5py.File(path, "r") as f:
+        settings = f["settings"]
+        return settings["correction_versions"][()] if "correction_versions" in settings else []
+
+
+def _transitions(path: Path) -> list[cs.TransitionRecord]:
+    return cs.read_correction_transitions(path)
+
+
+# --- Qt-free ------------------------------------------------------------------------------------
+
+
+def test_the_modules_import_no_qt_and_no_gui_module() -> None:
+    names: set[str] = set()
+    for source in SOURCES:
+        for n in ast.walk(ast.parse(source.read_text(encoding="utf-8"))):
+            if isinstance(n, ast.Import):
+                names.update(a.name for a in n.names)
+            elif isinstance(n, ast.ImportFrom) and n.module:
+                names.add(n.module)
+    assert {m for m in names if m.split(".")[0] in _QT or m.startswith("tether.gui")} == set()
+    code = (
+        "import sys, tether.project.correction_versions, tether.services.correction_versions\n"
+        f"qt = {_QT!r}\n"
+        "print([m for m in sys.modules if m.split('.')[0] in qt or m.startswith('tether.gui')])"
+    )
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
+    assert out.stdout.strip() == "[]"
+
+
+# --- an approval freezes a version --------------------------------------------------------------
+
+
+def test_an_approval_writes_a_version_with_the_factor_records_and_the_evidence(
+    project: Project,
+) -> None:
+    path = project.path
+    assert cs.read_correction_state(path).state is S.GAMMA_REVIEW
+    version = cv.approve_correction_version(project, ME)
+
+    assert version.version == 1
+    assert cs.read_correction_state(path).state is S.CALIBRATION_APPROVED
+    last = _transitions(path)[-1]
+    assert last.event is E.APPROVE
+    assert last.detail["factor_version"] == "1"
+    assert "correction version 1 frozen" in str(last.detail["note"])
+    # The factor record of the condition (#926), confirmed, is frozen with the factors.
+    (condition,) = version.conditions
+    assert condition["condition_id"] == A
+    record = condition["alpha_record"]
+    assert record["version"] == 1 and record["alpha"] == 0.1
+    assert record["source"] == lf.SOURCE_DONOR_ONLY and record["reference"] == REF
+    assert record["confirmed_by"] == {"by": "person", "name": None}  # no name is frozen
+    assert condition["gamma"] == pytest.approx(1.2, abs=0.05)
+    # Each molecule's applied factors, as the molecules carry them.
+    table = _molecules(path)
+    assert set(version.molecules) == {_text(m) for m in table["molecule_id"]}
+    for row in table:
+        frozen = version.molecules[_text(row["molecule_id"])]
+        assert frozen.alpha == float(row["alpha"]) and frozen.gamma == float(row["gamma"])
+        assert frozen.method == METHOD_CORRECTED
+        assert frozen.molecule_key == _text(row["molecule_key"])
+    # The γ evidence table, a row for each examined molecule, and the decisions.
+    assert len(version.evidence) == 12
+    assert {r["molecule_key"] for r in version.evidence} == {
+        _text(k) for k in table["molecule_key"]
+    }
+    assert version.decisions == ()
+    assert version.approved_by == ME
+    assert len(version.factors_sha256) == len(version.evidence_sha256) == 64
+
+
+def test_the_store_stays_additive_and_needs_no_schema_change(project: Project) -> None:
+    cv.approve_correction_version(project, ME)
+    with h5py.File(project.path, "r") as f:
+        assert int(f.attrs["schema_version"]) == SCHEMA_VERSION
+        ds = f["settings"]["correction_versions"]
+        assert ds.maxshape == (None,)
+        assert ds.dtype == cv.VERSIONS_DTYPE
+
+
+def test_an_approval_with_a_report_records_a_gamma_approval_of_each_condition(
+    tmp_path: Path, report: Path
+) -> None:
+    path = tmp_path / "two.tether"
+    _gamma_store(path, n_mol=24, gamma_true=1.2, alpha=0.1)
+    _conditions(path, [A] * 12 + [B] * 12)
+    compute_gamma(path)
+    proj = Project.open(path)
+    proj.acquire_lock()
+    try:
+        _confirm_factors(proj, report, A, B)
+        before = len(approvals.read_approvals(path))
+        cv.approve_correction_version(proj, ME, report=report)
+    finally:
+        proj.release_lock()
+    added = approvals.read_approvals(path)[before:]
+    assert [(a.step, a.subject) for a in added] == [("gamma.approve", A), ("gamma.approve", B)]
+    assert set(added[0].report) == {"gamma.json", "gamma-contributors.png"}
+
+
+def test_an_unreadable_report_is_refused_before_anything_is_written(
+    project: Project, tmp_path: Path
+) -> None:
+    with pytest.raises(ValueError, match="report"):
+        cv.approve_correction_version(project, ME, report=tmp_path / "missing.json")
+    assert len(_raw_rows(project.path)) == 0
+    assert cs.read_correction_state(project.path).state is S.GAMMA_REVIEW
+
+
+def test_an_approval_is_refused_outside_gamma_review(tmp_path: Path) -> None:
+    path = tmp_path / "start.tether"
+    _gamma_store(path, n_mol=12)  # no γ pass: the project starts in APPARENT_REVIEW
+    proj = Project.open(path)
+    proj.acquire_lock()
+    try:
+        with pytest.raises(cs.CorrectionTransitionError, match="APPARENT_REVIEW"):
+            cv.approve_correction_version(proj, ME)
+    finally:
+        proj.release_lock()
+    assert len(_raw_rows(path)) == 0
+    assert _transitions(path) == []
+
+
+def test_a_condition_without_a_gamma_refuses_the_approval_and_publishes_nothing(
+    tmp_path: Path, report: Path
+) -> None:
+    path = tmp_path / "withheld.tether"
+    _gamma_store(path, n_mol=15, gamma_true=1.2, alpha=0.1)
+    _conditions(path, [A] * 12 + [B] * 3)  # cond-b is below min_qualifying_traces
+    compute_gamma(path)
+    proj = Project.open(path)
+    proj.acquire_lock()
+    try:
+        _confirm_factors(proj, report, A, B)
+        n_transitions = len(_transitions(path))
+        with pytest.raises(cs.CorrectionGuardError, match=r"cond-b None"):
+            cv.approve_correction_version(proj, ME)
+    finally:
+        proj.release_lock()
+    assert len(_raw_rows(path)) == 0
+    assert len(_transitions(path)) == n_transitions
+    assert cs.read_correction_state(path).state is S.GAMMA_REVIEW
+
+
+def test_an_approval_sent_again_returns_the_version_it_froze(project: Project) -> None:
+    first = cv.approve_correction_version(project, ME)
+    again = cv.approve_correction_version(project, ME)
+    assert again == first
+    assert len(_raw_rows(project.path)) == 1
+
+
+def test_an_unlocked_project_is_refused_and_nothing_is_written(project: Project) -> None:
+    project.release_lock()
+    with pytest.raises(LockedError):
+        cv.approve_correction_version(project, ME)
+    assert len(_raw_rows(project.path)) == 0
+    project.acquire_lock()
+
+
+# --- apply correction version and the stamp -----------------------------------------------------
+
+
+def test_applying_stamps_the_corrected_e_with_the_version(project: Project) -> None:
+    path = project.path
+    cv.approve_correction_version(project, ME)
+    applied = cv.apply_correction_version(project, ME)
+
+    assert applied == cv.AppliedVersion(1, 12, 0, 0, 0)
+    assert cs.read_correction_state(path).state is S.CORRECTED_REVIEW
+    last = _transitions(path)[-1]
+    assert last.event is E.APPLY_CORRECTION and last.detail["correction_version"] == "1"
+    with h5py.File(path, "r") as f:
+        stamp = f["settings"]["correction"].attrs
+        assert int(stamp["correction_version"]) == 1
+        assert int(stamp["n_corrected"]) == 12
+        assert not bool(stamp["apparent_e_only"])
+    assert cv.applied_correction_version(path) == 1
+    assert {_text(m) for m in _molecules(path)["correction_method"]} == {METHOD_CORRECTED}
+    # A pass that rewrites a molecule's factor leaves the stamp, and the version no longer
+    # makes the corrected E, so none is named.
+    with h5py.File(path, "r+") as f:
+        table = f["molecules"][TABLE][:]
+        gamma = float(table["gamma"][0])
+        table["gamma"][0] = gamma * 2
+        f["molecules"][TABLE][:] = table
+        assert int(f["settings"]["correction"].attrs["correction_version"]) == 1
+    assert cv.applied_correction_version(path) is None
+    with h5py.File(path, "r+") as f:
+        table["gamma"][0] = gamma
+        f["molecules"][TABLE][:] = table
+    assert cv.applied_correction_version(path) == 1
+    # A correction pass writes its own stamp, which names no version.
+    compute_corrected_fret(path)
+    assert cv.applied_correction_version(path) is None
+
+
+def test_applying_gives_the_molecules_the_frozen_factors_back(project: Project) -> None:
+    path = project.path
+    version = cv.approve_correction_version(project, ME)
+    with h5py.File(path, "r+") as f:  # a pass outside the machine moves a factor
+        table = f["molecules"][TABLE][:]
+        table["gamma"][0] = 9.0
+        f["molecules"][TABLE][:] = table
+    cv.apply_correction_version(project, ME)
+    row = _molecules(path)[0]
+    assert float(row["gamma"]) == version.molecules[_text(row["molecule_id"])].gamma
+
+
+def test_only_the_approved_version_is_applied(project: Project) -> None:
+    with pytest.raises(cs.CorrectionTransitionError, match="GAMMA_REVIEW"):
+        cv.apply_correction_version(project, ME)
+    cv.approve_correction_version(project, ME)
+    with pytest.raises(ValueError, match="not the approved one"):
+        cv.apply_correction_version(project, ME, version=2)
+    assert cs.read_correction_state(project.path).state is S.CALIBRATION_APPROVED
+    assert cv.applied_correction_version(project.path) is None
+
+
+def _back_to_gamma_review(project: Project) -> None:
+    """Apply the approved version, let the evidence change, and calculate again."""
+    cv.apply_correction_version(project, ME)
+    cs.send_event(project, E.CALIBRATION_EVIDENCE_CHANGES, ME)
+    assert lf.calculate_again(project, ME).state is S.GAMMA_REVIEW
+
+
+def test_a_new_version_clears_the_stale_marks_of_the_one_it_replaces(project: Project) -> None:
+    """A re-extraction marks the versions in force; the next version made supersedes them.
+
+    The versions record their inputs (ADR-0103 edges 7, 8 and 19), so ``tether status``
+    stops naming a version once a new one is made from the same movies.
+    """
+    from tether.project import jobs
+    from tether.project.readiness import read_project_readiness
+
+    path = project.path
+    first = cv.approve_correction_version(project, ME)
+    cv.apply_correction_version(project, ME)
+    (movie,) = first.trace_generations
+    inputs = {(r.node, r.instance, r.upstream_node) for r in jobs.read_recorded_inputs(path)}
+    assert inputs == {
+        ("factor_version", "1", "trace_generation"),
+        ("correction_version", "1", "factor_version"),
+        ("correction_version", "1", "trace_generation"),
+    }
+
+    # What a re-extraction of the movie writes (#1284), without extracting it again.
+    jobs.mark_stale_in(path, "trace_generation", movie, "gen-new", guards_hold=(7,))
+    cs.mark_traces_replaced_in(path, movie_id=movie, generation_id="gen-new")
+    stale = {s.item for s in read_project_readiness(path).stale}
+    assert {"Bleedthrough factor and gamma version 1", "Correction version 1"} <= stale
+    assert cs.read_correction_state(path).state is S.CALIBRATION_STALE
+
+    assert lf.calculate_again(project, ME).state is S.GAMMA_REVIEW
+    cv.approve_correction_version(project, ME)
+    cv.apply_correction_version(project, ME)
+    stale = {s.item for s in read_project_readiness(path).stale}
+    assert not {r for r in stale if r.endswith((" version 1", " version 2"))}
+    assert cs.send_event(project, E.FINISH_REVIEW, ME).state is S.ANALYSIS_READY
+
+
+def test_applying_sent_again_changes_nothing(project: Project) -> None:
+    cv.approve_correction_version(project, ME)
+    first = cv.apply_correction_version(project, ME)
+    n_transitions = len(_transitions(project.path))
+    assert cv.apply_correction_version(project, ME) == first
+    assert cv.apply_correction_version(project, ME, version=1) == first
+    assert len(_transitions(project.path)) == n_transitions
+
+
+def test_a_molecule_the_version_does_not_hold_stays_in_apparent_e(project: Project) -> None:
+    path = project.path
+    cv.approve_correction_version(project, ME)
+    with h5py.File(path, "r+") as f:  # a molecule that came after the approval
+        table = f["molecules"][TABLE][:]
+        table["molecule_id"][0] = "mol-added-after-the-approval"
+        f["molecules"][TABLE][:] = table
+    applied = cv.apply_correction_version(project, ME)
+    assert applied.n_not_frozen == 1 and applied.n_apparent == 1 and applied.n_corrected == 11
+    assert _text(_molecules(path)["correction_method"][0]) == METHOD_APPARENT_UNAVAILABLE
+
+
+def test_a_manual_factor_stays_manual_in_the_version(tmp_path: Path, report: Path) -> None:
+    path = tmp_path / "manual.tether"
+    _gamma_store(path, n_mol=12, gamma_true=1.2, alpha=0.1)
+    _conditions(path, [A] * 12)
+    compute_gamma(path)
+    compute_corrected_fret(path, gamma_override=1.5, condition_id=A)  # a person's γ (#361)
+    proj = Project.open(path)
+    proj.acquire_lock()
+    try:
+        _confirm_factors(proj, report, A)
+        version = cv.approve_correction_version(proj, ME)
+        applied = cv.apply_correction_version(proj, ME)
+    finally:
+        proj.release_lock()
+    assert {m.method for m in version.molecules.values()} == {METHOD_MANUAL}
+    assert {m.gamma for m in version.molecules.values()} == {1.5}
+    assert version.conditions[0]["gamma_source"] == "manual"
+    assert applied.n_manual == 12
+    assert {_text(m) for m in _molecules(path)["correction_method"]} == {METHOD_MANUAL}
+
+
+# --- a result of the first version, calculated again --------------------------------------------
+
+
+def test_a_result_of_the_first_version_is_calculated_again_with_equal_numbers(
+    project: Project,
+) -> None:
+    path = project.path
+    first = cv.approve_correction_version(project, ME)
+    cv.apply_correction_version(project, ME)
+    results = _efficiency_now(path)  # the corrected E that version 1 made
+    raw_first = bytes(_raw_rows(path)[0]["factors"]) + bytes(_raw_rows(path)[0]["evidence"])
+
+    # The evidence changes: a person excludes a contributor, and γ is estimated again.
+    excluded = first.molecules[next(iter(first.molecules))].molecule_key
+    set_gamma_contributor(project, excluded, include=False, reason="two steps", actor=ME)
+    assert cs.read_correction_state(path).state is S.CALIBRATION_STALE
+    assert lf.calculate_again(project, ME).state is S.GAMMA_REVIEW
+    second = cv.approve_correction_version(project, ME)
+    cv.apply_correction_version(project, ME)
+
+    assert second.version == 2
+    assert cv.applied_correction_version(path) == 2
+    for molecule_id, result in results.items():
+        np.testing.assert_array_equal(cv.version_efficiency(path, 1, molecule_id), result)
+    assert any(not np.array_equal(cv.version_efficiency(path, 2, m), r) for m, r in results.items())
+    # No later action changed the first version: its row and its evidence are as frozen.
+    assert bytes(_raw_rows(path)[0]["factors"]) + bytes(_raw_rows(path)[0]["evidence"]) == (
+        raw_first
+    )
+    assert cv.read_correction_version(path, 1) == first
+    included = {r["molecule_key"]: r["included"] for r in first.evidence}
+    assert included[excluded] is True
+    assert {r["molecule_key"]: r["included"] for r in second.evidence}[excluded] is False
+    assert [d["molecule_key"] for d in second.decisions] == [excluded]
+    # The frozen documents name no person, so an anonymized export leaks none: the
+    # decision's maker stays in its append-only table, the approver in the row's actor.
+    assert [(d["by"], d["actor"]) for d in second.decisions] == [("person", None)]
+    raw = _raw_rows(path)
+    assert {_text(a) for a in raw["actor"]} == {ME.name}
+    assert all(
+        ME.name.encode() not in bytes(raw[k][i])
+        for k in ("factors", "evidence")
+        for i in range(len(raw))
+    )
+
+
+def test_a_result_is_not_made_from_the_traces_of_a_later_generation(
+    project: Project, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tether.io import generations
+
+    version = cv.approve_correction_version(project, ME)
+    molecule_id = next(iter(version.molecules))
+    real = generations.active_generation
+
+    def later(path: object, movie_id: str) -> object:
+        import dataclasses
+
+        return dataclasses.replace(real(path, movie_id), generation_id="gen-later")
+
+    monkeypatch.setattr(generations, "active_generation", later)
+    with pytest.raises(ValueError, match="later generation"):
+        cv.version_efficiency(project.path, 1, molecule_id)
+
+
+# --- no version is changed or deleted -----------------------------------------------------------
+
+
+def test_no_version_is_deleted_and_a_changed_one_is_refused_on_read(project: Project) -> None:
+    path = project.path
+    cv.approve_correction_version(project, ME)
+    _back_to_gamma_review(project)
+    cv.approve_correction_version(project, ME)
+    compute_gamma(path)  # passes outside the machine leave the versions as they are
+    compute_corrected_fret(path)
+    assert [v.version for v in cv.read_correction_versions(path)] == [1, 2]
+    assert not [name for name in dir(cv) if "delete" in name or "remove" in name]
+
+    with h5py.File(path, "r+") as f:
+        rows = f["settings"]["correction_versions"][:]
+        rows["factors"][0] = _text(rows["factors"][0]).replace('"gamma":1', '"gamma":2')
+        f["settings"]["correction_versions"][:] = rows
+    with pytest.raises(ValueError, match="do not match their SHA-256"):
+        cv.read_correction_versions(path)

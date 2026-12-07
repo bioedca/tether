@@ -11,7 +11,8 @@ The read is the one of ``tether info`` (#655): the project is opened read-only a
 is taken. It reads [`tether.project.summary.read_project_summary`][] with the stale check,
 the stored jobs and stale marks of ADR-0126 ([`tether.project.jobs`][]), the recorded inputs
 of each active trace generation compared with ``/movies`` now (ADR-0103, #1503), the correction
-state of G03 ([`tether.project.correction_states`][]), and the carried, new and lost
+state of G03 ([`tether.project.correction_states`][]) and its frozen versions
+([`tether.project.correction_versions`][], #929), and the carried, new and lost
 molecules of each movie extracted again
 ([`tether.project.generation_reconcile.reconciliation_counts`][], #923). A stage whose
 issue has not landed yet is reported as [`NOT_AVAILABLE_TEXT`][], never as ready or as missing.
@@ -50,6 +51,7 @@ __all__ = [
     "StaleItem",
     "StageReadiness",
     "StageState",
+    "VersionStatus",
     "read_project_readiness",
 ]
 
@@ -229,6 +231,29 @@ class NextStep:
 
 
 @dataclass(frozen=True)
+class VersionStatus:
+    """One frozen correction version (#929): who approved it, when, and whether it is applied."""
+
+    version: int
+    #: ``person`` or ``policy`` (ADR-0102 §4).
+    by: str
+    #: The person's name, or the policy text.
+    approved_by: str
+    approved_at: str
+    applied: bool
+
+    def to_dict(self) -> dict[str, Any]:
+        """Return the JSON form."""
+        return {
+            "version": self.version,
+            "by": self.by,
+            "approved_by": self.approved_by,
+            "approved_at": self.approved_at,
+            "applied": self.applied,
+        }
+
+
+@dataclass(frozen=True)
 class ProjectReadiness:
     """Everything [`read_project_readiness`][] reports for one project."""
 
@@ -242,6 +267,10 @@ class ProjectReadiness:
     #: The carried, new and lost molecules of the movies extracted again (#923), or
     #: ``None`` when the store was not read for them.
     reconciliation: ReconciliationCounts | None = None
+    #: Each frozen correction version, oldest first (#929).
+    correction_versions: tuple[VersionStatus, ...] = ()
+    #: The version that made the corrected E, or ``None`` when no version is applied.
+    applied_correction_version: int | None = None
 
     def stage(self, key: str) -> StageReadiness:
         """Return the stage ``key``; raise ``KeyError`` for a name that is not a stage."""
@@ -262,6 +291,8 @@ class ProjectReadiness:
             "reconciliation": None
             if self.reconciliation is None
             else self.reconciliation.to_dict(),
+            "correction_versions": [v.to_dict() for v in self.correction_versions],
+            "applied_correction_version": self.applied_correction_version,
         }
 
 
@@ -561,7 +592,7 @@ def read_project_readiness(path: str | PathLike[str]) -> ProjectReadiness:
     [`read_project_summary`][tether.project.summary.read_project_summary], or a job, mark
     or correction table that cannot be read.
     """
-    from tether.project import correction_states, jobs  # noqa: PLC0415
+    from tether.project import correction_states, correction_versions, jobs  # noqa: PLC0415
     from tether.project import dependency_graph as graph  # noqa: PLC0415
     from tether.project.generation_reconcile import reconciliation_counts  # noqa: PLC0415
     from tether.project.summary import read_project_summary  # noqa: PLC0415
@@ -585,6 +616,8 @@ def read_project_readiness(path: str | PathLike[str]) -> ProjectReadiness:
         marks = _outstanding(jobs.read_stale_marks(store), recorded)
         changed = _compared(store, recorded)
         reconciliation = reconciliation_counts(store)
+        frozen = correction_versions.read_correction_versions(store)
+        applied = correction_versions.applied_correction_version(store)
     except (OSError, KeyError, TypeError, ValueError) as exc:
         raise ProjectReadinessError(f"{store}: could not be read ({exc})") from exc
 
@@ -661,4 +694,11 @@ def read_project_readiness(path: str | PathLike[str]) -> ProjectReadiness:
         jobs=job_records,
         next_step=_next_step(stage_tuple, stored_jobs),
         reconciliation=reconciliation,
+        correction_versions=tuple(
+            VersionStatus(
+                v.version, v.approved_by.by, v.approved_by.name, v.approved_at, v.version == applied
+            )
+            for v in frozen
+        ),
+        applied_correction_version=applied,
     )

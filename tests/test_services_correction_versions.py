@@ -1,0 +1,128 @@
+# SPDX-FileCopyrightText: 2026 The Tether Authors <bioedca@u.northwestern.edu>
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""The service commands that approve and apply a correction version (#929).
+
+The refusals say why a control is disabled, with no lock, and a command maps a refusal to
+``RequestRefused`` and a failed write to ``CommandFailed``. What a version holds is locked in
+``tests/test_correction_versions.py``. Headless; runs in the base CI matrix.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+pytest.importorskip("numpy")
+pytest.importorskip("h5py")
+
+from test_correction_versions import ME, A, B, _conditions, _confirm_factors  # noqa: E402
+from test_project_gamma import _gamma_store  # noqa: E402, PLC2701
+from tether.project import correction_states as cs  # noqa: E402
+from tether.project import correction_versions as cv  # noqa: E402
+from tether.project.core import Project  # noqa: E402
+from tether.project.gamma import compute_gamma  # noqa: E402
+from tether.services.base import CommandFailed, RequestRefused  # noqa: E402
+from tether.services.correction_versions import (  # noqa: E402
+    apply_correction,
+    apply_refusal,
+    approval_refusal,
+    approve_corrections,
+)
+
+S = cs.CorrectionState
+
+
+@pytest.fixture
+def report(tmp_path: Path) -> Path:
+    path = tmp_path / "gamma.json"
+    path.write_text(json.dumps({"gamma": 1.2}), encoding="utf-8")
+    return path
+
+
+def _project(tmp_path: Path, report: Path, conditions: list[str]) -> Project:
+    path = tmp_path / "s.tether"
+    _gamma_store(path, n_mol=len(conditions), gamma_true=1.2, alpha=0.1)
+    _conditions(path, conditions)
+    compute_gamma(path)
+    proj = Project.open(path)
+    proj.acquire_lock()
+    _confirm_factors(proj, report, *sorted(set(conditions)))
+    return proj
+
+
+@pytest.fixture
+def project(tmp_path: Path, report: Path) -> Project:
+    """Twelve molecules of one condition in GAMMA_REVIEW, with α confirmed."""
+    proj = _project(tmp_path, report, [A] * 12)
+    yield proj
+    proj.release_lock()
+
+
+def test_the_factors_are_approved_and_then_applied(project: Project, report: Path) -> None:
+    path = project.path
+    assert approval_refusal(path) is None
+    assert apply_refusal(path) == (
+        "the correction state is GAMMA_REVIEW, and a version is applied in CALIBRATION_APPROVED"
+    )
+
+    version = approve_corrections(project, report=report, by="tester")
+    assert version.version == 1 and version.approved_by == ME
+    assert approval_refusal(path) == (
+        "the correction state is CALIBRATION_APPROVED, and the factors are approved in GAMMA_REVIEW"
+    )
+    assert apply_refusal(path) is None
+
+    applied = apply_correction(project, version=1, by="tester")
+    assert applied.version == 1 and applied.n_corrected == 12
+    assert cs.read_correction_state(path).state is S.CORRECTED_REVIEW
+    assert cv.applied_correction_version(path) == 1
+
+
+def test_a_refused_approval_writes_nothing(project: Project) -> None:
+    approve_corrections(project, by="tester")
+    n_transitions = len(cs.read_correction_transitions(project.path))
+    with pytest.raises(RequestRefused, match=r"cannot be approved: the correction state is"):
+        approve_corrections(project, by="tester")
+    assert len(cs.read_correction_transitions(project.path)) == n_transitions
+    assert [v.version for v in cv.read_correction_versions(project.path)] == [1]
+
+
+def test_a_condition_without_a_gamma_is_named(tmp_path: Path, report: Path) -> None:
+    proj = _project(tmp_path, report, [A] * 12 + [B] * 3)  # cond-b is below the minimum
+    try:
+        refusal = approval_refusal(proj.path)
+        assert refusal is not None and refusal.startswith("each condition needs a finite γ")
+        assert "cond-b None" in refusal
+        with pytest.raises(RequestRefused, match="each condition needs a finite γ"):
+            approve_corrections(proj, by="tester")
+    finally:
+        proj.release_lock()
+    assert cv.read_correction_versions(proj.path) == []
+
+
+def test_an_approval_with_no_frozen_version_cannot_be_applied(project: Project) -> None:
+    # An approve event sent by hand names a version that the project does not hold.
+    cs.send_event(project, cs.CorrectionEvent.APPROVE, ME, gamma=1.2, factor_version="7")
+    assert apply_refusal(project.path) == (
+        "the approval froze no correction version that the project holds"
+    )
+    with pytest.raises(RequestRefused, match="cannot be applied"):
+        apply_correction(project, by="tester")
+
+
+def test_a_failed_write_is_a_failed_command(project: Project, report: Path) -> None:
+    with pytest.raises(CommandFailed, match="existing .json file"):  # an unreadable report
+        approve_corrections(project, report=report.with_suffix(".txt"), by="tester")
+    assert cv.read_correction_versions(project.path) == []
+    approve_corrections(project, by="tester")
+    with pytest.raises(CommandFailed, match="not the approved one"):
+        apply_correction(project, version=2, by="tester")
+    project.release_lock()
+    try:
+        with pytest.raises(CommandFailed):  # the lock is not this writer's
+            apply_correction(project, by="tester")
+    finally:
+        project.acquire_lock()
+    assert cs.read_correction_state(project.path).state is S.CALIBRATION_APPROVED

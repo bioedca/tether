@@ -212,6 +212,7 @@ Tether rejects a file that is missing one as not a project. Do not assume that a
 | `/settings/gamma_contributors`, `/settings/gamma_contributor_decisions` | absent | `compute_gamma` (`src/tether/project/gamma.py`) / `set_gamma_contributor` (`src/tether/project/gamma_contributors.py`) |
 | `/settings/approvals` | absent | `record_approval` (`src/tether/project/approvals.py`), which `tether approve` and a recipe policy call |
 | `/settings/leakage_factors` | absent | `set_leakage_factor` / `confirm_leakage_factor` (`src/tether/project/leakage_factors.py`) |
+| `/settings/correction_versions` | absent | `approve_correction_version` (`src/tether/project/correction_versions.py`) |
 | `/models/<condition_id>` | no | `record_model_reference` (`src/tether/project/model_artifact.py`) |
 
 **Notes**
@@ -1130,14 +1131,15 @@ have no coordinates.
 ## `/settings` — provenance of each pipeline stage
 
 Empty until a stage runs. Every child is a **group carrying scalar attributes and no datasets**,
-with eleven exceptions. `condition_audit`, `molecule_audit`, `lock_takeovers`, `jobs`,
+with twelve exceptions. `condition_audit`, `molecule_audit`, `lock_takeovers`, `jobs`,
 `recorded_inputs`, `stale_marks`, `correction_transitions`, `gamma_contributors`,
-`gamma_contributor_decisions`, `approvals` and `leakage_factors` are datasets.
+`gamma_contributor_decisions`, `approvals`, `leakage_factors` and `correction_versions` are
+datasets.
 
 | Child | Written by | Lifecycle |
 |---|---|---|
 | `extraction` | `write_extraction` (`src/tether/imaging/extract.py`) | **Write-once** for each project, and later movies must match the recorded parameters or the write is rejected (note 1). |
-| `correction` | `compute_corrected_fret` (`src/tether/project/correct.py`) | Replaced on each pass. |
+| `correction` | `compute_corrected_fret` (`src/tether/project/correct.py`) and `apply_correction_version` (`src/tether/project/correction_versions.py`) | Replaced on each pass. A version that is applied adds the attribute `correction_version` ([correction versions](#correction-versions)). |
 | `leakage` | `compute_leakage_alpha` (`src/tether/project/leakage.py`) | Replaced on each pass. |
 | `gamma` | `compute_gamma` (`src/tether/project/gamma.py`) | Replaced on each pass. A `compute_leakage_alpha` pass that withholds α **removes** it, so absent means that no γ pass is current (note 2). |
 | `batch` | `run_batch` (`src/tether/project/batch.py`) | Replaced on each run. It adds one `<stage>_status` attribute for each stage. |
@@ -1152,6 +1154,7 @@ with eleven exceptions. `condition_audit`, `molecule_audit`, `lock_takeovers`, `
 | `gamma_contributors` | `compute_gamma` (`src/tether/project/gamma.py`) | A **dataset**: the γ evidence table, one row for each examined molecule. Each γ pass replaces it (note 3). |
 | `gamma_contributor_decisions` | `tether.project.gamma_contributors` | A **dataset**: the append-only exclusions and inclusions of γ contributors by a person or a recipe policy, created when it is first needed. |
 | `leakage_factors` | `tether.project.leakage_factors` | A **dataset**: the append-only versions of the bleedthrough factor α of each condition and their confirmations, created when it is first needed. |
+| `correction_versions` | `tether.project.correction_versions` | A **dataset**: the append-only frozen correction versions, one for each approval of the factors, created when it is first needed. |
 
 **Notes**
 
@@ -1344,7 +1347,8 @@ field is a UTF-8 string:
 
 1. The keys are `alpha`, `gamma`, `source`, `factor_version`, `correction_version`, and the
    `guard` and `action` of the edge. The first row of a project that already held factors also
-   has `start_proposal`.
+   has `start_proposal`. The `factor_version` of `approve` and the `correction_version` of
+   `apply correction version` hold the number of a [correction version](#correction-versions).
 
 A scope with no row is in its start state: `APPARENT_REVIEW`, or `GAMMA_REVIEW` when
 `/settings/leakage`, `/settings/gamma` or `/settings/correction` exists. Such a project never
@@ -1394,8 +1398,8 @@ Its `by`, `actor` and `timestamp` say who confirmed the version and when.
   the first transition gives that start. No edge leads from there to
   `BLEEDTHROUGH_REQUIRED`. The guards of the state machine read the values that the caller
   passes, not this record, and approval does not read it yet
-  ([#1761](https://github.com/bioedca/tether/issues/1761)). A correction version that holds the
-  factor records is [#929](https://github.com/bioedca/tether/issues/929).
+  ([#1761](https://github.com/bioedca/tether/issues/1761)). An approval freezes the latest
+  record of each condition in its [correction version](#correction-versions).
 - **After approval.** A write is refused in `CALIBRATION_APPROVED`. In `CORRECTED_REVIEW` and
   `ANALYSIS_READY` it is the evidence-change event, and the state becomes `CALIBRATION_STALE`.
   In `GAMMA_REVIEW` and `CALIBRATION_BLOCKED` a new version must be confirmed in the same write.
@@ -1498,6 +1502,68 @@ and the step attempt.
 `--resume` checks project jobs against the recipe checkpoint in Tether's state for each user. A
 step that stopped at an approval step is stored `cancelled`. The cancellation reason holds the
 requested step and subject, so that a later approval can identify its recipe.
+
+### Correction versions
+
+`/settings/correction_versions` holds one row for each approval of the correction factors
+([#929](https://github.com/bioedca/tether/issues/929)). An approval in `GAMMA_REVIEW` freezes
+what the corrected E of the project is made from. The same write sends `approve` with the
+version as its `factor_version`. Each approval makes a new version, and the rows are
+append-only, so no version is changed or deleted. Every field except `version` is a UTF-8
+string:
+
+| Field | Type | Shape | Unit | Empty value | Meaning |
+|---|---|---|---|---|---|
+| `version` | `i4` | scalar | — | — | The version: 1, 2, … |
+| `scope` | `str:utf-8` | scalar | — | — | The calibration scope, `project`. |
+| `factors` | `str:utf-8` | scalar | — | — | A JSON object with the frozen factors (note 1). |
+| `factors_sha256` | `str:utf-8` | scalar | — | — | The SHA-256 of `factors`, as UTF-8 bytes. |
+| `evidence` | `str:utf-8` | scalar | — | — | A JSON object with the frozen γ evidence (note 2). |
+| `evidence_sha256` | `str:utf-8` | scalar | — | — | The SHA-256 of `evidence`, as UTF-8 bytes. |
+| `by` | `str:utf-8` | scalar | — | — | `person` or `policy`. |
+| `actor` | `str:utf-8` | scalar | — | — | The person's name, or the policy text of the recipe. |
+| `timestamp` | `str:utf-8` | scalar | — | — | When the version was approved (ISO-8601 UTC). |
+| `app_version` | `str:utf-8` | scalar | — | — | The writing Tether version. |
+
+**Notes**
+
+1. `molecules` maps the `molecule_id` of each molecule with frames to its `molecule_key`,
+   `condition_id`, `movie_id`, `alpha`, `gamma` and `method`. `conditions` lists the entry of
+   each condition that `/settings/correction` records for a pass with no override. Each entry
+   adds `alpha_record`, the latest [bleedthrough factor record](#bleedthrough-factor-records)
+   of the condition, or `null`. `trace_generations` maps each movie to its active generation.
+2. `contributors` holds the rows of `/settings/gamma_contributors`, and `decisions` the rows
+   of `/settings/gamma_contributor_decisions`.
+
+Both JSON objects have sorted keys and no spaces, and a factor that is not finite is `null`.
+A read checks both SHA-256 values.
+
+- **What is frozen.** The values are the ones the molecules carry at the approval: the applied
+  `/molecules.alpha` and `/molecules.gamma`, which the γ evidence was measured with. The method
+  is the one a correction pass with no override gives. It is `corrected` with a finite α and a
+  γ above 0. It is `manual` where a molecule keeps the manual factor of the last pass. Otherwise
+  it is `apparent-E (corrections unavailable)`.
+- **No names.** The JSON names no person. A row of the JSON whose `by` is `person` has the
+  `actor` `null`, and so has the `name` of a person in `set_by` and `confirmed_by`. The table
+  that recorded each entry keeps who made it. A subset export with `curator_alias` aliases the
+  `actor` of the version row.
+- **Applying a version.** `apply_correction_version` applies the version that the last approval
+  froze, in `CALIBRATION_APPROVED`. In one write it gives each frozen molecule its frozen
+  factors and method. Any other molecule with frames gets
+  `apparent-E (corrections unavailable)`. `/settings/correction` is replaced, with the version
+  in its attribute `correction_version`. The write sends `apply correction version` with the
+  version as its `correction_version`.
+- **The applied version.** It is the `correction_version` of `/settings/correction` while each
+  molecule that the version froze still carries its frozen factors and method. A correction
+  pass writes no `correction_version`. A γ or leakage pass that rewrites a molecule leaves the
+  stamp, and then no version is applied.
+- **A result of an older version.** `version_efficiency` calculates the corrected E of a
+  molecule from a version again, from its frozen factors and the stored traces. The active
+  generation of the molecule's movie must be the frozen one.
+- **Recorded inputs.** An approval records the active generation of each movie as an input of
+  `factor_version` in `/settings/recorded_inputs`. Applying records the generations and the
+  factor version as inputs of `correction_version`. So the next version supersedes the stale
+  marks of the one it replaces.
 
 ## `/idealization` — one subgroup per fitted model
 

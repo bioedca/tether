@@ -183,9 +183,9 @@ a new version and keeps the old one. The [project file reference](reference/teth
 lists its fields.
 
 The record does not change the α that a correction uses. That α is still the processed `alpha`
-above. A frozen correction version will apply the confirmed factor
-([#929](https://github.com/bioedca/tether/issues/929)). Until then, cite the source of a
-confirmed factor with an α only when its value is the processed `alpha` of that condition.
+above. A frozen correction version applies that processed α and keeps the record beside it
+([#929](https://github.com/bioedca/tether/issues/929)). So cite the source of a confirmed
+factor with an α only when its value is the processed `alpha` of that condition.
 
 **`/settings/gamma`**, written by `src/tether/project/gamma.py`. Tether rewrites it on every γ
 pass. A leakage pass that withholds α removes it, because that pass clears the processed `gamma`

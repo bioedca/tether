@@ -13,7 +13,8 @@ The acceptance criteria of #896, one test or more each:
 * a stage that a later issue adds reads "not available in this version";
 * a new project, a project with a stale fit and a project with an interrupted job.
 
-Plus the item moved from #925: the correction state of G03 is shown by its name. The stores
+Plus the item moved from #925: the correction state of G03 is shown by its name; and from
+#929: the frozen correction versions are listed and the applied one is named. The stores
 come from the shared test-only builder ``tests/_analysis_store.py``; nothing here is a
 scientific oracle.
 """
@@ -700,8 +701,65 @@ def _documented_json_keys() -> set[str]:
     return set(re.findall(r"^\| `([a-z_\[\].]+)` \|", section, re.MULTILINE))
 
 
+def _approve_a_version(path: Path) -> None:
+    """Give the molecules factors and a γ pass record, and approve them as a version (#929)."""
+    from tether.io.schema import TABLE  # noqa: PLC0415
+    from tether.project import correction_versions as cv  # noqa: PLC0415
+
+    with h5py.File(path, "r+") as f:
+        table = f["molecules"][TABLE][:]
+        table["alpha"], table["gamma"] = 0.1, 1.2
+        f["molecules"][TABLE][:] = table
+        f["settings"].create_group("gamma").attrs["gamma"] = 1.2  # starts in GAMMA_REVIEW
+    project = Project(path)
+    with project.write_lock():
+        cv.approve_correction_version(project, cs.Actor.person("A. Curator"))
+
+
+def test_the_correction_versions_are_listed_and_the_applied_one_named(
+    tmp_path: Path, capsys
+) -> None:
+    from tether.project import correction_versions as cv  # noqa: PLC0415
+
+    path = _store(tmp_path)
+    assert rd.read_project_readiness(path).correction_versions == ()
+    assert main(["status", str(path)]) == 0
+    assert "  correction versions: none\n  stale:" in capsys.readouterr().out
+
+    _approve_a_version(path)
+    project = Project(path)
+    curator = cs.Actor.person("A. Curator")
+    with project.write_lock():
+        cv.apply_correction_version(project, curator)
+        cs.send_event(project, cs.CorrectionEvent.CALIBRATION_EVIDENCE_CHANGES, curator)
+        cs.send_event(project, cs.CorrectionEvent.RECALCULATE, curator, alpha=0.1)
+        cv.approve_correction_version(project, curator)
+    r = rd.read_project_readiness(path)
+    first, second = cv.read_correction_versions(path)
+    assert r.applied_correction_version == 1
+    assert r.correction_versions == (
+        rd.VersionStatus(1, "person", "A. Curator", first.approved_at, True),
+        rd.VersionStatus(2, "person", "A. Curator", second.approved_at, False),
+    )
+    assert main(["status", str(path)]) == 0
+    out = capsys.readouterr().out
+    assert (
+        "  correction versions: 2 (version 1 applied)\n"
+        f"    version 1: approved by A. Curator, {first.approved_at} (applied)\n"
+        f"    version 2: approved by A. Curator, {second.approved_at}\n"
+    ) in out
+    assert main(["status", "--json", str(path)]) == 0
+    document = json.loads(capsys.readouterr().out)
+    assert document["applied_correction_version"] == 1
+    assert [(v["version"], v["applied"]) for v in document["correction_versions"]] == [
+        (1, True),
+        (2, False),
+    ]
+
+
 def test_json_output_has_a_version_and_the_documented_keys(tmp_path: Path, capsys) -> None:
     path = _store(tmp_path, stale=True)
+    _approve_a_version(path)
     project = Project(path)
     with project.write_lock():
         jobs.submit_job(project, ExtractRequest(movie="m.tif", output="m.tether"), ("a",))
