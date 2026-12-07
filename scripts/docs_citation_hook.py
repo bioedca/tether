@@ -1,16 +1,17 @@
 # SPDX-FileCopyrightText: 2026 The Tether Authors <bioedca@u.northwestern.edu>
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""MkDocs hook: the citation metadata of ``CITATION.cff`` in the head of each page (#599).
+"""The citation metadata of ``CITATION.cff`` in the head of each page (#599).
 
-``mkdocs.yml`` loads this file through its ``hooks:`` setting. At ``on_config`` it reads
-``CITATION.cff`` beside ``mkdocs.yml`` and puts two values in ``config.extra.citation``. The
-theme override ``overrides/main.html`` writes them into the HTML head:
+This was an MkDocs hook. Zensical runs no MkDocs hook (ADR-0161, contract item 3), so the step
+before the build, ``scripts/docs_prebuild.py``, now calls :func:`head_partial` and writes the
+result to ``overrides/partials/citation.html``. The theme override ``overrides/main.html`` includes
+that file in the HTML head of each page, with MkDocs and with Zensical alike:
 
-* ``json_ld``: a schema.org ``SoftwareSourceCode`` record (name, description, license, code
-  repository, the concept DOI as ``identifier``, keywords and authors). Every page carries it.
-* ``meta``: the ``citation_*`` meta tags that reference managers and scholarly search services
-  read (title, one tag for each author, DOI, publication date). Only the pages in ``pages``
-  carry them: the landing page and the citing page.
+* a schema.org ``SoftwareSourceCode`` record (name, description, license, code repository, the
+  concept DOI as ``identifier``, keywords and authors) as JSON-LD. Every page carries it.
+* the ``citation_*`` meta tags that reference managers and scholarly search services read
+  (title, one tag for each author, DOI, publication date). Only the pages in
+  :data:`CITATION_PAGES` carry them: the landing page and the citing page.
 
 ``CITATION.cff`` is the one source. A changed DOI, license or author list goes into the next
 build without an edit here or in the template. A ``CITATION.cff`` without a title, a license,
@@ -19,21 +20,23 @@ a DOI or an author stops the build, because a head without them would describe n
 The values are static text. The head loads no script, font or image from another host, so
 the "no third-party asset requests" statement of ``docs/privacy.md`` stays true.
 
-Only PyYAML is imported at module level (MkDocs depends on it, and the base lock carries it),
-so ``tests/test_docs_citation_head.py`` can import the builders on the 3-OS matrix, where MkDocs
-is not installed.
+The file keeps its name because ``CITATION.cff`` names it. Only PyYAML is imported (the base lock
+and the docs toolchain both carry it), so ``tests/test_docs_citation_head.py`` imports the builders
+on the 3-OS matrix, which installs no generator.
 """
 
 from __future__ import annotations
 
 import datetime
+import html
 import json
+import re
 from pathlib import Path
 from typing import Any
 
 import yaml
 
-#: The file this hook reads, beside ``mkdocs.yml``.
+#: The file the head is made from, beside ``mkdocs.yml``.
 CFF_NAME = "CITATION.cff"
 
 #: The pages, by source path under ``docs/``, that carry the ``citation_*`` meta tags.
@@ -141,24 +144,53 @@ def script_json(record: dict[str, Any]) -> str:
     return text.replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
 
 
-def citation_context(cff: dict[str, Any]) -> dict[str, Any]:
-    """What the theme override reads from ``config.extra.citation``."""
-    return {
-        "json_ld": script_json(json_ld(cff)),
-        "meta": citation_meta(cff),
-        "pages": list(CITATION_PAGES),
-    }
+def page_url(src: str) -> str:
+    """The ``page.url`` that MkDocs and Zensical both give the page built from ``src``.
+
+    ``src`` is a source path under ``docs/``. The site uses directory URLs, so ``citing.md`` is
+    ``citing/``, and an ``index.md`` or ``README.md`` is its folder (``""`` for the landing page).
+    """
+    stem = src.removesuffix(".md")
+    parent, _, name = stem.rpartition("/")
+    if name in ("index", "README"):
+        return f"{parent}/" if parent else ""
+    return f"{stem}/"
 
 
-def on_config(config: Any, **kwargs: Any) -> Any:
-    """MkDocs event: read ``CITATION.cff`` and give the theme its citation values."""
-    path = Path(config.config_file_path).parent / CFF_NAME
-    try:
-        cff = load_cff(path)
-    except (OSError, ValueError, yaml.YAMLError) as exc:
-        # Imported here, so the module imports where MkDocs is not installed.
-        from mkdocs.exceptions import PluginError
+# `{{`, `{%` and `{#` open template syntax. A brace before one of them is written as a JSON
+# escape. A brace that JSON writes itself is followed by a quote, a `}` or white space, never
+# by one of these, so only a brace inside a string value is changed.
+_TEMPLATE_OPENER = re.compile(r"\{(?=[{%#])")
 
-        raise PluginError(f"citation hook (#599): {exc}") from exc
-    config.extra["citation"] = citation_context(cff)
-    return config
+
+def _inert_json(text: str) -> str:
+    """``text``, JSON from :func:`script_json`, with no sequence that opens template syntax."""
+    return _TEMPLATE_OPENER.sub(r"\\u007b", text)
+
+
+def _inert_attribute(value: str) -> str:
+    """``value`` escaped for a quoted HTML attribute, with no brace left to open template syntax."""
+    return html.escape(value, quote=True).replace("{", "&#123;")
+
+
+def head_partial(cff: dict[str, Any]) -> str:
+    """The template that ``overrides/main.html`` includes in the head of each page.
+
+    MkDocs and Zensical both read it as a Jinja template, so it holds the one condition that needs
+    the page: the ``citation_*`` tags go only on the pages of :data:`CITATION_PAGES`, by their
+    ``page.url``. A page with no ``page`` (the 404 page) gets the record and no tags. Each value
+    from ``cff`` is written so that it cannot open template syntax, so the page shows it as text.
+    """
+    urls = ", ".join(json.dumps(page_url(page)) for page in CITATION_PAGES)
+    meta = "".join(
+        f'  <meta name="{name}" content="{_inert_attribute(content)}">\n'
+        for name, content in citation_meta(cff)
+    )
+    return (
+        "{#- Written by scripts/docs_prebuild.py from CITATION.cff (#599). Do not edit it, and do"
+        " not commit it: .gitignore lists it, and the step writes it again before each build. -#}\n"
+        f'<script type="application/ld+json">{_inert_json(script_json(json_ld(cff)))}</script>\n'
+        f"{{% if page is defined and page and page.url in [{urls}] %}}\n"
+        f"{meta}"
+        "{% endif %}\n"
+    )
