@@ -172,17 +172,24 @@ def point_source_links(root: Path, tag: str | None) -> dict[Path, bytes]:
 
     Returns the original bytes of each page that changed, so a caller can put them back. With
     ``tag`` of ``None`` nothing changes. The bytes are read and written as they are, so the line
-    ends of a Windows checkout stay as they were.
+    ends of a Windows checkout stay as they were. If a page fails (it cannot be read or written,
+    or it is not UTF-8), the pages already changed are put back before the error goes on, so a
+    failed step leaves no page on the tag.
     """
     changed: dict[Path, bytes] = {}
     if tag is None:
         return changed
-    for page in sorted((root / DOCS_DIR).rglob("*.md")):
-        before = page.read_bytes()
-        after = rewrite_source_links(before.decode("utf-8"), tag).encode("utf-8")
-        if after != before:
-            page.write_bytes(after)
-            changed[page] = before
+    try:
+        for page in sorted((root / DOCS_DIR).rglob("*.md")):
+            before = page.read_bytes()
+            after = rewrite_source_links(before.decode("utf-8"), tag).encode("utf-8")
+            if after != before:
+                # Recorded first, so a write that fails partway is put back too.
+                changed[page] = before
+                page.write_bytes(after)
+    except BaseException:
+        restore(changed)
+        raise
     return changed
 
 

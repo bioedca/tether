@@ -104,6 +104,17 @@ def test_release_build_points_source_links_at_the_tag(tmp_path: Path) -> None:
     assert target.read_bytes() == page.encode("utf-8")
 
 
+def test_a_failed_rewrite_puts_back_the_pages_it_changed(tmp_path: Path) -> None:
+    """A page that fails after another was rewritten leaves no page on the tag (#1746 review)."""
+    page = f"[x]({BASE}/blob/main/x.py)\n"
+    target = _checkout(tmp_path, page)
+    # Sorted after docs/x.md and not UTF-8, so the step fails on it after rewriting x.md.
+    (tmp_path / "docs" / "y.md").write_bytes(b"\xff\xfe [y](" + BASE.encode() + b"/blob/main/y)")
+    with pytest.raises(UnicodeDecodeError):
+        prebuild.prepare(tmp_path, environ={ENV: "v9.9.9"})
+    assert target.read_text(encoding="utf-8") == page
+
+
 @pytest.mark.parametrize("value", [None, "", "   "])
 def test_no_tag_keeps_source_links_on_main(tmp_path: Path, value: str | None) -> None:
     page = f"[`batch.py`]({BASE}/blob/main/x.py) and [src]({BASE}/tree/main/src)\n"
