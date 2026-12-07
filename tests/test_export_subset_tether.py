@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 
 import pytest
 
@@ -35,8 +36,9 @@ import numpy as np  # noqa: E402
 
 from _analysis_store import MEANS, build_store_with_model, fresh_input_hashes, to_str  # noqa: E402
 from tether.imaging.extract import read_molecules, read_patches, read_traces  # noqa: E402
-from tether.io.schema import TABLE, assert_is_compatible_project  # noqa: E402
+from tether.io.schema import TABLE, assert_is_compatible_project, create_project  # noqa: E402
 from tether.project import Project  # noqa: E402
+from tether.project import export as export_module  # noqa: E402
 from tether.project.export import ExportResult, export_subset_tether  # noqa: E402
 from tether.project.idealize import write_idealization_model  # noqa: E402
 from tether.project.labels import (  # noqa: E402
@@ -45,6 +47,7 @@ from tether.project.labels import (  # noqa: E402
     read_reject_log,
     reject_record_of,
 )
+from tether.project.lock import LockIdentity, acquire, file_identity, read_lock  # noqa: E402
 
 _ALL_LAYERS = frozenset(
     {
@@ -736,6 +739,56 @@ def test_refuses_to_clobber_without_overwrite(tmp_path):
 
     with pytest.raises((FileExistsError, OSError)):
         export_subset_tether(project, out)  # overwrite defaults False
+
+
+def test_a_project_that_appears_during_the_build_is_not_replaced(tmp_path, monkeypatch):
+    """Without overwrite, a project created at the destination during the build is kept (#1723).
+
+    The check before the build passes, then another writer creates a project at the
+    destination and holds its lock. Replacing it would leave that writer on a file no
+    name points to (#1667), so the export fails, names the destination and removes its
+    staged file.
+    """
+    project, _ = _source(tmp_path)
+    out = tmp_path / "new.tether"
+    another_writer = LockIdentity(host="another-host", user="another-user", pid=4242)
+    copy_rows = export_module._copy_molecule_rows
+    appeared: list[tuple[bytes, tuple[int, int] | None]] = []
+
+    def copy_rows_then_another_writer_creates_out(src, dst, rows) -> None:
+        copy_rows(src, dst, rows)
+        create_project(out)
+        acquire(out, identity=another_writer)
+        appeared.append((out.read_bytes(), file_identity(out)))
+
+    monkeypatch.setattr(
+        export_module, "_copy_molecule_rows", copy_rows_then_another_writer_creates_out
+    )
+    with pytest.raises(FileExistsError, match=re.escape(str(out))):
+        export_subset_tether(project, out)
+
+    assert appeared == [(out.read_bytes(), file_identity(out))]
+    held = read_lock(out)
+    assert held is not None
+    assert held.identity == another_writer
+    assert not out.with_name(out.name + ".provenance.json").exists()
+    assert [p.name for p in tmp_path.iterdir() if p.name.endswith(".tmp")] == []
+
+
+def test_a_new_subset_is_published_where_there_are_no_hard_links(tmp_path, monkeypatch):
+    """A filesystem without hard links (FAT, some shares) still gets the subset (#1723)."""
+    project, _ = _source(tmp_path)
+    out = tmp_path / "subset.tether"
+
+    def no_links(*_args, **_kwargs):
+        raise PermissionError("hard links are not supported here")
+
+    monkeypatch.setattr(os, "link", no_links)
+    result = export_subset_tether(project, out)
+
+    assert result.n_molecules == read_molecules(out).shape[0] == 4
+    assert read_lock(out) is None
+    assert [p.name for p in tmp_path.iterdir() if p.name.endswith(".tmp")] == []
 
 
 def test_overwrite_replaces_an_existing_subset(tmp_path):
