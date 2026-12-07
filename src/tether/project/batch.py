@@ -382,19 +382,13 @@ def _describe_donor_side(record: dict[str, Any] | None, job: MovieJob | None = N
 
     For a movie pair (``job.acceptor_path``) the channels are its two files, so the remedy
     for swapped channels is to give the pair again with the files exchanged (#1609), as
-    ``tether extract`` says for a pair (#914).
+    ``tether extract`` says for a pair (#914). Every swapped remedy also exchanges the
+    recipe flags of a movie extracted with a recipe (#1730).
     """
     from tether.imaging.layout import ChannelLayout  # noqa: PLC0415
-    from tether.imaging.side_check import DonorSideCheck  # noqa: PLC0415
+    from tether.imaging.recipe import ChannelRecipe  # noqa: PLC0415
+    from tether.imaging.side_check import DonorSideCheck, exchanged_recipe_flags  # noqa: PLC0415
 
-    if job is not None and job.acceptor_path is not None:
-        check = DonorSideCheck.from_dict(dict(record or {}))  # it ignores the extra keys
-        if check.swapped:
-            return (
-                f"{check.n_swapped} of {check.n_events} bleach events are consistent with "
-                "swapped donor and acceptor files; run the pair again with the two files "
-                f"exchanged (--pair {job.acceptor_path.name} {job.movie_path.name})"
-            )
     record = dict(record or {})
     donor_side = str(record.pop("extracted_donor_side", "left"))
     imported = record.pop("registration_source", "native") == "imported"
@@ -402,8 +396,28 @@ def _describe_donor_side(record: dict[str, Any] | None, job: MovieJob | None = N
     # names its own donor, so the remedy changes the layout, not --donor-side (#1157).
     raw_layout = record.pop("extracted_channel_layout", None)
     layout = ChannelLayout.from_dict(raw_layout) if isinstance(raw_layout, dict) else None
-    return DonorSideCheck.from_dict(record).describe(
-        donor_side=donor_side, imported_map=imported, channel_layout=layout
+    # The movie's recipes (#1436), as their text; a recipe follows its channel, so the
+    # remedy gives each to the other flag (#1730).
+    recipes = record.pop("extracted_channel_recipes", None) or {}
+    donor_recipe, acceptor_recipe = (
+        ChannelRecipe.parse(recipes[name]) if name in recipes else None
+        for name in ("donor", "acceptor")
+    )
+    check = DonorSideCheck.from_dict(record)  # it ignores the extra keys
+    if job is not None and job.acceptor_path is not None and check.swapped:
+        note = (
+            f"{check.n_swapped} of {check.n_events} bleach events are consistent with "
+            "swapped donor and acceptor files; run the pair again with the two files "
+            f"exchanged (--pair {job.acceptor_path.name} {job.movie_path.name})"
+        )
+        flags = exchanged_recipe_flags(donor_recipe, acceptor_recipe)
+        return f"{note}, and with {flags}" if flags else note
+    return check.describe(
+        donor_side=donor_side,
+        imported_map=imported,
+        channel_layout=layout,
+        donor_recipe=donor_recipe,
+        acceptor_recipe=acceptor_recipe,
     )
 
 
@@ -856,6 +870,13 @@ def _donor_side_from_profile(profile: Any) -> dict[str, Any] | None:
     normalized through [`ChannelLayout`][tether.imaging.layout.ChannelLayout] so the
     report can trust it; ``None`` when the extraction was given no layout. Both readers
     suppress the advisory when the stored layout cannot be rebuilt (#1157).
+
+    The movie's channel recipes (#1436) ride along the same way, as
+    ``extracted_channel_recipes``: ``{"donor": ..., "acceptor": ...}``, each the text of a
+    [`ChannelRecipe`][tether.imaging.recipe.ChannelRecipe] (``"none"`` for a channel given
+    none), or ``None`` when the extraction was given no recipe. The remedy exchanges them
+    (#1730), so a stored record that does not read suppresses the advisory too, rather
+    than name a rerun without the recipes the movie may have.
     """
     from tether.imaging.layout import ChannelLayout  # noqa: PLC0415
     from tether.imaging.recipe import ChannelRecipe  # noqa: PLC0415
@@ -879,12 +900,30 @@ def _donor_side_from_profile(profile: Any) -> dict[str, Any] | None:
         layout = ChannelLayout.from_dict(layout_data).to_dict()
     elif raw_layout is not None:
         return None
+    raw_recipes = profile.get("channel_recipes")
+    recipes = None
+    if isinstance(raw_recipes, dict):
+        # Read through ChannelRecipe, so the report can trust the text it names.
+        recipes = {
+            name: str(ChannelRecipe.parse(_recipe_entry(raw_recipes.get(name))))
+            for name in ("donor", "acceptor")
+        }
+    elif raw_recipes is not None:
+        return None
     return {
         **record,
         "extracted_donor_side": profile.get("donor_side", "left"),
         "registration_source": profile.get("registration_source", "native"),
         "extracted_channel_layout": layout,
+        "extracted_channel_recipes": recipes,
     }
+
+
+def _recipe_entry(value: object) -> str:
+    """One channel's entry of a stored ``channel_recipes`` record, which must be text."""
+    if not isinstance(value, str):
+        raise TypeError(f"a stored channel recipe must be text, got {type(value).__name__}")
+    return value
 
 
 def _is_corrected(path: Path) -> bool:

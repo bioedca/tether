@@ -844,6 +844,58 @@ def test_the_extract_command_takes_the_recipes_with_a_map(tmp_path, baseline, ca
     assert _profile(out)["channel_recipes"] == _record("none", "none", baseline["map_key"])
 
 
+@pytest.mark.parametrize("source", ("map", "tmap"))
+def test_a_swapped_remedy_beside_a_map_exchanges_the_recipe_flags(
+    tmp_path, baseline, monkeypatch, capsys, source
+) -> None:
+    """#1730: beside a map the remedy names the recipe flags exchanged as well.
+
+    A recipe turns its channel into the orientation of the map's own channel image, so a
+    map made again with the other channel order, or a native fit with the other donor side,
+    takes each recipe on the other flag. The verdict is forced: the movie is not swapped.
+    """
+    from tether import cli
+    from tether.imaging.side_check import VERDICT_SWAPPED, DonorSideCheck
+
+    swapped = DonorSideCheck(verdict=VERDICT_SWAPPED, n_molecules=9, n_consistent=1, n_swapped=8)
+    real = cli.run_service
+
+    def with_swapped_check(request, **kwargs):
+        result = real(request, **kwargs)
+        summary = dataclasses.replace(result.summary, donor_side_check=swapped)
+        return dataclasses.replace(result, summary=summary)
+
+    monkeypatch.setattr(cli, "run_service", with_swapped_check)
+    if source == "map":
+        given = ["--map", str(baseline["map_file"])]
+        remedy = (
+            "check the channel order of the map file map.npz (make it again with tether map "
+            "create and the right --donor-side), or extract again without --map and with the "
+            "right --donor-side"
+        )
+    else:
+        given = ["--tmap", str(_stub_tmap(tmp_path, baseline, monkeypatch))]
+        remedy = (
+            "check the channel order of the .tmap, or extract again without --tmap and with "
+            "the right --donor-side"
+        )
+    movie = _write_be(tmp_path / "stored.tif", _stored(_original(), "acceptor", "rotate 90"))
+    argv = ["extract", str(movie), "-o", str(tmp_path / "cli.tether"), *given]
+    assert cli.main([*argv, "--acceptor-recipe", "rotate 90"]) == 0
+    err = capsys.readouterr().err
+    assert (
+        f"8 of 9 bleach events are consistent with swapped donor and acceptor halves; {remedy}; "
+        "either way, extract again with --donor-recipe and --acceptor-recipe exchanged "
+        "(--donor-recipe 'rotate 90' --acceptor-recipe none)."
+    ) in err
+
+    # With no recipe (on the movie that needs none) the remedy reads as before.
+    plain = ["extract", str(_TUTORIAL_MOVIE), "-o", str(tmp_path / "plain.tether"), *given]
+    assert cli.main(plain) == 0
+    err = capsys.readouterr().err
+    assert f"{remedy}." in err and "recipe" not in err
+
+
 @pytest.mark.parametrize("command", ("extract", "reextract", "batch"))
 def test_every_extraction_command_documents_the_options(command, capsys) -> None:
     from tether.cli import main
