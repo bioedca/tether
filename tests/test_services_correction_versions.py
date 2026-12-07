@@ -117,7 +117,7 @@ def test_a_failed_write_is_a_failed_command(project: Project, report: Path) -> N
         approve_corrections(project, report=report.with_suffix(".txt"), by="tester")
     assert cv.read_correction_versions(project.path) == []
     approve_corrections(project, by="tester")
-    with pytest.raises(CommandFailed, match="not the approved one"):
+    with pytest.raises(RequestRefused, match="version 2 is not the approved one, 1"):
         apply_correction(project, version=2, by="tester")
     project.release_lock()
     try:
@@ -126,3 +126,17 @@ def test_a_failed_write_is_a_failed_command(project: Project, report: Path) -> N
     finally:
         project.acquire_lock()
     assert cs.read_correction_state(project.path).state is S.CALIBRATION_APPROVED
+
+
+def test_a_changed_approved_version_is_named_and_not_applied(project: Project) -> None:
+    import h5py
+
+    approve_corrections(project, by="tester")
+    with h5py.File(project.path, "r+") as f:
+        rows = f["settings"]["correction_versions"][:]
+        rows["factors_sha256"][0] = "0" * 64
+        f["settings"]["correction_versions"][:] = rows
+    refusal = apply_refusal(project.path)
+    assert refusal is not None and "correction version 1 do not match" in refusal
+    with pytest.raises(RequestRefused, match="do not match their SHA-256"):
+        apply_correction(project, by="tester")

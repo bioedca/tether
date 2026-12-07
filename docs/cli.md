@@ -2009,8 +2009,8 @@ makes each version, and no version is changed or deleted
 ([the correction versions](reference/tether-format.md#correction-versions)). Each line names who
 approved the version and when. The line of the version that made the corrected E ends in
 `(applied)`. A correction pass run after it writes no version, so then no version is applied.
-No version is applied either once a molecule carries factors other than the ones the version
-froze, as after a new γ pass.
+No version is applied either once the molecules no longer carry it, as after a new γ pass or a
+new trace generation.
 
 **How the next step is chosen.** Tether looks for these, in this order:
 

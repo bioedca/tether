@@ -18,6 +18,7 @@ matrix. No frozen oracle or tolerance is touched.
 from __future__ import annotations
 
 import ast
+import dataclasses
 import json
 import subprocess
 import sys
@@ -394,6 +395,106 @@ def test_a_new_version_clears_the_stale_marks_of_the_one_it_replaces(project: Pr
     stale = {s.item for s in read_project_readiness(path).stale}
     assert not {r for r in stale if r.endswith((" version 1", " version 2"))}
     assert cs.send_event(project, E.FINISH_REVIEW, ME).state is S.ANALYSIS_READY
+
+
+def test_no_version_is_applied_once_the_molecules_no_longer_carry_it(
+    project: Project, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A new trace generation, or a molecule outside the version off apparent E, un-names it."""
+    from tether.io import generations
+
+    path = project.path
+    version = cv.approve_correction_version(project, ME)
+    cv.apply_correction_version(project, ME)
+    assert cv.applied_correction_version(path) == 1
+    (movie,) = version.trace_generations
+
+    # A re-extraction gives the movie a new active generation and leaves the stamp.
+    real = generations.generations_in
+
+    def regenerated(f):  # noqa: ANN001, ANN202
+        return [
+            dataclasses.replace(g, generation_id="gen-new") if g.movie_id == movie else g
+            for g in real(f)
+        ]
+
+    monkeypatch.setattr(generations, "generations_in", regenerated)
+    assert cv.applied_correction_version(path) is None
+    monkeypatch.undo()
+    assert cv.applied_correction_version(path) == 1
+
+    # A molecule the version does not hold that carries a correction of its own.
+    with h5py.File(path, "r+") as f:
+        table = f["molecules"][TABLE][:]
+        table["molecule_id"][0] = "mol-not-frozen"
+        f["molecules"][TABLE][:] = table
+    assert _text(_molecules(path)["correction_method"][0]) == METHOD_CORRECTED
+    assert cv.applied_correction_version(path) is None
+    with h5py.File(path, "r+") as f:
+        table["correction_method"][0] = METHOD_APPARENT_UNAVAILABLE
+        f["molecules"][TABLE][:] = table
+    assert cv.applied_correction_version(path) == 1
+
+
+def test_a_changed_row_of_another_version_does_not_stop_this_one(project: Project) -> None:
+    path = project.path
+    cv.approve_correction_version(project, ME)
+    _back_to_gamma_review(project)
+    with h5py.File(path, "r+") as f:  # version 1 is changed by hand
+        rows = f["settings"]["correction_versions"][:]
+        rows["evidence"][0] = _text(rows["evidence"][0]).replace("true", "false", 1)
+        f["settings"]["correction_versions"][:] = rows
+
+    assert cv.approve_correction_version(project, ME).version == 2
+    assert cv.apply_correction_version(project, ME).version == 2
+    assert cv.read_correction_version(path, 2).version == 2
+    with pytest.raises(ValueError, match="correction version 1 do not match"):
+        cv.read_correction_version(path, 1)
+    with pytest.raises(ValueError, match="correction version 1 do not match"):
+        cv.read_correction_versions(path)
+
+
+def test_a_condition_whose_movies_carry_different_manual_gammas_is_approved(
+    tmp_path: Path, report: Path
+) -> None:
+    """Two movies of one condition can take different overrides (#624)."""
+    path = tmp_path / "two.tether"
+    _gamma_store(path, n_mol=12, gamma_true=1.2, alpha=0.1)
+    _conditions(path, [A] * 12)
+    with h5py.File(path, "r+") as f:
+        table = f["molecules"][TABLE][:]
+        first = _text(table["movie_id"][0])
+        table["movie_id"][6:] = "mov-2"
+        f["molecules"][TABLE][:] = table
+    compute_gamma(path)
+    compute_corrected_fret(path, movie_id=first, gamma_override=1.4, condition_id=A)
+    compute_corrected_fret(path, movie_id="mov-2", gamma_override=1.5, condition_id=A)
+    proj = Project.open(path)
+    proj.acquire_lock()
+    try:
+        _confirm_factors(proj, report, A)
+        version = cv.approve_correction_version(proj, ME)
+    finally:
+        proj.release_lock()
+    (condition,) = version.conditions
+    assert condition["gamma"] is None and condition["gamma_manual"] == [1.4, 1.5]
+    assert {m.method for m in version.molecules.values()} == {METHOD_MANUAL}
+    assert "cond-a 1.4/1.5" in str(_transitions(path)[-1].detail["note"])
+
+
+def test_a_result_is_calculated_again_in_a_subset_export(project: Project) -> None:
+    """A subset export has no /movies rows, so it holds no generation to compare."""
+    from tether.project.export import export_subset_tether
+
+    version = cv.approve_correction_version(project, ME)
+    cv.apply_correction_version(project, ME)
+    molecule_id = next(iter(version.molecules))
+    expected = cv.version_efficiency(project.path, 1, molecule_id)
+    out = project.path.with_name("subset.tether")
+    export_subset_tether(project, out)
+    with h5py.File(out, "r") as f:
+        assert f["movies"][TABLE].shape == (0,)
+    np.testing.assert_array_equal(cv.version_efficiency(out, 1, molecule_id), expected)
 
 
 def test_applying_sent_again_changes_nothing(project: Project) -> None:

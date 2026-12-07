@@ -62,7 +62,8 @@ def apply_refusal(path: str | PathLike[str]) -> str | None:
     """Return why the approved version may not be applied now, else ``None`` (a read, no lock).
 
     Applying needs the correction state CALIBRATION_APPROVED, entered by an approval that
-    froze a version stored in the project. The text completes "… because …".
+    froze a version stored in the project and unchanged since (its SHA-256 values hold).
+    The text completes "… because …".
     """
     from tether.project import correction_versions as cv  # noqa: PLC0415
     from tether.project.correction_states import read_correction_state  # noqa: PLC0415
@@ -71,9 +72,12 @@ def apply_refusal(path: str | PathLike[str]) -> str | None:
     if state != "CALIBRATION_APPROVED":
         return f"the correction state is {state}, and a version is applied in CALIBRATION_APPROVED"
     approved = cv.approved_correction_version(path)
-    stored = {v.version for v in cv.read_correction_versions(path)}
-    if approved is None or approved not in stored:
+    if approved is None or approved not in cv._versions_held(path):
         return "the approval froze no correction version that the project holds"
+    try:
+        cv.read_correction_version(path, approved)
+    except ValueError as exc:
+        return str(exc)
     return None
 
 
@@ -120,7 +124,8 @@ def apply_correction(
     [`apply_refusal`][], read now, must pass, or this raises
     [`RequestRefused`][tether.services.base.RequestRefused] and writes nothing. Then it is
     [`apply_correction_version`][tether.project.correction_versions.apply_correction_version]
-    by the person ``by``; ``version``, when given, must be the approved one. Raises
+    by the person ``by``; ``version``, when given, must be the approved one, or this
+    raises [`RequestRefused`][tether.services.base.RequestRefused] too. Raises
     [`CommandFailed`][tether.services.base.CommandFailed] when the store refuses the write
     or the lock is not this writer's.
     """
@@ -129,6 +134,9 @@ def apply_correction(
     from tether.project.lock import LockError  # noqa: PLC0415
 
     refusal = apply_refusal(project.path)
+    approved = cv.approved_correction_version(project.path)
+    if refusal is None and version is not None and int(version) != approved:
+        refusal = f"version {version} is not the approved one, {approved}"
     if refusal is not None:
         raise RequestRefused(f"the correction version cannot be applied: {refusal}")
     try:

@@ -26,13 +26,14 @@ inputs" (G02 note 04). This module keeps each approval as a version that does no
 **What is applied.** The factors a version freezes are the ones the molecules carry at the
 approval: the applied ``/molecules.alpha`` and ``/molecules.gamma`` that the leakage, γ and
 correction passes wrote (ADR-0029), and that the γ evidence was measured with. The method of a
-molecule follows the rule of
-[`compute_corrected_fret`][tether.project.correct.compute_corrected_fret]: ``corrected`` with a
-finite α and a γ above 0, ``manual`` where the molecule still carries a manual factor that the
-last correction pass recorded (#361), and ``apparent-E (corrections unavailable)`` otherwise.
-The apparent-E toggle of a pass is not frozen: a version is the corrected E of the project. The
-factor record of each condition is frozen beside the factors as their source; it does not
-replace them.
+molecule is ``corrected`` with a finite α and a γ above 0, ``manual`` where the molecule still
+carries a manual factor that ``/settings/correction`` records (#361, #624), and ``apparent-E
+(corrections unavailable)`` otherwise. That is the rule
+[`compute_corrected_fret`][tether.project.correct.compute_corrected_fret] applies to a
+condition it does not override; a pass with no override at all would stamp the manual molecules
+``corrected``. The apparent-E toggle of a pass is not frozen: a version is the corrected E of
+the project. The factor record of each condition is frozen beside the factors as their source;
+it does not replace them.
 
 **Never changed, never deleted.** ``/settings/correction_versions`` is a lazily created,
 append-only compound dataset under the frozen ``/settings`` container, as
@@ -157,10 +158,10 @@ class CorrectionVersion:
 class AppliedVersion:
     """The outcome of [`apply_correction_version`][]: the version and the molecule counts.
 
-    ``n_corrected``, ``n_manual`` and ``n_apparent`` count the frozen molecules by the method
-    they took. ``n_not_frozen`` counts the molecules with frames that the version does not
-    hold (added after the approval): they take ``apparent-E (corrections unavailable)``, since
-    no approval covers them.
+    ``n_corrected``, ``n_manual`` and ``n_apparent`` count the molecules with frames by the
+    method they took. ``n_not_frozen`` counts those that the version does not hold (added
+    after the approval): they take ``apparent-E (corrections unavailable)``, since no approval
+    covers them, and so are also counted in ``n_apparent``.
     """
 
     version: int
@@ -250,11 +251,27 @@ def read_correction_versions(path: str | Path) -> list[CorrectionVersion]:
     return [_version(r) for r in rows]
 
 
+def _versions_held(path: str | Path) -> set[int]:
+    """Return the version numbers the project holds, with no check of their SHA-256."""
+    import h5py  # noqa: PLC0415
+
+    with h5py.File(path, "r") as f:
+        return {int(v) for v in _rows(f)["version"]}
+
+
 def read_correction_version(path: str | Path, version: int) -> CorrectionVersion:
-    """Return correction version ``version``; raise ``KeyError`` when there is none (a read)."""
-    for frozen in read_correction_versions(path):
-        if frozen.version == int(version):
-            return frozen
+    """Return correction version ``version``; raise ``KeyError`` when there is none (a read).
+
+    Only that version's SHA-256 values are checked (``ValueError``), so a changed row of
+    another version does not stop this one being read or applied.
+    """
+    import h5py  # noqa: PLC0415
+
+    with h5py.File(path, "r") as f:
+        rows = _rows(f)
+    for row in rows:
+        if int(row["version"]) == int(version):
+            return _version(row)
     raise KeyError(f"the project has no correction version {version}")
 
 
@@ -277,31 +294,43 @@ def applied_correction_version(path: str | Path) -> int | None:
 
     It is the ``correction_version`` that ``/settings/correction`` names: the stamp of
     [`apply_correction_version`][]. A correction pass run since writes a stamp with no version,
-    and then no version is applied. Nor is one while a molecule it froze carries other
-    factors or another method: a γ or leakage pass, or a new trace generation, rewrites
-    ``/molecules`` and leaves the stamp, and corrected E is then no longer made from it.
+    and then no version is applied. Nor is one once the molecules no longer carry it, since a
+    γ or leakage pass or a new trace generation rewrites ``/molecules`` and leaves the stamp:
+    a movie the version froze has another active trace generation, a molecule it froze
+    carries other factors or another method, or a molecule with frames it does not hold is
+    not on apparent E.
     """
     import h5py  # noqa: PLC0415
 
+    from tether.io.generations import generations_in  # noqa: PLC0415
     from tether.io.schema import TABLE  # noqa: PLC0415
 
     with h5py.File(path, "r") as f:
         settings = f.get(_SETTINGS)
         stamp = None if settings is None else settings.get("correction")
         value = None if stamp is None else stamp.attrs.get(STAMP_ATTR)
-        table = f[_MOLECULES][TABLE][()] if value is not None else None
-    if value is None or table is None:
-        return None
+        if value is None:
+            return None
+        table = f[_MOLECULES][TABLE][()]
+        active = {g.movie_id: g.generation_id for g in generations_in(f) if g.active}
     try:
         frozen = read_correction_version(path, int(value))
     except KeyError:
         return None
+    for movie, generation in frozen.trace_generations.items():
+        if active.get(movie, generation) != generation:  # a movie-less store keeps none
+            return None
     for i, molecule_id in enumerate(table["molecule_id"]):
         molecule = frozen.molecules.get(_text(molecule_id))
-        if molecule is not None and (
+        method = _text(table["correction_method"][i])
+        if molecule is None:
+            first, last = (int(v) for v in table["frame_range"][i])
+            if last > first and not _apparent(method):
+                return None
+        elif (
             _number(table["alpha"][i]) != molecule.alpha
             or _number(table["gamma"][i]) != molecule.gamma
-            or _text(table["correction_method"][i]) != molecule.method
+            or method != molecule.method
         ):
             return None
     return int(value)
@@ -340,7 +369,9 @@ def version_efficiency(
 
     Raises ``KeyError`` when the version, or the molecule in it or in the project, does not
     exist, and ``ValueError`` when the active trace generation of the molecule's movie is not
-    the one the version froze: its traces are other data.
+    the one the version froze: its traces are other data. A store with no row for the movie
+    (a subset export, an analysis-only import) holds no generation to compare, and its
+    traces cannot be extracted again, so they are read as they are.
     """
     import h5py  # noqa: PLC0415
 
@@ -353,8 +384,12 @@ def version_efficiency(
     if molecule_id not in frozen.molecules:
         raise KeyError(f"correction version {version} holds no molecule {molecule_id!r}")
     molecule = frozen.molecules[molecule_id]
-    generation = active_generation(path, molecule.movie_id).generation_id
-    if generation != frozen.trace_generations.get(molecule.movie_id, generation):
+    held = frozen.trace_generations.get(molecule.movie_id)
+    try:
+        generation = active_generation(path, molecule.movie_id).generation_id
+    except KeyError:  # a movie-less store (a subset export, an analysis-only import)
+        generation = held
+    if held is not None and generation != held:
         raise ValueError(
             f"the traces of the movie {molecule.movie_id!r} are a later generation than the "
             f"one correction version {version} froze; they are other data"
@@ -424,8 +459,9 @@ def _freeze(f: object) -> tuple[dict[str, object], dict[str, object]]:
 
     The factors are each molecule with frames (by ``molecule_id``), each condition and the
     active generation of each movie; the evidence is the γ evidence table and the
-    contributor decisions. The method of each molecule is that of a correction pass with no
-    override (module docstring). Neither document names a person (see ``_unnamed``).
+    contributor decisions. The method of each molecule follows the rule of the module
+    docstring, which keeps a held manual factor. Neither document names a person (see
+    ``_unnamed``).
     """
     from tether.io.generations import generations_in  # noqa: PLC0415
     from tether.io.schema import TABLE  # noqa: PLC0415
@@ -496,20 +532,25 @@ def _guard_gamma(conditions: list[Mapping[str, object]]) -> tuple[float | None, 
 
     The guard holds when every condition has a finite γ above 0; it reads the γ of the
     first condition then, and ``None`` otherwise (as the bleedthrough guard of #926 reads the
-    first condition's α).
+    first condition's α). A condition whose movies carry different manual γ (#624) has no
+    one γ: it holds when each of them is finite and above 0.
     """
     from tether.project.leakage_factors import approval_subject  # noqa: PLC0415
 
     if not conditions:
         return None, "the project has no molecule with frames, so no γ"
-    values = [_number(c["gamma"]) for c in conditions]  # type: ignore[arg-type]
+    values: list[tuple[float | None, ...]] = []
+    for c in conditions:
+        one = _number(c["gamma"])  # type: ignore[arg-type]
+        several = tuple(_number(v) for v in c.get("gamma_manual") or ())  # type: ignore[union-attr]
+        values.append(several if one is None and several else (one,))
     named = ", ".join(
-        f"{approval_subject(str(c['condition_id']))} {v!r}"
+        f"{approval_subject(str(c['condition_id']))} {'/'.join(repr(x) for x in v)}"
         for c, v in zip(conditions, values, strict=True)
     )
-    if any(v is None or v <= 0.0 for v in values):
+    if any(x is None or x <= 0.0 for v in values for x in v):
         return None, f"γ of each condition: {named}"
-    return values[0], f"γ of each condition: {named}"
+    return values[0][0], f"γ of each condition: {named}"
 
 
 # --- writes -----------------------------------------------------------------------------------
@@ -620,7 +661,7 @@ def approve_correction_version(
         if status.state is not cs.CorrectionState.GAMMA_REVIEW:
             if status.last is not None and status.last.event is cs.CorrectionEvent.APPROVE:
                 frozen = approved_correction_version(project.path)
-                if frozen is not None:
+                if frozen is not None and frozen in _versions_held(project.path):
                     return read_correction_version(project.path, frozen)
             raise cs.CorrectionTransitionError(
                 f"the event {cs.CorrectionEvent.APPROVE.value!r} is not possible in the "
@@ -818,6 +859,7 @@ def apply_correction_version(
                 and last.event is event
                 and applied is not None
                 and version in (None, applied)
+                and applied in _versions_held(project.path)
             ):
                 with h5py.File(project.path, "r") as f:
                     table = f[_MOLECULES][TABLE][()]

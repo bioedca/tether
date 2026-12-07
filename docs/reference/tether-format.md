@@ -1529,9 +1529,10 @@ string:
 
 1. `molecules` maps the `molecule_id` of each molecule with frames to its `molecule_key`,
    `condition_id`, `movie_id`, `alpha`, `gamma` and `method`. `conditions` lists the entry of
-   each condition that `/settings/correction` records for a pass with no override. Each entry
-   adds `alpha_record`, the latest [bleedthrough factor record](#bleedthrough-factor-records)
-   of the condition, or `null`. `trace_generations` maps each movie to its active generation.
+   each condition in the form `/settings/correction` records it, for the molecules as the
+   version freezes them. Each entry adds `alpha_record`, the latest
+   [bleedthrough factor record](#bleedthrough-factor-records) of the condition, or `null`.
+   `trace_generations` maps each movie to its active generation.
 2. `contributors` holds the rows of `/settings/gamma_contributors`, and `decisions` the rows
    of `/settings/gamma_contributor_decisions`.
 
@@ -1540,9 +1541,10 @@ A read checks both SHA-256 values.
 
 - **What is frozen.** The values are the ones the molecules carry at the approval: the applied
   `/molecules.alpha` and `/molecules.gamma`, which the γ evidence was measured with. The method
-  is the one a correction pass with no override gives. It is `corrected` with a finite α and a
-  γ above 0. It is `manual` where a molecule keeps the manual factor of the last pass. Otherwise
-  it is `apparent-E (corrections unavailable)`.
+  is `corrected` with a finite α and a γ above 0. It is `manual` where a molecule still carries
+  a manual factor that `/settings/correction` records. Otherwise it is
+  `apparent-E (corrections unavailable)`. A correction pass with no override would stamp the
+  manual molecules `corrected` instead.
 - **No names.** The JSON names no person. A row of the JSON whose `by` is `person` has the
   `actor` `null`, and so has the `name` of a person in `set_by` and `confirmed_by`. The table
   that recorded each entry keeps who made it. A subset export with `curator_alias` aliases the
@@ -1553,13 +1555,15 @@ A read checks both SHA-256 values.
   `apparent-E (corrections unavailable)`. `/settings/correction` is replaced, with the version
   in its attribute `correction_version`. The write sends `apply correction version` with the
   version as its `correction_version`.
-- **The applied version.** It is the `correction_version` of `/settings/correction` while each
-  molecule that the version froze still carries its frozen factors and method. A correction
-  pass writes no `correction_version`. A γ or leakage pass that rewrites a molecule leaves the
-  stamp, and then no version is applied.
+- **The applied version.** It is the `correction_version` of `/settings/correction` while the
+  molecules still carry the version. Each movie it froze keeps the frozen generation, and each
+  molecule it froze keeps its frozen factors and method. Any other molecule with frames stays on
+  apparent E. A correction pass writes no `correction_version`. A γ or leakage pass or a new
+  generation rewrites the molecules and leaves the stamp, and then no version is applied.
 - **A result of an older version.** `version_efficiency` calculates the corrected E of a
   molecule from a version again, from its frozen factors and the stored traces. The active
-  generation of the molecule's movie must be the frozen one.
+  generation of the molecule's movie must be the frozen one. A store with no row for the movie,
+  such as a subset export, has no generation to compare and reads its traces as they are.
 - **Recorded inputs.** An approval records the active generation of each movie as an input of
   `factor_version` in `/settings/recorded_inputs`. Applying records the generations and the
   factor version as inputs of `correction_version`. So the next version supersedes the stale
