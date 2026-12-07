@@ -3,15 +3,16 @@
 """The data files the docs site serves for a deposit agree with the code and the pages (#612).
 
 Three files are published so that a reader can keep a machine-readable description of their data
-beside it: the project schema (``schema/schema_frozen.json``, served by a build hook as
-``reference/tether-schema.json``), the molecule-table column dictionary
+beside it: the project schema (``schema/schema_frozen.json``, which the step before the build,
+``scripts/docs_prebuild.py``, copies to ``docs/reference/tether-schema.json``), the molecule-table
+column dictionary
 (``docs/reference/molecule-table-columns.csv``) and the provenance JSON Schema
 (``docs/reference/tether-provenance-schema.json``). This module checks that
 
 * the dictionary lists exactly ``MOLECULE_TABLE_COLUMNS``, in order;
 * the dictionary and the column table of ``docs/reference/exports.md`` cannot disagree on a
   column's type, unit or blankness;
-* the hook serves the schema unchanged, and the pages link all three files;
+* the step serves the schema unchanged, and the pages link all three files;
 * the three files are CC0-1.0 in ``REUSE.toml``, as the maintainer decided on the issue.
 
 Stdlib-only, so it runs in the base 3-OS matrix: the column tuple and the page table are read by
@@ -26,9 +27,8 @@ import csv
 import importlib.util
 import json
 import os
-import sys
+import shutil
 import tomllib
-import types
 from pathlib import Path
 
 import pytest
@@ -40,7 +40,7 @@ REFERENCE = _REPO / "docs" / "reference"
 DICTIONARY = REFERENCE / "molecule-table-columns.csv"
 PROVENANCE_SCHEMA = REFERENCE / "tether-provenance-schema.json"
 PROJECT_SCHEMA = _REPO / "schema" / "schema_frozen.json"
-HOOKS = _REPO / "scripts" / "mkdocs_hooks.py"
+PREBUILD = _REPO / "scripts" / "docs_prebuild.py"
 
 #: The dictionary's header, in order. A reader's tooling may key on these names.
 DICTIONARY_HEADER = ("name", "type", "unit", "can_be_blank", "description")
@@ -56,10 +56,10 @@ _CC0_PATHS = {
     "docs/reference/tether-provenance-schema.json",
 }
 
-_spec = importlib.util.spec_from_file_location("mkdocs_hooks_published", HOOKS)
+_spec = importlib.util.spec_from_file_location("docs_prebuild_published", PREBUILD)
 assert _spec is not None and _spec.loader is not None
-hooks = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(hooks)
+prebuild = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(prebuild)
 
 
 def _dictionary(text: str | None = None) -> list[dict[str, str]]:
@@ -138,44 +138,31 @@ def test_a_dictionary_that_disagrees_with_the_page_is_reported() -> None:
 
 
 # --------------------------------------------------------------------------- #
-# The build hook and the links                                                 #
+# The step before the build and the links                                      #
 # --------------------------------------------------------------------------- #
 
 
-class _FakeFile:
-    """Stands in for ``mkdocs.structure.files.File``, which the base matrix does not install."""
-
-    def __init__(self, src_uri: str, abs_src_path: str) -> None:
-        self.src_uri = src_uri
-        self.abs_src_path = abs_src_path
-
-    @classmethod
-    def generated(cls, config: object, src_uri: str, *, abs_src_path: str) -> _FakeFile:
-        return cls(src_uri, abs_src_path)
+def test_the_step_serves_the_frozen_schema_as_reference_json(tmp_path: Path) -> None:
+    assert prebuild.PUBLISHED_FILES == {"reference/tether-schema.json": "schema/schema_frozen.json"}
+    (tmp_path / "schema").mkdir()
+    shutil.copyfile(PROJECT_SCHEMA, tmp_path / "schema" / "schema_frozen.json")
+    served = tmp_path / "docs" / "reference" / "tether-schema.json"
+    assert prebuild.publish_files(tmp_path) == [served]
+    assert served.read_bytes() == PROJECT_SCHEMA.read_bytes()
 
 
-@pytest.fixture
-def fake_mkdocs(monkeypatch: pytest.MonkeyPatch) -> None:
-    names = ("mkdocs", "mkdocs.structure", "mkdocs.structure.files")
-    for name in names:
-        monkeypatch.setitem(sys.modules, name, types.ModuleType(name))
-    sys.modules["mkdocs.structure.files"].File = _FakeFile  # type: ignore[attr-defined]
-
-
-def test_hook_serves_the_frozen_schema_as_reference_json(fake_mkdocs: None) -> None:
-    assert hooks.PUBLISHED_FILES == {"reference/tether-schema.json": PROJECT_SCHEMA}
-    files = hooks.on_files([], config=object())
-    assert [(f.src_uri, Path(f.abs_src_path)) for f in files] == [
-        ("reference/tether-schema.json", PROJECT_SCHEMA)
-    ]
-
-
-def test_hook_stops_the_build_when_the_schema_is_missing(
-    fake_mkdocs: None, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+def test_the_step_stops_the_build_when_the_schema_is_missing(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    monkeypatch.setattr(hooks, "PUBLISHED_FILES", {"reference/x.json": tmp_path / "absent.json"})
+    monkeypatch.setattr(prebuild, "PUBLISHED_FILES", {"reference/x.json": "absent.json"})
     with pytest.raises(FileNotFoundError, match="reference/x.json"):
-        hooks.on_files([], config=object())
+        prebuild.publish_files(tmp_path)
+
+
+def test_git_ignores_the_served_copy() -> None:
+    ignore = (_REPO / ".gitignore").read_text(encoding="utf-8").splitlines()
+    for site_path in prebuild.PUBLISHED_FILES:
+        assert f"/{prebuild.DOCS_DIR}/{site_path}" in ignore, site_path
 
 
 def test_the_pages_link_the_published_files() -> None:

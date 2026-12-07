@@ -28,7 +28,8 @@ min_collected = 4011
 # Each of the three legs is three higher since #1013 added three Python-Markdown parity tests.
 # 28 since #1354 added the two cmd.exe round-trip tests that run only on Windows (test_recipe.py).
 # Each of the three legs is one higher since #186 added a fourth Python-Markdown render test.
-max_skipped = 29
+# 30 since #1545 added the built-site test of the source links (test_docs_source_links.py).
+max_skipped = 30
 
 [jobs."test (macos-latest)"]
 min_collected = 4011
@@ -40,7 +41,8 @@ min_collected = 4011
 # 79 since #1563 added two shell movie-panel rebuild tests behind needs_gl.
 # 80 since #1656 added the replaced-file rebuild test behind the same gate.
 # 81 since #186 added a Python-Markdown render test (test_docs_links.py).
-max_skipped = 81
+# 82 since #1545 added the built-site test of the source links (test_docs_source_links.py).
+max_skipped = 82
 
 [jobs."test (windows-latest)"]
 min_collected = 4011
@@ -48,7 +50,8 @@ min_collected = 4011
 # 66: plus the eleven composition-save lock tests of #1543, which are POSIX only.
 # 67: plus the replaced-file movie-panel rebuild test of #1656, which needs a mapped file replaced.
 # 68: plus the Python-Markdown render test of the extension rows of #186 (test_docs_links.py).
-max_skipped = 68
+# 69: plus the built-site test of the source links of #1545 (test_docs_source_links.py).
+max_skipped = 69
 
 [jobs."sidecar / parity"]
 min_collected = 26
@@ -159,6 +162,14 @@ jobs = ["test (ubuntu-latest)", "test (macos-latest)", "test (windows-latest)"]
 why = """The test reads the built site, and the test legs build no site. The docs-build job sets \
 TETHER_BUILT_SITE after `mkdocs build` and runs it there (#612). It is one test for the three \
 served files, so it costs each leg one skip; max_skipped of the three legs is one higher for it."""
+
+[[skip]]
+test = "tests/test_docs_source_links.py::test_the_built_site_links_the_source_of_the_build"
+reason = "TETHER_BUILT_SITE is not set; the docs-build job sets it after the build"
+jobs = ["test (ubuntu-latest)", "test (macos-latest)", "test (windows-latest)"]
+why = """The test reads the built site, and the test legs build no site. The docs-build job sets \
+TETHER_BUILT_SITE after the build and runs it there (#600, #1545). It is one test for all pages, \
+so it costs each leg one skip; max_skipped of the three legs is one higher for it."""
 
 [[skip]]
 test = "tests/test_docs_validation_numbers.py::test_the_fence_rule_is_python_markdowns"
