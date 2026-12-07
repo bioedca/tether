@@ -174,7 +174,8 @@ def point_source_links(root: Path, tag: str | None) -> dict[Path, bytes]:
     ``tag`` of ``None`` nothing changes. The bytes are read and written as they are, so the line
     ends of a Windows checkout stay as they were. If a page fails (it cannot be read or written,
     or it is not UTF-8), the pages already changed are put back before the error goes on, so a
-    failed step leaves no page on the tag.
+    failed step leaves no page on the tag. A page that cannot be put back is named in a note on
+    that error, so neither failure hides the other.
     """
     changed: dict[Path, bytes] = {}
     if tag is None:
@@ -187,8 +188,11 @@ def point_source_links(root: Path, tag: str | None) -> dict[Path, bytes]:
                 # Recorded first, so a write that fails partway is put back too.
                 changed[page] = before
                 page.write_bytes(after)
-    except BaseException:
-        restore(changed)
+    except BaseException as exc:
+        try:
+            restore(changed)
+        except OSError as stuck:
+            exc.add_note(str(stuck))
         raise
     return changed
 
@@ -209,9 +213,23 @@ def prepare(
 
 
 def restore(pages: Mapping[Path, bytes]) -> None:
-    """Write back the original bytes of each page that :func:`point_source_links` changed."""
+    """Write back the original bytes of each page that :func:`point_source_links` changed.
+
+    Every page is tried. If any cannot be written, one :class:`OSError` names them all after the
+    rest are back, chained to the first failure.
+    """
+    failed: list[tuple[Path, OSError]] = []
     for page, original in pages.items():
-        page.write_bytes(original)
+        try:
+            page.write_bytes(original)
+        except OSError as exc:
+            failed.append((page, exc))
+    if failed:
+        names = ", ".join(str(page) for page, _ in failed)
+        raise OSError(
+            f"could not put back {len(failed)} page(s) the step pointed at a tag: {names}; "
+            "restore them with `git checkout -- docs`"
+        ) from failed[0][1]
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -238,7 +256,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         rewritten = prepare()
     except (OSError, ValueError) as exc:
-        print(f"docs_prebuild: {exc}", file=sys.stderr)
+        for line in (str(exc), *getattr(exc, "__notes__", ())):
+            print(f"docs_prebuild: {line}", file=sys.stderr)
         return 2
     tag = os.environ.get(SOURCE_TAG_ENV, "").strip()
     print(f"docs_prebuild: wrote {CITATION_PARTIAL} and {len(PUBLISHED_FILES)} served file(s)")

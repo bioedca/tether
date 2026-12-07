@@ -115,6 +115,41 @@ def test_a_failed_rewrite_puts_back_the_pages_it_changed(tmp_path: Path) -> None
     assert target.read_text(encoding="utf-8") == page
 
 
+def test_a_page_that_cannot_be_put_back_stops_no_other_and_hides_no_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Each page is put back even when one cannot be, and both errors are told (#1746 review)."""
+    page = f"[x]({BASE}/blob/main/x.py)\n"
+    docs = _checkout(tmp_path, page).parent
+    (docs / "a.md").write_text(page, encoding="utf-8")
+    # Sorted after a.md and docs/x.md and not UTF-8, so the step fails on it after both changed.
+    (docs / "y.md").write_bytes(b"\xff\xfe [y](" + BASE.encode() + b"/blob/main/y)")
+    stuck = docs / "a.md"
+    write_bytes = Path.write_bytes
+    writes: dict[Path, int] = {}
+
+    def second_write_to_a_fails(self: Path, data: bytes) -> int:
+        writes[self] = writes.get(self, 0) + 1
+        if self == stuck and writes[self] == 2:
+            raise PermissionError(f"cannot write {self}")
+        return write_bytes(self, data)
+
+    monkeypatch.setattr(Path, "write_bytes", second_write_to_a_fails)
+    with pytest.raises(UnicodeDecodeError) as caught:
+        prebuild.prepare(tmp_path, environ={ENV: "v9.9.9"})
+    assert (docs / "x.md").read_text(encoding="utf-8") == page
+    notes = "\n".join(getattr(caught.value, "__notes__", []))
+    assert str(stuck) in notes and "git checkout -- docs" in notes
+
+    write_bytes(stuck, page.encode("utf-8"))
+    writes.clear()
+    monkeypatch.setenv(ENV, "v9.9.9")
+    monkeypatch.setattr(prebuild, "_REPO", tmp_path)
+    assert prebuild.main([]) == 2
+    err = capsys.readouterr().err
+    assert "utf-8" in err and str(stuck) in err
+
+
 @pytest.mark.parametrize("value", [None, "", "   "])
 def test_no_tag_keeps_source_links_on_main(tmp_path: Path, value: str | None) -> None:
     page = f"[`batch.py`]({BASE}/blob/main/x.py) and [src]({BASE}/tree/main/src)\n"
