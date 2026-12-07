@@ -529,7 +529,12 @@ its source registry, with their roles. `tether reextract --acceptor-movie` extra
 
 `--count-only` counts a pair too. It runs the whole extraction of the pair in memory, the traces
 included, and reads the counts from it. So it takes about as long as the extraction. It writes
-nothing.
+no output file.
+
+The count can still need room in the system temporary folder, as an extraction does. A movie
+that is not a TIFF, such as an ND2, CZI or `.vsi` file, is copied there while it is open.
+Both files of a pair are open at once, so the folder needs room for both copies
+([the copy of an ND2 movie](compatibility.md#nd2-movies)).
 
 ```sh
 tether extract donor.tif --acceptor-movie acceptor.tif -o pair.tether
@@ -950,7 +955,9 @@ tether batch data --pair day2/cam1_010.tif day2/cam2_010.tif --into experiment.t
 - When the [donor-side check](#the-donor-side-check-in-the-batch-summary) finds the channels of
   a pair swapped, the remedy is to give the pair again with the two files exchanged. A pair
   extracted with a channel recipe also exchanges `--donor-recipe` and `--acceptor-recipe`, with
-  their values, since each recipe stays with its file.
+  their values, since each recipe stays with its file. The exchanged pair is another movie, so
+  the rerun keeps the swapped one
+  ([what a rerun of a pair does](#the-donor-side-check-in-the-batch-summary)).
 
 The dry run names both files of a pair:
 
@@ -993,6 +1000,10 @@ tether batch data --recursive --into experiment.tether
 - **A movie already in the project is skipped.** Tether knows a movie by its content, not by its
   name. So the same command run again appends no movie twice. Two copies of one file go in once.
   Tether hashes a movie to check this only when the project holds a movie of the same file size.
+- **A movie in the project stays there.** No command removes or replaces a movie. A pair given
+  again with its two files exchanged is another movie, so Tether appends it beside the swapped
+  one. To get a project without the swapped pair, run into a new project
+  ([the donor-side check](#the-donor-side-check-in-the-batch-summary)).
 - **Correct and idealize run once, over the whole project,** after the last append. The dataset
   α and γ then come from the molecules of every movie.
     - A run that appends a movie runs both again, over every movie in the project. Tether then
@@ -1187,6 +1198,36 @@ to the summary. To act on a flagged movie, extract it again with `tether extract
 that the message names. For a movie with a channel recipe, the remedy also exchanges
 `--donor-recipe` and `--acceptor-recipe`. It names the values that the movie's profile records.
 
+The message for a pair names the rerun in two forms, one for `tether batch` and one for
+`tether extract`:
+
+```text
+  cam1_011: 27 of 27 bleach events are consistent with swapped donor and acceptor files; run the pair again with the two files exchanged (--pair cam2_011.tif cam1_011.tif, or tether extract cam2_011.tif --acceptor-movie cam1_011.tif)
+```
+
+`tether extract` takes no `--pair`. Give it the acceptor file as the movie, and the donor file
+with `--acceptor-movie`:
+
+```bash
+tether extract day1/cam2_011.tif --acceptor-movie day1/cam1_011.tif -o cam2_011.tether
+```
+
+`tether extract --pair` fails with `argument --pair-tol: invalid float value`, because argparse
+reads `--pair` as the start of `--pair-tol`.
+
+**A rerun of a flagged pair adds a movie, and the swapped one stays.** The roles of the two files
+are part of the checksum of a pair, so the exchanged pair is another movie. No command removes a
+movie from a project. What to do depends on the run:
+
+- **With a project for each movie**, the exchanged pair takes the name of its new donor file, as
+  `cam2_011`. So the rerun writes a new project, and the project of the swapped pair stays.
+  Delete that project or move it away. When the two files have one file name, as `cam1/m.tif`
+  and `cam2/m.tif`, the two projects have one name too. The rerun then fails the pair and does
+  not change the swapped project, so move that project away first.
+- **With `--into`**, the exchanged pair is appended as a second movie. The correction and the
+  idealization of the project then include both. To get a project without the swapped pair, run
+  the batch again into a new project, with the files of that pair exchanged.
+
 **Exit codes**: see the `tether batch` column of the [exit-code table](#exit-codes).
 
 ### Example — a folder of movies, extraction and correction only
@@ -1304,6 +1345,11 @@ swapped gives the remedy. For a movie pair, the remedy is to extract the pair ag
 files exchanged. A registration over its gate names the RMS and the gate, and its molecules are
 tagged `low-confidence-registration`. The warnings go to stderr with `--json` too, and they do not
 change the exit code. Any other verdict of the check is a `donor side:` line in the report.
+
+A rerun with the remedy does not take the swapped movie out of the project, because no command
+removes a movie. The exchanged pair is another movie, so Tether appends it beside the swapped
+one. A movie of one file has the same content with either `--donor-side`, so Tether skips it. For
+a project without the swapped movie, import into a new project.
 
 Some file names hold a character that cannot be printed, such as a line break or a terminal
 control sequence. Tether shows such a name escaped in the report and in these warnings, as

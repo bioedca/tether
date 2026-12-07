@@ -458,7 +458,8 @@ def test_swapped_files_of_a_pair_are_remedied_by_exchanging_them() -> None:
     text = _describe_donor_side(stored, job)
     assert text == (
         "8 of 9 bleach events are consistent with swapped donor and acceptor files; run the "
-        "pair again with the two files exchanged (--pair a.tif d.tif)"
+        "pair again with the two files exchanged (--pair a.tif d.tif, or tether extract a.tif "
+        "--acceptor-movie d.tif)"
     )
     assert "--donor-side" in _describe_donor_side(stored, MovieJob("m.tif", "out/m.tether"))
     assert "recipe" not in text  # with no recipe the remedy reads as before (#1730)
@@ -487,9 +488,44 @@ def test_swapped_files_of_a_pair_exchange_their_recipe_flags_too() -> None:
     job = MovieJob("d.tif", "out/d.tether", acceptor_path="a.tif")
     assert _describe_donor_side(stored, job) == (
         "8 of 9 bleach events are consistent with swapped donor and acceptor files; run the "
-        "pair again with the two files exchanged (--pair a.tif d.tif), and with --donor-recipe "
-        "and --acceptor-recipe exchanged (--donor-recipe 'flip h' --acceptor-recipe none)"
+        "pair again with the two files exchanged (--pair a.tif d.tif, or tether extract a.tif "
+        "--acceptor-movie d.tif), and with --donor-recipe and --acceptor-recipe exchanged "
+        "(--donor-recipe 'flip h' --acceptor-recipe none)"
     )
+
+
+def test_an_exchanged_rerun_of_a_pair_adds_a_movie_and_keeps_the_swapped_one(
+    tmp_path, pair, capsys
+) -> None:
+    """#1729: what ``docs/cli.md`` says the remedy for a swapped pair does to a project.
+
+    The roles are part of the checksum of a pair, so the exchanged pair is another movie. With
+    a project for each movie it gets a project named after its new donor file, and with
+    ``--into`` it is appended beside the swapped one. ``tether extract`` takes the form the
+    advisory names, and reads ``--pair`` as the start of ``--pair-tol``.
+    """
+    d, a = pair
+    out = tmp_path / "out"
+    assert _batch("--pair", d, a, "-d", out, "--no-idealize") == 0
+    assert _batch("--pair", a, d, "-d", out, "--no-idealize") == 0
+    assert {p.name for p in out.glob("*.tether")} == {
+        "m_010_donor.tether",
+        "m_010_acceptor.tether",
+    }
+    project = tmp_path / "experiment.tether"
+    assert _batch("--pair", d, a, "--into", project, "--no-idealize") == 0
+    assert _batch("--pair", a, d, "--into", project, "--no-idealize") == 0
+    with h5py.File(project, "r") as f:
+        hashes = {row["sha256"].decode() for row in f["movies/table"][:]}
+    donor, acceptor = _hash_movie(d)[0], _hash_movie(a)[0]
+    assert hashes == {pair_sha256(donor, acceptor), pair_sha256(acceptor, donor)}
+
+    exchanged = tmp_path / "exchanged.tether"
+    assert cli.main(["extract", str(a), "--acceptor-movie", str(d), "-o", str(exchanged)]) == 0
+    capsys.readouterr()
+    with pytest.raises(SystemExit):
+        cli.main(["extract", "--pair", str(a), str(d), "-o", str(tmp_path / "x.tether")])
+    assert "argument --pair-tol: invalid float value" in capsys.readouterr().err
 
 
 # --- --count-only with a pair ----------------------------------------------------------------
