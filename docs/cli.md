@@ -534,10 +534,11 @@ its source registry, with their roles. `tether reextract --acceptor-movie` extra
 included, and reads the counts from it. So it takes about as long as the extraction. It writes
 no output file.
 
-The count can still need room in the system temporary folder, as an extraction does. A movie
-that is not a TIFF, such as an ND2, CZI or `.vsi` file, is copied there while it is open.
-Both files of a pair are open at once, so the folder needs room for both copies
-([the copy of an ND2 movie](compatibility.md#nd2-movies)).
+The count can still need room in the system temporary folder, as an extraction does. Tether
+writes there the decoded frames of each movie that is not a TIFF, such as an ND2, CZI or `.vsi`
+file. That can take more room than the file, as for a CZI that is compressed with Zstd. Both
+files of a pair are open at once, so the folder needs room for the decoded frames of both
+([ND2 movies](compatibility.md#nd2-movies)).
 
 ```sh
 tether extract donor.tif --acceptor-movie acceptor.tif -o pair.tether
@@ -1205,7 +1206,7 @@ The message for a pair names the rerun in two forms, one for `tether batch` and 
 `tether extract`:
 
 ```text
-  cam1_011: 27 of 27 bleach events are consistent with swapped donor and acceptor files; run the pair again with the two files exchanged (--pair cam2_011.tif cam1_011.tif, or tether extract cam2_011.tif --acceptor-movie cam1_011.tif)
+  cam1_011: 27 of 27 bleach events are consistent with swapped donor and acceptor files; run the pair again with the two files exchanged (--pair cam2_011.tif cam1_011.tif, or tether extract cam2_011.tif --acceptor-movie cam1_011.tif -o OUTPUT.tether)
 ```
 
 `tether extract` takes no `--pair`. Give it the acceptor file as the movie, and the donor file
@@ -1223,11 +1224,11 @@ are part of the checksum of a pair, so the exchanged pair is another movie. No c
 movie from a project, and `tether reextract` refuses the exchanged files, because it finds the
 pair by the same checksum. What to do depends on the run:
 
-- **With a project for each movie**, the exchanged pair takes the name of its new donor file, as
+- **With a project for each movie**, the exchanged pair is named after its new donor file, as
   `cam2_011`. So the rerun writes a new project, and the project of the swapped pair stays.
-  Delete that project or move it away. When the two files have one file name, as `cam1/m.tif`
-  and `cam2/m.tif`, the two projects have one name too. The rerun then fails the pair and does
-  not change the swapped project, so move that project away first.
+  Delete that project or move it away. Both projects can get one name, as when the files are
+  `cam1/m.tif` and `cam2/m.tif` and no other movie of the run is named `m`. The rerun then fails
+  the pair and does not change the swapped project, so move that project away first.
 - **With `--into`**, the exchanged pair is appended as a second movie. The correction and the
   idealization of the project then include both. To get a project without the swapped pair, run
   the batch again into a new project. Give that pair with its files exchanged.
