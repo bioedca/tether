@@ -1148,6 +1148,10 @@ def _publish_new(staged: Path, out_path: Path) -> None:
     ------
     FileExistsError
         If an entry appeared at ``out_path`` during the export. It is left unchanged.
+    LockedError
+        On a filesystem without hard links, if ``out_path`` is still absent but
+        another writer holds its lock. That publish reserves the name under the lock,
+        so it is refused before anything is written at ``out_path``.
     """
     from tether.project._guarded_publish import publish_staged_project  # noqa: PLC0415
     from tether.project.lock import PublishGuardRequiredError  # noqa: PLC0415
@@ -1281,7 +1285,9 @@ def export_subset_tether(
         What ``publish_guard`` raises, such as
         [`LockError`][tether.project.lock.LockError] when the lock of ``out_path`` was
         taken over during the export; also when ``publish_guard`` is given and
-        ``out_path`` holds no lock record.
+        ``out_path`` holds no lock record. Without ``overwrite``, on a filesystem
+        without hard links, [`LockedError`][tether.project.lock.LockedError] when
+        ``out_path`` is still absent but another writer holds its lock.
     ValueError
         If the source is not a valid or complete ``.tether`` (missing corrupt/incomplete
         corrected traces or patches); the selection is empty (nothing to export);
