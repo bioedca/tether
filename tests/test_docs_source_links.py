@@ -131,6 +131,7 @@ def test_a_page_that_cannot_be_put_back_stops_no_other_and_hides_no_error(
     def second_write_to_a_fails(self: Path, data: bytes) -> int:
         writes[self] = writes.get(self, 0) + 1
         if self == stuck and writes[self] == 2:
+            write_bytes(self, b"")  # the open truncated the page, then the write failed
             raise PermissionError(f"cannot write {self}")
         return write_bytes(self, data)
 
@@ -139,7 +140,7 @@ def test_a_page_that_cannot_be_put_back_stops_no_other_and_hides_no_error(
         prebuild.prepare(tmp_path, environ={ENV: "v9.9.9"})
     assert (docs / "x.md").read_text(encoding="utf-8") == page
     notes = "\n".join(getattr(caught.value, "__notes__", []))
-    assert str(stuck) in notes and "back to `main`" in notes
+    assert str(stuck) in notes and "git diff" in notes and "text may be missing" in notes
     assert "git checkout" not in notes, "the hint must not discard a writer's own changes"
 
     write_bytes(stuck, page.encode("utf-8"))
