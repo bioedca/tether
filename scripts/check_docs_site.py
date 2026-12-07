@@ -16,8 +16,10 @@ What is asserted, and where:
   never a skip.
 * **``/``** -- ``mike``'s redirect stub: ``200``, points at ``latest/``, and is not Jekyll. The
   stub carries no generator, ``md-nav`` or ``md-search``, so none is required here.
-* **``/latest/``** -- the Material site: a generator naming ``mkdocs-material`` (the name, never a
-  version, so a ``requirements-docs.txt`` bump cannot turn it red), ``md-nav`` and ``md-search``.
+* **``/latest/``** -- the documentation site: a generator tag of one of :data:`SITE_GENERATORS`
+  (Material for MkDocs or Zensical, ADR-0161), matched by name and never by version so that a
+  ``requirements-docs.txt`` bump cannot turn it red, and the ``md-nav`` and ``md-search`` classes
+  that both write (#1546).
 * **``/latest/privacy/``** -- ``200`` with a body: the externally published privacy policy, served
   *at that URL*. urllib follows redirects, so a ``200`` alone could be some other page's (#518);
   the final URL must still be the policy's -- see :func:`check_privacy`.
@@ -43,6 +45,7 @@ from __future__ import annotations
 import http.client
 import json
 import os
+import re
 import sys
 import threading
 import time
@@ -59,6 +62,13 @@ LATEST_URL = "https://bioedca.github.io/tether/latest/"
 PRIVACY_URL = "https://bioedca.github.io/tether/latest/privacy/"
 VERSIONS_URL = "https://bioedca.github.io/tether/versions.json"
 SITE_URLS = (ROOT_URL, LATEST_URL, PRIVACY_URL, VERSIONS_URL)
+
+#: The generators that may build ``/latest/``, by the name in their generator tag. Material for
+#: MkDocs writes ``mkdocs-1.6.1, mkdocs-material-9.8.2`` and Zensical writes ``zensical-0.1.4``
+#: (ADR-0161); the guard accepts either while the site moves from one to the other (#1546).
+SITE_GENERATORS = ("mkdocs-material", "zensical")
+#: One entry of a generator tag: a name, then a hyphen and a version that starts with a digit.
+_GENERATOR_ENTRY = re.compile(r"(?P<name>[a-z][a-z0-9-]*?)(?:-[0-9][^\s,]*)?")
 
 PAGES_ENDPOINT = "repos/bioedca/tether/pages"
 PAGES_API_URL = "https://api.github.com/" + PAGES_ENDPOINT
@@ -342,18 +352,36 @@ def check_root(response: Response, attempts: int) -> list[str]:
     return problems
 
 
+def generator_names(tag: str) -> list[str]:
+    """The names in one generator tag, each without its version.
+
+    ``"mkdocs-1.6.1, mkdocs-material-9.8.2"`` gives ``["mkdocs", "mkdocs-material"]`` and
+    ``"zensical-0.1.4"`` gives ``["zensical"]``. Case is ignored. An entry that is not a name,
+    with or without a version, gives no name: ``"Jekyll v3.10.0"`` gives none.
+    """
+    names = []
+    for entry in tag.split(","):
+        match = _GENERATOR_ENTRY.fullmatch(entry.strip().lower())
+        if match:
+            names.append(match.group("name"))
+    return names
+
+
 def check_latest(response: Response, attempts: int) -> list[str]:
-    """``/latest/`` is the MkDocs Material site (matched by name, never by version)."""
+    """``/latest/`` is the documentation site, from either generator (by name, never version)."""
     problem = _status_problem(LATEST_URL, response, attempts)
     if problem:
         return [problem]
     text = response.text
     problems = []
-    if not any("mkdocs-material" in g for g in _Page(text).generators):
-        problems.append(f"{LATEST_URL} carries no generator meta naming mkdocs-material")
+    names = {name for tag in _Page(text).generators for name in generator_names(tag)}
+    if not names & set(SITE_GENERATORS):
+        problems.append(
+            f"{LATEST_URL} carries no generator meta naming {' or '.join(SITE_GENERATORS)}"
+        )
     for marker in ("md-nav", "md-search"):
         if marker not in text:
-            problems.append(f"{LATEST_URL} carries no {marker} -- not the Material site")
+            problems.append(f"{LATEST_URL} carries no {marker} -- not the documentation site")
     return problems
 
 

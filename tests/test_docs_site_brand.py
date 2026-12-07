@@ -21,6 +21,13 @@ heading font and new images, so these tests keep that sentence true:
   ``mkdocs build --strict``. Without the variable the test skips, because the 3-OS matrix
   does not install MkDocs. With the variable set, a missing folder fails.
 
+The built-site tests read facts, not the exact HTML of one generator (#1546): the icon link
+names the brand favicon, the header logo is the brand logo, each page links the stylesheets of
+``extra_css``, and the header has the source component. Each is parsed by element and attribute,
+and each URL is resolved against its page, so Material for MkDocs (``href="assets/…"``) and
+Zensical (``href="./assets/…"``, ADR-0161) both pass when the site is correct. A last built-site
+test runs the guard of the published site, ``scripts/check_docs_site.py``, on the built home page.
+
 What a static scan sees is the HTML and CSS that a browser fetches without running code.
 Requests that the theme's JavaScript makes are outside it. The one such request is the header's
 repository facts, which Material asks ``api.github.com`` for because ``repo_url`` names a GitHub
@@ -33,12 +40,14 @@ Stdlib plus PyYAML (base lock and the docs toolchain both carry it).
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 import re
+import sys
 from html.parser import HTMLParser
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import urldefrag, urljoin, urlsplit
 
 import pytest
 import yaml
@@ -52,6 +61,7 @@ GUI_FONTS = _REPO / "src" / "tether" / "gui" / "assets" / "brand" / "fonts"
 FONT_FILES = ("RedHatDisplay-Medium.ttf", "RedHatDisplay-Bold.ttf")
 BRAND_CSS = DOCS / "assets" / "brand" / "brand.css"
 SITE_CSS = DOCS / "stylesheets" / "site.css"
+SCRIPT_CHECK_DOCS_SITE = _REPO / "scripts" / "check_docs_site.py"
 TOKENS = _REPO / "src" / "tether" / "gui" / "assets" / "brand" / "tokens.json"
 #: The two kinds of callout that a page may write (#186).
 CALLOUT_KINDS = ("note", "warning")
@@ -98,7 +108,8 @@ def _config() -> dict:
     return yaml.safe_load((_REPO / "mkdocs.yml").read_text(encoding="utf-8"))
 
 
-SITE_HOST = urlsplit(_config()["site_url"]).hostname
+SITE_URL = _config()["site_url"].rstrip("/") + "/"
+SITE_HOST = urlsplit(SITE_URL).hostname
 
 
 def css_loads(text: str) -> list[str]:
@@ -362,38 +373,171 @@ def built_site() -> Path:
     return site
 
 
+class _Header(HTMLParser):
+    """The brand facts of one built page, read by element and attribute, not by exact markup.
+
+    Material for MkDocs and Zensical write the same facts in different text: ``assets/x`` or
+    ``./assets/x``, another attribute order, other whitespace (#1546). So these are parsed, and
+    each URL is resolved against the page before a test compares it.
+    """
+
+    def __init__(self, text: str) -> None:
+        super().__init__(convert_charrefs=True)
+        self.icons: list[str] = []
+        self.stylesheets: list[str] = []
+        #: The first element inside each header logo, as ``(tag, attributes)``.
+        self.logos: list[tuple[str, dict[str, str]]] = []
+        #: The ``href`` of each header source component, which asks the GitHub API (#761).
+        self.sources: list[str] = []
+        self._in_logo = False
+        self.feed(text)
+        self.close()
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        values = {name: value or "" for name, value in attrs}
+        if self._in_logo:
+            self.logos.append((tag, values))
+            self._in_logo = False
+        classes = set(values.get("class", "").split())
+        rels = set(values.get("rel", "").lower().split())
+        if tag == "link" and "icon" in rels:
+            self.icons.append(values.get("href", ""))
+        if tag == "link" and "stylesheet" in rels:
+            self.stylesheets.append(values.get("href", ""))
+        if {"md-header__button", "md-logo"} <= classes:
+            self._in_logo = True
+        if tag == "a" and "md-source" in classes and values.get("data-md-component") == "source":
+            self.sources.append(values.get("href", ""))
+
+
+def site_path(page: str, url: str) -> str | None:
+    """The path under the site root that ``url`` on the built ``page`` names, or ``None``.
+
+    ``page`` is the page's path in the built folder, such as ``how-to/x/index.html``. A URL that
+    leaves the site resolves to ``None``. The fragment and the query are dropped.
+    """
+    target = urljoin(urljoin(SITE_URL, page), url.strip())
+    target = urldefrag(target).url.partition("?")[0]
+    return target[len(SITE_URL) :] if target.startswith(SITE_URL) else None
+
+
+def test_site_path_reads_each_form_of_an_own_url() -> None:
+    favicon = "assets/brand/favicon.svg"
+    for page, url in [
+        ("index.html", "assets/brand/favicon.svg"),  # Material for MkDocs
+        ("index.html", "./assets/brand/favicon.svg"),  # Zensical
+        ("how-to/x/index.html", "../../assets/brand/favicon.svg"),
+        ("404.html", "/tether/assets/brand/favicon.svg"),
+        ("index.html", f"{SITE_URL}assets/brand/favicon.svg#top"),
+    ]:
+        assert site_path(page, url) == favicon, (page, url)
+    for page, url in [
+        ("index.html", "https://elsewhere.example.org/assets/brand/favicon.svg"),
+        ("index.html", "../assets/brand/favicon.svg"),  # above the site root
+        ("index.html", "assets/brand/favicon.svg.bak"),
+    ]:
+        assert site_path(page, url) != favicon, (page, url)
+
+
+def test_the_header_parser_reads_the_markup_of_each_generator() -> None:
+    material = """
+      <link rel="icon" href="assets/brand/favicon.svg">
+      <link rel="stylesheet" href="assets/brand/brand.css">
+      <a href="." title="Tether" class="md-header__button md-logo" data-md-component="logo">
+        <img src="assets/brand/logo.svg" alt="logo"></a>
+      <a href="https://github.com/bioedca/tether" class="md-source" data-md-component="source">
+    """
+    zensical = """
+      <link href="./assets/brand/favicon.svg" rel="icon">
+      <link rel="stylesheet" href="./assets/brand/brand.css">
+      <a class="md-logo md-header__button" href="" data-md-component="logo">
+        <img alt="Tether" src="./assets/brand/logo.svg"></a>
+      <a data-md-component="source" class="md-source" href="https://github.com/bioedca/tether">
+    """
+    for text in (material, zensical):
+        header = _Header(text)
+        assert [site_path("index.html", u) for u in header.icons] == ["assets/brand/favicon.svg"]
+        assert [site_path("index.html", u) for u in header.stylesheets] == [
+            "assets/brand/brand.css"
+        ]
+        ((tag, attrs),) = header.logos
+        assert (tag, site_path("index.html", attrs["src"])) == ("img", "assets/brand/logo.svg")
+        assert header.sources == ["https://github.com/bioedca/tether"]
+    # The logo is the first element inside the logo button, not any image after it.
+    late = _Header('<a class="md-header__button md-logo"><span></span><img src="logo.svg"></a>')
+    assert [tag for tag, _ in late.logos] == ["span"]
+
+
+def _built_pages(built_site: Path) -> dict[str, str]:
+    """Each themed page of the built site (a full HTML document), by its path in the folder."""
+    pages = {}
+    for path in sorted(built_site.rglob("*.html")):
+        text = path.read_text(encoding="utf-8")
+        if text.lstrip().lower().startswith("<!doctype"):
+            pages[path.relative_to(built_site).as_posix()] = text
+    return pages
+
+
 def test_the_built_site_loads_nothing_from_another_host(built_site: Path) -> None:
     files = sorted(built_site.rglob("*.html")) + sorted(built_site.rglob("*.css"))
     assert len(files) > 50, len(files)
     assert _foreign(files, built_site) == {}
     # The one request the scan cannot see starts at the header's source component, which
     # asks the GitHub API for the repository facts. docs/privacy.md names it (#761).
-    home = (built_site / "index.html").read_text(encoding="utf-8")
-    source = r'<a href="([^"]*)"[^>]*class="md-source"[^>]*data-md-component="source"'
-    match = re.search(source, home)
-    assert match, "the header has no source component; revisit docs/privacy.md"
-    assert match.group(1) == _config()["repo_url"]
+    sources = _Header((built_site / "index.html").read_text(encoding="utf-8")).sources
+    assert sources, "the header has no source component; revisit docs/privacy.md"
+    assert set(sources) == {_config()["repo_url"]}
 
 
 def test_the_built_site_uses_the_brand_on_every_page(built_site: Path) -> None:
-    pages = sorted(built_site.rglob("*.html"))
-    wrong = {}
-    for page in pages:
-        text = page.read_text(encoding="utf-8")
+    pages = _built_pages(built_site)
+    assert "index.html" in pages and len(pages) > 50, len(pages)
+    config = _config()
+    favicon, logo = config["theme"]["favicon"], config["theme"]["logo"]
+    wrong: dict[str, list[str]] = {}
+    for page, text in pages.items():
+        problems = []
         colors = set(re.findall(r'data-md-color-(?:primary|accent)="([^"]*)"', text))
-        if text.lstrip().lower().startswith("<!doctype") and colors != {"custom"}:
-            wrong[page.relative_to(built_site).as_posix()] = sorted(colors)
+        if colors != {"custom"}:
+            problems.append(f"palette {sorted(colors)}")
+        header = _Header(text)
+        if favicon not in {site_path(page, url) for url in header.icons}:
+            problems.append(f"no icon link to {favicon}")
+        if not header.logos or any(
+            tag != "img" or site_path(page, attrs.get("src", "")) != logo
+            for tag, attrs in header.logos
+        ):
+            problems.append(f"the header logo is not an image of {logo}")
+        loaded = {site_path(page, url) for url in header.stylesheets}
+        problems += [
+            f"no stylesheet link to {name}" for name in config["extra_css"] if name not in loaded
+        ]
+        if problems:
+            wrong[page] = problems
     assert not wrong, wrong
-    home = (built_site / "index.html").read_text(encoding="utf-8")
-    assert re.search(r'<link rel="icon" href="assets/brand/favicon\.svg"', home)
-    assert re.search(
-        r'class="md-header__button md-logo"[^>]*>\s*<img src="assets/brand/logo\.svg"', home
-    )
-    for name in ("assets/brand/brand.css", "stylesheets/site.css"):
-        assert f'<link rel="stylesheet" href="{name}">' in home, name
+    # The favicon and the logo are the brand files themselves.
+    for name in (favicon, logo):
+        assert (built_site / name).read_bytes() == (DOCS / name).read_bytes(), name
     built_css = built_site / "stylesheets" / "site.css"
     for url in css_loads(built_css.read_text(encoding="utf-8")):
         assert (built_css.parent / url).resolve().is_file(), url
+
+
+def test_the_built_site_passes_the_guard_of_the_published_site(built_site: Path) -> None:
+    """``scripts/check_docs_site.py`` accepts the home page of this build as ``/latest/`` (#1546).
+
+    The daily guard reads the published ``/latest/``, which is this page once it deploys. So the
+    generator that builds the site here, Material for MkDocs or Zensical, cannot leave the guard
+    red on a correct site.
+    """
+    name = "check_docs_site_for_the_built_site"
+    spec = importlib.util.spec_from_file_location(name, SCRIPT_CHECK_DOCS_SITE)
+    assert spec is not None and spec.loader is not None
+    guard = importlib.util.module_from_spec(spec)
+    sys.modules[name] = guard  # @dataclass resolves its annotations through sys.modules
+    spec.loader.exec_module(guard)
+    home = (built_site / "index.html").read_bytes()
+    assert guard.check_latest(guard.Response(200, home), 1) == []
 
 
 # --- Requests that the theme's JavaScript makes (#761) -----------------------------------------
@@ -410,7 +554,8 @@ def _header_asks_the_github_api() -> str | None:
     """``owner/repo`` when Material's header asks the GitHub API for the repository facts.
 
     Material 9.8 (``requirements-docs.txt``) renders ``partials/source.html`` with
-    ``data-md-component="source"`` when ``repo_url`` is set, and its JavaScript then fetches
+    ``data-md-component="source"`` when ``repo_url`` is set, as Zensical 0.1.4 does (ADR-0161),
+    and its JavaScript then fetches
     ``https://api.github.com/repos/<owner>/<repo>`` and ``.../releases/latest`` for a
     ``github.com`` URL. An override of that partial, or an ``extra.consent`` block, changes it.
     """
