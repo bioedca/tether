@@ -1699,9 +1699,12 @@ def _heading_attrs(raw: str) -> tuple[str, str | None, str | None]:
     m = _ATTR_HEADER_RE.search(view)
     if m is not None:
         pairs, refused = _attr_list(m.group(1))
-        if re.search(r"[*`\\<&\[]", m.group(1)):
+        # The masks keep each offset, so the source of the list is at the same place in
+        # `raw`. Read it there: the view has an escape or a code span already masked.
+        if re.search(r"[*`\\<&\[]", raw[m.start(1) : m.end(1)]):
             # The inline patterns run before `attr_list` takes the list off, so a marker,
-            # an escape or a tag in it would change what they make of the heading.
+            # an escape, a code span or a tag in it would change what they make of the
+            # heading and of its id (#1752 review).
             return raw, None, "a heading attribute list with markup characters in it"
         if not refused:
             raw, view = raw[: m.start()].rstrip("#").rstrip(), view[: m.start()]
@@ -2698,6 +2701,25 @@ _EXTENSION_ROWS = [
         [],
         '<h2 class="wide" id="title">Title</h2>',
         id="a-heading-attribute-list-leaves-the-slug",
+    ),
+    pytest.param(
+        # The escape is read before the list is taken off, so the id is `a_b` (#1752 review).
+        "## Title {#a\\_b}\n\n[ok](#a_b)\n",
+        [
+            f"docs/a.md:3: {_NO}a heading attribute list with markup characters in it",
+            "docs/a.md:5: link to '#a_b': no heading or HTML anchor '#a_b' in docs/a.md",
+        ],
+        '<h2 id="a_b">Title</h2>',
+        id="refused-an-escape-in-a-heading-attribute-list",
+    ),
+    pytest.param(
+        "## Title {#a`b`}\n\n[ok](#ab)\n",
+        [
+            f"docs/a.md:3: {_NO}a heading attribute list with markup characters in it",
+            "docs/a.md:5: link to '#ab': no heading or HTML anchor '#ab' in docs/a.md",
+        ],
+        '<h2 id="title-ab">Title {#a<code>b</code>}</h2>',
+        id="refused-a-code-span-in-a-heading-attribute-list",
     ),
     pytest.param(
         "Para.\n{: #here }\n",
