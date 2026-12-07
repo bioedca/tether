@@ -385,7 +385,8 @@ class _Header(HTMLParser):
         super().__init__(convert_charrefs=True)
         self.icons: list[str] = []
         self.stylesheets: list[str] = []
-        #: The first element inside each header logo, as ``(tag, attributes)``.
+        #: The first element inside each header logo, as ``(tag, attributes)``. A logo that
+        #: closes first, or that has text first, gives ``("", {})``, which no test accepts.
         self.logos: list[tuple[str, dict[str, str]]] = []
         #: The ``href`` of each header source component, which asks the GitHub API (#761).
         self.sources: list[str] = []
@@ -408,6 +409,24 @@ class _Header(HTMLParser):
             self._in_logo = True
         if tag == "a" and "md-source" in classes and values.get("data-md-component") == "source":
             self.sources.append(values.get("href", ""))
+
+    def _no_logo_element(self) -> None:
+        if self._in_logo:
+            self.logos.append(("", {}))
+            self._in_logo = False
+
+    def handle_endtag(self, tag: str) -> None:
+        # An end tag before any element inside the logo closes the logo empty, so an image
+        # after it is not the logo's.
+        self._no_logo_element()
+
+    def handle_data(self, data: str) -> None:
+        if data.strip():
+            self._no_logo_element()
+
+    def close(self) -> None:
+        super().close()
+        self._no_logo_element()
 
 
 def site_path(page: str, url: str) -> str | None:
@@ -466,6 +485,13 @@ def test_the_header_parser_reads_the_markup_of_each_generator() -> None:
     # The logo is the first element inside the logo button, not any image after it.
     late = _Header('<a class="md-header__button md-logo"><span></span><img src="logo.svg"></a>')
     assert [tag for tag, _ in late.logos] == ["span"]
+    # An empty logo, or one with text first, has no image, whatever follows it.
+    for text in (
+        '<a class="md-header__button md-logo"></a><img src="assets/brand/logo.svg">',
+        '<a class="md-header__button md-logo">Tether <img src="assets/brand/logo.svg"></a>',
+        '<a class="md-header__button md-logo">',
+    ):
+        assert _Header(text).logos == [("", {})], text
 
 
 def _built_pages(built_site: Path) -> dict[str, str]:
