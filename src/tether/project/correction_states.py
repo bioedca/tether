@@ -20,7 +20,9 @@ application, the command line and a recipe see one state:
   proposal ([`CorrectionStatus.proposal`][]). A project never opens as approved.
 * The machine controls **corrected** analysis only (card C2, option B).
   [`require_analysis_mode`][] refuses a corrected analysis in every state but
-  ANALYSIS_READY, with a message that names the state, and never refuses apparent E.
+  ANALYSIS_READY, with a message that names the state, and never refuses apparent E. The
+  corrected *view* is available earlier, in each state of [`APPROVAL_IN_FORCE`][]: from
+  CALIBRATION_APPROVED on, while the approval holds (PRD §7.2, #362).
 * An event sent a second time leaves the state as the first one did: when an event has no
   edge out of the present state but is the event that made it, it changes nothing.
 
@@ -48,6 +50,7 @@ if TYPE_CHECKING:
     from tether.project.core import Project
 
 __all__ = [
+    "APPROVAL_IN_FORCE",
     "PROJECT_SCOPE",
     "TRANSITIONS",
     "Actor",
@@ -622,8 +625,10 @@ _TRACES_REPLACED: dict[CorrectionState, CorrectionEvent] = {
     CorrectionState.CORRECTED_REVIEW: CorrectionEvent.CALIBRATION_EVIDENCE_CHANGES,
 }
 
-#: The states in which an approval is in force; a new generation marks its versions stale.
-_APPROVAL_IN_FORCE = frozenset(
+#: The states in which an approval is in force (ADR-0136): a new generation marks its versions
+#: stale, and these are the states from CALIBRATION_APPROVED on in which the corrected view is
+#: available (PRD §7.2, #362). CALIBRATION_STALE is not one: there the approval no longer holds.
+APPROVAL_IN_FORCE: frozenset[CorrectionState] = frozenset(
     {
         CorrectionState.CALIBRATION_APPROVED,
         CorrectionState.CORRECTED_REVIEW,
@@ -668,7 +673,7 @@ def mark_traces_replaced_in(
 
     _check_scope(scope)
     status, rows = _snapshot(path, scope)
-    if status.state in _APPROVAL_IN_FORCE:
+    if status.state in APPROVAL_IN_FORCE:
         stamp = datetime.now(UTC).isoformat(timespec="microseconds")
         marks = []
         for node, version in sorted(_approved_versions(rows).items()):

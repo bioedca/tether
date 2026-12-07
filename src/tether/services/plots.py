@@ -40,6 +40,15 @@ movies have **different** frame times, or series that differ from each other, ar
 with the reason; nothing is averaged or defaulted. The ``dt`` each series used and where it
 came from travel into an export's provenance ([`SeriesFrameTime.record`][]).
 
+**Apparent or corrected E** (#362). The FRET-efficiency histograms ([`EFFICIENCY_PLOTS`][])
+can pool corrected E in place of apparent E: the corrected side of the application's
+apparent/corrected toggle. [`compose_plot`][] takes ``efficiency`` and draws corrected E only
+where the project's correction state allows the corrected view, from CALIBRATION_APPROVED on
+([`corrected_view_refusal`][tether.services.corrections.corrected_view_refusal]); elsewhere,
+and for a plot that pools apparent E only, it refuses with the reason rather than draw apparent
+E under a corrected request. A corrected histogram leaves out each molecule that carries no
+valid correction and says how many on the plot: it never mixes the two (PRD §7.2).
+
 A plot whose prerequisites are missing — no series, no idealization model, a state the
 model does not have — is not drawn: [`compose_plot`][] returns a [`PlotOutcome`][] whose
 ``missing`` names what is missing, and the section shows that text in place of a figure. It
@@ -66,6 +75,8 @@ if TYPE_CHECKING:
 
 __all__ = [
     "ALL_MOLECULES",
+    "EFFICIENCIES",
+    "EFFICIENCY_PLOTS",
     "PLOTS",
     "PRESET_TITLES",
     "STALE_REASON",
@@ -94,6 +105,9 @@ PRESET_TITLES: Mapping[str, str] = {
 #: Why a fit is stale, in the words of ADR-0103: the badge says it beside the count.
 STALE_REASON = "inputs changed since the fit"
 
+#: The FRET efficiencies a plot can be drawn in (#362): the two analysis modes of PRD §7.2.
+EFFICIENCIES: tuple[str, ...] = ("apparent", "corrected")
+
 # The state options a plot can take, with the value the section starts from.
 _STATE_DEFAULTS: Mapping[str, int] = {"state": 0, "init_state": 0, "final_state": 1}
 #: The words the section and the missing-prerequisite text use for each state option.
@@ -113,7 +127,9 @@ class PlotSpec:
     ``states`` names the state options it takes (``state`` for the dwell times,
     ``init_state`` and ``final_state`` for the transition probabilities). ``time_keyword``
     is the population function's frame-time keyword (``dt`` or ``time_dt``) when the plot
-    has a time axis or a rate, else ``None`` (#376).
+    has a time axis or a rate, else ``None`` (#376). ``efficiency_choice`` says the plot can
+    be drawn in corrected E as well as apparent E (#362); every other plot pools apparent E
+    only.
     """
 
     id: str
@@ -123,6 +139,7 @@ class PlotSpec:
     render: Callable[..., Figure] = field(repr=False, compare=False)
     states: tuple[str, ...] = ()
     time_keyword: str | None = None
+    efficiency_choice: bool = False
 
     def state_defaults(self) -> dict[str, int]:
         """Return the state options of this plot with the value the section starts from."""
@@ -307,6 +324,15 @@ def _call(name: str, time_keyword: str | None = None) -> Callable[..., Any]:
     return compute
 
 
+def _call_efficiency(name: str) -> Callable[..., Any]:
+    """Compute one series with the population function ``name`` in apparent or corrected E."""
+
+    def compute(project: Any, selection: Any, *, efficiency: str = "apparent", **_: Any) -> Any:
+        return getattr(_analysis(), name)(project, molecule_keys=selection, efficiency=efficiency)
+
+    return compute
+
+
 def _call_model(name: str, time_keyword: str | None = None) -> Callable[..., Any]:
     """Compute one series with the model-derived population function ``name``."""
 
@@ -434,9 +460,13 @@ def _spec(
     model: bool = False,
     states: tuple[str, ...] = (),
     time: str | None = None,
+    efficiency: bool = False,
 ) -> PlotSpec:
-    compute = _call_model(name, time) if model else _call(name, time)
-    return PlotSpec(name, title, model, compute, _render(renderer), states, time)
+    if efficiency:
+        compute = _call_efficiency(name)
+    else:
+        compute = _call_model(name, time) if model else _call(name, time)
+    return PlotSpec(name, title, model, compute, _render(renderer), states, time, efficiency)
 
 
 #: The sixteen population plots, in the order the section lists them: the trace views
@@ -446,11 +476,13 @@ PLOTS: tuple[PlotSpec, ...] = (
         "population_apparent_e_histogram",
         "FRET-efficiency histogram (A1)",
         "render_histogram1d",
+        efficiency=True,
     ),
     _spec(
         "population_apparent_e_histogram_ci",
         "FRET-efficiency histogram with bootstrap band (A1)",
         "render_histogram1d",
+        efficiency=True,
     ),
     _spec(
         "per_condition_apparent_e_histograms",
@@ -541,6 +573,9 @@ _BY_ID: dict[str, PlotSpec] = {spec.id: spec for spec in PLOTS}
 
 #: The plots with a time axis or a rate, which take their ``dt`` from the movies (#376).
 TIME_PLOTS: frozenset[str] = frozenset(spec.id for spec in PLOTS if spec.time_keyword)
+
+#: The plots that can be drawn in corrected E as well as apparent E (#362).
+EFFICIENCY_PLOTS: frozenset[str] = frozenset(spec.id for spec in PLOTS if spec.efficiency_choice)
 
 
 def plot_spec(plot_id: str) -> PlotSpec:
@@ -805,6 +840,32 @@ def _frame_warnings(frame_times: Sequence[SeriesFrameTime]) -> tuple[str, ...]:
     )
 
 
+def _corrected_refusal(spec: PlotSpec, project: str | PathLike[str]) -> str | None:
+    """Return why ``spec`` may not be drawn in corrected E for ``project``, else ``None``.
+
+    A plot outside [`EFFICIENCY_PLOTS`][] pools apparent E only. Any other is refused while
+    the correction state does not allow the corrected view, with the state named (#362).
+    """
+    if not spec.efficiency_choice:
+        return (
+            f"{spec.title} cannot be drawn in corrected E: it pools apparent E only. "
+            "Choose apparent E to draw it."
+        )
+    from tether.services.corrections import (  # noqa: PLC0415
+        corrected_view_refusal,
+        correction_state_name,
+    )
+
+    try:
+        refusal = corrected_view_refusal(correction_state_name(project))
+    except (OSError, KeyError, ValueError) as exc:
+        reason = exc.args[0] if exc.args else type(exc).__name__
+        refusal = f"the correction state could not be read: {reason}"
+    if refusal is None:
+        return None
+    return f"{spec.title} cannot be drawn in corrected E: {refusal}."
+
+
 def compose_plot(
     project: str | PathLike[str] | None,
     plot_id: str,
@@ -813,8 +874,15 @@ def compose_plot(
     model_name: str | None = None,
     states: Mapping[str, int] | None = None,
     frame_times: Mapping[str, float | None] | None = None,
+    efficiency: str = "apparent",
 ) -> PlotOutcome:
     """Draw the plot ``plot_id`` over ``series``, or say what it needs first.
+
+    ``efficiency`` is the FRET efficiency to draw, ``"apparent"`` (the default) or
+    ``"corrected"`` (#362). Corrected E is drawn only by a plot of [`EFFICIENCY_PLOTS`][] and
+    only while the project's correction state allows the corrected view
+    ([`corrected_view_refusal`][tether.services.corrections.corrected_view_refusal]); otherwise
+    ``missing`` gives the reason, and apparent E is never drawn in its place.
 
     ``frame_times`` maps each ``movie_id`` to its verified frame time in seconds, or
     ``None``; a plot with a time axis or a rate ([`TIME_PLOTS`][]) takes each series' ``dt``
@@ -835,17 +903,26 @@ def compose_plot(
     the first missing prerequisite — an open project, a series, an idealization model, or a
     ``ValueError`` or ``KeyError`` that the population function or the renderer refused with —
     rather than a figure; a refusal after the stale counts were made still carries them in
-    ``staleness``. Raises `KeyError` for a ``plot_id`` that is not in [`PLOTS`][].
+    ``staleness``. Raises `KeyError` for a ``plot_id`` that is not in [`PLOTS`][], and
+    `ValueError` for an ``efficiency`` that is not one of [`EFFICIENCIES`][].
     """
     spec = plot_spec(plot_id)
+    if efficiency not in EFFICIENCIES:
+        raise ValueError(f"efficiency must be one of {list(EFFICIENCIES)}, got {efficiency!r}")
     if project is None:
         return PlotOutcome(plot_id, missing="Open a project to draw a plot.")
     if not series:
         return PlotOutcome(
             plot_id, missing=f"{spec.title}: add a selection to the layer list to draw it."
         )
-    series = [_once(project, entry) for entry in series]
     options: dict[str, Any] = spec.state_defaults()
+    if efficiency == "corrected":
+        refusal = _corrected_refusal(spec, project)
+        if refusal is not None:
+            return PlotOutcome(plot_id, missing=refusal)
+    if spec.efficiency_choice:
+        options["efficiency"] = efficiency
+    series = [_once(project, entry) for entry in series]
     options.update({k: int(v) for k, v in (states or {}).items() if k in spec.states})
     staleness: tuple[SeriesStaleness, ...] = ()
     warnings: tuple[str, ...] = ()

@@ -27,8 +27,11 @@ than registered service commands, and they import the core only when they run (A
 - [`curation_traces`][] — every row with its trace, as the curation view opens a project,
   and [`overlap_lookup`][] — each molecule's nearest neighbour and cached patch, as the
   overlap view shows them (#1504).
-- [`apparent_fret`][] and [`cross_correlation`][] — the two values the trace panel draws
-  from a trace it already holds (#1504). They read nothing.
+- [`apparent_fret`][], [`corrected_fret`][] and [`cross_correlation`][] — the values the
+  trace panel draws from a trace it already holds (#1504, #362). They read nothing.
+- [`correction_factors`][] — the applied ``(α, γ)`` of every row, or ``None`` for a row with
+  no valid correction, so the trace panel can draw corrected E again after a correction
+  changed (#362).
 """
 
 from __future__ import annotations
@@ -60,6 +63,8 @@ __all__ = [
     "category_members",
     "category_names",
     "condition_key",
+    "corrected_fret",
+    "correction_factors",
     "cross_correlation",
     "curation_snapshot",
     "curation_state",
@@ -482,6 +487,10 @@ class CurationTrace:
         The absolute analysis window, resolved by [`resolved_window`][].
     calibration_window
         The absolute calibration window of the row ([`calibration_windows`][]).
+    correction
+        The ``(α, γ)`` the row's corrected E applies, or ``None`` when the row carries no
+        valid correction and its E is apparent E
+        ([`applied_factors`][tether.project.correct.applied_factors], #362).
     """
 
     molecule_key: str
@@ -491,6 +500,7 @@ class CurationTrace:
     frame_range: tuple[int, int]
     window: tuple[int, int]
     calibration_window: tuple[int, int]
+    correction: tuple[float, float] | None = None
 
 
 def curation_traces(
@@ -501,9 +511,11 @@ def curation_traces(
     Row *i* of ``/molecules`` and of ``/traces`` is the same molecule (§5.1). Each trace is
     the row's slice of the layer ``intensity_quantity`` names through the frozen
     [`INTENSITY_QUANTITY_LAYERS`][tether.project.trace_layers.INTENSITY_QUANTITY_LAYERS]
-    map: ``"corrected"``, the apparent-E substrate that round-trip and analysis-only
-    projects both hold, or ``"raw"``. Rejected molecules are included. A project with no
-    molecule, or whose traces have no frame, gives ``()``.
+    map: ``"corrected"``, the background-subtracted layer that round-trip and analysis-only
+    projects both hold (no α or γ applied to it), or ``"raw"``. Each trace also carries the
+    row's applied α and γ (``correction``), from which corrected E is computed (#362).
+    Rejected molecules are included. A project with no molecule, or whose traces have no
+    frame, gives ``()``.
 
     Raises
     ------
@@ -538,6 +550,7 @@ def curation_traces(
     if max_t == 0:  # molecules but zero-width traces: nothing to draw
         return ()
     calibration = calibration_windows(project_path)  # positional, as /molecules (#928)
+    corrections = _row_corrections(molecules)
     out = []
     for i, record in enumerate(molecules):
         lo, hi = resolved_frame_range(record["frame_range"], max_t)
@@ -550,9 +563,40 @@ def curation_traces(
                 frame_range=(lo, hi),
                 window=resolved_window(record["analysis_window"], (lo, hi)),
                 calibration_window=(int(calibration[i][0]), int(calibration[i][1])),
+                correction=corrections[i],
             )
         )
     return tuple(out)
+
+
+def _row_corrections(molecules: Any) -> tuple[tuple[float, float] | None, ...]:
+    """Return the applied ``(α, γ)`` of each ``/molecules`` row (``None``: no valid one)."""
+    from tether.project.correct import applied_factors  # noqa: PLC0415
+
+    return tuple(
+        applied_factors(
+            float(record["alpha"]), float(record["gamma"]), _text(record["correction_method"])
+        )
+        for record in molecules
+    )
+
+
+def correction_factors(
+    project_path: str | Path,
+) -> tuple[tuple[str, tuple[float, float] | None], ...]:
+    """Return ``(molecule_key, (α, γ))`` of every ``/molecules`` row, in row order (read-only).
+
+    The factors are ``None`` for a row with no valid correction, whose E is apparent E: the
+    rule of [`applied_factors`][tether.project.correct.applied_factors], which is also what
+    [`curation_traces`][] gives each trace. The trace panel reads it again after a correction
+    pass, so the corrected E it draws is the stored one (#362); it takes a row's factors only
+    where the row's key is its trace's, as it does for the curation states.
+    """
+    from tether.imaging.extract import read_molecules  # noqa: PLC0415
+
+    molecules = read_molecules(project_path)
+    keys = [_text(record["molecule_key"]) for record in molecules]
+    return tuple(zip(keys, _row_corrections(molecules), strict=True))
 
 
 def _stored_disk_radius(path: str | Path) -> float | None:
@@ -641,6 +685,19 @@ def apparent_fret(donor: Any, acceptor: Any) -> np.ndarray:
     from tether.fret.efficiency import apparent_fret as _apparent_fret  # noqa: PLC0415
 
     return _apparent_fret(donor, acceptor)
+
+
+def corrected_fret(donor: Any, acceptor: Any, *, alpha: float, gamma: float) -> np.ndarray:
+    """Return the corrected FRET efficiency of a trace, frame by frame, with ``α`` and ``γ``.
+
+    This is [`corrected_fret`][tether.fret.efficiency.corrected_fret]: ``float64``, ``NaN``
+    where ``I_A,corr + γ·I_D,corr`` is zero, and not clipped to ``[0, 1]``. It checks no
+    factor: pass only the ``(α, γ)`` of a row that carries a valid correction
+    ([`correction_factors`][]), never a withheld one.
+    """
+    from tether.fret.efficiency import corrected_fret as _corrected_fret  # noqa: PLC0415
+
+    return _corrected_fret(donor, acceptor, alpha=alpha, gamma=gamma)
 
 
 def cross_correlation(donor: Any, acceptor: Any, *, max_lag: int) -> CrossCorrelation:

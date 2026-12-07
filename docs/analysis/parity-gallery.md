@@ -95,7 +95,7 @@ and `garnish` for the `N = %d` annotation.
 **Tether reimplementation** — `tether.analysis.histogram`:
 
 - [`apparent_e_histogram(values, *, bins=DEFAULT_NBINS, value_range=DEFAULT_RANGE, density=True, weights=None) -> Histogram1D`](../api/analysis.md#tether.analysis.histogram.apparent_e_histogram) — the pure-array core. `DEFAULT_NBINS = 151` and `DEFAULT_RANGE = (-0.25, 1.25)` are named constants copied from `data_hist1d.py`. Density over a **fixed** range keeps uncorrected proximity-ratio excursions beyond `[0, 1]` visible; non-finite (`D+A == 0`) samples are dropped, never fabricated or clipped.
-- [`population_apparent_e_histogram(project, *, molecule_keys=None, intensity_quantity="corrected", …) -> Histogram1D`](../api/analysis.md#tether.analysis.histogram.population_apparent_e_histogram) — the project-level entry point: pool each accepted molecule's windowed apparent E and bin it. This is the headless source of truth the GUI renders, so the API reproduces the histogram the application shows.
+- [`population_apparent_e_histogram(project, *, molecule_keys=None, intensity_quantity="corrected", …) -> Histogram1D`](../api/analysis.md#tether.analysis.histogram.population_apparent_e_histogram) — the project-level entry point: pool each accepted molecule's windowed apparent E and bin it. This is the headless source of truth the GUI renders, so the API reproduces the histogram the application shows. With `efficiency="corrected"` it pools corrected E and leaves out, counted in `n_uncorrected`, each molecule with no valid correction (#362).
 - [`model_gaussian_overlay(means, variances, frac, *, value_range=DEFAULT_RANGE, n_points=DEFAULT_OVERLAY_POINTS) -> ModelGaussianOverlay`](../api/analysis.md#tether.analysis.histogram.model_gaussian_overlay) — a **verbatim port** of the tMAVEN `model_on` loop (`DEFAULT_OVERLAY_POINTS = 1001`): dashed per-state components + a solid summed mixture, drawn from the *idealized model's own* persisted emissions, **not** a fresh GMM re-fit of the pooled E. [`population_model_gaussian_overlay(project, model_name, …)`](../api/analysis.md#tether.analysis.histogram.population_model_gaussian_overlay) reads a persisted `/idealization` model; a threshold/k-means model that carries no per-state spread **raises** rather than fabricating an overlay.
 
 **Tether extensions beyond tMAVEN.** Molecule-level (BOBA-FRET) bootstrap confidence band
@@ -396,9 +396,9 @@ total-variation distance (0.167) stays inside its frozen limit.
 **What it is.** One molecule's donor/acceptor (and total) intensity plus its per-frame FRET
 efficiency time-series, with right-column marginal probability histograms and the
 idealized/Viterbi state path overlaid on the FRET panel — Tether's per-trace **curation
-surface** (FR-ROUNDTRIP). At the MVP the FRET axis reads *apparent E* (the uncorrected
-proximity ratio `A/(D+A)`), switching to corrected E at M3
-([McCann 2010](#mccann2010); [Hellenkamp 2018](#hellenkamp2018)).
+surface** (FR-ROUNDTRIP). The FRET axis reads *apparent E* (the uncorrected
+proximity ratio `A/(D+A)`). Once the project's correction is approved, **Corrected E** switches
+it to corrected E (#362) ([McCann 2010](#mccann2010); [Hellenkamp 2018](#hellenkamp2018)).
 
 > **D1 closes the specification's "seven plots" requirement.** Unlike A1–C1, D1 is not a
 > population aggregate — it *is* the curation trace dock, whose tests assert
@@ -421,7 +421,7 @@ color convention.
 **Tether reimplementation** — `tether.gui.trace_dock` (a **reimplementation**, not a port:
 matplotlib/PyQt5 → pyqtgraph):
 
-- `TraceView(donor, acceptor, frame_time=None, name=None, molecule_key=None)` — a Qt-free immutable value object that derives `.total` (`D+A`), `.apparent_e` (`A/(D+A)` via `tether.fret.efficiency.apparent_fret`, NaN where `total == 0`), and `.time_axis(mode)` (frames or seconds).
+- `TraceView(donor, acceptor, frame_time=None, name=None, molecule_key=None, …, correction=None)` — a Qt-free immutable value object that derives `.total` (`D+A`), `.apparent_e` (`A/(D+A)` via `tether.fret.efficiency.apparent_fret`, NaN where `total == 0`), `.corrected_e` (with the molecule's applied `(α, γ)` via `tether.fret.efficiency.corrected_fret`, `None` without a valid correction) and `.time_axis(mode)` (frames or seconds).
 - `TraceDock(*, seconds_by_default=True, crosscorr_max_lag=50)` — the pyqtgraph viewer widget: intensity time-series (top-left) over apparent-E FRET (middle-left, x-linked), each with its marginal histogram in the y-linked right column, plus the idealization step overlay; driven by `set_trace` / `set_idealization` / `set_time_mode` / `clear`.
 - The third row (#363) shows the trace's donor–acceptor cross-correlation from `tether.analysis.crosscorr.cross_correlation`. It spans ±`crosscorr_max_lag` frames in the dock's seconds or frames. It is not x-linked to the time series. A trace too short for that axis shows a note instead. This panel is Tether's own: tMAVEN's 2×2 `multi_canvas` has no counterpart.
 - `set_idealization(idealized)` draws the per-frame Viterbi level as a `stepMode="center"` overlay (the analog of tMAVEN `draw_model`), reset to `None` on every `set_trace` so a stale path never bleeds to the next molecule.

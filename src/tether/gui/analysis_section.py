@@ -44,6 +44,14 @@ drawn in frames — its axis says so — with a warning above the figure; a seri
 have different frame times is refused with the reason. The status line names each series'
 frame time, and an export's provenance records the ``dt`` and its source.
 
+**Apparent or corrected E** (#362). For a plot that can pool either FRET efficiency (the
+FRET-efficiency histograms, [`EFFICIENCY_PLOTS`][tether.services.plots.EFFICIENCY_PLOTS]) the
+page shows the **Corrected E** checkbox: the same apparent/corrected toggle as the trace
+dock's, and the shell keeps the two on one side. It is off until the correction state allows
+the corrected view, from CALIBRATION_APPROVED on ([`AnalysisSection.set_corrected_refusal`][]);
+the figure then pools corrected E, its axis says so, and a molecule with no valid correction
+is left out and counted on the plot, never pooled as apparent E. The choice writes nothing.
+
 **Disabled controls** (#1505, FR-WORKFLOW-4). In the shell, *Add selection* and *Remove*
 are gated by [`TetherShell.require`][tether.gui.shell.TetherShell.require] through
 [`AnalysisSection.gate_buttons`][]: with no project open each is off and its
@@ -77,6 +85,7 @@ from tether.services.compositions import (
 )
 from tether.services.plots import (
     ALL_MOLECULES,
+    EFFICIENCY_PLOTS,
     PLOTS,
     PRESET_TITLES,
     PlotOutcome,
@@ -98,6 +107,9 @@ __all__ = ["NO_SERIES_TEXT", "AnalysisSection"]
 
 #: Why *Remove* is off while a project is open: no series of the layer list is selected.
 NO_SERIES_TEXT = "Not available: no series is selected. Select a series in the layer list first."
+
+#: Why **Corrected E** is off before the page is told a correction state (#362).
+_UNREAD_STATE_TEXT = "corrected E needs an approved correction, and no correction state is known"
 
 #: The file filter of the composition dialogs.
 _COMPOSITION_FILTER = "Plot composition (*.json);;All files (*)"
@@ -185,6 +197,12 @@ class AnalysisSection:
         self._pinned_model: tuple[str | None] | None = None
         # The shell's requirement gates of Add selection and Remove (#1505), once handed over.
         self._gates: tuple[Any, ...] = ()
+        # The apparent/corrected toggle (#362): the chosen side, why the corrected view is
+        # not available (None while it is), the click callbacks and the shell's gate.
+        self._efficiency = "apparent"
+        self._corrected_refusal: str | None = _UNREAD_STATE_TEXT
+        self._efficiency_callbacks: list[Callable[[str], object]] = []
+        self._efficiency_gate: Any | None = None
 
         self._widget = QtWidgets.QWidget()
         self._widget.setObjectName("analysis-section")
@@ -217,6 +235,12 @@ class AnalysisSection:
             self._state_boxes[name] = box
             self._state_labels[name] = label
         form.addLayout(states)
+
+        self._efficiency_box = QtWidgets.QCheckBox("Corrected E")
+        self._efficiency_box.setObjectName("analysis-corrected-e")
+        self._efficiency_box.setEnabled(False)  # until a state allows the corrected view
+        self._efficiency_box.setToolTip(f"Not available: {_UNREAD_STATE_TEXT}.")
+        form.addWidget(self._efficiency_box)
 
         form.addWidget(QtWidgets.QLabel("Layers"))
         self._layers = QtWidgets.QListWidget()
@@ -284,6 +308,7 @@ class AnalysisSection:
         self._open_button.clicked.connect(lambda _c=False: self._ask_open())
         self._layers.currentRowChanged.connect(lambda _r: self._sync_buttons())
         self._stale_box.clicked.connect(self._on_stale_clicked)
+        self._efficiency_box.toggled.connect(self._on_efficiency_toggled)
         self._add_menu.aboutToShow.connect(self._rebuild_add_menu)
 
         self._sync_plot_controls()
@@ -341,6 +366,40 @@ class AnalysisSection:
         #898): with no series selected, a click changes nothing and says to select one.
         """
         return self._stale_box
+
+    @property
+    def efficiency_box(self) -> QtWidgets.QCheckBox:
+        """**Corrected E**, the apparent/corrected toggle (#362).
+
+        Shown for a plot of [`EFFICIENCY_PLOTS`][tether.services.plots.EFFICIENCY_PLOTS];
+        checked while the corrected side is chosen and available.
+        """
+        return self._efficiency_box
+
+    @property
+    def efficiency_preference(self) -> str:
+        """The chosen side of the apparent/corrected toggle, available or not (#362)."""
+        return self._efficiency
+
+    @property
+    def corrected_refusal(self) -> str | None:
+        """Why the corrected view is not available, or ``None`` while it is (#362)."""
+        return self._corrected_refusal
+
+    @property
+    def efficiency(self) -> str:
+        """The FRET efficiency the current plot is drawn in: ``apparent`` or ``corrected``.
+
+        ``corrected`` while the corrected side is chosen, the correction state allows it,
+        and the plot can pool corrected E (#362).
+        """
+        if (
+            self._efficiency == "corrected"
+            and self._corrected_refusal is None
+            and self.plot_id in EFFICIENCY_PLOTS
+        ):
+            return "corrected"
+        return "apparent"
 
     @property
     def stale_warning_text(self) -> str | None:
@@ -424,6 +483,81 @@ class AnalysisSection:
             require(self._add_button, PROJECT_OPEN),
             require(self._remove_button, PROJECT_OPEN, rule=self._remove_rule),
         )
+
+    def gate_efficiency(self, require: Callable[..., Any]) -> Any:
+        """Hand **Corrected E** to the shell's requirement gate and return it (#362).
+
+        ``require`` is [`TetherShell.require`][tether.gui.shell.TetherShell.require]. The
+        checkbox needs an open project, then a correction state that allows the corrected
+        view, whose reason is [`corrected_refusal`][]. From then on the gate owns its enabled
+        state, tooltip and accessible description.
+        """
+        from tether.gui.requirements import PROJECT_OPEN
+
+        self._efficiency_gate = require(
+            self._efficiency_box, PROJECT_OPEN, rule=self._efficiency_rule
+        )
+        return self._efficiency_gate
+
+    def _efficiency_rule(self) -> str | None:
+        refusal = self._corrected_refusal
+        return None if refusal is None else f"Not available: {refusal}."
+
+    def set_efficiency(self, efficiency: str) -> None:
+        """Choose the side of the apparent/corrected toggle and draw again (#362).
+
+        A call, not a click: the efficiency callbacks are not told. ``"corrected"`` while the
+        corrected view is not available is kept as the choice and takes effect once
+        [`set_corrected_refusal`][] allows it. Raises `ValueError` for any other value.
+        """
+        if efficiency not in ("apparent", "corrected"):
+            raise ValueError(f"efficiency must be 'apparent' or 'corrected', got {efficiency!r}")
+        if efficiency == self._efficiency:
+            return
+        self._efficiency = efficiency
+        self._sync_efficiency_box()
+        self.refresh(announce=False)
+
+    def set_corrected_refusal(self, refusal: str | None) -> None:
+        """Say whether the correction state allows the corrected view (#362).
+
+        ``None`` means it does, from CALIBRATION_APPROVED on; otherwise ``refusal`` is the
+        reason, **Corrected E** is off and unchecked, and the plots pool apparent E. The
+        chosen side is kept. A change of what the plot draws draws it again.
+        """
+        before = self.efficiency
+        self._corrected_refusal = refusal
+        if self._efficiency_gate is not None:
+            self._efficiency_gate.recheck()
+        else:
+            self._efficiency_box.setEnabled(refusal is None)
+            self._efficiency_box.setToolTip("" if refusal is None else f"Not available: {refusal}.")
+        self._sync_efficiency_box()
+        if self.efficiency != before:
+            self.refresh(announce=False)
+
+    def connect_efficiency(self, callback: Callable[[str], object]) -> None:
+        """Call ``callback(efficiency)`` each time a click on **Corrected E** changes the side.
+
+        [`set_efficiency`][] calls nothing, so the shell can keep the trace dock on the same
+        side without a loop.
+        """
+        self._efficiency_callbacks.append(callback)
+
+    def _on_efficiency_toggled(self, checked: bool) -> None:
+        efficiency = "corrected" if checked else "apparent"
+        if efficiency == self._efficiency:
+            return
+        self.set_efficiency(efficiency)
+        for callback in list(self._efficiency_callbacks):
+            callback(efficiency)
+
+    def _sync_efficiency_box(self) -> None:
+        """Check **Corrected E** while the corrected side is chosen and available."""
+        checked = self._efficiency == "corrected" and self._corrected_refusal is None
+        blocker = self._efficiency_box.blockSignals(True)
+        self._efficiency_box.setChecked(checked)
+        self._efficiency_box.blockSignals(blocker)
 
     def _remove_rule(self) -> str | None:
         """Why *Remove* is off while a project is open, or ``None`` when a series is selected."""
@@ -642,6 +776,7 @@ class AnalysisSection:
                 model_name=self.model_name,
                 states=states,
                 frame_times=self._read_frame_times() if spec.time_keyword else None,
+                efficiency=self.efficiency,
             )
         except Exception as exc:  # noqa: BLE001 - keep the GUI alive, show the cause
             outcome = PlotOutcome(spec.id, missing=f"{spec.title} cannot be drawn: {exc}")
@@ -697,6 +832,7 @@ class AnalysisSection:
         self._model_label.setVisible(spec.needs_model)
         self._model_combo.setVisible(spec.needs_model)
         self._stale_box.setVisible(spec.needs_model)
+        self._efficiency_box.setVisible(spec.efficiency_choice)
         defaults = spec.state_defaults()
         for name, box in self._state_boxes.items():
             shown = name in defaults
@@ -808,6 +944,7 @@ class AnalysisSection:
         if self._closed:
             return
         self._closed = True
+        self._efficiency_callbacks.clear()
         if self._canvas is not None:
             self._canvas_layout.removeWidget(self._canvas)
             self._canvas.setParent(None)

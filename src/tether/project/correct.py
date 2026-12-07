@@ -96,12 +96,14 @@ from tether.project._condition_scope import (
 from tether.project._guarded_publish import guarded_project_write
 
 __all__ = [
+    "CORRECTED_METHODS",
     "METHOD_APPARENT_TOGGLE",
     "METHOD_APPARENT_UNAVAILABLE",
     "METHOD_CORRECTED",
     "METHOD_MANUAL",
     "ConditionCorrection",
     "CorrectionSummary",
+    "applied_factors",
     "compute_corrected_fret",
 ]
 
@@ -120,6 +122,11 @@ METHOD_APPARENT_UNAVAILABLE = "apparent-E (corrections unavailable)"
 #: ``correction_method`` value — apparent E shown by explicit user toggle even though
 #: valid correction factors exist (distinct from total failure).
 METHOD_APPARENT_TOGGLE = "apparent-E (user toggle)"
+
+#: The ``correction_method`` values of a molecule that carries a correction: its E is
+#: [`tether.fret.corrected_fret`][] with its applied ``/molecules.alpha`` and ``.gamma``. Every
+#: other value, the ``""`` of a molecule no pass has stamped among them, means apparent E.
+CORRECTED_METHODS: frozenset[str] = frozenset({METHOD_CORRECTED, METHOD_MANUAL})
 
 #: ``/settings/correction`` ``source`` value — the accurate-FRET procedure tag.
 CORRECTION_SOURCE = "accurate-fret"
@@ -215,6 +222,27 @@ class CorrectionSummary:
     source: str
     conditions: tuple[ConditionCorrection, ...] = ()
     override_condition_id: str | None = None
+
+
+def applied_factors(
+    alpha: float, gamma: float, correction_method: str
+) -> tuple[float, float] | None:
+    """Return the ``(α, γ)`` a molecule's corrected E applies, or ``None`` when it has none.
+
+    The rule every reader of a stamped molecule follows (the module docstring): a molecule
+    carries a valid correction when its ``correction_method`` is one of
+    [`CORRECTED_METHODS`][], its α is finite, and its γ is finite and above 0, the same
+    check that stamps it. Anything else — an apparent-E method, the ``""`` of a molecule no
+    pass has stamped, or a factor that a later α or γ pass withheld — gives ``None``: the
+    molecule's E is apparent E, never [`tether.fret.corrected_fret`][] over a missing or
+    non-physical factor, which would be a blank or a meaningless trace (PRD §7.2).
+    """
+    if correction_method not in CORRECTED_METHODS:
+        return None
+    alpha, gamma = float(alpha), float(gamma)
+    if not (np.isfinite(alpha) and np.isfinite(gamma) and gamma > 0.0):
+        return None
+    return alpha, gamma
 
 
 def _app_version() -> str:

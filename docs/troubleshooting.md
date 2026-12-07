@@ -206,8 +206,8 @@ molecule, and your efficiencies are not corrected.
 
 **What to do.**
 
-1. Accept apparent E. Every population plot shows [apparent E](glossary.md#apparent-e) in any
-   case.
+1. Accept apparent E. Without an approved correction, the trace panel and every population plot
+   show [apparent E](glossary.md#apparent-e).
 2. Or acquire traces that are long enough to show acceptor photobleaching in at least 10
    molecules.
 

@@ -109,6 +109,7 @@ from tether.services.curation import (
     ACCEPTED,
     REJECTED,
     UNDECIDED,
+    correction_factors,
     curation_snapshot,
     curation_state,
     curation_traces,
@@ -249,6 +250,12 @@ _RELINK_RUNNING = "a source of the project is being linked again; wait for it to
 #: Why the movie switcher is off while the open project has no movie (#1505), for example a
 #: project made from imported traces.
 _NO_MOVIE_TEXT = "Not available: the project has no movie."
+
+#: Why corrected E is off with no project open, and while the correction state is unread (#362).
+_NO_PROJECT_CORRECTED_TEXT = "corrected E needs an approved correction, and no project is open"
+_UNREAD_CORRECTION_STATE_TEXT = (
+    "corrected E needs an approved correction, and the correction state could not be read"
+)
 
 # Initial acquisition treats the same host/user/PID as one identity. Separate shells
 # in one QApplication therefore need an additional process-local ownership boundary
@@ -1073,6 +1080,12 @@ class TetherShell:
         )
         # Add selection and Remove of the Analyze page name the missing project too.
         self._analysis_section.gate_buttons(self.require)
+        # The apparent/corrected E choice (#362): off with no project open, and off until the
+        # correction state allows the corrected view. One choice drives both views.
+        self._trace_dock.gate_efficiency(self.require)
+        self._analysis_section.gate_efficiency(self.require)
+        self._trace_dock.connect_efficiency(self._analysis_section.set_efficiency)
+        self._analysis_section.connect_efficiency(self._trace_dock.set_efficiency)
         vbox.addWidget(self._read_only_banner)
         lock_actions = QtWidgets.QHBoxLayout()
         lock_actions.addWidget(self._recover_button)
@@ -4283,8 +4296,64 @@ class TetherShell:
             except Exception:  # noqa: BLE001 - an open never fails on this read
                 self._readiness = None
         self._sync_guided()
+        self._sync_corrected_view()
         self._reload_generation_page()
         return self._readiness
+
+    def _sync_corrected_view(self) -> None:
+        """Allow or refuse corrected E in the trace panel and on Analyze, by the state (#362).
+
+        The reason comes from
+        [`corrected_view_refusal`][tether.services.corrections.corrected_view_refusal] of the
+        correction state the last readiness read found; with a project open and no readiness
+        read, the state is unknown and corrected E stays off. Apparent E is always available.
+        """
+        from tether.services.corrections import corrected_view_refusal
+
+        if self._project_path is None:
+            refusal: str | None = _NO_PROJECT_CORRECTED_TEXT
+        elif self._readiness is None:
+            refusal = _UNREAD_CORRECTION_STATE_TEXT
+        else:
+            refusal = corrected_view_refusal(self._readiness.correction_state)
+        self._trace_dock.set_corrected_refusal(refusal)
+        self._analysis_section.set_corrected_refusal(refusal)
+
+    def _refresh_corrections(self) -> None:
+        """Give the loaded traces their stored α and γ again, after a correction pass (#362).
+
+        Each trace takes the factors of its own ``/molecules`` row
+        ([`correction_factors`][tether.services.curation.correction_factors]), only where that
+        row carries the trace's ``molecule_key``; the shown trace keeps its overlays and
+        window, and only its corrected E changes. A failed read keeps the factors it had.
+        """
+        from dataclasses import replace
+
+        if self._project_path is None or not self._traces:
+            return
+        try:
+            stored = correction_factors(self._project_path)
+        except Exception as exc:  # noqa: BLE001 - keep the GUI alive, report the cause
+            from tether.gui.messages import Level
+
+            self._status(
+                f"Corrected E: the correction factors could not be read: {exc}", Level.WARNING
+            )
+            return
+        for i, trace in enumerate(self._traces):
+            if i >= len(stored) or stored[i][0] != trace.molecule_key:
+                continue
+            correction = stored[i][1]
+            if correction == trace.correction:
+                continue
+            self._traces[i] = replace(trace, correction=correction)
+            shown = self._trace_dock.trace
+            if (
+                i == self._current_index
+                and shown is not None
+                and shown.molecule_key == trace.molecule_key
+            ):
+                self._trace_dock.set_correction(correction)
 
     def _reload_generation_page(self) -> None:
         """Read the lists of the open reconciliation page again after a write (#923).
@@ -4336,6 +4405,7 @@ class TetherShell:
         self._import_page.set_project(None, None)
         self._readiness = None
         self._sync_guided()
+        self._sync_corrected_view()
         self._act_close_project.setEnabled(False)
         self._act_save_recipe.setEnabled(False)
         self._export_menu.setEnabled(False)
@@ -5072,6 +5142,7 @@ class TetherShell:
             return
         self._queue_readiness_refresh()
         self._queue_states_refresh()  # a changed correction method makes a fit stale (#1423)
+        self._refresh_corrections()  # corrected E draws the factors the pass stored (#362)
         result = outcome.value
         if self._correction_summary is not None:
             self._correction_summary.close()
@@ -6772,9 +6843,10 @@ def traces_from_store(
     section's plots still exclude them by their own default. ``intensity_quantity`` selects
     the ``/traces`` layer via the frozen
     [`INTENSITY_QUANTITY_LAYERS`][tether.project.trace_layers.INTENSITY_QUANTITY_LAYERS] map —
-    ``"corrected"``
-    (the apparent-E substrate present in both round-trip and analysis-only stores) or
-    ``"raw"``.
+    ``"corrected"`` (the background-subtracted layer present in both round-trip and
+    analysis-only stores; no α or γ is applied to it) or ``"raw"``. Each view also carries
+    its molecule's applied α and γ (``correction``) for the corrected side of the trace
+    panel (#362).
 
     Raises
     ------
@@ -6805,6 +6877,7 @@ def traces_from_store(
                 analysis_window=_relative_window(lo, n_frames, trace.window),
                 frame_offset=lo,
                 calibration_window=_relative_window(lo, n_frames, trace.calibration_window),
+                correction=trace.correction,
             )
         )
     return views
