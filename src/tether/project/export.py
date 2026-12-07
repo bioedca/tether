@@ -1134,6 +1134,41 @@ def _publish_under_lock(staged: Path, out_path: Path, publish_guard: Callable[[]
         os.replace(staged, out_path)  # atomic within out_path's directory
 
 
+def _publish_new(staged: Path, out_path: Path) -> None:
+    """Move ``staged`` to an ``out_path`` that must still be absent (#1723).
+
+    ``out_path`` was absent when the export started, but another writer can create a
+    project there during the build and hold it open. ``os.replace`` would swap that
+    project out and leave its writer on a file no name points to (#1667). The publish
+    of a new project
+    ([`publish_staged_project`][tether.project._guarded_publish.publish_staged_project])
+    fails instead.
+
+    Raises
+    ------
+    FileExistsError
+        If an entry appeared at ``out_path`` during the export, with or without hard
+        links. It is left unchanged.
+    LockedError
+        On a filesystem without hard links, if ``out_path`` is still absent but
+        another writer holds its lock. That publish reserves the name under the lock,
+        so it is refused before anything is written at ``out_path``.
+    """
+    from tether.project._guarded_publish import publish_staged_project  # noqa: PLC0415
+    from tether.project.lock import LockedError, PublishGuardRequiredError  # noqa: PLC0415
+
+    try:
+        publish_staged_project(staged, out_path, publish_guard=None)
+    except (PublishGuardRequiredError, LockedError) as exc:
+        # Without hard links the lock is taken before the name is reserved, so a
+        # project that appeared and is locked meanwhile is refused by its lock.
+        if isinstance(exc, LockedError) and not os.path.lexists(out_path):
+            raise
+        raise FileExistsError(
+            f"{out_path} appeared during the export and is kept; pass overwrite=True to replace it"
+        ) from exc
+
+
 def export_subset_tether(
     project: Project | str | os.PathLike[str],
     out_path: str | os.PathLike[str],
@@ -1182,7 +1217,9 @@ def export_subset_tether(
     (``schema-guard`` neutral). It is built under a temporary sibling path and
     **atomically moved** into place, so a mid-export failure leaves any existing
     ``out_path`` untouched; the source is preflighted first (so a malformed store fails
-    before staging). A ``<out_path>.provenance.json`` sidecar is written and the same
+    before staging). Without ``overwrite`` the move never replaces: a project that
+    another writer creates at ``out_path`` during the export is kept, and the export
+    fails (#1723). A ``<out_path>.provenance.json`` sidecar is written and the same
     provenance is stamped into the subset's root attributes.
 
     Writer lock (#1667, ADR-0112). The atomic move gives ``out_path`` a new file, so a
@@ -1247,12 +1284,15 @@ def export_subset_tether(
     KeyError
         If a requested ``molecule_key`` matches no store row (a typo — fail loudly).
     FileExistsError
-        If ``out_path`` already exists and ``overwrite`` is ``False``.
+        If ``out_path`` already exists and ``overwrite`` is ``False``, or appears there
+        during the export.
     LockError
         What ``publish_guard`` raises, such as
         [`LockError`][tether.project.lock.LockError] when the lock of ``out_path`` was
         taken over during the export; also when ``publish_guard`` is given and
-        ``out_path`` holds no lock record.
+        ``out_path`` holds no lock record. Without ``overwrite``, on a filesystem
+        without hard links, [`LockedError`][tether.project.lock.LockedError] when
+        ``out_path`` is still absent but another writer holds its lock.
     ValueError
         If the source is not a valid or complete ``.tether`` (missing corrupt/incomplete
         corrected traces or patches); the selection is empty (nothing to export);
@@ -1338,10 +1378,12 @@ def export_subset_tether(
                 if aliases is not None:
                     dst.attrs["tether_subset_names_aliased"] = 1
                     dst.attrs["tether_subset_n_aliased_names"] = aliases.count
-            if publish_guard is None:
+            if publish_guard is not None:
+                _publish_under_lock(staged, out_path, publish_guard)
+            elif overwrite:
                 os.replace(staged, out_path)  # atomic within out_path's directory
             else:
-                _publish_under_lock(staged, out_path, publish_guard)
+                _publish_new(staged, out_path)
         except BaseException:
             staged.unlink(missing_ok=True)
             raise

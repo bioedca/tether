@@ -2476,9 +2476,11 @@ OneDrive and SharePoint can leave a second copy of a file when two computers sav
 time. Tether does not prevent these copies. It finds them and tells you. Tether checks each
 project that a command opened at these times:
 
-- after `tether extract` writes its project,
+- after `tether extract` or `tether reextract` writes its project,
 - after `tether batch` finishes,
-- when `tether info`, `tether metadata` or `tether export` reads a project.
+- after `tether import`, when at least one of its movies is in the project, added or already
+  there,
+- when `tether info`, `tether metadata`, `tether status` or `tether export` reads a project.
 
 It looks for files beside the project in the two documented naming forms:
 `<stem>-<COMPUTERNAME>.tether` and `<stem> (<...>).tether`. A match adds one warning line to
@@ -2491,6 +2493,12 @@ stderr:
 The warning is advisory. It does not change the exit code. Tether does not open, merge, rename or
 delete the copy. The warning goes to stderr, so the `tether info --json` document on stdout does
 not change.
+
+Some file names hold a character that cannot be printed, such as a line break or a terminal
+control sequence. Every command above shows such a name escaped in this line, the same way, as
+`tether batch` shows the name of a recorded movie. A line break shows as `\n`, and the escape
+character shows as `\x1b`, as in `movie-\x1b[2J.tether`. So the name cannot split the line in
+two or act on the terminal. A printable name is shown as it is.
 
 The match is by file name only. So Tether also lists a project that you named
 `movie-donoronly.tether` on purpose, and you can ignore the line for it. The application shows

@@ -23,7 +23,13 @@ or the last check fails.
 
 from __future__ import annotations
 
+import os
+import subprocess
+import sys
+import threading
+import time
 from collections.abc import Callable
+from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -664,3 +670,312 @@ def test_guarded_publish_rechecks_ownership_after_same_version_stamp_reads(
         monkeypatch.setattr(h5py, "File", note_stamp_read)
 
     assert project.read_bytes() == original
+
+
+# --- #1720: a steal started after the publish check waits for the replace ----
+
+#: Another process that steals the lock on a line from stdin and prints its new nonce.
+#: It prints ``stealing`` as its steal reaches the lifecycle guard of ``<file>.lock``, so the
+#: test knows the steal is running before it watches whether the steal waits.
+_THIEF_SCRIPT = """
+import sys
+from contextlib import contextmanager
+from tether.project import lock
+
+project = sys.argv[1]
+real_guard = lock._lifecycle_guard
+announced = []
+
+@contextmanager
+def announcing_guard(lp):
+    if lp == lock.lock_path(project) and not announced:
+        announced.append(True)
+        print("stealing", flush=True)
+    with real_guard(lp):
+        yield
+
+lock._lifecycle_guard = announcing_guard
+print("ready", flush=True)
+sys.stdin.readline()
+new, _ = lock.steal_lock(project)
+print(new.nonce, flush=True)
+"""
+
+_EXISTING = b"existing project"
+
+
+class _Thief:
+    """A second process that steals ``destination``'s lock once the publish check has passed.
+
+    ``guard(check)`` wraps a lock check: after ``check`` passes, the thief is told to steal,
+    the guard waits until the steal has reached the lock's lifecycle guard, and then pauses,
+    so a steal that is free to run finishes before the replace. The ``os.replace`` onto
+    ``destination`` notes whether the thief is still running (its steal waiting) and which
+    nonce the lock carries at that moment.
+    """
+
+    def __init__(self, destination: Path) -> None:
+        self.destination = destination
+        self.at_replace: list[tuple[bool, str | None]] = []
+        self.stolen = ""
+        self.errors = ""
+        self._signalled = False
+        self._done = False
+        self._process = subprocess.Popen(  # noqa: S603 - the test's own interpreter and script
+            [sys.executable, "-c", _THIEF_SCRIPT, str(destination)],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        assert self._process.stdout is not None
+        line = self._process.stdout.readline().strip()
+        if line != "ready":
+            self.kill()
+            raise AssertionError(f"the thief did not start: {self.errors}")
+
+    def guard(self, check: Callable[[], None]) -> Callable[[], None]:
+        def signalling_check() -> None:
+            check()
+            if not self._signalled:
+                self._signalled = True
+                assert self._process.stdin is not None
+                self._process.stdin.write("\n")
+                self._process.stdin.flush()
+                stealing = self._read_line(timeout=30)
+                assert stealing == "stealing", f"the steal did not start: {stealing!r}"
+                # A steal that can run now has the time to finish before the replace.
+                time.sleep(1.0)
+
+        return signalling_check
+
+    def watch_replace(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        real_replace = os.replace
+
+        def replace(src, dst, *args, **kwargs):
+            if Path(dst) == self.destination:
+                current = lock.read_lock(self.destination)
+                self.at_replace.append(
+                    (self._process.poll() is None, None if current is None else current.nonce)
+                )
+            real_replace(src, dst, *args, **kwargs)
+
+        monkeypatch.setattr(os, "replace", replace)
+
+    def _read_line(self, *, timeout: float) -> str:
+        """Read one line of the thief's output, waiting at most ``timeout`` seconds."""
+        assert self._process.stdout is not None
+        stdout = self._process.stdout
+        lines: list[str] = []
+        reader = threading.Thread(target=lambda: lines.append(stdout.readline()), daemon=True)
+        reader.start()
+        reader.join(timeout)
+        return lines[0].strip() if lines else ""
+
+    def finish(self) -> int:
+        returncode = self._process.wait(timeout=30)
+        assert self._process.stdout is not None
+        self.stolen = self._process.stdout.read().strip()
+        self._close()
+        return returncode
+
+    def kill(self) -> None:
+        if self._done:
+            return
+        if self._process.poll() is None:
+            self._process.kill()
+        self._process.wait(timeout=30)
+        self._close()
+
+    def _close(self) -> None:
+        if self._process.stderr is not None:
+            self.errors += self._process.stderr.read()
+        for stream in (self._process.stdin, self._process.stdout, self._process.stderr):
+            if stream is not None:
+                stream.close()
+        self._done = True
+
+
+def _publish_a_staged_project(tmp_path: Path, out: Path, guard: Callable[[], None]) -> None:
+    from tether.io.schema import create_project
+    from tether.project._guarded_publish import publish_staged_project
+
+    stage = create_project(tmp_path / ".dest.tether.stage.tmp")
+    publish_staged_project(stage, out, publish_guard=guard)
+
+
+def _extract_a_movie(tmp_path: Path, out: Path, guard: Callable[[], None]) -> None:
+    for module in ("scipy", "skimage", "tifffile"):
+        pytest.importorskip(module)
+    from test_extract_cli import _WINDOW, _make_movie  # noqa: PLC0415, PLC2701
+    from tether.project.extract import ExtractOptions, extract_movie
+
+    movie = _make_movie(tmp_path)
+    options = ExtractOptions(window=_WINDOW)
+    extract_movie(movie, out, options=options, overwrite=True, publish_guard=guard)
+
+
+def _reconstruct_a_project(tmp_path: Path, out: Path, guard: Callable[[], None]) -> None:
+    from test_reconstruct import _MAT, _movie_meta  # noqa: PLC0415, PLC2701
+    from tether.io.deeplasi import read_deeplasi_mat
+    from tether.project.reconstruct import reconstruct_project
+
+    export = read_deeplasi_mat(_MAT)
+    movie = _movie_meta(export.n_frames)
+    reconstruct_project(out, export=export, movie=movie, overwrite=True, publish_guard=guard)
+
+
+def _import_an_analysis_only_project(tmp_path: Path, out: Path, guard: Callable[[], None]) -> None:
+    from test_analysis_import import _SMD4  # noqa: PLC0415, PLC2701
+    from tether.idealize import read_smd
+    from tether.project.analysis_import import import_analysis_only_project
+
+    import_analysis_only_project(
+        out, source=read_smd(_SMD4), source_name=_SMD4.name, overwrite=True, publish_guard=guard
+    )
+
+
+@pytest.mark.parametrize(
+    "publish",
+    [
+        _publish_a_staged_project,
+        _extract_a_movie,
+        _reconstruct_a_project,
+        _import_an_analysis_only_project,
+    ],
+    ids=["publish_staged_project", "extract_movie", "reconstruct_project", "analysis_import"],
+)
+def test_a_steal_started_after_the_publish_check_waits_for_the_replace(
+    publish: Callable[[Path, Path, Callable[[], None]], None],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The check and the replace run inside the lock's lifecycle guard (#1720, ADR-0112).
+
+    The thief is told to steal just after the check passed, and the guard then pauses.
+    A publish that ran the check outside ``holding`` lets the steal finish in that pause,
+    and the replace then lands on a project the thief holds.
+    """
+    out = tmp_path / "dest.tether"
+    out.write_bytes(_EXISTING)
+    thief = _Thief(out)
+    try:
+        with lock.publish_lock(out) as check:
+            held = lock.read_lock(out)
+            assert held is not None
+            thief.watch_replace(monkeypatch)
+            publish(tmp_path, out, thief.guard(check))
+            monkeypatch.undo()
+        returncode = thief.finish()
+    finally:
+        thief.kill()
+
+    assert thief.at_replace == [(True, held.nonce)], (
+        f"the steal did not wait for the replace: {thief.errors}"
+    )
+    assert returncode == 0, thief.errors
+    # The project was published while the lock was this publish's; the steal came after.
+    assert out.read_bytes() != _EXISTING
+    after = lock.read_lock(out)
+    assert after is not None
+    assert after.nonce == thief.stolen
+
+
+def test_a_steal_waits_for_the_replace_of_a_reserved_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Without hard links, the new-path publish also checks and replaces inside ``holding``."""
+    from tether.io.schema import create_project
+    from tether.project import _guarded_publish
+
+    out = tmp_path / "dest.tether"
+    stage = create_project(tmp_path / ".dest.tether.stage.tmp")
+    staged = stage.read_bytes()
+    real_publish_lock = _guarded_publish.publish_lock
+
+    def no_links(src, dst, *args, **kwargs):
+        raise OSError(1, "Operation not permitted")
+
+    thief = _Thief(out)
+    held: list[str] = []
+
+    @contextmanager
+    def signalling_publish_lock(path, **kwargs):
+        with real_publish_lock(path, **kwargs) as check:
+            current = lock.read_lock(path)
+            assert current is not None
+            held.append(current.nonce)
+            yield thief.guard(check)
+
+    try:
+        monkeypatch.setattr(os, "link", no_links)
+        monkeypatch.setattr(_guarded_publish, "publish_lock", signalling_publish_lock)
+        thief.watch_replace(monkeypatch)
+        _guarded_publish.publish_staged_project(stage, out, publish_guard=None)
+        monkeypatch.undo()
+        returncode = thief.finish()
+    finally:
+        thief.kill()
+
+    assert thief.at_replace == [(True, held[0])], (
+        f"the steal did not wait for the replace: {thief.errors}"
+    )
+    assert returncode == 0, thief.errors
+    assert out.read_bytes() == staged
+    after = lock.read_lock(out)
+    assert after is not None
+    assert after.nonce == thief.stolen
+
+
+@pytest.mark.parametrize("record", ["missing", "corrupt"])
+def test_a_guard_without_a_readable_lock_record_runs_and_is_refused(
+    record: str, tmp_path: Path
+) -> None:
+    """No record to hold: the guard still runs, and one that passes is refused (#1720)."""
+    from tether.io.schema import create_project
+    from tether.project._guarded_publish import publish_staged_project
+
+    out = tmp_path / "dest.tether"
+    out.write_bytes(_EXISTING)
+    if record == "corrupt":
+        lock.lock_path(out).write_text("{not json", encoding="utf-8")
+    stage = create_project(tmp_path / ".dest.tether.stage.tmp")
+    calls: list[str] = []
+
+    with pytest.raises(lock.LockError, match="ownership changed before publish"):
+        publish_staged_project(stage, out, publish_guard=lambda: calls.append("guard"))
+
+    assert calls == ["guard"]
+    assert out.read_bytes() == _EXISTING
+    assert stage.exists()
+
+
+def test_a_steal_before_the_publish_fails_the_guard_inside_holding(tmp_path: Path) -> None:
+    """A steal that landed before the lock was read fails the check, not the replace (#1720)."""
+    from tether.io.schema import create_project
+    from tether.project._guarded_publish import publish_staged_project
+
+    out = tmp_path / "dest.tether"
+    out.write_bytes(_EXISTING)
+    stage = create_project(tmp_path / ".dest.tether.stage.tmp")
+    identity = lock.file_identity(stage)
+
+    with lock.publish_lock(out) as check:
+        thief = _Thief(out)
+        try:
+            thief.guard(lambda: None)()  # the steal runs now, before the publish
+            returncode = thief.finish()
+        finally:
+            thief.kill()
+        assert returncode == 0, thief.errors
+        with pytest.raises(lock.LockError, match="ownership changed"):
+            publish_staged_project(stage, out, publish_guard=check)
+
+    assert out.read_bytes() == _EXISTING
+    assert stage.exists()
+    current = lock.read_lock(out)
+    assert current is not None
+    assert current.nonce == thief.stolen
+    if identity is not None:
+        # The record written for the stage under the thief's nonce is removed again.
+        assert not lock._identity_record_path(identity).exists()
