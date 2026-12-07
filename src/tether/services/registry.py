@@ -19,6 +19,7 @@ from tether.services import (
     approve,
     batch,
     compositions,
+    curation,
     extract,
     idealize,
     import_movies,
@@ -142,6 +143,13 @@ COMMANDS: tuple[ServiceCommand, ...] = (
         result_type=compositions.OpenCompositionResult,
         run=compositions.run_open,
         summary="open a saved plot composition and name each series that cannot be found",
+    ),
+    ServiceCommand(
+        name="label reject",
+        request_type=curation.LabelRejectRequest,
+        result_type=curation.LabelRejectResult,
+        run=curation.run,
+        summary="reject a molecule of a .tether project with a reason, or give its reject another",
     ),
 )
 

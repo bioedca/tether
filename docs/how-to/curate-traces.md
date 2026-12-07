@@ -257,6 +257,46 @@ keep the same molecule selected.
 When a button has the keyboard focus, **Space** and **Enter** push that button. They do not
 accept the molecule or jump to it. Click the molecule list to curate with the keys again.
 
+### Give a reject its reason
+
+Each reject keeps a reason, so a later reader knows why the molecule is out. The reject key
+stays one key. A reject with no choice records the reason `unspecified`.
+
+The **Reject reason** row under the plots shows the reason of the selected molecule's reject.
+To choose another reason:
+
+1. Select the rejected molecule. After a reject, the selection moves on, so go back one row.
+2. Choose the reason in the list of the row.
+3. For the reason `other`, type a note that says the reason. For the other reasons a note is
+   optional.
+4. Click **Set reason**, or press **Enter** in the note field. The status bar reads
+   `Reject reason of`, the ID and the reason.
+
+The reasons are these:
+
+- `unspecified`: no reason was given.
+- `no-anticorrelation`: donor and acceptor do not anti-correlate.
+- `multiple-molecules`: more than one donor or acceptor is in the spot.
+- `artifact`: a blink, spike, drift or other artifact makes the trace unusable.
+- `low-signal`: the signal is too low or too noisy to use.
+- `other`: another reason, which the note says.
+
+The list leaves out `threshold`. A score threshold writes that reason, with the threshold
+value, and the row shows it. The reason `other` with no note is refused, and nothing is written.
+The status bar then reads `Reject reason refused` and the cause. The row's controls are off for
+a molecule that is not rejected and in a read-only project.
+
+**Edit → Undo** takes a reason change back. The menu reads, for example,
+**Undo reject reason of mol-0412**. A reason never changes which molecules an analysis uses.
+Only the reject does that.
+
+The command line gives a reason with the same rows, through
+[`tether label reject`](../cli.md#tether-label-reject). Close the application window first:
+
+```console
+tether label reject movie.tether --molecule 9f3c2a71 --reason other --note "two spots merge"
+```
+
 ## 4. Set a category and the analysis window
 
 These keys save to the project at once, like accept and reject. None of them moves the

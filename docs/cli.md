@@ -23,6 +23,7 @@ The command line has these subcommands:
 | [`tether approve`](#tether-approve) | Records that a person approved a step. |
 | [`tether save-composition`](#tether-save-composition) | Saves a plot composition of the plot builder to a file. |
 | [`tether open-composition`](#tether-open-composition) | Reads a saved plot composition and names each series that cannot be found. |
+| [`tether label reject`](#tether-label-reject) | Rejects a molecule with a reason, or gives its reject another reason. |
 | [`tether info`](#tether-info) | Reads projects and prints a summary. It changes nothing. |
 | [`tether status`](#tether-status) | Reads a project and prints which steps are complete, which are stale and what to do next. |
 | [`tether idealize`](#tether-idealize) | Fits the traces of a project that exists. |
@@ -1784,6 +1785,60 @@ series out of the layer list and never draws it.
 - `2`: Tether refused the file. It cannot be read, it is not a plot composition, or it is of a
   format version that this Tether does not read.
 
+## `tether label reject`
+
+Reject a molecule with a reason, or give the reject of a rejected molecule another reason
+(PRD §7.2). The trace dock of the application runs the same command, so both write the same
+rows.
+
+```text
+tether label reject [-h] --molecule KEY --reason CODE [--note TEXT] [--by NAME]
+                    project
+```
+
+| Argument | Default | Meaning |
+|---|---|---|
+| `project` | required | The `.tether` project of the molecule. |
+| `--molecule KEY` | required | The `molecule_key` of the molecule. |
+| `--reason CODE` | required | The reason code. The next table gives each code. |
+| `--note TEXT` | none | More about the reason. The code `other` needs a note. |
+| `--by NAME` | the curator name of new labels | The name of the curator. |
+
+| Code | Meaning |
+|---|---|
+| `unspecified` | No reason was given. |
+| `no-anticorrelation` | Donor and acceptor do not anti-correlate. |
+| `multiple-molecules` | More than one donor or acceptor in the spot. |
+| `artifact` | A blink, spike, drift or other artifact makes the trace unusable. |
+| `low-signal` | The signal is too low or too noisy to use. |
+| `other` | Another reason. The note says which. |
+
+The code `threshold` is refused. A score threshold writes that code, with the threshold value.
+
+The reject is one row of `/labels` and one row of `/labels/reject_log`. Each row names the
+curator and the time. A molecule that is rejected already gets a new reject with the new reason.
+So both logs only gain rows, and the earlier reason stays on record. The same code and note
+again write nothing. A reason never changes which molecules an analysis uses. Only the reject
+does that.
+
+**Exit codes:**
+
+- `0`: Tether wrote the reject, or the reject already had this code and note.
+- `1`: the write failed, for example because the project is locked.
+- `2`: Tether refused the reject before any write. The reasons are an unknown code, the code
+  `threshold`, the code `other` with no note, a project that cannot be opened and a molecule
+  that the project does not hold. The message names the codes that Tether accepts.
+
+### Example — reject a molecule for drift
+
+```console
+$ tether label reject exp.tether --molecule 9f3c2a71 --reason artifact --note "drift at 40 s"
+exp.tether: rejected 9f3c2a71 with the reason artifact (drift at 40 s)
+```
+
+On a molecule that is rejected already, the line reads `the reject of 9f3c2a71 now has the
+reason artifact` instead.
+
 ## `tether info`
 
 Print a summary of what one or more projects hold, without the application and without a Python
@@ -2500,8 +2555,8 @@ the same text in the Browser when you open the project.
 
 `tether extract`, `tether reextract`, `tether batch`, `tether import`, `tether idealize`,
 `tether map create`,
-`tether map check`, `tether map show`, `tether approve`, `tether save-composition` and
-`tether open-composition` are each the
+`tether map check`, `tether map show`, `tether approve`, `tether save-composition`,
+`tether open-composition` and `tether label reject` are each the
 command-line route of one *service command*
 ([ADR-0100](adr/0100-service-commands-are-the-one-way-to-run-an-action.md)). A service command
 is the one implementation of an action ([why](#why-the-command-line-runs-service-commands)). The
@@ -2524,6 +2579,7 @@ The table comes from the registry in `tether.services.registry`. A test fails if
 | `tether approve` | `tether.services.approve.ApproveRequest` (version 1) | `tether.services.approve.ApproveResult` | record that a person approved a step that needs a person |
 | `tether save-composition` | `tether.services.compositions.SaveCompositionRequest` (version 1) | `tether.services.compositions.SaveCompositionResult` | save a plot composition of the plot builder to a file (no trace data) |
 | `tether open-composition` | `tether.services.compositions.OpenCompositionRequest` (version 1) | `tether.services.compositions.OpenCompositionResult` | open a saved plot composition and name each series that cannot be found |
+| `tether label reject` | `tether.services.curation.LabelRejectRequest` (version 1) | `tether.services.curation.LabelRejectResult` | reject a molecule of a .tether project with a reason, or give its reject another |
 <!-- service-commands:end -->
 
 A request is plain data with one text form. The text form is a JSON object with the command

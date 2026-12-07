@@ -4,9 +4,10 @@
 
 The keys ``1``–``9``, ``0``, ``-``/``=``, ``[``/``]``, ``R`` and ``P`` write through the
 [`Project`][tether.project.core.Project] setters of #358. Before a write the application
-needs three facts about the selected molecule, and these functions read them. They read and
-never write, so, like [`tether.services.notices`][], they are plain functions here rather
-than registered service commands, and they import the core only when they run (ADR-0100).
+needs three facts about the selected molecule, and these functions read them. The functions
+listed below read and never write, so, like [`tether.services.notices`][], they are plain
+functions here rather than registered service commands, and they import the core only when
+they run (ADR-0100). The one command here that writes is listed after them.
 
 - [`stored_molecule`][] — the selected row's condition, ``frame_range`` and absolute
   ``analysis_window``, resolved by the rules every windowed reader applies, and
@@ -29,13 +30,22 @@ than registered service commands, and they import the core only when they run (A
   overlap view shows them (#1504).
 - [`apparent_fret`][] and [`cross_correlation`][] — the two values the trace panel draws
   from a trace it already holds (#1504). They read nothing.
+
+The registered service command ``label reject`` ([`LabelRejectRequest`][], [`run`][] and
+[`run_held`][], #1496) writes. It rejects a molecule with a reason of
+[`REJECT_REASONS`][tether.project.labels.REJECT_REASONS], or gives a molecule that is
+rejected already another reason. The trace dock of the application and the command line
+(``tether label reject``) both run it, so both write the same rows (PRD §7.2,
+FR-WORKFLOW-7). [`choosable_reject_reasons`][] names the codes it accepts.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, ClassVar
+
+from tether.services.base import CommandFailed, Request, RequestRefused
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
@@ -53,12 +63,15 @@ __all__ = [
     "UNDECIDED",
     "CurationSnapshot",
     "CurationTrace",
+    "LabelRejectRequest",
+    "LabelRejectResult",
     "MoleculeState",
     "StoredMolecule",
     "apparent_fret",
     "category_classes",
     "category_members",
     "category_names",
+    "choosable_reject_reasons",
     "condition_key",
     "cross_correlation",
     "curation_snapshot",
@@ -67,8 +80,11 @@ __all__ = [
     "calibration_windows",
     "molecule_states",
     "overlap_lookup",
+    "reject_reason_meanings",
     "resolved_frame_range",
     "resolved_window",
+    "run",
+    "run_held",
     "stored_molecule",
     "stored_molecules",
     "stored_rows",
@@ -652,3 +668,194 @@ def cross_correlation(donor: Any, acceptor: Any, *, max_lag: int) -> CrossCorrel
     from tether.analysis.crosscorr import cross_correlation as _cross_correlation  # noqa: PLC0415
 
     return _cross_correlation(donor, acceptor, max_lag=max_lag)
+
+
+# --- the service command that rejects with a reason (#1496, PRD §7.2) ----------------
+
+
+def choosable_reject_reasons() -> tuple[str, ...]:
+    """Return the reject reason codes a curator may choose, in the order of the list.
+
+    Every code of [`REJECT_REASONS`][tether.project.labels.REJECT_REASONS] but
+    ``"threshold"``: a score threshold writes that one, with the threshold value (#643).
+    """
+    from tether.project.labels import REJECT_REASON_THRESHOLD, REJECT_REASONS  # noqa: PLC0415
+
+    return tuple(code for code in REJECT_REASONS if code != REJECT_REASON_THRESHOLD)
+
+
+def reject_reason_meanings() -> dict[str, str]:
+    """Return what each code of [`REJECT_REASONS`][tether.project.labels.REJECT_REASONS] means.
+
+    Every code, ``"threshold"`` included, so a reader can show the reason of any reject.
+    """
+    from tether.project.labels import REJECT_REASONS  # noqa: PLC0415
+
+    return dict(REJECT_REASONS)
+
+
+@dataclass(frozen=True, kw_only=True)
+class LabelRejectRequest(Request):
+    """Reject ``molecule`` in ``project`` with the reason ``reason`` (#1496).
+
+    ``reason`` is one of [`choosable_reject_reasons`][]; ``note`` says more, and the code
+    ``"other"`` needs one. A molecule that is rejected already gets the new reason by a new
+    reject, so the ``/labels`` log and the reject log only gain rows (PRD §5.1). ``by`` is
+    the curator; ``None`` reads it as the ``labeler`` of a curation label is
+    ([`default_labeler`][tether.project.labels.default_labeler]).
+    """
+
+    COMMAND: ClassVar[str] = "label reject"
+    VERSION: ClassVar[int] = 1
+    PATH_FIELDS: ClassVar[tuple[str, ...]] = ("project",)
+    PROJECT_FIELD: ClassVar[str | None] = "project"
+
+    project: str
+    molecule: str
+    reason: str
+    note: str = ""
+    by: str | None = None
+
+
+@dataclass(frozen=True)
+class LabelRejectResult:
+    """The outcome of a ``label reject`` command.
+
+    Attributes
+    ----------
+    project
+        The project written.
+    molecule
+        The ``molecule_key`` of the molecule.
+    reason, note
+        The reason code and the note of the molecule's current reject.
+    labeler
+        The curator the reject is written for.
+    was_rejected
+        Whether the molecule was rejected before the command: the command then changed
+        the reason of its reject.
+    written
+        Whether the command wrote. It writes nothing when the molecule's current reject
+        already has ``reason`` and ``note``.
+    """
+
+    project: Path
+    molecule: str
+    reason: str
+    note: str
+    labeler: str
+    was_rejected: bool
+    written: bool
+
+
+def _refuse_reason(reason: str, note: str) -> None:
+    """Raise [`RequestRefused`][] for a reason a curator may not choose, before any read."""
+    from tether.project.labels import (  # noqa: PLC0415
+        REJECT_REASON_OTHER,
+        REJECT_REASON_THRESHOLD,
+        check_note,
+    )
+
+    codes = ", ".join(choosable_reject_reasons())
+    if reason == REJECT_REASON_THRESHOLD:
+        raise RequestRefused(
+            "the reason 'threshold' is written by a score threshold, with its value; "
+            f"choose one of: {codes}"
+        )
+    if reason not in choosable_reject_reasons():
+        raise RequestRefused(f"unknown reject reason {reason!r}; the codes are: {codes}")
+    try:
+        check_note(note)
+    except ValueError as exc:
+        raise RequestRefused(str(exc)) from None
+    if reason == REJECT_REASON_OTHER and not note.strip():
+        raise RequestRefused("the reason 'other' needs a note that says the reason")
+
+
+def _labeler_of(request: LabelRejectRequest) -> str:
+    """Return the curator of ``request``: its ``by``, else the default labeler, never blank."""
+    from tether.project.labels import default_labeler  # noqa: PLC0415
+
+    name = request.by if request.by is not None else default_labeler()
+    if not name.strip():
+        raise RequestRefused("a reject needs the name of the curator (--by)")
+    return name
+
+
+def run_held(request: LabelRejectRequest, project: Any) -> LabelRejectResult:
+    """Run ``request`` on a ``project`` handle that already holds the project's lock.
+
+    The application calls this with the session lock of the open project, so the command
+    neither takes nor releases a lock; [`run`][] takes it for the command line. A request
+    the command refuses raises [`RequestRefused`][] before any write, and a write that
+    fails raises [`CommandFailed`][].
+    """
+    from tether.project.labels import (  # noqa: PLC0415
+        CurationLabel,
+        curation_label_of,
+        reject_record_of,
+    )
+
+    _refuse_reason(request.reason, request.note)
+    labeler = _labeler_of(request)
+    key = request.molecule
+    path = Path(project.path)
+    try:
+        was_rejected = curation_label_of(path, key) == CurationLabel.REJECT
+        record = reject_record_of(path, key) if was_rejected else None
+    except KeyError:
+        raise RequestRefused(f"no molecule with molecule_key {key!r} in {path.name}") from None
+    except (OSError, ValueError) as exc:
+        raise CommandFailed(f"cannot read {path.name}: {exc}") from exc
+    if (
+        record is not None
+        and _text(record["reason"]) == request.reason
+        and _text(record["note"]) == request.note
+    ):
+        return LabelRejectResult(
+            project=path,
+            molecule=key,
+            reason=request.reason,
+            note=request.note,
+            labeler=_text(record["labeler"]),
+            was_rejected=True,
+            written=False,
+        )
+    try:
+        project.reject(key, reason=request.reason, note=request.note, labeler=labeler)
+    except (OSError, ValueError, KeyError, RuntimeError) as exc:
+        raise CommandFailed(str(exc)) from exc
+    return LabelRejectResult(
+        project=path,
+        molecule=key,
+        reason=request.reason,
+        note=request.note,
+        labeler=labeler,
+        was_rejected=was_rejected,
+        written=True,
+    )
+
+
+def run(request: LabelRejectRequest) -> LabelRejectResult:
+    """Reject the molecule with its reason, under the project's lock (``tether label reject``).
+
+    Refuses a reason a curator may not choose, an ``"other"`` with no note, a project that
+    cannot be opened and a molecule the project does not hold, each before any write.
+    """
+    from tether.project.core import Project  # noqa: PLC0415
+    from tether.project.lock import LockError  # noqa: PLC0415
+
+    _refuse_reason(request.reason, request.note)
+    _labeler_of(request)
+    try:
+        project = Project.open(request.project)
+    except (OSError, ValueError) as exc:
+        raise RequestRefused(f"cannot open {request.project}: {exc}") from exc
+    try:
+        project.acquire_lock()
+    except LockError as exc:
+        raise CommandFailed(f"cannot take the lock of {request.project}: {exc}") from exc
+    try:
+        return run_held(request, project)
+    finally:
+        project.release_lock()

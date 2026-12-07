@@ -266,3 +266,54 @@ def test_an_ordinary_unicode_note_is_kept(tmp_path: Path) -> None:
     record = L.reject_record_of(path, "k1")
     assert record is not None
     assert L._to_str(record["note"]) == "señal débil, ΔFRET ≈ 0"
+
+
+class _FrozenClock:
+    """A ``datetime`` whose ``now`` never moves: two writes in one tick of a coarse clock."""
+
+    _at = L.datetime(2026, 12, 7, 12, 0, 0, tzinfo=L.UTC)
+
+    @classmethod
+    def now(cls, tz=None):  # noqa: ANN001, ANN206 - the stdlib signature
+        return cls._at if tz is None else cls._at.astimezone(tz)
+
+    fromisoformat = staticmethod(L.datetime.fromisoformat)
+
+
+def test_a_reason_change_in_one_clock_tick_still_names_its_reason(
+    tmp_path: Path, monkeypatch
+) -> None:
+    # #1496: Windows ticks about every 16 ms, so a reject and the reason change after it can
+    # read one time. The second reject is stamped one microsecond later and joins its own row.
+    path = _seed(tmp_path, ["k1"])
+    monkeypatch.setattr(L, "datetime", _FrozenClock)
+    L.reject(path, "k1", reason="artifact", labeler="ana")
+    L.reject(path, "k1", reason="low-signal", labeler="ana")
+    stamps = [L._to_str(t) for t in L.read_labels(path)["timestamp"]]
+    assert len(set(stamps)) == 2
+    assert stamps[1] > stamps[0]
+    record = L.reject_record_of(path, "k1")
+    assert record is not None
+    assert L._to_str(record["reason"]) == "low-signal"
+
+
+def test_a_reject_by_another_curator_in_the_same_tick_keeps_the_time(
+    tmp_path: Path, monkeypatch
+) -> None:
+    # The join is per labeler, so only the same curator's latest reject moves the stamp.
+    path = _seed(tmp_path, ["k1"])
+    monkeypatch.setattr(L, "datetime", _FrozenClock)
+    L.reject(path, "k1", reason="artifact", labeler="ana")
+    L.reject(path, "k1", reason="low-signal", labeler="bob")
+    stamps = [L._to_str(t) for t in L.read_labels(path)["timestamp"]]
+    assert stamps[0] == stamps[1] == _FrozenClock._at.isoformat()
+    record = L.reject_record_of(path, "k1")
+    assert record is not None
+    assert L._to_str(record["labeler"]) == "bob"
+
+
+def test_a_given_timestamp_is_kept_as_given(tmp_path: Path) -> None:
+    path = _seed(tmp_path, ["k1"])
+    L.reject(path, "k1", reason="artifact", labeler="ana", timestamp=_TS)
+    L.reject(path, "k1", reason="artifact", labeler="ana", timestamp=_TS)
+    assert [L._to_str(t) for t in L.read_labels(path)["timestamp"]] == [_TS, _TS]

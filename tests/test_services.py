@@ -71,6 +71,7 @@ _SAMPLE_ARGV: dict[str, list[str]] = {
         "all",
     ],
     "open-composition": ["open-composition", "c.json"],
+    "label reject": ["label", "reject", "p.tether", "--molecule", "m1", "--reason", "artifact"],
 }
 _SAMPLE_REQUIRED: dict[str, dict[str, Any]] = {
     "extract": {"movie": "movie.tif", "output": "out.tether"},
@@ -94,6 +95,7 @@ _SAMPLE_REQUIRED: dict[str, dict[str, Any]] = {
         "series": ("all",),
     },
     "open-composition": {"path": "c.json"},
+    "label reject": {"project": "p.tether", "molecule": "m1", "reason": "artifact"},
 }
 
 
@@ -114,6 +116,7 @@ def test_the_registry_names_each_command_once_with_its_types() -> None:
         "approve",
         "save-composition",
         "open-composition",
+        "label reject",
     ]
     assert len(set(names)) == len(names)
     for entry in services.COMMANDS:
@@ -155,7 +158,8 @@ def test_every_registered_command_has_a_command_line_route() -> None:
     subparsers = next(
         a for a in cli.build_parser()._actions if isinstance(a, argparse._SubParsersAction)
     )
-    # The map commands are actions of one ``map`` subcommand (#918).
+    # The map commands are actions of one ``map`` subcommand (#918), as ``label reject`` is
+    # an action of ``label`` (#1496).
     names = list(dict.fromkeys(entry.name.split()[0] for entry in services.COMMANDS))
     assert list(subparsers.choices)[: len(names)] == names
     # Recipe execution and project inspection use plain subcommands.
