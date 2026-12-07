@@ -461,6 +461,35 @@ def test_swapped_files_of_a_pair_are_remedied_by_exchanging_them() -> None:
         "pair again with the two files exchanged (--pair a.tif d.tif)"
     )
     assert "--donor-side" in _describe_donor_side(stored, MovieJob("m.tif", "out/m.tether"))
+    assert "recipe" not in text  # with no recipe the remedy reads as before (#1730)
+
+
+def test_swapped_files_of_a_pair_exchange_their_recipe_flags_too() -> None:
+    """#1730: the pair advisory reads the recorded recipes and moves them with the files."""
+    from tether.imaging.side_check import VERDICT_SWAPPED, DonorSideCheck
+    from tether.project.batch import _donor_side_from_profile
+
+    record = DonorSideCheck(verdict=VERDICT_SWAPPED, n_molecules=9, n_consistent=1, n_swapped=8)
+    profile = {
+        "donor_side_check": record.to_dict(),
+        "donor_side": "left",
+        "registration_source": "native",
+        "channel_layout": None,
+        "channel_recipes": {
+            "donor": "none",
+            "acceptor": "flip h",
+            "donor_cut": "crop 1 1 64 48",
+            "acceptor_cut": "crop 1 1 64 48",
+            "map": "native",
+        },
+    }
+    stored = _donor_side_from_profile(profile)
+    job = MovieJob("d.tif", "out/d.tether", acceptor_path="a.tif")
+    assert _describe_donor_side(stored, job) == (
+        "8 of 9 bleach events are consistent with swapped donor and acceptor files; run the "
+        "pair again with the two files exchanged (--pair a.tif d.tif), and with --donor-recipe "
+        "and --acceptor-recipe exchanged (--donor-recipe 'flip h' --acceptor-recipe none)"
+    )
 
 
 # --- --count-only with a pair ----------------------------------------------------------------
