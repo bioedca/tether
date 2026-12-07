@@ -245,3 +245,36 @@ published a subset under the `publish_lock` of its destination.
       has ended;
     - a scan of `src/` pins each caller of `export_subset_tether`, each with the test that proves
       it holds the lock.
+
+## Amendment, 2026-12-07 — the guarded publish holds the lifecycle guard across its replace (#1720)
+
+`publish_staged_project` ran its guard and then the `os.replace` with no guard of the lock held
+between them. `replacement_identity` lets go of its own guard before it yields, and the check of
+`publish_lock` compares only the nonce. So a steal by another process could land after the check
+passed and before the replace. The publish then replaced the project that the new owner held, and
+the caller reported success. The CodeRabbit review of PR #1712 found it, and that pull request
+closed it for the subset export only.
+
+**The rule.** A guarded publish runs in the order of the application's export
+(`tether.services.exports._publish`) and of `export_subset_tether`:
+
+- `replacement_identity` outside, then `holding` on the lock record that `<destination>.lock`
+  carries, and inside it the guard and the one `os.replace`. A steal takes the same lifecycle
+  guard, so a steal that starts after the check waits until the replace has ended.
+- A record that changed before `holding` is refused there with `LockedError`. One that changed
+  before it was read fails the guard inside `holding`.
+- With no lock record on the destination, the guard still runs first and reports the loss in its
+  own words. A guard that passes anyway is refused with `LockError`, as for the subset export.
+- The same order covers the publish of a new path on a filesystem without hard links, which
+  holds the destination's `publish_lock` across its reserved name.
+
+This covers `extract_movie` (`tether extract --overwrite`), `reconstruct_project` and
+`import_analysis_only_project`, which all publish through `publish_staged_project`. The lock's
+design and the guard that `publish_lock` yields are unchanged.
+
+Enforced by `tests/test_project_guarded_publish.py`. In each test, a second process starts a steal
+just after the check has passed:
+
+- for `publish_staged_project` and for each of the three callers, the steal is still waiting when
+  the replace runs, and the lock then names the thief;
+- the same holds for the new-path publish without hard links.
