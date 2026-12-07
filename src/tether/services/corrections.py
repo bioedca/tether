@@ -445,10 +445,11 @@ def apply_override(
 
     The check, the publish and the read of the state after it run under one hold of the lock
     that serializes the project's transitions in this process. A second call that shares
-    ``project`` waits, then reads the state the first one left, so it cannot replace the
-    factors the first one applied. A read of the state that fails after the publish (an
-    ``OSError``) does not undo it: the result then gives the state that the published
-    transitions end in.
+    ``project`` waits, then checks the state the first one left, so it is refused when the
+    first left no failure to recover from. While another condition still fails, the check
+    passes, and a second call for the same condition replaces the first one's values, as two
+    calls in a row do. A read of the state that fails after the publish (an ``OSError``) does
+    not undo it: the result then gives the state that the published transitions end in.
     """
     from tether.project import correction_states as cs  # noqa: PLC0415
     from tether.project.correct import apply_sourced_override  # noqa: PLC0415
