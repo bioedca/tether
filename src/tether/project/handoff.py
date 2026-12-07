@@ -401,9 +401,16 @@ def _not_a_project(path: Path, shown: Path) -> None:
         raise ValueError(f"{shown} is a .tether project; name an SMD file to write")
 
 
-def _identity(st: os.stat_result) -> tuple[int, int, int, int]:
-    """The fields that tell one file, and one version of it, from another."""
-    return (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns)
+def _identity(st: os.stat_result) -> tuple[object, int, int]:
+    """The fields that tell one file, and one version of it, from another.
+
+    The file part is the canonical identity of ``tether.project.lock`` (ADR-0112), the
+    one place Tether builds it; on a file system with no inode numbers it is ``None``,
+    and only the size and modification time are compared.
+    """
+    from tether.project.lock import _stat_identity  # noqa: PLC2701
+
+    return (_stat_identity(st), st.st_size, st.st_mtime_ns)
 
 
 def _output_state(out: Path) -> os.stat_result | None:
