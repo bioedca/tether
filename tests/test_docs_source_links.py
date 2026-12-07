@@ -139,7 +139,8 @@ def test_a_page_that_cannot_be_put_back_stops_no_other_and_hides_no_error(
         prebuild.prepare(tmp_path, environ={ENV: "v9.9.9"})
     assert (docs / "x.md").read_text(encoding="utf-8") == page
     notes = "\n".join(getattr(caught.value, "__notes__", []))
-    assert str(stuck) in notes and "git checkout -- docs" in notes
+    assert str(stuck) in notes and "back to `main`" in notes
+    assert "git checkout" not in notes, "the hint must not discard a writer's own changes"
 
     write_bytes(stuck, page.encode("utf-8"))
     writes.clear()

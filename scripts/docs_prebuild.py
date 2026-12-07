@@ -228,7 +228,7 @@ def restore(pages: Mapping[Path, bytes]) -> None:
         names = ", ".join(str(page) for page, _ in failed)
         raise OSError(
             f"could not put back {len(failed)} page(s) the step pointed at a tag: {names}; "
-            "restore them with `git checkout -- docs`"
+            "change `blob/<tag>` and `tree/<tag>` in their links back to `main` before you commit"
         ) from failed[0][1]
 
 
