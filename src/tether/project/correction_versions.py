@@ -34,8 +34,9 @@ carries a manual factor that ``/settings/correction`` records (#361, #624), and 
 [`compute_corrected_fret`][tether.project.correct.compute_corrected_fret] applies to a
 condition it does not override; a pass with no override at all would stamp the manual molecules
 ``corrected``. The apparent-E toggle of a pass is not frozen: a version is the corrected E of
-the project. The factor record of each condition is frozen beside the factors as their source;
-it does not replace them.
+the project. The latest factor record of each condition is frozen beside the factors, or
+``null`` when it has none; it is not their source, can hold another α, and does not replace
+them.
 
 **Never changed, never deleted.** ``/settings/correction_versions`` is a lazily created,
 append-only compound dataset under the frozen ``/settings`` container, as
