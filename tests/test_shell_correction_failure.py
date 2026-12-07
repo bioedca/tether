@@ -317,6 +317,31 @@ def test_the_summary_of_the_failed_pass_gives_way_to_the_manual_one(shell, qtbot
     assert summary.banner_kind != BANNER_FAILURE
 
 
+def test_both_passes_read_the_platform_setting_before_their_worker_starts(
+    shell, qtbot, tmp_path, monkeypatch
+) -> None:
+    # #1785: the busy indicator reads the reduced-motion setting, which forks gsettings on
+    # Linux. HDF5 2.1 does not unlock a file it closes, so a child forked while the worker
+    # has the store open keeps the store's lock until it closes its copy of the descriptor,
+    # and the worker's next open of that file fails with errno 11 meanwhile.
+    from tether.gui import indicators
+
+    busy_at_read: list[bool] = []
+
+    def reduced_motion() -> bool:
+        busy_at_read.append(shell.is_idealizing)
+        return False
+
+    monkeypatch.setattr(indicators, "prefers_reduced_motion", reduced_motion)
+    project = _loaded(shell, tmp_path)
+
+    assert shell.run_correction_pass()
+    _wait(shell, qtbot)
+    _apply(shell, qtbot, condition_id=_condition(project.path))
+
+    assert busy_at_read == [False, False]
+
+
 @pytest.mark.parametrize("gamma", [0.0, -1.2, NAN])
 def test_a_non_physical_gamma_is_rejected_before_any_write(
     shell, tmp_path, monkeypatch, gamma
