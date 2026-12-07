@@ -7,7 +7,8 @@ and correct, Analyze and Deposit in that order; the guided mode shows the next s
 ``tether status`` gives for the same project (a new project, a stale fit and an import of
 traces); a project made from imported traces starts in Curate and correct; each visible
 section opens at each time with the mouse and with the keyboard; and one registry flag keeps
-Deposit hidden. The Qt-free core tests run without a display; the rest are headless
+Deposit hidden. From #933: with curated traces and no approved correction, the guided mode
+proposes the correction step. The Qt-free core tests run without a display; the rest are headless
 ``pytest-qt``. The stores come from ``tests/_analysis_store.py``; nothing here is a
 scientific oracle.
 """
@@ -289,6 +290,34 @@ def _accept_all(shell) -> None:
     for row in range(shell.molecule_list.count()):
         shell.molecule_list.setCurrentRow(row)
         shell.controller.dispatch(Command(CurationAction.ACCEPT))
+
+
+@pytest.mark.gui
+@needs_qt
+@pytest.mark.parametrize("make", ["mapped-movie", "imported-traces"])
+def test_curated_traces_with_no_approved_correction_lead_to_the_corrections(
+    shell, tmp_path, qtbot, make
+) -> None:
+    # #933: once the traces are curated and no correction is approved, the guided mode
+    # proposes the correction step, and Go to opens Curate and correct from any section.
+    from test_cli_status import _store
+    from tether.project import readiness as rd
+
+    path = _store(tmp_path) if make == "mapped-movie" else _imported(tmp_path)
+    assert shell.load_project(path) is not None
+    _accept_all(shell)
+    after = rd.read_project_readiness(path)
+    assert after.correction_state in {"APPARENT_REVIEW", "GAMMA_REVIEW"}
+    assert (after.next_step.stage, after.next_step.section) == ("corrections", "curate")
+    assert after.next_step.action == after.stage("corrections").action != ""
+    qtbot.waitUntil(
+        lambda: shell.next_step_text == f"Next step: {after.next_step.action}", timeout=3000
+    )
+    assert shell.next_step_action.text() == "Go to Curate and correct"
+    for other in ("prepare", "analyze"):
+        shell.set_section(other)
+        shell.next_step_action.trigger()
+        assert shell.section == "curate"
 
 
 @pytest.mark.gui

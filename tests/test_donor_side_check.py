@@ -233,6 +233,94 @@ def test_with_a_channel_layout_the_remedy_changes_the_layout_not_donor_side() ->
     assert ok.describe(channel_layout=layout) == ok.describe()
 
 
+#: The clause every swapped remedy ends with for a movie extracted with
+#: ``--acceptor-recipe 'flip h'`` (#1730).
+_FLIP_EXCHANGED = (
+    "--donor-recipe and --acceptor-recipe exchanged (--donor-recipe 'flip h' "
+    "--acceptor-recipe none)"
+)
+
+
+def test_a_swapped_remedy_exchanges_the_recipe_flags_with_the_channels() -> None:
+    """#1730: a movie's recipe follows its channel's optics, as a layout's own does (#910).
+
+    So every remedy that makes the other half, rectangle or map channel the donor also
+    moves each recipe to the other flag, with its value; a channel with none is given
+    ``none``, which a re-extraction does not read as "use the recorded one again".
+    """
+    from tether.imaging.layout import ChannelLayout
+    from tether.imaging.recipe import ChannelRecipe
+
+    donor, acceptor = _population(np.random.default_rng(7), 25)
+    flipped = check_donor_side(acceptor, donor)
+    assert flipped.swapped
+    flip = ChannelRecipe.parse("flip h")
+
+    halves = flipped.describe(donor_side="left", acceptor_recipe=flip)
+    assert halves == (
+        "25 of 25 bleach events are consistent with swapped donor and acceptor halves; "
+        f"extract this movie again with --donor-side right, and with {_FLIP_EXCHANGED}"
+    )
+    tmap = flipped.describe(imported_map=True, acceptor_recipe=flip)
+    assert tmap.endswith(
+        "check the channel order of the .tmap, or extract again without --tmap and with the "
+        f"right --donor-side; either way, extract again with {_FLIP_EXCHANGED}"
+    )
+    from_map = flipped.describe(imported_map=True, map_file="setup.npz", acceptor_recipe=flip)
+    assert from_map.endswith(
+        "or extract again without --map and with the right --donor-side; either way, extract "
+        f"again with {_FLIP_EXCHANGED}"
+    )
+    assert "the map file setup.npz" in from_map and "--tmap" not in from_map
+    side = flipped.describe(
+        channel_layout=ChannelLayout(kind="side-by-side", donor="right"), acceptor_recipe=flip
+    )
+    assert side.endswith(f"whose donor is left, not right, and with {_FLIP_EXCHANGED}")
+    # A layout's own recipes are exchanged first, then the movie's (they run in that order).
+    stacked = flipped.describe(
+        channel_layout=ChannelLayout(
+            kind="top-bottom", donor_recipe=ChannelRecipe.parse("rotate 180")
+        ),
+        acceptor_recipe=flip,
+    )
+    assert stacked.endswith(
+        f"(set donor_recipe none, acceptor_recipe 'rotate 180'), and with {_FLIP_EXCHANGED}"
+    )
+
+    # The donor's recipe goes to --acceptor-recipe; with both, each goes to the other.
+    turned = flipped.describe(donor_side="right", donor_recipe=ChannelRecipe.parse("rotate 90"))
+    assert turned.endswith(
+        "extract this movie again with --donor-side left, and with --donor-recipe and "
+        "--acceptor-recipe exchanged (--donor-recipe none --acceptor-recipe 'rotate 90')"
+    )
+    both = flipped.describe(
+        donor_recipe=ChannelRecipe.parse("rotate 90, flip v"), acceptor_recipe=flip
+    )
+    assert both.endswith("(--donor-recipe 'flip h' --acceptor-recipe 'rotate 90, flip v')")
+    for message in (halves, tmap, from_map, side, stacked, turned, both):
+        assert message.startswith("25 of 25 bleach events are consistent with swapped")
+
+    # With no recipe, or the empty one ('none'), every remedy reads exactly as before.
+    for kwargs in (
+        {"donor_side": "left"},
+        {"donor_side": "right"},
+        {"imported_map": True},
+        {"map_file": "setup.npz"},
+        {"channel_layout": ChannelLayout(kind="top-bottom")},
+    ):
+        before = flipped.describe(**kwargs)
+        assert "recipe" not in before
+        assert flipped.describe(**kwargs, donor_recipe=None, acceptor_recipe=None) == before
+        empty = ChannelRecipe.parse("none")
+        assert flipped.describe(**kwargs, donor_recipe=empty, acceptor_recipe=empty) == before
+
+    # A recipe changes only the swapped remedy; the other verdicts read as before.
+    ok = check_donor_side(donor, acceptor)
+    assert ok.describe(acceptor_recipe=flip) == ok.describe()
+    sparse = check_donor_side(donor[:3], acceptor[:3])
+    assert sparse.describe(acceptor_recipe=flip) == sparse.describe()
+
+
 def test_too_few_events_reports_not_enough() -> None:
     donor, acceptor = _population(np.random.default_rng(8), SIDE_CHECK_MIN_EVENTS - 1, 5)
     for check in (check_donor_side(donor, acceptor), check_donor_side(acceptor, donor)):
@@ -486,6 +574,44 @@ def test_cli_warns_on_stderr_with_the_evidence_and_the_remedy(
     assert "swapped" not in captured.err
 
 
+#: Two horizontal flips: a recipe whose text is not empty but whose image is the cut's
+#: own, so the extraction (and the check's verdict) is the one without a recipe, and the
+#: remedy still has a recipe to move (#1730).
+_CANCELLING = "flip h, flip h"
+
+
+def test_cli_remedy_for_swapped_halves_exchanges_the_recipe_flags(
+    bleaching_movie, tmp_path, capsys
+) -> None:
+    """#1730, the issue's first reproduction: the remedy names both recipe flags.
+
+    The remedy's flags are then run as written, which must leave each recipe on the half
+    it ran on and so read the donor side back as consistent.
+    """
+    import shlex
+
+    from tether.cli import main
+
+    wrong = ["extract", str(bleaching_movie), "-o", str(tmp_path / "wrong.tether")]
+    assert main([*wrong, "--donor-side", "right", "--acceptor-recipe", _CANCELLING]) == 0
+    captured = capsys.readouterr()
+    assert f"channel recipes: donor none, acceptor {_CANCELLING}" in captured.out
+    remedy = (
+        "extract this movie again with --donor-side left, and with --donor-recipe and "
+        f"--acceptor-recipe exchanged (--donor-recipe '{_CANCELLING}' --acceptor-recipe none)."
+    )
+    assert remedy in captured.err
+
+    flags = shlex.split(captured.err.rsplit("exchanged (", 1)[1].split(")", 1)[0])
+    assert flags == ["--donor-recipe", _CANCELLING, "--acceptor-recipe", "none"]
+    again = ["extract", str(bleaching_movie), "-o", str(tmp_path / "again.tether")]
+    assert main([*again, "--donor-side", "left", *flags]) == 0
+    captured = capsys.readouterr()
+    assert f"channel recipes: donor {_CANCELLING}, acceptor none" in captured.out
+    assert "agree with the donor side" in captured.out
+    assert "swapped" not in captured.err
+
+
 # --- the batch summary ------------------------------------------------------------------
 
 
@@ -547,11 +673,17 @@ def _record(verdict: str, n_consistent: int, n_swapped: int) -> dict:
     return check.to_dict()
 
 
-def _side_stub(records: dict[str, dict], layouts: dict[str, object] | None = None):
+def _side_stub(
+    records: dict[str, dict],
+    layouts: dict[str, object] | None = None,
+    recipes: dict[str, object] | None = None,
+):
     """A fake extract runner that writes a profile carrying a stored check record.
 
     ``layouts`` maps a stem to the ``channel_layout`` value its profile stores, as
     ``asdict(ExtractOptions)`` writes it (#908); a stem not in it stores none.
+    ``recipes`` maps a stem to the ``channel_recipes`` value its profile stores (#1436);
+    a stem not in it stores none, as an extraction given no recipe does.
     """
     from tether.io.schema import create_project
 
@@ -565,6 +697,8 @@ def _side_stub(records: dict[str, dict], layouts: dict[str, object] | None = Non
                 profile["donor_side_check"] = records[stem]
             if layouts and stem in layouts:
                 profile["channel_layout"] = layouts[stem]
+            if recipes and stem in recipes:
+                profile["channel_recipes"] = recipes[stem]
             grp.attrs["profile_json"] = json.dumps(profile)
         return None
 
@@ -651,3 +785,82 @@ def test_batch_report_names_each_layout_remedy_and_never_donor_side(tmp_path) ->
     assert "broken-recipe:" not in report
     assert "--donor-side" not in report
     assert summary.n_failed == 0
+
+
+def test_batch_report_exchanges_each_movies_recorded_recipes(tmp_path) -> None:
+    """#1730: the batch reads the recipes from each movie's profile and moves them too."""
+    from tether.project.batch import MovieJob, run_batch
+
+    swapped = _record("swapped", 0, 30)
+    names = ("mirrored", "turned", "plain", "cleared", "broken-recipe", "not-a-record")
+    records = dict.fromkeys(names, swapped)
+    cuts = {"donor_cut": "crop 1 1 40 40", "acceptor_cut": "crop 1 41 40 80", "map": "native"}
+    recipes = {
+        "mirrored": {"donor": "none", "acceptor": "flip h", **cuts},
+        "turned": {"donor": "rotate 90", "acceptor": "flip v", **cuts},
+        # A recipe given as 'none' is recorded, and leaves nothing to exchange.
+        "cleared": {"donor": "none", "acceptor": "none", **cuts},
+        # A record that does not read is unreadable, so the movie is silent rather than
+        # told to rerun with recipes it may not have (as for a layout, #1157).
+        "broken-recipe": {"donor": "spin 3", "acceptor": "none", **cuts},
+        "not-a-record": "flip h",
+    }
+    jobs = [
+        MovieJob(movie_path=tmp_path / f"{stem}.tif", output_path=tmp_path / f"{stem}.tether")
+        for stem in names
+    ]
+    summary = run_batch(
+        jobs, idealize=False, _extract=_side_stub(records, recipes=recipes), _correct=_ok_correct
+    )
+    assert [r.job.label for r in summary.donor_side_flagged] == [
+        "mirrored",
+        "turned",
+        "plain",
+        "cleared",
+    ]
+    report = summary.format_report()
+    lines = {line.split(":", 1)[0].strip(): line for line in report.splitlines() if ": " in line}
+    assert lines["mirrored"].endswith(
+        f"extract this movie again with --donor-side right, and with {_FLIP_EXCHANGED}"
+    )
+    assert lines["turned"].endswith("(--donor-recipe 'flip v' --acceptor-recipe 'rotate 90')")
+    for plain in ("plain", "cleared"):
+        assert lines[plain].endswith("extract this movie again with --donor-side right")
+    assert "broken-recipe:" not in report
+    assert "not-a-record:" not in report
+    assert summary.n_failed == 0
+
+    # A resumed run reads the same recipes back from the profile.
+    def never(*args, **kwargs):
+        raise AssertionError("extract should be skipped on resume")
+
+    resumed = run_batch(jobs, idealize=False, _extract=never, _correct=_ok_correct)
+    footer = report.split("look swapped", 1)[1]
+    assert resumed.format_report().split("look swapped", 1)[1] == footer
+
+
+def test_batch_remedy_exchanges_the_recipes_of_a_real_extraction(bleaching_movie, tmp_path) -> None:
+    """#1730 through ``run_batch``: the recipe recorded by the extraction reaches the remedy."""
+    from tether.project.batch import MovieJob, run_batch
+    from tether.project.extract import ExtractOptions
+
+    job = MovieJob(
+        movie_path=bleaching_movie,
+        output_path=tmp_path / "batch.tether",
+        acceptor_recipe=_CANCELLING,
+    )
+    result = run_batch(
+        [job],
+        idealize=False,
+        extract_options=ExtractOptions(donor_side="right"),
+        _correct=_ok_correct,
+    )
+    assert [r.job.label for r in result.donor_side_flagged] == [job.label]
+    assert (
+        result.format_report()
+        .splitlines()[-1]
+        .endswith(
+            "extract this movie again with --donor-side left, and with --donor-recipe and "
+            f"--acceptor-recipe exchanged (--donor-recipe '{_CANCELLING}' --acceptor-recipe none)"
+        )
+    )
