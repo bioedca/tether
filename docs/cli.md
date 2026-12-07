@@ -2630,7 +2630,9 @@ project that a command opened at these times:
 - after `tether batch` finishes,
 - after `tether import`, when at least one of its movies is in the project, added or already
   there,
-- when `tether info`, `tether metadata`, `tether status` or `tether export` reads a project.
+- after `tether deeplasi-import` writes its projects,
+- when `tether info`, `tether metadata`, `tether status`, `tether export`, `tether hand-off` or
+  `tether return-leg` reads a project.
 
 It looks for files beside the project in the two documented naming forms:
 `<stem>-<COMPUTERNAME>.tether` and `<stem> (<...>).tether`. A match adds one warning line to

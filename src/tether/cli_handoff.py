@@ -53,15 +53,6 @@ __all__ = [
 _ROWS_SHOWN = 10
 
 
-def _warn_conflict_copies(project: object) -> None:
-    """Print the sync-conflict warning of ``project`` on stderr, as every route does (§5.4)."""
-    from tether.services.notices import conflict_copy_warning  # noqa: PLC0415
-
-    warning = conflict_copy_warning(project)  # type: ignore[arg-type]
-    if warning is not None:
-        print(f"  warning: {warning}.", file=sys.stderr)
-
-
 # --- tether hand-off --------------------------------------------------------------------
 
 
@@ -108,6 +99,8 @@ def hand_off_request(args: argparse.Namespace) -> HandOffRequest:
 
 def run_hand_off(args: argparse.Namespace) -> int:
     """Handle ``tether hand-off``; exit 2 on a refused request, 1 on a failed write."""
+    from tether.cli import _warn_conflict_copies  # noqa: PLC0415, PLC2701 - one escaping rule
+
     try:
         result: HandOffResult = run_service(hand_off_request(args))
     except RequestRefused as exc:
@@ -126,7 +119,7 @@ def run_hand_off(args: argparse.Namespace) -> int:
             f"  class 0 for {len(manifest.unclassed)} molecule(s) whose category is not on "
             "the list of their condition"
         )
-    _warn_conflict_copies(result.project)
+    _warn_conflict_copies(result.project)  # §5.4, escaped in tether.cli
     return 0
 
 
@@ -273,6 +266,8 @@ def _format_applied(applied: AppliedReconcile) -> list[str]:
 
 def run_return_leg(args: argparse.Namespace) -> int:
     """Handle ``tether return-leg``; exit 2 on a refused request, 1 on a failed read or write."""
+    from tether.cli import _warn_conflict_copies  # noqa: PLC0415, PLC2701 - one escaping rule
+
     try:
         result: ReturnLegResult = run_service(return_leg_request(args))
     except RequestRefused as exc:
@@ -299,5 +294,5 @@ def run_return_leg(args: argparse.Namespace) -> int:
             "nothing written; name the changes with --windows, --classes or --idealization "
             "and pass --apply"
         )
-    _warn_conflict_copies(result.project)
+    _warn_conflict_copies(result.project)  # §5.4, escaped in tether.cli
     return 0

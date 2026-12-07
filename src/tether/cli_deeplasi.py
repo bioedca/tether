@@ -118,12 +118,10 @@ def run_deeplasi_import(args: argparse.Namespace) -> int:
         return 1
     for line in _format(result):
         print(line)
-    from tether.services.notices import conflict_copy_warning  # noqa: PLC0415
+    from tether.cli import _warn_conflict_copies  # noqa: PLC0415, PLC2701 - one escaping rule
 
     for project in dict.fromkeys(a.output for a in result.acquisitions if a.ok and a.output):
-        warning = conflict_copy_warning(project)
-        if warning is not None:
-            print(f"  warning: {warning}.", file=sys.stderr)
+        _warn_conflict_copies(project)  # §5.4, escaped in tether.cli
     if result.n_failed:
         print(
             f"tether deeplasi-import: {result.n_failed} acquisition(s) failed to import",

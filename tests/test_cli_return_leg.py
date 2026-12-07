@@ -314,3 +314,14 @@ def test_the_service_given_a_path_writes_under_the_core_lock(tmp_path: Path) -> 
     assert len(applied.windows_applied) == 1
     np.testing.assert_array_equal(read_molecules(project)["analysis_window"][0], [0, 10])
     assert lock.read_lock(project) is None
+
+
+def test_a_conflict_copy_is_named_escaped(tmp_path: Path, capsys, monkeypatch) -> None:
+    project = _store(tmp_path)
+    ret = _return_leg(tmp_path, project)
+    monkeypatch.setattr(lock, "conflict_copies", lambda p: [Path(p).with_name("c-\x1b[2J.tether")])
+
+    assert main(["return-leg", str(project), str(ret)]) == 0
+    err = capsys.readouterr().err
+    assert "\x1b" not in err
+    assert "conflict copy beside" in err and "c-\\x1b[2J.tether" in err

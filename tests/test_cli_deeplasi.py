@@ -284,3 +284,19 @@ def test_each_import_function_refuses_a_set_it_cannot_take(tmp_path: Path) -> No
     with pytest.raises(ValueError, match="no SMD or .txt intensity source"):
         deeplasi.import_analysis_only(by_key[f"{_STEM}_013"], tmp_path / "b.tether")
     assert not list(tmp_path.glob("*.tether"))
+
+
+def test_a_conflict_copy_of_a_written_project_is_named_escaped(
+    tmp_path: Path, capsys, monkeypatch
+) -> None:
+    from tether.project import lock  # noqa: PLC0415
+
+    folder = _folder(tmp_path, blocked=False, analysis_only=False)
+    out = tmp_path / "run.tether"
+    monkeypatch.setattr(lock, "conflict_copies", lambda p: [Path(p).with_name("r-\x1b[2J.tether")])
+
+    assert main(["deeplasi-import", str(folder), "-o", str(out)]) == 0
+    err = capsys.readouterr().err
+    assert "\x1b" not in err
+    assert err.count("conflict copy beside run.tether") == 1  # once for the one project
+    assert "r-\\x1b[2J.tether" in err
