@@ -347,8 +347,8 @@ def test_render_transition_density(tmp_path):
     forward = _value_at(drawn, x_edges, y_edges, MEANS[0], MEANS[1])
     backward = _value_at(drawn, x_edges, y_edges, MEANS[1], MEANS[0])
     assert forward > backward > 0
-    assert ax.get_xlabel() == "Initial $E$"
-    assert ax.get_ylabel() == "Final $E$"
+    assert ax.get_xlabel() == "Initial apparent $E$"
+    assert ax.get_ylabel() == "Final apparent $E$"
     assert ax.get_xlim() == pytest.approx(tdp.signal_range)
     assert ax.get_ylim() == pytest.approx(tdp.signal_range)
     result = pe.export_figure(
@@ -901,7 +901,7 @@ def test_render_state_number_elbow(tmp_path):
     assert elbow.rmse[at] < r0 + (r1 - r0) * (3 - k0) / (k1 - k0)
     np.testing.assert_array_equal(ax.get_xticks(), elbow.k_values)
     assert ax.get_xlabel() == "Number of clusters $k$"
-    assert ax.get_ylabel() == "Within-cluster RMSE of $E$"
+    assert ax.get_ylabel() == "Within-cluster RMSE of apparent $E$"
     assert any("Suggested k = 3 (hint" in t.get_text() for t in ax.texts)
     result = pe.export_figure(
         fig, tmp_path / "elbow", tether_export="plot:elbow", source="s", parameters={}

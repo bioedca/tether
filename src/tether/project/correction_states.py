@@ -464,6 +464,7 @@ def send_event(
     factor_version: str = "",
     correction_version: str = "",
     note: str = "",
+    into: str | Path | None = None,
 ) -> CorrectionStatus:
     """Send ``event`` to the correction state of ``scope`` and store the transition.
 
@@ -482,6 +483,11 @@ def send_event(
     is written, so a steal or a concurrent transition refuses the write. *finish review* reads
     the stale marks again there too. Transitions of one project file run one at a time in
     this process, from the read of the state to the write of the row.
+
+    ``into`` is a staged copy of the project file that the caller publishes in its place, so
+    the transition is published together with the data it records (#361): the state is read
+    from that copy and the row is written to it, while the locks are the project's. ``None``
+    writes the project file itself.
     """
     with _transition_lock(project.path):
         return _send_event_held(
@@ -495,6 +501,7 @@ def send_event(
             factor_version=factor_version,
             correction_version=correction_version,
             note=note,
+            target=project.path if into is None else Path(into),
         )
 
 
@@ -526,14 +533,19 @@ def _send_event_held(
     factor_version: str,
     correction_version: str,
     note: str,
+    target: Path,
 ) -> CorrectionStatus:
-    """Run [`send_event`][tether.project.correction_states.send_event] under its lock."""
+    """Run [`send_event`][tether.project.correction_states.send_event] under its lock.
+
+    ``target`` is the file whose state is read and to which the row is written: the project
+    file, or a staged copy of it.
+    """
     event = CorrectionEvent(event)
     _check_scope(scope)
     epoch = _held_nonce(project)
     # The state and the row count come from one read, so the count checked before the
     # append is the count the state was derived from.
-    status, rows = _snapshot(project.path, scope)
+    status, rows = _snapshot(target, scope)
     seen = len(rows)
     edges = [t for t in TRANSITIONS if t.source is status.state and t.event is event]
     if not edges:
@@ -548,7 +560,7 @@ def _send_event_held(
         raise ValueError("apply correction version names the correction_version it applies")
     chosen, reason = _choose(
         edges,
-        project.path,
+        target,
         rows,
         alpha=alpha,
         gamma=gamma,
@@ -604,15 +616,15 @@ def _send_event_held(
         if chosen.guard == _G_CURRENT:
             # A stale mark moves neither the lock nor the log, so the dependencies are read
             # again here, from the file the row is written to.
-            ok, why = _dependencies_current(project.path, rows, _stale_mark_rows(f))
+            ok, why = _dependencies_current(target, rows, _stale_mark_rows(f))
             if not ok:
                 raise CorrectionGuardError(
                     f"the event {event.value!r} in the state {status.state} needs "
                     f"[{chosen.guard}]: {why}"
                 )
 
-    _append(project.path, row, check)
-    return read_correction_state(project.path, scope)
+    _append(target, row, check)
+    return read_correction_state(target, scope)
 
 
 #: The edge a new trace generation takes out of each state after the approval that has one:

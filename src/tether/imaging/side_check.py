@@ -103,6 +103,7 @@ __all__ = [
     "DonorSideCheck",
     "check_donor_side",
     "classify_bleach_event",
+    "exchanged_recipe_flags",
     "side_check_verdict",
     "votes_needed",
 ]
@@ -301,6 +302,8 @@ class DonorSideCheck:
         imported_map: bool = False,
         map_file: str | None = None,
         channel_layout: ChannelLayout | None = None,
+        donor_recipe: ChannelRecipe | None = None,
+        acceptor_recipe: ChannelRecipe | None = None,
     ) -> str:
         """One plain sentence for the operator, with the evidence and the remedy.
 
@@ -313,6 +316,13 @@ class DonorSideCheck:
         ``donor_side``. A layout names its own donor, so the remedy for swapped halves
         then changes the layout (the other half as the donor, or the two rectangles
         exchanged) and never mentions ``--donor-side`` (#1157).
+
+        ``donor_recipe`` and ``acceptor_recipe`` are the movie's channel recipes, the
+        ``--donor-recipe`` and ``--acceptor-recipe`` it was extracted with (#1436), or
+        ``None`` for a channel given none. A recipe belongs to its channel's optical path,
+        so every remedy for swapped halves also exchanges the two flags, with their values
+        ([`exchanged_recipe_flags`][], #1730). With no recipe, or the empty one, on either
+        channel the remedy is unchanged.
         """
         if self.verdict == VERDICT_NOT_RUN:
             return f"the donor-side check did not run ({self.reason})"
@@ -323,22 +333,30 @@ class DonorSideCheck:
             )
         evidence = f"{self.n_swapped} of {self.n_events} bleach events"
         if self.verdict == VERDICT_SWAPPED:
+            # Each remedy reruns the extraction with the other half as the donor, whichever
+            # alternative is taken, so the recipe flags follow it (#1730).
+            joint = ", and with "
             if map_file is not None:
                 remedy = (
                     f"check the channel order of the map file {map_file} (make it again "
                     "with tether map create and the right --donor-side), or extract again "
                     "without --map and with the right --donor-side"
                 )
+                joint = "; either way, extract again with "
             elif imported_map:
                 remedy = (
                     "check the channel order of the .tmap, or extract again without --tmap "
                     "and with the right --donor-side"
                 )
+                joint = "; either way, extract again with "
             elif channel_layout is not None:
                 remedy = _layout_remedy(channel_layout)
             else:
                 other = "right" if donor_side == "left" else "left"
                 remedy = f"extract this movie again with --donor-side {other}"
+            flags = exchanged_recipe_flags(donor_recipe, acceptor_recipe)
+            if flags:
+                remedy = f"{remedy}{joint}{flags}"
             return f"{evidence} are consistent with swapped donor and acceptor halves; {remedy}"
         if self.verdict == VERDICT_MIXED:
             return (
@@ -382,6 +400,41 @@ def _layout_remedy(layout: ChannelLayout) -> str:
 def _recipe_text(recipe: ChannelRecipe | None) -> str:
     """A recipe in its text form, quoted, or ``none`` for a channel without one."""
     return "none" if recipe is None else f"'{recipe}'"
+
+
+def exchanged_recipe_flags(
+    donor_recipe: ChannelRecipe | None, acceptor_recipe: ChannelRecipe | None
+) -> str:
+    """The movie's recipe flags exchanged, for a swapped remedy (#1730); ``""`` with none.
+
+    A channel recipe (#1436) belongs to the optical path of its channel, as a layout's own
+    recipes do (``_layout_remedy``, #910). A rerun that makes the other half, rectangle,
+    map channel or file the donor therefore gives each recipe to the other flag; kept as
+    they were, each recipe would run on the other channel with no message. The text names
+    both flags with their values, ready to give to the rerun, such as ``--donor-recipe and
+    --acceptor-recipe exchanged (--donor-recipe 'flip h' --acceptor-recipe none)``. A
+    channel without a recipe is given ``none``, which every extraction command reads as
+    no recipe, where a re-extraction given no flag would use the recorded one again. With
+    no recipe, or only the empty one, on either channel there is nothing to exchange, and
+    the text is empty so that the remedy reads as it did before recipes.
+    """
+    if not _has_steps(donor_recipe) and not _has_steps(acceptor_recipe):
+        return ""
+    return (
+        "--donor-recipe and --acceptor-recipe exchanged "
+        f"(--donor-recipe {_flag_value(acceptor_recipe)} "
+        f"--acceptor-recipe {_flag_value(donor_recipe)})"
+    )
+
+
+def _has_steps(recipe: ChannelRecipe | None) -> bool:
+    """Whether a channel has a recipe that is not the empty one (``none``)."""
+    return recipe is not None and bool(recipe.steps)
+
+
+def _flag_value(recipe: ChannelRecipe | None) -> str:
+    """A recipe flag's value: the recipe's text, quoted for a shell, or ``none``."""
+    return f"'{recipe}'" if _has_steps(recipe) else "none"
 
 
 def check_donor_side(
