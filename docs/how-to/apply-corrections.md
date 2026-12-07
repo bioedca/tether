@@ -232,7 +232,7 @@ The banner offers two ways out, and a way to decline both:
 - **Load a donor-only sample…** adds the movies of a donor-only sample to the Import list of
   **Prepare**. Each file name needs the marker `Cy3_only`, set off by underscores or spaces,
   as in `WCBN_Cy3_only_001.tif`. A movie without it is not added, and the message names it.
-  Rename the file, then load it again.
+  Rename a movie only if it is of a donor-only sample, then load it again.
 - **Enter α and γ…** applies values of your own to one condition, as step 3 does.
 - **Keep apparent E** hides the banner. Nothing is written, and the project stays as it is.
 
@@ -245,8 +245,9 @@ To enter α and γ:
 
 1. Select **Enter α and γ…**.
 2. Choose the condition. The first condition that stays at apparent E is chosen for you.
-3. Type γ. It must be a number above 0.
-4. Type α. Leave it empty only when every molecule of the condition already has one.
+3. Type γ. It must be a finite number above 0.
+4. Type α. Leave it empty only when every molecule of the condition already has one. In the
+   correction state BLEEDTHROUGH_REQUIRED, α is required even then.
 5. Type the source, for example the sample or the calibration that you measured them on.
 6. Select **Apply**.
 
