@@ -2,11 +2,13 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """The published pages never say that Tether corrected traces or efficiencies (#586).
 
-Tether stores the leakage factor α and the γ ratio with each molecule, but every value it
-shows or exports, and the hidden Markov model it fits, uses apparent E
-(``docs/reproducibility.md``, "A sample Methods paragraph"). ``docs/citing.md`` once offered
-a sample Methods sentence that began "Traces were corrected for donor leakage (α) …", so a
-reader who copied it published a step the software did not perform.
+Tether stores the leakage factor α and the γ ratio with each molecule. It applies them only
+where **Corrected E** is selected under an approved correction (the trace panel, the A1
+histogram and its plot export); every other value it shows or exports, and the hidden Markov
+model it fits, uses apparent E (``docs/reproducibility.md``, "A sample Methods paragraph").
+``docs/citing.md`` once offered a sample Methods sentence that began "Traces were corrected
+for donor leakage (α) …", so a reader who copied it published a step the software did not
+perform.
 
 This module guards three things:
 

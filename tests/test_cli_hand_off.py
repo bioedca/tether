@@ -193,3 +193,29 @@ def test_hand_off_over_a_file_that_is_not_hdf5_fails_with_1(tmp_path: Path, caps
     assert main(["hand-off", str(project), "-o", str(out), "--overwrite"]) == 1
     assert f"cannot write {out}" in capsys.readouterr().err
     assert out.read_text(encoding="utf-8") == "not an HDF5 file"
+
+
+def test_hand_off_refuses_a_project_placed_at_the_output_during_the_run(
+    tmp_path: Path, capsys, monkeypatch
+) -> None:
+    """#1774: the check and the write are one step, so a project placed between is kept."""
+    import h5py
+
+    import tether.project.handoff as core
+    from tether.io.schema import create_project
+
+    project, _ = _project(tmp_path)
+    out = tmp_path / "out.hdf5"
+    real = core.read_molecules
+
+    def read_then_place(path):
+        result = real(path)
+        create_project(out)
+        return result
+
+    monkeypatch.setattr(core, "read_molecules", read_then_place)
+
+    assert main(["hand-off", str(project), "-o", str(out)]) == 2
+    assert f"{out} appeared while" in capsys.readouterr().err
+    with h5py.File(out, "r") as store:
+        assert "dataset" not in store  # the placed project was left as it was

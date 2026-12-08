@@ -49,6 +49,11 @@ exception. A plot renderer that gets `dt` or `time_dt` ≠ `1.0` draws a *second
 > α, γ and δ are **not** applied. They are separate columns, so that you can recompute the
 > corrected value: `E = (A − α·D) / ((A − α·D) + γ·D)`. The
 > [Background](#why-the-e-summary-is-apparent-e) gives the reason.
+>
+> Apply the formula frame by frame to the background-subtracted D and A, with each molecule's
+> own α and γ, and summarize only after that. Corrected E is not linear in apparent E. So the
+> formula applied to `mean_apparent_e`, `median_apparent_e` or a state mean does not give the
+> corrected mean.
 
 Four export entry points are public. `tether.project.export` holds the first three. Its `__all__`
 also lists `ExportResult` and `write_provenance_sidecar`. `tether.analysis.plot_export` holds the
@@ -1333,7 +1338,10 @@ gap the exit happened somewhere inside it.
 
 The docstring of `tether.project.export.export_molecule_table_csv` states the reason: apparent E is
 always well-defined. The stored α, γ and δ travel as their own columns precisely so that a consumer
-can recompute the corrected value.
+can recompute the corrected value. That recomputation runs frame by frame on the
+background-subtracted D and A, with each molecule's own α and γ, before any summary. Corrected E is
+not linear in apparent E, so the factors applied to `mean_apparent_e` or `median_apparent_e` do not
+give the corrected mean.
 
 ### Why the `include_rejected` defaults differ
 
