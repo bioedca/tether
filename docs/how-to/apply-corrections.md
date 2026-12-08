@@ -261,9 +261,26 @@ If the correction itself fails, no molecule changes, and the banner offers the e
 
 ## Where the corrected efficiency appears
 
-Tether stores α and γ on each molecule. It does not rewrite your traces. The histograms, the
-idealization and the `mean_apparent_e` column of the molecule table all stay on apparent E.
-To report a corrected efficiency, compute it from the exported factors, as
+Tether stores α and γ on each molecule. It does not rewrite your traces.
+
+Once the correction is approved, the **Corrected E** checkbox turns on in two places. One is
+under the trace panel, and the other is beside the FRET-efficiency histogram on Analyze. One
+choice drives both. Each axis then reads *corrected E*, computed from the α and γ of each
+molecule. The choice changes only what is drawn. Nothing is written to the project, and each
+start of the application shows apparent E.
+
+- A molecule with no valid α and γ is never drawn in corrected E. The trace panel shows its
+  apparent E, with a note on the FRET plot. The histogram leaves it out and says how many.
+- In corrected E the trace panel hides the idealized path. Its states were fitted on apparent E.
+- Before the approval, and in CALIBRATION_STALE, the checkbox is off. Its tooltip gives the
+  correction state.
+- If Tether cannot read the stored α and γ again, the trace panel's checkbox stays off. Its
+  tooltip says so. It turns on again after the next read that succeeds. The box on Analyze is
+  not affected.
+
+The other population plots, the idealization and the `mean_apparent_e` column of the molecule
+table all stay on apparent E. To report a corrected efficiency, compute it from the
+exported factors, as
 [Reading the exports elsewhere](../reference/exports.md#reading-the-exports-elsewhere) shows.
 
 The Analyze section of the application shows a warning above each plot of apparent E. You

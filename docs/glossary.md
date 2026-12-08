@@ -84,11 +84,11 @@ Formula: `A / (D + A)`. Tether has one implementation of it
 ### apparent E
 
 The FRET efficiency from the background-subtracted intensities, with no leakage or γ correction.
-Every population plot in Tether shows apparent E, also after a correction succeeds.
+Tether shows it by default, also after a correction succeeds.
 
 Tether defines it as corrected E with α = 0 and γ = 1, so the two cannot drift apart. It is
 not clipped to `[0, 1]`. A frame with zero total intensity gives NaN, drawn as a gap, never `0`.
-The plot does not show whether a correction was applied: read
+An apparent-E plot does not show whether a correction was applied: read
 [correction_method](#correction_method). See
 [Proximity ratio versus corrected E](pipeline.md#proximity-ratio-versus-corrected-e). Code:
 `tether.fret.efficiency.apparent_fret`.
@@ -104,6 +104,7 @@ Formula: `I_A,corr = I_A − α·I_D`, a bare `I_D,corr = I_D`, and
 by `(1 + α)` as Deep-LASI does, so the γ of the two tools is different on the same data
 ([What per-molecule γ changes](pipeline.md#what-per-molecule-changes-about-a-published-number);
 ADR-0028). Code: `tether.fret.efficiency.corrected_fret`.
+The **Corrected E** checkbox draws it once the correction is approved: [Apply corrections](how-to/apply-corrections.md#where-the-corrected-efficiency-appears).
 
 ### correction order
 
@@ -490,7 +491,7 @@ advisory kinetics oracle.
 ### ND-Normalized / ND-Raw
 
 Two tMAVEN plot presets that put intensity, not FRET, on the signal axis. Tether does not port
-them, because its signal axis is always apparent E.
+them, because its signal axis is always a FRET efficiency.
 
 In tMAVEN, `ND Normalized` labels the axis *Normalized Intensity* over `[-0.25, 1.25]` and
 `ND Raw` labels it *Intensity (A.U.)* over `[-500, 10000]`, against `smFRET`'s *E_FRET* over
