@@ -128,6 +128,33 @@ def test_a_missing_bleedthrough_factor_is_named_and_nothing_is_written(
         proj.release_lock()
 
 
+def test_a_record_alpha_the_molecules_do_not_carry_is_named_and_nothing_is_written(
+    tmp_path: Path, report: Path
+) -> None:
+    """A confirmed record of α 0.2 beside molecules that carry α 0.1 (#1795)."""
+    proj = _project(tmp_path, report, [A] * 12)
+    path = proj.path
+    try:
+        _confirm_factors(proj, report, A, alpha=0.2)
+        refusal = approval_refusal(path)
+        assert refusal is not None
+        assert refusal.startswith("each molecule needs the α of its condition's confirmed")
+        assert "cond-a: its record version 2 has α 0.2" in refusal
+        assert refusal.endswith(
+            "apply the record's α as a manual α override and run the γ pass again, "
+            "or set and confirm a record with the applied α"
+        )
+        with pytest.raises(RequestRefused, match=r"cannot be approved: each molecule needs the α"):
+            approve_corrections(proj, by="tester")
+        assert cv.read_correction_versions(path) == []
+        assert cs.read_correction_state(path).state is S.GAMMA_REVIEW
+        _confirm_factors(proj, report, A, alpha=0.1)
+        assert approval_refusal(path) is None
+        assert approve_corrections(proj, by="tester").version == 1
+    finally:
+        proj.release_lock()
+
+
 def test_an_approval_with_no_frozen_version_cannot_be_applied(project: Project) -> None:
     # An approve event sent by hand names a version that the project does not hold.
     cs.send_event(project, cs.CorrectionEvent.APPROVE, ME, gamma=1.2, factor_version="7")
