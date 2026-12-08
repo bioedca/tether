@@ -242,3 +242,94 @@ def test_the_edits_are_one_write_so_a_failed_write_leaves_no_row_changed(tmp_pat
     np.testing.assert_array_equal(
         read_molecules(proj.path)["analysis_window"], [[0, 20], [0, 25], [0, 40]]
     )
+
+
+def _two_window_edits(tmp_path):
+    donor, acceptor = _step_trace(3, 40), _step_trace(3, 40) * 0.5
+    proj, _keys = _build_store(tmp_path / "p.tether", donor, acceptor)
+    pre = np.zeros(3, dtype="int64")
+    post = np.array([20, 25, 40], dtype="int64")
+    ret = _returning_smd(tmp_path / "ret.hdf5", donor, acceptor, pre=pre, post=post)
+    means = np.array([0.3, 0.7])
+    model = _write_tmaven_model(
+        tmp_path / "model.hdf5",
+        idealized=_model_idealized(40, 3, means),
+        means=means,
+        model_type="vb Consensus HMM",
+    )
+    return proj, ret, model
+
+
+def test_a_write_that_lands_and_then_fails_reports_what_reads_as_written(tmp_path, monkeypatch):
+    """Greptile on PR 1824: one HDF5 write is not all-or-nothing, so read back what landed."""
+    proj, ret, model = _two_window_edits(tmp_path)
+    request = {
+        "model_path": model,
+        "model_name": "imp",
+        "accept_windows": True,
+        "import_idealization": True,
+    }
+    real_setitem = h5py.Dataset.__setitem__
+
+    def write_then_fail(self, key, value):
+        real_setitem(self, key, value)
+        if self.name.startswith("/molecules/"):
+            raise OSError("closing failed")
+
+    monkeypatch.setattr(h5py.Dataset, "__setitem__", write_then_fail)
+    with pytest.raises(ReturnLegIncomplete, match="closing failed") as caught:
+        apply_reconcile(proj, ret, **request)
+    monkeypatch.undo()
+
+    applied = caught.value.applied
+    assert caught.value.edits_read is True
+    assert len(applied.windows_applied) == 2
+    assert len(applied.stale_after) == 2
+    assert "2 window(s) and 0 class(es) of the accepted changes read as written" in str(
+        caught.value
+    )
+    np.testing.assert_array_equal(
+        read_molecules(proj.path)["analysis_window"], [[0, 20], [0, 25], [0, 40]]
+    )
+
+    # The same request again has nothing left to write but keeps the model.
+    retried = apply_reconcile(proj, ret, **request)
+    assert retried.idealization_kept == "imp"
+    assert retried.windows_applied == []
+
+
+def test_an_edit_write_whose_result_cannot_be_read_back_says_so(tmp_path, monkeypatch):
+    proj, ret, model = _two_window_edits(tmp_path)
+
+    def fail_and_hide(*_args, **_kwargs):
+        def unreadable(*_a, **_k):
+            raise OSError("unreadable")
+
+        monkeypatch.setattr(_handoff, "read_molecules", unreadable)
+        raise OSError("disk full")
+
+    monkeypatch.setattr(_handoff, "_commit_store_edits", fail_and_hide)
+    with pytest.raises(ReturnLegIncomplete, match="disk full") as caught:
+        apply_reconcile(
+            proj,
+            ret,
+            model_path=model,
+            model_name="imp",
+            accept_windows=True,
+            import_idealization=True,
+        )
+    assert caught.value.edits_read is False
+    assert caught.value.applied.windows_applied == []
+    assert "could not be read back" in str(caught.value)
+
+
+def test_a_model_that_differs_only_in_its_data_type_is_refused(tmp_path):
+    """Greptile on PR 1824: the comparison covers ``dtype``, which the import writes."""
+    proj, ret, model = _setup(tmp_path)
+    apply_reconcile(proj, ret, model_path=model, model_name="dup", import_idealization=True)
+    with h5py.File(model, "r+") as f:
+        del f["model"]["dtype"]
+        f["model"].create_dataset("dtype", data="other")
+
+    with pytest.raises(FileExistsError, match="'dup'.*differs"):
+        apply_reconcile(proj, ret, model_path=model, model_name="dup", import_idealization=True)

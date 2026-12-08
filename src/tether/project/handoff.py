@@ -300,19 +300,37 @@ class ReturnLegIncomplete(RuntimeError):
     Raised by [`apply_reconcile`][] when the edit write after the model import is refused
     (another writer took the lock over) or fails. ``applied`` is what the project holds
     from this apply: its ``idealization_written`` (or ``idealization_kept``) names the
-    model, and its window and class lists are empty. The refusal or failure is chained as
+    model, and its window and class lists name the accepted changes that the project
+    reads as written after the failure (HDF5 has no transaction, so a write that fails
+    can still have changed rows). ``edits_read`` is ``False`` when the project could not
+    be read back, and those lists are then empty. The refusal or failure is chained as
     ``__cause__``. Running the same apply again keeps that model, since it is identical,
-    and writes the edits (#1776).
+    and writes the changes that are still to write (#1776).
     """
 
-    def __init__(self, applied: AppliedReconcile, cause: BaseException) -> None:
+    def __init__(
+        self, applied: AppliedReconcile, cause: BaseException, *, edits_read: bool = True
+    ) -> None:
         name = applied.idealization_written or applied.idealization_kept
+        n_windows, n_classes = len(applied.windows_applied), len(applied.classes_applied)
+        if not edits_read:
+            landed = (
+                "but the accepted window and class changes failed, and the project could "
+                "not be read back to see which were written"
+            )
+        elif n_windows or n_classes:
+            landed = (
+                f"and {n_windows} window(s) and {n_classes} class(es) of the accepted "
+                "changes read as written, but not the rest"
+            )
+        else:
+            landed = "but the accepted window and class changes were not written"
         super().__init__(
-            f"the idealization {name!r} is in the project, but the accepted window and "
-            f"class changes were not written: {cause}; apply the same return leg again "
-            "to write them (the model is kept, not imported twice)"
+            f"the idealization {name!r} is in the project, {landed}: {cause}; apply the "
+            "same return leg again to write the rest (the model is kept, not imported twice)"
         )
         self.applied = applied
+        self.edits_read = edits_read
 
 
 # --------------------------------------------------------------------------- #
@@ -1047,16 +1065,21 @@ def apply_reconcile(
     except Exception as exc:
         if written is None and kept is None:
             raise
-        # The model stays in the project: say so, rather than leave a retry to be
-        # refused for the name it took (#1776).
+        # The model stays in the project: say so, and what of the edits now reads as
+        # written, rather than leave a retry to be refused for the name it took (#1776).
+        edits = _landed_edits(path, report, accept_win_ids, accept_cls_ids)
+        windows_landed, classes_landed, stale_landed = edits or ([], [], [])
         landed = AppliedReconcile(
+            windows_applied=windows_landed,
+            classes_applied=classes_landed,
             classes_deferred=deferred_ids,
             classes_stale=sorted(stale_ids),
             idealization_written=written,
+            stale_after=stale_landed,
             import_unfit_dropped=unfit_dropped,
             idealization_kept=kept,
         )
-        raise ReturnLegIncomplete(landed, exc) from exc
+        raise ReturnLegIncomplete(landed, exc, edits_read=edits is not None) from exc
     return AppliedReconcile(
         windows_applied=windows_applied,
         classes_applied=classes_applied,
@@ -1067,6 +1090,36 @@ def apply_reconcile(
         import_unfit_dropped=unfit_dropped,
         idealization_kept=kept,
     )
+
+
+def _landed_edits(
+    path: Path, report: ReconcileReport, accept_win_ids: set[str], accept_cls_ids: set[str]
+) -> tuple[list[str], list[str], list[str]] | None:
+    """The accepted edits that ``/molecules`` reads as written, or ``None`` if unreadable.
+
+    Read after an edit write failed: HDF5 has no transaction, so a write that raised can
+    still have changed rows. Returns ``(windows, classes, stale_after keys)``.
+    """
+    try:
+        molecules = read_molecules(path)
+    except Exception:  # noqa: BLE001 - reported as unreadable, the write's own error stands
+        return None
+    by_id = {t.molecule_id: t for t in report.matched}
+    windows: list[str] = []
+    stale: list[str] = []
+    for mid in sorted(accept_win_ids):
+        trace = by_id[mid]
+        stored = tuple(int(x) for x in molecules["analysis_window"][trace.store_row])
+        if trace.window_change is not None and stored == tuple(trace.window_change.new):
+            windows.append(mid)
+            stale.append(trace.molecule_key)
+    classes = [
+        mid
+        for mid in sorted(accept_cls_ids)
+        if (change := by_id[mid].class_change) is not None
+        and _to_str(molecules["category"][by_id[mid].store_row]) == change.proposed_category
+    ]
+    return windows, classes, stale
 
 
 def _refuse_changed(
@@ -1240,6 +1293,7 @@ def _import_model(
     fields: dict[str, Any] = {
         "model_type": model.model_type or MODEL_TYPE_DEFAULT,
         "nstates": int(model.nstates),
+        "dtype": model.dtype,
         "means": means,
         "variances": model.variances,
         "tmatrix": model.tmatrix,
@@ -1278,7 +1332,6 @@ def _import_model(
     write_idealization_model(
         path,
         model_name=model_name,
-        dtype=model.dtype,
         selected_by="imported",
         elbo_by_nstates=None,
         app_version=_app_version(),
@@ -1326,8 +1379,10 @@ def _same_model(
     with h5py.File(path, "r") as f:
         attrs = f[IDEALIZATION_GROUP][model_name].attrs
         stored_attrs = {name: attrs.get(name) for name in extra_attrs}
+        stored_dtype = attrs.get("dtype")
     if (
-        stored.nstates_selected_by != "imported"
+        _to_str(stored_dtype) != _to_str(fields["dtype"])
+        or stored.nstates_selected_by != "imported"
         or stored.model_type != fields["model_type"]
         or stored.nstates != fields["nstates"]
         or stored.intensity_quantity != fields["intensity_quantity"]

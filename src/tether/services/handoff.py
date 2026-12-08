@@ -264,8 +264,9 @@ class ReturnLegRequest(Request):
     ``model_name`` (``None`` is ``tmaven-import``). A name the project already holds is
     refused, as the application refuses it, unless it holds this same model: that model
     is kept, so the request can be run again after a write that failed (#1776). A
-    ``molecule_id`` with no change of that kind in the return leg is refused, since the
-    application offers only the changes it shows.
+    ``molecule_id`` that matches no returning trace is refused, since the application
+    offers only the changes it shows. A matched one whose molecule already reads as the
+    return leg has it writes nothing, so the same request can complete a partial write.
     """
 
     COMMAND: ClassVar[str] = "return-leg"
@@ -348,14 +349,19 @@ def _refuse_unknown_ids(
     windows: bool | tuple[str, ...],
     classes: bool | tuple[str, ...],
 ) -> None:
-    """Refuse a named ``molecule_id`` that has no change of that kind in ``report``."""
+    """Refuse a named ``molecule_id`` that has no change of that kind in ``report``.
+
+    A matched molecule that already reads as the return leg has it is not refused: it
+    has nothing to write, and a retry after a partial write names it again (#1776).
+    """
+    matched = {t.molecule_id for t in report.matched}
     for kind, ids, changed in (
         ("window", windows, {t.molecule_id for t in report.window_changes}),
         ("class", classes, {t.molecule_id for t in report.class_changes}),
     ):
         if isinstance(ids, bool):
             continue
-        unknown = [mid for mid in ids if mid not in changed]
+        unknown = [mid for mid in ids if mid not in changed and mid not in matched]
         if unknown:
             raise RequestRefused(
                 f"the return leg has no {kind} change for {', '.join(unknown)}; "

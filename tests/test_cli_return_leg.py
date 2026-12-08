@@ -436,3 +436,38 @@ def test_a_model_rewritten_after_the_check_is_refused(tmp_path: Path, capsys, mo
     assert "the model model.hdf5 changed after the preview" in capsys.readouterr().err
     assert list_idealizations(project) == []
     assert lock.read_lock(project) is None
+
+
+def test_a_retry_naming_ids_completes_a_write_that_partly_landed(
+    tmp_path: Path, capsys, monkeypatch
+) -> None:
+    """#1776: a change that landed before the write failed is named again on the retry."""
+    import h5py
+
+    project = _store(tmp_path)
+    ret = _return_leg(tmp_path, project, post=[10, 12, _T])
+    ids = _ids(project)
+    model = str(_model(tmp_path))
+    real_setitem = h5py.Dataset.__setitem__
+
+    def write_then_fail(self, key, value):
+        real_setitem(self, key, value)
+        if self.name.startswith("/molecules/"):
+            raise OSError("closing failed")
+
+    monkeypatch.setattr(h5py.Dataset, "__setitem__", write_then_fail)
+    argv = ["return-leg", str(project), str(ret), "--model", model, "--apply", "--idealization"]
+    argv += ["--windows", ids[0], "--windows", ids[1]]
+    assert main(argv) == 1
+    assert "2 window(s) and 0 class(es) of the accepted changes read as written" in (
+        capsys.readouterr().err
+    )
+
+    monkeypatch.undo()
+    assert main(argv) == 0
+    out = capsys.readouterr().out
+    assert "written: 0 window(s), 0 class(es)\n" in out
+    assert "kept: the idealization 'tmaven-import'" in out
+    np.testing.assert_array_equal(
+        read_molecules(project)["analysis_window"][:2], [[0, 10], [0, 12]]
+    )

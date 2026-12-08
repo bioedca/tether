@@ -1933,7 +1933,8 @@ tether return-leg [-h] [--model MODEL] [--model-name NAME] [--apply] [--windows 
 
 1. Without `--apply`, Tether only reads. With `--apply`, it takes the writer lock of the project
    and reads the return leg again under the lock. Then it writes what you named. A `molecule_id`
-   that has no change of that kind is refused, and Tether writes nothing. The lock does not cover
+   that matches no returning trace is refused, and Tether writes nothing. A molecule that already
+   reads as the return leg has it writes nothing. The lock does not cover
    the SMD file or the model file. If either is saved again after that read, Tether refuses and
    writes nothing. Run the command again to read the new file.
 2. Tether never replaces an idealization. A name that the project already holds for another model
@@ -1941,8 +1942,8 @@ tether return-leg [-h] [--model MODEL] [--model-name NAME] [--apply] [--windows 
    name, Tether keeps it and prints a `kept:` line. A trace that tMAVEN did not fit is left out of
    the model.
 3. Tether writes the model first, then the window and class changes. If the second write fails,
-   the model stays in the project, and the error names it. Run the same command again. Tether keeps
-   the model and writes the changes that it missed.
+   the model stays in the project. The error names it and counts the changes that read as written.
+   Run the same command again. Tether keeps the model and writes the changes that it missed.
 
 Tether matches by intensity, not by the row order of the file. The tMAVEN window can drop or
 reorder rows. A row that matches no molecule is reported and never guessed. A window change makes the
