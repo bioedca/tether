@@ -101,6 +101,21 @@ The lag axis uses the unit of the time axis, seconds or frames. It spans 50 fram
 side of 0. A trace shorter than 51 frames shows a note in that panel instead of a curve.
 So does a trace with a missing value or a constant channel.
 
+The **Intensity** box above the panel chooses what the top plot draws:
+
+- **ND-Raw**, the default, draws the intensities and their total.
+- **Relative** draws each channel's share of the total intensity. The two shares add up to 1.
+- **Normalized** scales each channel to run from 0 to 1 inside the analysis window.
+
+The FRET plot does not change with it. Click the box with the mouse: it takes no keyboard
+focus, so the arrow keys still move between molecules.
+
+Gray shading covers the frames outside the analysis window, on both time plots. A dotted line
+in the donor or acceptor color marks where that channel first bleaches. These frames come from
+the project's photobleach detection. A molecule it has not run on shows no dotted line.
+
+Press **G** to hide or show the grid of the plots.
+
 1. Press **Right arrow** or **Down arrow** for the next molecule.
 2. Press **Left arrow** or **Up arrow** for the previous one.
 3. Or click a name in the list.
@@ -329,8 +344,10 @@ selection.
 - **P** finds where the total intensity photobleaches and ends the analysis window there. The
   start stays where it is. If the trace does not bleach, the window ends at the last frame.
 
-The trace panel marks the analysis window with two dashed lines on the FRET plot. An
-idealization is drawn only inside it. After each window key the status bar gives the window
+The trace panel marks the analysis window with two dashed lines on the FRET plot. It shades
+the frames outside the window in gray. An idealization is drawn only inside it.
+
+After each window key the status bar gives the window
 that is now saved, for example `Analysis window [12, 340) for` and the ID. The first number
 is the first frame inside the window and the second is the first frame after it. A window key
 that would move a bound off the trace or empty the window changes nothing. The status bar
