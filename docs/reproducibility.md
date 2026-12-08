@@ -764,11 +764,12 @@ the `gamma` column of the molecule-table CSV exported from the same project. Put
 values, and remove what you did not run. The citations are the ones that
 [Citing Tether](citing.md) gives for each step.
 
-> **Report every E value from Tether as apparent E, unless you computed corrected E yourself.**
-> Tether stores α and γ with each molecule, but it does not apply them to any value that it shows
-> or exports. The trace views, the analysis functions, the E summary of the molecule-table CSV and
-> the hidden Markov model all use apparent E. So none of them is a corrected efficiency. If you
-> report corrected E, compute it yourself from the stored factors, and say so. The
+> **Report every E value from Tether as apparent E, unless its axis says corrected E.**
+> Tether applies the stored α and γ only where you select **Corrected E** after the correction
+> is approved. That is the trace panel and the FRET-efficiency histogram, whose axis and figure
+> then read *corrected E*. The other analysis functions, the E summary of the molecule-table CSV
+> and the hidden Markov model all use apparent E. To report corrected E from them, compute it
+> yourself from the stored factors, and say so. The
 > [exports reference](reference/exports.md#at-a-glance) gives the formula.
 
 Here is the sample, for the project made above:

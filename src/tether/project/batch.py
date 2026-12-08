@@ -389,8 +389,12 @@ def _describe_donor_side(record: dict[str, Any] | None, job: MovieJob | None = N
 
     For a movie pair (``job.acceptor_path``) the channels are its two files, so the remedy
     for swapped channels is to give the pair again with the files exchanged (#1609), as
-    ``tether extract`` says for a pair (#914). Every swapped remedy also exchanges the
-    recipe flags of a movie extracted with a recipe (#1730).
+    ``tether extract`` says for a pair (#914). It names that rerun in both of its forms:
+    ``--pair`` for ``tether batch``, and the acceptor file as the movie with
+    ``--acceptor-movie`` and the ``-o`` that it requires for ``tether extract``, which takes no
+    ``--pair`` (#1729). Every
+    swapped remedy also exchanges the recipe flags of a movie extracted with a recipe
+    (#1730), and both commands take those flags.
     """
     from tether.imaging.layout import ChannelLayout  # noqa: PLC0415
     from tether.imaging.recipe import ChannelRecipe  # noqa: PLC0415
@@ -412,10 +416,12 @@ def _describe_donor_side(record: dict[str, Any] | None, job: MovieJob | None = N
     )
     check = DonorSideCheck.from_dict(record)  # it ignores the extra keys
     if job is not None and job.acceptor_path is not None and check.swapped:
+        donor, acceptor = job.movie_path.name, job.acceptor_path.name
         note = (
             f"{check.n_swapped} of {check.n_events} bleach events are consistent with "
             "swapped donor and acceptor files; run the pair again with the two files "
-            f"exchanged (--pair {job.acceptor_path.name} {job.movie_path.name})"
+            f"exchanged (--pair {acceptor} {donor}, "
+            f"or tether extract {acceptor} --acceptor-movie {donor} -o OUTPUT.tether)"
         )
         flags = exchanged_recipe_flags(donor_recipe, acceptor_recipe)
         return f"{note}, and with {flags}" if flags else note

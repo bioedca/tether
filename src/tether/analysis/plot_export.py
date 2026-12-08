@@ -1008,9 +1008,34 @@ def _drawn(label: str) -> str:
     return label.replace("$", r"\$")
 
 
-def _labelled(label: str, n_molecules: int | None) -> str:
-    """A legend entry: the series label and, when known, its molecule count."""
-    return _drawn(label) if n_molecules is None else f"{_drawn(label)} (N = {n_molecules})"
+def _labelled(label: str, n_molecules: int | None, n_uncorrected: int = 0) -> str:
+    """A legend entry: the series label and, when known, its molecule count.
+
+    A corrected histogram that left molecules out for want of a valid correction says how
+    many beside its ``N`` (#362), so a smaller count is never unexplained.
+    """
+    if n_molecules is None:
+        return _drawn(label)
+    if n_uncorrected:
+        return f"{_drawn(label)} (N = {n_molecules}; {_uncorrected_note(n_uncorrected)})"
+    return f"{_drawn(label)} (N = {n_molecules})"
+
+
+#: The x-axis label of a 1-D FRET-efficiency histogram, by the E it holds (#362).
+_E_AXIS_LABELS: dict[str, str] = {
+    "apparent": "Apparent FRET efficiency $E$",
+    "corrected": "Corrected FRET efficiency $E$",
+}
+
+
+def _e_axis_label(hist: Histogram1D) -> str:
+    """The x label of ``hist``: it names the FRET efficiency the histogram holds."""
+    return _E_AXIS_LABELS[hist.efficiency]
+
+
+def _uncorrected_note(n: int) -> str:
+    """The words for the molecules a corrected histogram left out: no valid correction."""
+    return f"{n} molecule{'s' if n != 1 else ''} without a valid correction left out"
 
 
 def _series_legend(ax: Any, handles: list[Any], **kwargs: Any) -> None:
@@ -1088,7 +1113,12 @@ def render_histogram1d(
     title: str = "FRET-efficiency histogram (A1)",
     figsize: tuple[float, float] | None = None,
 ) -> Figure:
-    """Render the A1 1-D population apparent-E histogram (Appendix C A1).
+    """Render the A1 1-D population FRET-efficiency histogram (Appendix C A1).
+
+    The x axis names the E the histograms hold, apparent or corrected (#362), and series
+    that hold different ones are refused: one figure never mixes the two. A corrected
+    histogram that left molecules out for want of a valid correction says how many on the
+    plot, beside its ``N``.
 
     **Several series** are overlaid on one axis. Each is an unfilled step outline in its
     [`series_style`][], labeled with its label and, when it is known, ``N``, and a
@@ -1104,7 +1134,7 @@ def render_histogram1d(
         [`HistogramBootstrapCI`][tether.analysis.histogram.HistogramBootstrapCI], whose
         per-bin percentile band is drawn as a shaded region. Or an ordered sequence of
         ``(label, histogram)`` series: a one-series sequence draws the same figure as
-        the bare histogram. Apparent FRET efficiency is unitless.
+        the bare histogram. FRET efficiency, apparent or corrected, is unitless.
     overlay : ModelGaussianOverlay or None, or sequence of them, optional
         A [`ModelGaussianOverlay`][tether.analysis.histogram.ModelGaussianOverlay] to draw
         over the histogram: the Gaussian of each state of the idealized model, and their
@@ -1127,7 +1157,8 @@ def render_histogram1d(
     ValueError
         If the series sequence is empty, a label is blank, repeated or not a string, or
         bin edges, value ranges, or density normalization differ. An overlay sequence
-        must have one entry per series. One overlay cannot serve several series.
+        must have one entry per series. One overlay cannot serve several series. A model
+        overlay is refused on a corrected-E histogram: its states were fitted on apparent E.
     TypeError
         If ``hist`` is neither a histogram nor an ordered sequence of ``(label, histogram)``
         pairs, or ``overlay`` is outside the types described above.
@@ -1156,6 +1187,7 @@ def render_histogram1d(
         "overlay",
         bare=series is None,
     )
+    _refuse_corrected_overlay([hist] if series is None else [h for _, h in series], overlays)  # type: ignore[list-item]
     if series is None or len(series) == 1:
         one = hist if series is None else series[0][1]
         fig = _one_histogram1d(one, overlay=overlays[0], title=title, figsize=figsize)  # type: ignore[arg-type]
@@ -1171,6 +1203,8 @@ def render_histogram1d(
             ("bin edges", lambda h: h.bin_edges),
             ("value range", lambda h: _range(h.value_range)),
             ("density normalization", lambda h: h.density),
+            # One figure never mixes apparent and corrected E (PRD §7.2, #362).
+            ("FRET efficiency", lambda h: h.efficiency),
         ),
     )
     fig = _new_figure(figsize)
@@ -1186,7 +1220,7 @@ def render_histogram1d(
             color=style.color,
             linestyle=style.linestyle,
             lw=1.5,
-            label=_labelled(label, base.n_molecules),
+            label=_labelled(label, base.n_molecules, base.n_uncorrected),
         )
         handles.append(handle)
         if isinstance(h, HistogramBootstrapCI):
@@ -1213,7 +1247,7 @@ def render_histogram1d(
             handles.append(line)
     first = bases[0][1]
     ax.set_xlim(first.value_range)
-    ax.set_xlabel("Apparent FRET efficiency $E$")
+    ax.set_xlabel(_e_axis_label(first))
     ax.set_ylabel("Density" if first.density else "Counts")
     ax.set_title(title)
     _series_legend(ax, handles, loc="upper left", fontsize=8, frameon=False)
@@ -1224,6 +1258,24 @@ def render_histogram1d(
         companions=_overlay_records(overlays),
     )
     return fig
+
+
+def _refuse_corrected_overlay(
+    hists: Sequence[Histogram1D | HistogramBootstrapCI],
+    overlays: Sequence[ModelGaussianOverlay | None],
+) -> None:
+    """Refuse a model overlay on a corrected-E histogram (PRD §7.2, #362).
+
+    The overlay is the idealized model's state Gaussians, fitted on apparent E: drawn on a
+    corrected-E axis it would mix the two in one figure.
+    """
+    for h, model in zip(hists, overlays, strict=True):
+        base = h.histogram if isinstance(h, HistogramBootstrapCI) else h
+        if model is not None and base.efficiency == "corrected":
+            raise ValueError(
+                "a model overlay cannot be drawn on a corrected-E histogram: "
+                "the model's states were fitted on apparent E"
+            )
 
 
 def _overlay_records(overlays: Sequence[ModelGaussianOverlay | None]) -> list[dict[str, object]]:
@@ -1281,7 +1333,7 @@ def _one_histogram1d(
                 alpha=0.8,
             )
     ax.set_xlim(base.value_range)
-    ax.set_xlabel("Apparent FRET efficiency $E$")
+    ax.set_xlabel(_e_axis_label(base))
     ax.set_ylabel("Density" if base.density else "Counts")
     ax.set_title(title)
     n_mol = base.n_molecules
@@ -1293,6 +1345,17 @@ def _one_histogram1d(
             ha="right",
             va="top",
             fontsize=9,
+        )
+    if base.n_uncorrected:
+        # A corrected histogram says on the plot whom it left out (#362): those molecules
+        # carry no valid correction, and their apparent E is never pooled in.
+        ax.annotate(
+            _uncorrected_note(base.n_uncorrected),
+            xy=(0.97, 0.89),
+            xycoords="axes fraction",
+            ha="right",
+            va="top",
+            fontsize=8,
         )
     ax.legend(loc="upper left", fontsize=8, frameon=False)
     return fig

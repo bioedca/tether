@@ -50,7 +50,12 @@ the summary and of the group still means that no molecule of the pass carries on
 **Apparent-E toggle.** ``apparent_e_only=True`` stamps every analysable molecule
 [`METHOD_APPARENT_TOGGLE`][] regardless of factor availability, so a project can be
 kept on apparent E deliberately; re-running without the toggle restores the corrected
-methods (the toggle round-trips through ``/settings/correction``).
+methods (the toggle round-trips through ``/settings/correction``). A pass with no override
+targets every condition it examines, so that round trip holds. A pass with an override
+targets the condition the override names only: a molecule of another condition stamped
+[`METHOD_APPARENT_TOGGLE`][] keeps that stamp, so the recovery from a failure in one
+condition never turns another condition kept in apparent E by choice into a failure or into
+corrected E (#1769).
 
 **Manual override.** ``alpha_override`` / ``gamma_override`` supply a manual
 per-condition factor (a §7.2 recovery action, or an override of a successfully
@@ -101,12 +106,14 @@ if TYPE_CHECKING:
     from tether.project.correction_states import Actor
 
 __all__ = [
+    "CORRECTED_METHODS",
     "METHOD_APPARENT_TOGGLE",
     "METHOD_APPARENT_UNAVAILABLE",
     "METHOD_CORRECTED",
     "METHOD_MANUAL",
     "ConditionCorrection",
     "CorrectionSummary",
+    "applied_factors",
     "apply_sourced_override",
     "compute_corrected_fret",
 ]
@@ -126,6 +133,11 @@ METHOD_APPARENT_UNAVAILABLE = "apparent-E (corrections unavailable)"
 #: ``correction_method`` value — apparent E shown by explicit user toggle even though
 #: valid correction factors exist (distinct from total failure).
 METHOD_APPARENT_TOGGLE = "apparent-E (user toggle)"
+
+#: The ``correction_method`` values of a molecule that carries a correction: its E is
+#: [`tether.fret.corrected_fret`][] with its applied ``/molecules.alpha`` and ``.gamma``. Every
+#: other value, the ``""`` of a molecule no pass has stamped among them, means apparent E.
+CORRECTED_METHODS: frozenset[str] = frozenset({METHOD_CORRECTED, METHOD_MANUAL})
 
 #: ``/settings/correction`` ``source`` value — the accurate-FRET procedure tag.
 CORRECTION_SOURCE = "accurate-fret"
@@ -210,6 +222,11 @@ class CorrectionSummary:
         condition first appears in ``/molecules`` (#624).
     override_condition_id
         The condition a manual override was applied to, or ``None`` without an override.
+    failed_conditions
+        The conditions of ``conditions`` that failed: every molecule of them that the pass
+        records carries [`METHOD_APPARENT_UNAVAILABLE`][]. A condition kept in apparent E by
+        choice, wholly or in part, is not one, though its ``total_failure`` is ``True``
+        (#1769).
     """
 
     n_molecules: int
@@ -221,6 +238,28 @@ class CorrectionSummary:
     source: str
     conditions: tuple[ConditionCorrection, ...] = ()
     override_condition_id: str | None = None
+    failed_conditions: tuple[str, ...] = ()
+
+
+def applied_factors(
+    alpha: float, gamma: float, correction_method: str
+) -> tuple[float, float] | None:
+    """Return the ``(α, γ)`` a molecule's corrected E applies, or ``None`` when it has none.
+
+    The rule every reader of a stamped molecule follows (the module docstring): a molecule
+    carries a valid correction when its ``correction_method`` is one of
+    [`CORRECTED_METHODS`][], its α is finite, and its γ is finite and above 0, the same
+    check that stamps it. Anything else — an apparent-E method, the ``""`` of a molecule no
+    pass has stamped, or a factor that a later α or γ pass withheld — gives ``None``: the
+    molecule's E is apparent E, never [`tether.fret.corrected_fret`][] over a missing or
+    non-physical factor, which would be a blank or a meaningless trace (PRD §7.2).
+    """
+    if correction_method not in CORRECTED_METHODS:
+        return None
+    alpha, gamma = float(alpha), float(gamma)
+    if not (np.isfinite(alpha) and np.isfinite(gamma) and gamma > 0.0):
+        return None
+    return alpha, gamma
 
 
 def _app_version() -> str:
@@ -266,7 +305,8 @@ def compute_corrected_fret(
         Manual per-condition factors. When given (and ``apparent_e_only`` is off), the
         value is written into the applied ``/molecules.alpha`` / ``/molecules.gamma``
         for every examined molecule of the condition ``condition_id`` names and the
-        molecule is stamped [`METHOD_MANUAL`][].
+        molecule is stamped [`METHOD_MANUAL`][]. A molecule of another condition stamped
+        [`METHOD_APPARENT_TOGGLE`][] keeps that stamp (#1769).
         ``gamma_override`` must be ``> 0`` (a non-physical γ is rejected).
     condition_id
         The condition a manual override applies to (#624). Needed with an override when
@@ -366,6 +406,13 @@ def compute_corrected_fret(
                 and _text(table["correction_method"][i]) == METHOD_MANUAL
                 and _carries_held(table, i, held[ids[i]])
             )
+            # A molecule kept in apparent E by choice keeps that choice under a pass that
+            # targets another condition: the pass names one condition (#1769).
+            keeps_choice = (
+                has_override
+                and not applies
+                and _text(table["correction_method"][i]) == METHOD_APPARENT_TOGGLE
+            )
 
             # Effective applied factors: a manual override replaces the stored factor
             # (and is persisted below so /molecules stays the source of the applied
@@ -378,8 +425,9 @@ def compute_corrected_fret(
             )
             factors_ok = np.isfinite(eff_alpha) and np.isfinite(eff_gamma) and eff_gamma > 0.0
 
-            if apparent_e_only:
-                # Explicit request to view apparent E wins over any available factor.
+            if apparent_e_only or keeps_choice:
+                # An explicit request to view apparent E, made now or kept from an earlier
+                # pass, wins over any available factor.
                 method, confidence = METHOD_APPARENT_TOGGLE, _CONFIDENCE_APPARENT
                 n_apparent += 1
                 counts[ids[i]][2] += 1
@@ -417,6 +465,13 @@ def compute_corrected_fret(
         for cond, rows in recorded.items():
             for r in rows[len(groups[cond]) :]:
                 counts[cond][_COUNT_SLOT[_text(table["correction_method"][r])]] += 1
+        failed = tuple(
+            cond
+            for cond, rows in recorded.items()
+            if all(
+                _text(table["correction_method"][r]) == METHOD_APPARENT_UNAVAILABLE for r in rows
+            )
+        )
         # The record keeps a manual factor that the molecules which brought it into this pass
         # still carry. A molecule this pass moved to apparent E no longer counts against it, and
         # nor does one this pass first made manual, which carries a factor of its own.
@@ -463,6 +518,7 @@ def compute_corrected_fret(
         source=CORRECTION_SOURCE,
         conditions=tuple(per_condition),
         override_condition_id=applied_target,
+        failed_conditions=failed,
     )
 
 
@@ -493,9 +549,11 @@ def apply_sourced_override(
     * BLEEDTHROUGH_REQUIRED sends *confirm bleedthrough factor* (to GAMMA_REVIEW).
 
     The override, or the confirmed factor, carries ``alpha``, ``gamma``, ``source`` and
-    ``note`` in its row. While the pass leaves any condition with no corrected molecule,
+    ``note`` in its row. While the pass leaves any condition failed
+    ([`CorrectionSummary.failed_conditions`][tether.project.correct.CorrectionSummary]),
     *insufficient evidence* follows, naming those conditions: the project has one correction
-    state, blocked while any condition's factor is withheld (ADR-0158). Each *insufficient
+    state, blocked while any condition's factor is withheld (ADR-0158). A condition kept in
+    apparent E by choice keeps that stamp and does not block (#1769). Each *insufficient
     evidence* row carries a note of its own.
 
     ``project`` holds the single-writer lock: the publish is bound to its nonce and to the
@@ -577,7 +635,7 @@ def apply_sourced_override(
                 note=note,
                 into=staged,
             )
-            withheld = [c.condition_id for c in summary.conditions if c.total_failure]
+            withheld = summary.failed_conditions
             if withheld:
                 named = ", ".join(repr(c) for c in withheld)
                 cs.send_event(

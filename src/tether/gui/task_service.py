@@ -93,6 +93,9 @@ class TaskService:
     ) -> BackgroundTask | None:
         """Start ``fn(*args)`` on the worker thread, with the wait cursor and the indicator.
 
+        The indicator starts before the work reaches the worker, so the platform setting it
+        reads is read before this task opens any project file.
+
         Parameters
         ----------
         fn : callable
@@ -121,6 +124,15 @@ class TaskService:
         """
         from pyqtgraph.Qt import QtCore, QtWidgets
 
+        if self._runner.busy:
+            return None
+        # The indicator starts before the work is submitted (#1785). Its start reads the
+        # reduced-motion setting, which forks gsettings on Linux. A child forked while the
+        # worker has a project open holds that file's HDF5 lock until it closes its copy of
+        # the descriptor, and the worker's next open of the file can be refused meanwhile.
+        shown = label is not None and self._indicator is not None
+        if shown:
+            self._indicator.start(label)
         task = self._runner.submit(
             fn,
             *args,
@@ -128,12 +140,13 @@ class TaskService:
             cancellable=cancellable,
             reports_progress=reports_progress,
         )
-        if task is None:
+        if task is None:  # pragma: no cover - the busy check above refuses first
+            if shown:
+                self._indicator.stop()
             return None
         self._on_finished = on_finished
-        self._shown = label is not None and self._indicator is not None
+        self._shown = shown
         if self._shown:
-            self._indicator.start(label)
             offer_cancel = getattr(self._indicator, "offer_cancel", None)
             if cancellable and offer_cancel is not None:
                 offer_cancel(self.cancel)

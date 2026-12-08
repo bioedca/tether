@@ -699,7 +699,7 @@ The fourteen renderers follow, with the plot that each produces. The plot ids ar
 
 | Renderer | Input dataclass | Plot | x-axis unit |
 |---|---|---|---|
-| `render_histogram1d` | `Histogram1D` or `HistogramBootstrapCI` (+ optional `ModelGaussianOverlay`) | A1 population histogram | Apparent FRET efficiency *E* (dimensionless) |
+| `render_histogram1d` | `Histogram1D` or `HistogramBootstrapCI` (+ optional `ModelGaussianOverlay`, apparent E only) | A1 population histogram | Apparent FRET efficiency *E* (dimensionless); *Corrected FRET efficiency E* when the histogram was pooled in corrected E (`efficiency="corrected"`, #362) |
 | `render_histogram2d` | `Histogram2D` | A2 time-vs-signal heatmap | `Time (s)` when `time_dt != 1.0`, otherwise `Frame` |
 | `render_transition_density` | `TransitionDensityPlot` or `SmoothedTransitionDensity` | B1 transition-density plot | Initial *E* (dimensionless) |
 | `render_dwell_survival` | `DwellTimeAnalysis` | B2 survival curve (+ residual panel when a fit succeeded) | `Dwell time (s)` when `dt != 1.0`, otherwise `Dwell time (frames)` |
