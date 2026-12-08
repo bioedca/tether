@@ -1112,11 +1112,7 @@ def test_a_summary_from_before_the_budget_reads_its_counter_less_the_reviews_bef
     used: int,
     code: int,
 ) -> None:
-    """A lifetime "Reviews (3)": the review objects before the start come off, and nothing else.
-
-    With one object before the start, the other two may both be clean reviews after it, which
-    leave no object; counting them as one would let a budget of 2 be overspent (Codex P1 on #1802).
-    """
+    """Only review objects before the start come off "Reviews (3)"; clean ones leave none."""
     _budget(monkeypatch, "2", "2026-12-07T23:07Z")
     edited = _summary(reviews=3, when="2026-12-08T01:00:00Z")
     edited["created_at"] = "2026-11-20T00:00:00Z"

@@ -507,8 +507,7 @@ def _credits(
 
     With ``budget``, ``[start, end)`` is the maintainer's budget, and a summary comment created
     before ``start`` reads its counter less the review objects submitted before ``start``, and at
-    least one. A clean review before the start leaves no object, so it still reads in - high, the
-    safe direction, since a clean review after it leaves none either and cannot be told apart
+    least one: a clean review leaves no object, before or after, so it reads high, the safe way
     (Codex P1 on #1802: reading one there under-counted).
 
     Raises :class:`Unreadable` if anything cannot be read. Never returns zero to mean "could not
