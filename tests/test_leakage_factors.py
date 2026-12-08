@@ -819,6 +819,129 @@ def test_a_process_that_dies_between_the_two_rows_never_leaves_a_confirmation_wi
     assert approved == ({A} if point == "at the factor rows" else set())
 
 
+# --- an approval that a crash left without its confirm row (#1788) -------------------------------
+
+_APPEND_CRASH_CHILD = """
+import os
+import h5py
+from tether.project import leakage_factors as lf
+from tether.project.core import Project
+from tether.project.correction_states import Actor
+
+PATH, REPORT, CONDITION = {path!r}, {report!r}, {condition!r}
+real = h5py.Dataset.resize
+
+def crash(ds, size, axis=None):
+    # Die as the factor rows begin, in a record that already exists: what is on disk is what
+    # the writer itself flushed after the approval.
+    if ds.name == "/settings/leakage_factors":
+        os._exit(17)
+    return real(ds, size, axis)
+
+h5py.Dataset.resize = crash
+project = Project.open(PATH)
+project.acquire_lock()
+lf.set_leakage_factor(
+    project, CONDITION, alpha=0.08, source="manual", reference="by hand",
+    actor=Actor.person("Ana"), confirm=True, report=REPORT,
+)
+"""
+
+ANA = cs.Actor.person("Ana")
+
+
+def _alpha_approvals(path: Path, cond: str = A) -> list[approvals.Approval]:
+    return [
+        a for a in approvals.read_approvals(path) if a.step == "alpha.confirm" and a.subject == cond
+    ]
+
+
+def _retry(path: Path, report: Path, cond: str = A) -> lf.LeakageFactor:
+    proj = Project.open(path)
+    proj.acquire_lock(steal=True)  # the dead child's lock is stale
+    try:
+        return lf.set_leakage_factor(
+            proj,
+            cond,
+            alpha=0.08,
+            source="manual",
+            reference="by hand",
+            actor=ANA,
+            confirm=True,
+            report=report,
+        )
+    finally:
+        proj.release_lock()
+
+
+@pytest.mark.parametrize("confirmed_before", [False, True])
+def test_an_approval_that_a_crash_left_without_its_confirm_row_is_not_the_factors_approval(
+    tmp_path: Path, report: Path, confirmed_before: bool
+) -> None:
+    # The child dies after the approval is flushed and before the factor rows. Its approval
+    # confirms nothing, so it is not the approval of the condition's confirmed factor.
+    path = tmp_path / "crash.tether"
+    _store(path, [A])
+    before = None
+    if confirmed_before:
+        proj = Project.open(path)
+        proj.acquire_lock()
+        try:
+            _confirmed(proj, report, alpha=0.05)
+        finally:
+            proj.release_lock()
+        (before,) = _alpha_approvals(path)
+    child = _APPEND_CRASH_CHILD if confirmed_before else _CRASH_CHILD
+    values = {"path": str(path), "report": str(report), "condition": A}
+    code = child.format(**values, **({} if confirmed_before else {"point": "at the factor rows"}))
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=False)
+    assert out.returncode == 17, out.stderr
+    (*_, orphan) = _alpha_approvals(path)
+    assert orphan.actor == "Ana"  # the crash left its approval on disk
+    assert approvals.find_approval(path, "alpha.confirm", A) == before
+    factor = lf.leakage_factor(path, A)
+    assert factor is None if before is None else (factor.version, factor.confirmed) == (1, True)
+
+    # A retry of the same confirmation leaves one approval that pairs with its confirm row.
+    retried = _retry(path, report)
+    assert retried.confirmed and retried.confirmed_by == ANA
+    assert _alpha_approvals(path) == ([] if before is None else [before]) + [orphan]
+    assert approvals.find_approval(path, "alpha.confirm", A) == orphan
+    assert retried.confirmed_at == orphan.timestamp
+
+
+def test_a_retry_on_other_evidence_appends_its_own_approval(tmp_path: Path, report: Path) -> None:
+    path = tmp_path / "crash.tether"
+    _store(path, [A])
+    code = _CRASH_CHILD.format(
+        point="at the factor rows", path=str(path), report=str(report), condition=A
+    )
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=False)
+    assert out.returncode == 17, out.stderr
+    (orphan,) = _alpha_approvals(path)
+    report.write_text(json.dumps({"alpha": 0.081}), encoding="utf-8")  # the evidence changed
+    retried = _retry(path, report)
+    first, paired = _alpha_approvals(path)
+    assert first == orphan and paired.report != orphan.report
+    assert approvals.find_approval(path, "alpha.confirm", A) == paired
+    assert retried.confirmed_at == paired.timestamp
+
+
+def test_an_alpha_confirm_approval_with_no_factor_record_confirms_no_factor(
+    project: Project, report: Path
+) -> None:
+    # An approval recorded on its own (``tether approve``) names no α, so it is not the
+    # approval of a confirmed factor; the factor's own confirmation is.
+    approvals.record_approval(
+        project, step="alpha.confirm", subject=A, by="person", actor="Bea", report=report
+    )
+    assert approvals.find_approval(project.path, "alpha.confirm", A) is None
+    factor = _confirmed(project, report)
+    (_, paired) = _alpha_approvals(project.path)
+    assert approvals.find_approval(project.path, "alpha.confirm", A) == paired
+    assert factor.confirmed_at == paired.timestamp
+
+
 # --- a re-key in another thread (#1770) ---------------------------------------------------------
 
 _KEY_C = parse_filename("Bla_UCKOPSB_T-box_35pM_tRNA_600nM_010.tif").key
