@@ -441,3 +441,60 @@ def test_a_resumed_step_still_refuses_a_project_it_did_not_write(tmp_path: Path,
     with pytest.raises(RequestRefused, match="exists; pass overwrite"):
         deeplasi.run_import(request, resume=True)
     assert out.read_bytes() == held
+
+
+def test_a_kept_reconstruction_fails_when_the_project_is_replaced_meanwhile(
+    tmp_path: Path, monkeypatch
+) -> None:
+    # Another writer replaces the output while a resumed run hashes the movies: the kept
+    # acquisitions are read again at their turn, so none is reported kept (#1778, #1777).
+    folder = _folder(tmp_path, blocked=False)
+    out = tmp_path / "run.tether"
+    request = deeplasi.DeepLasiImportRequest(folder=str(folder), output=str(out))
+    assert deeplasi.run_import(request).n_failed == 0
+    replacement = tmp_path / "replacement.tether"
+    other = tmp_path / "other"
+    other.mkdir()
+    _write_movie(other / f"{_STEM}_020.tif", read_deeplasi_mat(_MAT).n_frames, value=7)
+    shutil.copy(_MAT, other / f"DeepLASI_MAT_export_{_STEM}_020.mat")
+    (only,) = deeplasi.discover_acquisitions(other).acquisitions
+    deeplasi.reconstruct_acquisition(only, replacement, coordinate_source="mat")
+    expected = replacement.read_bytes()
+    real = deeplasi._already_imported
+
+    def found_then_replaced(plan, output):
+        found = real(plan, output)
+        replacement.replace(output)
+        return found
+
+    monkeypatch.setattr(deeplasi, "_already_imported", found_then_replaced)
+    result = deeplasi.run_import(request, resume=True)
+
+    by_key = {a.key: a for a in result.acquisitions}
+    for index in ("010", "011"):
+        entry = by_key[f"{_STEM}_{index}"]
+        assert not entry.ok and not entry.kept
+        assert entry.error.startswith(f"ProjectReplacedError: {out} was replaced")
+    assert by_key[f"{_STEM}_012"].kept  # its own project is untouched
+    assert out.read_bytes() == expected
+
+
+def test_a_project_with_unreadable_movie_rows_is_replaced_as_without_resume(
+    tmp_path: Path,
+) -> None:
+    import h5py  # noqa: PLC0415
+    import numpy as np  # noqa: PLC0415
+
+    folder = _folder(tmp_path, blocked=False, analysis_only=False)
+    out = tmp_path / "run.tether"
+    with h5py.File(out, "w") as store:  # a movies table with no sha256 or movie_id
+        store.create_group("movies").create_dataset(
+            "table", data=np.zeros(1, dtype=[("n_frames", "<i8")])
+        )
+    request = deeplasi.DeepLasiImportRequest(folder=str(folder), output=str(out), overwrite=True)
+
+    result = deeplasi.run_import(request, resume=True)
+
+    assert result.n_failed == 0
+    assert not any(a.kept for a in result.acquisitions)
+    assert len(_keys(out)) == 2 * read_deeplasi_mat(_MAT).n_molecules

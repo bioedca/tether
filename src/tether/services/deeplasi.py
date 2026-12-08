@@ -654,9 +654,9 @@ def _movies_held(project: Path) -> dict[str, str]:
     try:
         with h5py.File(project, "r") as f:
             rows = f["movies"][TABLE][()]
-    except (OSError, KeyError, ValueError):
+        return {text(row["sha256"]).lower(): text(row["movie_id"]) for row in rows}
+    except (OSError, KeyError, ValueError, IndexError, UnicodeError):
         return {}
-    return {text(row["sha256"]).lower(): text(row["movie_id"]) for row in rows}
 
 
 def _analysis_only_held(fileset: AcquisitionFileSet, target: Path) -> bool:
@@ -697,6 +697,29 @@ def _already_imported(plan: list[tuple[AcquisitionFileSet, str]], output: Path) 
     return found
 
 
+def _refuse_lost(fileset: AcquisitionFileSet, mode: str, target: Path, movie_id: str) -> None:
+    """Refuse a kept acquisition that ``target`` no longer holds (#1778, #1777).
+
+    Hashing the movies of a resumed run takes time, and another writer may replace a
+    project meanwhile, so each kept acquisition is read again when its turn comes: a
+    reconstruction's movie must still be in ``target`` by its id, and an analysis-only
+    project must still be the one written from the acquisition's source. Raises
+    [`ProjectReplacedError`][tether.project.batch.ProjectReplacedError], naming the path.
+    """
+    from tether.project.batch import (  # noqa: PLC0415
+        ProjectReplacedError,
+        refuse_replaced_project,
+    )
+
+    if mode == RECONSTRUCT:
+        refuse_replaced_project(target, movie_id)
+    elif not _analysis_only_held(fileset, target):
+        raise ProjectReplacedError(
+            f"{target} was replaced or removed since this run found {fileset.key} in it; "
+            "run the step again to import it"
+        )
+
+
 def run_import(request: DeepLasiImportRequest, *, resume: bool = False) -> DeepLasiImportResult:
     """Discover and import the acquisitions of ``request.folder`` (fail-soft).
 
@@ -715,7 +738,8 @@ def run_import(request: DeepLasiImportRequest, *, resume: bool = False) -> DeepL
     source file. Neither is written again, ``overwrite`` or not, and every other
     acquisition is imported, a reconstruction appended to ``output`` once ``output``
     holds one of them. A project that holds none of them is refused or replaced as
-    without ``resume``.
+    without ``resume``. A kept acquisition is read again when its turn comes, and one
+    that a project replaced since no longer holds fails, naming the path.
     """
     folder = Path(request.folder)
     output = Path(request.output)
@@ -755,8 +779,19 @@ def run_import(request: DeepLasiImportRequest, *, resume: bool = False) -> DeepL
             continue
         target = targets[fileset.key]
         if fileset.key in imported:
-            done.append(
-                ImportedAcquisition(
+            try:
+                _refuse_lost(fileset, mode, target, imported[fileset.key])
+            except Exception as exc:  # noqa: BLE001 - fail-soft, as each import is
+                entry = ImportedAcquisition(
+                    key=fileset.key,
+                    mode=mode,
+                    output=target,
+                    ok=False,
+                    error=f"{type(exc).__name__}: {exc}",
+                    warnings=fileset.warnings,
+                )
+            else:
+                entry = ImportedAcquisition(
                     key=fileset.key,
                     mode=mode,
                     output=target,
@@ -764,7 +799,7 @@ def run_import(request: DeepLasiImportRequest, *, resume: bool = False) -> DeepL
                     kept=True,
                     warnings=fileset.warnings,
                 )
-            )
+            done.append(entry)
             continue
         append = mode == RECONSTRUCT and anchor is not None
         try:
