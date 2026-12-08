@@ -479,9 +479,12 @@ row. It chooses which state's analysis comes back, and does not change the fit o
 > it automatically, so you must pass it.
 
 > **Do not report an E from these functions as absolute E.** Every function that takes
-> `intensity_quantity` computes **apparent** E from the layer that it is handed. Nothing under
-> `tether.analysis` reads `/molecules.alpha` or `/molecules.gamma`. Neither setting therefore gives
-> an efficiency corrected for leakage and γ.
+> `intensity_quantity` computes **apparent** E from the layer that it is handed, with one
+> exception. `population_apparent_e_histogram` and `population_apparent_e_histogram_ci` with
+> `efficiency="corrected"` read `/molecules.alpha` and `/molecules.gamma` and pool corrected E.
+> They refuse `intensity_quantity="raw"`, because corrected E is defined only on the
+> background-subtracted layer. Nothing else under `tether.analysis` reads those columns, so no
+> other setting gives an efficiency corrected for leakage and γ.
 
 | Parameter | Default | Type and unit | Meaning | Set via | Recorded in `.tether` |
 | --- | --- | --- | --- | --- | --- |

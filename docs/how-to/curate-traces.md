@@ -82,7 +82,7 @@ The list on the left holds every molecule. The large panel shows the selected on
 the donor (green), the acceptor (magenta) and their total (gray). Underneath is its apparent
 FRET efficiency (blue).
 
-Once the project's correction is approved, you can select **Corrected E** under the panel.
+Once the project's correction is approved, you can select **Corrected E** above the plots.
 The FRET plot then draws corrected E, and its axis says which E it shows. A molecule with no
 valid correction stays in apparent E, with a note on the FRET plot. Click the box with the
 mouse: it takes no keyboard focus, so Space still accepts the molecule. See
