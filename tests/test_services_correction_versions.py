@@ -140,3 +140,56 @@ def test_a_changed_approved_version_is_named_and_not_applied(project: Project) -
     assert refusal is not None and "correction version 1 do not match" in refusal
     with pytest.raises(RequestRefused, match="do not match their SHA-256"):
         apply_correction(project, by="tester")
+
+
+def test_a_version_removed_between_the_reads_is_refused(
+    project: Project, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A project file replaced just before the version is read is a refusal, not a ``KeyError``.
+
+    The replacement holds no version, as a copy from before the approval would (#1791).
+    """
+    import shutil
+
+    before = project.path.with_name("before.tether")
+    shutil.copy(project.path, before)
+    approve_corrections(project, by="tester")
+    real = cv.read_correction_version
+
+    def replaced_then_read(path, version):  # noqa: ANN001, ANN202
+        shutil.copy(before, path)
+        return real(path, version)
+
+    monkeypatch.setattr(cv, "read_correction_version", replaced_then_read)
+    assert apply_refusal(project.path) == (
+        "the approval froze no correction version that the project holds"
+    )
+
+
+def test_the_approval_preview_builds_no_frozen_version(
+    tmp_path: Path, report: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The preview reads the γ as the approval does, without the frozen documents (#1791)."""
+
+    def no_freeze(*args: object, **kwargs: object) -> None:
+        raise AssertionError("the approval preview built a frozen version")
+
+    proj = _project(tmp_path, report, [A] * 12 + [B] * 3)  # cond-b is below the minimum
+    try:
+        monkeypatch.setattr(cv, "_freeze", no_freeze)
+        refusal = approval_refusal(proj.path)
+        assert refusal is not None and refusal.startswith("each condition needs a finite γ")
+        assert "cond-b None" in refusal
+        monkeypatch.undo()
+    finally:
+        proj.release_lock()
+
+
+def test_the_approval_preview_passes_without_a_frozen_version(
+    project: Project, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def no_freeze(*args: object, **kwargs: object) -> None:
+        raise AssertionError("the approval preview built a frozen version")
+
+    monkeypatch.setattr(cv, "_freeze", no_freeze)
+    assert approval_refusal(project.path) is None

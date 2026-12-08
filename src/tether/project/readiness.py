@@ -625,8 +625,7 @@ def read_project_readiness(path: str | PathLike[str]) -> ProjectReadiness:
         marks = _outstanding(jobs.read_stale_marks(store), recorded)
         changed = _compared(store, recorded)
         reconciliation = reconciliation_counts(store)
-        frozen = correction_versions.read_correction_versions(store)
-        applied = correction_versions.applied_correction_version(store)
+        listing, applied = correction_versions._versions_and_applied(store)
     except (OSError, KeyError, TypeError, ValueError) as exc:
         raise ProjectReadinessError(f"{store}: could not be read ({exc})") from exc
 
@@ -704,10 +703,8 @@ def read_project_readiness(path: str | PathLike[str]) -> ProjectReadiness:
         next_step=_next_step(stage_tuple, stored_jobs),
         reconciliation=reconciliation,
         correction_versions=tuple(
-            VersionStatus(
-                v.version, v.approved_by.by, v.approved_by.name, v.approved_at, v.version == applied
-            )
-            for v in frozen
+            VersionStatus(number, actor.by, actor.name, at, number == applied)
+            for number, actor, at in listing
         ),
         applied_correction_version=applied,
     )
