@@ -4818,7 +4818,9 @@ class TetherShell:
         idealization-import option; the same path threads through preview and apply.
         The apply is bound to the previewed report, so an SMD or model file saved again
         while the prompt is open fails the commit with a message naming the file, and
-        nothing is written (#1775).
+        nothing is written (#1775). When the window and class write after an imported
+        model is refused or fails, the message names the model that stays in the project;
+        the same import again keeps that model and writes the rest (#1776).
         """
         from tether.gui.reconcile import ReconcileDialog
 
@@ -4865,6 +4867,12 @@ class TetherShell:
             applied = self._handoff.apply(
                 smd_path, decision, model_path=model_path, previewed=report
             )
+        except handoff_service.PartialReturnLeg as exc:
+            # The model landed: refresh what reads it, and say what was not written.
+            self._queue_readiness_refresh()
+            self._queue_states_refresh()
+            self._status(f"Return-leg import incomplete: {exc}")
+            return None
         except Exception as exc:  # noqa: BLE001 - keep the GUI alive, report the cause
             self._status(f"Return-leg import failed: {exc}")
             return None
@@ -7310,6 +7318,8 @@ def _applied_summary(applied: AppliedReconcile) -> str:
     parts: list[str] = []
     if applied.idealization_written is not None:
         parts.append(f"imported model /idealization/{applied.idealization_written}")
+    if applied.idealization_kept is not None:
+        parts.append(f"kept model /idealization/{applied.idealization_kept}, already imported")
     if applied.windows_applied:
         parts.append(f"{len(applied.windows_applied)} window(s)")
     if applied.classes_applied:

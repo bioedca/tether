@@ -49,6 +49,7 @@ __all__ = [
     "ALL",
     "HandOffRequest",
     "HandOffResult",
+    "PartialReturnLeg",
     "ReturnLegRequest",
     "ReturnLegResult",
     "apply_return_leg",
@@ -62,6 +63,21 @@ __all__ = [
 #: [`ReturnLegRequest.classes`][]. A ``molecule_id`` is ``mol-`` and a hex string, so it is
 #: never this word.
 ALL = "all"
+
+
+class PartialReturnLeg(CommandFailed):
+    """An apply wrote its model, then could not write the window and class changes.
+
+    [`apply_return_leg`][] raises it for the core's
+    [`ReturnLegIncomplete`][tether.project.handoff.ReturnLegIncomplete], which it chains
+    as ``__cause__``. ``applied`` is what the project holds from the apply: it names the
+    model, and its window and class lists are empty. The same apply again keeps the
+    model, since it is identical, and writes the rest (#1776).
+    """
+
+    def __init__(self, message: str, applied: AppliedReconcile) -> None:
+        super().__init__(message)
+        self.applied = applied
 
 
 def hand_off(
@@ -129,7 +145,9 @@ def apply_return_leg(
     """Write the changes of the return leg ``smd_path`` that a person accepted.
 
     This is [`apply_reconcile`][tether.project.handoff.apply_reconcile], with its
-    arguments and errors. Pass the report the person accepted from as ``previewed``:
+    arguments and errors, but one: when the window and class write after the model fails,
+    [`PartialReturnLeg`][] is raised and names the model that stays in the project
+    (#1776). Pass the report the person accepted from as ``previewed``:
     the write is then bound to it, and an SMD or model file rewritten since, or a
     window change that now reads otherwise, is refused with
     [`ReturnLegChanged`][tether.project.handoff.ReturnLegChanged] (#1775).
@@ -141,7 +159,7 @@ def apply_return_leg(
     project. Given a path, the core takes the writer lock for the write.
     """
     from tether.project.core import Project as _Project  # noqa: PLC0415
-    from tether.project.handoff import apply_reconcile  # noqa: PLC0415
+    from tether.project.handoff import ReturnLegIncomplete, apply_reconcile  # noqa: PLC0415
 
     kwargs = {
         "model_path": model_path,
@@ -153,9 +171,12 @@ def apply_return_leg(
         "overwrite": overwrite,
         "previewed": previewed,
     }
-    if isinstance(project, _Project):
-        return project.apply_reconcile(smd_path, require_held_lock=True, **kwargs)
-    return apply_reconcile(project, smd_path, **kwargs)
+    try:
+        if isinstance(project, _Project):
+            return project.apply_reconcile(smd_path, require_held_lock=True, **kwargs)
+        return apply_reconcile(project, smd_path, **kwargs)
+    except ReturnLegIncomplete as exc:
+        raise PartialReturnLeg(str(exc), exc.applied) from exc
 
 
 # --- the registered commands (#1704) ----------------------------------------------------
@@ -241,9 +262,10 @@ class ReturnLegRequest(Request):
     class change of each in ``classes`` (the word [`ALL`][] names every change of its
     kind), and with ``idealization`` the model of ``model`` as the new idealization
     ``model_name`` (``None`` is ``tmaven-import``). A name the project already holds is
-    refused, as the application refuses it. A ``molecule_id`` with no change of that kind
-    in the return leg is refused, since the application offers only the changes it
-    shows.
+    refused, as the application refuses it, unless it holds this same model: that model
+    is kept, so the request can be run again after a write that failed (#1776). A
+    ``molecule_id`` with no change of that kind in the return leg is refused, since the
+    application offers only the changes it shows.
     """
 
     COMMAND: ClassVar[str] = "return-leg"
@@ -350,10 +372,15 @@ def run_return_leg(request: ReturnLegRequest) -> ReturnLegResult:
     lock over. The write is bound to the report read under the lock, the one the named
     ``molecule_id`` values were checked against: an SMD or model file rewritten after
     that read, which the lock does not cover, is refused and nothing is written (#1775).
-    An idealization written before a later write is refused stays in the project.
+
+    A model the project already holds under ``model_name`` is refused before any write
+    when it differs from the model of ``model``, and kept when it is identical. So when
+    the window and class write after the model is refused or fails, the command fails
+    naming the model that stays in the project, and the same request again keeps that
+    model and writes the rest (#1776).
     """
     from tether.project.core import Project  # noqa: PLC0415
-    from tether.project.handoff import ReturnLegChanged  # noqa: PLC0415
+    from tether.project.handoff import IdealizationExists, ReturnLegChanged  # noqa: PLC0415
     from tether.project.lock import LockError  # noqa: PLC0415
 
     _check_return_leg(request)
@@ -387,11 +414,6 @@ def run_return_leg(request: ReturnLegRequest) -> ReturnLegResult:
                 f"cannot read the return leg {request.smd}: {_reason(exc)}"
             ) from exc
         _refuse_unknown_ids(report, windows, classes)
-        if request.idealization and report.model_name in project.list_idealizations():
-            raise RequestRefused(
-                f"{request.project} already has the model {report.model_name!r}; "
-                "name another with model_name"
-            )
         try:
             applied = apply_return_leg(
                 project,
@@ -404,6 +426,12 @@ def run_return_leg(request: ReturnLegRequest) -> ReturnLegResult:
             )
         except ReturnLegChanged as exc:
             raise RequestRefused(str(exc)) from exc
+        except IdealizationExists as exc:
+            # Raised before any write, for another model under the name (#1776).
+            raise RequestRefused(
+                f"{request.project} already has the model {report.model_name!r}, and it "
+                "differs from this one; name another with model_name"
+            ) from exc
         except (KeyError, LockError, OSError, ValueError) as exc:
             raise CommandFailed(_reason(exc)) from exc
     finally:

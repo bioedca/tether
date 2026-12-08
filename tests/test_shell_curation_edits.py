@@ -532,6 +532,108 @@ def test_a_return_leg_saved_again_while_the_prompt_is_open_is_refused(
     assert [_window(project, key) for key in keys] == [(10, 50)] * 3
 
 
+def _return_leg_with_model(shell, tmp_path):
+    """Hand the loaded project off, then save it back with two window edits and a model."""
+    from test_handoff import _write_tmaven_model
+    from tether.idealize.smd import read_smd, write_smd
+
+    outbound, returned = tmp_path / "outbound.hdf5", tmp_path / "return.hdf5"
+    assert shell.hand_off_to_tmaven(outbound) is not None, shell.status_message
+    smd = read_smd(outbound)
+    write_smd(
+        returned,
+        smd.raw,
+        source_names=smd.source_names,
+        source_index=smd.source_index,
+        classes=smd.classes,
+        pre_list=[5, 12, 10],
+        post_list=[30, 44, 50],
+    )
+    means = np.array([0.3, 0.7])
+    model = _write_tmaven_model(
+        tmp_path / "model.hdf5",
+        idealized=np.full((3, N_FRAMES), means[0]),
+        means=means,
+        model_type="vb Consensus HMM",
+    )
+    return returned, model
+
+
+def _accept_all(monkeypatch) -> None:
+    from tether.gui.reconcile import ReconcileDialog
+
+    def accept_changes(dialog):
+        dialog.select_all()
+        return dialog.decision()
+
+    monkeypatch.setattr(ReconcileDialog, "exec", accept_changes)
+
+
+def test_a_return_leg_whose_window_write_is_refused_names_the_imported_model(
+    shell, tmp_path, monkeypatch
+) -> None:
+    """#1776: a writer takes the lock over between the model write and the window write."""
+    from tether.project import handoff as core
+    from tether.project import lock
+    from tether.project.idealize import list_idealizations
+
+    project, keys = _loaded(shell, tmp_path, windows=[(10, 50)] * 3)
+    returned, model = _return_leg_with_model(shell, tmp_path)
+    _accept_all(monkeypatch)
+    real_import = core._import_model
+    other = lock.LockIdentity(host="OTHER-HOST", user="other", pid=999)
+
+    def import_then_steal(*args, **kwargs):
+        result = real_import(*args, **kwargs)
+        assert lock.release(project.path, lock.acquire(project.path, identity=other, steal=True))
+        return result
+
+    monkeypatch.setattr(core, "_import_model", import_then_steal)
+
+    assert shell.import_return_leg(returned, model_path=model) is None
+    assert shell.status_message.startswith("Return-leg import incomplete:")
+    assert "the idealization 'tmaven-import' is in the project" in shell.status_message
+    assert "window and class changes were not written" in shell.status_message
+    assert list_idealizations(project) == ["tmaven-import"]
+    assert [_window(project, key) for key in keys] == [(10, 50)] * 3
+
+
+def test_a_return_leg_import_run_again_after_a_failed_window_write_completes(
+    shell, tmp_path, monkeypatch
+) -> None:
+    """#1776: the same import again keeps the model it wrote and writes the windows."""
+    from tether.project import handoff as core
+    from tether.project.idealize import list_idealizations
+
+    project, keys = _loaded(shell, tmp_path, windows=[(10, 50)] * 3)
+    returned, model = _return_leg_with_model(shell, tmp_path)
+    _accept_all(monkeypatch)
+    real_commit = core._commit_store_edits
+    calls = []
+
+    def fail_once(*args, **kwargs):
+        calls.append(1)
+        if len(calls) == 1:
+            raise OSError("disk full")
+        return real_commit(*args, **kwargs)
+
+    monkeypatch.setattr(core, "_commit_store_edits", fail_once)
+
+    assert shell.import_return_leg(returned, model_path=model) is None
+    assert "Return-leg import incomplete:" in shell.status_message
+    assert "disk full" in shell.status_message
+    assert [_window(project, key) for key in keys] == [(10, 50)] * 3
+
+    applied = shell.import_return_leg(returned, model_path=model)
+    assert applied is not None, shell.status_message
+    assert applied.idealization_kept == "tmaven-import"
+    assert applied.idealization_written is None
+    assert "kept model /idealization/tmaven-import, already imported" in shell.status_message
+    assert "2 window(s)" in shell.status_message
+    assert list_idealizations(project) == ["tmaven-import"]
+    assert [_window(project, key) for key in keys] == [(5, 30), (12, 44), (10, 50)]
+
+
 def test_a_saved_window_whose_reread_fails_is_reported_as_saved(
     shell, qtbot, tmp_path, monkeypatch
 ) -> None:
