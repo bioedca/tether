@@ -81,14 +81,17 @@ that start, also one that withheld α. Such a project can have a missing factor,
 edge from GAMMA_REVIEW to BLEEDTHROUGH_REQUIRED. The guards of
 [`send_event`][tether.project.correction_states.send_event] read the values that the caller
 passes, not this record (ADR-0131 §2): *confirm bleedthrough factor* sent by another caller,
-and *approve*, whose guard is γ alone, do not read it (#1761). An approval that writes a
-correction version holding the factor records is #929.
+and *approve*, whose guard is γ alone, do not read it (#1761). An approval freezes the latest
+record of each condition in its correction version
+([`tether.project.correction_versions`][], #929).
 
 The record does not apply a factor and changes no formula. ``/molecules.alpha`` keeps the value
 that the leakage pass or a manual override gave it, and the leakage correction of PRD
-Appendix B.2, ``I_A,corr = I_A* − α·I_D*``, is unchanged; a frozen correction version applies
-the records (#929). The symbol is Tether's α of Appendix B.1: MASH-FRET calls it ``bt`` and
-Deep-LASI ``β``.
+Appendix B.2, ``I_A,corr = I_A* − α·I_D*``, is unchanged. A frozen correction version applies
+the α each molecule carries at the approval and freezes the latest record beside it (#929),
+which is not its source and can hold another α. The α that γ was measured with is the
+``alpha`` of each γ contributor row, which an α override after the γ pass does not change. The
+symbol is Tether's α of Appendix B.1: MASH-FRET calls it ``bt`` and Deep-LASI ``β``.
 
 ``/settings/leakage_factors`` is a lazily created, append-only compound dataset under the
 frozen ``/settings`` container, as ``/settings/approvals`` is (ADR-0126), so ``SCHEMA_VERSION``

@@ -2203,6 +2203,14 @@ The corrections stage also names the correction state of the project
 `APPARENT_REVIEW`, `BLEEDTHROUGH_REQUIRED`, `GAMMA_REVIEW`, `CALIBRATION_BLOCKED`,
 `CALIBRATION_APPROVED`, `CORRECTED_REVIEW`, `ANALYSIS_READY` and `CALIBRATION_STALE`.
 
+The output also lists the frozen correction versions of the project. An approval of the factors
+makes each version, and no version is changed or deleted
+([the correction versions](reference/tether-format.md#correction-versions)). Each line names who
+approved the version and when. The line of the version that made the corrected E ends in
+`(applied)`. A correction pass run after it writes no version, so then no version is applied.
+No version is applied either once the molecules no longer carry it, as after a new γ pass or a
+new trace generation.
+
 **How the next step is chosen.** Tether looks for these, in this order:
 
 1. a failed or interrupted job to try again, unless a job of the same command finished
@@ -2247,6 +2255,7 @@ out/movie_010.tether
   Deposit
     deposit: not available in this version (#956)
   new trace generations: 1 movie(s), 198 carried (12 waiting for confirmation), 16 new, 9 lost
+  correction versions: none
   stale: 1
     fit vbconhmm: 3 of 184 molecules changed since the fit (their traces, window or correction factors)
   jobs: none
@@ -2296,6 +2305,13 @@ version when it renames or removes a key, or changes the meaning of a value.
 | `reconciliation.new` | the molecules of the active generation with no partner in the previous one |
 | `reconciliation.lost` | the molecules of the previous generation with no partner in the active one |
 | `reconciliation.waiting` | the carried molecules that wait for a person to confirm them |
+| `correction_versions` | one entry for each frozen correction version, oldest first |
+| `correction_versions[].version` | the number of the version: `1`, `2`, … |
+| `correction_versions[].by` | `person` or `policy` |
+| `correction_versions[].approved_by` | the person's name, or the policy text |
+| `correction_versions[].approved_at` | when the version was approved, an ISO-8601 UTC time |
+| `correction_versions[].applied` | `true` for the version that made the corrected E |
+| `applied_correction_version` | the number of the version that made the corrected E, or `null` |
 
 ## `tether idealize`
 

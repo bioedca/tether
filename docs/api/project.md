@@ -33,6 +33,8 @@ It needs no write access to `bioedca/tether`.
 
 ::: tether.project.correction_states
 
+::: tether.project.correction_versions
+
 ::: tether.project.deep_dataset
 
 ::: tether.project.dependency_graph

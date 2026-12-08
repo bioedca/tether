@@ -2291,6 +2291,17 @@ def _format_readiness(r: ProjectReadiness) -> str:
             f"  new trace generations: {counts.movies} movie(s), {counts.carried} carried "
             f"({counts.waiting} waiting for confirmation), {counts.new} new, {counts.lost} lost"
         )
+    if r.correction_versions:
+        applied = r.applied_correction_version
+        named = f"version {applied} applied" if applied is not None else "none applied"
+        lines.append(f"  correction versions: {len(r.correction_versions)} ({named})")
+        for v in r.correction_versions:
+            mark = " (applied)" if v.applied else ""
+            lines.append(
+                f"    version {v.version}: approved by {v.approved_by}, {v.approved_at}{mark}"
+            )
+    else:
+        lines.append("  correction versions: none")
     if r.stale:
         lines.append(f"  stale: {len(r.stale)}")
         lines.extend(f"    {s.item}: {s.reason}" for s in r.stale)
