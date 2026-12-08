@@ -48,7 +48,6 @@ from tether.services.base import (
     request_to_mapping,
 )
 from tether.services.batch import BatchRequest, BatchResult
-from tether.services.extract import ExtractRequest
 
 __all__ = [
     "APPROVAL_STEPS",
@@ -529,7 +528,8 @@ def stopped_recipe(
 
 
 def _project_of(request: Request) -> str | None:
-    if isinstance(request, ExtractRequest) and request.count_only:
+    """Return the project the step's request writes, or ``None`` when it writes none."""
+    if not request.writes_project():
         return None
     field = request.PROJECT_FIELD
     value = getattr(request, field) if field else None

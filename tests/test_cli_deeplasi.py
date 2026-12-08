@@ -172,6 +172,38 @@ def test_a_failed_acquisition_is_reported_and_the_rest_imported(tmp_path: Path, 
     assert len(_keys(out)) == read_deeplasi_mat(_MAT).n_molecules
 
 
+def test_a_project_replaced_between_acquisitions_takes_no_append(
+    tmp_path: Path, capsys, monkeypatch
+) -> None:
+    # #1777: each append takes the writer lock again, so another writer may replace the
+    # project between two acquisitions; the run refuses to append to the replacement.
+    from tether.project import lock  # noqa: PLC0415
+
+    folder = _folder(tmp_path, blocked=False, analysis_only=False)
+    out = tmp_path / "run.tether"
+    replacement = tmp_path / "replacement.tether"
+    other = deeplasi.discover_acquisitions(folder).acquisitions[0]
+    deeplasi.reconstruct_acquisition(other, replacement, coordinate_source="mat")
+    expected = replacement.read_bytes()
+    real_append = deeplasi.append_acquisition
+
+    def replace_then_append(fileset, target, **kwargs):
+        with lock.publish_lock(target) as guard:
+            guard()
+            replacement.replace(target)
+        return real_append(fileset, target, **kwargs)
+
+    monkeypatch.setattr(deeplasi, "append_acquisition", replace_then_append)
+
+    assert main(["deeplasi-import", str(folder), "-o", str(out)]) == 1
+
+    captured = capsys.readouterr()
+    assert f"  {_STEM}_010: reconstructed into {out}" in captured.out
+    assert f"  {_STEM}_011: failed: ProjectReplacedError: {out} was replaced" in captured.out
+    assert "1 acquisition(s) failed to import" in captured.err
+    assert out.read_bytes() == expected  # the replacement took no acquisition
+
+
 def test_a_project_that_exists_is_refused_unless_overwrite(tmp_path: Path, capsys) -> None:
     folder = _folder(tmp_path, blocked=False, analysis_only=False)
     out = tmp_path / "run.tether"

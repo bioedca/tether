@@ -87,6 +87,8 @@ __all__ = [
     "BatchLog",
     "BatchProgress",
     "TextProgress",
+    "ProjectReplacedError",
+    "refuse_replaced_project",
     "run_batch",
     "run_batch_into",
 ]
@@ -1993,6 +1995,56 @@ def _do_idealize(
 # --- Every movie into one project (--into, #1151) ----------------------------
 
 
+class ProjectReplacedError(RuntimeError):
+    """The project at a run's path is no longer the one the run wrote into (#1777).
+
+    Raised by [`refuse_replaced_project`][] when a run that puts several movies into one
+    project finds, before its next append, that the file at the path no longer holds a
+    movie the run itself put there or found there: another writer replaced the project,
+    or removed it, between two of the run's writes.
+    """
+
+
+def refuse_replaced_project(project: Path, movie_id: str) -> None:
+    """Refuse ``project`` unless it still holds the movie ``movie_id`` (#1777).
+
+    A run that writes several movies into one project (``tether batch --into``,
+    ``tether deeplasi-import``, the Deep-LASI wizard's one-project layout) takes the
+    project's writer lock again for each append, so another authorized writer may
+    replace the file between two of them. Each publish replaces the file, so its inode
+    cannot tell the run's own project from a replacement; a movie id can, because each
+    is drawn at random when the movie is first written. ``movie_id`` is the first
+    movie the run put into ``project`` or found in it. The caller holds the writer lock,
+    so the answer holds until the append publishes.
+
+    Raises
+    ------
+    ProjectReplacedError
+        If ``project`` is not there, or holds no movie ``movie_id``. The message names
+        the path.
+    """
+    if not os.path.lexists(project):
+        raise ProjectReplacedError(
+            f"{project} is no longer there; this run wrote movie {movie_id!r} into it, "
+            "so nothing more is appended"
+        )
+    if not _holds_movie(project, movie_id):
+        raise ProjectReplacedError(
+            f"{project} was replaced by another project since this run wrote movie "
+            f"{movie_id!r} into it; nothing is appended to the replacement"
+        )
+
+
+def _holds_movie(project: Path, movie_id: str) -> bool:
+    """Whether ``project``'s ``/movies`` table holds a movie with the id ``movie_id``."""
+    import h5py  # noqa: PLC0415
+
+    from tether.io.schema import TABLE  # noqa: PLC0415
+
+    with h5py.File(project, "r") as f:
+        return movie_id in {_as_text(v) for v in f["movies"][TABLE]["movie_id"]}
+
+
 def run_batch_into(
     jobs: Sequence[MovieJob],
     project: str | Path,
@@ -2108,6 +2160,9 @@ def run_batch_into(
         donor_sides: list[dict[str, Any] | None] = []
         stamp_safe = True
         total = len(jobs)
+        # The first movie this run put into the project or found there: each later append
+        # refuses a project that no longer holds it (#1777).
+        anchor: str | None = None
         for index, job in enumerate(jobs, start=1):
             if progress is not None:
                 with contextlib.suppress(Exception):
@@ -2123,8 +2178,10 @@ def run_batch_into(
                     options=extract_options,
                     create=_extract,
                     append=_append,
+                    anchor=anchor,
                 )
                 stamp_safe = stamp_safe and rec.canonical_write_safe
+                anchor = anchor if anchor is not None else movie_id
             except Exception as exc:  # a log-sink / infra failure must not kill the queue
                 _safe_event(
                     log, movie=job.label, stage="batch", status=STATUS_FAILED, error=str(exc)
@@ -2167,6 +2224,7 @@ def run_batch_into(
             run_idealize=_idealize,
             stamp_provenance=stamp_provenance,
             stamp_safe=stamp_safe,
+            anchor=anchor,
         )
         results = [
             MovieResult(job=rec.job, stages=dict(rec.stages), donor_side=donor_side)
@@ -2192,6 +2250,7 @@ def _finish_project(
     run_idealize: Callable[..., Any],
     stamp_provenance: bool,
     stamp_safe: bool,
+    anchor: str | None = None,
 ) -> None:
     """Run the project's correct and idealize stages and stamp it, under its writer lock.
 
@@ -2230,6 +2289,7 @@ def _finish_project(
                 correct=correct,
                 run_idealize=run_idealize,
                 ownership_guard=guard,
+                anchor=anchor,
             )
             if outcome is not None and stamp_safe and guard is not None:
                 project_stages, covered = outcome
@@ -2281,10 +2341,14 @@ def _do_append(
     options: Any,
     create: Callable[..., Any],
     append: Callable[..., Any],
+    anchor: str | None = None,
 ) -> str | None:
     """Run (or skip) one movie's extract stage into ``project``; return its ``movie_id``.
 
-    ``None`` means the movie is not in the project (its extract stage failed).
+    ``None`` means the movie is not in the project (its extract stage failed). ``anchor``
+    is the first movie the run put into the project or found there; once it is set the
+    project is never created again, and a skip, or the append under the writer lock,
+    refuses a project that no longer holds it ([`refuse_replaced_project`][], #1777).
     """
     refused = _refused_reader(job)  # before the project is read, as in _do_extract
     if refused is not None:
@@ -2299,9 +2363,16 @@ def _do_append(
     # does not wait on an open app session; the append reads it again under the lock.
     existing = _read_movie_match(project, job.movie_path, job.acceptor_path)
     if existing is not None:
+        if anchor is not None:
+            # A replacement may hold this movie too; it is not the run's project (#1777).
+            try:
+                refuse_replaced_project(project, anchor)
+            except Exception as exc:
+                rec.record(STAGE_EXTRACT, STATUS_FAILED, error=str(exc))
+                return None
         return _skip_present(rec, project, existing)
     refuse = policy == POLICY_FAIL
-    creating = not os.path.lexists(project)
+    creating = anchor is None and not os.path.lexists(project)
     try:
         if creating:
             # A new path is published only while it is still absent, so no lock is
@@ -2325,6 +2396,8 @@ def _do_append(
                 # The append itself marks the project stages unfinished, in the publish
                 # that adds the movie (#1243).
                 guard()
+                if anchor is not None:
+                    refuse_replaced_project(project, anchor)
                 _assert_output_not_newer(project)
                 existing = _read_movie_match(project, job.movie_path, job.acceptor_path)
                 if existing is None:
@@ -2461,6 +2534,7 @@ def _project_stages(
     correct: Callable[..., str],
     run_idealize: Callable[..., Any],
     ownership_guard: Callable[[], None] | None = None,
+    anchor: str | None = None,
 ) -> tuple[dict[str, StageResult], dict[str, str]] | None:
     """Correct and idealize ``project`` once, and give each movie's recorder the outcome.
 
@@ -2470,7 +2544,10 @@ def _project_stages(
     keeps the plain checkpoint, so a curated project that gains no movie is not
     recomputed. A correction that ran makes the stored model stale too. A movie of the
     run that the locked project no longer holds (another writer replaced the file) has
-    both stages ``blocked`` rather than the project's results (#1243).
+    both stages ``blocked`` rather than the project's results (#1243). So does every
+    movie of the run when the locked project no longer holds ``anchor``, the first movie
+    the run put into it or found there: the whole project was replaced, so a movie it
+    holds by content belongs to another project (#1777).
 
     ``ownership_guard`` checks the project's writer lock, which the caller holds for
     the whole call; both runners carry it to their writes.
@@ -2497,6 +2574,8 @@ def _project_stages(
             for r in extracted
             if r.movie_sha256 is not None and r.movie_sha256 not in contents
         }
+        if anchor is not None and not _holds_movie(project, anchor):
+            gone = {id(r) for r in extracted}
     in_project = [r for r in extracted if id(r) not in gone]
     members = {id(r) for r in in_project}
     for rec in recorders:

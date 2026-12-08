@@ -64,6 +64,11 @@ PAGES_OK = {
 }
 GENERATOR_TODAY = "mkdocs-1.6.1, mkdocs-material-9.7.7"
 GENERATOR_BUMPED = "mkdocs-1.7.0, mkdocs-material-9.9.9"
+#: The tag of a Zensical build: zensical 0.1.4, the version ADR-0161 names (#1546).
+GENERATOR_ZENSICAL = "zensical-0.1.4"
+GENERATOR_ZENSICAL_BUMPED = "zensical-0.2.0"
+#: The generator tag of each generator that may build ``/latest/``, today's version first.
+SITE_GENERATOR_TAGS = (GENERATOR_TODAY, GENERATOR_ZENSICAL)
 PRIVACY_PAGE = b"<html><body>Privacy</body></html>"
 VERSIONS_OK = b'[{"version":"dev","title":"dev","aliases":["latest"]}]'
 JEKYLL_ROOT = (
@@ -204,20 +209,49 @@ def test_a_rate_limited_403_is_not_diagnosed_as_a_permission(limited: R) -> None
     )
 
 
-@pytest.mark.parametrize("generator", [GENERATOR_TODAY, GENERATOR_BUMPED])
-def test_latest_matches_the_material_generator_by_name_not_version(generator: str) -> None:
+def test_the_site_generators_are_material_for_mkdocs_and_zensical() -> None:
+    assert guard.SITE_GENERATORS == ("mkdocs-material", "zensical")
+
+
+@pytest.mark.parametrize(
+    "generator", [GENERATOR_TODAY, GENERATOR_BUMPED, GENERATOR_ZENSICAL, GENERATOR_ZENSICAL_BUMPED]
+)
+def test_latest_matches_each_site_generator_by_name_not_version(generator: str) -> None:
     assert guard.check_latest(_latest(generator), 1) == []
 
 
 @pytest.mark.parametrize(
-    ("page", "named"),
+    ("tag", "names"),
     [
-        (_latest(generator=None), "generator"),
-        (_latest(nav=False), "md-nav"),
-        (_latest(search=False), "md-search"),
+        (GENERATOR_TODAY, ["mkdocs", "mkdocs-material"]),
+        (GENERATOR_ZENSICAL, ["zensical"]),
+        ("mkdocs-material-9.5.0+insiders-4.53.0", ["mkdocs-material"]),
+        ("Zensical-0.1.4", ["zensical"]),
+        ("Jekyll v3.10.0", []),
+        ("not-zensical-1.0", ["not-zensical"]),
     ],
 )
-def test_latest_fails_without_each_material_marker(page: R, named: str) -> None:
+def test_a_generator_tag_gives_its_names_without_versions(tag: str, names: list[str]) -> None:
+    assert guard.generator_names(tag) == names
+
+
+@pytest.mark.parametrize(
+    "generator", ["Jekyll v3.10.0", "mkdocs-1.6.1", "not-zensical-1.0", "mkdocs-materialish-1.0"]
+)
+def test_latest_fails_with_the_generator_tag_of_another_site(generator: str) -> None:
+    problems = guard.check_latest(_latest(generator), 1)
+    assert len(problems) == 1 and "generator" in problems[0], problems
+    assert "mkdocs-material or zensical" in problems[0] and guard.LATEST_URL in problems[0]
+
+
+@pytest.mark.parametrize("generator", SITE_GENERATOR_TAGS)
+@pytest.mark.parametrize("named", ["generator", "md-nav", "md-search"])
+def test_latest_fails_without_each_site_marker(generator: str, named: str) -> None:
+    page = _latest(
+        generator=None if named == "generator" else generator,
+        nav=named != "md-nav",
+        search=named != "md-search",
+    )
     problems = guard.check_latest(page, 1)
     assert len(problems) == 1 and named in problems[0] and guard.LATEST_URL in problems[0]
 

@@ -117,7 +117,17 @@ def _tether_commands() -> list[tuple[str, list[str]]]:
 
 
 #: The ``tether`` commands the how-to pages show.
-_SHOWN_COMMANDS = {"extract", "batch", "idealize", "export", "info", "run", "approve", "apertures"}
+_SHOWN_COMMANDS = {
+    "extract",
+    "batch",
+    "idealize",
+    "export",
+    "info",
+    "run",
+    "approve",
+    "apertures",
+    "label",
+}
 
 
 def test_the_pages_show_tether_commands() -> None:

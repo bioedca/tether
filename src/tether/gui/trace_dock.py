@@ -35,6 +35,9 @@ shown so a stale path never bleeds onto the next molecule. Its states were fitte
 apparent E, so it is hidden while the panel shows corrected E, and the note says so
 ([`IDEALIZATION_HIDDEN_TEXT`][]). tMAVEN visual-parity
 of this plot is verified with the M6 seven-plot gallery (§10), not in this PR.
+Under the plots, the [`reject_reason`][tether.gui.trace_dock.TraceDock.reject_reason] row
+shows the reason of the shown molecule's reject and lets the curator choose another (#1496,
+[`tether.gui.reject_reason`][]).
 
 **Segmentation** (#364). The dock shades the frames outside the stored analysis window on both
 time-series panels, in a neutral grey ([`OUTSIDE_WINDOW_TEXT`][]), so the frames the analysis
@@ -80,6 +83,7 @@ if TYPE_CHECKING:
     from pyqtgraph.Qt import QtWidgets
 
     from tether.analysis.crosscorr import CrossCorrelation
+    from tether.gui.reject_reason import RejectReasonPanel
 
 __all__ = [
     "ANALYSIS_WINDOW_TEXT",
@@ -605,6 +609,13 @@ class TraceDock:
         self._graphics = pg.GraphicsLayoutWidget()
         vbox.addWidget(self._graphics)
 
+        # The reason of the shown molecule's reject, and the control that chooses another
+        # (#1496). The shell fills it and runs the write.
+        from tether.gui.reject_reason import RejectReasonPanel
+
+        self._reject_reason = RejectReasonPanel()
+        vbox.addWidget(self._reject_reason.widget)
+
         # --- row 0: intensity time-series + its marginal ---------------------
         self._intensity_plot = self._graphics.addPlot(row=0, col=0)
         self._intensity_plot.setLabel("left", "Intensity", units="a.u.")
@@ -825,6 +836,11 @@ class TraceDock:
     def graphics(self) -> pg.GraphicsLayoutWidget:
         """The underlying ``pyqtgraph.GraphicsLayoutWidget``."""
         return self._graphics
+
+    @property
+    def reject_reason(self) -> RejectReasonPanel:
+        """The row under the plots that shows and chooses the reject reason (#1496)."""
+        return self._reject_reason
 
     @property
     def time_checkbox(self) -> QtWidgets.QCheckBox:
@@ -1107,6 +1123,8 @@ class TraceDock:
         # A new molecule invalidates any prior idealization overlay (_render below
         # hides it via _render_idealization); a finished project fit repopulates it.
         self._idealized = None
+        # The reason row showed the previous molecule; the shell shows this one's.
+        self._reject_reason.clear()
         self._window = trace.analysis_window
         self._calibration = trace.calibration_window
         # The cross-correlation depends only on the trace, so it is computed once
@@ -1305,8 +1323,9 @@ class TraceDock:
         self._render()
 
     def clear(self) -> None:
-        """Remove the current trace and blank every curve/histogram."""
+        """Remove the current trace and blank every curve/histogram and the reason row."""
         self._trace = None
+        self._reject_reason.clear()
         self._idealized = None
         self._window = None
         self._calibration = None
@@ -1711,6 +1730,7 @@ class TraceDock:
         theme.unsubscribe(self.apply_theme)
         self._cursor_callbacks.clear()
         self._efficiency_callbacks.clear()
+        self._reject_reason.disconnect_apply()
         self._widget.close()
 
     def __enter__(self) -> TraceDock:

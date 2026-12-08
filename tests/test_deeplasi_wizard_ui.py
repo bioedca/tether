@@ -803,3 +803,52 @@ def test_the_real_executor_writes_one_project_by_default(qapp, qtbot, tmp_path) 
     assert sorted(p.name for p in out.glob("*.tether")) == [DEFAULT_PROJECT_NAME]
     with h5py.File(pooled, "r") as f:
         assert f["movies"]["table"].shape == (2,)
+
+
+def test_a_one_project_replaced_mid_run_shows_the_refusal(
+    qapp, qtbot, tmp_path, monkeypatch
+) -> None:
+    # #1777: another writer replaces the one project between two acquisitions; the
+    # wizard's real executor appends nothing to the replacement and the report says why.
+    pytest.importorskip("h5py")
+    pytest.importorskip("tifffile")
+
+    from test_deeplasi_executor import _plan, _recon  # noqa: PLC2701
+    from tether.gui.deeplasi_executor import execute_plan
+    from tether.gui.deeplasi_wizard import DEFAULT_PROJECT_NAME, DeepLasiWizard
+    from tether.project import lock
+    from tether.services import deeplasi as deeplasi_service
+
+    filesets = [_recon(tmp_path, f"cond_01{i}", i).fileset for i in range(2)]
+    replacement = tmp_path / "replacement.tether"
+    assert execute_plan(_plan(_recon(tmp_path, "other", 7)), tmp_path / "other").ok
+    (tmp_path / "other" / "other.tether").replace(replacement)
+    expected = replacement.read_bytes()
+    real_append = deeplasi_service.append_acquisition
+
+    def replace_then_append(fileset, target, **kwargs):
+        with lock.publish_lock(target) as guard:
+            guard()
+            replacement.replace(target)
+        return real_append(fileset, target, **kwargs)
+
+    monkeypatch.setattr(deeplasi_service, "append_acquisition", replace_then_append)
+    dlg = _dialog(qtbot, wizard=DeepLasiWizard(_discovery(*filesets)))  # the real executor
+    out = tmp_path / "out"
+    dlg.set_output_dir(out)
+
+    report = dlg.run()
+
+    pooled = out / DEFAULT_PROJECT_NAME
+    assert report is not None
+    assert [e.ok for e in report.executed] == [True, False]
+    table = _report_table(dlg)
+    assert _cells(table, 1)[:3] == [
+        "cond_011",
+        "reconstruct",
+        f"Failed · ProjectReplacedError: {pooled} was replaced by another project since this "
+        f"run wrote movie {report.executed[0].reconstruct.movie_id!r} into it; nothing is "
+        "appended to the replacement",
+    ]
+    assert "1 failed" in _shown_text(dlg)
+    assert pooled.read_bytes() == expected  # the replacement took no acquisition

@@ -12,6 +12,7 @@ same process holds (#1770).
 from __future__ import annotations
 
 import json
+import threading
 from pathlib import Path
 
 import pytest
@@ -270,6 +271,74 @@ def test_the_path_form_refuses_a_holder_that_claims_just_before_it(
     holder.refresh_lock()
     holder.release_lock()
     assert lf.read_leakage_factors(path) == []
+
+
+def test_a_lock_that_times_out_fails_as_a_command(
+    path: Path, report: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The lock's lifecycle guard gives up with TimeoutError, an OSError and not a LockError
+    # (#1787): the command still fails as one, and writes nothing.
+    from tether.project import lock
+
+    def acquire(*args: object, **kwargs: object) -> object:
+        raise TimeoutError("timed out acquiring lock lifecycle guard")
+
+    monkeypatch.setattr(lock, "acquire", acquire)
+    with pytest.raises(CommandFailed, match="cannot take the lock.*timed out"):
+        _run(path, report)
+    assert read_lock(path) is None
+    assert lf.read_leakage_factors(path) == []
+
+
+def _free_for_another_thread(path: Path) -> bool:
+    """Whether a thread other than this one can take the transition lock of ``path`` now."""
+    transition = cs._transition_lock(path)
+    got: list[bool] = []
+
+    def probe() -> None:
+        got.append(transition.acquire(blocking=False))
+        if got[-1]:
+            transition.release()
+
+    worker = threading.Thread(target=probe)
+    worker.start()
+    worker.join(5)
+    assert not worker.is_alive() and len(got) == 1, "the probe did not finish"
+    return got[0]
+
+
+def test_the_outcome_is_read_under_the_transition_lock_of_the_write(
+    holder: Project, report: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Two threads that share one held handle must not get a state and a list of missing
+    # factors that the project never held together (#1787), so the write and both reads run
+    # under one hold of the transition lock.
+    held: list[tuple[str, bool]] = []
+    written: list[bool] = []
+    real_set, real_state = lf.set_leakage_factor, cs.read_correction_state
+    real_missing = lf.missing_leakage_factors
+
+    def set_factor(*args: object, **kwargs: object) -> object:
+        out = real_set(*args, **kwargs)
+        written.append(True)  # the reads the write itself makes are not counted
+        return out
+
+    def state(path: Path, *args: object, **kwargs: object) -> object:
+        if written:
+            held.append(("state", not _free_for_another_thread(path)))
+        return real_state(path, *args, **kwargs)
+
+    def missing(path: Path, *args: object, **kwargs: object) -> object:
+        if written:
+            held.append(("missing", not _free_for_another_thread(path)))
+        return real_missing(path, *args, **kwargs)
+
+    monkeypatch.setattr(lf, "set_leakage_factor", set_factor)
+    monkeypatch.setattr(cs, "read_correction_state", state)
+    monkeypatch.setattr(lf, "missing_leakage_factors", missing)
+    result = set_bleedthrough_factor_held(holder, A, report=report, **_VALUES)
+    assert result.missing == (B,)
+    assert held == [("state", True), ("missing", True)]
 
 
 def test_the_path_form_refuses_a_lock_this_process_left_behind(path: Path, report: Path) -> None:

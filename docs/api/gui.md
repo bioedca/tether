@@ -75,6 +75,8 @@ It needs no write access to `bioedca/tether`.
 
 ::: tether.gui.reconcile
 
+::: tether.gui.reject_reason
+
 ::: tether.gui.requirements
 
 ::: tether.gui.roundtrip

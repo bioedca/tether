@@ -183,9 +183,9 @@ a new version and keeps the old one. The [project file reference](reference/teth
 lists its fields.
 
 The record does not change the α that a correction uses. That α is still the processed `alpha`
-above. A frozen correction version will apply the confirmed factor
-([#929](https://github.com/bioedca/tether/issues/929)). Until then, cite the source of a
-confirmed factor with an α only when its value is the processed `alpha` of that condition.
+above. A frozen correction version applies that processed α and keeps the record beside it
+([#929](https://github.com/bioedca/tether/issues/929)). So cite the source of a confirmed
+factor with an α only when its value is the processed `alpha` of that condition.
 
 **`/settings/gamma`**, written by `src/tether/project/gamma.py`. Tether rewrites it on every γ
 pass. A leakage pass that withholds α removes it, because that pass clears the processed `gamma`
@@ -250,7 +250,7 @@ withheld with it. The counts below are the sums over the conditions.
 `n_excluded` is `0` until a person or a recipe excludes a molecule.
 
 **`/settings/correction`**, written by `src/tether/project/correct.py`. Tether rewrites it on every
-correction pass. The pass decides, for each molecule, whether its α and γ are usable. It records
+correction pass, and when it applies a correction version (`src/tether/project/correction_versions.py`). The pass decides, for each molecule, whether its α and γ are usable. It records
 the outcome in `/molecules` as `correction_method` and `correction_confidence`, and it writes any
 manual factor into `alpha` and `gamma`. It does not compute a corrected E itself.
 
@@ -276,6 +276,7 @@ movies.
 | `conditions` | `str` (JSON) | — | absent (note 3) | For each condition: `condition_id`, `alpha` and `gamma` with their `alpha_source` and `gamma_source` (`estimated`, `manual` or `null`), `n_molecules`, `n_corrected`, `n_manual`, `n_apparent` and `total_failure`. Also `alpha_manual` or `gamma_manual` when it carries several manual values (note 4). |
 | `n_conditions` | `int` | count | absent (note 3) | The number of conditions in `conditions`. |
 | `app_version`, `created_utc` | `str` | — | — | The version and the time of the pass. |
+| `correction_version` | `int` | — | absent (written by a correction pass) | The [correction version](reference/tether-format.md#correction-versions) that applying a version wrote this group from. |
 
 **Notes**
 

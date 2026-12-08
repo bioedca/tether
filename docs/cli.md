@@ -26,6 +26,7 @@ The command line has these subcommands:
 | [`tether hand-off`](#tether-hand-off) | Writes the molecules of a project to an SMD file for the standalone tMAVEN window. |
 | [`tether return-leg`](#tether-return-leg) | Reads what the SMD file that tMAVEN saved changes, and writes the changes that you name. |
 | [`tether deeplasi-import`](#tether-deeplasi-import) | Makes a project from a folder of Deep-LASI files, without re-extraction. |
+| [`tether label reject`](#tether-label-reject) | Rejects a molecule with a reason, or gives its reject another reason. |
 | [`tether info`](#tether-info) | Reads projects and prints a summary. It changes nothing. |
 | [`tether status`](#tether-status) | Reads a project and prints which steps are complete, which are stale and what to do next. |
 | [`tether idealize`](#tether-idealize) | Fits the traces of a project that exists. |
@@ -1001,6 +1002,8 @@ tether batch data --recursive --into experiment.tether
   project as it was, and the run goes on with the next movie. Every movie must use the aperture
   window, the radii and the background window of the first movie of the project. A movie
   extracted with other values fails.
+  If another writer replaces or removes the project during the run, each later movie fails. Tether
+  appends nothing to the replacement and makes no new project in its place.
 - **A movie already in the project is skipped.** Tether knows a movie by its content, not by its
   name. So the same command run again appends no movie twice. Two copies of one file go in once.
   Tether hashes a movie to check this only when the project holds a movie of the same file size.
@@ -1649,14 +1652,15 @@ tether run [-h] [--dry-run] [--resume] recipe
 as a job stored in the project that the step writes:
 
 - the `output` of `extract`,
-- the `project` of `reextract`, of `idealize`, of `map` and of `return-leg`,
+- the `project` of `reextract`, of `idealize` and of `map`, and of `return-leg` with `apply`,
 - the `into` of `batch`.
 
 The one part of the job names the recipe by the SHA-256 of its text, and the step by its number.
 Tether also records progress in its per-user state, for the path and the contents of the recipe.
 This includes the successful steps that write no single project, such as `map` without
 `project`, `batch` without `into`, `hand-off` and `deeplasi-import`. The run stops at the first failed step. A count-only extraction records progress
-in the recipe checkpoint, and does not change the named project.
+in the recipe checkpoint, and does not change the named project. Nor does a `return-leg`
+without `apply`, which only reads the project.
 
 **How `--resume` continues.** A run without `--resume` starts a new checkpoint. `--resume` tries
 the first unfinished step again. It then runs every later step again, because those steps can
@@ -1984,6 +1988,9 @@ acquisition in one of two ways:
 An acquisition that neither way can take is skipped, and the output names what it lacks. If one
 acquisition fails, Tether goes on with the next one. A failed acquisition leaves the project as it
 was before it.
+If another writer replaces or removes the project between two acquisitions, each later
+reconstruction fails. Its message names the project, and Tether appends nothing to the
+replacement.
 
 **Exit codes:**
 
@@ -2002,6 +2009,63 @@ deeplasi-run: 2 acquisition(s) imported, 0 failed, 0 skipped
   Bla_UCKOPSB_T-box_35pM_tRNA_600nM_010: reconstructed into run.tether, 18 molecule(s), .mat coordinates
   Bla_UCKOPSB_T-box_35pM_tRNA_600nM_011: appended to run.tether, 18 molecule(s), .mat coordinates
 ```
+
+## `tether label reject`
+
+Reject a molecule with a reason, or give the reject of a rejected molecule another reason.
+The trace dock of the application runs the same command, so both write the same rows. The
+command line does not read the curator name set in the application. To record that name, give
+it with `--by`.
+
+```text
+tether label reject [-h] --molecule KEY --reason CODE [--note TEXT] [--by NAME]
+                    project
+```
+
+| Argument | Default | Meaning |
+|---|---|---|
+| `project` | required | The `.tether` project of the molecule. |
+| `--molecule KEY` | required | The `molecule_key` of the molecule. |
+| `--reason CODE` | required | The reason code. The next table gives each code. |
+| `--note TEXT` | none | More about the reason. The code `other` needs a note. |
+| `--by NAME` | your login name | The name of the curator. |
+
+| Code | Meaning |
+|---|---|
+| `unspecified` | No reason was given. |
+| `no-anticorrelation` | Donor and acceptor do not anti-correlate. |
+| `multiple-molecules` | More than one donor or acceptor in the spot. |
+| `artifact` | A blink, spike, drift or other artifact makes the trace unusable. |
+| `low-signal` | The signal is too low or too noisy to use. |
+| `other` | Another reason. The note says which. |
+
+The code `threshold` is refused. A score threshold writes that code, with the threshold value.
+
+The reject is one row of `/labels` and one row of `/labels/reject_log`. Each row names the
+curator and the time. A molecule that is rejected already gets a new reject with the new reason.
+So both logs only gain rows, and the earlier reason stays on record. The same code and note
+again write nothing.
+
+A reason never changes which molecules an analysis uses. Only the reject does that.
+
+**Exit codes:**
+
+- `0`: Tether wrote the reject, or the reject already had this code and note.
+- `1`: the write failed, for example because the project is locked.
+- `2`: Tether refused the reject before any write. It refuses an unknown code, the code
+  `threshold` and the code `other` with no note. It also refuses a project that cannot be
+  opened and a molecule that the project does not hold. For an unknown code and for
+  `threshold`, the message names the codes that Tether accepts.
+
+### Example — reject a molecule for drift
+
+```console
+$ tether label reject exp.tether --molecule 9f3c2a71 --reason artifact --note "drift at 40 s"
+exp.tether: rejected 9f3c2a71 with the reason artifact (drift at 40 s)
+```
+
+On a molecule that is rejected already with another reason, the line reads
+`exp.tether: the reject of 9f3c2a71 now has the reason artifact (drift at 40 s)` instead.
 
 ## `tether info`
 
@@ -2202,6 +2266,14 @@ The corrections stage also names the correction state of the project
 `APPARENT_REVIEW`, `BLEEDTHROUGH_REQUIRED`, `GAMMA_REVIEW`, `CALIBRATION_BLOCKED`,
 `CALIBRATION_APPROVED`, `CORRECTED_REVIEW`, `ANALYSIS_READY` and `CALIBRATION_STALE`.
 
+The output also lists the frozen correction versions of the project. An approval of the factors
+makes each version, and no version is changed or deleted
+([the correction versions](reference/tether-format.md#correction-versions)). Each line names who
+approved the version and when. The line of the version that made the corrected E ends in
+`(applied)`. A correction pass run after it writes no version, so then no version is applied.
+No version is applied either once the molecules no longer carry it, as after a new γ pass or a
+new trace generation.
+
 **How the next step is chosen.** Tether looks for these, in this order:
 
 1. a failed or interrupted job to try again, unless a job of the same command finished
@@ -2246,6 +2318,7 @@ out/movie_010.tether
   Deposit
     deposit: not available in this version (#956)
   new trace generations: 1 movie(s), 198 carried (12 waiting for confirmation), 16 new, 9 lost
+  correction versions: none
   stale: 1
     fit vbconhmm: 3 of 184 molecules changed since the fit (their traces, window or correction factors)
   jobs: none
@@ -2295,6 +2368,13 @@ version when it renames or removes a key, or changes the meaning of a value.
 | `reconciliation.new` | the molecules of the active generation with no partner in the previous one |
 | `reconciliation.lost` | the molecules of the previous generation with no partner in the active one |
 | `reconciliation.waiting` | the carried molecules that wait for a person to confirm them |
+| `correction_versions` | one entry for each frozen correction version, oldest first |
+| `correction_versions[].version` | the number of the version: `1`, `2`, … |
+| `correction_versions[].by` | `person` or `policy` |
+| `correction_versions[].approved_by` | the person's name, or the policy text |
+| `correction_versions[].approved_at` | when the version was approved, an ISO-8601 UTC time |
+| `correction_versions[].applied` | `true` for the version that made the corrected E |
+| `applied_correction_version` | the number of the version that made the corrected E, or `null` |
 
 ## `tether idealize`
 
@@ -2779,12 +2859,11 @@ apparent E to corrected E.
 ## Service commands
 
 `tether extract`, `tether reextract`, `tether batch`, `tether import`, `tether idealize`,
-`tether map create`,
-`tether map check`, `tether map show`, `tether approve`, `tether save-composition`,
-`tether open-composition`, `tether hand-off`, `tether return-leg` and `tether deeplasi-import`
-are each the
-command-line route of one *service command*
-([ADR-0100](adr/0100-service-commands-are-the-one-way-to-run-an-action.md)). A service command
+`tether map create`, `tether map check` and `tether map show` are each the command-line route
+of one *service command*
+([ADR-0100](adr/0100-service-commands-are-the-one-way-to-run-an-action.md)). So are
+`tether approve`, `tether save-composition`, `tether open-composition`, `tether hand-off`,
+`tether return-leg`, `tether deeplasi-import` and `tether label reject`. A service command
 is the one implementation of an action ([why](#why-the-command-line-runs-service-commands)). The
 command line only reads your options into the *request* of the command, runs the command and
 prints the result.
@@ -2808,6 +2887,7 @@ The table comes from the registry in `tether.services.registry`. A test fails if
 | `tether hand-off` | `tether.services.handoff.HandOffRequest` (version 1) | `tether.services.handoff.HandOffResult` | write the molecules of a .tether project to an SMD file for standalone tMAVEN |
 | `tether return-leg` | `tether.services.handoff.ReturnLegRequest` (version 1) | `tether.services.handoff.ReturnLegResult` | read what a tMAVEN return leg changes, and write the changes a person names |
 | `tether deeplasi-import` | `tether.services.deeplasi.DeepLasiImportRequest` (version 1) | `tether.services.deeplasi.DeepLasiImportResult` | import the Deep-LASI acquisitions of a folder into a .tether project |
+| `tether label reject` | `tether.services.curation.LabelRejectRequest` (version 1) | `tether.services.curation.LabelRejectResult` | reject a molecule of a .tether project with a reason, or give its reject another |
 <!-- service-commands:end -->
 
 A request is plain data with one text form. The text form is a JSON object with the command

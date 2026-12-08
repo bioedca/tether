@@ -29,7 +29,8 @@ min_collected = 4011
 # 28 since #1354 added the two cmd.exe round-trip tests that run only on Windows (test_recipe.py).
 # Each of the three legs is one higher since #186 added a fourth Python-Markdown render test.
 # 30 since #1545 added the built-site test of the source links (test_docs_source_links.py).
-max_skipped = 30
+# 31 since #1546 added the built-site test of the published-site guard (test_docs_site_brand.py).
+max_skipped = 31
 
 [jobs."test (macos-latest)"]
 min_collected = 4011
@@ -42,7 +43,8 @@ min_collected = 4011
 # 80 since #1656 added the replaced-file rebuild test behind the same gate.
 # 81 since #186 added a Python-Markdown render test (test_docs_links.py).
 # 82 since #1545 added the built-site test of the source links (test_docs_source_links.py).
-max_skipped = 82
+# 83 since #1546 added the built-site test of the published-site guard (test_docs_site_brand.py).
+max_skipped = 83
 
 [jobs."test (windows-latest)"]
 min_collected = 4011
@@ -51,7 +53,8 @@ min_collected = 4011
 # 67: plus the replaced-file movie-panel rebuild test of #1656, which needs a mapped file replaced.
 # 68: plus the Python-Markdown render test of the extension rows of #186 (test_docs_links.py).
 # 69: plus the built-site test of the source links of #1545 (test_docs_source_links.py).
-max_skipped = 69
+# 70: plus the built-site test of the published-site guard of #1546 (test_docs_site_brand.py).
+max_skipped = 70
 
 [jobs."sidecar / parity"]
 min_collected = 26
@@ -144,8 +147,10 @@ Python 3.13 and later have (ADR-0061). It runs when the lock moves to 3.13."""
 test = "tests/test_docs_site_brand.py::test_the_built_site_*"
 reason = "TETHER_BUILT_SITE is not set; the docs-build job sets it after the build"
 jobs = ["test (ubuntu-latest)", "test (macos-latest)", "test (windows-latest)"]
-why = """The two tests read the built site, and the test legs build no site. The docs-build job \
-sets TETHER_BUILT_SITE after `mkdocs build` and runs them there (#674)."""
+why = """The three tests read the built site, and the test legs build no site. The docs-build job \
+sets TETHER_BUILT_SITE after the build and runs them there (#674). The third, of #1546, runs the \
+guard of the published site on the built home page; it costs each leg one skip, so max_skipped of \
+the three legs is one higher for it."""
 
 [[skip]]
 test = "tests/test_docs_citation_head.py::test_the_built_heads_carry_the_descriptions_and_the_citation_metadata"

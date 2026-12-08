@@ -126,6 +126,10 @@ class ExtractRequest(ExtractionFields, Request):
     donor_recipe: str | None = None
     acceptor_recipe: str | None = None
 
+    def writes_project(self) -> bool:
+        """Whether the request writes ``output``: not with ``count_only`` (#1755)."""
+        return not self.count_only
+
 
 @dataclasses.dataclass(frozen=True)
 class ExtractResult:
