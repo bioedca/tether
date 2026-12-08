@@ -124,13 +124,19 @@ def apply_return_leg(
     accept_classes: bool | Iterable[str] = False,
     import_idealization: bool = False,
     overwrite: bool = False,
+    previewed: ReconcileReport | None = None,
 ) -> AppliedReconcile:
     """Write the changes of the return leg ``smd_path`` that a person accepted.
 
     This is [`apply_reconcile`][tether.project.handoff.apply_reconcile], with its
-    arguments and errors. Given a [`Project`][tether.project.core.Project] handle, the
-    write goes through the handle with ``require_held_lock=True``: each write is bound to
-    the exact lock the handle holds, so a lock taken over and released again while the
+    arguments and errors. Pass the report the person accepted from as ``previewed``:
+    the write is then bound to it, and an SMD or model file rewritten since, or a
+    window change that now reads otherwise, is refused with
+    [`ReturnLegChanged`][tether.project.handoff.ReturnLegChanged] (#1775).
+
+    Given a [`Project`][tether.project.core.Project] handle, the write goes through
+    the handle with ``require_held_lock=True``: each write is bound to the exact lock
+    the handle holds, so a lock taken over and released again while the
     match is resolved is still refused. The application passes the handle of its open
     project. Given a path, the core takes the writer lock for the write.
     """
@@ -145,6 +151,7 @@ def apply_return_leg(
         "accept_classes": accept_classes,
         "import_idealization": import_idealization,
         "overwrite": overwrite,
+        "previewed": previewed,
     }
     if isinstance(project, _Project):
         return project.apply_reconcile(smd_path, require_held_lock=True, **kwargs)
@@ -340,10 +347,13 @@ def run_return_leg(request: ReturnLegRequest) -> ReturnLegResult:
     With ``apply`` the command opens the project, takes its writer lock, reads the return
     leg again under the lock and writes through the handle with
     [`apply_return_leg`][], so each write is refused once another writer has taken the
-    lock over. An idealization written before a later write is refused stays in the
-    project.
+    lock over. The write is bound to the report read under the lock, the one the named
+    ``molecule_id`` values were checked against: an SMD or model file rewritten after
+    that read, which the lock does not cover, is refused and nothing is written (#1775).
+    An idealization written before a later write is refused stays in the project.
     """
     from tether.project.core import Project  # noqa: PLC0415
+    from tether.project.handoff import ReturnLegChanged  # noqa: PLC0415
     from tether.project.lock import LockError  # noqa: PLC0415
 
     _check_return_leg(request)
@@ -390,7 +400,10 @@ def run_return_leg(request: ReturnLegRequest) -> ReturnLegResult:
                 accept_windows=windows,
                 accept_classes=classes,
                 import_idealization=request.idealization,
+                previewed=report,
             )
+        except ReturnLegChanged as exc:
+            raise RequestRefused(str(exc)) from exc
         except (KeyError, LockError, OSError, ValueError) as exc:
             raise CommandFailed(_reason(exc)) from exc
     finally:

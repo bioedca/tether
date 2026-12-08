@@ -45,6 +45,8 @@ Return leg — [`read_return_leg`][] (preview) + [`apply_reconcile`][] (commit)
 
 from __future__ import annotations
 
+import dataclasses
+import hashlib
 import os
 import shutil
 import stat
@@ -73,6 +75,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
     from os import PathLike
 
+    from tether.idealize.driver import StateModel
     from tether.idealize.matcher import MatchResult
     from tether.idealize.smd import SMDData
     from tether.project.core import Project
@@ -85,6 +88,7 @@ __all__ = [
     "ClassChange",
     "HandoffManifest",
     "ReconcileReport",
+    "ReturnLegChanged",
     "TraceReconcile",
     "WindowChange",
     "apply_reconcile",
@@ -187,6 +191,11 @@ class ReconcileReport:
     returning-SMD rows that matched no store molecule (reported, never guessed).
     ``model_name`` is the ``/idealization`` entry an [`apply_reconcile`][] with
     ``import_idealization=True`` would write.
+
+    ``smd_digest`` and ``model_digest`` fingerprint what was read from the returning SMD
+    and from the model file (``None`` without one). An [`apply_reconcile`][] given this
+    report as ``previewed`` compares them with its own read, so a file rewritten in
+    between is refused rather than applied (#1775).
     """
 
     matched: list[TraceReconcile]
@@ -197,6 +206,8 @@ class ReconcileReport:
     model_name: str
     imported_model_type: str | None
     imported_nstates: int | None
+    smd_digest: str = ""
+    model_digest: str | None = None
 
     @property
     def n_matched(self) -> int:
@@ -256,9 +267,51 @@ class AppliedReconcile:
     import_unfit_dropped: list[str] = field(default_factory=list)
 
 
+class ReturnLegChanged(ValueError):
+    """The return leg reads otherwise at the apply than in the preview it was bound to.
+
+    Raised by [`apply_reconcile`][] given ``previewed`` when the returning SMD or the model
+    file was rewritten after that preview, or when an accepted window change now reads
+    otherwise. Nothing is written; preview the return leg again (#1775).
+    """
+
+
 # --------------------------------------------------------------------------- #
 # Internal helpers
 # --------------------------------------------------------------------------- #
+def _digest_into(update: Callable[[bytes], object], value: object) -> None:
+    """Feed ``value`` (arrays, dataclasses, mappings, sequences, scalars) to ``update``."""
+    if isinstance(value, np.ndarray):
+        update(f"a{value.dtype.str}{value.shape}".encode())
+        if value.dtype.hasobject:
+            update(repr(value.tolist()).encode())
+        else:
+            update(np.ascontiguousarray(value).tobytes())
+    elif dataclasses.is_dataclass(value) and not isinstance(value, type):
+        update(f"d{type(value).__name__}".encode())
+        for f in dataclasses.fields(value):
+            update(f.name.encode())
+            _digest_into(update, getattr(value, f.name))
+    elif isinstance(value, dict):
+        update(f"m{len(value)}".encode())
+        for key in sorted(value, key=repr):
+            update(repr(key).encode())
+            _digest_into(update, value[key])
+    elif isinstance(value, (list, tuple)):
+        update(f"s{len(value)}".encode())
+        for item in value:
+            _digest_into(update, item)
+    else:
+        update(f"v{value!r}".encode())
+
+
+def _digest(value: object) -> str:
+    """The SHA-256 of what was read from a file (an SMD or a model), as hex."""
+    h = hashlib.sha256()
+    _digest_into(h.update, value)
+    return h.hexdigest()
+
+
 def _to_str(value: object) -> str:
     return value.decode() if isinstance(value, bytes) else str(value)
 
@@ -377,6 +430,7 @@ class _ReconcileState:
     molecules: np.ndarray
     donor_all: np.ndarray
     acceptor_all: np.ndarray
+    model: StateModel | None = None
 
 
 # --------------------------------------------------------------------------- #
@@ -742,7 +796,8 @@ def _reconcile(
             )
         )
 
-    resolved_name, model_type, nstates = _resolve_import_model(model_path, model_name)
+    model = None if model_path is None else read_model(model_path)
+    resolved_name, model_type, nstates = _resolve_import_model(model, model_name)
     report = ReconcileReport(
         matched=matched,
         unmatched_returned=list(match.unmatched),
@@ -752,6 +807,8 @@ def _reconcile(
         model_name=resolved_name,
         imported_model_type=model_type,
         imported_nstates=nstates,
+        smd_digest=_digest(smd),
+        model_digest=None if model is None else _digest(model),
     )
     return _ReconcileState(
         report=report,
@@ -760,17 +817,17 @@ def _reconcile(
         molecules=molecules,
         donor_all=donor_all,
         acceptor_all=acceptor_all,
+        model=model,
     )
 
 
 def _resolve_import_model(
-    model_path: str | PathLike[str] | None, model_name: str | None
+    model: StateModel | None, model_name: str | None
 ) -> tuple[str, str | None, int | None]:
-    """The ``/idealization`` name + summary an import of ``model_path`` would carry."""
-    if model_path is None:
+    """The ``/idealization`` name + summary an import of ``model`` would carry."""
+    if model is None:
         # No model to import; a name is only meaningful for an idealization write.
         return (model_name or "tmaven-import"), None, None
-    model = read_model(model_path)
     name = model_name or "tmaven-import"
     return name, (model.model_type or MODEL_TYPE_DEFAULT), int(model.nstates)
 
@@ -845,6 +902,14 @@ def apply_reconcile(
     written and is reported in ``AppliedReconcile.classes_stale`` (#1290). With an
     unchanged lookup every accepted change still writes. Without ``previewed`` the
     commit writes what the lookup resolves at apply time, with no such check.
+
+    ``previewed`` also binds the files and the windows to that preview (#1775). The
+    project lock does not cover the returning SMD or the model file, so either can be
+    rewritten after the preview. When what this call reads from either differs from
+    what ``previewed`` read, or when an accepted window change differs from the one
+    ``previewed`` showed (it changed, vanished, or was not shown), [`ReturnLegChanged`][]
+    is raised, naming what changed, and nothing is written. The model is read once per
+    call, so the model imported is the model compared.
     Then, in order:
 
     1. If ``import_idealization`` and ``model_path`` is given, write the tMAVEN model
@@ -888,6 +953,8 @@ def apply_reconcile(
         rtol=rtol,
     )
     report = state.report
+    if previewed is not None:
+        _refuse_changed(report, previewed, accept_windows)
 
     window_candidates = {t.molecule_id for t in report.window_changes}
     class_candidates = {t.molecule_id for t in report.class_changes if t.class_change.applicable}
@@ -933,6 +1000,31 @@ def apply_reconcile(
         stale_after=stale_after,
         import_unfit_dropped=unfit_dropped,
     )
+
+
+def _refuse_changed(
+    report: ReconcileReport, previewed: ReconcileReport, accept_windows: bool | Iterable[str]
+) -> None:
+    """Raise [`ReturnLegChanged`][] when ``report`` does not read as ``previewed`` did."""
+    if report.smd_digest != previewed.smd_digest:
+        raise ReturnLegChanged(
+            f"the return leg {report.smd_path.name} changed after the preview; "
+            "preview it again before applying"
+        )
+    if report.model_digest != previewed.model_digest:
+        name = (report.model_path or previewed.model_path or Path("model")).name
+        raise ReturnLegChanged(
+            f"the model {name} changed after the preview; preview it again before applying"
+        )
+    shown = {t.molecule_id: t.window_change for t in previewed.window_changes}
+    now = {t.molecule_id: t.window_change for t in report.window_changes}
+    accepted = (shown.keys() | now.keys()) if accept_windows is True else set(accept_windows or ())
+    differ = sorted(mid for mid in accepted if shown.get(mid) != now.get(mid))
+    if differ:
+        raise ReturnLegChanged(
+            f"the window change of {', '.join(differ)} differs from the preview; "
+            "preview the return leg again before applying"
+        )
 
 
 def _stale_class_ids(
@@ -997,7 +1089,7 @@ def _import_model(
     all rows NaN) is correctly rejected rather than imported as empty state paths.
     Returns ``(model_name, unfit_dropped_keys)``.
     """
-    model = read_model(model_path)
+    model = state.model if state.model is not None else read_model(model_path)
     if model.idealized is None:
         raise ValueError(
             f"{model_path.name} has no 'idealized' array; nothing to import as an "

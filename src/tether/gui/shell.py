@@ -173,6 +173,7 @@ if TYPE_CHECKING:
             decision: ReconcileDecision,
             *,
             model_path: str | PathLike[str] | None = None,
+            previewed: ReconcileReport | None = None,
         ) -> AppliedReconcile: ...
 
 
@@ -4812,6 +4813,9 @@ class TetherShell:
         fails, the user cancels, or the commit fails (each surfaced as a status message,
         never a crash). ``model_path`` (a returning tMAVEN model) enables the dialog's
         idealization-import option; the same path threads through preview and apply.
+        The apply is bound to the previewed report, so an SMD or model file saved again
+        while the prompt is open fails the commit with a message naming the file, and
+        nothing is written (#1775).
         """
         from tether.gui.reconcile import ReconcileDialog
 
@@ -4853,7 +4857,11 @@ class TetherShell:
                 self._status(f"Import unavailable: project is read-only: {reason}")
                 return None
         try:
-            applied = self._handoff.apply(smd_path, decision, model_path=model_path)
+            # Bound to the report the prompt showed: an SMD or model saved again while the
+            # prompt was open is refused, never applied as other values (#1775).
+            applied = self._handoff.apply(
+                smd_path, decision, model_path=model_path, previewed=report
+            )
         except Exception as exc:  # noqa: BLE001 - keep the GUI alive, report the cause
             self._status(f"Return-leg import failed: {exc}")
             return None
@@ -7331,6 +7339,7 @@ class _StoreHandoff:
         decision: ReconcileDecision,
         *,
         model_path: str | PathLike[str] | None = None,
+        previewed: ReconcileReport | None = None,
     ) -> AppliedReconcile:
         # A live GUI store is a Project handle, and the service writes through it with
         # `require_held_lock`: each write is bound to the retained session's exact nonce,
@@ -7347,6 +7356,7 @@ class _StoreHandoff:
             accept_classes=decision.accept_classes,
             import_idealization=decision.import_idealization,
             overwrite=self._overwrite,
+            previewed=previewed,
         )
 
 

@@ -1928,7 +1928,9 @@ tether return-leg [-h] [--model MODEL] [--model-name NAME] [--apply] [--windows 
 
 1. Without `--apply`, Tether only reads. With `--apply`, it takes the writer lock of the project
    and reads the return leg again under the lock. Then it writes what you named. A `molecule_id`
-   that has no change of that kind is refused, and Tether writes nothing.
+   that has no change of that kind is refused, and Tether writes nothing. The lock does not cover
+   the SMD file or the model file. If either is saved again after that read, Tether refuses and
+   writes nothing. Run the command again to read the new file.
 2. Tether never replaces an idealization. A name that the project already holds is refused. Give
    another with `--model-name`. A trace that tMAVEN did not fit is left out of the model.
 
@@ -1944,7 +1946,7 @@ and Tether does not write it.
   for example.
 - `2`: Tether refused before any write. A file cannot be found, or a change is named without
   `--apply`, or `--apply` names no change. Or `--idealization` has no `--model`, or a name or a
-  `molecule_id` is refused.
+  `molecule_id` is refused. Or the SMD file or the model file changed after Tether read it.
 
 ### Example — read a return leg, then write one window change
 
