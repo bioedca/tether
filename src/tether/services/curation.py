@@ -25,8 +25,9 @@ they run (ADR-0100). The one command here that writes is listed after them.
   [`condition_key`][] — what the category editor and the number keys show for one
   condition (#633): its ordered list, the class each key gives, the molecules that have a
   name, and the key that names the condition.
-- [`curation_traces`][] — every row with its trace, as the curation view opens a project,
-  and [`overlap_lookup`][] — each molecule's nearest neighbour and cached patch, as the
+- [`curation_traces`][] — every row with its trace, as the curation view opens a project
+  (with its stored first-bleach frames, [`stored_bleach_frames`][], #364), and
+  [`overlap_lookup`][] — each molecule's nearest neighbour and cached patch, as the
   overlap view shows them (#1504).
 - [`apparent_fret`][], [`corrected_fret`][] and [`cross_correlation`][] — the values the
   trace panel draws from a trace it already holds (#1504, #362). They read nothing.
@@ -90,6 +91,7 @@ __all__ = [
     "resolved_window",
     "run",
     "run_held",
+    "stored_bleach_frames",
     "stored_molecule",
     "stored_molecules",
     "stored_rows",
@@ -508,6 +510,12 @@ class CurationTrace:
         valid correction and its E is apparent E
         ([`applied_factors`][tether.project.correct.applied_factors], #362), or when the
         trace is on the ``"raw"`` layer.
+    bleach_frames
+        The row's absolute ``(donor, acceptor)`` first-bleach frames, as the project's
+        photobleach pass stores them
+        ([`compute_photobleach`][tether.project.photobleach.compute_photobleach]), or
+        ``None`` when no pass has stored them (#364). Each lies in ``frame_range``, its stop
+        included: the stop means the channel does not bleach within the trace.
     """
 
     molecule_key: str
@@ -518,6 +526,7 @@ class CurationTrace:
     window: tuple[int, int]
     calibration_window: tuple[int, int]
     correction: tuple[float, float] | None = None
+    bleach_frames: tuple[int, int] | None = None
 
 
 def curation_traces(
@@ -589,9 +598,26 @@ def curation_traces(
                 window=resolved_window(record["analysis_window"], (lo, hi)),
                 calibration_window=(int(calibration[i][0]), int(calibration[i][1])),
                 correction=corrections[i],
+                bleach_frames=stored_bleach_frames(record["bleach_frames"], (lo, hi)),
             )
         )
     return tuple(out)
+
+
+def stored_bleach_frames(
+    bleach_frames: Any, frame_range: tuple[int, int]
+) -> tuple[int, int] | None:
+    """Return a row's stored ``(donor, acceptor)`` first-bleach frames, or ``None`` (#364).
+
+    ``None`` while either frame lies outside ``frame_range`` (its stop included), which is
+    how a row reads before a photobleach pass has stored them: the ``-1`` sentinel
+    [`compute_photobleach`][tether.project.photobleach.compute_photobleach] leaves.
+    """
+    lo, hi = frame_range
+    donor, acceptor = int(bleach_frames[0]), int(bleach_frames[1])
+    if not (lo <= donor <= hi and lo <= acceptor <= hi):
+        return None
+    return donor, acceptor
 
 
 def _row_corrections(molecules: Any) -> tuple[tuple[float, float] | None, ...]:

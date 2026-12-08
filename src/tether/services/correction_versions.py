@@ -42,7 +42,8 @@ def approval_refusal(path: str | PathLike[str]) -> str | None:
     An approval needs the correction state GAMMA_REVIEW, a confirmed bleedthrough factor
     for each condition of the molecules (#1761), and a finite γ above 0 for each condition
     of the molecules with frames, carried by each of its molecules with frames. The text
-    completes "… because …".
+    completes "… because …". It reads the γ as the approval reads it, and builds no frozen
+    version (#1791).
     """
     import h5py  # noqa: PLC0415
 
@@ -56,8 +57,8 @@ def approval_refusal(path: str | PathLike[str]) -> str | None:
         missing = cv._guard_alpha(f)
         if missing is not None:
             return missing
-        factors, _ = cv._freeze(f)
-    gamma, named = cv._guard_gamma(factors["conditions"], factors["molecules"])  # type: ignore[arg-type]
+        applied = cv._applied(f)
+    gamma, named = cv._guard_gamma(*cv._gamma_inputs(applied))
     if gamma is None:
         return f"each condition needs a finite γ above 0 ({named})"
     return None
@@ -68,7 +69,8 @@ def apply_refusal(path: str | PathLike[str]) -> str | None:
 
     Applying needs the correction state CALIBRATION_APPROVED, entered by an approval that
     froze a version stored in the project and unchanged since (its SHA-256 values hold).
-    The text completes "… because …".
+    The text completes "… because …". The version is read once, so a project replaced
+    meanwhile is refused rather than raising (#1791).
     """
     from tether.project import correction_versions as cv  # noqa: PLC0415
     from tether.project.correction_states import read_correction_state  # noqa: PLC0415
@@ -76,11 +78,14 @@ def apply_refusal(path: str | PathLike[str]) -> str | None:
     state = read_correction_state(path).state.value
     if state != "CALIBRATION_APPROVED":
         return f"the correction state is {state}, and a version is applied in CALIBRATION_APPROVED"
+    held = "the approval froze no correction version that the project holds"
     approved = cv.approved_correction_version(path)
-    if approved is None or approved not in cv._versions_held(path):
-        return "the approval froze no correction version that the project holds"
+    if approved is None:
+        return held
     try:
         cv.read_correction_version(path, approved)
+    except KeyError:
+        return held
     except ValueError as exc:
         return str(exc)
     return None

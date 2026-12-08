@@ -490,15 +490,16 @@ advisory kinetics oracle.
 
 ### ND-Normalized / ND-Raw
 
-Two tMAVEN plot presets that put intensity, not FRET, on the signal axis. Tether does not port
-them, because its signal axis is always a FRET efficiency.
+Two tMAVEN plot presets that put intensity, not FRET, on the signal axis. Tether's histograms do
+not port them, because their signal axis is always a FRET efficiency.
 
 In tMAVEN, `ND Normalized` labels the axis *Normalized Intensity* over `[-0.25, 1.25]` and
 `ND Raw` labels it *Intensity (A.U.)* over `[-500, 10000]`, against `smFRET`'s *E_FRET* over
 `[-0.25, 1.25]` (`tmaven/tmaven/controllers/analysis_plots/data_hist1d.py`,
 `normalized_defaults` / `raw_defaults`). In Tether, `intensity_quantity` only selects the
-`/traces` layer (`corrected` or `raw`) that feeds the axis. The terms appear on this site only
-because the [parity gallery](analysis/parity-gallery.md) lists tMAVEN's variants.
+`/traces` layer (`corrected` or `raw`) that feeds the axis. The trace panel's intensity switch
+borrows the name ND-Raw for the stored intensities (see the
+[parity gallery](analysis/parity-gallery.md)).
 
 ---
 

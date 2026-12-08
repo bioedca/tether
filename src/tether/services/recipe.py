@@ -48,6 +48,7 @@ from tether.services.base import (
     request_to_mapping,
 )
 from tether.services.batch import BatchRequest, BatchResult
+from tether.services.deeplasi import DeepLasiImportRequest
 
 __all__ = [
     "APPROVAL_STEPS",
@@ -920,7 +921,7 @@ def _result_fitted(result: Any) -> bool:
 
 
 def _run_step(
-    recipe: Recipe, step: RecipeStep, state: _Checkpoint
+    recipe: Recipe, step: RecipeStep, state: _Checkpoint, *, resumed: bool = False
 ) -> tuple[StepOutcome, ApprovalStop | None]:
     registry = _registry()
     request = step.request
@@ -937,7 +938,10 @@ def _run_step(
     if state.stop_step is not None and state.stop_subject is not None:
         stopped = (state.stop_step, state.stop_subject)
     gate = ApprovalGate(recipe, step, part=part, stopped=stopped)
-    observers = {"approvals": gate} if entry.approval_steps else {}
+    observers: dict[str, Any] = {"approvals": gate} if entry.approval_steps else {}
+    if resumed and isinstance(request, DeepLasiImportRequest):
+        # Keep what an earlier attempt of the step imported, import the rest (#1778).
+        observers["resume"] = True
     stop: ApprovalStop | None = None
     deferred = fitted = False
     try:
@@ -983,7 +987,9 @@ def run_recipe(
     """Run ``recipe`` in order until a step fails, defers a stage or needs approval.
 
     With ``resume``, the completed prefix of the latest run of the same recipe is
-    skipped. The first unfinished step and all following steps run again. Without
+    skipped. The first unfinished step and all following steps run again; a
+    ``deeplasi-import`` that is the first unfinished step keeps the acquisitions its
+    earlier attempt imported and imports only the others (#1778). Without
     ``resume``, the new run starts with an empty checkpoint. ``progress`` is called
     with the outcome of each step.
     """
@@ -1000,7 +1006,7 @@ def run_recipe(
             _save_checkpoint(checkpoint, state)
         except OSError as exc:
             raise RecipeError(f"cannot start a recipe checkpoint: {exc}") from exc
-        return _run_from_checkpoint(recipe, checkpoint, state, progress)
+        return _run_from_checkpoint(recipe, checkpoint, state, progress, resume=resume)
 
 
 def _run_from_checkpoint(
@@ -1008,9 +1014,12 @@ def _run_from_checkpoint(
     checkpoint: Path,
     state: _Checkpoint,
     progress: Callable[[StepOutcome], None] | None,
+    *,
+    resume: bool = False,
 ) -> RecipeRun:
     outcomes: list[StepOutcome] = []
     stop: ApprovalStop | None = None
+    first_unfinished = state.completed + 1 if resume else None
     for step in recipe.steps:
         if step.number <= state.completed:
             outcome = StepOutcome(step.number, step.request.COMMAND, "skipped")
@@ -1027,7 +1036,9 @@ def _run_from_checkpoint(
                     f"cannot record step attempt: {exc}",
                 )
             else:
-                outcome, stop = _run_step(recipe, step, state)
+                outcome, stop = _run_step(
+                    recipe, step, state, resumed=step.number == first_unfinished
+                )
             if stop is not None:
                 try:  # the attempt keeps its stop, also if a resume of it fails (#1536)
                     state = dataclasses.replace(

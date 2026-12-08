@@ -173,6 +173,7 @@ if TYPE_CHECKING:
             decision: ReconcileDecision,
             *,
             model_path: str | PathLike[str] | None = None,
+            previewed: ReconcileReport | None = None,
         ) -> AppliedReconcile: ...
 
 
@@ -194,11 +195,11 @@ _APP_NAME = "Tether"
 
 #: The curation commands the shell does not implement yet (#345). Their keys stay
 #: bound, so a press reports ``… unavailable: …`` instead of a success it did not
-#: earn, and the cheat sheet marks them ``(unavailable)``. The grid becomes real in
-#: #364, which removes its entry here. Jump is real since #357 (the trace↔movie
-#: round-trip), and the category, analysis-window and photobleach keys write the
-#: project (#359).
-DEFERRED_ACTIONS: frozenset[CurationAction] = frozenset({CurationAction.GRID})
+#: earn, and the cheat sheet marks them ``(unavailable)``. None is left: jump is real
+#: since #357 (the trace↔movie round-trip), the category, analysis-window and
+#: photobleach keys write the project (#359), and the grid toggles since #364. A command
+#: added before its handler goes here.
+DEFERRED_ACTIONS: frozenset[CurationAction] = frozenset()
 
 #: How often (ms) the main thread polls the background idealize fit for completion.
 _IDEALIZE_POLL_MS = 25
@@ -4926,6 +4927,9 @@ class TetherShell:
         fails, the user cancels, or the commit fails (each surfaced as a status message,
         never a crash). ``model_path`` (a returning tMAVEN model) enables the dialog's
         idealization-import option; the same path threads through preview and apply.
+        The apply is bound to the previewed report, so an SMD or model file saved again
+        while the prompt is open fails the commit with a message naming the file, and
+        nothing is written (#1775).
         """
         from tether.gui.reconcile import ReconcileDialog
 
@@ -4967,7 +4971,11 @@ class TetherShell:
                 self._status(f"Import unavailable: project is read-only: {reason}")
                 return None
         try:
-            applied = self._handoff.apply(smd_path, decision, model_path=model_path)
+            # Bound to the report the prompt showed: an SMD or model saved again while the
+            # prompt was open is refused, never applied as other values (#1775).
+            applied = self._handoff.apply(
+                smd_path, decision, model_path=model_path, previewed=report
+            )
         except Exception as exc:  # noqa: BLE001 - keep the GUI alive, report the cause
             self._status(f"Return-leg import failed: {exc}")
             return None
@@ -5904,7 +5912,7 @@ class TetherShell:
             window_end=lambda delta: self._nudge_window(1, delta),
             reset_window=self._reset_window,
             photobleach=self._photobleach,
-            grid=lambda: self._unavailable("Grid toggle", "the grid display is not implemented"),
+            grid=self._toggle_grid,
         )
 
     def _curate_current(self, action: CurationAction) -> None:
@@ -5935,9 +5943,20 @@ class TetherShell:
             CurationAction.UNREJECT: project.unreject,
         }
         before = _read_or_none(lambda: curation_snapshot(project.path, key))
+        kwargs: dict[str, object] = dict(self._labeler_kwargs())
+        again = (
+            action is CurationAction.REJECT
+            and before is not None
+            and curation_state(before.label) == REJECTED
+        )
+        if again:
+            # A reject of a rejected molecule keeps its reason, so the new reject row does
+            # not replace a reason the curator chose with "unspecified" (#1757).
+            assert before is not None
+            kwargs.update(reason=before.reason, note=before.note, value=before.value)
         try:
             self._guard_session_write(project, nonce)
-            result = writers[action](key, **self._labeler_kwargs())
+            result = writers[action](key, **kwargs)
         except Exception as exc:  # noqa: BLE001 - keep the GUI alive and surface the write failure
             self._keep_history_if_unchanged(
                 key, before, lambda: curation_snapshot(project.path, key)
@@ -5949,7 +5968,18 @@ class TetherShell:
             return
 
         target = trace.name or trace.molecule_key
-        self._record_undo(CURATION, key, row, f"{verb.lower()} {target}", before, project=project)
+        # The press stays one undo step even when it changed nothing, so an undo after it
+        # leaves the molecule as it was before the press rather than taking back the
+        # reason chosen before it (#1757).
+        self._record_undo(
+            CURATION,
+            key,
+            row,
+            f"{verb.lower()} {target}",
+            before,
+            project=project,
+            keep_unchanged=again,
+        )
         self._queue_analysis_refresh()
         self._queue_readiness_refresh()
         # The rows of this key show their new state now, with no read of the store (#630);
@@ -6263,8 +6293,12 @@ class TetherShell:
         *,
         after: object = None,
         project: Project | None = None,
+        keep_unchanged: bool = False,
     ) -> None:
         """Put a stored curation action on the undo list; an action that changed nothing is not.
+
+        ``keep_unchanged`` puts it on the list even then: a reject key press on a rejected
+        molecule is a step of its own (#1757).
 
         ``before`` (or the state after) is ``None`` when it could not be read: the action
         is then stored but cannot be undone, and the molecule's entries leave both lists.
@@ -6286,7 +6320,7 @@ class TetherShell:
             self._undo.clear_redo()
             self._sync_undo_actions()
             return
-        if after == before:
+        if after == before and not keep_unchanged:
             return
         self._undo.push(UndoEntry(kind, key, row, description, before, after))  # type: ignore[arg-type]
         self._sync_undo_actions()
@@ -7062,6 +7096,11 @@ class TetherShell:
                 self._trace_dock.set_analysis_window(window)
         return by_row
 
+    def _toggle_grid(self) -> None:
+        """Show or hide the trace panel's grid (``G``, #364): a view, it writes nothing."""
+        shown = self._trace_dock.toggle_grid()
+        self._status("Grid shown" if shown else "Grid hidden")
+
     def _unavailable(self, feature: str, reason: str) -> None:
         """Report a deferred GUI command without claiming it changed project data."""
         self._status(f"{feature} unavailable: {reason}")
@@ -7445,6 +7484,7 @@ class _StoreHandoff:
         decision: ReconcileDecision,
         *,
         model_path: str | PathLike[str] | None = None,
+        previewed: ReconcileReport | None = None,
     ) -> AppliedReconcile:
         # A live GUI store is a Project handle, and the service writes through it with
         # `require_held_lock`: each write is bound to the retained session's exact nonce,
@@ -7461,6 +7501,7 @@ class _StoreHandoff:
             accept_classes=decision.accept_classes,
             import_idealization=decision.import_idealization,
             overwrite=self._overwrite,
+            previewed=previewed,
         )
 
 
@@ -7561,7 +7602,9 @@ def traces_from_store(
     ``"corrected"`` (the background-subtracted layer present in both round-trip and
     analysis-only stores; no α or γ is applied to it) or ``"raw"``. Each view of the
     ``"corrected"`` layer also carries its molecule's applied α and γ (``correction``) for
-    the corrected side of the trace panel (#362); a ``"raw"`` view carries none.
+    the corrected side of the trace panel (#362); a ``"raw"`` view carries none. Each view also
+    carries its row's stored first-bleach frames, relative to the trace, for the panel's
+    bleach marks (#364).
 
     Raises
     ------
@@ -7593,6 +7636,11 @@ def traces_from_store(
                 frame_offset=lo,
                 calibration_window=_relative_window(lo, n_frames, trace.calibration_window),
                 correction=trace.correction,
+                bleach_frames=(
+                    None
+                    if trace.bleach_frames is None
+                    else (trace.bleach_frames[0] - lo, trace.bleach_frames[1] - lo)
+                ),
             )
         )
     return views

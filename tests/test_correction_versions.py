@@ -561,6 +561,53 @@ def test_no_version_is_applied_once_the_molecules_no_longer_carry_it(
     assert cv.applied_correction_version(path) == 1
 
 
+def test_a_repeated_apply_after_an_apparent_e_pass_is_refused(project: Project) -> None:
+    """A retry returns the counts only while the stamp names the version the molecules carry.
+
+    An apparent-E-only correction pass writes a stamp with no version and sends no event, so
+    the version is no longer applied and a retry must not report it (#1791).
+    """
+    path = project.path
+    cv.approve_correction_version(project, ME)
+    first = cv.apply_correction_version(project, ME)
+    assert cv.apply_correction_version(project, ME) == first  # the retry right after
+    compute_corrected_fret(path, apparent_e_only=True)
+    assert cv.applied_correction_version(path) is None
+    n_transitions = len(_transitions(path))
+    with pytest.raises(cs.CorrectionTransitionError, match="version 1 is no longer applied"):
+        cv.apply_correction_version(project, ME)
+    with pytest.raises(cs.CorrectionTransitionError, match="version 1 is no longer applied"):
+        cv.apply_correction_version(project, ME, version=1)
+    assert len(_transitions(path)) == n_transitions
+
+
+def test_a_version_is_numbered_above_an_approval_sent_by_hand(project: Project) -> None:
+    """An *approve* sent by hand stores no version row and can be marked stale.
+
+    A re-extraction marks ``factor_version`` 1 of a hand-sent approval stale. The next frozen
+    version takes 2, so *finish review* does not match the old mark once it is applied (#1791).
+    """
+    from tether.io import generations
+
+    path = project.path
+    cs.send_event(project, E.APPROVE, ME, gamma=1.2, factor_version="1")
+    cs.send_event(project, E.APPLY_CORRECTION, ME, correction_version="1")
+    (movie,) = {g.movie_id for g in generations.read_generations(path)}
+    # What a re-extraction of the movie writes (#1284), without extracting it again.
+    from tether.project import jobs
+
+    jobs.mark_stale_in(path, "trace_generation", movie, "gen-new", guards_hold=(7,))
+    cs.mark_traces_replaced_in(path, movie_id=movie, generation_id="gen-new")
+    assert {(m.node, m.instance) for m in jobs.read_stale_marks(path)} >= {("factor_version", "1")}
+    assert lf.calculate_again(project, ME).state is S.GAMMA_REVIEW
+
+    version = cv.approve_correction_version(project, ME)
+    assert version.version == 2
+    assert _transitions(path)[-1].detail["factor_version"] == "2"
+    assert cv.apply_correction_version(project, ME).version == 2
+    assert cs.send_event(project, E.FINISH_REVIEW, ME).state is S.ANALYSIS_READY
+
+
 def test_a_changed_row_of_another_version_does_not_stop_this_one(project: Project) -> None:
     path = project.path
     cv.approve_correction_version(project, ME)
@@ -743,16 +790,60 @@ def test_a_result_is_not_made_from_the_traces_of_a_later_generation(
 
     version = cv.approve_correction_version(project, ME)
     molecule_id = next(iter(version.molecules))
-    real = generations.active_generation
+    real = generations.generations_in
 
-    def later(path: object, movie_id: str) -> object:
-        import dataclasses
+    def later(f: object, movie_id: str | None = None) -> list[object]:
+        return [dataclasses.replace(g, generation_id="gen-later") for g in real(f, movie_id)]
 
-        return dataclasses.replace(real(path, movie_id), generation_id="gen-later")
-
-    monkeypatch.setattr(generations, "active_generation", later)
+    monkeypatch.setattr(generations, "generations_in", later)
     with pytest.raises(ValueError, match="later generation"):
         cv.version_efficiency(project.path, 1, molecule_id)
+
+
+def test_a_re_extraction_published_during_a_recalculation_is_not_a_missing_molecule(
+    project: Project, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The version, the generation and the traces are read in one open (#1791).
+
+    A re-extraction that publishes while the result is calculated again is not read at all,
+    so the old molecule is never reported missing; a call after it raises the generation
+    ``ValueError``. The publish is simulated by sending every later open of the project to
+    a copy whose molecules a re-extraction replaced.
+    """
+    import shutil
+
+    from tether.io import generations
+
+    path = project.path
+    version = cv.approve_correction_version(project, ME)
+    cv.apply_correction_version(project, ME)
+    molecule_id = next(iter(version.molecules))
+    expected = cv.version_efficiency(path, 1, molecule_id)
+    replaced = path.with_name("replaced.tether")
+    shutil.copy(path, replaced)
+    _replace_the_molecules(replaced)
+
+    published: list[bool] = []
+    real_generations = generations.generations_in
+    real_file = h5py.File
+
+    def generations_in(f, movie_id=None):  # noqa: ANN001, ANN202
+        out = real_generations(f, movie_id)
+        if Path(f.filename).resolve() == replaced.resolve():
+            out = [dataclasses.replace(g, generation_id="gen-new") for g in out]
+        published.append(True)  # the re-extraction publishes once the generation is read
+        return out
+
+    def opener(name, *args, **kwargs):  # noqa: ANN001, ANN002, ANN003, ANN202
+        same = Path(name).resolve() == path.resolve()
+        return real_file(replaced if published and same else name, *args, **kwargs)
+
+    monkeypatch.setattr(generations, "generations_in", generations_in)
+    monkeypatch.setattr(h5py, "File", opener)
+    np.testing.assert_array_equal(cv.version_efficiency(path, 1, molecule_id), expected)
+    assert published
+    with pytest.raises(ValueError, match="later generation"):
+        cv.version_efficiency(path, 1, molecule_id)
 
 
 # --- no version is changed or deleted -----------------------------------------------------------

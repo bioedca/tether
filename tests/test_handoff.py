@@ -53,6 +53,7 @@ from tether.io.schema import build_manifest, create_project, diff_manifest, intr
 from tether.project.core import Project  # noqa: E402
 from tether.project.handoff import (  # noqa: E402
     ClassChange,
+    ReturnLegChanged,
     WindowChange,
     apply_reconcile,
     hand_off_to_tmaven,
@@ -1100,6 +1101,94 @@ def test_apply_with_an_unchanged_lookup_writes_what_the_preview_showed(tmp_path)
     assert sorted(applied.classes_applied) == sorted(ids[:2])
     assert applied.classes_stale == []
     assert _categories(proj.path) == ["dynamic", "static", ""]
+
+
+def _window_return_leg(tmp_path, donor, acceptor, post_1: int):
+    post = np.full(donor.shape[0], donor.shape[1], dtype="int64")
+    post[1] = post_1
+    pre = np.zeros(donor.shape[0], dtype="int64")
+    return _returning_smd(tmp_path / "ret.hdf5", donor, acceptor, pre=pre, post=post)
+
+
+def test_apply_refuses_a_return_leg_rewritten_after_the_preview(tmp_path):
+    """#1775: the values written are the values the preview showed, or nothing is."""
+    donor, acceptor = _step_trace(3, 20), _step_trace(3, 20) * 0.5
+    proj, _keys = _build_store(tmp_path / "p.tether", donor, acceptor)
+    ids = _ids(proj.path)
+    ret = _window_return_leg(tmp_path, donor, acceptor, 12)
+    report = read_return_leg(proj, ret)
+    assert report.window_changes[0].window_change.new == (0, 12)
+
+    _window_return_leg(tmp_path, donor, acceptor, 7)  # tMAVEN saves the file again
+    with pytest.raises(ReturnLegChanged, match=r"ret\.hdf5 changed after the preview"):
+        apply_reconcile(proj, ret, accept_windows=[ids[1]], previewed=report)
+    np.testing.assert_array_equal(read_molecules(proj.path)["analysis_window"][1], [0, 20])
+
+
+def test_apply_refuses_a_named_change_the_rewritten_file_drops(tmp_path):
+    """#1775: a named change that disappears is refused, never applied as ``written: 0``."""
+    donor, acceptor = _step_trace(3, 20), _step_trace(3, 20) * 0.5
+    proj, _keys = _build_store(tmp_path / "p.tether", donor, acceptor)
+    ids = _ids(proj.path)
+    ret = _window_return_leg(tmp_path, donor, acceptor, 12)
+    report = read_return_leg(proj, ret)
+
+    _window_return_leg(tmp_path, donor, acceptor, 20)  # the edit is gone from the file
+    with pytest.raises(ReturnLegChanged, match="changed after the preview"):
+        proj.apply_reconcile(ret, accept_windows=[ids[1]], previewed=report)
+    np.testing.assert_array_equal(read_molecules(proj.path)["analysis_window"][1], [0, 20])
+
+
+def test_apply_refuses_a_window_the_store_changed_after_the_preview(tmp_path):
+    """#1775: an accepted window whose change now reads otherwise is refused by name."""
+    donor, acceptor = _step_trace(3, 20), _step_trace(3, 20) * 0.5
+    proj, _keys = _build_store(tmp_path / "p.tether", donor, acceptor)
+    ids = _ids(proj.path)
+    ret = _window_return_leg(tmp_path, donor, acceptor, 12)
+    report = read_return_leg(proj, ret)
+
+    _set_window(proj.path, row=1, window=(0, 12))  # the change is no longer a change
+    _set_window(proj.path, row=2, window=(0, 9))  # and a change the preview did not show
+    with pytest.raises(ReturnLegChanged, match="differs from the preview") as refused:
+        apply_reconcile(proj, ret, accept_windows=True, previewed=report)
+    assert ids[1] in str(refused.value) and ids[2] in str(refused.value)
+    np.testing.assert_array_equal(read_molecules(proj.path)["analysis_window"][2], [0, 9])
+
+
+def test_apply_refuses_a_model_rewritten_after_the_preview(tmp_path):
+    """#1775: the model imported is the model the preview read, or none is."""
+    donor, acceptor = _step_trace(3, 20), _step_trace(3, 20) * 0.5
+    proj, _keys = _build_store(tmp_path / "p.tether", donor, acceptor)
+    ret = _window_return_leg(tmp_path, donor, acceptor, 20)
+    means = np.array([0.2, 0.8])
+    model = _write_tmaven_model(
+        tmp_path / "model.hdf5",
+        idealized=_model_idealized(20, 3, means),
+        means=means,
+        model_type="vbFRET",
+    )
+    report = read_return_leg(proj, ret, model_path=model)
+
+    other = np.array([0.1, 0.5, 0.9])
+    _write_tmaven_model(
+        model, idealized=_model_idealized(20, 3, other), means=other, model_type="vbFRET"
+    )
+    with pytest.raises(ReturnLegChanged, match=r"model\.hdf5 changed after the preview"):
+        apply_reconcile(proj, ret, model_path=model, import_idealization=True, previewed=report)
+    assert list_idealizations(proj) == []
+
+
+def test_apply_with_unchanged_files_writes_what_the_preview_showed(tmp_path):
+    """#1775: binding to the preview changes nothing while nothing changed."""
+    donor, acceptor = _step_trace(3, 20), _step_trace(3, 20) * 0.5
+    proj, _keys = _build_store(tmp_path / "p.tether", donor, acceptor)
+    ids = _ids(proj.path)
+    ret = _window_return_leg(tmp_path, donor, acceptor, 12)
+    report = read_return_leg(proj, ret)
+
+    applied = apply_reconcile(proj, ret, accept_windows=True, previewed=report)
+    assert applied.windows_applied == [ids[1]]
+    np.testing.assert_array_equal(read_molecules(proj.path)["analysis_window"][1], [0, 12])
 
 
 # --------------------------------------------------------------------------- #

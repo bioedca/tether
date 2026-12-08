@@ -1668,6 +1668,11 @@ the first unfinished step again. It then runs every later step again, because th
 depend on its results. When no step is complete, as for a changed recipe, `--resume` starts from
 the first step.
 
+A `deeplasi-import` step that is the first unfinished step keeps what its earlier attempt
+imported. Tether keeps each reconstruction whose movie the project holds, and each analysis-only
+project written from its own SMD or `.txt`. It imports only the other acquisitions, even with
+`overwrite`. A project that holds none of the movies is refused or replaced as in a new run.
+
 The run stops when a step defers a stage. If the step has a job, Tether stores the job as
 `failed`. `--resume` runs that step again. So the checkpoint of the command can finish the
 deferred stage before the next recipe step starts. Tether reads relative paths from the folder of
@@ -1968,7 +1973,9 @@ tether return-leg [-h] [--model MODEL] [--model-name NAME] [--apply] [--windows 
 
 1. Without `--apply`, Tether only reads. With `--apply`, it takes the writer lock of the project
    and reads the return leg again under the lock. Then it writes what you named. A `molecule_id`
-   that has no change of that kind is refused, and Tether writes nothing.
+   that has no change of that kind is refused, and Tether writes nothing. The lock does not cover
+   the SMD file or the model file. If either is saved again after that read, Tether refuses and
+   writes nothing. Run the command again to read the new file.
 2. Tether never replaces an idealization. A name that the project already holds is refused. Give
    another with `--model-name`. A trace that tMAVEN did not fit is left out of the model.
 
@@ -1984,7 +1991,7 @@ and Tether does not write it.
   for example.
 - `2`: Tether refused before any write. A file cannot be found, or a change is named without
   `--apply`, or `--apply` names no change. Or `--idealization` has no `--model`, or a name or a
-  `molecule_id` is refused.
+  `molecule_id` is refused. Or the SMD file or the model file changed after Tether read it.
 
 ### Example — read a return leg, then write one window change
 
@@ -2035,6 +2042,8 @@ was before it.
 If another writer replaces or removes the project between two acquisitions, each later
 reconstruction fails. Its message names the project, and Tether appends nothing to the
 replacement.
+A recipe run with `--resume` imports only the acquisitions that the failed attempt missed
+([`tether run`](#tether-run)).
 
 **Exit codes:**
 

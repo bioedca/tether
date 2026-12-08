@@ -75,14 +75,18 @@ def test_bare_accept_key_without_project_reports_nonwriting(shell) -> None:
     assert "Accepted" not in shell.status_message
 
 
-def test_deferred_store_commands_report_unavailable(shell, qtbot) -> None:
+def test_grid_key_toggles_the_trace_grid_without_a_project(shell, qtbot) -> None:
+    # G was deferred (#345) and is real since #364: a view toggle, so it acts on synthetic
+    # traces with no project as well, and says what it did.
     from pyqtgraph.Qt import QtCore
 
     shell.set_molecules(_traces(1))
+    assert shell.trace_dock.grid_visible
 
     qtbot.keyClick(shell.molecule_list, QtCore.Qt.Key.Key_G)
 
-    assert "unavailable" in shell.status_message.lower()
+    assert shell.status_message == "Grid hidden"
+    assert not shell.trace_dock.grid_visible
 
 
 @pytest.mark.parametrize("key_name", ["Key_Return", "Key_Enter"])
@@ -211,11 +215,12 @@ def test_cheatsheet_overlay_reflects_the_keymap(shell) -> None:
 def test_status_bar_and_cheatsheet_do_not_advertise_deferred_keys(shell) -> None:
     # #345: every deferred command is marked unavailable on the shipped cheat sheet, the
     # working ones are not. Jump works since #357, so the ready line names its key again
-    # and the sheet offers it plainly; the grid is still deferred.
+    # and the sheet offers it plainly; the grid works since #364, so nothing is deferred.
     from tether.gui.curation import CurationAction
     from tether.gui.shell import DEFERRED_ACTIONS
 
     assert CurationAction.JUMP not in DEFERRED_ACTIONS
+    assert CurationAction.GRID not in DEFERRED_ACTIONS
     assert shell.status_message.endswith(" jump")
     assert "grid" not in shell.status_message.lower()
     shown = _cheatsheet_cells(shell.cheatsheet)
@@ -223,7 +228,8 @@ def test_status_bar_and_cheatsheet_do_not_advertise_deferred_keys(shell) -> None
     rows = dict(shown)
     assert rows.get("Space") == "Accept trace"
     assert rows.get("I") == "Idealize project…"
-    assert rows.get("G") == "Toggle grid (unavailable)"
+    assert rows.get("G") == "Toggle grid"
+    assert not any(value.endswith("(unavailable)") for value in rows.values())
     # The category keys write the project since #359, so the sheet offers them plainly.
     assert rows.get("1") == "Assign category 1"
     assert "Jump to movie spot" in rows.values()
@@ -406,8 +412,9 @@ class _FakeHandoff:
             raise self._fail["preview"]
         return self.report
 
-    def apply(self, smd_path, decision, *, model_path=None):
+    def apply(self, smd_path, decision, *, model_path=None, previewed=None):
         self.apply_calls.append((smd_path, decision, model_path))
+        self.previewed = previewed
         if "apply" in self._fail:
             raise self._fail["apply"]
         return self.applied
@@ -643,6 +650,7 @@ def test_import_return_leg_applies_decision(make_shell, monkeypatch) -> None:
     assert smd == "ret.hdf5"
     assert got_decision == decision  # the dialog's decision is passed straight through
     assert model_path is None
+    assert fake.previewed is fake.report  # bound to the report the prompt showed (#1775)
     assert "1 window" in shell.status_message
 
 
@@ -696,6 +704,7 @@ def test_make_store_handoff_delegates_to_project_handoff(monkeypatch) -> None:
         accept_classes,
         import_idealization,
         overwrite,
+        previewed,
     ):
         calls["apply"] = {
             "project": project,
@@ -707,6 +716,7 @@ def test_make_store_handoff_delegates_to_project_handoff(monkeypatch) -> None:
             "intensity_quantity": intensity_quantity,
             "model_name": model_name,
             "overwrite": overwrite,
+            "previewed": previewed,
         }
         return "applied"
 
@@ -734,6 +744,9 @@ def test_make_store_handoff_delegates_to_project_handoff(monkeypatch) -> None:
     assert applied_call["intensity_quantity"] == "raw"
     assert applied_call["model_name"] == "mymodel"
     assert applied_call["overwrite"] is False  # non-destructive by default
+    assert applied_call["previewed"] is None
+    seam.apply("ret.hdf5", decision, previewed="report")
+    assert calls["apply"]["previewed"] == "report"  # the preview binds the apply (#1775)
 
 
 def test_store_handoff_apply_opts_into_the_retained_session_guard(tmp_path, monkeypatch) -> None:
