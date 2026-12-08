@@ -18,12 +18,22 @@ on a lag axis in the same seconds or frames. A draggable **frame cursor** on the
 two time-series panels marks one frame; the shell links it to the movie panel's
 displayed frame (#366, [`tether.gui.roundtrip.FrameLink`][]).
 
-At the MVP the FRET axis reads **"apparent E"**: the uncorrected proximity ratio
-``A / (D + A)`` (see [`tether.fret.apparent_fret`][]); leakage/gamma
-corrections land at M3. The idealization **step overlay** is populated by
+**Apparent or corrected E** (#362). The FRET panel shows **apparent E** — the uncorrected
+proximity ratio ``A / (D + A)`` (see [`tether.fret.apparent_fret`][]) — and its axis
+reads ``"apparent E"``, unless the **Corrected E** checkbox chooses the corrected side. That
+side is enabled only while the project's correction state allows the corrected view, from
+CALIBRATION_APPROVED on ([`TraceDock.set_corrected_refusal`][]); the panel then shows the
+molecule's corrected E ([`tether.fret.corrected_fret`][] with its applied α and γ,
+[`TraceView.correction`][tether.gui.trace_dock.TraceView]) and its axis reads
+``"corrected E"``. A molecule with no valid correction stays on apparent E, its axis reads
+``"apparent E"``, and a note on the panel says so ([`NO_CORRECTION_TEXT`][]): never a blank
+or a silently substituted value. The choice is a view: it writes nothing to the project.
+The idealization **step overlay** is populated by
 the whole-project fit (#625) through [`TraceDock.set_idealization`][]; it stays
 empty/hidden until a molecule is idealized, and is cleared when a new trace is
-shown so a stale path never bleeds onto the next molecule. tMAVEN visual-parity
+shown so a stale path never bleeds onto the next molecule. Its states were fitted on
+apparent E, so it is hidden while the panel shows corrected E, and the note says so
+([`IDEALIZATION_HIDDEN_TEXT`][]). tMAVEN visual-parity
 of this plot is verified with the M6 seven-plot gallery (§10), not in this PR.
 Under the plots, the [`reject_reason`][tether.gui.trace_dock.TraceDock.reject_reason] row
 shows the reason of the shown molecule's reject and lets the curator choose another (#1496,
@@ -46,7 +56,7 @@ from typing import TYPE_CHECKING, Any, Literal
 import numpy as np
 
 from tether.gui import theme
-from tether.services.curation import apparent_fret, cross_correlation
+from tether.services.curation import apparent_fret, corrected_fret, cross_correlation
 
 if TYPE_CHECKING:
     # Type-only imports (never executed at runtime, so the module stays Qt-free to
@@ -63,6 +73,10 @@ __all__ = [
     "ANALYSIS_WINDOW_TEXT",
     "CALIBRATION_WINDOW_TEXT",
     "DEFAULT_CROSSCORR_MAX_LAG",
+    "IDEALIZATION_HIDDEN_TEXT",
+    "NO_CORRECTION_TEXT",
+    "UNREAD_STATE_TEXT",
+    "Efficiency",
     "TimeMode",
     "TraceDock",
     "TraceView",
@@ -70,6 +84,8 @@ __all__ = [
 ]
 
 TimeMode = Literal["seconds", "frames"]
+#: The FRET efficiency the FRET panel shows (#362): the two analysis modes of PRD §7.2.
+Efficiency = Literal["apparent", "corrected"]
 
 # --- familiar smFRET display conventions (PRD §7.3) --------------------------
 # The colours are named tokens of tether.gui.theme (donor green, acceptor red, FRET
@@ -77,6 +93,7 @@ TimeMode = Literal["seconds", "frames"]
 _MARGINAL_ALPHA = 160  # opacity of the marginal-histogram bars (0-255)
 
 _FRET_LABEL = "apparent E"
+_CORRECTED_LABEL = "corrected E"
 _FRET_RANGE = (0.0, 1.0)
 _N_HIST_BINS = 40
 
@@ -92,6 +109,14 @@ ANALYSIS_WINDOW_TEXT = "Analysis window: the frames the analysis reads (dashed l
 CALIBRATION_WINDOW_TEXT = (
     "Calibration window: the frames whose bleach step is the gamma evidence (shaded band)"
 )
+#: The note on the FRET panel for a molecule with no valid correction while the corrected
+#: side is chosen (#362): it shows apparent E and says so, never a blank.
+NO_CORRECTION_TEXT = "No valid correction for this molecule: showing apparent E"
+#: The note on the FRET panel while corrected E shows over an idealized molecule (#362).
+IDEALIZATION_HIDDEN_TEXT = "Idealized path hidden: its states were fitted on apparent E"
+#: Why the corrected side is off before the dock is told a correction state (#362).
+UNREAD_STATE_TEXT = "corrected E needs an approved correction, and no correction state is known"
+
 _CROSSCORR_LABEL = "cross-correlation"
 _CROSSCORR_RANGE = (-1.0, 1.0)  # a Pearson-normalized curve lies in [-1, 1]
 
@@ -139,6 +164,13 @@ class TraceView:
         Optional ``/movies`` identity of the molecule's movie. Carried so the shell can
         give the trace its movie's frame time again after it changes (#1517); ``None``
         for a trace with no backing movie.
+    correction
+        The ``(α, γ)`` the molecule's corrected E applies, or ``None`` (the default) when
+        it carries no valid correction, as
+        [`correction_factors`][tether.services.curation.correction_factors] reads it (#362),
+        or when the trace holds the raw layer, on which corrected E is not defined.
+        α must be finite and γ finite and above 0: a withheld factor is ``None`` here,
+        never a NaN.
     """
 
     donor: np.ndarray
@@ -150,6 +182,7 @@ class TraceView:
     frame_offset: int = 0
     calibration_window: tuple[int, int] | None = None
     movie_id: str | None = None
+    correction: tuple[float, float] | None = None
 
     def __post_init__(self) -> None:
         # Defensive copies (``np.array`` always copies), so the stored arrays never
@@ -189,6 +222,8 @@ class TraceView:
         if self.calibration_window is not None:
             window = _checked_window(self.calibration_window, int(donor.size), "calibration_window")
             object.__setattr__(self, "calibration_window", window)
+        if self.correction is not None:
+            object.__setattr__(self, "correction", _checked_correction(self.correction))
 
     @property
     def n_frames(self) -> int:
@@ -204,6 +239,18 @@ class TraceView:
     def apparent_e(self) -> np.ndarray:
         """Apparent FRET efficiency (proximity ratio); ``NaN`` where total is 0."""
         return apparent_fret(self.donor, self.acceptor)
+
+    @property
+    def corrected_e(self) -> np.ndarray | None:
+        """Corrected FRET efficiency with [`correction`][], or ``None`` without one (#362).
+
+        ``NaN`` where ``I_A,corr + γ·I_D,corr`` is 0, as
+        [`corrected_fret`][tether.fret.efficiency.corrected_fret] gives it.
+        """
+        if self.correction is None:
+            return None
+        alpha, gamma = self.correction
+        return corrected_fret(self.donor, self.acceptor, alpha=alpha, gamma=gamma)
 
     def time_axis(self, mode: TimeMode) -> np.ndarray:
         """Return the x-axis for ``mode``: frame index, or seconds if available.
@@ -237,6 +284,23 @@ def _checked_window(
             f"{name} must satisfy 0 <= start < stop <= {n_frames}, got ({start}, {stop})"
         )
     return start, stop
+
+
+def _checked_correction(correction: object) -> tuple[float, float]:
+    """Return ``correction`` as a valid ``(α, γ)`` pair of floats, or raise `ValueError`.
+
+    α must be finite and γ finite and above 0, the factors a valid correction applies; a
+    withheld (NaN) or non-physical factor is refused rather than drawn as a blank trace.
+    """
+    try:
+        alpha, gamma = (float(value) for value in correction)  # type: ignore[attr-defined]
+    except (TypeError, ValueError):
+        raise ValueError(f"correction must be an (alpha, gamma) pair, got {correction!r}") from None
+    if not (math.isfinite(alpha) and math.isfinite(gamma) and gamma > 0.0):
+        raise ValueError(
+            f"correction needs a finite alpha and a finite gamma above 0, got {correction!r}"
+        )
+    return alpha, gamma
 
 
 def _marginal_histogram(
@@ -283,12 +347,17 @@ def _step_edges(centers: np.ndarray, step: float) -> np.ndarray:
 
 
 class TraceDock:
-    """A pyqtgraph per-trace viewer: intensity + apparent-E + marginal histograms.
+    """A pyqtgraph per-trace viewer: intensity + FRET efficiency + marginal histograms.
 
     Construct (needs a ``QApplication``), then [`set_trace`][] a
     [`TraceView`][]. Embed [`widget`][] (a ``QWidget``) into the Tether
     shell, or drive it in a ``qtbot`` test. Use as a context manager or call
     [`close`][].
+
+    Above the plots sit two checkboxes: **Time axis in seconds** and **Corrected E**, the
+    apparent/corrected toggle (#362). The second is off until [`set_corrected_refusal`][]
+    says the corrected view is available; [`gate_efficiency`][] hands it to the shell's
+    requirement gate instead.
 
     Layout is a three-row pyqtgraph grid. The intensity time-series (top-left) sits
     over the FRET time-series (middle-left, x-linked), each with its marginal
@@ -328,7 +397,7 @@ class TraceDock:
             )
 
         import pyqtgraph as pg
-        from pyqtgraph.Qt import QtWidgets
+        from pyqtgraph.Qt import QtCore, QtWidgets
 
         self._pg = pg
         self._trace: TraceView | None = None
@@ -348,16 +417,37 @@ class TraceDock:
         # Preference; the *effective* mode also depends on whether the current
         # trace carries a frame_time (a frame-index-only trace forces "frames").
         self._time_mode: TimeMode = "seconds" if seconds_by_default else "frames"
+        # The chosen side of the apparent/corrected toggle (#362). The *effective* E also
+        # depends on the correction state (_corrected_refusal: None while the corrected view
+        # is available) and on whether the shown molecule carries a valid correction.
+        self._efficiency: Efficiency = "apparent"
+        self._corrected_refusal: str | None = UNREAD_STATE_TEXT
+        self._efficiency_callbacks: list[Callable[[Efficiency], object]] = []
+        self._efficiency_gate: Any | None = None
 
-        # Container = a checkbox toggle above the plot grid.
+        # Container = the checkbox toggles above the plot grid.
         self._widget = QtWidgets.QWidget()
         vbox = QtWidgets.QVBoxLayout(self._widget)
         vbox.setContentsMargins(0, 0, 0, 0)
+        toggles = QtWidgets.QHBoxLayout()
         self._time_checkbox = QtWidgets.QCheckBox("Time axis in seconds")
         self._time_checkbox.setChecked(self._time_mode == "seconds")
         self._time_checkbox.setEnabled(False)  # enabled once a trace with frame_time loads
         self._time_checkbox.toggled.connect(self._on_time_checkbox_toggled)
-        vbox.addWidget(self._time_checkbox)
+        toggles.addWidget(self._time_checkbox)
+        self._efficiency_checkbox = QtWidgets.QCheckBox("Corrected E")
+        self._efficiency_checkbox.setObjectName("trace-corrected-e")
+        self._efficiency_checkbox.setChecked(False)
+        self._efficiency_checkbox.setEnabled(False)  # until a state allows the corrected view
+        self._efficiency_checkbox.setToolTip(f"Not available: {UNREAD_STATE_TEXT}.")
+        # It takes no keyboard focus (#362). The curation filter takes Space as accept even
+        # from a focused check box (PRD §7.3), so a box that Tab or a click could focus would
+        # look as if Space toggled it, and accept the molecule instead. A click toggles it.
+        self._efficiency_checkbox.setFocusPolicy(QtCore.Qt.FocusPolicy.NoFocus)
+        self._efficiency_checkbox.toggled.connect(self._on_efficiency_checkbox_toggled)
+        toggles.addWidget(self._efficiency_checkbox)
+        toggles.addStretch(1)
+        vbox.addLayout(toggles)
 
         self._graphics = pg.GraphicsLayoutWidget()
         vbox.addWidget(self._graphics)
@@ -396,6 +486,14 @@ class TraceDock:
         # y-mouse stays enabled so the user can zoom out to inspect the (rare)
         # uncorrected-ratio excursions beyond 0-1 rather than have them hidden.
         self._fret_plot.setMouseEnabled(x=True, y=True)
+
+        # The FRET panel's note (#362): anchored to the view box's top-left corner, so it
+        # stays in place while the x-linked time axis pans or zooms.
+        self._fret_note = pg.LabelItem("", justify="left")
+        self._fret_note.setParentItem(self._fret_plot.getViewBox())
+        self._fret_note.anchor(itemPos=(0, 0), parentPos=(0, 0), offset=(6, 2))
+        self._fret_note.setVisible(False)
+        self._fret_note_text: str | None = None
 
         self._fret_hist = self._graphics.addPlot(row=1, col=1)
         self._fret_hist.setLabel("bottom", "count")
@@ -511,6 +609,7 @@ class TraceDock:
         for line in self._cursor_lines:
             line.setPen(cursor)
         self._crosscorr_text.setColor(active.color("text"))
+        self._set_fret_note(self._fret_note_text)
         for bars in (self._intensity_bars, self._fret_bars):
             if bars is not None:
                 bars.setOpts(brush=self._bar_brush())
@@ -546,14 +645,38 @@ class TraceDock:
         return self._time_checkbox
 
     @property
+    def efficiency_checkbox(self) -> QtWidgets.QCheckBox:
+        """The apparent/corrected toggle ``QCheckBox``, **Corrected E** (#362).
+
+        Checked while the corrected side is chosen and available; off while the corrected
+        view is not available ([`corrected_refusal`][]).
+        """
+        return self._efficiency_checkbox
+
+    @property
     def intensity_plot(self) -> pg.PlotItem:
         """The top-left ``PlotItem``: the donor/acceptor/total intensity time-series (a.u.)."""
         return self._intensity_plot
 
     @property
     def fret_plot(self) -> pg.PlotItem:
-        """The bottom-left ``PlotItem``: the apparent-E time-series and its step overlay."""
+        """The middle-left ``PlotItem``: the FRET-efficiency time-series and its step overlay."""
         return self._fret_plot
+
+    @property
+    def fret_label(self) -> str:
+        """The FRET panel's axis label: ``"apparent E"`` or ``"corrected E"`` (#362)."""
+        return _CORRECTED_LABEL if self.efficiency == "corrected" else _FRET_LABEL
+
+    @property
+    def fret_note(self) -> str | None:
+        """The note on the FRET panel, or ``None`` while it shows none (#362).
+
+        [`NO_CORRECTION_TEXT`][] for a molecule with no valid correction while the corrected
+        side is chosen, [`IDEALIZATION_HIDDEN_TEXT`][] while corrected E shows over an
+        idealized molecule.
+        """
+        return self._fret_note_text
 
     @property
     def intensity_histogram(self) -> pg.PlotItem:
@@ -562,7 +685,7 @@ class TraceDock:
 
     @property
     def fret_histogram(self) -> pg.PlotItem:
-        """The bottom-right ``PlotItem``: the apparent-E marginal, y-linked to the FRET panel."""
+        """The middle-right ``PlotItem``: the FRET marginal, y-linked to the FRET panel."""
         return self._fret_hist
 
     @property
@@ -611,7 +734,10 @@ class TraceDock:
 
     @property
     def fret_curve(self) -> pg.PlotDataItem:
-        """The blue apparent-E curve in the FRET panel, broken at non-finite samples."""
+        """The blue FRET-efficiency curve in the FRET panel, broken at non-finite samples.
+
+        It draws [`displayed_e`][]: apparent E, or corrected E on the corrected side (#362).
+        """
         return self._fret_curve
 
     @property
@@ -678,6 +804,41 @@ class TraceDock:
     def seconds_available(self) -> bool:
         """Whether the current trace can show a seconds axis (has a ``frame_time``)."""
         return self._trace is not None and self._trace.frame_time is not None
+
+    @property
+    def efficiency_preference(self) -> Efficiency:
+        """The chosen side of the apparent/corrected toggle, available or not (#362)."""
+        return self._efficiency
+
+    @property
+    def corrected_refusal(self) -> str | None:
+        """Why the corrected view is not available, or ``None`` while it is (#362)."""
+        return self._corrected_refusal
+
+    @property
+    def efficiency(self) -> Efficiency:
+        """The *effective* FRET efficiency of the FRET panel (#362).
+
+        ``"corrected"`` while the corrected side is chosen, the corrected view is available
+        ([`corrected_refusal`][] is ``None``), and the shown molecule carries a valid
+        correction; ``"apparent"`` otherwise. With no trace, the chosen side while it is
+        available.
+        """
+        if self._efficiency != "corrected" or self._corrected_refusal is not None:
+            return "apparent"
+        if self._trace is not None and self._trace.correction is None:
+            return "apparent"
+        return "corrected"
+
+    @property
+    def displayed_e(self) -> np.ndarray | None:
+        """The FRET efficiency the panel draws for the shown trace, or ``None`` with none."""
+        return None if self._trace is None else self._displayed(self._trace)
+
+    def _displayed(self, trace: TraceView) -> np.ndarray:
+        """Corrected E of ``trace`` on the effective corrected side, else its apparent E."""
+        corrected = trace.corrected_e if self.efficiency == "corrected" else None
+        return trace.apparent_e if corrected is None else corrected
 
     # --- display -------------------------------------------------------------
 
@@ -768,6 +929,81 @@ class TraceDock:
         if self._trace is not None:
             self._render()
 
+    def set_efficiency(self, efficiency: Efficiency) -> None:
+        """Choose the side of the apparent/corrected toggle and re-render (#362).
+
+        A call, not a click: the efficiency callbacks are not told. ``"corrected"`` while the
+        correction state does not allow the corrected view is kept as the choice and takes
+        effect once [`set_corrected_refusal`][] allows it; until then the panel shows
+        apparent E. Raises `ValueError` for any other value.
+        """
+        if efficiency not in ("apparent", "corrected"):
+            raise ValueError(f"efficiency must be 'apparent' or 'corrected', got {efficiency!r}")
+        self._efficiency = efficiency
+        self._sync_efficiency_checkbox()
+        self._render_efficiency()
+
+    def set_corrected_refusal(self, refusal: str | None) -> None:
+        """Say whether the corrected view is available, and re-render (#362).
+
+        ``None`` means it is. The correction state allows it from CALIBRATION_APPROVED on, as
+        [`corrected_view_refusal`][tether.services.corrections.corrected_view_refusal]
+        decides, and the shell can still refuse it for a reason of its own, such as traces on
+        the raw layer or stored factors it could not read. Otherwise ``refusal`` is the
+        reason: the **Corrected E** checkbox is off and
+        unchecked, its tooltip says why, and the panel shows apparent E. The chosen side is
+        kept. Under the shell's gate ([`gate_efficiency`][]) the gate shows the reason.
+        """
+        self._corrected_refusal = refusal
+        if self._efficiency_gate is not None:
+            self._efficiency_gate.recheck()
+        else:
+            self._efficiency_checkbox.setEnabled(refusal is None)
+            self._efficiency_checkbox.setToolTip(
+                "" if refusal is None else f"Not available: {refusal}."
+            )
+        self._sync_efficiency_checkbox()
+        self._render_efficiency()
+
+    def gate_efficiency(self, require: Callable[..., Any]) -> Any:
+        """Hand the **Corrected E** checkbox to the shell's requirement gate and return it.
+
+        ``require`` is [`TetherShell.require`][tether.gui.shell.TetherShell.require]. The
+        checkbox needs an open project, then a correction state that allows the corrected
+        view: its rule gives [`corrected_refusal`][] (FR-WORKFLOW-4, #898). From then on the
+        gate owns its enabled state, tooltip and accessible description.
+        """
+        from tether.gui.requirements import PROJECT_OPEN
+
+        self._efficiency_gate = require(
+            self._efficiency_checkbox, PROJECT_OPEN, rule=self._efficiency_rule
+        )
+        return self._efficiency_gate
+
+    def _efficiency_rule(self) -> str | None:
+        refusal = self._corrected_refusal
+        return None if refusal is None else f"Not available: {refusal}."
+
+    def connect_efficiency(self, callback: Callable[[Efficiency], object]) -> None:
+        """Call ``callback(efficiency)`` each time a click on **Corrected E** changes the side.
+
+        ``efficiency`` is the new chosen side. [`set_efficiency`][] calls nothing, so a caller
+        that keeps another view on the same side (the Analyze page) cannot start a loop.
+        """
+        self._efficiency_callbacks.append(callback)
+
+    def set_correction(self, correction: tuple[float, float] | None) -> None:
+        """Give the shown trace a new correction and re-render (#362).
+
+        Like [`set_frame_time`][], this keeps the idealization overlay and the windows: only
+        the factors change, after a correction pass or a review changed them. Raises if no
+        trace is shown, or as [`TraceView`][] for factors that are not valid.
+        """
+        if self._trace is None:
+            raise RuntimeError("set_trace before its correction")
+        self._trace = replace(self._trace, correction=correction)
+        self._render()
+
     def set_analysis_window(self, window: tuple[int, int] | None) -> None:
         """Redraw the current trace's analysis window after it was edited (#359).
 
@@ -803,6 +1039,7 @@ class TraceDock:
         self._crosscorr_curve.setData([], [])
         self._crosscorr_text.setVisible(False)
         self._set_crosscorr_axis_label()
+        self._render_efficiency()
         self._remove_bars()
 
     def set_idealization(self, idealized: np.ndarray) -> None:
@@ -834,13 +1071,51 @@ class TraceDock:
     def clear_idealization(self) -> None:
         """Hide the idealization step overlay (keeps the trace displayed)."""
         self._idealized = None
-        self._idealization_curve.setData([], [])
-        self._idealization_curve.setVisible(False)
+        self._render_idealization()
 
     # --- internals -----------------------------------------------------------
 
     def _on_time_checkbox_toggled(self, checked: bool) -> None:
         self.set_time_mode("seconds" if checked else "frames")
+
+    def _on_efficiency_checkbox_toggled(self, checked: bool) -> None:
+        efficiency: Efficiency = "corrected" if checked else "apparent"
+        if efficiency == self._efficiency:
+            return
+        self.set_efficiency(efficiency)
+        for callback in list(self._efficiency_callbacks):
+            callback(efficiency)
+
+    def _sync_efficiency_checkbox(self) -> None:
+        """Check **Corrected E** while the corrected side is chosen and available."""
+        checked = self._efficiency == "corrected" and self._corrected_refusal is None
+        blocker = self._efficiency_checkbox.blockSignals(True)
+        self._efficiency_checkbox.setChecked(checked)
+        self._efficiency_checkbox.blockSignals(blocker)
+
+    def _render_efficiency(self) -> None:
+        """Re-draw what the side of the toggle changes, or only the label with no trace."""
+        if self._trace is not None:
+            self._render()
+            return
+        self._fret_plot.setLabel("left", self.fret_label)
+        self._set_fret_note(None)
+
+    def _set_fret_note(self, text: str | None) -> None:
+        """Show ``text`` as the FRET panel's note in the theme's text colour, or hide it."""
+        self._fret_note_text = text
+        self._fret_note.setText(text or "", color=self._theme.color("text"), size="9pt")
+        self._fret_note.setVisible(text is not None)
+
+    def _fret_note_for(self, trace: TraceView) -> str | None:
+        """The note the FRET panel shows for ``trace`` on the current side (#362)."""
+        if self._efficiency != "corrected" or self._corrected_refusal is not None:
+            return None
+        if trace.correction is None:
+            return NO_CORRECTION_TEXT
+        if self._idealized is not None:
+            return IDEALIZATION_HIDDEN_TEXT
+        return None
 
     def _render(self) -> None:
         trace = self._trace
@@ -852,7 +1127,10 @@ class TraceDock:
         self._donor_curve.setData(x, trace.donor)
         self._acceptor_curve.setData(x, trace.acceptor)
         self._total_curve.setData(x, trace.total)
-        self._fret_curve.setData(x, trace.apparent_e, connect="finite")
+        # One array for the curve and its marginal, so the two never disagree (#362).
+        efficiency = self._displayed(trace)
+        self._fret_curve.setData(x, efficiency, connect="finite")
+        self._fret_plot.setLabel("left", self.fret_label)
 
         self._fret_plot.setLabel(
             "bottom",
@@ -862,7 +1140,7 @@ class TraceDock:
 
         # Marginal histograms: FRET pinned to 0-1; intensity auto-ranged on total.
         f_counts, f_centers, f_width = _marginal_histogram(
-            trace.apparent_e, _FRET_RANGE[0], _FRET_RANGE[1], _N_HIST_BINS
+            efficiency, _FRET_RANGE[0], _FRET_RANGE[1], _N_HIST_BINS
         )
         i_counts, i_centers, i_width = _marginal_histogram(trace.total, None, None, _N_HIST_BINS)
         self._fret_bars = self._draw_bars(
@@ -999,7 +1277,13 @@ class TraceDock:
         frame positions as the FRET curve. Nothing to draw (no overlay, no trace, or
         an all-NaN path) hides the reserved curve.
         """
+        if self._trace is not None:
+            self._set_fret_note(self._fret_note_for(self._trace))
         arr = self._idealized
+        if self.efficiency == "corrected":
+            # The states were fitted on apparent E: their levels are not corrected E, so they
+            # are not drawn over it (#362). The note says why; the path itself is kept.
+            arr = None
         if arr is not None and self._window is not None:
             # Only the stored window is drawn: after a window edit the overlay shows
             # the fitted levels inside the new bounds and nothing outside them (#359).
@@ -1054,6 +1338,7 @@ class TraceDock:
         """Close and release the dock widget."""
         theme.unsubscribe(self.apply_theme)
         self._cursor_callbacks.clear()
+        self._efficiency_callbacks.clear()
         self._reject_reason.disconnect_apply()
         self._widget.close()
 

@@ -31,6 +31,7 @@ __all__ = [
     "fresh_selection",
     "resolve_quantity",
     "windowed_channels",
+    "windowed_channels_with_factors",
     "windowed_channels_with_keys",
     "windowed_state_and_channels",
     "windowed_states",
@@ -98,6 +99,57 @@ def windowed_channels_with_keys(
     ValueError
         The store lacks the requested trace layer.
     """
+    return [
+        (_to_str(record["molecule_key"]), donor, acceptor)
+        for record, donor, acceptor in _windowed_rows(
+            project, molecule_keys, intensity_quantity, include_rejected
+        )
+    ]
+
+
+def windowed_channels_with_factors(
+    project: ProjectRef,
+    molecule_keys: Selection,
+    intensity_quantity: str,
+    include_rejected: bool,
+) -> list[tuple[np.ndarray, np.ndarray, tuple[float, float] | None]]:
+    """Per-molecule ``(donor, acceptor, factors)`` over the analysis window (#362).
+
+    The same reading, curation filter, selection and window fallback as
+    `windowed_channels_with_keys`, in store order. ``factors`` is the ``(α, γ)`` the
+    molecule's corrected E applies, or ``None`` when it carries no valid correction
+    ([`applied_factors`][tether.project.correct.applied_factors]): its E is then apparent E.
+
+    Raises
+    ------
+    ValueError
+        The store lacks the requested trace layer.
+    """
+    from tether.project.correct import applied_factors
+
+    return [
+        (
+            donor,
+            acceptor,
+            applied_factors(
+                float(record["alpha"]),
+                float(record["gamma"]),
+                _to_str(record["correction_method"]),
+            ),
+        )
+        for record, donor, acceptor in _windowed_rows(
+            project, molecule_keys, intensity_quantity, include_rejected
+        )
+    ]
+
+
+def _windowed_rows(
+    project: ProjectRef,
+    molecule_keys: Selection,
+    intensity_quantity: str,
+    include_rejected: bool,
+) -> list[tuple[np.void, np.ndarray, np.ndarray]]:
+    """Each kept ``/molecules`` record with its ``(donor, acceptor)`` window, in store order."""
     from tether.imaging.extract import read_molecules, read_traces
     from tether.project.core import Project as _Project
     from tether.project.labels import curation_filter_mask
@@ -127,18 +179,17 @@ def windowed_channels_with_keys(
 
     donor_all = traces[donor_key]
     acceptor_all = traces[acceptor_key]
-    molecule_key_col = molecules["molecule_key"]
     analysis_window = molecules["analysis_window"]
     frame_range = molecules["frame_range"]
 
-    out: list[tuple[str, np.ndarray, np.ndarray]] = []
+    out: list[tuple[np.void, np.ndarray, np.ndarray]] = []
     for i in rows:
         lo, hi = int(analysis_window[i][0]), int(analysis_window[i][1])
         if hi <= lo:  # unset [0, 0] -> native extent (mirrors idealize._windows)
             lo, hi = int(frame_range[i][0]), int(frame_range[i][1])
         donor = np.asarray(donor_all[i, lo:hi], dtype=np.float64)
         acceptor = np.asarray(acceptor_all[i, lo:hi], dtype=np.float64)
-        out.append((_to_str(molecule_key_col[i]), donor, acceptor))
+        out.append((molecules[i], donor, acceptor))
     return out
 
 

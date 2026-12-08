@@ -123,11 +123,12 @@ import numpy as np
 from tether.analysis._store import (
     fresh_selection,
     windowed_channels,
+    windowed_channels_with_factors,
     windowed_state_and_channels,
     windowed_states,
 )
 from tether.analysis.selection import resolve_selection
-from tether.fret.efficiency import apparent_fret
+from tether.fret.efficiency import apparent_fret, corrected_fret
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from collections.abc import Iterable, Mapping
@@ -208,27 +209,40 @@ DEFAULT_TIME_DT = 1.0
 DEFAULT_SYNC_PREFRAME = 50
 
 
+#: The two FRET efficiencies a population histogram can pool (#362), as
+#: [`AnalysisMode`][tether.project.correction_states.AnalysisMode] names the two modes.
+_EFFICIENCIES = ("apparent", "corrected")
+
+
 @dataclass(frozen=True)
 class Histogram1D:
-    """A binned 1-D apparent-E population histogram (self-describing for NFR-REPRO).
+    """A binned 1-D population FRET-efficiency histogram (self-describing for NFR-REPRO).
 
     ``counts`` is the density (if ``density``) or the raw/weighted bin counts;
     row ``i`` spans ``[bin_edges[i], bin_edges[i + 1])``. The parameters that
     produced it (range, density, per-molecule weighting, sample/molecule counts)
     travel with the array so the view is reproducible without re-deriving it.
+
+    ``efficiency`` says which E it pools: ``"apparent"`` (the default, and the only one
+    the pure core bins) or ``"corrected"`` (#362). A corrected histogram never mixes in
+    apparent E (PRD §7.2): ``n_uncorrected`` counts the selected molecules it left out
+    because they carry no valid correction, so a smaller ``N`` is never unexplained. It is
+    ``0`` for an apparent-E histogram.
     """
 
     counts: np.ndarray  # (nbins,) float64
     bin_edges: np.ndarray  # (nbins + 1,) float64
     density: bool
     value_range: tuple[float, float]
-    n_samples: int  # finite per-frame apparent-E values fed to the histogram
+    n_samples: int  # finite per-frame E values fed to the histogram
     n_molecules: int | None  # molecules pooled (project API); None for the pure core
     per_molecule_equal_weight: bool
+    efficiency: str = "apparent"
+    n_uncorrected: int = 0
 
     @property
     def bin_centers(self) -> np.ndarray:
-        """Bin-center abscissa in apparent-E."""
+        """Bin-center abscissa in the histogram's ``efficiency`` (apparent or corrected E)."""
         e = self.bin_edges
         return 0.5 * (e[:-1] + e[1:])
 
@@ -270,7 +284,7 @@ class HistogramBootstrapCI:
 
     @property
     def bin_centers(self) -> np.ndarray:
-        """Bin-center abscissa in apparent-E (from the wrapped point-estimate histogram)."""
+        """Bin-center abscissa in E (from the wrapped point-estimate histogram)."""
         return self.histogram.bin_centers
 
     @property
@@ -514,28 +528,55 @@ def bootstrap_histogram_ci(
     )
 
 
-def _per_molecule_apparent_e(
+def _per_molecule_e(
     project: ProjectRef,
     molecule_keys: list[str] | None,
     intensity_quantity: str,
     include_rejected: bool,
     *,
     per_molecule_equal_weight: bool,
-) -> tuple[list[np.ndarray], list[np.ndarray] | None]:
-    """Read a ``.tether`` store into per-molecule windowed apparent-E arrays.
+    efficiency: str,
+) -> tuple[list[np.ndarray], list[np.ndarray] | None, int]:
+    """Read a ``.tether`` store into per-molecule windowed FRET-efficiency arrays.
 
-    Returns ``(value_chunks, weight_chunks)`` where ``value_chunks[i]`` is the
-    finite windowed apparent-E of the i-th contributing molecule (molecules with
-    no finite frame are dropped, not zeroed). ``weight_chunks`` is a matching list
-    of ``1/m`` per-frame weights when ``per_molecule_equal_weight`` (each molecule
-    totals weight 1), else ``None``. Shared by the point-estimate and bootstrap-CI
-    entry points so they pool identically.
+    Returns ``(value_chunks, weight_chunks, n_uncorrected)`` where ``value_chunks[i]`` is
+    the finite windowed E of the i-th contributing molecule (molecules with no finite frame
+    are dropped, not zeroed). ``weight_chunks`` is a matching list of ``1/m`` per-frame
+    weights when ``per_molecule_equal_weight`` (each molecule totals weight 1), else
+    ``None``. Shared by the point-estimate and bootstrap-CI entry points so they pool
+    identically.
+
+    ``efficiency`` ``"apparent"`` pools apparent E of every molecule. ``"corrected"`` pools
+    [`corrected_fret`][tether.fret.efficiency.corrected_fret] with each molecule's applied
+    α and γ, and leaves out, counted in ``n_uncorrected``, each molecule that carries no
+    valid correction ([`applied_factors`][tether.project.correct.applied_factors]): the
+    pool never mixes apparent and corrected E (PRD §7.2, #362). It reads the
+    background-subtracted layer only: ``corrected_fret`` is defined on no other.
     """
-    pairs = windowed_channels(project, molecule_keys, intensity_quantity, include_rejected)
+    if efficiency not in _EFFICIENCIES:
+        raise ValueError(f"efficiency must be one of {list(_EFFICIENCIES)}, got {efficiency!r}")
+    if efficiency == "corrected" and intensity_quantity != "corrected":
+        raise ValueError(
+            "efficiency='corrected' needs the background-subtracted intensities "
+            f"(intensity_quantity='corrected'), got intensity_quantity={intensity_quantity!r}"
+        )
+    n_uncorrected = 0
+    traces: list[np.ndarray] = []
+    if efficiency == "apparent":
+        pairs = windowed_channels(project, molecule_keys, intensity_quantity, include_rejected)
+        traces = [apparent_fret(donor, acceptor) for donor, acceptor in pairs]
+    else:
+        rows = windowed_channels_with_factors(
+            project, molecule_keys, intensity_quantity, include_rejected
+        )
+        for donor, acceptor, factors in rows:
+            if factors is None:
+                n_uncorrected += 1
+                continue
+            traces.append(corrected_fret(donor, acceptor, alpha=factors[0], gamma=factors[1]))
     value_chunks: list[np.ndarray] = []
     weight_chunks: list[np.ndarray] = []
-    for donor, acceptor in pairs:
-        e = apparent_fret(donor, acceptor)
+    for e in traces:
         finite = np.isfinite(e)
         m = int(finite.sum())
         if m == 0:
@@ -543,7 +584,7 @@ def _per_molecule_apparent_e(
         value_chunks.append(e[finite])
         if per_molecule_equal_weight:
             weight_chunks.append(np.full(m, 1.0 / m, dtype=np.float64))
-    return value_chunks, (weight_chunks if per_molecule_equal_weight else None)
+    return value_chunks, (weight_chunks if per_molecule_equal_weight else None), n_uncorrected
 
 
 def population_apparent_e_histogram(
@@ -556,12 +597,15 @@ def population_apparent_e_histogram(
     density: bool = True,
     per_molecule_equal_weight: bool = False,
     include_rejected: bool = False,
+    efficiency: str = "apparent",
 ) -> Histogram1D:
     """Reproduce the MVP apparent-E histogram from a ``.tether`` store (PRD §9 M2).
 
     Pools the per-frame apparent-E over each selected molecule's analysis window
     and bins it with [`apparent_e_histogram`][]. This is the headless source of
-    truth the GUI population histogram renders.
+    truth the GUI population histogram renders. With ``efficiency="corrected"`` it pools
+    corrected E instead, the corrected side of the application's apparent/corrected
+    toggle (#362).
 
     Parameters
     ----------
@@ -573,6 +617,8 @@ def population_apparent_e_histogram(
     intensity_quantity
         Which ``/traces`` layer feeds apparent E: ``"corrected"`` (default,
         background-subtracted — the apparent-E input at M2) or ``"raw"``.
+        ``efficiency="corrected"`` reads only ``"corrected"``: corrected E is defined on
+        background-subtracted intensities.
     bins, value_range, density
         Binning parameters (see [`apparent_e_histogram`][]).
     per_molecule_equal_weight
@@ -581,19 +627,33 @@ def population_apparent_e_histogram(
         else every finite frame is weighted equally (tMAVEN A1 behavior).
     include_rejected
         If ``True``, keep rejected molecules; else exclude them (§7.5 default).
+    efficiency
+        ``"apparent"`` (default) pools apparent E of every selected molecule.
+        ``"corrected"`` pools each molecule's corrected E with its applied α and γ, and
+        leaves out each molecule that carries no valid correction, counted in
+        ``n_uncorrected``: a corrected histogram never mixes in apparent E (PRD §7.2). This
+        function does not read the correction state; the caller that shows the histogram
+        does ([`compose_plot`][tether.services.plots.compose_plot]).
 
     Returns
     -------
     Histogram1D
         With ``n_molecules`` set to the number of molecules that contributed at
-        least one finite frame.
+        least one finite frame, and ``efficiency`` and ``n_uncorrected`` set.
+
+    Raises
+    ------
+    ValueError
+        ``efficiency`` is neither ``"apparent"`` nor ``"corrected"``, or it is
+        ``"corrected"`` with an ``intensity_quantity`` other than ``"corrected"``.
     """
-    value_chunks, weight_chunks = _per_molecule_apparent_e(
+    value_chunks, weight_chunks, n_uncorrected = _per_molecule_e(
         project,
         molecule_keys,
         intensity_quantity,
         include_rejected,
         per_molecule_equal_weight=per_molecule_equal_weight,
+        efficiency=efficiency,
     )
     n_molecules = len(value_chunks)
     if value_chunks:
@@ -607,7 +667,11 @@ def population_apparent_e_histogram(
         values, bins=bins, value_range=value_range, density=density, weights=weights
     )
     return replace(
-        hist, n_molecules=n_molecules, per_molecule_equal_weight=per_molecule_equal_weight
+        hist,
+        n_molecules=n_molecules,
+        per_molecule_equal_weight=per_molecule_equal_weight,
+        efficiency=efficiency,
+        n_uncorrected=n_uncorrected,
     )
 
 
@@ -624,6 +688,7 @@ def population_apparent_e_histogram_ci(
     n_resamples: int = DEFAULT_BOOTSTRAP_RESAMPLES,
     ci_level: float = DEFAULT_CI_LEVEL,
     seed: int = DEFAULT_SEED,
+    efficiency: str = "apparent",
 ) -> HistogramBootstrapCI:
     """Population apparent-E histogram with a molecule-level bootstrap CI (§7.7).
 
@@ -634,8 +699,9 @@ def population_apparent_e_histogram_ci(
     Parameters
     ----------
     project, molecule_keys, intensity_quantity, bins, value_range, density,
-    per_molecule_equal_weight, include_rejected
-        As for [`population_apparent_e_histogram`][].
+    per_molecule_equal_weight, include_rejected, efficiency
+        As for [`population_apparent_e_histogram`][]; a corrected band resamples only the
+        molecules that carry a valid correction.
     n_resamples, ci_level, seed
         Bootstrap parameters (see [`bootstrap_histogram_ci`][]).
 
@@ -646,12 +712,13 @@ def population_apparent_e_histogram_ci(
         [`population_apparent_e_histogram`][] for the same arguments (with
         ``n_molecules`` set), so the point estimate and its band stay consistent.
     """
-    value_chunks, weight_chunks = _per_molecule_apparent_e(
+    value_chunks, weight_chunks, n_uncorrected = _per_molecule_e(
         project,
         molecule_keys,
         intensity_quantity,
         include_rejected,
         per_molecule_equal_weight=per_molecule_equal_weight,
+        efficiency=efficiency,
     )
     ci = bootstrap_histogram_ci(
         value_chunks,
@@ -667,6 +734,8 @@ def population_apparent_e_histogram_ci(
         ci.histogram,
         n_molecules=len(value_chunks),
         per_molecule_equal_weight=per_molecule_equal_weight,
+        efficiency=efficiency,
+        n_uncorrected=n_uncorrected,
     )
     return replace(ci, histogram=hist)
 
