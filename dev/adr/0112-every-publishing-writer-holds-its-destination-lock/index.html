@@ -1,0 +1,2809 @@
+
+
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="A cross-platform single-molecule FRET desktop suite (Mondragón Lab, Northwestern).">
+      
+      
+      
+        <link rel="canonical" href="https://bioedca.github.io/tether/dev/adr/0112-every-publishing-writer-holds-its-destination-lock/">
+      
+      
+      
+      
+      
+      
+        
+      
+      
+      <link rel="icon" href="../../assets/brand/favicon.svg">
+      <meta name="generator" content="zensical-0.1.4">
+    
+    
+      
+        <title>0112 — Every publishing writer holds its destination lock, and one helper names a file - Tether</title>
+      
+    
+    
+      
+        
+      
+      <link rel="stylesheet" href="../../assets/stylesheets/classic/main.0006804e.min.css">
+      
+        
+          
+        
+        <link rel="stylesheet" href="../../assets/stylesheets/classic/palette.813d4b3f.min.css">
+      
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+    
+    
+      <link rel="stylesheet" href="../../assets/brand/brand.css">
+    
+      <link rel="stylesheet" href="../../stylesheets/site.css">
+    
+    <script>__md_scope=new URL("../..",location),__md_scope.pathname.endsWith("/")||(__md_scope=new URL(__md_scope.pathname+"/",location)),__md_hash=e=>[...e].reduce(((e,t)=>(e<<5)-e+t.charCodeAt(0)),0),__md_get=(e,t=localStorage,_=__md_scope)=>JSON.parse(t.getItem(_.pathname+"."+e)),__md_set=(e,t,_=localStorage,a=__md_scope)=>{try{_.setItem(a.pathname+"."+e,JSON.stringify(t))}catch(e){}},document.documentElement.setAttribute("data-platform",navigator.platform)</script>
+    
+      
+
+    
+    
+  
+  <script type="application/ld+json">{
+  "@context": "https://schema.org",
+  "@type": "SoftwareSourceCode",
+  "name": "Tether",
+  "description": "A cross-platform, provenance-first desktop suite for single-molecule FRET (smFRET) analysis: native movie-to-trace extraction, a trace-to-movie round-trip browser, per-condition machine-assisted curation, photophysical corrections, and HMM idealization via an isolated tMAVEN sidecar. Built for the Mondragón Lab, Northwestern University.",
+  "license": "https://spdx.org/licenses/GPL-3.0-or-later",
+  "codeRepository": "https://github.com/bioedca/tether",
+  "identifier": "https://doi.org/10.5281/zenodo.23306397",
+  "keywords": [
+    "single-molecule FRET",
+    "smFRET",
+    "TIRF microscopy",
+    "trace extraction",
+    "HMM idealization",
+    "provenance",
+    "napari",
+    "PySide6"
+  ],
+  "author": [
+    {
+      "@type": "Person",
+      "name": "Eduardo Campos-Chávez",
+      "@id": "https://orcid.org/0000-0002-6416-5408",
+      "givenName": "Eduardo",
+      "familyName": "Campos-Chávez",
+      "affiliation": {
+        "@type": "Organization",
+        "name": "Mondragón Lab, Northwestern University"
+      }
+    },
+    {
+      "@type": "Person",
+      "name": "Alfonso Mondragón",
+      "@id": "https://orcid.org/0000-0002-0423-6323",
+      "givenName": "Alfonso",
+      "familyName": "Mondragón",
+      "affiliation": {
+        "@type": "Organization",
+        "name": "Mondragón Lab, Northwestern University"
+      }
+    },
+    {
+      "@type": "Organization",
+      "name": "The Tether Authors"
+    }
+  ]
+}</script>
+
+
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="custom" data-md-color-accent="custom">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer" aria-hidden="true"></label>
+    <div data-md-component="skip">
+      <a href="#__skip" class="md-skip">
+        Skip to content
+      </a>
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+      <div data-md-color-scheme="default" data-md-component="outdated" hidden>
+        
+      </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="../.." title="Tether" class="md-header__button md-logo" aria-label="Tether" data-md-component="logo">
+      
+  <img src="../../assets/brand/logo.svg" alt="Tether">
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+      <span class="md-visually-hidden">Navigation</span>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            Tether
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              0112 — Every publishing writer holds its destination lock, and one helper names a file
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="None" data-md-color-scheme="default" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a4 4 0 0 0-4 4 4 4 0 0 0 4 4 4 4 0 0 0 4-4 4 4 0 0 0-4-4m0 10a6 6 0 0 1-6-6 6 6 0 0 1 6-6 6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="None" data-md-color-scheme="slate" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 18c-.89 0-1.74-.2-2.5-.55C11.56 16.5 13 14.42 13 12s-1.44-4.5-3.5-5.45C10.26 6.2 11.11 6 12 6a6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+          <span class="md-visually-hidden">Search</span>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog" aria-label="Search">
+  <button type="button" class="md-search__button">
+    Search
+  </button>
+</div>
+      
+    
+    <div class="md-header__source">
+      
+        <a href="https://github.com/bioedca/tether" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.3.1 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2026 Fonticons, Inc.--><path fill="currentColor" d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    bioedca/tether
+  </div>
+</a>
+      
+    </div>
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="../.." title="Tether" class="md-nav__button md-logo" aria-label="Tether" data-md-component="logo">
+      
+  <img src="../../assets/brand/logo.svg" alt="Tether">
+
+    </a>
+    Tether
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/bioedca/tether" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.3.1 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2026 Fonticons, Inc.--><path fill="currentColor" d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    bioedca/tether
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1" >
+        
+          
+          <label class="md-nav__link" for="__nav_1" id="__nav_1_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Using Tether
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_1_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Using Tether
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Home
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../pipeline/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  How Tether works
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../compatibility/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Does Tether fit my data?
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_1_4" id="__nav_1_4_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Getting started
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_4_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1_4">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Getting started
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Install Tether
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../tutorial/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Tutorial: your first analysis
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../packaging/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Installers &amp; offline bundle
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_1_5" id="__nav_1_5_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  How-to guides
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_5_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1_5">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  How-to guides
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/import-movies/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Import movies and set their channels
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/extract-traces/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Extract traces from a dual-view movie
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/curate-traces/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Curate traces
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/apply-corrections/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Correct for leakage and gamma
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/idealize/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Idealize traces into FRET states
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/analyze/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Draw a histogram, TDP and dwell plots
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/export-results/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Export results
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/share-a-dataset/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Share and deposit a dataset
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/run-a-recipe/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Run a recipe again with no window
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_6" >
+        
+          
+          <label class="md-nav__link" for="__nav_1_6" id="__nav_1_6_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Import
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_6_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1_6">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Import
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../io/legacy-import/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Legacy Deep-LASI import
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_7" >
+        
+          
+          <label class="md-nav__link" for="__nav_1_7" id="__nav_1_7_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Idealization
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_7_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1_7">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Idealization
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../idealize/standalone-tmaven-handoff/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Standalone-tMAVEN hand-off
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_8" >
+        
+          
+          <label class="md-nav__link" for="__nav_1_8" id="__nav_1_8_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Analysis
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_8_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1_8">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Analysis
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../analysis/parity-gallery/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Seven-plot parity gallery
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../analysis/rate-bounds/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Rate constants with error bounds
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../validation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Validation &amp; benchmarks
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_10" >
+        
+          
+          <label class="md-nav__link" for="__nav_1_10" id="__nav_1_10_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Machine learning
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_10_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1_10">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Machine learning
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../ml/deep-classifier/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Deep trace classifier (GPU add-on)
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_11" >
+        
+          
+          <label class="md-nav__link" for="__nav_1_11" id="__nav_1_11_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Reference
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_11_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1_11">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Reference
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../cli/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Command line
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/movie-containers/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Movie containers (TIFF, CZI)
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/exports/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Exports (files, columns, units)
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/parameters/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Analysis parameters
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/tether-format/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Project file format (.tether HDF5 schema)
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/gui-theme/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Application window themes and trace colors
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reproducibility/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Reproducibility & reporting
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_12" >
+        
+          
+          <label class="md-nav__link" for="__nav_1_12" id="__nav_1_12_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  API reference
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_12_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1_12">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  API reference
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Overview
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/io/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.io
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/imaging/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.imaging
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/fret/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.fret
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/idealize/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.idealize
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/ml/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.ml
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/analysis/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.analysis
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/project/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.project
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/services/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.services
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/gui/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.gui
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../glossary/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Glossary
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../troubleshooting/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Troubleshooting
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../citing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Citing
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Project &amp; maintainers
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_2">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Project &amp; maintainers
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../roadmap/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Roadmap
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../stability/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Stability policy
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../privacy/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Privacy policy
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../brand/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Brand
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../maintainers/site-design/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Design of the documentation site
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../ai-use/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  How AI tools are used
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../maintainers/architecture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Architecture overview
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Architecture decisions
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../release/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Releasing (tag-driven pipeline)
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../maintainers/building-installers/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Building the installers
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../maintainers/standalone-tmaven-cross-os-record/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Standalone-tMAVEN cross-OS record
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../maintainers/workstation-runner/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Running the private-data checks
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../maintainers/merge-queue/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  The merge queue
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../maintainers/mutation-testing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Reading the mutation report
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../maintainers/writing-style/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Writing style for documentation
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../maintainers/docstring-style/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Writing docstrings
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../maintainers/ai-use-policy/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  AI-use policy for documentation
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  
+                  <div class="md-sidebar__inner">
+                    
+
+
+<nav class="md-nav md-nav--secondary" aria-label="On this page">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      On this page
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#context-and-problem-statement" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Context and problem statement
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#decision-drivers" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Decision drivers
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                <a id="__skip" tabindex="-1"></a>
+                
+                  
+
+  
+  
+
+
+<!--
+SPDX-FileCopyrightText: 2026 The Tether Authors <bioedca@u.northwestern.edu>
+SPDX-License-Identifier: GPL-3.0-or-later
+-->
+
+<h1 id="0112-every-publishing-writer-holds-its-destination-lock-and-one-helper-names-a-file">0112 — Every publishing writer holds its destination lock, and one helper names a file<a class="headerlink" href="#0112-every-publishing-writer-holds-its-destination-lock-and-one-helper-names-a-file" title="Permanent link">&para;</a></h1>
+<ul>
+<li><strong>Status:</strong> accepted; amends <a href="../0055-gui-session-writer-ownership/">ADR-0055</a> on the GUI write
+  freeze and the file identity</li>
+<li><strong>Date:</strong> 2026-11-15</li>
+<li><strong>Deciders:</strong> bioedca</li>
+<li><strong>PRD anchor:</strong> §5.4 (single writer), §7.10 FR-CONCURRENCY</li>
+<li><strong>Milestone:</strong> M12</li>
+<li><strong>Issue:</strong> <a href="https://github.com/bioedca/tether/issues/346">#346</a>, which absorbs
+  <a href="https://github.com/bioedca/tether/issues/249">#249</a> and defect 1 of
+  <a href="https://github.com/bioedca/tether/issues/257">#257</a></li>
+</ul>
+<h2 id="context-and-problem-statement">Context and problem statement<a class="headerlink" href="#context-and-problem-statement" title="Permanent link">&para;</a></h2>
+<p>Three writers build a complete project at a temporary sibling and publish it with one
+<code>os.replace</code>: <code>extract_movie</code>, <code>reconstruct_project</code> and <code>import_analysis_only_project</code>. The
+replace gives the destination name a <strong>new inode</strong>. A writer that already holds the project open —
+a GUI session, a batch job — keeps its descriptor on the old inode, and every later write it makes
+goes to a file that no name points to any more. The single-writer lock (§5.4) did not stop this:
+<code>extract_movie</code> took an <em>optional</em> <code>publish_guard</code> that only the batch resume path passed, and the
+other two asserted the lock once at the start, which a holder that is this same process passes by
+identity alone.</p>
+<p>#249 recorded the defect "conceptually". The regression test this ADR adds
+(<code>test_second_process_cannot_replace_a_project_another_process_holds</code>) makes it real: on the tree
+before this change, process B's <code>extract_movie(..., overwrite=True)</code> replaced the project that
+process A held, and the test fails there.</p>
+<p>Separately, three places each built their own idea of "the same file": the GUI writer registry
+(<code>_project_owner_key</code>), the guard-sharing check in <code>lock.py</code>, and nothing at all in the publish path.
+And the lock sidecar is named after the path, so two hard-link names of one project had two
+<code>&lt;file&gt;.lock</code> files: two processes could each claim one name and write the same HDF5 file (#249).</p>
+<p>How does Tether make a destructive publish respect the writer lock, what is the one definition
+of "the same file", and how do hard-link names of one file share one writer?</p>
+<h2 id="decision-drivers">Decision drivers<a class="headerlink" href="#decision-drivers" title="Permanent link">&para;</a></h2>
+<ul>
+<li>§5.4: one writer at a time; a writer that holds the lock must never lose its file to another.</li>
+<li>A guard that is optional is a guard most callers forget: before this change one production caller
+  passed it.</li>
+<li>The GUI session holds the lock under this process's <code>(host, user, pid)</code> identity, so any check
+  that accepts "this identity already holds it" lets an in-process publish replace the open session.</li>
+<li>
+<h1 id="249s-decided-identity-st_dev-st_ino-built-by-one-helper-only">249's decided identity: <code>(st_dev, st_ino)</code>, built by one helper only.<a class="headerlink" href="#249s-decided-identity-st_dev-st_ino-built-by-one-helper-only" title="Permanent link">&para;</a></h1>
+</li>
+</ul>
+<h2 id="considered-options">Considered options<a class="headerlink" href="#considered-options" title="Permanent link">&para;</a></h2>
+<ol>
+<li><strong>Keep the guard optional; document it.</strong> Rejected: that is the state that produced the defect.</li>
+<li><strong>Have each writer acquire the lock itself.</strong> Rejected: the CLI, batch and the Deep-LASI wizard
+   each hold the destination for different spans (batch holds it from before the existence check to
+   after the last stage), so a writer that acquired its own lock would either double-claim or release
+   a claim its caller still needs.</li>
+<li><strong>Make the guard mandatory for an existing destination, and give callers one strict helper that
+   supplies it</strong> (chosen).</li>
+</ol>
+<h2 id="decision-outcome">Decision outcome<a class="headerlink" href="#decision-outcome" title="Permanent link">&para;</a></h2>
+<p>Chosen option: <strong>3</strong>.</p>
+<h3 id="the-mandatory-guard-rule">The mandatory-guard rule<a class="headerlink" href="#the-mandatory-guard-rule" title="Permanent link">&para;</a></h3>
+<ul>
+<li><code>extract_movie</code>, <code>reconstruct_project</code> and <code>import_analysis_only_project</code> take
+  <code>publish_guard: Callable[[], None] | None</code>. To replace a path where <strong>any</strong> entry exists they
+  require one, and refuse with <code>PublishGuardRequiredError</code> (a <code>LockError</code>) otherwise — before any
+  movie or source I/O, and again at publish time. <code>extract_movie</code> reports the first refusal as its
+  own <code>ExtractionError</code>, like its other input errors.</li>
+<li>With a guard, the guard runs immediately before the one <code>os.replace</code>, and an exception from it
+  aborts the publish with the destination unchanged.</li>
+<li>Without a guard, a new path is published with <code>os.link(stage, destination)</code>, which fails rather
+  than replaces when another writer created the destination meanwhile, and the stage is then
+  unlinked. Where the filesystem has no hard links, an exclusive create (<code>O_CREAT | O_EXCL</code>)
+  reserves the name instead, failing the same way, under the destination's writer lock held from
+  the reservation to the <code>os.replace</code> that fills the placeholder.</li>
+<li><code>lock.publish_lock(path)</code> is the helper callers use. It claims the destination <strong>strictly</strong>
+  (<code>allow_existing_owner=False</code>) under a process-local reservation, so a lock that this process
+  already holds — an open GUI window — is refused like any other. It yields a guard that requires
+  the sidecar to carry this claim's nonce, so a steal during a long build stops the publish, and it
+  releases the lock nonce-checked on exit.</li>
+<li>Callers: <code>tether extract --overwrite</code> holds <code>publish_lock</code> across the run. The Deep-LASI wizard
+  holds it per acquisition when overwrite is on. Batch keeps its own job-level strict claim for a
+  rejected checkpoint (ADR-0056) and holds <code>publish_lock</code> for any other overwrite of an existing
+  output. Batch's provenance stamp writes only under a writer lock: the job-level claim, or else
+  <code>publish_lock</code> for just that write, so a writer that opened the project after the job
+  published it stops the stamp (a provenance warning). A job whose unguarded extraction fails
+  stamps nothing, because the project at its output path may be another writer's.</li>
+<li><code>steal_lock</code> honors the process-local reservation, as <code>acquire</code> does, so no thread can steal
+  the destination from an active <code>publish_lock</code> in the same process.</li>
+<li><code>guarded_project_write</code> (the staged-copy path of the correction, γ, leakage, photobleach and
+  idealization writers) takes the canonical file's identity before its copy and refuses to publish
+  if the identity changed, so a staged copy of a replaced file never overwrites the newer file.</li>
+</ul>
+<h3 id="the-file-identity">The file identity<a class="headerlink" href="#the-file-identity" title="Permanent link">&para;</a></h3>
+<p><code>lock.file_identity(path)</code> is the one canonical helper: <code>(st_dev, st_ino)</code> of the file <code>path</code>
+names, following symbolic links, so every hard-link spelling has the same identity in every
+process. It returns <code>None</code> for a missing path and for a filesystem that reports <code>st_ino == 0</code>,
+which cannot prove that two names are one file. The GUI registry and the lock module call it; a
+test asserts no other source file mentions <code>st_ino</code>.</p>
+<h3 id="the-gui-write-freeze">The GUI write freeze<a class="headerlink" href="#the-gui-write-freeze" title="Permanent link">&para;</a></h3>
+<p>ADR-0055's freeze list — the controls disabled while background idealization owns the HDF5 file —
+now includes the Deep-LASI import, and <code>import_deeplasi_bundle</code> refuses while idealization runs.
+The import publishes whole projects and could target the loaded one. (The GUI has no extraction
+action yet; FR-EXTRACT-UI adds one, and it belongs on the same list.) The import needs no writable
+session: each output is written under its own <code>publish_lock</code>, which refuses the loaded project
+while this shell holds it.</p>
+<h3 id="hard-link-names-two-locks">Hard-link names: two locks<a class="headerlink" href="#hard-link-names-two-locks" title="Permanent link">&para;</a></h3>
+<p>The maintainer chose two locks (2026-11-16), which replaces #249's 2026-08-03 policy of moving the
+lock into a per-user directory. That policy conflicted with PRD §5.4 and §7.10: other users and
+other OneDrive machines see a writer only through <code>&lt;file&gt;.lock</code> beside the project.</p>
+<ul>
+<li><strong><code>&lt;file&gt;.lock</code> stays beside the project</strong>, unchanged: the cross-user, cross-machine lock and the
+  one the read-only banner and the steal flow read.</li>
+<li><strong>A second lock, the identity lock, joins every name of one file for one user.</strong> It is a JSON
+  record in <code>tether.project.lock.user_lock_dir()</code> — <code>%LOCALAPPDATA%\tether\locks</code>
+  on Windows, else <code>$XDG_STATE_HOME/tether/locks</code>, <code>~/Library/Caches/tether/locks</code> on macOS or
+  <code>~/.local/state/tether/locks</code> — named by a SHA-256 of <code>file_identity(path)</code>. It records which
+  name's <code>&lt;file&gt;.lock</code> owns the file and with which nonce.</li>
+<li>A record is <strong>live</strong> while that name's <code>&lt;file&gt;.lock</code> still carries the record's nonce (a
+  corrupt <code>&lt;file&gt;.lock</code> counts as live: its owner is unknown). A claim, strict or not, through any
+  other name is refused with the holder's <code>LockedError</code> while the record is live, also for this
+  same process. <code>assert_writable</code> refuses another identity the same way, and <code>read_lock</code> on a name
+  with no <code>&lt;file&gt;.lock</code> reports the holder, so the banner shows it.</li>
+<li><strong>A steal through another name takes over the holder's name too</strong>: the stealer's record lists
+  it, <code>release</code> and <code>refresh</code> reach it, and the ousted writer's nonce checks fail there. A later
+  claim through the stealer's own name carries that list forward under its new nonce, so a renewed
+  claim still releases every name it holds; if the file has a new inode since, the list is found
+  by the nonce the name's <code>&lt;file&gt;.lock</code> carried.</li>
+<li><strong>A guarded replace moves the record with the file.</strong> Every guarded <code>os.replace</code> of a project
+  (<code>publish_staged_project</code>, <code>guarded_project_write</code>, the idealization writer) runs inside
+  <code>lock.replacement_identity(stage, destination)</code>: before the replace, the stage's identity (which
+  the replace gives the destination) is recorded under the nonce <code>&lt;destination&gt;.lock</code> carries, with
+  every name that nonce holds, so a hard link made to the new file is refused at once. A failed
+  replace removes that record again; a record left on the old inode is removed unless another name
+  still points there.</li>
+<li><strong>Reaping.</strong> A dead record (its name's lock gone or holding another nonce) never blocks, is
+  overwritten by the next claim, and <code>release</code> removes every record that carries its nonce (found
+  by nonce, since a staged publish moves the file to a new identity) and every dead record. A
+  crashed writer's live record is cleared the same way as its <code>&lt;file&gt;.lock</code>: an explicit steal
+  once the lock is stale.</li>
+<li>One directory-wide guard, <code>identity.lock.guard</code>, serializes the records; it is always taken
+  before any <code>&lt;file&gt;.lock</code> guard.</li>
+<li><strong>Not covered, by decision:</strong> a hard-link name opened by <em>another user</em>, whose identity lock is
+  in their own directory (their <code>&lt;file&gt;.lock</code> still guards their name); and a file with no usable
+  identity — a path that does not exist yet, or a filesystem that reports <code>st_ino == 0</code> (some
+  network, FUSE and exFAT mounts). There only <code>&lt;file&gt;.lock</code> protects the name. Those filesystems
+  are also the ones without hard links, so the case #249 reports cannot occur on them. A file
+  replaced by a tool other than Tether's guarded writers gets its new identity recorded at the
+  holder's next <code>refresh</code>.</li>
+</ul>
+<h3 id="reopening-the-loaded-project">Reopening the loaded project<a class="headerlink" href="#reopening-the-loaded-project" title="Permanent link">&para;</a></h3>
+<p>Reopening the loaded project, by its own name or by a hard-link alias, already reused and
+refreshed the retained epoch (ADR-0055); with the registry on <code>file_identity</code>, a test now covers
+the alias spelling too. That closes #257's defect 1.</p>
+<h3 id="consequences">Consequences<a class="headerlink" href="#consequences" title="Permanent link">&para;</a></h3>
+<ul>
+<li>Good: a project that any cooperating writer holds can no longer be replaced under it — from
+  another process, another thread, or the same process's GUI.</li>
+<li>Good: one definition of "the same file", shared by the lock module and the GUI.</li>
+<li>Trade-off: a library caller that replaced an existing project without a guard now gets
+  <code>PublishGuardRequiredError</code> (<code>ExtractionError</code> from <code>extract_movie</code>) and must use <code>publish_lock</code>. That is the purpose of the rule.</li>
+<li>Trade-off: <code>tether extract --overwrite</code> and the wizard now refuse a project that this user has
+  open in a Tether window; the user closes it there first.</li>
+<li>Good: two hard-link names of one file can no longer have two writers in one user's
+  processes, and <code>&lt;file&gt;.lock</code> still works across users and machines as PRD §5.4 says.</li>
+<li>Trade-off: every claim, refresh and release also reads and writes one small file in the
+  per-user directory. A claim fails closed with <code>OSError</code> if that directory cannot be made (the
+  GUI then opens the project browse-only), and a claim whose record cannot be written releases
+  its <code>&lt;file&gt;.lock</code> before it raises.</li>
+<li>Enforced by: <code>tests/test_extract_cli.py</code> (the two-process regression, refusal before movie I/O,
+  the no-replace new-path publish), <code>tests/test_reconstruct.py</code> and <code>tests/test_analysis_import.py</code>
+  (unguarded refusal, guard before replace, foreign lock), <code>tests/test_lock.py</code> (identity, strict
+  publish lock, steal detection, the single <code>st_ino</code> site, the two-process hard-link regression,
+  alias steal, reaping, no-identity files, renewal after a replacement, the record moved by a
+  guarded publish, the in-process steal refused), <code>tests/test_project_guarded_publish.py</code>
+  (replaced canonical file), <code>tests/test_project_batch.py</code> (batch overwrite and provenance stamp under the lock) and
+  <code>tests/test_shell_load_project.py</code> (the freeze, alias reopen, the wizard refused on the loaded
+  project).</li>
+</ul>
+<h2 id="more-information">More information<a class="headerlink" href="#more-information" title="Permanent link">&para;</a></h2>
+<ul>
+<li><a href="../0055-gui-session-writer-ownership/">ADR-0055</a> — GUI session ownership and the freeze list.</li>
+<li><a href="../0056-policy-fail-rejected-extraction-checkpoint/">ADR-0056</a> — the batch strict claim.</li>
+<li><a href="../0096-the-lock-guard-is-shared-with-directory-writers/">ADR-0096</a> — the shared guard.</li>
+<li><code>src/tether/project/lock.py</code> (<code>file_identity</code>, <code>publish_lock</code>), <code>src/tether/project/_guarded_publish.py</code>.</li>
+</ul>
+<h2 id="amendment-2026-12-06-the-subset-export-is-a-publishing-writer-1667">Amendment, 2026-12-06 — the subset export is a publishing writer (#1667)<a class="headerlink" href="#amendment-2026-12-06-the-subset-export-is-a-publishing-writer-1667" title="Permanent link">&para;</a></h2>
+<p>The subset export is a fourth writer that builds a complete project at a temporary sibling and
+publishes it with one <code>os.replace</code>. <code>export_subset_tether</code> stages the subset beside <code>out_path</code> and
+moves it into place. The context above names three writers and leaves this one out. So
+<code>tether export subset SOURCE -o OUT --overwrite</code> replaced a project that another writer held. It
+exited <code>0</code> and left that writer on the orphaned file. The check of milestone M12 found the gap on
+<code>main</code> at <code>21e6bdf</code>. The application's export, <code>tether.services.exports.run_export</code>, already
+published a subset under the <code>publish_lock</code> of its destination.</p>
+<p><strong>The rule for this writer.</strong></p>
+<ul>
+<li><code>export_subset_tether</code> takes <code>publish_guard: Callable[[], None] | None</code>. A guard runs once, after
+  the subset is complete and closed, immediately before the replace. The order is the
+  application's (<code>tether.services.exports._publish</code>): <code>replacement_identity</code> outside, then
+  <code>holding</code> on the lock record that <code>&lt;out_path&gt;.lock</code> carries, and inside it the guard and the one
+  <code>os.replace</code>. A steal by another process takes the same lifecycle guard, so it waits for the
+  replace to end and cannot land between the check and the move. An exception from the guard
+  stops the export, removes the staged file and leaves <code>out_path</code> unchanged. A guard with no lock
+  record on <code>out_path</code> is refused with <code>LockError</code>.</li>
+<li>Unlike the three writers above, the function keeps a path without a guard. Without one, it moves
+  the subset into place with <code>os.replace</code>, as before. Two callers need that path:<ul>
+<li>The application's export passes <code>overwrite=True</code> for a placeholder that it made itself. It
+  then moves that file onto the destination under the destination's <code>publish_lock</code>.</li>
+<li>A library caller that replaces its own subset, which no writer holds, keeps working
+  (<code>test_overwrite_replaces_an_existing_subset</code>).</li>
+</ul>
+</li>
+</ul>
+<p>A mandatory guard would refuse both.
+- So the rule is held at the callers. <strong>Each caller in <code>src/</code> that can replace an existing project
+  holds that project's <code>publish_lock</code>.</strong>
+    - <code>tether export subset --overwrite</code> holds it across the export and passes its check as
+      <code>publish_guard</code>. This is the span that <code>tether extract --overwrite</code> holds. Without
+      <code>--overwrite</code> the command takes no lock, as before.
+    - <code>run_export</code> holds it while it moves its staged copy into place.</p>
+<p>A held destination is refused with the holder's <code>LockedError</code> before anything is written. The
+  command then exits <code>1</code> with that message, which names the holder.
+- Taking the lock inside the function was not chosen, for the reason that rejects option 2 above:
+  the callers hold the destination for different spans.
+- Enforced by <code>tests/test_cli_export_lock.py</code> and <code>tests/test_export_subset_lock.py</code>:
+    - the regression: a lock record of another writer, and a real second process that holds the
+      lock, give exit <code>1</code>, name the holder and leave the bytes and the inode of the destination
+      unchanged;
+    - the command holds the lock during the export and passes its check as the guard, and a
+      takeover during the build stops the publish;
+    - the guard runs once on the complete subset just before the replace, and a failed guard
+      leaves the destination unchanged;
+    - a steal by a second process, started after the check has passed, waits until the replace
+      has ended;
+    - a scan of <code>src/</code> pins each caller of <code>export_subset_tether</code>, each with the test that proves
+      it holds the lock.</p>
+<h2 id="amendment-2026-12-07-the-guarded-publish-holds-the-lifecycle-guard-across-its-replace-1720">Amendment, 2026-12-07 — the guarded publish holds the lifecycle guard across its replace (#1720)<a class="headerlink" href="#amendment-2026-12-07-the-guarded-publish-holds-the-lifecycle-guard-across-its-replace-1720" title="Permanent link">&para;</a></h2>
+<p><code>publish_staged_project</code> ran its guard and then the <code>os.replace</code> with no guard of the lock held
+between them. <code>replacement_identity</code> lets go of its own guard before it yields, and the check of
+<code>publish_lock</code> compares only the nonce. So a steal by another process could land after the check
+passed and before the replace. The publish then replaced the project that the new owner held, and
+the caller reported success. The CodeRabbit review of PR #1712 found it, and that pull request
+closed it for the subset export only.</p>
+<p><strong>The rule.</strong> A guarded publish runs in the order of the application's export
+(<code>tether.services.exports._publish</code>) and of <code>export_subset_tether</code>:</p>
+<ul>
+<li><code>replacement_identity</code> outside, then <code>holding</code> on the lock record that <code>&lt;destination&gt;.lock</code>
+  carries, and inside it the guard and the one <code>os.replace</code>. A steal takes the same lifecycle
+  guard, so a steal that starts after the check waits until the replace has ended.</li>
+<li>A record that changed before <code>holding</code> is refused there with <code>LockedError</code>. One that changed
+  before it was read fails the guard inside <code>holding</code>.</li>
+<li>With no lock record on the destination, the guard still runs first and reports the loss in its
+  own words. A guard that passes anyway is refused with <code>LockError</code>, as for the subset export.</li>
+<li>The same order covers the publish of a new path on a filesystem without hard links, which
+  holds the destination's <code>publish_lock</code> across its reserved name.</li>
+</ul>
+<p>This covers <code>extract_movie</code> (<code>tether extract --overwrite</code>), <code>reconstruct_project</code> and
+<code>import_analysis_only_project</code>, which all publish through <code>publish_staged_project</code>. The lock's
+design and the guard that <code>publish_lock</code> yields are unchanged.</p>
+<p>Enforced by <code>tests/test_project_guarded_publish.py</code>. In each test, a second process starts a steal
+just after the check has passed:</p>
+<ul>
+<li>for <code>publish_staged_project</code> and for each of the three callers, the steal is still waiting when
+  the replace runs, and the lock then names the thief;</li>
+<li>the same holds for the new-path publish without hard links.</li>
+</ul>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+    <div class="md-copyright__highlight">
+      Copyright &copy; 2026 The Tether Authors — GPL-3.0-or-later
+    </div>
+  
+  <div class="md-copyright__highlight">
+    AI tools draft this documentation.
+    <a href="../../ai-use/">How AI tools are used in Tether</a>
+  </div>
+  
+    Made with
+    <a href="https://zensical.org/" target="_blank" rel="noopener">
+      Zensical
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog" role="status" aria-atomic="true">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      
+      
+        
+        
+      <script id="__config" type="application/json">{"annotate":null,"base":"../..","features":["navigation.top","content.code.copy","search.suggest"],"redirect":null,"search":"../../assets/javascripts/workers/search.719e0d91.min.js","tags":null,"translations":{"clipboard.copied":"Copied to clipboard","clipboard.copy":"Copy to clipboard","clipboard.error":"Could not copy to clipboard","search.result.more.one":"1 more on this page","search.result.more.other":"# more on this page","search.result.none":"No matching documents","search.result.one":"1 matching document","search.result.other":"# matching documents","search.result.placeholder":"Type to start searching","search.result.term.missing":"Missing","select.version":"Select version"},"version":{"provider":"mike"}}</script>
+    
+    
+      <script src="../../assets/javascripts/bundle.ef37db6d.min.js"></script>
+      
+      
+    
+  </body>
+</html>

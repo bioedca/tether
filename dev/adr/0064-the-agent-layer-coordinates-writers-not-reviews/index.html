@@ -1,0 +1,3149 @@
+
+
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="A cross-platform single-molecule FRET desktop suite (Mondragón Lab, Northwestern).">
+      
+      
+      
+        <link rel="canonical" href="https://bioedca.github.io/tether/dev/adr/0064-the-agent-layer-coordinates-writers-not-reviews/">
+      
+      
+      
+      
+      
+      
+        
+      
+      
+      <link rel="icon" href="../../assets/brand/favicon.svg">
+      <meta name="generator" content="zensical-0.1.4">
+    
+    
+      
+        <title>0064 — The agent layer coordinates writers, not reviews - Tether</title>
+      
+    
+    
+      
+        
+      
+      <link rel="stylesheet" href="../../assets/stylesheets/classic/main.0006804e.min.css">
+      
+        
+          
+        
+        <link rel="stylesheet" href="../../assets/stylesheets/classic/palette.813d4b3f.min.css">
+      
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+    
+    
+      <link rel="stylesheet" href="../../assets/brand/brand.css">
+    
+      <link rel="stylesheet" href="../../stylesheets/site.css">
+    
+    <script>__md_scope=new URL("../..",location),__md_scope.pathname.endsWith("/")||(__md_scope=new URL(__md_scope.pathname+"/",location)),__md_hash=e=>[...e].reduce(((e,t)=>(e<<5)-e+t.charCodeAt(0)),0),__md_get=(e,t=localStorage,_=__md_scope)=>JSON.parse(t.getItem(_.pathname+"."+e)),__md_set=(e,t,_=localStorage,a=__md_scope)=>{try{_.setItem(a.pathname+"."+e,JSON.stringify(t))}catch(e){}},document.documentElement.setAttribute("data-platform",navigator.platform)</script>
+    
+      
+
+    
+    
+  
+  <script type="application/ld+json">{
+  "@context": "https://schema.org",
+  "@type": "SoftwareSourceCode",
+  "name": "Tether",
+  "description": "A cross-platform, provenance-first desktop suite for single-molecule FRET (smFRET) analysis: native movie-to-trace extraction, a trace-to-movie round-trip browser, per-condition machine-assisted curation, photophysical corrections, and HMM idealization via an isolated tMAVEN sidecar. Built for the Mondragón Lab, Northwestern University.",
+  "license": "https://spdx.org/licenses/GPL-3.0-or-later",
+  "codeRepository": "https://github.com/bioedca/tether",
+  "identifier": "https://doi.org/10.5281/zenodo.23306397",
+  "keywords": [
+    "single-molecule FRET",
+    "smFRET",
+    "TIRF microscopy",
+    "trace extraction",
+    "HMM idealization",
+    "provenance",
+    "napari",
+    "PySide6"
+  ],
+  "author": [
+    {
+      "@type": "Person",
+      "name": "Eduardo Campos-Chávez",
+      "@id": "https://orcid.org/0000-0002-6416-5408",
+      "givenName": "Eduardo",
+      "familyName": "Campos-Chávez",
+      "affiliation": {
+        "@type": "Organization",
+        "name": "Mondragón Lab, Northwestern University"
+      }
+    },
+    {
+      "@type": "Person",
+      "name": "Alfonso Mondragón",
+      "@id": "https://orcid.org/0000-0002-0423-6323",
+      "givenName": "Alfonso",
+      "familyName": "Mondragón",
+      "affiliation": {
+        "@type": "Organization",
+        "name": "Mondragón Lab, Northwestern University"
+      }
+    },
+    {
+      "@type": "Organization",
+      "name": "The Tether Authors"
+    }
+  ]
+}</script>
+
+
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="custom" data-md-color-accent="custom">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer" aria-hidden="true"></label>
+    <div data-md-component="skip">
+      <a href="#__skip" class="md-skip">
+        Skip to content
+      </a>
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+      <div data-md-color-scheme="default" data-md-component="outdated" hidden>
+        
+      </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="../.." title="Tether" class="md-header__button md-logo" aria-label="Tether" data-md-component="logo">
+      
+  <img src="../../assets/brand/logo.svg" alt="Tether">
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+      <span class="md-visually-hidden">Navigation</span>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            Tether
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              0064 — The agent layer coordinates writers, not reviews
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="None" data-md-color-scheme="default" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a4 4 0 0 0-4 4 4 4 0 0 0 4 4 4 4 0 0 0 4-4 4 4 0 0 0-4-4m0 10a6 6 0 0 1-6-6 6 6 0 0 1 6-6 6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="None" data-md-color-scheme="slate" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 18c-.89 0-1.74-.2-2.5-.55C11.56 16.5 13 14.42 13 12s-1.44-4.5-3.5-5.45C10.26 6.2 11.11 6 12 6a6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+          <span class="md-visually-hidden">Search</span>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog" aria-label="Search">
+  <button type="button" class="md-search__button">
+    Search
+  </button>
+</div>
+      
+    
+    <div class="md-header__source">
+      
+        <a href="https://github.com/bioedca/tether" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.3.1 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2026 Fonticons, Inc.--><path fill="currentColor" d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    bioedca/tether
+  </div>
+</a>
+      
+    </div>
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="../.." title="Tether" class="md-nav__button md-logo" aria-label="Tether" data-md-component="logo">
+      
+  <img src="../../assets/brand/logo.svg" alt="Tether">
+
+    </a>
+    Tether
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/bioedca/tether" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.3.1 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2026 Fonticons, Inc.--><path fill="currentColor" d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    bioedca/tether
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1" >
+        
+          
+          <label class="md-nav__link" for="__nav_1" id="__nav_1_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Using Tether
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_1_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Using Tether
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Home
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../pipeline/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  How Tether works
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../compatibility/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Does Tether fit my data?
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_1_4" id="__nav_1_4_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Getting started
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_4_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1_4">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Getting started
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Install Tether
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../tutorial/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Tutorial: your first analysis
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../packaging/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Installers &amp; offline bundle
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_1_5" id="__nav_1_5_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  How-to guides
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_5_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1_5">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  How-to guides
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/import-movies/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Import movies and set their channels
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/extract-traces/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Extract traces from a dual-view movie
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/curate-traces/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Curate traces
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/apply-corrections/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Correct for leakage and gamma
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/idealize/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Idealize traces into FRET states
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/analyze/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Draw a histogram, TDP and dwell plots
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/export-results/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Export results
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/share-a-dataset/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Share and deposit a dataset
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/run-a-recipe/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Run a recipe again with no window
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_6" >
+        
+          
+          <label class="md-nav__link" for="__nav_1_6" id="__nav_1_6_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Import
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_6_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1_6">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Import
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../io/legacy-import/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Legacy Deep-LASI import
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_7" >
+        
+          
+          <label class="md-nav__link" for="__nav_1_7" id="__nav_1_7_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Idealization
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_7_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1_7">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Idealization
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../idealize/standalone-tmaven-handoff/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Standalone-tMAVEN hand-off
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_8" >
+        
+          
+          <label class="md-nav__link" for="__nav_1_8" id="__nav_1_8_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Analysis
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_8_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1_8">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Analysis
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../analysis/parity-gallery/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Seven-plot parity gallery
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../analysis/rate-bounds/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Rate constants with error bounds
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../validation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Validation &amp; benchmarks
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_10" >
+        
+          
+          <label class="md-nav__link" for="__nav_1_10" id="__nav_1_10_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Machine learning
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_10_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1_10">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Machine learning
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../ml/deep-classifier/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Deep trace classifier (GPU add-on)
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_11" >
+        
+          
+          <label class="md-nav__link" for="__nav_1_11" id="__nav_1_11_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Reference
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_11_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1_11">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Reference
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../cli/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Command line
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/movie-containers/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Movie containers (TIFF, CZI)
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/exports/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Exports (files, columns, units)
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/parameters/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Analysis parameters
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/tether-format/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Project file format (.tether HDF5 schema)
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/gui-theme/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Application window themes and trace colors
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reproducibility/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Reproducibility & reporting
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_12" >
+        
+          
+          <label class="md-nav__link" for="__nav_1_12" id="__nav_1_12_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  API reference
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_12_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1_12">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  API reference
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Overview
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/io/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.io
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/imaging/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.imaging
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/fret/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.fret
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/idealize/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.idealize
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/ml/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.ml
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/analysis/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.analysis
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/project/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.project
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/services/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.services
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/gui/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.gui
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../glossary/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Glossary
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../troubleshooting/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Troubleshooting
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../citing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Citing
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Project &amp; maintainers
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_2">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Project &amp; maintainers
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../roadmap/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Roadmap
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../stability/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Stability policy
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../privacy/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Privacy policy
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../brand/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Brand
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../maintainers/site-design/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Design of the documentation site
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../ai-use/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  How AI tools are used
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../maintainers/architecture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Architecture overview
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Architecture decisions
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../release/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Releasing (tag-driven pipeline)
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../maintainers/building-installers/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Building the installers
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../maintainers/standalone-tmaven-cross-os-record/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Standalone-tMAVEN cross-OS record
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../maintainers/workstation-runner/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Running the private-data checks
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../maintainers/merge-queue/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  The merge queue
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../maintainers/mutation-testing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Reading the mutation report
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../maintainers/writing-style/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Writing style for documentation
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../maintainers/docstring-style/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Writing docstrings
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../maintainers/ai-use-policy/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  AI-use policy for documentation
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  
+                  <div class="md-sidebar__inner">
+                    
+
+
+<nav class="md-nav md-nav--secondary" aria-label="On this page">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      On this page
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#context-and-problem-statement" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Context and problem statement
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Context and problem statement">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#1-the-review-round-ledger-models-another-vendors-product-so-it-cannot-converge" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        1. The review-round ledger models another vendor's product, so it cannot converge
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#2-the-deferral-rule-converts-review-nitpicks-into-work-at-better-than-one-per-fix" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        2. The deferral rule converts review nitpicks into work, at better than one per fix
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#decision-drivers" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Decision drivers
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#considered-options" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Considered options
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#decision-outcome" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Decision outcome
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Decision outcome">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#what-is-kept-and-why-each-earns-its-place" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        What is kept, and why each earns its place
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#what-is-removed" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        What is removed
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#the-drop-rule" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        The drop rule
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#the-layer-is-feature-complete" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        The layer is feature-complete
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#three-decisions-this-record-also-settles" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Three decisions this record also settles
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#adoption-status" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Adoption status
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#consequences" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Consequences
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#amendment-2026-11-14-contributingmd-points-to-agentsmd-615" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Amendment, 2026-11-14 — <code>CONTRIBUTING.md</code> points to <code>AGENTS.md</code> (#615)
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                <a id="__skip" tabindex="-1"></a>
+                
+                  
+
+  
+  
+
+
+<!--
+SPDX-FileCopyrightText: 2026 The Tether Authors <bioedca@u.northwestern.edu>
+SPDX-License-Identifier: GPL-3.0-or-later
+-->
+
+<h1 id="0064-the-agent-layer-coordinates-writers-not-reviews">0064 — The agent layer coordinates writers, not reviews<a class="headerlink" href="#0064-the-agent-layer-coordinates-writers-not-reviews" title="Permanent link">&para;</a></h1>
+<ul>
+<li><strong>Status:</strong> accepted; supersedes <a href="../0062-draft-first-review-lane-with-metered-providers/">ADR-0062</a> and <a href="../0063-review-evidence-is-read-not-inferred/">ADR-0063</a>, and the review gate, round cap, slot launcher and advisory scope guard of <a href="../0057-github-native-swarm-coordination/">ADR-0057</a>; its review-gate terminus is in turn superseded by <a href="../0065-a-spent-metered-cap-closes-on-the-unmetered-provider/">ADR-0065</a>, the rest governing unchanged</li>
+<li><strong>Date:</strong> 2026-08-07</li>
+<li><strong>Deciders:</strong> bioedca</li>
+<li><strong>PRD anchor:</strong> §12 (development &amp; version-control protocol)</li>
+<li><strong>Milestone:</strong> M11 - Agent-swarm infrastructure</li>
+</ul>
+<h2 id="context-and-problem-statement">Context and problem statement<a class="headerlink" href="#context-and-problem-statement" title="Permanent link">&para;</a></h2>
+<blockquote>
+<p><strong>What of ADR-0057 survives.</strong> Its claim mutex, generation fence, scheduled reaper and
+atomic ADR-number reservation <strong>govern unchanged</strong> — this record supersedes only its review
+gate, round cap, slot launcher and advisory scope guard. That distinction is the whole decision, and it is stated
+here rather than in the <code>Status</code> bullet because <code>scripts/gen_adr_index.py</code> extracts that
+field with a single-line pattern and copies it verbatim into the index.</p>
+<p><strong>Where every number below comes from.</strong> All counts were taken at
+<strong><code>d3fd78ce638a141c7f7402905c6371364bc5cecc</code></strong> (<code>d3fd78c</code>, 2026-08-07), the commit this record
+branched from. This is the script. It takes the revision as an argument, so one run gives the
+before and another the after. It <strong>fails closed on an unknown revision, and on an unexpectedly
+missing file in the three explicitly listed sets</strong> — tests, contract and prose — rather than
+quietly counting a smaller number:</p>
+<div class="highlight"><pre><span></span><code><span class="nb">set</span><span class="w"> </span>-euo<span class="w"> </span>pipefail
+<span class="nv">S</span><span class="o">=</span><span class="si">${</span><span class="nv">1</span><span class="k">:-</span><span class="nv">d3fd78c</span><span class="si">}</span>
+git<span class="w"> </span>rev-parse<span class="w"> </span>--verify<span class="w"> </span>-q<span class="w"> </span><span class="s2">"</span><span class="nv">$S</span><span class="s2">^{commit}"</span><span class="w"> </span>&gt;/dev/null
+<span class="nv">mods</span><span class="o">=</span><span class="s1">'triage swarm_slots claim agent_contract_is_runnable scope_guard</span>
+<span class="s1">reaper greptile_usage greptile_config agent_entry_points issue_forms'</span>
+<span class="nv">contract</span><span class="o">=</span><span class="s1">'AGENTS.md CLAUDE.md .agents/skills/tether-worker/SKILL.md</span>
+<span class="s1">docs/agents/adr.md docs/agents/evidence.md docs/agents/gates.md</span>
+<span class="s1">docs/agents/hpc.md docs/agents/review.md docs/agents/tools.md'</span>
+<span class="nv">prosefiles</span><span class="o">=</span><span class="s1">'AGENTS.md CLAUDE.md .greptile/README.md</span>
+<span class="s1">.claude/skills/tether-worker/SKILL.md .agents/skills/tether-worker/SKILL.md</span>
+<span class="s1">.agents/skills/tether-worker/agents/openai.yaml'</span>
+<span class="nv">removed</span><span class="o">=</span><span class="s1">'tests/test_triage.py tests/test_swarm_slots.py tests/test_scope_guard.py</span>
+<span class="s1">docs/agents/evidence.md docs/agents/gates.md docs/agents/review.md</span>
+<span class="s1">docs/agents/tools.md'</span>
+<span class="k">for</span><span class="w"> </span>f<span class="w"> </span><span class="k">in</span><span class="w"> </span><span class="k">$(for</span><span class="w"> </span>m<span class="w"> </span><span class="k">in</span><span class="w"> </span><span class="nv">$mods</span><span class="p">;</span><span class="w"> </span><span class="k">do</span><span class="w"> </span><span class="nb">echo</span><span class="w"> </span>tests/test_<span class="nv">$m</span>.py<span class="p">;</span><span class="w"> </span><span class="k">done)</span><span class="w"> </span><span class="nv">$contract</span><span class="w"> </span><span class="nv">$prosefiles</span><span class="p">;</span><span class="w"> </span><span class="k">do</span>
+<span class="w">  </span>git<span class="w"> </span>cat-file<span class="w"> </span>-e<span class="w"> </span><span class="s2">"</span><span class="nv">$S</span><span class="s2">:</span><span class="nv">$f</span><span class="s2">"</span><span class="w"> </span><span class="m">2</span>&gt;/dev/null<span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span><span class="k">continue</span>
+<span class="w">  </span><span class="k">case</span><span class="w"> </span><span class="s2">" </span><span class="k">$(</span><span class="nb">echo</span><span class="w"> </span><span class="nv">$removed</span><span class="k">)</span><span class="s2"> "</span><span class="w"> </span><span class="k">in</span><span class="w"> </span>*<span class="s2">" </span><span class="nv">$f</span><span class="s2"> "</span>*<span class="o">)</span><span class="w"> </span><span class="k">continue</span><span class="w"> </span><span class="p">;;</span><span class="w"> </span><span class="k">esac</span>
+<span class="w">  </span><span class="nb">echo</span><span class="w"> </span><span class="s2">"unexpected missing path: </span><span class="nv">$f</span><span class="s2">"</span><span class="w"> </span>&gt;<span class="p">&amp;</span><span class="m">2</span><span class="p">;</span><span class="w"> </span><span class="nb">exit</span><span class="w"> </span><span class="m">1</span>
+<span class="k">done</span>
+count<span class="o">()</span><span class="w"> </span><span class="o">{</span><span class="w"> </span><span class="k">for</span><span class="w"> </span>f<span class="w"> </span><span class="k">in</span><span class="w"> </span><span class="s2">"</span><span class="nv">$@</span><span class="s2">"</span><span class="p">;</span><span class="w"> </span><span class="k">do</span><span class="w"> </span>git<span class="w"> </span>show<span class="w"> </span><span class="s2">"</span><span class="nv">$S</span><span class="s2">:</span><span class="nv">$f</span><span class="s2">"</span><span class="p">;</span><span class="w"> </span><span class="k">done</span><span class="w"> </span><span class="p">|</span><span class="w"> </span>wc<span class="w"> </span>-l<span class="p">;</span><span class="w"> </span><span class="o">}</span>
+keep<span class="o">()</span><span class="w">  </span><span class="o">{</span><span class="w"> </span><span class="k">for</span><span class="w"> </span>f<span class="w"> </span><span class="k">in</span><span class="w"> </span><span class="s2">"</span><span class="nv">$@</span><span class="s2">"</span><span class="p">;</span><span class="w"> </span><span class="k">do</span><span class="w"> </span>git<span class="w"> </span>cat-file<span class="w"> </span>-e<span class="w"> </span><span class="s2">"</span><span class="nv">$S</span><span class="s2">:</span><span class="nv">$f</span><span class="s2">"</span><span class="w"> </span><span class="m">2</span>&gt;/dev/null<span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span><span class="nb">echo</span><span class="w"> </span><span class="s2">"</span><span class="nv">$f</span><span class="s2">"</span><span class="p">;</span><span class="w"> </span><span class="k">done</span><span class="p">;</span><span class="w"> </span>true<span class="p">;</span><span class="w"> </span><span class="o">}</span>
+<span class="nv">scripts</span><span class="o">=</span><span class="k">$(</span>count<span class="w"> </span><span class="k">$(</span>git<span class="w"> </span>ls-tree<span class="w"> </span>-r<span class="w"> </span>--name-only<span class="w"> </span><span class="nv">$S</span><span class="w"> </span>--<span class="w"> </span>.agents/bin<span class="k">))</span>
+<span class="nv">tests</span><span class="o">=</span><span class="k">$(</span>count<span class="w"> </span><span class="k">$(</span>keep<span class="w"> </span><span class="k">$(for</span><span class="w"> </span>m<span class="w"> </span><span class="k">in</span><span class="w"> </span><span class="nv">$mods</span><span class="p">;</span><span class="w"> </span><span class="k">do</span><span class="w"> </span><span class="nb">echo</span><span class="w"> </span>tests/test_<span class="nv">$m</span>.py<span class="p">;</span><span class="w"> </span><span class="k">done)))</span>
+<span class="nv">flows</span><span class="o">=</span><span class="k">$(</span>count<span class="w"> </span><span class="k">$(</span>git<span class="w"> </span>ls-tree<span class="w"> </span>-r<span class="w"> </span>--name-only<span class="w"> </span><span class="nv">$S</span><span class="w"> </span>--<span class="w"> </span>.github/workflows<span class="w"> </span><span class="p">|</span>
+<span class="w">                </span>grep<span class="w"> </span>-e<span class="w"> </span>agent-<span class="w"> </span>-e<span class="w"> </span>scope-guard<span class="k">))</span>
+<span class="nv">prose</span><span class="o">=</span><span class="k">$(</span>count<span class="w"> </span><span class="k">$(</span>keep<span class="w"> </span><span class="nv">$prosefiles</span><span class="k">)</span><span class="w"> </span><span class="se">\</span>
+<span class="w">              </span><span class="k">$(</span>git<span class="w"> </span>ls-tree<span class="w"> </span>-r<span class="w"> </span>--name-only<span class="w"> </span><span class="nv">$S</span><span class="w"> </span>--<span class="w"> </span>.agents/tasks<span class="w"> </span>docs/agents<span class="k">))</span>
+<span class="nv">adrs</span><span class="o">=</span><span class="k">$(</span>count<span class="w"> </span><span class="k">$(</span>git<span class="w"> </span>ls-tree<span class="w"> </span>-r<span class="w"> </span>--name-only<span class="w"> </span><span class="nv">$S</span><span class="w"> </span>--<span class="w"> </span>docs/adr<span class="w"> </span><span class="p">|</span>
+<span class="w">               </span>grep<span class="w"> </span>-e<span class="w"> </span>/0052-<span class="w"> </span>-e<span class="w"> </span>/0053-<span class="w"> </span>-e<span class="w"> </span>/0057-<span class="w"> </span>-e<span class="w"> </span>/0061-<span class="w"> </span>-e<span class="w"> </span>/0062-<span class="w"> </span>-e<span class="w"> </span>/0063-<span class="k">))</span>
+<span class="nb">echo</span><span class="w"> </span><span class="s2">"scripts=</span><span class="nv">$scripts</span><span class="s2"> tests=</span><span class="nv">$tests</span><span class="s2"> flows=</span><span class="nv">$flows</span><span class="s2"> prose=</span><span class="nv">$prose</span><span class="s2">"</span>
+<span class="nb">echo</span><span class="w"> </span><span class="s2">"layer=</span><span class="k">$((</span><span class="nv">scripts</span><span class="o">+</span><span class="nv">tests</span><span class="o">+</span><span class="nv">flows</span><span class="o">+</span><span class="nv">prose</span><span class="k">))</span><span class="s2"> contract=</span><span class="k">$(</span>count<span class="w"> </span><span class="k">$(</span>keep<span class="w"> </span><span class="nv">$contract</span><span class="k">))</span><span class="s2">"</span>
+<span class="nb">echo</span><span class="w"> </span><span class="s2">"product=</span><span class="k">$(</span>count<span class="w"> </span><span class="k">$(</span>git<span class="w"> </span>ls-tree<span class="w"> </span>-r<span class="w"> </span>--name-only<span class="w"> </span><span class="nv">$S</span><span class="w"> </span>--<span class="w"> </span>src/tether<span class="k">))</span><span class="s2"> adrs=</span><span class="nv">$adrs</span><span class="s2">"</span>
+<span class="nb">echo</span><span class="w"> </span><span class="s2">"test_triage=</span><span class="k">$(</span>count<span class="w"> </span><span class="k">$(</span>keep<span class="w"> </span>tests/test_triage.py<span class="k">))</span><span class="s2">"</span><span class="w">   </span><span class="c1"># 0 after the cut deletes it</span>
+<span class="k">for</span><span class="w"> </span>f<span class="w"> </span><span class="k">in</span><span class="w"> </span><span class="k">$(</span>git<span class="w"> </span>ls-tree<span class="w"> </span>-r<span class="w"> </span>--name-only<span class="w"> </span><span class="nv">$S</span><span class="w"> </span>--<span class="w"> </span>src/tether<span class="k">)</span><span class="p">;</span><span class="w"> </span><span class="k">do</span><span class="w"> </span><span class="nb">echo</span><span class="w"> </span><span class="s2">"</span><span class="k">$(</span>count<span class="w"> </span><span class="nv">$f</span><span class="k">)</span><span class="s2"> </span><span class="nv">$f</span><span class="s2">"</span><span class="p">;</span><span class="w"> </span><span class="k">done</span><span class="w"> </span><span class="p">|</span>
+<span class="w">  </span>sort<span class="w"> </span>-rn<span class="w"> </span><span class="p">|</span><span class="w"> </span>head<span class="w"> </span>-1<span class="w">        </span><span class="c1"># largest product file, to compare against test_triage above</span>
+<span class="c1"># d3fd78c  -&gt; scripts=5469 tests=10407 flows=502 prose=1395</span>
+<span class="c1">#             layer=17773 contract=991 product=42796 adrs=1071</span>
+<span class="c1">#             test_triage=3932 | 2186 src/tether/gui/shell.py</span>
+<span class="c1"># c53c690  -&gt; scripts=2223 tests=4796 flows=84 prose=612</span>
+<span class="c1">#             layer=7715 contract=489 product=42796 adrs=1078</span>
+<span class="c1">#             test_triage=0 (deleted) | 2186 src/tether/gui/shell.py</span>
+</code></pre></div>
+<p><strong>The allowlist is the whole of the fail-closed claim, and the claim is narrower than it looks.</strong>
+<code>removed</code> names the seven paths the cut deletes — three of the ten test modules and four of the
+nine contract files — and the loop above aborts on any <em>other</em> missing path in those lists, so
+<code>keep</code> can only ever drop something already declared. That is why one pair of lists gives 991 and
+10,407 before and 489 and 4,796 after.</p>
+<p><strong>The directory-derived sets are not covered by it, deliberately.</strong> <code>scripts</code>, <code>flows</code>, <code>adrs</code>,
+<code>product</code> and the <code>.agents/tasks</code>/<code>docs/agents</code> half of <code>prose</code> come from <code>git ls-tree</code>, which
+enumerates what a revision <em>has</em>: a file deleted there is absent from the listing rather than a
+missing input, so nothing aborts and the count is simply smaller. That is the correct semantics
+for measuring a directory whose shrinking <strong>is the subject</strong> — requiring an allowlist there would
+mean declaring <code>triage.py</code> and its three siblings as expected-missing in order to measure the
+removal of <code>triage.py</code> and its three siblings. What is protected is the two lists whose
+membership is asserted rather than discovered. <code>pipefail</code> matters
+here rather than being boilerplate: without it a failing <code>git show</code> inside <code>count</code> would be masked
+by <code>wc -l</code> succeeding, and the total would come out quietly short. Checked three ways — a bad
+revision exits 1, an unexpected missing path exits 1 naming the file, and the two good revisions
+print the values in the comment.</p>
+<p><code>c53c690</code> is the <strong>merge commit</strong> of the branch implementing the cut (<a href="https://github.com/bioedca/tether/pull/431">#431</a>,
+squashed onto <code>main</code> 2026-08-10), so unlike the four branch heads that preceded it the after-column
+is now pinned to something immutable and this note no longer carries a warning that it may move.
+§Consequences records what it did while it could, in one place rather than two. One figure is
+not from this script at all and says so where it is made: the ADR-0052 comparison, at <code>6d53c98</code>.</p>
+<p><strong>Three kinds of evidence, and only the first is reproducible from a SHA.</strong> The line counts
+above are. The <strong>remote-ref and issue-search counts</strong> name their own commands and are as of the
+same date, but they read live state, so they stand only as a <strong>lower bound</strong> — more refs and
+issues can appear later, and <code>ls-remote</code> never reports a deletion. The ref table below is
+therefore <strong>dated and is the pre-<code>0064</code> baseline</strong>, and it says so where it stands: re-running it
+while this pull request was open returned six reservations rather than five, the sixth being this
+record's own. Keeping the earlier reading is deliberate, so the argument rests on refs that
+existed before the argument did. The
+<strong>vendor quota terms</strong> cannot be pinned to any revision this repository controls; where the
+argument leans on one, it cites the in-repo artifact that encodes it — <code>INCLUDED_CREDITS = 50</code>
+in <code>.agents/bin/greptile_usage.py</code> and <code>.greptile/README.md</code> — which is versioned here even
+though the vendor's own terms are not.</p>
+</blockquote>
+<p>The agent layer is <strong>17,773 lines</strong> — 5,469 of scripts, 10,407 of tests, 502 of workflows and 1,395
+of contract prose, task templates and skills — against <code>src/tether</code>'s 42,796. <strong>41% the size of the
+product it exists to help build</strong>, with a further 1,071 lines of ADRs about itself.
+<code>tests/test_triage.py</code> alone is 3,932 lines, larger than any single file in <code>src/tether</code>.</p>
+<p>It did not exist on 2026-07-21. It has since become the only thing being worked on:</p>
+<ul>
+<li><strong>The last 18 commits are all <code>(agents)</code></strong>, unbroken — the 19th is a product ADR. <strong>35 of the
+  last 60</strong> are (<code>git log --format=%s -60 d3fd78c | grep -c '(agents)'</code>).</li>
+<li><code>git diff --shortstat 2c27171 d3fd78c -- src/tether</code> returns <strong>empty</strong>: zero changed product
+  lines since 2026-07-30, against <strong>+9,809 / −264</strong> in the agent layer over the same window (the
+  same command, with the agent pathspec above in place of <code>src/tether</code>).</li>
+</ul>
+<p>Two mechanisms produce this, and they are independent. Removing either alone leaves the other
+running.</p>
+<h3 id="1-the-review-round-ledger-models-another-vendors-product-so-it-cannot-converge">1. The review-round ledger models another vendor's product, so it cannot converge<a class="headerlink" href="#1-the-review-round-ledger-models-another-vendors-product-so-it-cannot-converge" title="Permanent link">&para;</a></h3>
+<p><code>triage.py</code> reconstructs lane state from third-party review bots' comment streams. It grew from 344
+to <strong>1,782</strong> lines in nine days. Every fix has been a newly discovered fact about someone else's
+product rather than a defect in our reasoning: GitHub rewrites a review's <code>commit_id</code>
+(<a href="https://github.com/bioedca/tether/issues/309">#309</a>); a reply in a thread is not a round
+(<a href="https://github.com/bioedca/tether/issues/404">#404</a>); a resolved thread stops owing an AMEND
+(<a href="https://github.com/bioedca/tether/issues/405">#405</a>); a clean review authorises the next phase
+(<a href="https://github.com/bioedca/tether/issues/407">#407</a>). ADR-0063 counted <strong>seven defects in one
+week</strong> from a single root cause and fixed that cause; <a href="https://github.com/bioedca/tether/issues/425">#425</a>
+and <a href="https://github.com/bioedca/tether/issues/426">#426</a> were filed against its successor within
+hours of it merging.</p>
+<p>This record is the <strong>fourth</strong> to govern the review gate and its round cap — ADR-0057 §Round cap
+(07-28) → ADR-0062 (08-03) → ADR-0063 (08-07) → this one — and the <strong>sixth</strong> architectural record
+about the agent layer in the seventeen days since ADR-0052 (07-21). Each of the three before this
+one produced a larger counter and more issues. Continuing to refine it is the option with the
+longest track record here, and that record is unambiguous.</p>
+<p><strong>And it is bookkeeping nobody collects.</strong> <code>git ls-remote origin</code> lists what exists on the remote
+<strong>now</strong> — it does not report deleted refs, so a live listing is not by itself a history. It is one
+here because these four namespaces are <strong>append-only by construction</strong>: <code>swarm_slots.py</code> records
+each AMEND as a compare-and-swap ref and states that <em>"refs here are never deleted"</em>, ADR numbers
+are reserved and never reused or renumbered, <code>refs/reaped/</code> is the archive a reap writes and never
+removes, and nothing in <code>.agents/bin/</code> issues a <code>DELETE</code> against any of them (the reaper deletes
+<code>refs/heads/agent/issue-&lt;N&gt;</code> only). So for these namespaces the current set is the ever-created set,
+and that is why the counts below are historical:</p>
+<div class="highlight"><pre><span></span><code># git ls-remote origin, 2026-08-07 — BEFORE this record reserved 0064
+refs/adr-reservations/{0058,0059,0061,0062,0063}   5   used, works
+refs/reaped/issue-400-b6d9aa1…                     1
+refs/amend-rounds/252-38550159308-1                1   one AMEND, ever
+refs/lane-advances/*                               0   none, ever
+</code></pre></div>
+<p>That is the <strong>baseline</strong>, and it is dated because the set is append-only and therefore moves in one
+direction: re-running it while this pull request was open returned <strong>six</strong> reservations, the sixth
+being <code>0064</code> — this record's own. The table is deliberately the earlier reading, so the argument
+rests on refs that existed before the argument did; counting its own reservation would be circular.
+The two numbers do not disagree, and the increase is the append-only property behaving as claimed
+rather than an inconsistency.</p>
+<p><code>swarm_slots.py</code> and its test — 2,796 lines, and the component <code>AGENTS.md</code> calls <em>"the only issuer
+of review rounds"</em> — have issued <strong>one</strong> round in their life, and the file appears in no workflow,
+hook or configuration anywhere in the repository's history. The ADVANCE subsystem (~2,000 lines
+merged 08-05 → 08-07 across #394, #407, #408, #411, #414, #419, #423 and ADR-0063) has <strong>never taken
+a single ref</strong>. Of the <strong>seven</strong> labels <code>triage.py</code> publishes, <strong>five have no live reader</strong>:
+<code>agent:round-1</code>, <code>agent:round-2</code>, <code>agent:review-capped</code>, <code>agent:needs-advance</code> and
+<code>agent:gate-blocked</code> are read by <code>triage.py</code> itself and by <code>swarm_slots.py</code>, and by nothing else —
+and <code>swarm_slots.py</code> is the launcher no workflow, hook or configuration invokes. ADR-0057 already
+records that round-2 is <em>"provisioned but unreachable by code"</em>. Only <code>agent:needs-amend</code> and
+<code>agent:conflicted</code> reach a reader that actually runs: <code>reaper.py</code>, on the <code>agent-reaper.yml</code> cron.
+(The launcher's read of the two round labels is <code>ROUND_LABELS = triage.ROUND_LABELS</code> at
+<code>swarm_slots.py:102</code>, consumed at <code>:203</code> — an imported constant, so grepping the label text alone
+finds neither and reports a smaller reader set than exists.)</p>
+<p>So the cap that <code>AGENTS.md</code> describes as mechanically enforced is not.
+<a href="https://github.com/bioedca/tether/issues/300">#300</a> concedes this in its own title and proposes a
+scheduled <strong>audit</strong> on top: prose, then labels, then an audit of the labels — three layers of control
+over one convention.</p>
+<h3 id="2-the-deferral-rule-converts-review-nitpicks-into-work-at-better-than-one-per-fix">2. The deferral rule converts review nitpicks into work, at better than one per fix<a class="headerlink" href="#2-the-deferral-rule-converts-review-nitpicks-into-work-at-better-than-one-per-fix" title="Permanent link">&para;</a></h3>
+<p>Up to this record, <code>docs/agents/review.md</code> required <em>"one follow-up issue per PR, reply <code>Deferred: …
+Tracked in #N</code>"</em>, with no exception for the agent layer — and on an agent-layer pull request that
+closed a loop: a sub-floor nitpick became an issue, the issue became a pull request, that pull
+request was read by three providers, and they found more nitpicks. <strong>The drop rule in this record is
+what ends it</strong>, so everything in this section is the state that motivated the decision, not current
+policy. Measured with <code>gh search issues --repo bioedca/tether "Deferred from"</code>:</p>
+<table>
+<thead>
+<tr>
+<th>window</th>
+<th>agent-layer issues spawned by deferred findings</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>2026-07-29 → 07-30</td>
+<td>3</td>
+</tr>
+<tr>
+<td><strong>2026-08-03 → 08-07</strong></td>
+<td><strong>13</strong> (#387, #391, #395, #399, #400, #409, #410, #411, #412, #419, #420, #421, #425)</td>
+</tr>
+</tbody>
+</table>
+<p>Sixteen in ten days, thirteen of them in the last five, and accelerating at the point this was
+written. #425's first line was <em>"Deferred from #424, where CodeRabbit raised it as <code>Trivial</code>"</em>; #426
+was <em>"reached live on #422 within hours of #424 merging."</em> This is why deleting code alone would not
+have settled anything — the mill would simply have ground whatever remained.</p>
+<h2 id="decision-drivers">Decision drivers<a class="headerlink" href="#decision-drivers" title="Permanent link">&para;</a></h2>
+<ul>
+<li><strong>ADR-0057's own third driver, applied to its successor:</strong> <em>"Contract text is resident context, so
+  its size is a running cost, not a one-off."</em> The mandatory-read contract has grown from 149 lines
+  to <strong>991 across nine files</strong>, every one of them declared "a bar to acting". Extracting sections
+  into <code>docs/agents/</code> (#294) moved the cost, it did not remove it — and the three task templates the
+  launcher injects add 287 more.</li>
+<li>ADR-0052 was retired for a <strong>2,594-line</strong> implementation — <code>swarm_lease.py</code> at 1,504 lines and
+  <code>tests/test_swarm_lease.py</code> at 1,090, both measured at <code>6d53c98</code>, the commit that retired it. The
+  scripts and tests that replaced it are <strong>15,876 lines — 6.1× the size of what was too expensive
+  to keep.</strong> ADR-0057 §Context additionally reports <em>"~3.48 billion input tokens, 83 points of a
+  weekly quota, 44 hours, two merged PRs"</em> for that run, and states its own source: the
+  2026-07-26 → 07-28 session logs. <strong>Those logs are not in this repository and no command here
+  re-derives them</strong>, so that sentence is a citation to a prior record rather than a measurement
+  this ADR can stand behind — which is why the size comparison above rests on the line counts,
+  which are reproducible, and not on the token figure, which is not.</li>
+<li>No agent workflow is a required check. The <code>main-baseline</code> ruleset requires <code>lint</code>, <code>test</code> on three
+  operating systems, <code>pre-commit</code>, <code>commitlint</code>, <code>secret-scan</code>, <code>conda-lock-verify</code>, <code>docs-build</code>,
+  <code>schema-guard</code> and <code>sidecar / parity</code> — eleven contexts, all product CI. Everything removed here
+  was advisory. Note also that the agent tests are stdlib-only <em>by design</em>, so they run inside the
+  required <code>test</code> job — <strong>three times, on every product pull request.</strong></li>
+<li>The layer's purpose is to let two vendors work one backlog concurrently. That is a
+  mutual-exclusion problem, and the compare-and-swap that solves it landed on 2026-07-29
+  (<a href="https://github.com/bioedca/tether/issues/275">#275</a>).</li>
+</ul>
+<h2 id="considered-options">Considered options<a class="headerlink" href="#considered-options" title="Permanent link">&para;</a></h2>
+<ol>
+<li><strong>Fix the eleven open defects in place.</strong> Rejected: the measured defect-injection ratio is ≥1 new
+   issue per fix merged, and #426 was created by #409's fix hours after it landed. This is the option
+   with the most evidence against it.</li>
+<li><strong>Freeze the layer without removing anything.</strong> Rejected: three workflows keep writing labels, and
+   the resident-context cost — the driver ADR-0057 named — is unchanged.</li>
+<li><strong>Cut the review-bookkeeping half, keep the concurrency half, and close the layer to capability
+   growth. Chosen.</strong></li>
+<li><strong>Remove the layer entirely, including the mutex.</strong> Rejected: ADR-0052's failure was that no mutex
+   existed. Nothing about the claim path has misbehaved.</li>
+</ol>
+<h2 id="decision-outcome">Decision outcome<a class="headerlink" href="#decision-outcome" title="Permanent link">&para;</a></h2>
+<p><strong>Cross-agent coordination is a ref-namespace problem, solved completely by four controls over
+namespaces GitHub already provides. Code review is a per-PR, single-owner concern with no
+concurrency content, and is governed by convention rather than by a label state machine, a round
+ledger and a launcher.</strong></p>
+<h3 id="what-is-kept-and-why-each-earns-its-place">What is kept, and why each earns its place<a class="headerlink" href="#what-is-kept-and-why-each-earns-its-place" title="Permanent link">&para;</a></h3>
+<p>Two concurrent agents can corrupt each other in exactly four ways, and each has a control:</p>
+<table>
+<thead>
+<tr>
+<th>hazard</th>
+<th>mechanism</th>
+<th>kind</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>two agents work one issue</td>
+<td><code>claim.py claim</code> — atomic ref create, <code>201</code>/<code>422</code></td>
+<td>compare-and-swap</td>
+</tr>
+<tr>
+<td>two agents pick one ADR number</td>
+<td><code>claim.py reserve-adr</code> — the same create, different namespace</td>
+<td>compare-and-swap</td>
+</tr>
+<tr>
+<td>a superseded agent writes after being replaced</td>
+<td><code>claim.py check</code> — the generation fence</td>
+<td>pre-write check</td>
+</tr>
+<tr>
+<td>a dead agent holds a claim forever</td>
+<td><code>reaper.py</code> + <code>agent-reaper.yml</code></td>
+<td>scheduled reclaim</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Only two of the four are compare-and-swap, and the difference is load-bearing rather than
+pedantic.</strong> The two ref creations are genuinely atomic: the server admits exactly one writer and
+tells the loser so, which is why a claim needs no lease and no heartbeat. The other two do not have
+that property and must not be read as though they did. The generation fence is a <em>read</em> immediately
+before an authoritative write, so it narrows the window in which a superseded agent can act but
+does not close it — that is why the contract says revalidate before <strong>every</strong> such write rather
+than once per session. And the reaper's <code>DELETE /git/refs</code> accepts no expected-SHA precondition at
+all, so its reclaim is unconditional; <a href="https://github.com/bioedca/tether/issues/278">#278</a> is the
+record that this residual is irreducible on GitHub's API and that the mitigation is to archive the
+tip immediately before deleting, converting an unarchived loss into a recoverable one. A reader who
+took the whole table for compare-and-swap would conclude the layer is safer than it is.</p>
+<p><strong>The scope check is kept too, and it is deliberately outside that table.</strong> <code>claim.py scope-hash</code>
+and <code>_check_eligible</code> read the issue and its comment pages and mutate nothing — no ref, no label,
+no write verb anywhere in the path — so listing them as a coordination control would misdescribe
+both what they do and why they matter. They are the <em>precondition</em> ADR-0057 states: eligibility decides
+<strong>whether</strong> an issue may be worked, the mutex decides only <strong>who</strong> works it, and a claim taken on
+unapproved or since-edited scope is invalid however cleanly the race was won. That is why the check
+runs before the ref is created, and why a refusal leaves no ref behind for anyone to inherit.</p>
+<p><code>greptile_usage.py</code> is kept for a different reason: it is the only control on a shared, metered,
+cross-repository budget, and it has produced no defects. <code>.greptile/config.json</code> is kept because
+<code>skipReview: "AUTOMATIC"</code> is what actually stopped the one overspend this repository has had
+(<a href="https://github.com/bioedca/tether/issues/389">#389</a>, two unrequested credits in a day) — the round
+cap did not prevent that and could not have.</p>
+<p>Applying the same test to everything else — <em>which two concurrent agents contend for this?</em> — the
+round ledger, the label state machine, the materiality digest, the launcher and the phase states all
+answer <strong>none</strong>. Review state is per-PR, a PR has one owner, and the claim mutex already serialises
+it. The round counter coordinates one agent <em>with itself across sessions</em>, which is a workflow
+problem, not a concurrency problem.</p>
+<h3 id="what-is-removed">What is removed<a class="headerlink" href="#what-is-removed" title="Permanent link">&para;</a></h3>
+<p><code>triage.py</code>, <code>scope_guard.py</code>, <code>swarm_slots.py</code>, <code>gate.ps1</code>, <code>agent-triage.yml</code>, <code>scope-guard.yml</code>,
+<code>.agents/tasks/*</code>, and four of the nine contract pages — <code>docs/agents/review.md</code>, <code>evidence.md</code>,
+<code>gates.md</code> and <code>tools.md</code>, folded into <code>AGENTS.md</code> — and their tests. The labels <code>agent:round-1</code>,
+<code>agent:round-2</code>, <code>agent:review-capped</code>, <code>agent:needs-advance</code> and <code>agent:gate-blocked</code>, and the
+<code>refs/amend-rounds/*</code> and <code>refs/lane-advances/*</code> namespaces. <code>agent:needs-amend</code> and
+<code>agent:conflicted</code> survive: the reaper both writes and reads them.</p>
+<p><code>triage.py</code> and <code>scope_guard.py</code> must be removed together — ADR-0063 made <code>scope_guard._review_rounds</code>
+delegate to <code>triage</code>, so they are now one unit rather than the two independent opinions ADR-0057
+intended.</p>
+<p>The review gate becomes 45 lines in <code>AGENTS.md</code>, keeping the four rules that are load-bearing and
+have never been the source of a defect: the authoring agent is never the only reviewer; work on a
+draft so the metered providers see a green diff; read the credit balance before spending one and
+never accept a usage-based-billing offer; and one CodeRabbit review with no actionable comments is
+the last gate before merge.</p>
+<h3 id="the-drop-rule">The drop rule<a class="headerlink" href="#the-drop-rule" title="Permanent link">&para;</a></h3>
+<p><strong>On agent-layer paths a review finding below the severity floor takes no follow-up issue.</strong> The
+paths are <code>.agents/</code>, <code>docs/agents/</code>, <code>AGENTS.md</code>, <code>CLAUDE.md</code> and the agent test modules. Reply
+<code>Noted; below the floor on an agent-layer path and not tracked (ADR-0064)</code> and resolve the thread.
+Blocking findings are unaffected, and CodeRabbit remains the merge gate.</p>
+<p>This inverts the general rule deliberately and only here, because only here does the output feed
+back into the input. Two of the eleven open issues record their own sub-floor provenance and would
+not exist under it: #298 (<em>"Codex, P2, explicitly non-blocking"</em>) and #425 (<em>"CodeRabbit raised it
+as <code>Trivial</code>"</em>). Most of the thirteen deferred issues of the last five days are of the same kind.</p>
+<h3 id="the-layer-is-feature-complete">The layer is feature-complete<a class="headerlink" href="#the-layer-is-feature-complete" title="Permanent link">&para;</a></h3>
+<p><strong>The same path set as the drop rule above, deliberately</strong> — <code>.agents/</code>, <code>docs/agents/</code>,
+<code>AGENTS.md</code>, <code>CLAUDE.md</code> and the agent test modules. Two rules governing one layer must not disagree
+about where that layer is: a test module inside one set and outside the other leaves the
+maintainer-issue requirement ambiguous exactly where an agent would be most tempted to resolve the
+ambiguity in its own favour.</p>
+<p>Those paths accept <strong>bug fixes and safety fixes only</strong>. A capability change requires a
+maintainer-opened issue and may not originate in a review finding. The reasoning is recorded here
+rather than in <code>AGENTS.md</code> precisely because of the resident-context driver above: an ADR is read
+once by a human, <code>AGENTS.md</code> is read on every model call by every agent.</p>
+<h3 id="three-decisions-this-record-also-settles">Three decisions this record also settles<a class="headerlink" href="#three-decisions-this-record-also-settles" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong><a href="https://github.com/bioedca/tether/issues/278">#278</a> — the reaper's irreducible ref-deletion
+  window.</strong> GitHub's ref <code>DELETE</code> accepts no expected-SHA, so the window between the final read and
+  the delete cannot be closed, and the issue's own text says so. <strong>Decided:</strong> archive
+  unconditionally against the freshly-read tip immediately before the delete. This does not remove
+  the race; it changes its consequence from <em>unarchived loss</em> to <em>archived and recoverable</em>, which
+  is the only property that was ever at stake. The residual is accepted and documented here rather
+  than in a module docstring. This is the only place in the layer where an unattended job can
+  destroy work, which is why the cheap half of option 2 is taken rather than pure acceptance.</li>
+<li><strong><a href="https://github.com/bioedca/tether/issues/303">#303</a> — a claim ref whose activity record never
+  appears.</strong> <strong>Decided:</strong> option 3, which is what the code already does — <code>claim.py</code> retains the ref
+  and reports, <code>reaper.py</code> keeps it as <code>activity-unknown</code>, and a maintainer resolves it. Only the
+  <em>lag</em> has ever been observed, once, in seconds, on 2026-07-30. Bounding the unknown needs a
+  trustworthy clock that ADR-0057 establishes does not exist for a ref with no activity record, and
+  a separate ownership token would be a redesign of the claim identity to serve a hypothetical.</li>
+<li><strong><a href="https://github.com/bioedca/tether/issues/300">#300</a> — auditing the round cap after merge.</strong>
+  <strong>Decided:</strong> no audit. With the ledger removed there is nothing to audit, and the budget it
+  protected is metered directly by <code>greptile_usage.py</code> and by each vendor's own ceiling.</li>
+</ul>
+<h3 id="adoption-status">Adoption status<a class="headerlink" href="#adoption-status" title="Permanent link">&para;</a></h3>
+<p>This record is the decision; the removals land as a sequence of subtractive pull requests, so this
+section is the authority on what is actually gone.</p>
+<p><strong>In force since #431 (<code>c53c690</code>), which merged before this record:</strong> the <strong>drop rule</strong> and the
+<strong>feature-complete freeze</strong>, both in <code>AGENTS.md</code> §Review. Those two are behavioural rules an agent
+must follow, and a rule recorded only in an ADR while the contract still says the opposite is not a
+rule (Greptile P1 on pull request <code>#427</code>).</p>
+<p><strong>Recorded here and nowhere else:</strong> the decisions for issues <code>#278</code>, <code>#303</code> and <code>#300</code>. They are
+findings about this repository's own machinery rather than instructions to a worker, so they do not
+belong in resident contract text. The two halves of <code>#303</code> additionally re-point their module
+docstrings — <code>claim.py::_unfenced_claim</code> and <code>reaper.py</code>'s <code>activity-unknown</code> branch — at this
+record, which is what that issue's third criterion asks for.</p>
+<p><strong>Landing separately:</strong> the <code>CLAUDE.md</code> collapse, the reaper shrink with <code>#278</code>'s archive, the
+launcher removal, the triage-and-scope-guard removal (one pull request — they are one unit), and the
+contract rewrite. All but one have landed: the <code>CLAUDE.md</code> collapse in #430, <code>#278</code>'s archive
+in #429, and the launcher removal, the triage-and-scope-guard removal and the contract rewrite
+together in #431 (<code>c53c690</code>). The reaper shrink did not: #429 dropped it, because the label paths it
+would have removed are the ones this record keeps.</p>
+<p><strong>Retirement was to wait on the writer, and the two kinds of resource had different writers.</strong> The
+record planned to retire the five labels once <strong><code>triage.py</code></strong> stopped writing them, and the
+<code>refs/amend-rounds/*</code> and <code>refs/lane-advances/*</code> namespaces once <strong><code>swarm_slots.py</code></strong> did, since the
+launcher was their only writer. #431 (<code>c53c690</code>) deleted both modules in one commit, so the two
+gates opened together. #431 deleted the writers, not the labels or the refs; on 2026-10-06
+<code>GET /repos/{owner}/{repo}/labels/{name}</code> returned 404 for each of the five labels, and
+<code>git ls-remote origin</code> listed no ref under either namespace. Pull request #482 records the commands
+and their results.</p>
+<h2 id="consequences">Consequences<a class="headerlink" href="#consequences" title="Permanent link">&para;</a></h2>
+<p><strong>Good.</strong> The layer falls from 17,773 lines to <strong>7,715 (−57%)</strong>, and the mandatory-read contract from
+991 lines across nine files to <strong>489 across five (−51%)</strong>. Three workflows become one, seven labels
+become two, two ref namespaces retire. The required <code>test</code> job stops carrying most of 10,407 lines
+of agent tests on every product pull request, three times over.</p>
+<blockquote>
+<p>These two described a future state until the cut merged, so they are measured rather than
+estimated: re-running the script above at <strong><code>c53c690</code></strong>, the merge commit, yields
+<code>2223 4796 84 612</code>, a 7,715 total and a 489 contract. An earlier draft projected
+~4,800 and −73% before the work existed, and the implementation did not reach it — the launcher's
+removal returned less than guessed and <code>claim.py</code> grew to absorb the autonomy gate and <code>doctor</code>.
+The measured numbers are used in preference to the projection and the shortfall is left visible
+rather than restated as a target that was met. Until that merge these were pinned to a moving
+branch head, and they moved four times as it took review rounds: <code>89f15f29</code> gave <code>6448</code>/<code>429</code>,
+<code>1d6318c</code> <code>6895</code>/<code>434</code>, <code>71ef502</code> <code>6905</code>/<code>440</code>, and <code>099b26c</code> <code>6909</code>/<code>444</code>. The merge commit ends
+that, which is why this paragraph now names one rather than a branch.</p>
+<p><strong>The direction of the drift is itself the finding, and it did not go the way the branch heads
+suggested.</strong> Across those four the layer figure sat at −64%, then −61% three times, and the
+contract figure walked −57% → −56% → −56% → −55%: both shrinking in effect, because every review
+round adds a clarification to the very contract pages the cut is shrinking. The merge commit then
+moved both further in that same direction, to −57% and −51%, because it carries work those branch
+heads did not — <code>claim.py</code>'s <code>doctor</code> and its tests landed on <code>main</code> in
+<a href="https://github.com/bioedca/tether/pull/432">#432</a> between the last reading and the merge. So the
+honest summary is that <strong>the reduction is real and consistently smaller than any single earlier
+reading claimed</strong>, never larger; a reader finding a stale digit should re-run the script rather
+than conclude the magnitude is wrong. A figure taken from a branch under review is worth exactly
+what a branch under review is worth, which is the whole reason the script takes a revision.</p>
+</blockquote>
+<p><strong>Bad, and named rather than minimised.</strong> The two-round cap becomes a convention with no counter
+behind it, which deliberately re-exposes the failure mode of #276 — nine rounds against a limit of
+two. Three things make that acceptable now and did not exist then. The single long-lived coordinator
+session that made nine rounds possible was abolished by ADR-0057, whose own text says <em>"what makes
+either enforceable is that a worker is short-lived."</em> Greptile is hard-capped at 50 credits per seat
+per month — a vendor term, so not pinnable to any revision here, but one this repository encodes and
+versions as <code>INCLUDED_CREDITS = 50</code> in <code>.agents/bin/greptile_usage.py</code> and documents in
+<code>.greptile/README.md</code> — so a runaway's worst case is that the seat empties and reviews stop:
+bounded, self-healing, and nothing is billed. CodeRabbit is fair-use-limited by the vendor on terms
+it does not publish and adapts to usage, so no figure is quoted for it here; its one unbounded path
+is the usage-based-billing offer, which the contract forbids taking. <strong>If either vendor changes
+those terms, this paragraph is the part of the record that stops holding</strong> — the decision to drop
+the counter rests on them, and nothing in this repository would detect the change.</p>
+<p>Also lost: the advisory diff-budget report, whose thresholds ADR-0057 already records as
+miscalibrated for new-executable work; the materiality digest, which no decision reads; and
+automatic resumption of a stranded pull request, which the empty <code>refs/lane-advances/</code> namespace
+shows has never once occurred.</p>
+<p><strong>Reversible.</strong> Every removal from the tracked tree is subtractive and restorable with <code>git revert</code>.
+Nothing removed outside that tree is: a revert restores the code that applied the five retired
+labels, not the labels.</p>
+<h2 id="amendment-2026-11-14-contributingmd-points-to-agentsmd-615">Amendment, 2026-11-14 — <code>CONTRIBUTING.md</code> points to <code>AGENTS.md</code> (#615)<a class="headerlink" href="#amendment-2026-11-14-contributingmd-points-to-agentsmd-615" title="Permanent link">&para;</a></h2>
+<p>This record made <code>CLAUDE.md</code> a pointer to <code>AGENTS.md</code>. The same reason applies to the review lane
+in <code>CONTRIBUTING.md</code>. Before this amendment, its <code>## Merging</code> section restated the lane in its own
+words, in about 2,950 words. Its opening section restated the lane a second time. Each contract
+change then had to be made in two rule-stating files, and <code>AGENTS.md</code> tells an agent to stop when
+the two differ.</p>
+<p>The maintainer decided on 2026-11-10, on
+<a href="https://github.com/bioedca/tether/issues/615">#615</a>: <strong><code>CONTRIBUTING.md</code> points to <code>AGENTS.md</code>.</strong>
+The <code>## Merging</code> section now keeps only what a human contributor needs, in at most forty lines. It
+links to <code>AGENTS.md</code>, section "Review", for the lane. The opening section names the lane in one
+sentence with the same link. Two alternatives were declined: a guard test that binds two full
+texts, and no change.</p>
+<p>The change removes text and changes no rule. <code>AGENTS.md</code>, the PRD (§12.4) or an earlier ADR
+already states almost every rule of the old section. A small number of operating notes were stated
+only in <code>CONTRIBUTING.md</code>. They are kept here, so that this change loses none of them. The
+maintainer can move each one to another file:</p>
+<ul>
+<li><strong>The Codex quota refusal.</strong> The bot replies <em>"You have reached your Codex usage limits for code
+  reviews"</em> and names no retry time. Refusals are on record on #427 and #428 (2026-08-07), then a
+  review on #431 three days later, and 21 refusals on #462 across nine hours from 2026-10-03, then
+  a review. Ask again on a spaced interval, never in a loop. The refusal offers credits. Buying
+  them is the maintainer's decision, and #450 records it: none are bought.</li>
+<li><strong>How to read the <code>CodeRabbit</code> state before an ask.</strong> This command shows it:
+  <code>gh pr checks &lt;PR&gt; --json name,state,description --jq '.[] | select(.name == "CodeRabbit")'</code>,
+  where <code>&lt;PR&gt;</code> is the pull-request number.</li>
+<li><strong>Pace review requests.</strong> The CodeRabbit allowance belongs to the whole account (ADR-0069), so
+  space the requests out. Do not send them in a batch.</li>
+<li><strong>A provider handle in a comment that is not a request.</strong> <code>AGENTS.md</code> says to describe the
+  command in prose. Breaking the handle is the other accepted way.</li>
+</ul>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+    <div class="md-copyright__highlight">
+      Copyright &copy; 2026 The Tether Authors — GPL-3.0-or-later
+    </div>
+  
+  <div class="md-copyright__highlight">
+    AI tools draft this documentation.
+    <a href="../../ai-use/">How AI tools are used in Tether</a>
+  </div>
+  
+    Made with
+    <a href="https://zensical.org/" target="_blank" rel="noopener">
+      Zensical
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog" role="status" aria-atomic="true">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      
+      
+        
+        
+      <script id="__config" type="application/json">{"annotate":null,"base":"../..","features":["navigation.top","content.code.copy","search.suggest"],"redirect":null,"search":"../../assets/javascripts/workers/search.719e0d91.min.js","tags":null,"translations":{"clipboard.copied":"Copied to clipboard","clipboard.copy":"Copy to clipboard","clipboard.error":"Could not copy to clipboard","search.result.more.one":"1 more on this page","search.result.more.other":"# more on this page","search.result.none":"No matching documents","search.result.one":"1 matching document","search.result.other":"# matching documents","search.result.placeholder":"Type to start searching","search.result.term.missing":"Missing","select.version":"Select version"},"version":{"provider":"mike"}}</script>
+    
+    
+      <script src="../../assets/javascripts/bundle.ef37db6d.min.js"></script>
+      
+      
+    
+  </body>
+</html>

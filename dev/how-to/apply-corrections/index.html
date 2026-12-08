@@ -1,0 +1,3135 @@
+
+
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Estimate the leakage factor alpha and the gamma factor from your traces and record them on every molecule of a project.">
+      
+      
+      
+        <link rel="canonical" href="https://bioedca.github.io/tether/dev/how-to/apply-corrections/">
+      
+      
+      
+      
+        <link rel="prev" href="../curate-traces/">
+      
+      
+        <link rel="next" href="../idealize/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../../assets/brand/favicon.svg">
+      <meta name="generator" content="zensical-0.1.4">
+    
+    
+      
+        <title>Correct for leakage and gamma - Tether</title>
+      
+    
+    
+      
+        
+      
+      <link rel="stylesheet" href="../../assets/stylesheets/classic/main.0006804e.min.css">
+      
+        
+          
+        
+        <link rel="stylesheet" href="../../assets/stylesheets/classic/palette.813d4b3f.min.css">
+      
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+    
+    
+      <link rel="stylesheet" href="../../assets/brand/brand.css">
+    
+      <link rel="stylesheet" href="../../stylesheets/site.css">
+    
+    <script>__md_scope=new URL("../..",location),__md_scope.pathname.endsWith("/")||(__md_scope=new URL(__md_scope.pathname+"/",location)),__md_hash=e=>[...e].reduce(((e,t)=>(e<<5)-e+t.charCodeAt(0)),0),__md_get=(e,t=localStorage,_=__md_scope)=>JSON.parse(t.getItem(_.pathname+"."+e)),__md_set=(e,t,_=localStorage,a=__md_scope)=>{try{_.setItem(a.pathname+"."+e,JSON.stringify(t))}catch(e){}},document.documentElement.setAttribute("data-platform",navigator.platform)</script>
+    
+      
+
+    
+    
+  
+  <script type="application/ld+json">{
+  "@context": "https://schema.org",
+  "@type": "SoftwareSourceCode",
+  "name": "Tether",
+  "description": "A cross-platform, provenance-first desktop suite for single-molecule FRET (smFRET) analysis: native movie-to-trace extraction, a trace-to-movie round-trip browser, per-condition machine-assisted curation, photophysical corrections, and HMM idealization via an isolated tMAVEN sidecar. Built for the Mondragón Lab, Northwestern University.",
+  "license": "https://spdx.org/licenses/GPL-3.0-or-later",
+  "codeRepository": "https://github.com/bioedca/tether",
+  "identifier": "https://doi.org/10.5281/zenodo.23306397",
+  "keywords": [
+    "single-molecule FRET",
+    "smFRET",
+    "TIRF microscopy",
+    "trace extraction",
+    "HMM idealization",
+    "provenance",
+    "napari",
+    "PySide6"
+  ],
+  "author": [
+    {
+      "@type": "Person",
+      "name": "Eduardo Campos-Chávez",
+      "@id": "https://orcid.org/0000-0002-6416-5408",
+      "givenName": "Eduardo",
+      "familyName": "Campos-Chávez",
+      "affiliation": {
+        "@type": "Organization",
+        "name": "Mondragón Lab, Northwestern University"
+      }
+    },
+    {
+      "@type": "Person",
+      "name": "Alfonso Mondragón",
+      "@id": "https://orcid.org/0000-0002-0423-6323",
+      "givenName": "Alfonso",
+      "familyName": "Mondragón",
+      "affiliation": {
+        "@type": "Organization",
+        "name": "Mondragón Lab, Northwestern University"
+      }
+    },
+    {
+      "@type": "Organization",
+      "name": "The Tether Authors"
+    }
+  ]
+}</script>
+
+
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="custom" data-md-color-accent="custom">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer" aria-hidden="true"></label>
+    <div data-md-component="skip">
+      <a href="#__skip" class="md-skip">
+        Skip to content
+      </a>
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+      <div data-md-color-scheme="default" data-md-component="outdated" hidden>
+        
+      </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="../.." title="Tether" class="md-header__button md-logo" aria-label="Tether" data-md-component="logo">
+      
+  <img src="../../assets/brand/logo.svg" alt="Tether">
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+      <span class="md-visually-hidden">Navigation</span>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            Tether
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Correct for leakage and gamma
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="None" data-md-color-scheme="default" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a4 4 0 0 0-4 4 4 4 0 0 0 4 4 4 4 0 0 0 4-4 4 4 0 0 0-4-4m0 10a6 6 0 0 1-6-6 6 6 0 0 1 6-6 6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="None" data-md-color-scheme="slate" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 18c-.89 0-1.74-.2-2.5-.55C11.56 16.5 13 14.42 13 12s-1.44-4.5-3.5-5.45C10.26 6.2 11.11 6 12 6a6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+          <span class="md-visually-hidden">Search</span>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog" aria-label="Search">
+  <button type="button" class="md-search__button">
+    Search
+  </button>
+</div>
+      
+    
+    <div class="md-header__source">
+      
+        <a href="https://github.com/bioedca/tether" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.3.1 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2026 Fonticons, Inc.--><path fill="currentColor" d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    bioedca/tether
+  </div>
+</a>
+      
+    </div>
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="../.." title="Tether" class="md-nav__button md-logo" aria-label="Tether" data-md-component="logo">
+      
+  <img src="../../assets/brand/logo.svg" alt="Tether">
+
+    </a>
+    Tether
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/bioedca/tether" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.3.1 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2026 Fonticons, Inc.--><path fill="currentColor" d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    bioedca/tether
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_1" id="__nav_1_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Using Tether
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_1_label" aria-expanded="true">
+            <label class="md-nav__title" for="__nav_1">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Using Tether
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Home
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../pipeline/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  How Tether works
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../compatibility/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Does Tether fit my data?
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_1_4" id="__nav_1_4_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Getting started
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_4_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1_4">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Getting started
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Install Tether
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../tutorial/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Tutorial: your first analysis
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../packaging/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Installers &amp; offline bundle
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+    
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_5" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_1_5" id="__nav_1_5_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  How-to guides
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_5_label" aria-expanded="true">
+            <label class="md-nav__title" for="__nav_1_5">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  How-to guides
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../import-movies/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Import movies and set their channels
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../extract-traces/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Extract traces from a dual-view movie
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../curate-traces/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Curate traces
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      
+        <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Correct for leakage and gamma
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="././" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Correct for leakage and gamma
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+
+<nav class="md-nav md-nav--secondary" aria-label="On this page">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      On this page
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#who-this-page-is-for" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Who this page is for
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#before-you-start" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Before you start
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Before you start">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#leave-out-the-molecules-you-rejected" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Leave out the molecules you rejected
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#1-run-the-four-steps-in-order" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        1. Run the four steps in order
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#2-check-that-the-correction-can-be-trusted" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        2. Check that the correction can be trusted
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#3-if-a-factor-was-withheld-or-you-measured-it-elsewhere" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        3. If a factor was withheld, or you measured it elsewhere
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#4-run-the-last-step-in-the-desktop-application" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        4. Run the last step in the desktop application
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#5-if-the-desktop-application-says-corrections-unavailable" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        5. If the desktop application says corrections unavailable
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#6-review-the-factors-in-the-desktop-application" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        6. Review the factors in the desktop application
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#where-the-corrected-efficiency-appears" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Where the corrected efficiency appears
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#next" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Next
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../idealize/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Idealize traces into FRET states
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../analyze/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Draw a histogram, TDP and dwell plots
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../export-results/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Export results
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../share-a-dataset/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Share and deposit a dataset
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../run-a-recipe/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Run a recipe again with no window
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_6" >
+        
+          
+          <label class="md-nav__link" for="__nav_1_6" id="__nav_1_6_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Import
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_6_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1_6">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Import
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../io/legacy-import/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Legacy Deep-LASI import
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_7" >
+        
+          
+          <label class="md-nav__link" for="__nav_1_7" id="__nav_1_7_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Idealization
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_7_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1_7">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Idealization
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../idealize/standalone-tmaven-handoff/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Standalone-tMAVEN hand-off
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_8" >
+        
+          
+          <label class="md-nav__link" for="__nav_1_8" id="__nav_1_8_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Analysis
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_8_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1_8">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Analysis
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../analysis/parity-gallery/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Seven-plot parity gallery
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../analysis/rate-bounds/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Rate constants with error bounds
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../validation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Validation &amp; benchmarks
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_10" >
+        
+          
+          <label class="md-nav__link" for="__nav_1_10" id="__nav_1_10_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Machine learning
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_10_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1_10">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Machine learning
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../ml/deep-classifier/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Deep trace classifier (GPU add-on)
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_11" >
+        
+          
+          <label class="md-nav__link" for="__nav_1_11" id="__nav_1_11_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Reference
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_11_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1_11">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Reference
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../cli/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Command line
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/movie-containers/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Movie containers (TIFF, CZI)
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/exports/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Exports (files, columns, units)
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/parameters/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Analysis parameters
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/tether-format/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Project file format (.tether HDF5 schema)
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/gui-theme/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Application window themes and trace colors
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reproducibility/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Reproducibility & reporting
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_12" >
+        
+          
+          <label class="md-nav__link" for="__nav_1_12" id="__nav_1_12_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  API reference
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_12_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1_12">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  API reference
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Overview
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/io/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.io
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/imaging/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.imaging
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/fret/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.fret
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/idealize/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.idealize
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/ml/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.ml
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/analysis/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.analysis
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/project/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.project
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/services/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.services
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/gui/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.gui
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../glossary/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Glossary
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../troubleshooting/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Troubleshooting
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../citing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Citing
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Project &amp; maintainers
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_2">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Project &amp; maintainers
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../roadmap/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Roadmap
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../stability/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Stability policy
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../privacy/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Privacy policy
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../brand/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Brand
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../maintainers/site-design/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Design of the documentation site
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../ai-use/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  How AI tools are used
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../maintainers/architecture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Architecture overview
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Architecture decisions
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../release/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Releasing (tag-driven pipeline)
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../maintainers/building-installers/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Building the installers
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../maintainers/standalone-tmaven-cross-os-record/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Standalone-tMAVEN cross-OS record
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../maintainers/workstation-runner/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Running the private-data checks
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../maintainers/merge-queue/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  The merge queue
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../maintainers/mutation-testing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Reading the mutation report
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../maintainers/writing-style/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Writing style for documentation
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../maintainers/docstring-style/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Writing docstrings
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../maintainers/ai-use-policy/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  AI-use policy for documentation
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  
+                  <div class="md-sidebar__inner">
+                    
+
+
+<nav class="md-nav md-nav--secondary" aria-label="On this page">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      On this page
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#who-this-page-is-for" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Who this page is for
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#before-you-start" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Before you start
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Before you start">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#leave-out-the-molecules-you-rejected" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Leave out the molecules you rejected
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#1-run-the-four-steps-in-order" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        1. Run the four steps in order
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#2-check-that-the-correction-can-be-trusted" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        2. Check that the correction can be trusted
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#3-if-a-factor-was-withheld-or-you-measured-it-elsewhere" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        3. If a factor was withheld, or you measured it elsewhere
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#4-run-the-last-step-in-the-desktop-application" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        4. Run the last step in the desktop application
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#5-if-the-desktop-application-says-corrections-unavailable" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        5. If the desktop application says corrections unavailable
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#6-review-the-factors-in-the-desktop-application" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        6. Review the factors in the desktop application
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#where-the-corrected-efficiency-appears" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Where the corrected efficiency appears
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#next" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Next
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                <a id="__skip" tabindex="-1"></a>
+                
+                  
+
+  
+  
+
+
+<h1 id="correct-a-dataset-for-leakage-and-gamma">Correct a dataset for leakage (α) and gamma (γ)<a class="headerlink" href="#correct-a-dataset-for-leakage-and-gamma" title="Permanent link">&para;</a></h1>
+<h2 id="who-this-page-is-for">Who this page is for<a class="headerlink" href="#who-this-page-is-for" title="Permanent link">&para;</a></h2>
+<p>You have a <code>.tether</code> project of extracted traces, curated or not. You want Tether to estimate
+two factors from those traces: the leakage factor α and the detection-correction factor γ. You
+want Tether to record them on every molecule. A project made by <code>tether extract</code> has no factors
+yet, and this page adds them.</p>
+<p>If you made the project with <code>tether batch</code>, this has already run with the default
+settings. Use this page to check the result, or to run it again with settings of your own.</p>
+<p>Running photobleach detection a second time updates the bleach frames. It sets the analysis
+window only of a molecule whose analysis window still spans the whole trace. An example is a
+molecule with no bleach found the first time. So an analysis window that the first pass
+shortened stays as it was. New α and γ settings take full effect.</p>
+<h2 id="before-you-start">Before you start<a class="headerlink" href="#before-you-start" title="Permanent link">&para;</a></h2>
+<ul>
+<li>The project file, here called <code>movie.tether</code>, closed in the desktop application.</li>
+<li>The Python that came with Tether. At the default install locations, it is
+  <code>~/tether/envs/tether/bin/python</code> on Linux and <code>~/Tether/envs/tether/bin/python</code> on macOS.
+  On Windows, it is <code>$env:USERPROFILE\Tether\envs\tether\python.exe</code>. There is no menu
+  item or <code>tether</code> command for the first three steps. The last step is also in the desktop
+  application (<a href="#4-run-the-last-step-in-the-desktop-application">step 4</a>). When the correction
+  fails, so is step 3 (<a href="#5-if-the-desktop-application-says-corrections-unavailable">step 5</a>).</li>
+<li>Molecules whose <strong>acceptor bleaches before their donor</strong>. Each needs a good stretch of
+  signal on each side of that moment. Tether measures α on the frames after the acceptor
+  bleaches and before the donor does. It measures γ on the step where the acceptor bleaches.
+  With the default settings, each factor needs at least 10 such molecules. For α, the stretch
+  between the two bleaches must be at least 20 frames long. For γ, the stretch before the
+  acceptor bleaches must be longer than 20 frames. So must the stretch after it.</li>
+<li>Molecules whose <a href="../../glossary/#condition">condition</a> is right. Tether estimates α and γ
+  <strong>for each condition in the project</strong>. The α of a condition comes only from its own
+  molecules. So does its γ median. A molecule with no own γ takes the median of its own
+  condition.</li>
+<li>The right conditions. One sample on one optical setup can still give two conditions. An
+  example is two laser powers. Each condition gets its own factors. Tether gives every
+  molecule the provisional condition parsed from the filename of its movie. That key has no
+  buffer, temperature or laser power. So two conditions that differ only there share one α.</li>
+<li>Movies you checked. Tether does not check the sample. Make sure that each movie holds
+  molecules of one condition only. Confirm the condition of each movie.</li>
+<li>Enough molecules in <strong>each</strong> condition. The minimum of 10 applies to each condition on its
+  own. A condition with fewer stays at apparent E, while the others are corrected.</li>
+<li>One project file is one experiment. A condition recorded on three days, in three project
+  files, gets three estimates, one in each file. Tether does not pool them
+  (<a href="../../reproducibility/#which-molecules-each-factor-was-estimated-on">which molecules each factor rests on</a>).</li>
+<li>No rejected molecules you distrust. The α and γ steps read every molecule in the project,
+  whatever its curation label. So a trace you rejected still enters both estimates when its
+  bleach steps pass the checks above. If you rejected traces as contaminants or artifacts,
+  <a href="#leave-out-the-molecules-you-rejected">leave them out first</a>.</li>
+<li>The donor half was right at extraction. Swapped channels make both factors meaningless. See
+  step 5 of <a href="../extract-traces/#5-check-that-it-worked">Extract traces from a dual-view movie</a>.</li>
+<li>Run this <strong>before</strong> you idealize. Changing α or γ after a fit makes that fit stale. The
+  transition and dwell-time analyses leave stale molecules out until you fit again.</li>
+</ul>
+<h3 id="leave-out-the-molecules-you-rejected">Leave out the molecules you rejected<a class="headerlink" href="#leave-out-the-molecules-you-rejected" title="Permanent link">&para;</a></h3>
+<p>Make a project of every molecule you did not reject, and correct that one instead:</p>
+<div class="highlight"><pre><span></span><code><span class="kn">from</span><span class="w"> </span><span class="nn">tether.project.export</span><span class="w"> </span><span class="kn">import</span> <span class="n">export_subset_tether</span>
+
+<span class="n">export_subset_tether</span><span class="p">(</span><span class="s2">"movie.tether"</span><span class="p">,</span> <span class="s2">"accepted.tether"</span><span class="p">)</span>
+</code></pre></div>
+<p>The new project carries the background-subtracted traces that these steps read
+(<a href="../export-results/#export-a-subset-project">Export a subset project</a>). Use
+<code>accepted.tether</code> in place of <code>movie.tether</code> on the rest of this page. Also use it in the
+steps after this page. A project imported for analysis only has no image crops and cannot be exported
+this way.</p>
+<h2 id="1-run-the-four-steps-in-order">1. Run the four steps in order<a class="headerlink" href="#1-run-the-four-steps-in-order" title="Permanent link">&para;</a></h2>
+<ol>
+<li>Save this script as <code>correct.py</code> in the folder that holds the project.</li>
+<li>Run it with Tether's Python.</li>
+</ol>
+<div class="highlight"><pre><span></span><code><span class="kn">from</span><span class="w"> </span><span class="nn">tether.project.correct</span><span class="w"> </span><span class="kn">import</span> <span class="n">compute_corrected_fret</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">tether.project.gamma</span><span class="w"> </span><span class="kn">import</span> <span class="n">compute_gamma</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">tether.project.leakage</span><span class="w"> </span><span class="kn">import</span> <span class="n">compute_leakage_alpha</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">tether.project.photobleach</span><span class="w"> </span><span class="kn">import</span> <span class="n">compute_photobleach</span>
+
+<span class="n">project</span> <span class="o">=</span> <span class="s2">"movie.tether"</span>
+
+<span class="n">bleach</span> <span class="o">=</span> <span class="n">compute_photobleach</span><span class="p">(</span><span class="n">project</span><span class="p">)</span>
+<span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">bleach</span><span class="o">.</span><span class="n">n_acceptor_bleached</span><span class="si">}</span><span class="s2"> of </span><span class="si">{</span><span class="n">bleach</span><span class="o">.</span><span class="n">n_molecules</span><span class="si">}</span><span class="s2"> acceptors bleach"</span><span class="p">)</span>
+
+<span class="n">alpha</span> <span class="o">=</span> <span class="n">compute_leakage_alpha</span><span class="p">(</span><span class="n">project</span><span class="p">)</span>
+<span class="k">for</span> <span class="n">c</span> <span class="ow">in</span> <span class="n">alpha</span><span class="o">.</span><span class="n">conditions</span><span class="p">:</span>
+    <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">c</span><span class="o">.</span><span class="n">condition_id</span><span class="si">}</span><span class="s2">: alpha = </span><span class="si">{</span><span class="n">c</span><span class="o">.</span><span class="n">alpha</span><span class="si">}</span><span class="s2"> from </span><span class="si">{</span><span class="n">c</span><span class="o">.</span><span class="n">n_qualifying</span><span class="si">}</span><span class="s2"> molecules"</span><span class="p">)</span>
+
+<span class="k">if</span> <span class="n">alpha</span><span class="o">.</span><span class="n">applied</span><span class="p">:</span>
+    <span class="n">gamma</span> <span class="o">=</span> <span class="n">compute_gamma</span><span class="p">(</span><span class="n">project</span><span class="p">)</span>
+    <span class="k">for</span> <span class="n">c</span> <span class="ow">in</span> <span class="n">gamma</span><span class="o">.</span><span class="n">conditions</span><span class="p">:</span>
+        <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">c</span><span class="o">.</span><span class="n">condition_id</span><span class="si">}</span><span class="s2">: gamma = </span><span class="si">{</span><span class="n">c</span><span class="o">.</span><span class="n">gamma</span><span class="si">}</span><span class="s2"> from </span><span class="si">{</span><span class="n">c</span><span class="o">.</span><span class="n">n_qualifying</span><span class="si">}</span><span class="s2"> molecules"</span><span class="p">)</span>
+        <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"  </span><span class="si">{</span><span class="n">c</span><span class="o">.</span><span class="n">n_step_clean</span><span class="si">}</span><span class="s2"> of </span><span class="si">{</span><span class="n">c</span><span class="o">.</span><span class="n">n_step_evaluated</span><span class="si">}</span><span class="s2"> bleach steps clean"</span><span class="p">)</span>
+        <span class="k">if</span> <span class="n">c</span><span class="o">.</span><span class="n">few_clean_steps</span><span class="p">:</span>
+            <span class="nb">print</span><span class="p">(</span><span class="s2">"  warning: gamma rests on few clean bleach steps"</span><span class="p">)</span>
+
+<span class="n">result</span> <span class="o">=</span> <span class="n">compute_corrected_fret</span><span class="p">(</span><span class="n">project</span><span class="p">)</span>
+<span class="k">for</span> <span class="n">c</span> <span class="ow">in</span> <span class="n">result</span><span class="o">.</span><span class="n">conditions</span><span class="p">:</span>
+    <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">c</span><span class="o">.</span><span class="n">condition_id</span><span class="si">}</span><span class="s2">: </span><span class="si">{</span><span class="n">c</span><span class="o">.</span><span class="n">n_corrected</span><span class="si">}</span><span class="s2"> corrected, </span><span class="si">{</span><span class="n">c</span><span class="o">.</span><span class="n">n_apparent</span><span class="si">}</span><span class="s2"> left at apparent E"</span><span class="p">)</span>
+</code></pre></div>
+<p>The order matters. Photobleach detection finds the frames that the other steps read. Tether
+measures γ on leakage-corrected traces. So γ runs only when at least one condition has an
+α. A condition whose α was withheld gets no γ either. Each line names its condition.</p>
+<p>The last step decides, molecule by molecule, whether both factors are there. It records the outcome.</p>
+<h2 id="2-check-that-the-correction-can-be-trusted">2. Check that the correction can be trusted<a class="headerlink" href="#2-check-that-the-correction-can-be-trusted" title="Permanent link">&para;</a></h2>
+<p>Read the printed lines:</p>
+<ol>
+<li><code>alpha = None</code> means that α was <strong>withheld</strong> for that condition. Fewer than 10 of its
+   molecules gave a usable estimate. Then its γ is skipped, and its molecules stay at
+   apparent E. Tether does this on purpose. It does not guess a factor from too few traces,
+   and it does not borrow one from another condition.</li>
+<li><code>gamma = None</code> means γ was withheld for the same reason.</li>
+<li>The molecule counts after <code>from</code> are the molecules each factor rests on. A factor built on
+   the bare minimum of 10 is a weaker basis than one built on hundreds.</li>
+<li><code>warning: gamma rests on few clean bleach steps</code> is a reason to check γ. On a clean step the
+   donor rises as the acceptor drops. Here fewer than 65 % of the measured steps did. Noise
+   alone can make many steps read clean by chance, so this γ may rest largely on noise. It may
+   also be sound, because a step whose donor did not rise never enters γ. The γ is still
+   stored. Check it, report it with that caveat, or use a γ measured another way (step 3). <code>tether batch</code>
+   writes the same warning in its log. The project records it as <code>few_clean_steps</code> in
+   <code>/settings/gamma</code>
+   (<a href="../../reference/parameters/#correction-factors"><code>min_clean_step_fraction</code></a>,
+   <a href="../../adr/0134-a-gamma-from-few-clean-acceptor-bleach-steps-is-reported-with-a-warning/">ADR-0134</a>).</li>
+<li><code>0 corrected</code> means no molecule of that condition carries a correction.</li>
+</ol>
+<p>Then look at the molecules themselves:</p>
+<ol>
+<li>Export the molecule table, as in
+   <a href="../export-results/">Export results for a figure or another tool</a>.</li>
+<li>Read its <code>alpha</code>, <code>gamma</code> and <code>correction_method</code> columns
+   (<a href="../../reference/exports/#molecule-table-columns">molecule-table columns</a>).</li>
+</ol>
+<p><code>correction_method</code> reads <code>corrected</code> where both factors were applied. It reads
+<code>apparent-E (corrections unavailable)</code> where one was missing.</p>
+<p>The molecules of one condition share its α. When a condition's γ was computed, a molecule whose own bleach step qualified
+keeps its own γ. Every other molecule of the condition takes the condition's median. When γ
+was withheld, no molecule of that condition carries one. The project records each
+condition's factors and counts under <code>conditions</code> in <code>/settings/leakage</code>, <code>/settings/gamma</code>
+and <code>/settings/correction</code> (<a href="../../reproducibility/#which-molecules-each-factor-was-estimated-on">reproducibility</a>).</p>
+<h2 id="3-if-a-factor-was-withheld-or-you-measured-it-elsewhere">3. If a factor was withheld, or you measured it elsewhere<a class="headerlink" href="#3-if-a-factor-was-withheld-or-you-measured-it-elsewhere" title="Permanent link">&para;</a></h2>
+<p>You may have α and γ from your own calibration of the same setup. Then give Tether those
+values instead
+(<a href="../../reference/parameters/#param-alpha-gamma-override"><code>alpha_override</code> / <code>gamma_override</code></a>).</p>
+<p>A molecule is corrected only when it has both factors. A withheld α means that γ was never
+estimated. So in that case, supply both. A value you supply applies to one condition: name it
+with <code>condition_id</code>. The other conditions keep their estimated factors. Replace the two
+numbers, and the condition, with your own:</p>
+<div class="highlight"><pre><span></span><code><span class="kn">from</span><span class="w"> </span><span class="nn">tether.project.correct</span><span class="w"> </span><span class="kn">import</span> <span class="n">compute_corrected_fret</span>
+
+<span class="n">result</span> <span class="o">=</span> <span class="n">compute_corrected_fret</span><span class="p">(</span>
+    <span class="s2">"movie.tether"</span><span class="p">,</span> <span class="n">alpha_override</span><span class="o">=</span><span class="mf">0.1</span><span class="p">,</span> <span class="n">gamma_override</span><span class="o">=</span><span class="mf">1.2</span><span class="p">,</span> <span class="n">condition_id</span><span class="o">=</span><span class="s2">"my-condition"</span>
+<span class="p">)</span>
+<span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">result</span><span class="o">.</span><span class="n">n_manual</span><span class="si">}</span><span class="s2"> molecules corrected with the values you supplied"</span><span class="p">)</span>
+</code></pre></div>
+<p>The <code>condition_id</code> is the one printed by step 1. A project with one condition may leave it
+out. In a project with several, a value with no <code>condition_id</code> is refused. So a factor
+measured on one sample never reaches another. A value you supplied earlier for another
+condition stays as it was.</p>
+<p>Molecules corrected this way are marked <code>manual</code> in <code>correction_method</code>. So a reader of the
+project can tell a supplied factor from an estimated one.</p>
+<h2 id="4-run-the-last-step-in-the-desktop-application">4. Run the last step in the desktop application<a class="headerlink" href="#4-run-the-last-step-in-the-desktop-application" title="Permanent link">&para;</a></h2>
+<p>The last step of step 1 records the correction method of each molecule. It reads the α and γ
+that each molecule already carries. You can run that step again in the desktop application.
+An example is after you change those factors:</p>
+<ol>
+<li>Open the project in the desktop application.</li>
+<li>Go to the <strong>Curate and correct</strong> section.</li>
+<li>Choose <strong>Corrections → Run correction pass…</strong>.</li>
+<li>To keep every molecule at apparent E on purpose, select <strong>Apparent E only</strong>.</li>
+<li>Select <strong>OK</strong>.</li>
+</ol>
+<p>The step runs in the background. While it runs, you cannot idealize or edit the project.
+When it ends, a window shows each count of the result. It also shows the correction state
+of the project. The window shows the result of this project only. So it closes
+when you close the project or open another one.</p>
+<p>This menu item does not estimate α or γ. It does not take a value of your own either. For
+those, use steps 1 and 3, or step 5 when the correction failed.</p>
+<p>Two results look alike but are different:</p>
+<ul>
+<li><strong>Corrections unavailable</strong> shows when no molecule has both factors. Every molecule stays
+  at apparent E, and no factor is applied. Step 2 tells you what to check.</li>
+<li><strong>Apparent E by choice</strong> shows when you selected <strong>Apparent E only</strong>. This is not a
+  failure.</li>
+</ul>
+<p>The menu item is available only in some correction states. Before Tether stores the first
+α or γ, the state is APPARENT_REVIEW, and the item is off. The item is also off after an
+approval. Those states are CALIBRATION_APPROVED, CORRECTED_REVIEW and ANALYSIS_READY. There,
+a new pass would change the corrected traces behind the approval or the review.</p>
+<p>The item is off, too, when the project holds a factor that you supplied in step 3 or step 5.
+A pass from the menu would mark those molecules as estimated. Run step 3 again instead.</p>
+<p>Hold the pointer over the item to see the reason.</p>
+<h2 id="5-if-the-desktop-application-says-corrections-unavailable">5. If the desktop application says corrections unavailable<a class="headerlink" href="#5-if-the-desktop-application-says-corrections-unavailable" title="Permanent link">&para;</a></h2>
+<p>A condition none of whose molecules has both factors stays at apparent E. The desktop
+application then shows a banner in the Browser of <strong>Curate and correct</strong>. It shows after a
+correction pass, and when you open such a project. The banner does not block the window, and
+apparent-E analysis stays possible.</p>
+<p>The banner shows in the correction states BLEEDTHROUGH_REQUIRED and GAMMA_REVIEW. It also
+shows in CALIBRATION_BLOCKED. It does not show in CALIBRATION_STALE, where the factors must
+be calculated again first.</p>
+<p>The banner offers two ways out, and a way to decline both:</p>
+<ul>
+<li><strong>Load a donor-only sample…</strong> adds the movies of a donor-only sample to the Import list of
+  <strong>Prepare</strong>. Each file name needs the marker <code>Cy3_only</code>, set off by underscores or spaces,
+  as in <code>WCBN_Cy3_only_001.tif</code>. A movie without it is not added, and the message names it.
+  Rename a movie only if it is of a donor-only sample, then load it again.</li>
+<li><strong>Enter α and γ…</strong> applies values of your own to one condition, as step 3 does. It offers
+  only the conditions whose correction failed.</li>
+<li><strong>Keep apparent E</strong> hides the banner. Nothing is written, and the project stays as it is.</li>
+</ul>
+<p>Extract a donor-only sample into a project of its own. Use
+<a href="../../glossary/#donor-anchored-colocalization">donor-anchored colocalization</a>, because its
+molecules have no acceptor. Tether does not estimate α from that sample. Measure α on it
+yourself, then enter it as below, with the sample as its source.</p>
+<p>To enter α and γ:</p>
+<ol>
+<li>Select <strong>Enter α and γ…</strong>.</li>
+<li>Choose the condition. The list holds only the conditions that stay at apparent E for want
+   of a factor. The first one is chosen for you.</li>
+<li>Type γ. It must be a finite number above 0.</li>
+<li>Type α. Leave it empty only when every molecule of the condition already has one. In the
+   correction state BLEEDTHROUGH_REQUIRED, α is required even then.</li>
+<li>Type the source, for example the sample or the calibration that you measured them on.</li>
+<li>Select <strong>Apply</strong>.</li>
+</ol>
+<p>A value that Tether refuses stays in the window, with the reason. Nothing is written then. Once
+applied, the molecules of that condition are marked <code>manual</code>. The project records the values,
+their source and your user name with its correction state.</p>
+<p>That state is GAMMA_REVIEW afterwards. While another condition still stays at apparent E, the
+state is CALIBRATION_BLOCKED instead, and the banner names that condition. Enter its values too.
+If the correction itself fails, no molecule changes, and the banner offers the entry again.</p>
+<p>A condition that you kept at apparent E on purpose is not a failure. The banner does not offer
+it, and entering values for another condition leaves it at apparent E. A corrected condition is
+not offered either. To replace the factors of a condition that did not fail, use step 3. When
+no condition failed, <strong>Enter α and γ…</strong> is off. Hold the pointer over it to see the reason.</p>
+<h2 id="6-review-the-factors-in-the-desktop-application">6. Review the factors in the desktop application<a class="headerlink" href="#6-review-the-factors-in-the-desktop-application" title="Permanent link">&para;</a></h2>
+<p>The <strong>Factor review</strong> dock of <strong>Curate and correct</strong> is a tab beside the Browser. Choose
+<strong>Corrections → Review factors</strong> to bring it to the front. It has three pages, and each shows
+the evidence for one decision. The list at its top picks the page. The page of the project's
+correction state opens by itself.</p>
+<p><strong>Bleedthrough</strong> lists each condition with the α its leakage step estimated. It also shows the
+latest version of the factor, with its source. To confirm a factor:</p>
+<ol>
+<li>Select the condition in the table. The form takes its latest value, or its estimate.</li>
+<li>Type α, choose its source and type the reference, for example the donor-only project.</li>
+<li>Select <strong>Confirm factor</strong>.</li>
+</ol>
+<p>The button stays off until α is in range and the source has a reference. The text below it
+says what is missing. Once every condition has a confirmed factor, the state is GAMMA_REVIEW.</p>
+<p><strong>Gamma</strong> lists each molecule that γ was measured on. A row shows its bleach step and the
+frames before and after it. It also shows the molecule's own γ. Select a row to see its
+trace, with the two windows marked.</p>
+<p>To leave a step out of γ, type the reason and select <strong>Exclude</strong>. <strong>Include</strong> takes it back.
+The estimate of each condition above the table is computed again after each choice.</p>
+<p>Two molecules can share a molecule key. A choice is stored by that key, so it holds for both.
+Tether names the rows and asks before it writes.</p>
+<p><strong>Approve</strong> freezes the factors as a correction version. It is off until each condition has a
+valid γ. The text below it names what is missing. Too many exclusions withhold γ. The
+project then moves to CALIBRATION_BLOCKED.</p>
+<p><strong>Blocked</strong> gives the reason and the two ways out. One is new evidence: a donor-only sample, or
+a step included again. The other is a value of your own with its source, as in step 5.</p>
+<p>Confirm factor and Approve each write the page's report first. It is a JSON file and a PNG
+image, in the folder <code>movie-reports</code> beside the project. The project records both files as
+the evidence of your choice. <strong>Save report…</strong> writes the same report where you choose.</p>
+<h2 id="where-the-corrected-efficiency-appears">Where the corrected efficiency appears<a class="headerlink" href="#where-the-corrected-efficiency-appears" title="Permanent link">&para;</a></h2>
+<p>Tether stores α and γ on each molecule. It does not rewrite your traces.</p>
+<p>Once the correction is approved, the <strong>Corrected E</strong> checkbox turns on in two places. One is
+at the top of the trace panel, and the other is beside the FRET-efficiency histogram on
+Analyze. One choice drives both. Each axis then reads <em>corrected E</em>, computed from the α and γ
+of each molecule. The choice changes only what is drawn. Nothing is written to the project, and each
+start of the application shows apparent E.</p>
+<ul>
+<li>A molecule with no valid α and γ is never drawn in corrected E. The trace panel shows its
+  apparent E, with a note on the FRET plot. The histogram leaves it out and says how many.</li>
+<li>In corrected E the trace panel hides the idealized path. Its states were fitted on apparent E.</li>
+<li>A histogram figure exported with <code>export_figure</code> names its E on its axis and as <code>efficiency</code>
+  in its provenance file.</li>
+<li>Before the approval, and in CALIBRATION_STALE, the checkbox is off. Its tooltip gives the
+  correction state.</li>
+<li>If Tether cannot read the stored α and γ again, the trace panel's checkbox stays off. Its
+  tooltip says so. It turns on again after the next read that succeeds. The box on Analyze is
+  not affected.</li>
+</ul>
+<p>The other population plots, the idealization and the <code>mean_apparent_e</code> column of the molecule
+table all stay on apparent E. To report a corrected efficiency, compute it frame by frame.
+Use the background-subtracted D and A and each molecule's own α and γ, and summarize only after
+that. Corrected E is not linear in apparent E. So the factors applied to <code>mean_apparent_e</code>,
+<code>median_apparent_e</code> or a state mean do not give the corrected mean.
+<a href="../../reference/exports/#reading-the-exports-elsewhere">Reading the exports elsewhere</a> gives the
+formula.</p>
+<p>Before you report a figure, check which E it shows, and use the same word in your Methods.
+<a href="../../reproducibility/#which-e-a-figure-used">Which E a figure used</a> says how to check.</p>
+<p>The Analyze section of the application shows a warning above each plot of apparent E. You
+cannot hide the warning for good. Its <strong>Go to corrections</strong> button opens Curate and correct.
+The commands that read apparent E print the same warning on stderr
+(<a href="../../cli/#the-apparent-e-warning">The apparent-E warning</a>).</p>
+<p>The project records the settings that the α, γ and correction steps used. Photobleach
+detection records none of its own.</p>
+<p>You may run the steps again, and α may be withheld this
+time, for one condition or for all. Then that condition's γ is cleared. The α step also
+removes the γ settings of the earlier run. They describe a γ that a molecule no longer
+carries. Run the γ step again for the conditions that kept their α.
+<a href="../../reference/parameters/#correction-factors">Analysis parameters</a> lists the settings, with
+what each one changes.</p>
+<h2 id="next">Next<a class="headerlink" href="#next" title="Permanent link">&para;</a></h2>
+<p><a href="../idealize/">Idealize the traces</a>.</p>
+
+
+
+
+
+
+
+
+
+  
+  
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+    <div class="md-copyright__highlight">
+      Copyright &copy; 2026 The Tether Authors — GPL-3.0-or-later
+    </div>
+  
+  <div class="md-copyright__highlight">
+    AI tools draft this documentation.
+    <a href="../../ai-use/">How AI tools are used in Tether</a>
+  </div>
+  
+    Made with
+    <a href="https://zensical.org/" target="_blank" rel="noopener">
+      Zensical
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog" role="status" aria-atomic="true">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      
+      
+        
+        
+      <script id="__config" type="application/json">{"annotate":null,"base":"../..","features":["navigation.top","content.code.copy","search.suggest"],"redirect":null,"search":"../../assets/javascripts/workers/search.719e0d91.min.js","tags":null,"translations":{"clipboard.copied":"Copied to clipboard","clipboard.copy":"Copy to clipboard","clipboard.error":"Could not copy to clipboard","search.result.more.one":"1 more on this page","search.result.more.other":"# more on this page","search.result.none":"No matching documents","search.result.one":"1 matching document","search.result.other":"# matching documents","search.result.placeholder":"Type to start searching","search.result.term.missing":"Missing","select.version":"Select version"},"version":{"provider":"mike"}}</script>
+    
+    
+      <script src="../../assets/javascripts/bundle.ef37db6d.min.js"></script>
+      
+      
+    
+  </body>
+</html>

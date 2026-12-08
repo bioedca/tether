@@ -1,0 +1,3561 @@
+
+
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="For the maintainer: run the checks that need private laboratory data on the reference workstation, and read their results.">
+      
+      
+      
+        <link rel="canonical" href="https://bioedca.github.io/tether/dev/maintainers/workstation-runner/">
+      
+      
+      
+      
+        <link rel="prev" href="../standalone-tmaven-cross-os-record/">
+      
+      
+        <link rel="next" href="../merge-queue/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../../assets/brand/favicon.svg">
+      <meta name="generator" content="zensical-0.1.4">
+    
+    
+      
+        <title>Running the private-data checks - Tether</title>
+      
+    
+    
+      
+        
+      
+      <link rel="stylesheet" href="../../assets/stylesheets/classic/main.0006804e.min.css">
+      
+        
+          
+        
+        <link rel="stylesheet" href="../../assets/stylesheets/classic/palette.813d4b3f.min.css">
+      
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+    
+    
+      <link rel="stylesheet" href="../../assets/brand/brand.css">
+    
+      <link rel="stylesheet" href="../../stylesheets/site.css">
+    
+    <script>__md_scope=new URL("../..",location),__md_scope.pathname.endsWith("/")||(__md_scope=new URL(__md_scope.pathname+"/",location)),__md_hash=e=>[...e].reduce(((e,t)=>(e<<5)-e+t.charCodeAt(0)),0),__md_get=(e,t=localStorage,_=__md_scope)=>JSON.parse(t.getItem(_.pathname+"."+e)),__md_set=(e,t,_=localStorage,a=__md_scope)=>{try{_.setItem(a.pathname+"."+e,JSON.stringify(t))}catch(e){}},document.documentElement.setAttribute("data-platform",navigator.platform)</script>
+    
+      
+
+    
+    
+  
+  <script type="application/ld+json">{
+  "@context": "https://schema.org",
+  "@type": "SoftwareSourceCode",
+  "name": "Tether",
+  "description": "A cross-platform, provenance-first desktop suite for single-molecule FRET (smFRET) analysis: native movie-to-trace extraction, a trace-to-movie round-trip browser, per-condition machine-assisted curation, photophysical corrections, and HMM idealization via an isolated tMAVEN sidecar. Built for the Mondragón Lab, Northwestern University.",
+  "license": "https://spdx.org/licenses/GPL-3.0-or-later",
+  "codeRepository": "https://github.com/bioedca/tether",
+  "identifier": "https://doi.org/10.5281/zenodo.23306397",
+  "keywords": [
+    "single-molecule FRET",
+    "smFRET",
+    "TIRF microscopy",
+    "trace extraction",
+    "HMM idealization",
+    "provenance",
+    "napari",
+    "PySide6"
+  ],
+  "author": [
+    {
+      "@type": "Person",
+      "name": "Eduardo Campos-Chávez",
+      "@id": "https://orcid.org/0000-0002-6416-5408",
+      "givenName": "Eduardo",
+      "familyName": "Campos-Chávez",
+      "affiliation": {
+        "@type": "Organization",
+        "name": "Mondragón Lab, Northwestern University"
+      }
+    },
+    {
+      "@type": "Person",
+      "name": "Alfonso Mondragón",
+      "@id": "https://orcid.org/0000-0002-0423-6323",
+      "givenName": "Alfonso",
+      "familyName": "Mondragón",
+      "affiliation": {
+        "@type": "Organization",
+        "name": "Mondragón Lab, Northwestern University"
+      }
+    },
+    {
+      "@type": "Organization",
+      "name": "The Tether Authors"
+    }
+  ]
+}</script>
+
+
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="custom" data-md-color-accent="custom">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer" aria-hidden="true"></label>
+    <div data-md-component="skip">
+      <a href="#__skip" class="md-skip">
+        Skip to content
+      </a>
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+      <div data-md-color-scheme="default" data-md-component="outdated" hidden>
+        
+      </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="../.." title="Tether" class="md-header__button md-logo" aria-label="Tether" data-md-component="logo">
+      
+  <img src="../../assets/brand/logo.svg" alt="Tether">
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+      <span class="md-visually-hidden">Navigation</span>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            Tether
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Running the private-data checks
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="None" data-md-color-scheme="default" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a4 4 0 0 0-4 4 4 4 0 0 0 4 4 4 4 0 0 0 4-4 4 4 0 0 0-4-4m0 10a6 6 0 0 1-6-6 6 6 0 0 1 6-6 6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="None" data-md-color-scheme="slate" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 18c-.89 0-1.74-.2-2.5-.55C11.56 16.5 13 14.42 13 12s-1.44-4.5-3.5-5.45C10.26 6.2 11.11 6 12 6a6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+          <span class="md-visually-hidden">Search</span>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog" aria-label="Search">
+  <button type="button" class="md-search__button">
+    Search
+  </button>
+</div>
+      
+    
+    <div class="md-header__source">
+      
+        <a href="https://github.com/bioedca/tether" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.3.1 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2026 Fonticons, Inc.--><path fill="currentColor" d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    bioedca/tether
+  </div>
+</a>
+      
+    </div>
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="../.." title="Tether" class="md-nav__button md-logo" aria-label="Tether" data-md-component="logo">
+      
+  <img src="../../assets/brand/logo.svg" alt="Tether">
+
+    </a>
+    Tether
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/bioedca/tether" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.3.1 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2026 Fonticons, Inc.--><path fill="currentColor" d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    bioedca/tether
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1" >
+        
+          
+          <label class="md-nav__link" for="__nav_1" id="__nav_1_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Using Tether
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_1_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Using Tether
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Home
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../pipeline/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  How Tether works
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../compatibility/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Does Tether fit my data?
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_1_4" id="__nav_1_4_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Getting started
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_4_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1_4">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Getting started
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Install Tether
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../tutorial/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Tutorial: your first analysis
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../packaging/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Installers &amp; offline bundle
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_1_5" id="__nav_1_5_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  How-to guides
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_5_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1_5">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  How-to guides
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/import-movies/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Import movies and set their channels
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/extract-traces/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Extract traces from a dual-view movie
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/curate-traces/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Curate traces
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/apply-corrections/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Correct for leakage and gamma
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/idealize/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Idealize traces into FRET states
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/analyze/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Draw a histogram, TDP and dwell plots
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/export-results/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Export results
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/share-a-dataset/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Share and deposit a dataset
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/run-a-recipe/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Run a recipe again with no window
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_6" >
+        
+          
+          <label class="md-nav__link" for="__nav_1_6" id="__nav_1_6_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Import
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_6_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1_6">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Import
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../io/legacy-import/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Legacy Deep-LASI import
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_7" >
+        
+          
+          <label class="md-nav__link" for="__nav_1_7" id="__nav_1_7_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Idealization
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_7_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1_7">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Idealization
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../idealize/standalone-tmaven-handoff/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Standalone-tMAVEN hand-off
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_8" >
+        
+          
+          <label class="md-nav__link" for="__nav_1_8" id="__nav_1_8_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Analysis
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_8_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1_8">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Analysis
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../analysis/parity-gallery/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Seven-plot parity gallery
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../analysis/rate-bounds/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Rate constants with error bounds
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../validation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Validation &amp; benchmarks
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_10" >
+        
+          
+          <label class="md-nav__link" for="__nav_1_10" id="__nav_1_10_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Machine learning
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_10_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1_10">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Machine learning
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../ml/deep-classifier/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Deep trace classifier (GPU add-on)
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_11" >
+        
+          
+          <label class="md-nav__link" for="__nav_1_11" id="__nav_1_11_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Reference
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_11_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1_11">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Reference
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../cli/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Command line
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/movie-containers/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Movie containers (TIFF, CZI)
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/exports/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Exports (files, columns, units)
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/parameters/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Analysis parameters
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/tether-format/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Project file format (.tether HDF5 schema)
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/gui-theme/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Application window themes and trace colors
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reproducibility/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Reproducibility & reporting
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_12" >
+        
+          
+          <label class="md-nav__link" for="__nav_1_12" id="__nav_1_12_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  API reference
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_12_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1_12">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  API reference
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Overview
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/io/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.io
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/imaging/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.imaging
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/fret/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.fret
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/idealize/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.idealize
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/ml/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.ml
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/analysis/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.analysis
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/project/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.project
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/services/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.services
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/gui/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.gui
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../glossary/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Glossary
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../troubleshooting/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Troubleshooting
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../citing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Citing
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Project &amp; maintainers
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="true">
+            <label class="md-nav__title" for="__nav_2">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Project &amp; maintainers
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../roadmap/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Roadmap
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../stability/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Stability policy
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../privacy/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Privacy policy
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../brand/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Brand
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../site-design/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Design of the documentation site
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../ai-use/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  How AI tools are used
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../architecture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Architecture overview
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Architecture decisions
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../release/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Releasing (tag-driven pipeline)
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../building-installers/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Building the installers
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../standalone-tmaven-cross-os-record/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Standalone-tMAVEN cross-OS record
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      
+        <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Running the private-data checks
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="././" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Running the private-data checks
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+
+<nav class="md-nav md-nav--secondary" aria-label="On this page">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      On this page
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#what-one-run-does" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        What one run does
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#who-can-read-the-state-folder" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Who can read the state folder
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-data-folder" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        The data folder
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="The data folder">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#public-archives-in-the-data-folder" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Public archives in the data folder
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#install-the-task-one-time" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Install the task one time
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Install the task one time">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#checking-the-deep-interpreter" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Checking the deep interpreter
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#read-a-result" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Read a result
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#for-an-agent-session-open-or-update-the-issues" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        For an agent session: open or update the issues
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#golden-numbers-of-the-laboratory-acquisitions" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Golden numbers of the laboratory acquisitions
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Golden numbers of the laboratory acquisitions">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#the-cellsens-vsi-movies" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        The cellSens <code>.vsi</code> movies
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#agreement-with-deep-lasi-on-more-acquisitions" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Agreement with Deep-LASI on more acquisitions
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-leakage-band-on-the-donor-only-sample" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        The leakage-α band on the donor-only sample
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#add-a-check" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Add a check
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-speed-history" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        The speed history
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../merge-queue/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  The merge queue
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../mutation-testing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Reading the mutation report
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../writing-style/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Writing style for documentation
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../docstring-style/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Writing docstrings
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ai-use-policy/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  AI-use policy for documentation
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  
+                  <div class="md-sidebar__inner">
+                    
+
+
+<nav class="md-nav md-nav--secondary" aria-label="On this page">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      On this page
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#what-one-run-does" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        What one run does
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#who-can-read-the-state-folder" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Who can read the state folder
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-data-folder" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        The data folder
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="The data folder">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#public-archives-in-the-data-folder" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Public archives in the data folder
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#install-the-task-one-time" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Install the task one time
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Install the task one time">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#checking-the-deep-interpreter" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Checking the deep interpreter
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#read-a-result" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Read a result
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#for-an-agent-session-open-or-update-the-issues" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        For an agent session: open or update the issues
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#golden-numbers-of-the-laboratory-acquisitions" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Golden numbers of the laboratory acquisitions
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Golden numbers of the laboratory acquisitions">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#the-cellsens-vsi-movies" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        The cellSens <code>.vsi</code> movies
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#agreement-with-deep-lasi-on-more-acquisitions" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Agreement with Deep-LASI on more acquisitions
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-leakage-band-on-the-donor-only-sample" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        The leakage-α band on the donor-only sample
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#add-a-check" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Add a check
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-speed-history" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        The speed history
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                <a id="__skip" tabindex="-1"></a>
+                
+                  
+
+  
+  
+
+
+<h1 id="running-the-private-data-checks">Running the private-data checks<a class="headerlink" href="#running-the-private-data-checks" title="Permanent link">&para;</a></h1>
+<p><strong>Who this page is for.</strong> The maintainer, who has access to the reference workstation and to the
+private laboratory data on it, and an agent session with access to that computer. Users and
+contributors do not need this page. The decision is <a href="../../adr/0071-private-data-checks-run-from-a-workstation-task/">ADR-0071</a>.</p>
+<p>Some checks need data that is not public and is too large for a CI runner, for example the
+movie of <a href="../../validation/">oracle (a)</a>. These checks have the <code>workstation</code> pytest marker. They
+run in no CI job. A scheduled task on the workstation runs them with
+<code>scripts/workstation/run_private_checks.py</code>. No GitHub self-hosted runner is registered, so a
+pull request cannot run code on that computer.</p>
+<h2 id="what-one-run-does">What one run does<a class="headerlink" href="#what-one-run-does" title="Permanent link">&para;</a></h2>
+<ol>
+<li>It fetches <code>main</code> (and only <code>main</code>) into its own clone. It refuses a commit that is not on
+   <code>main</code>, and it refuses a clone that has local changes.</li>
+<li>It builds the locked environment from <code>conda-lock.yml</code> when the lock changes, and it
+   installs Tether from the clone.</li>
+<li>It runs <code>pytest -m workstation</code> in the clone. The output of pytest goes to a local log.</li>
+<li>It writes one result file and prints a short summary.</li>
+</ol>
+<p>The runner keeps everything in one <strong>state folder</strong>: <code>clone/</code>, <code>env/</code>, <code>logs/</code> and <code>results/</code>.</p>
+<h2 id="who-can-read-the-state-folder">Who can read the state folder<a class="headerlink" href="#who-can-read-the-state-folder" title="Permanent link">&para;</a></h2>
+<p>The pytest log in <code>logs/</code> can name private files, so only your account must read it.</p>
+<ul>
+<li><strong>Linux, macOS and WSL.</strong> The runner makes the state folder, <code>logs/</code> and <code>results/</code> owner-only
+  (<code>700</code>), and the log file and the check record owner-only (<code>600</code>), whatever your <code>umask</code> is.
+  When one of these folders already has group or other permission bits, the runner removes them
+  before it runs and prints a <code>note:</code> line. It does not refuse the run. A <code>--results</code> folder
+  outside the state folder holds only sealed results, so the runner does not change it.
+  The runner does not follow a symbolic link at the path of the log file or the check record.
+  It stops with an <code>error:</code> line and does not write to the file that the link points at.</li>
+<li><strong>Windows.</strong> The runner does not change permissions. A folder that you make in your user
+  profile (<code>%USERPROFILE%</code>) inherits the ACL of the profile folder. By default, that ACL gives
+  full control to <code>SYSTEM</code>, to <code>Administrators</code> and to your account, and nothing to <code>Users</code> or
+  <code>Authenticated Users</code>. Thus other standard accounts cannot read the log, but an administrator
+  can. Put the state folder in your profile. A folder outside the profile, for example in <code>C:\</code>,
+  inherits the ACL of <code>C:\</code>, which by default lets every signed-in account read it.</li>
+<li><strong>Check it.</strong> On Windows, run <code>icacls &lt;state folder&gt;</code> and look for entries other than
+  <code>SYSTEM</code>, <code>Administrators</code> and your account. An entry that a person added to the profile folder
+  is inherited too. On POSIX, run <code>ls -ld &lt;state folder&gt; &lt;state folder&gt;/logs</code>.</li>
+</ul>
+<p>The data folder and its mapping file keep the permissions that you give them. They name the
+files too, so give them the same protection.</p>
+<h2 id="the-data-folder">The data folder<a class="headerlink" href="#the-data-folder" title="Permanent link">&para;</a></h2>
+<p>Put the private data in one folder. Put a file <code>tether-private-data.json</code> in that folder. It
+gives each acquisition a neutral id and names its files, relative to the folder:</p>
+<div class="highlight"><pre><span></span><code><span class="p">{</span>
+<span class="w">  </span><span class="nt">"lab-01"</span><span class="p">:</span><span class="w"> </span><span class="s2">"series-a/acquisition-1.tif"</span><span class="p">,</span>
+<span class="w">  </span><span class="nt">"lab-02"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"movie"</span><span class="p">:</span><span class="w"> </span><span class="s2">"series-a/acquisition-2.tif"</span><span class="p">,</span><span class="w"> </span><span class="nt">"export"</span><span class="p">:</span><span class="w"> </span><span class="s2">"series-a/acquisition-2.mat"</span><span class="p">}</span>
+<span class="p">}</span>
+</code></pre></div>
+<ul>
+<li>A neutral id is lower-case letters, a hyphen and two or more digits: <code>lab-01</code>, <code>bead-01</code>.</li>
+<li>A file has the role <code>file</code> when the value is one name. Use an object for more files.</li>
+<li>The mapping file and the file names stay on the workstation. Do not put them in the
+  repository, an issue, a pull request, a chat or a result file.</li>
+</ul>
+<h3 id="public-archives-in-the-data-folder">Public archives in the data folder<a class="headerlink" href="#public-archives-in-the-data-folder" title="Permanent link">&para;</a></h3>
+<p>Some <code>workstation</code> checks use public data that is too large for CI. The reference-data manifest
+(<code>tests/reference_data/manifest.toml</code>) names each such archive with the tier <code>workstation</code>, its
+size and its SHA-256, and the check refuses a file with a different SHA-256. These names are
+public, so they can be in the repository. Put each archive at its manifest path below the data
+folder, and give it the neutral id that its check uses:</p>
+<table>
+<thead>
+<tr>
+<th>Neutral id</th>
+<th>Manifest path below the data folder</th>
+<th>Check</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>dlasi-02</code></td>
+<td><code>zenodo-7561162/Figure_2.zip</code></td>
+<td>one-color Deep-LASI set: import and molecule count</td>
+</tr>
+<tr>
+<td><code>dlasi-03</code></td>
+<td><code>zenodo-7561162/Figure_3.zip</code></td>
+<td>two-color Deep-LASI set: import, FRET states and dwell times</td>
+</tr>
+<tr>
+<td><code>dlasi-760</code></td>
+<td><code>zenodo-7561162/Trace_Classifiers_Validation_Data.zip</code></td>
+<td>held-out classifier score and CPU/CUDA comparison</td>
+</tr>
+</tbody>
+</table>
+<div class="highlight"><pre><span></span><code><span class="p">{</span>
+<span class="w">  </span><span class="nt">"dlasi-02"</span><span class="p">:</span><span class="w"> </span><span class="s2">"zenodo-7561162/Figure_2.zip"</span><span class="p">,</span>
+<span class="w">  </span><span class="nt">"dlasi-03"</span><span class="p">:</span><span class="w"> </span><span class="s2">"zenodo-7561162/Figure_3.zip"</span>
+<span class="p">}</span>
+</code></pre></div>
+<p>To get the two archives (1.5 GB together) in PowerShell, in the data folder:</p>
+<div class="highlight"><pre><span></span><code><span class="nb">New-Item</span> <span class="n">-ItemType</span> <span class="n">Directory</span> <span class="n">-Force</span> <span class="n">zenodo</span><span class="p">-</span><span class="n">7561162</span> <span class="p">|</span> <span class="nb">Out-Null</span>
+<span class="k">foreach</span> <span class="p">(</span><span class="nv">$n</span> <span class="k">in</span> <span class="s1">'Figure_2.zip'</span><span class="p">,</span> <span class="s1">'Figure_3.zip'</span><span class="p">)</span> <span class="p">{</span>
+  <span class="n">curl</span><span class="p">.</span><span class="n">exe</span> <span class="n">-L</span> <span class="n">-o</span> <span class="s2">"zenodo-7561162\${n}"</span> <span class="s2">"https://zenodo.org/records/7561162/files/${n}?download=1"</span>
+<span class="p">}</span>
+<span class="nb">Get-FileHash</span> <span class="n">-Algorithm</span> <span class="n">SHA256</span> <span class="n">zenodo</span><span class="p">-</span><span class="n">7561162</span><span class="p">\*.</span><span class="n">zip</span>
+</code></pre></div>
+<p>Compare each hash with the <code>sha256</code> of its manifest entry. Add the two neutral ids to the
+mapping file next to the private ones.</p>
+<h2 id="install-the-task-one-time">Install the task one time<a class="headerlink" href="#install-the-task-one-time" title="Permanent link">&para;</a></h2>
+<p>You need <code>git</code>, <code>micromamba</code> and a Python 3.11 or later on the workstation. The runner itself
+uses only the Python standard library.</p>
+<ol>
+<li>Choose a state folder, for example <code>%USERPROFILE%\tether-workstation</code> on Windows or
+   <code>$HOME/tether-workstation</code> in WSL.</li>
+<li>
+<p>Clone <code>main</code> into <code>clone</code> in that folder:</p>
+<div class="highlight"><pre><span></span><code>git<span class="w"> </span>clone<span class="w"> </span>--single-branch<span class="w"> </span>--branch<span class="w"> </span>main<span class="w"> </span>https://github.com/bioedca/tether.git<span class="w"> </span>&lt;state&gt;/clone
+</code></pre></div>
+</li>
+<li>
+<p>Run it one time by hand. The first run builds the environment, which takes a long time:</p>
+<div class="highlight"><pre><span></span><code>python<span class="w"> </span>&lt;state&gt;/clone/scripts/workstation/run_private_checks.py<span class="w"> </span>run<span class="w"> </span>--state<span class="w"> </span>&lt;state&gt;<span class="w"> </span>--data<span class="w"> </span>&lt;data<span class="w"> </span>folder&gt;
+</code></pre></div>
+</li>
+<li>
+<p>Make the schedule with one of the two methods below. Both run each night, because the
+   speed history (below) needs one record each night (maintainer decision of 2026-11-11, #723).
+   Both start a missed run at the next start of the computer. The nightly run always runs. Only
+   the catch-up run of the cron method uses <code>--min-interval-hours 20</code>, so it does nothing when a
+   run was less than 20 hours ago, and it can never move or skip the next nightly run.</p>
+</li>
+</ol>
+<p><strong>Windows (Task Scheduler).</strong> In PowerShell, as the maintainer:</p>
+<div class="highlight"><pre><span></span><code><span class="nv">$state</span>  <span class="p">=</span> <span class="s2">"$env:USERPROFILE\tether-workstation"</span>
+<span class="nv">$data</span>   <span class="p">=</span> <span class="s2">"&lt;data folder&gt;"</span>
+<span class="nv">$script</span> <span class="p">=</span> <span class="s2">"$state\clone\scripts\workstation\run_private_checks.py"</span>
+<span class="nv">$python</span> <span class="p">=</span> <span class="p">(</span><span class="nb">Get-Command</span> <span class="n">python</span><span class="p">).</span><span class="n">Source</span>
+<span class="nv">$arguments</span> <span class="p">=</span> <span class="s2">"</span><span class="se">`"</span><span class="s2">$script</span><span class="se">`"</span><span class="s2"> run --state </span><span class="se">`"</span><span class="s2">$state</span><span class="se">`"</span><span class="s2"> --data </span><span class="se">`"</span><span class="s2">$data</span><span class="se">`"</span><span class="s2">"</span>
+<span class="nv">$action</span> <span class="p">=</span> <span class="nb">New-ScheduledTaskAction</span> <span class="n">-Execute</span> <span class="nv">$python</span> <span class="n">-Argument</span> <span class="nv">$arguments</span>
+<span class="nv">$trigger</span> <span class="p">=</span> <span class="nb">New-ScheduledTaskTrigger</span> <span class="n">-Daily</span> <span class="n">-At</span> <span class="n">3am</span>
+<span class="nv">$settings</span> <span class="p">=</span> <span class="nb">New-ScheduledTaskSettingsSet</span> <span class="n">-StartWhenAvailable</span> <span class="n">-MultipleInstances</span> <span class="n">IgnoreNew</span> <span class="p">`</span>
+  <span class="n">-ExecutionTimeLimit</span> <span class="p">(</span><span class="nb">New-TimeSpan</span> <span class="n">-Hours</span> <span class="n">12</span><span class="p">)</span>
+<span class="nb">Register-ScheduledTask</span> <span class="n">-TaskName</span> <span class="s2">"Tether private checks"</span> <span class="n">-Action</span> <span class="nv">$action</span> <span class="n">-Trigger</span> <span class="nv">$trigger</span> <span class="p">`</span>
+  <span class="n">-Settings</span> <span class="nv">$settings</span>
+</code></pre></div>
+<p><code>-StartWhenAvailable</code> is the catch-up: it starts a missed nightly run when the computer is
+available again, and the next nightly run still starts on time. A task that you installed with
+the older weekly trigger changes with
+<code>Set-ScheduledTask -TaskName "Tether private checks" -Trigger (New-ScheduledTaskTrigger -Daily -At 3am)</code>. If <code>micromamba</code> is not on the
+<code>PATH</code> of the task, add <code>--micromamba &lt;full path&gt;</code> to <code>$arguments</code>. The runner puts the
+environment's own folders first on <code>PATH</code> for the checks, as <code>conda activate</code> does.</p>
+<p><strong>WSL (cron).</strong> Run <code>crontab -e</code> and add two lines (one line each):</p>
+<div class="highlight"><pre><span></span><code>0 3 * * * python3 "$HOME/tether-workstation/clone/scripts/workstation/run_private_checks.py" run --state "$HOME/tether-workstation" --data "&lt;data folder&gt;" --micromamba "&lt;micromamba path&gt;" &gt;&gt; "$HOME/tether-workstation/logs/cron.log" 2&gt;&amp;1
+@reboot sleep 600 &amp;&amp; python3 "$HOME/tether-workstation/clone/scripts/workstation/run_private_checks.py" run --state "$HOME/tether-workstation" --data "&lt;data folder&gt;" --micromamba "&lt;micromamba path&gt;" --min-interval-hours 20 &gt;&gt; "$HOME/tether-workstation/logs/cron.log" 2&gt;&amp;1
+</code></pre></div>
+<p>cron starts a command with a short <code>PATH</code>, so give the full path of <code>micromamba</code>: the output of
+<code>command -v micromamba</code> in your shell. Keep the quotes, because a folder name can contain a space.</p>
+<p>cron runs only while the WSL distribution runs and its cron service is on (<code>systemd=true</code> in
+<code>/etc/wsl.conf</code>, or <code>sudo service cron start</code>). The Windows task is the more reliable method.</p>
+<h3 id="checking-the-deep-interpreter">Checking the deep interpreter<a class="headerlink" href="#checking-the-deep-interpreter" title="Permanent link">&para;</a></h3>
+<p>Pass <code>--deep-python &lt;path to Python&gt;</code> to use an existing isolated deep environment.
+The runner records <code>deep/cuda</code> as failed when PyTorch sees no CUDA device.
+It reports an error if it cannot run the probe. A dry run only checks CUDA.
+The committed <code>deep/conda-lock.yml</code> selects CPU-only PyTorch.</p>
+<p>Set the <code>dlasi-760</code> mapping to the archive path in the table for the scheduled check.
+Each approved calibration run adds <code>--deep-training-seed</code> and the full main <code>--commit</code>.
+The first ten paired runs use training seeds 0 through 9 in order. Both devices use the same
+seed for a pair. Check the sealed result and wait for the run to exit before starting the next
+pair. If a pair fails, keep its result and use the same seed on a later approved retry.</p>
+<p>The runner records the training seed and both ROC AUC scores on the held-out rows.
+Both devices must meet the same score floor once it is set.
+It also records the fraction of matching decisions and the largest difference between paired scores.</p>
+<p>A complete <code>deep/performance</code> result carries times and memory peaks for training and prediction
+on each device. The CPU figures are process high-water marks from separate stages. The CUDA
+figures are peak allocated tensor bytes with synchronization at both ends of the timed stage.
+The speed history keeps the four cases under its existing benchmark report rule.</p>
+<p>The <a href="https://zenodo.org/records/7561162">Deep-LASI reference archive</a> holds 20,080 two-color traces.
+Tether uses the <a href="https://gitlab.com/simon71/deeplasi/-/blob/d2d348cb44804f91555aec9c79413c26bf6de045/functions/deeplearning/generate_training_data_from_MATLAB.py#L79-84">donor and acceptor channels under donor excitation</a>.
+The <a href="https://gitlab.com/simon71/deeplasi/-/blob/d2d348cb44804f91555aec9c79413c26bf6de045/functions/deeplearning/training_data_2color.py#L188-201">publisher's frame labels</a> determine one label per molecule.</p>
+<p>Tether accepts static and dynamic traces. It rejects aggregate, randomized, noisy, and
+bleach-only traces. Tether reads every frame and uses the non-bleach labels to classify
+the other traces.</p>
+<p>The reference has 8,678 accepted and 11,402 rejected molecules, including 343 bleach-only
+molecules. The split reserves 30 percent for testing. It stratifies whole traces with seed 0.
+The primary score is ROC AUC. Check duplicate inputs and shared provenance before measurement.</p>
+<h2 id="read-a-result">Read a result<a class="headerlink" href="#read-a-result" title="Permanent link">&para;</a></h2>
+<p>Each run writes <code>&lt;state&gt;/results/&lt;UTC time&gt;-&lt;commit&gt;.json</code>. To see the newest one:</p>
+<div class="highlight"><pre><span></span><code>python<span class="w"> </span>&lt;state&gt;/clone/scripts/workstation/run_private_checks.py<span class="w"> </span>latest<span class="w"> </span>--results<span class="w"> </span>&lt;state&gt;/results
+</code></pre></div>
+<p>A result file holds these fields, and nothing more:</p>
+<table>
+<thead>
+<tr>
+<th>Field</th>
+<th>What it holds</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>schema</code></td>
+<td><code>tether-workstation-result/1</code></td>
+</tr>
+<tr>
+<td><code>mode</code>, <code>status</code></td>
+<td><code>scheduled</code> or <code>dry-run</code>; <code>passed</code>, <code>failed</code>, <code>error</code>, <code>refused</code> or <code>withheld</code></td>
+</tr>
+<tr>
+<td><code>commit</code>, <code>on_main</code></td>
+<td>the 40-hex commit, and <code>true</code> when the runner verified that it is on <code>main</code></td>
+</tr>
+<tr>
+<td><code>started</code>, <code>finished</code>, <code>duration_s</code></td>
+<td>UTC times and the length of the run</td>
+</tr>
+<tr>
+<td><code>lock_sha256</code>, <code>tools</code></td>
+<td>the hash of <code>conda-lock.yml</code> and the versions of Python and the main packages</td>
+</tr>
+<tr>
+<td><code>hardware</code></td>
+<td>operating system, machine, processor, processor count and memory (no host name, no user name)</td>
+</tr>
+<tr>
+<td><code>checks</code></td>
+<td>for each test: its name, its outcome, its duration, and for each neutral id it used the summary numbers it recorded</td>
+</tr>
+</tbody>
+</table>
+<p>A check that is not <code>passed</code> makes the status <code>failed</code>, and a skip counts too: on the workstation
+a skip means that data or a tool is missing. The runner exits <code>0</code> when all checks pass, <code>1</code> when
+a check does not pass, <code>2</code> on an error, <code>3</code> when it refuses the commit or the clone, and <code>4</code> when
+it withholds the result. A refusal and a failed environment build also write a result file, with
+no checks, so that <code>latest</code> shows them at once.</p>
+<p><strong>Privacy.</strong> Before it writes a result, the runner searches it for every name of the mapping
+file, each of its folder names, its file name and its stem (names shorter than 5 characters are not
+searched). It searches each name also as pytest writes it into a test name, where a letter that is
+not ASCII becomes an escape (<code>é</code> becomes <code>\xe9</code>). If it finds one, it removes the checks and writes <code>withheld</code>. It does not
+search a neutral id, because the id is public. A scheduled run also skips each name that is
+already in a file of the commit it measures (#1198). An example is a file <code>widget.txt</code> when a
+test name has the word <code>widget</code>. That commit is on <code>main</code>, so the name is public. A dry run
+searches every name, because its checkout need not be public. There, a folder name that is
+also part of a test name (for example <code>tests</code>) makes the result <code>withheld</code>. The pytest log in <code>&lt;state&gt;/logs/</code> can name files: it stays on the workstation. Do not attach
+it to an issue.</p>
+<h2 id="for-an-agent-session-open-or-update-the-issues">For an agent session: open or update the issues<a class="headerlink" href="#for-an-agent-session-open-or-update-the-issues" title="Permanent link">&para;</a></h2>
+<p>An agent session on the workstation does these steps after a scheduled run. It uses the same
+one-issue-per-check rule as the scheduled CI jobs (#697).</p>
+<ol>
+<li>Run the <code>latest</code> command above. Ignore a result whose <code>mode</code> is <code>dry-run</code>.</li>
+<li>If <code>result</code> is <code>null</code>, the output has <code>invalid</code>, or <code>age_hours</code> is more than 36 (a day and a
+   half), the schedule did not run correctly: use the title
+   <code>test(workstation): the scheduled run failed on main</code> as in step 3.</li>
+<li>For each entry of <code>open_or_update</code>, search the open issues for exactly its <code>title</code>.<ul>
+<li>If none exists, open one with that title. Use the <em>Validation-oracle failure</em> form for an
+  oracle check and <code>type:test</code> for the others. The body has the result file name, the
+  commit, the time, the check, the outcome, and the neutral ids and numbers of the entry.
+  Copy only fields of the result file.</li>
+<li>If one exists, add one comment with the same facts for the new result. Add at most one
+  comment each day.</li>
+</ul>
+</li>
+<li>For each title in <code>passed</code> that has an open issue, add one comment that says the check
+   passed, with the commit. Do not close the issue: a person or an agent closes it with the
+   cause. When a scheduled run completes again, <code>passed</code> also has the title
+   <code>test(workstation): the scheduled run failed on main</code>, so an open run-level issue gets its
+   recovery comment the same way. A run completes when its checks ran, also when one of them
+   failed: that check has its own issue. A result older than 36 hours does not count (step 2).</li>
+<li>When the result has the oracle (a) check
+   (<code>tests/test_oracle.py::test_extraction_meets_m1_acceptance_on_uckopsb</code>), copy its entry,
+   the commit, the <code>finished</code> time and the result file name into
+   <code>docs/validation/oracle-a-last-run.json</code> (mode <code>scheduled</code>), change the <em>Newest recorded run</em>
+   paragraph of oracle (a) in <code>docs/validation.md</code> to agree, and open a pull request.
+   <code>tests/test_oracle_a_record.py</code> checks that the two agree.</li>
+</ol>
+<h2 id="golden-numbers-of-the-laboratory-acquisitions">Golden numbers of the laboratory acquisitions<a class="headerlink" href="#golden-numbers-of-the-laboratory-acquisitions" title="Permanent link">&para;</a></h2>
+<p>The weekly run also checks the data acquisitions for self-drift (#703): <code>lab-01</code> to <code>lab-10</code>,
+<code>lab-12</code> and <code>lab-13</code>, and the <code>.vsi</code> movies <code>vsi-01</code> and <code>vsi-02</code>.
+For each one it runs the movie from end to end with the default settings and the map file of
+its series: <code>tether batch --no-idealize --tmap</code>, then the two-state HMM of the self-drift suite
+(ADR-0080). Then it compares the summary numbers with <code>tests/golden/workstation/&lt;id&gt;.json</code>,
+with the tolerance of that suite. The result file has one check for each id, with <code>passed</code> or
+<code>failed</code>, and the numbers <code>n_molecules</code>, <code>n_accepted</code>, <code>n_moved</code> and <code>max_relative_change</code>.</p>
+<p>A golden file holds only these numbers: the molecule count, the accepted count, the median
+intensities, the histogram counts and the state means. It holds no trace, no image and no file
+name. A test on the required matrix fails if a golden file holds a string that is not a
+neutral id.</p>
+<p>Each id needs two roles in the mapping file:</p>
+<table>
+<thead>
+<tr>
+<th>Role</th>
+<th>File</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>movie</code></td>
+<td>the movie (an id with one file name has the role <code>file</code>, which then names the movie)</td>
+</tr>
+<tr>
+<td><code>tmap</code></td>
+<td>the Deep-LASI map file of the acquisition series</td>
+</tr>
+</tbody>
+</table>
+<p>One movie has two export routes, and each route has its own id: <code>lab-12</code> is the TIFF
+exported from the vendor format and <code>lab-11</code> is the direct TIFF. They are one acquisition, so
+only <code>lab-12</code> has a golden file. The check of the two export routes is a separate check. The
+vendor export is the direct TIFF turned 90° clockwise (#887), so the check first turns its
+frames back. Then it extracts both files with the map file of <code>lab-11</code>. It passes when both
+give the same molecules, the same number of frames and the same raw traces. It records the
+counts and the largest difference.</p>
+<p>All acquisitions of the series of <code>lab-12</code> share one map file. That map fits the direct TIFFs
+(<code>lab-11</code> and <code>lab-13</code>). The maintainer decided on 2026-11-14 that the direct orientation is
+correct (#887). Two vendor-route TIFFs of that series are turned against the map: <code>lab-10</code> and
+<code>lab-12</code>. They are turned 90° clockwise, as the export-route check measured on <code>lab-12</code>.</p>
+<p>The check and the update script therefore turn the frames of these two ids back. They do it before they
+extract them with the map. The list of these ids is <code>TURNED_AGAINST_MAP</code> in
+<code>tests/_lab_golden.py</code>. The turned copy goes into the temporary folder of the run. It is deleted
+after the extraction.</p>
+<p>The third vendor-route TIFF of the series is <code>lab-09</code>. It is already in the orientation of the
+map and is not turned. A check on the workstation (2026-11-15) turned each movie 0 to 3 quarter
+turns. It correlated each mean image with the mean images of <code>lab-11</code> and <code>lab-13</code>. Only one
+turn agrees for each id. It is one quarter turn for <code>lab-10</code> and <code>lab-12</code>, and no turn for
+<code>lab-09</code>.</p>
+<h3 id="the-cellsens-vsi-movies">The cellSens <code>.vsi</code> movies<a class="headerlink" href="#the-cellsens-vsi-movies" title="Permanent link">&para;</a></h3>
+<p>The cellSens <code>.vsi</code> movies <code>vsi-01</code> and <code>vsi-02</code> also have golden files (#1433). Each <code>vsi-NN</code>
+id needs three roles in the mapping file:</p>
+<table>
+<thead>
+<tr>
+<th>Role</th>
+<th>File</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>vsi</code></td>
+<td>the <code>.vsi</code> file, with its <code>_&lt;name&gt;_</code> folder of <code>.ets</code> frame files beside it</td>
+</tr>
+<tr>
+<td><code>tiff_export</code></td>
+<td>the TIFF made from the <code>.vsi</code> in ImageJ (cellSens exports no TIFF; the role keeps its name)</td>
+</tr>
+<tr>
+<td><code>tmap</code></td>
+<td>the Deep-LASI map file of the acquisition series</td>
+</tr>
+</tbody>
+</table>
+<p>Each <code>vsi-NN</code> id also needs a recorded turn: <code>VSI_MAP_TURNS</code> in <code>tests/_lab_golden.py</code>. The
+reason is the map. Tether reads a <code>.vsi</code> as its <code>.ets</code> files store it, and that is correct.
+But a map fits the orientation of the movies it was made from.</p>
+<p>The map of <code>vsi-01</code> and <code>vsi-02</code> is the map of <code>lab-03</code> to <code>lab-05</code>. The maintainer made it
+from TIFFs that ImageJ turned 90° clockwise. So each <code>.vsi</code> is turned 90° clockwise
+(<code>numpy.rot90(frame, k=3)</code>) before it is registered with that map. Without the turn, the
+molecule count looks normal, but the median acceptor is negative. Tether gives no warning,
+because an imported map stores no registration error.</p>
+<p>Another series can have a map in another orientation, so the turn is recorded for each id and
+is never guessed. A new <code>vsi-NN</code> id gets no golden file until its turn is recorded.</p>
+<p>A second check runs for each <code>vsi-NN</code> id. It extracts the turned <code>.vsi</code> and the ImageJ TIFF as
+it is, both with the same map. It passes when both give the same molecules, the same number of
+frames and the same raw traces.</p>
+<p>A <code>.vsi</code> needs the Bio-Formats stack (ADR-0147). Without <code>$TETHER_BIOFORMATS_PYTHON</code>, both checks
+of a <code>vsi-NN</code> id skip and give the reason, and the runner's skip report shows it. The update
+script then skips these ids too, and says so. If you name one of them with <code>--only</code>, the script
+fails and writes nothing.</p>
+<p>The numbers in a golden file are what Tether computed when the file was written. They are not
+reference values.</p>
+<p>To write or update the golden files, run this on the workstation, in the environment of the
+state folder, from a clone of the commit to freeze:</p>
+<div class="highlight"><pre><span></span><code>python<span class="w"> </span>scripts/workstation/update_lab_golden.py<span class="w"> </span>--data<span class="w"> </span>&lt;data<span class="w"> </span>folder&gt;<span class="w"> </span>--check
+python<span class="w"> </span>scripts/workstation/update_lab_golden.py<span class="w"> </span>--data<span class="w"> </span>&lt;data<span class="w"> </span>folder&gt;
+</code></pre></div>
+<p>The first command writes nothing and lists what moved. The second command writes the files
+and prints the old/new table. Put the table and a <code>Cause:</code> line in the pull request, as for the
+other golden files. The script prints neutral ids and numbers only.</p>
+<h2 id="agreement-with-deep-lasi-on-more-acquisitions">Agreement with Deep-LASI on more acquisitions<a class="headerlink" href="#agreement-with-deep-lasi-on-more-acquisitions" title="Permanent link">&para;</a></h2>
+<p>The weekly run also compares Tether with the Deep-LASI results of more acquisitions than video
+010 (<code>tests/test_deeplasi_agreement.py</code>, ADR-0115). It has three checks:</p>
+<ul>
+<li><strong>Spots and traces</strong>, for <code>lab-02</code> to <code>lab-08</code>, <code>lab-10</code> and <code>lab-12</code>. First the check
+  compares the SHA-256 of the movie with the <code>movie</code> input of the id's <code>window</code> record. A
+  different movie, or a record with no <code>movie</code> input, fails with the id and the role <code>movie</code>
+  (#1115). Then Tether extracts the movie with the map file and the detection settings of the
+  saved Deep-LASI state. The oracle (a) scorer compares the result with the Deep-LASI export.
+  Each id passes or fails alone, at the oracle (a) limits. The numbers are <code>matched_fraction</code>,
+  <code>position_rms_px</code>, <code>donor_pearson_median</code>, <code>acceptor_pearson_median</code>, <code>precision</code>, the counts,
+  and <code>movie_check_s</code> (the seconds of the movie comparison).</li>
+<li><strong>Corrected FRET</strong>, for the ids above and <code>lab-01</code>, <code>lab-13</code>, <code>dlexp-01</code> and <code>dlexp-02</code>.
+  Tether's correction chain runs on the traces of each export. Its corrected FRET is compared
+  with Deep-LASI's, on the export's own factors. The numbers are recorded, and there is no agreement limit.
+  The check fails only when the two formulas do not agree with the same factors.</li>
+<li><strong>The scripted rerun of video 010</strong>: the output of <code>scripts/reference/matlab/deep_lasi.py</code>
+  must agree with its provenance record and repeat the old export of <code>lab-01</code>.</li>
+</ul>
+<p>A failure on one acquisition is a finding. Open or update its issue as for the other checks.
+Do not change a limit or remove the id (ADR-0115).</p>
+<p>The ids need these roles in the mapping file:</p>
+<table>
+<thead>
+<tr>
+<th>Role</th>
+<th>File</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>movie</code>, <code>tmap</code></td>
+<td>as for the golden numbers</td>
+</tr>
+<tr>
+<td><code>deeplasi_state</code></td>
+<td>the saved Deep-LASI state (<code>.tdat</code>) of the acquisition (the spots-and-traces ids)</td>
+</tr>
+<tr>
+<td><code>window</code></td>
+<td>the <code>.mat</code> export in a folder that <code>harness.py freeze</code> made from it (every id above)</td>
+</tr>
+<tr>
+<td><code>rerun</code></td>
+<td><code>lab-01</code> only: the <code>.mat</code> export in the output folder of the scripted rerun</td>
+</tr>
+</tbody>
+</table>
+<p>Each role names a file, and the self-check reads each one. Two rules keep these roles from
+changing other checks:</p>
+<ul>
+<li>Do not name a folder by its neutral id. The runner treats each folder name in the mapping file
+  as private. It then withholds each result, because the results contain the neutral ids. Give
+  each <code>window</code> folder a number instead, for example <code>deeplasi-window/01</code>.</li>
+<li>The saved state has the role <code>deeplasi_state</code>, not <code>tdat</code>. The speed check gives a <code>tdat</code>
+  role to its extraction. Thus a <code>tdat</code> role on a <code>speed</code> id changes what that check measures.</li>
+</ul>
+<h2 id="the-leakage-band-on-the-donor-only-sample">The leakage-α band on the donor-only sample<a class="headerlink" href="#the-leakage-band-on-the-donor-only-sample" title="Permanent link">&para;</a></h2>
+<p>The weekly run also checks the conjunctive leakage-α band of oracle (e)
+(<code>tests/test_leakage_alpha_band.py</code>, ADR-0133). Tether's donor-only α of the Cy3-only
+calibration acquisition must agree with the tail α of the FRET series it calibrates, <code>lab-03</code>
+to <code>lab-08</code> pooled: a relative difference of the two medians of at most 20 %, and both medians
+within 0.05–0.2. The numbers are <code>alpha_donor_only</code>, <code>alpha_tail_series</code>,
+<code>relative_difference</code> and the counts under <code>donly-01</code>, and <code>tail_alpha</code> for each series id. A
+failure is a finding for its issue. Do not change a limit, and do not change the series to make
+the check pass.</p>
+<p>The check needs one more id in the mapping file:</p>
+<table>
+<thead>
+<tr>
+<th>Neutral id</th>
+<th>Role</th>
+<th>File</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>donly-01</code></td>
+<td><code>donor_only</code></td>
+<td>the saved Deep-LASI state (<code>.tdat</code>) of the Cy3-only calibration acquisition</td>
+</tr>
+</tbody>
+</table>
+<p>The series ids use their <code>deeplasi_state</code> role. The check refuses a file whose SHA-256 is not
+the one in <code>tests/_leakage_band.py</code> or <code>tests/_deeplasi_agreement.py</code>.</p>
+<p><code>tests/_deeplasi_agreement.py</code> pins the SHA-256 and size of each Deep-LASI file. A check fails
+with the id and the role when a file is not the pinned one.</p>
+<p>Make a <code>window</code> folder one time for each export. Give the MATLAB release that saved the export
+and the Deep-LASI version of the window:</p>
+<div class="highlight"><pre><span></span><code>python<span class="w"> </span>scripts/reference/matlab/deep_lasi.py<span class="w"> </span>freeze<span class="w"> </span>&lt;export.mat&gt;<span class="w"> </span>--out<span class="w"> </span>&lt;data<span class="w"> </span>folder&gt;/deeplasi-window/&lt;number&gt;<span class="w"> </span>--tool-version<span class="w"> </span>&lt;version&gt;<span class="w"> </span>--matlab-release<span class="w"> </span>2023b<span class="w"> </span>--input<span class="w"> </span><span class="nv">movie</span><span class="o">=</span>&lt;movie&gt;<span class="w"> </span>--input<span class="w"> </span><span class="nv">tmap</span><span class="o">=</span>&lt;tmap&gt;<span class="w"> </span>--input<span class="w"> </span><span class="nv">tdat</span><span class="o">=</span>&lt;tdat&gt;
+</code></pre></div>
+<p>The record says that no scripted run made the file, and gives the date of the export file.
+Give only the inputs that exist for the id. A spots-and-traces id needs <code>--input movie=</code>: its
+check compares the movie with that input.</p>
+<p>Make the <code>rerun</code> folder with the scripted run, from a clean clone of Deep-LASI at the pinned
+commit:</p>
+<div class="highlight"><pre><span></span><code>python<span class="w"> </span>scripts/reference/matlab/deep_lasi.py<span class="w"> </span>run<span class="w"> </span>--clone<span class="w"> </span>&lt;Deep-LASI<span class="w"> </span>clone&gt;<span class="w"> </span>--task<span class="w"> </span>extract<span class="w"> </span>--input<span class="w"> </span><span class="nv">movie</span><span class="o">=</span>&lt;movie&gt;<span class="w"> </span>--input<span class="w"> </span><span class="nv">tmap</span><span class="o">=</span>&lt;tmap&gt;<span class="w"> </span>--input<span class="w"> </span><span class="nv">tdat</span><span class="o">=</span>&lt;tdat&gt;<span class="w"> </span>--out<span class="w"> </span>&lt;data<span class="w"> </span>folder&gt;/deeplasi-runs/01<span class="w"> </span>--matlab<span class="w"> </span>&lt;matlab&gt;
+</code></pre></div>
+<p>The scripted run cannot make Deep-LASI's correction factors. They come from a step in its
+window after the state is saved. The factors of every check come from the <code>window</code> exports.</p>
+<h2 id="add-a-check">Add a check<a class="headerlink" href="#add-a-check" title="Permanent link">&para;</a></h2>
+<ol>
+<li>Mark the test <code>@pytest.mark.workstation</code>, and give it no other tier marker (<code>large</code>,
+   <code>sidecar</code> or <code>deep</code>). Collection stops when a test has both.</li>
+<li>
+<p>Use the <code>private_data</code> fixture. It skips the test when the runner did not start it.</p>
+<div class="highlight"><pre><span></span><code><span class="nd">@pytest</span><span class="o">.</span><span class="n">mark</span><span class="o">.</span><span class="n">workstation</span>
+<span class="k">def</span><span class="w"> </span><span class="nf">test_extraction_agrees_with_deeplasi</span><span class="p">(</span><span class="n">private_data</span><span class="p">):</span>
+    <span class="n">movie</span> <span class="o">=</span> <span class="n">private_data</span><span class="o">.</span><span class="n">path</span><span class="p">(</span><span class="s2">"lab-07"</span><span class="p">)</span>
+    <span class="n">export</span> <span class="o">=</span> <span class="n">private_data</span><span class="o">.</span><span class="n">path</span><span class="p">(</span><span class="s2">"lab-07"</span><span class="p">,</span> <span class="s2">"export"</span><span class="p">)</span>
+    <span class="o">...</span>
+    <span class="n">private_data</span><span class="o">.</span><span class="n">record</span><span class="p">(</span><span class="s2">"lab-07"</span><span class="p">,</span> <span class="n">matched_fraction</span><span class="o">=</span><span class="mf">0.97</span><span class="p">,</span> <span class="n">n_molecules</span><span class="o">=</span><span class="mi">412</span><span class="p">)</span>
+</code></pre></div>
+</li>
+<li>
+<p>Name the neutral id in an assertion message, not the file.</p>
+</li>
+<li>
+<p>Run the self-check of the runner without the private data:</p>
+<div class="highlight"><pre><span></span><code>python<span class="w"> </span>scripts/workstation/run_private_checks.py<span class="w"> </span>run<span class="w"> </span>--dry-run<span class="w"> </span>--state<span class="w"> </span>&lt;scratch<span class="w"> </span>folder&gt;<span class="w"> </span>--data<span class="w"> </span>&lt;synthetic<span class="w"> </span>data<span class="w"> </span>folder&gt;
+</code></pre></div>
+</li>
+</ol>
+<p>The required CI matrix runs the same dry run in <code>tests/test_workstation_runner.py</code>, and
+<code>tests/test_marker_contract.py</code> keeps every CI job from selecting a <code>workstation</code> test.</p>
+<h2 id="the-speed-history">The speed history<a class="headerlink" href="#the-speed-history" title="Permanent link">&para;</a></h2>
+<p>A scheduled run also measures speed and memory on the workstation (#723). The CI comparison of
+#722 finds a large regression in one pull request; the history finds a slow drift over many
+changes, on the computer that is the reference for speed (maintainer decision Q28).</p>
+<p><strong>What a run measures.</strong></p>
+<ol>
+<li>
+<p><code>tests/test_workstation_perf.py</code> runs the full pipeline on each acquisition whose neutral id
+   has the role <code>speed</code> in the mapping file: extraction, corrections, idealization, analysis,
+   save and export. Give the role to at least three full acquisitions. The roles <code>tmap</code> and
+   <code>tdat</code> of the same id, when they are present, go to the extraction:</p>
+<div class="highlight"><pre><span></span><code><span class="p">{</span><span class="nt">"lab-11"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"speed"</span><span class="p">:</span><span class="w"> </span><span class="s2">"series-b/acquisition-11.tif"</span><span class="p">,</span><span class="w"> </span><span class="nt">"tmap"</span><span class="p">:</span><span class="w"> </span><span class="s2">"series-b/beads.tmap"</span><span class="p">}}</span>
+</code></pre></div>
+<p>The extraction uses the donor-anchored colocalization rule (#1231). It is not the
+partner-in-both default of ADR-0127. Thus each record compares with the earlier ones. The
+oracle (a) check of <code>tests/test_deeplasi_agreement.py</code> uses the same rule.</p>
+<p>Each stage runs in its own process (<code>scripts/workstation/perf_stage.py</code>), so each stage has
+its own peak memory. Idealization uses the sidecar: add
+<code>--sidecar-python &lt;the python of a sidecar environment&gt;</code> to the arguments of the task, or
+set <code>TETHER_SIDECAR_PYTHON</code> for your account. An installed Tether has one in its
+<code>envs/sidecar</code> folder; <code>scripts/setup_sidecar.py</code> builds one from a checkout.
+2. The runner runs the benchmark suite of #722 (<code>benchmarks/bench.py</code>, groups <code>default</code> and
+   <code>gui</code>, one round) on the same commit.
+3. It appends one record to <code>&lt;state&gt;/perf-history.jsonl</code>, one JSON object on each line.</p>
+</li>
+</ol>
+<p><strong>A record</strong> (format <code>tether-workstation-history/1</code>, checked by <code>tests/test_perf_history.py</code>)
+holds these fields and nothing more:</p>
+<table>
+<thead>
+<tr>
+<th>Field</th>
+<th>What it holds</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>schema</code>, <code>commit</code>, <code>on_main</code>, <code>date</code></td>
+<td>the format, the 40-hex commit, <code>true</code> for a verified commit of <code>main</code>, the UTC time</td>
+</tr>
+<tr>
+<td><code>hardware</code></td>
+<td>operating system, machine, processor, processor count, memory, <code>disk</code> (<code>ssd</code> or <code>hdd</code>, the disk of the data folder) and <code>gpu</code></td>
+</tr>
+<tr>
+<td><code>acquisitions</code></td>
+<td>for each neutral id: <code>&lt;stage&gt;_s</code> and <code>&lt;stage&gt;_peak_bytes</code> for the six stages, and <code>tether_bytes</code></td>
+</tr>
+<tr>
+<td><code>benchmarks</code></td>
+<td>for each case and size of #722 (<code>extraction/large</code>): <code>time_s</code> and <code>peak_bytes</code></td>
+</tr>
+<tr>
+<td><code>benchmark_errors</code></td>
+<td>the cases that did not run, and <code>&lt;group&gt;/run</code> for a group that did not run at all</td>
+</tr>
+<tr>
+<td><code>projection</code></td>
+<td><code>per_movie_s</code> (the median over the acquisitions of extraction + corrections + idealization), <code>condition_movies</code> (100), <code>condition_hours</code>, <code>window_hours</code> (12, ADR-0032) and <code>fits_window</code></td>
+</tr>
+</tbody>
+</table>
+<p>On Linux a peak is the peak resident set of the stage process or of one of its children. On
+Windows it is the peak committed memory of the stage process and its children together. Compare
+values only on one computer.</p>
+<p>The history holds neutral ids, stage names, case names and numbers: no file name and no trace.
+The runner refuses to write a record that contains a name of the mapping file. So you can attach
+a copy of the history, or its plot, to an issue.</p>
+<p><strong>The report rule</strong> (maintainer decision Q27). A value is a slowdown when it is larger than 1.2
+times the median of the same value in the last 10 records of <code>main</code> on the same hardware
+(processor, memory, disk, GPU). A value with fewer than 3 earlier values in those 10 records only
+records. A peak
+memory below 1 MiB only records. The runner adds two checks to the result file:</p>
+<ul>
+<li><code>perf-history/acquisitions</code> fails on a slowdown of an acquisition value, and when the
+  projection does not fit the overnight window. Its datasets give <code>&lt;value&gt;_ratio</code> for each
+  slowdown.</li>
+<li><code>perf-history/benchmarks</code> fails on a slowdown of a benchmark value, and when a benchmark case
+  or group did not run.</li>
+</ul>
+<p>A check that fails opens or updates its issue through the steps above (#698). A history that
+cannot be read gives both checks the outcome <code>error</code>; the runner does not change that file. A valid
+last record can have no newline, for example after a hand edit. The runner then adds the newline
+first.</p>
+<p><strong>See the history.</strong> Run these with the Tether environment:</p>
+<div class="highlight"><pre><span></span><code>python<span class="w"> </span>&lt;state&gt;/clone/scripts/workstation/perf_history.py<span class="w"> </span>&lt;state&gt;/perf-history.jsonl
+python<span class="w"> </span>&lt;state&gt;/clone/scripts/workstation/plot_perf_history.py<span class="w"> </span>&lt;state&gt;/perf-history.jsonl<span class="w"> </span>--out<span class="w"> </span>history.png
+</code></pre></div>
+<p>The first prints the newest record's projection and its slowdowns. The second draws the stage
+times, the stage peaks and the projection for each record of <code>main</code>. Each line has a gap, not a
+zero, where a record lacks that value on any acquisition.</p>
+<p><strong>Show that the rule works.</strong> The runner runs only commits of <code>main</code>. To show a slowdown, make a
+throw-away branch in a scratch clone of the repository, not in the runner's clone, and make one
+stage slower there. Copy the history, then run from that scratch clone:</p>
+<div class="highlight"><pre><span></span><code>python<span class="w"> </span>scripts/workstation/run_private_checks.py<span class="w"> </span>run<span class="w"> </span>--dry-run<span class="w"> </span>--speed<span class="w"> </span>--state<span class="w"> </span>&lt;scratch<span class="w"> </span>state&gt;<span class="w"> </span>--data<span class="w"> </span>&lt;data<span class="w"> </span>folder&gt;<span class="w"> </span>--history<span class="w"> </span>&lt;copy<span class="w"> </span>of<span class="w"> </span>the<span class="w"> </span>history&gt;
+</code></pre></div>
+<p>A dry run measures the code of the checkout that you start it from. The record that it appends
+says <code>on_main: false</code>, so it is never part of a median. The
+result shows <code>perf-history/acquisitions</code> failed, with the ratio of the slower stage.</p>
+<p><strong>The workstation and the reference hardware.</strong> PRD §8 names a laptop as the reference hardware
+floor. The workstation is the reference computer for speed (Q28). These are the differences, so
+a reader can scale a time from the history:</p>
+<table>
+<thead>
+<tr>
+<th></th>
+<th>PRD §8 reference floor</th>
+<th>Workstation</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Processor</td>
+<td>not named</td>
+<td>Intel Core i7-14650HX, 16 cores, 24 threads</td>
+</tr>
+<tr>
+<td>Memory</td>
+<td>16 GB</td>
+<td>16 GB (2 × 8 GB at 5600 MT/s; Windows shows 15.7 GB usable)</td>
+</tr>
+<tr>
+<td>Disk</td>
+<td>spinning hard disk drive, about 100 GB free</td>
+<td>1 TB NVMe solid-state drive</td>
+</tr>
+<tr>
+<td>GPU</td>
+<td>NVIDIA RTX 4060 Laptop GPU, 8 GB</td>
+<td>NVIDIA GeForce RTX 4060 Laptop GPU, and an integrated Intel UHD Graphics</td>
+</tr>
+</tbody>
+</table>
+<p>The memory and the GPU model are the same. The operating system is Windows 11. The disk is the
+important difference: an NVMe solid-state drive reads and writes much faster than a spinning
+disk. A stage that waits on the disk, for example <code>extract</code> (it reads the movie) or <code>save</code> (it
+writes the <code>.tether</code>), can be faster on the workstation than on the reference floor. Thus, a
+time from the history can be shorter than the time of the same stage on a computer at the floor.
+The size of the GPU memory was not measured on the workstation, because Windows reports a
+maximum of 4 GB for it.</p>
+<p>The hardware of each record is in its <code>hardware</code> field, so a change of the workstation shows in
+the history and starts a new baseline.</p>
+
+
+
+
+
+
+
+
+
+  
+  
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+    <div class="md-copyright__highlight">
+      Copyright &copy; 2026 The Tether Authors — GPL-3.0-or-later
+    </div>
+  
+  <div class="md-copyright__highlight">
+    AI tools draft this documentation.
+    <a href="../../ai-use/">How AI tools are used in Tether</a>
+  </div>
+  
+    Made with
+    <a href="https://zensical.org/" target="_blank" rel="noopener">
+      Zensical
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog" role="status" aria-atomic="true">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      
+      
+        
+        
+      <script id="__config" type="application/json">{"annotate":null,"base":"../..","features":["navigation.top","content.code.copy","search.suggest"],"redirect":null,"search":"../../assets/javascripts/workers/search.719e0d91.min.js","tags":null,"translations":{"clipboard.copied":"Copied to clipboard","clipboard.copy":"Copy to clipboard","clipboard.error":"Could not copy to clipboard","search.result.more.one":"1 more on this page","search.result.more.other":"# more on this page","search.result.none":"No matching documents","search.result.one":"1 matching document","search.result.other":"# matching documents","search.result.placeholder":"Type to start searching","search.result.term.missing":"Missing","select.version":"Select version"},"version":{"provider":"mike"}}</script>
+    
+    
+      <script src="../../assets/javascripts/bundle.ef37db6d.min.js"></script>
+      
+      
+    
+  </body>
+</html>

@@ -1,0 +1,3058 @@
+
+
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="A cross-platform single-molecule FRET desktop suite (Mondragón Lab, Northwestern).">
+      
+      
+      
+        <link rel="canonical" href="https://bioedca.github.io/tether/dev/adr/0097-the-2024-t-box-source-data-is-an-advisory-analysis-reference/">
+      
+      
+      
+      
+      
+      
+        
+      
+      
+      <link rel="icon" href="../../assets/brand/favicon.svg">
+      <meta name="generator" content="zensical-0.1.4">
+    
+    
+      
+        <title>0097 — The Source Data of the 2024 T-box paper is an advisory reference for the analysis functions - Tether</title>
+      
+    
+    
+      
+        
+      
+      <link rel="stylesheet" href="../../assets/stylesheets/classic/main.0006804e.min.css">
+      
+        
+          
+        
+        <link rel="stylesheet" href="../../assets/stylesheets/classic/palette.813d4b3f.min.css">
+      
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+    
+    
+      <link rel="stylesheet" href="../../assets/brand/brand.css">
+    
+      <link rel="stylesheet" href="../../stylesheets/site.css">
+    
+    <script>__md_scope=new URL("../..",location),__md_scope.pathname.endsWith("/")||(__md_scope=new URL(__md_scope.pathname+"/",location)),__md_hash=e=>[...e].reduce(((e,t)=>(e<<5)-e+t.charCodeAt(0)),0),__md_get=(e,t=localStorage,_=__md_scope)=>JSON.parse(t.getItem(_.pathname+"."+e)),__md_set=(e,t,_=localStorage,a=__md_scope)=>{try{_.setItem(a.pathname+"."+e,JSON.stringify(t))}catch(e){}},document.documentElement.setAttribute("data-platform",navigator.platform)</script>
+    
+      
+
+    
+    
+  
+  <script type="application/ld+json">{
+  "@context": "https://schema.org",
+  "@type": "SoftwareSourceCode",
+  "name": "Tether",
+  "description": "A cross-platform, provenance-first desktop suite for single-molecule FRET (smFRET) analysis: native movie-to-trace extraction, a trace-to-movie round-trip browser, per-condition machine-assisted curation, photophysical corrections, and HMM idealization via an isolated tMAVEN sidecar. Built for the Mondragón Lab, Northwestern University.",
+  "license": "https://spdx.org/licenses/GPL-3.0-or-later",
+  "codeRepository": "https://github.com/bioedca/tether",
+  "identifier": "https://doi.org/10.5281/zenodo.23306397",
+  "keywords": [
+    "single-molecule FRET",
+    "smFRET",
+    "TIRF microscopy",
+    "trace extraction",
+    "HMM idealization",
+    "provenance",
+    "napari",
+    "PySide6"
+  ],
+  "author": [
+    {
+      "@type": "Person",
+      "name": "Eduardo Campos-Chávez",
+      "@id": "https://orcid.org/0000-0002-6416-5408",
+      "givenName": "Eduardo",
+      "familyName": "Campos-Chávez",
+      "affiliation": {
+        "@type": "Organization",
+        "name": "Mondragón Lab, Northwestern University"
+      }
+    },
+    {
+      "@type": "Person",
+      "name": "Alfonso Mondragón",
+      "@id": "https://orcid.org/0000-0002-0423-6323",
+      "givenName": "Alfonso",
+      "familyName": "Mondragón",
+      "affiliation": {
+        "@type": "Organization",
+        "name": "Mondragón Lab, Northwestern University"
+      }
+    },
+    {
+      "@type": "Organization",
+      "name": "The Tether Authors"
+    }
+  ]
+}</script>
+
+
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="custom" data-md-color-accent="custom">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer" aria-hidden="true"></label>
+    <div data-md-component="skip">
+      <a href="#__skip" class="md-skip">
+        Skip to content
+      </a>
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+      <div data-md-color-scheme="default" data-md-component="outdated" hidden>
+        
+      </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="../.." title="Tether" class="md-header__button md-logo" aria-label="Tether" data-md-component="logo">
+      
+  <img src="../../assets/brand/logo.svg" alt="Tether">
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+      <span class="md-visually-hidden">Navigation</span>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            Tether
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              0097 — The Source Data of the 2024 T-box paper is an advisory reference for the analysis functions
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="None" data-md-color-scheme="default" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a4 4 0 0 0-4 4 4 4 0 0 0 4 4 4 4 0 0 0 4-4 4 4 0 0 0-4-4m0 10a6 6 0 0 1-6-6 6 6 0 0 1 6-6 6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="None" data-md-color-scheme="slate" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 18c-.89 0-1.74-.2-2.5-.55C11.56 16.5 13 14.42 13 12s-1.44-4.5-3.5-5.45C10.26 6.2 11.11 6 12 6a6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+          <span class="md-visually-hidden">Search</span>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog" aria-label="Search">
+  <button type="button" class="md-search__button">
+    Search
+  </button>
+</div>
+      
+    
+    <div class="md-header__source">
+      
+        <a href="https://github.com/bioedca/tether" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.3.1 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2026 Fonticons, Inc.--><path fill="currentColor" d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    bioedca/tether
+  </div>
+</a>
+      
+    </div>
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="../.." title="Tether" class="md-nav__button md-logo" aria-label="Tether" data-md-component="logo">
+      
+  <img src="../../assets/brand/logo.svg" alt="Tether">
+
+    </a>
+    Tether
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/bioedca/tether" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.3.1 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2026 Fonticons, Inc.--><path fill="currentColor" d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    bioedca/tether
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1" >
+        
+          
+          <label class="md-nav__link" for="__nav_1" id="__nav_1_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Using Tether
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_1_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Using Tether
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Home
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../pipeline/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  How Tether works
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../compatibility/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Does Tether fit my data?
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_1_4" id="__nav_1_4_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Getting started
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_4_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1_4">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Getting started
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Install Tether
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../tutorial/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Tutorial: your first analysis
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../packaging/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Installers &amp; offline bundle
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_1_5" id="__nav_1_5_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  How-to guides
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_5_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1_5">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  How-to guides
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/import-movies/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Import movies and set their channels
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/extract-traces/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Extract traces from a dual-view movie
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/curate-traces/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Curate traces
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/apply-corrections/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Correct for leakage and gamma
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/idealize/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Idealize traces into FRET states
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/analyze/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Draw a histogram, TDP and dwell plots
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/export-results/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Export results
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/share-a-dataset/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Share and deposit a dataset
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/run-a-recipe/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Run a recipe again with no window
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_6" >
+        
+          
+          <label class="md-nav__link" for="__nav_1_6" id="__nav_1_6_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Import
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_6_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1_6">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Import
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../io/legacy-import/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Legacy Deep-LASI import
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_7" >
+        
+          
+          <label class="md-nav__link" for="__nav_1_7" id="__nav_1_7_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Idealization
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_7_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1_7">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Idealization
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../idealize/standalone-tmaven-handoff/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Standalone-tMAVEN hand-off
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_8" >
+        
+          
+          <label class="md-nav__link" for="__nav_1_8" id="__nav_1_8_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Analysis
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_8_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1_8">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Analysis
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../analysis/parity-gallery/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Seven-plot parity gallery
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../analysis/rate-bounds/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Rate constants with error bounds
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../validation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Validation &amp; benchmarks
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_10" >
+        
+          
+          <label class="md-nav__link" for="__nav_1_10" id="__nav_1_10_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Machine learning
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_10_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1_10">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Machine learning
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../ml/deep-classifier/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Deep trace classifier (GPU add-on)
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_11" >
+        
+          
+          <label class="md-nav__link" for="__nav_1_11" id="__nav_1_11_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Reference
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_11_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1_11">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Reference
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../cli/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Command line
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/movie-containers/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Movie containers (TIFF, CZI)
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/exports/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Exports (files, columns, units)
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/parameters/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Analysis parameters
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/tether-format/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Project file format (.tether HDF5 schema)
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/gui-theme/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Application window themes and trace colors
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reproducibility/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Reproducibility & reporting
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_12" >
+        
+          
+          <label class="md-nav__link" for="__nav_1_12" id="__nav_1_12_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  API reference
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_12_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1_12">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  API reference
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Overview
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/io/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.io
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/imaging/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.imaging
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/fret/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.fret
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/idealize/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.idealize
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/ml/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.ml
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/analysis/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.analysis
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/project/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.project
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/services/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.services
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/gui/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.gui
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../glossary/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Glossary
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../troubleshooting/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Troubleshooting
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../citing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Citing
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Project &amp; maintainers
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_2">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Project &amp; maintainers
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../roadmap/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Roadmap
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../stability/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Stability policy
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../privacy/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Privacy policy
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../brand/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Brand
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../maintainers/site-design/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Design of the documentation site
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../ai-use/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  How AI tools are used
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../maintainers/architecture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Architecture overview
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Architecture decisions
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../release/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Releasing (tag-driven pipeline)
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../maintainers/building-installers/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Building the installers
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../maintainers/standalone-tmaven-cross-os-record/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Standalone-tMAVEN cross-OS record
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../maintainers/workstation-runner/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Running the private-data checks
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../maintainers/merge-queue/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  The merge queue
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../maintainers/mutation-testing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Reading the mutation report
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../maintainers/writing-style/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Writing style for documentation
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../maintainers/docstring-style/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Writing docstrings
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../maintainers/ai-use-policy/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  AI-use policy for documentation
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  
+                  <div class="md-sidebar__inner">
+                    
+
+
+<nav class="md-nav md-nav--secondary" aria-label="On this page">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      On this page
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#context-and-problem-statement" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Context and problem statement
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#decision-drivers" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Decision drivers
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#considered-options" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Considered options
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#decision-outcome" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Decision outcome
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Decision outcome">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#the-method" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        The method
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#the-limits-measured-on-linux-macos-and-windows" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        The limits (measured on Linux, macOS and Windows)
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#where-the-tests-run" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Where the tests run
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#what-the-archive-says-that-the-paper-does-not" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        What the archive says that the paper does not
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#steps-that-get-no-test-and-why" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Steps that get no test, and why
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#consequences" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Consequences
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#amendment-2026-11-17-the-mean-dwell-time-of-the-double-exponential-1129" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Amendment, 2026-11-17 — the mean dwell time of the double exponential (#1129)
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#amendment-2026-11-17-the-smoothed-transition-density-1029-1130" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Amendment, 2026-11-17 — the smoothed transition density (#1029, #1130)
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#amendment-2026-11-17-fig-5c-the-closed-state-fraction-is-compared-1030-1131" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Amendment, 2026-11-17 — Fig. 5c, the closed-state fraction, is compared (#1030, #1131)
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#amendment-2026-11-16-the-5-um-wt-trna-column-of-fig-5b-in-the-unpublished-per-run-files-1128" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Amendment, 2026-11-16 — the 5 uM WT tRNA column of Fig. 5b in the unpublished per-run files (#1128)
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#amendment-2026-11-24-all-163-molecules-of-the-5-um-wt-trna-column-are-four-per-run-files-1344" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Amendment, 2026-11-24 — all 163 molecules of the 5 uM WT tRNA column are four per-run files (#1344)
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                <a id="__skip" tabindex="-1"></a>
+                
+                  
+
+  
+  
+
+
+<!--
+SPDX-FileCopyrightText: 2026 The Tether Authors <bioedca@u.northwestern.edu>
+SPDX-License-Identifier: GPL-3.0-or-later
+-->
+
+<h1 id="0097-the-source-data-of-the-2024-t-box-paper-is-an-advisory-reference-for-the-analysis-functions">0097 — The Source Data of the 2024 T-box paper is an advisory reference for the analysis functions<a class="headerlink" href="#0097-the-source-data-of-the-2024-t-box-paper-is-an-advisory-reference-for-the-analysis-functions" title="Permanent link">&para;</a></h1>
+<ul>
+<li><strong>Status:</strong> accepted</li>
+<li><strong>Date:</strong> 2026-11-14</li>
+<li><strong>Deciders:</strong> bioedca (interview of 2026-11-11, recorded on issue #756: note of batch 1, S1 A,
+  Q7 A, S3 A, S4 B, S5 A)</li>
+<li><strong>PRD anchor:</strong> §8 (NFR-VALID), §7.4 (apparent E), §7.7 (histograms, dwell times, the TDP)</li>
+<li><strong>Milestone:</strong> M19</li>
+</ul>
+<h2 id="context-and-problem-statement">Context and problem statement<a class="headerlink" href="#context-and-problem-statement" title="Permanent link">&para;</a></h2>
+<p>ADR-0083 put the Source Data of Campos-Chavez et al., <em>Nat Commun</em> 15:6592 (2024),
+doi:10.1038/s41467-024-50885-x, in the reference-data manifest. The paper's histograms, survival
+fits and transition density plots (TDPs) were made with tMAVEN 0.2.3 (commit 62422f9) and the
+authors' scripts. Tether has functions for each of these steps. Issue #756 asks that Tether give the
+published numbers, to numerical precision where a step has no random part, and within a measured,
+frozen limit where a step is a fit.</p>
+<p>The archive has two properties that decide how a comparison can work:</p>
+<ol>
+<li>Each trace matrix of <code>smFRET_SourceData/</code> writes each intensity with 8 significant digits
+   (<code>%.7e</code>). The workbook <code>MainFigures-AllCombined.xlsx</code> writes each published efficiency with 15.
+   The published efficiencies were calculated from intensities with more digits than the archive
+   holds, so an efficiency calculated from the archive is not bit-identical to the published one.</li>
+<li>The workbook gives, for each histogram, the pooled efficiencies, but not which frames of which
+   molecule they are (tMAVEN's analysis windows). It gives each survival curve and its fitted
+   model, but not the dwells. It gives each TDP's transitions, but not the smoothed array.</li>
+</ol>
+<p>What is compared, with which limit, and where does it run?</p>
+<h2 id="decision-drivers">Decision drivers<a class="headerlink" href="#decision-drivers" title="Permanent link">&para;</a></h2>
+<ul>
+<li><strong>A limit comes from a measurement or from a derivation, never from a choice</strong> (#756, Q7 A).</li>
+<li><strong>The licence forbids a changed copy</strong> (ADR-0083). Anything a test derives from the archive (a
+  window list, a dwell list) is derived when the test runs and is not committed.</li>
+<li><strong>The required matrix makes no network call</strong> (ADR-0073). The committed extract holds only the
+  double-exponential parameter files, <code>checkTDP.py</code> and one intraFRET trace matrix.</li>
+<li><strong>This is the maintainer's own study.</strong> A reference that the author of the code under test also
+  wrote is advisory, as the kinSoftChallenge oracle (c) is.</li>
+</ul>
+<h2 id="considered-options">Considered options<a class="headerlink" href="#considered-options" title="Permanent link">&para;</a></h2>
+<ol>
+<li><strong>A fixed relative limit on each efficiency</strong> (for example <code>1e-6</code>). Rejected: near <code>D + A = 0</code>
+   the rounding of the intensities moves the efficiency by up to <code>1e-4</code> relative, and far from it by
+   <code>1e-9</code>. One number is either loose for most frames or fails for a few.</li>
+<li><strong>Commit the recovered windows and dwell lists.</strong> Rejected: they are derived from CC BY-NC-ND
+   material (ADR-0083) and they can be derived again in a second.</li>
+<li><strong>Compare with a bound derived from the rounding, and recover the windows and dwells when the
+   test runs (chosen).</strong></li>
+</ol>
+<h2 id="decision-outcome">Decision outcome<a class="headerlink" href="#decision-outcome" title="Permanent link">&para;</a></h2>
+<h3 id="the-method">The method<a class="headerlink" href="#the-method" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong>Efficiencies.</strong> Each intensity of the archive is its unrounded value to within <code>dX</code>, half a
+  unit in the 8th digit of <code>X</code>, so the unrounded pair lies in the box <code>[D - dD, D + dD] x
+  [A - dA, A + dA]</code>. While <code>D + A</code> keeps its sign on the box, <code>E = A / (D + A)</code> is monotonic in
+  each intensity, and the bound is the largest change of <code>E</code> at the four corners; both the rounded
+  and the unrounded denominator enter it (<code>tests/_campos_chavez_2024.py::rounding_bound</code>). Where the
+  interval of <code>D + A</code> contains zero, no finite bound exists: the bound is infinite and that frame
+  is not checked. Each published efficiency is held to <strong>deviation / bound &lt;= 1</strong> where the bound
+  is finite. The limit is the bound itself; the measured largest ratio is 0.91, and no published
+  value falls on a frame without a finite bound.</li>
+<li><strong>Histogram windows.</strong> Each published value is located in the trace matrix within the bound, and a
+  run of consecutive matching frames of one molecule is one window (<code>find_windows</code>). Tether's
+  <code>apparent_fret</code> over the recovered windows, binned by <code>apparent_e_histogram</code>, must give the same
+  counts in every bin as the published values binned the same way.</li>
+<li><strong>Survival curves.</strong> The least event count <code>N</code> for which <code>N * survival</code> is a whole number gives
+  back the dwell lengths (<code>dwells_from_survival</code>). Tether's <code>survival_curve</code> of those dwells must
+  give the published curve, and <code>fit_survival</code> with the published model (single or double
+  exponential) must give the published <code>Model</code> and <code>Residual</code> columns.</li>
+<li><strong>TDPs.</strong> Tether's <code>transition_density</code> with <code>checkTDP.py</code>'s grid (50 bins, -0.25 to 1.25) must
+  give <code>numpy.histogram2d</code>'s counts exactly. That is the array before <code>checkTDP.py</code>'s smoothing.</li>
+</ul>
+<h3 id="the-limits-measured-on-linux-macos-and-windows">The limits (measured on Linux, macOS and Windows)<a class="headerlink" href="#the-limits-measured-on-linux-macos-and-windows" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Comparison</th>
+<th>Measured largest</th>
+<th>Frozen limit</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Representative traces (Figs. 2b, 3g, 4a, 4e), relative</td>
+<td>9.8e-15</td>
+<td>2e-14</td>
+</tr>
+<tr>
+<td>Histogram and intraFRET efficiencies, ratio to the rounding bound</td>
+<td>0.91</td>
+<td>1.0 (the bound)</td>
+</tr>
+<tr>
+<td>Histogram bin counts, bins that differ</td>
+<td>0</td>
+<td>0</td>
+</tr>
+<tr>
+<td>Survival curve, absolute</td>
+<td>1.0e-15</td>
+<td>1e-14</td>
+</tr>
+<tr>
+<td>Survival time axis, relative to the last time</td>
+<td>2.2e-16</td>
+<td>1e-15</td>
+</tr>
+<tr>
+<td>Fitted model and residual, relative to the model's first point</td>
+<td>5.9e-6</td>
+<td>2e-5</td>
+</tr>
+<tr>
+<td>Double-exponential parameters vs the parameter files, relative</td>
+<td>1.3e-5</td>
+<td>5e-5</td>
+</tr>
+<tr>
+<td>Their errors vs the parameter files (re-paired, below), relative</td>
+<td>3.2e-3</td>
+<td>1e-2</td>
+</tr>
+<tr>
+<td>Mean dwell time <code>tau</code> of the fit vs the parameter files' <code>tau</code>, relative (#1129)</td>
+<td>9.3e-6</td>
+<td>5e-5</td>
+</tr>
+<tr>
+<td>That <code>tau</code> vs the <code>.out</code> file, absolute (s)</td>
+<td>2.5e-3</td>
+<td>5e-3 (half a unit of the second decimal)</td>
+</tr>
+<tr>
+<td>Its error vs the parameter files' error, re-paired, relative (#1129)</td>
+<td>1.8e-3</td>
+<td>1e-2</td>
+</tr>
+<tr>
+<td>TDP counts, bins that differ</td>
+<td>0</td>
+<td>0</td>
+</tr>
+<tr>
+<td>Smoothed TDP array (800 x 800, peak 1), absolute; Amendments below</td>
+<td>0.0</td>
+<td>1e-12</td>
+</tr>
+</tbody>
+</table>
+<p>Each value is the largest of the three operating systems (run 43610165074 of a temporary
+workflow on this branch). The efficiencies, bin counts, survival curves and TDP counts were the same
+on the three, to the last digit of the ratio. The fitted values differ between them from the seventh
+digit (macOS gave the largest parameter deviation, 1.3e-5); those are the deviations of a fit and
+its optimizer. The error deviation is the rounding of the published errors to three digits.</p>
+<h3 id="where-the-tests-run">Where the tests run<a class="headerlink" href="#where-the-tests-run" title="Permanent link">&para;</a></h3>
+<p>The comparisons need the full archive, so they carry <code>reference_download</code> and run in the weekly
+<code>reference-data</code> job, which downloads and verifies the archive (ADR-0073). Issue #756 says <code>large</code>;
+<code>large</code> is the Git-LFS job, which has no network, and the marker contract keeps a download test out
+of it. The required matrix runs the method on data built in the test: the bound, the window search,
+the dwell inversion and the column reader.</p>
+<h3 id="what-the-archive-says-that-the-paper-does-not">What the archive says that the paper does not<a class="headerlink" href="#what-the-archive-says-that-the-paper-does-not" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong>tMAVEN pairs the double-exponential errors with the wrong parameters.</strong> tMAVEN's
+  <code>optimize_double_surv</code> (0.2.3 at 62422f9, and 0.3.0 at 10f4230 in the sidecar lock) sorts the two
+  rates and the two amplitudes, but not their errors. For the three double-exponential panels whose
+  curve is in the workbook (Fig. 2e left, 3e, 7d), Tether's standard error of each parameter is the
+  published error of the other parameter (to 3e-3), and it is not the published error of the same
+  parameter (off by a factor of 19 to 60). Tether's own errors are paired correctly. The test
+  records this; it does not adopt tMAVEN's order.</li>
+<li><strong>Three of the six parameter files have no curve in the workbook</strong> (<code>Double-Wt+Wt-0</code>,
+  <code>Double-RAG-0</code>, <code>Double-Wt+NCCA-2State-0</code>). Their pairing cannot be checked from the archive.</li>
+<li><strong>The archive has no trace matrix for 5 uM WT tRNA</strong> (Fig. 5b). <code>intraFRET_WT+WT_5uM.txt</code> is a
+  byte copy of the 13 uM file, and the 5 uM column has 163 molecules, not 140.</li>
+<li><strong><code>WT+NCCA_tRNA.txt</code> has 1499 frames</strong>; the other matrices have 1500. A histogram window that
+  reaches the end of a molecule has one published value more than the matrix (22 values in Fig. 3b).</li>
+<li><strong>The intraFRET notebook reads each movie's file with <code>skiprows=1</code>.</strong> The archive's matrix joins
+  those files, so for each molecule the first 400 frames start at frame 0 (the first files) or at
+  frame 1 (the later ones).</li>
+</ul>
+<h3 id="steps-that-get-no-test-and-why">Steps that get no test, and why<a class="headerlink" href="#steps-that-get-no-test-and-why" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Step</th>
+<th>Why there is no test</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Population fits of the histograms (Figs. 2c, 3b, ...)</td>
+<td>HMM fits, #757</td>
+</tr>
+<tr>
+<td>Rates and their Dirichlet bounds (Supplementary Table 5)</td>
+<td>#758</td>
+</tr>
+<tr>
+<td>Fig. 5b, 5 uM WT tRNA column, its efficiencies</td>
+<td>no trace matrix in the archive (its Fig. 5c fraction is compared, below); a workstation test on unpublished files (amendment below)</td>
+</tr>
+<tr>
+<td>Transition-synchronized histograms (Supp. Figs. S3-S6)</td>
+<td>they need the Viterbi paths, which the archive does not hold (#757)</td>
+</tr>
+<tr>
+<td>Representative traces of Supp. Figs. S5a and S6a</td>
+<td>same check as Figs. 2b-4e; reading the 30 MB second workbook adds time and no new case</td>
+</tr>
+<tr>
+<td>BLI and SEC data (Supp. Figs. S1, S2)</td>
+<td>not smFRET; Tether has no function for them</td>
+</tr>
+</tbody>
+</table>
+<h2 id="consequences">Consequences<a class="headerlink" href="#consequences" title="Permanent link">&para;</a></h2>
+<ul>
+<li>Tether's efficiency, histogram, survival curve, exponential fit and TDP counts have an external
+  reference on measured data: 35 published panels and columns, about 1.3 million published values.</li>
+<li>A deliberate error in each of the four groups makes a weekly test fail (#756 records the runs).</li>
+<li>The reference is advisory. A failure opens the weekly job's issue (#697); it does not gate a
+  merge or a release.</li>
+<li>The tMAVEN error pairing is reported to the maintainer, who is the paper's author. Tether does
+  not change; a correction of the published errors is a decision outside this repository.</li>
+</ul>
+<h2 id="amendment-2026-11-17-the-mean-dwell-time-of-the-double-exponential-1129">Amendment, 2026-11-17 — the mean dwell time of the double exponential (#1129)<a class="headerlink" href="#amendment-2026-11-17-the-mean-dwell-time-of-the-double-exponential-1129" title="Permanent link">&para;</a></h2>
+<p>#1028 added <code>mean_dwell_time</code> and <code>DwellFit.mean_dwell_time</code>, so the step "Mean dwell time <code>tau</code>
+of a double exponential and its error (the six <code>.out</code> files)" leaves the table of steps with no
+test. Two tests cover it:</p>
+<ul>
+<li><strong>Required matrix.</strong> <code>tests/test_analysis_dwell.py::test_mean_dwell_time_reproduces_the_campos_chavez_out_file</code>
+  (from #1028): for each of the six committed <code>.txt</code> and <code>.out</code> pairs, <code>mean_dwell_time</code> of the
+  parameters, with the errors in the order the file gives them, prints the <code>.out</code>'s <code>tau</code> and its
+  error to the two decimals the file keeps. It checks the formula, not the pairing.</li>
+<li><strong>Weekly (<code>reference_download</code>).</strong>
+  <code>tests/test_campos_chavez_2024.py::test_mean_dwell_time_of_the_fitted_panel_is_the_published_tau</code>:
+  for the three panels whose curve is in the workbook (Fig. 2e left, 3e, 7d), Tether fits the
+  published survival curve and takes <code>DwellFit.mean_dwell_time</code> of its own fit. Its <code>tau</code> must
+  equal the <code>tau</code> of the parameter file and the <code>.out</code> value within the limits in the table above.
+  The references come from the parameter file through the script's formula, written out in the test
+  helper, not from Tether's function, so an error in the function cannot cancel out.</li>
+</ul>
+<p><strong>Which error is checked.</strong> The test checks Tether's error against the script's formula with each
+error paired with its own parameter: the re-pairing of the first item of "What the archive says
+that the paper does not". The published <code>.out</code> error uses tMAVEN's order, so it pairs each error
+with the other parameter: it is reported beside Tether's (3.08 s against 0.077 s, 1.37 s against 0.088 s, 2.33 s against 0.053 s), the
+test asserts that it is more than ten times Tether's, and that the script's formula with the
+errors as labelled gives it to the <code>.out</code>'s two decimals. Its <code>tau</code> does not depend on the errors
+and is unaffected.</p>
+<p><strong>Measured</strong> on Linux, macOS and Windows (run 44164888842 of a temporary workflow on the branch,
+removed before review). The largest of the three is in the table above: <code>tau</code> 9.3e-6 relative
+(macOS), 2.5e-3 s from the <code>.out</code> (Linux), and the error 1.8e-3 relative (Linux); the three agree
+to the sixth digit. The error limit is the one of the parameter errors, whose published values
+keep three digits. A deliberate error makes the weekly test fail in all three panels: <code>tau</code> times
+1.0001, and the error times 1.02.</p>
+<h2 id="amendment-2026-11-17-the-smoothed-transition-density-1029-1130">Amendment, 2026-11-17 — the smoothed transition density (#1029, #1130)<a class="headerlink" href="#amendment-2026-11-17-the-smoothed-transition-density-1029-1130" title="Permanent link">&para;</a></h2>
+<p>Issue #1029 added <code>smooth_transition_density</code>, the array <code>checkTDP.py</code> computes after <code>histogram2d</code>: a
+Gaussian filter of 1 bin, a bicubic spline through the bin centres onto 800 x 800 points from -0.25
+to 1.25 with negative values set to 0, and a division by the maximum. It is compared one step past
+the TDP counts above, with the same rule.</p>
+<ul>
+<li><strong>Weekly</strong> (<code>reference_download</code>): for each of the seven TDP sheets, Tether's view of Tether's
+  counts beside the array of the committed <code>checkTDP.py</code>, run on the sheet's two columns from its
+  first line to its <code># Plot</code> comment. Only the CSV read and the two imports it needs for the CSV and
+  the plot are left out, and each of those lines must still be in the script. Same shape, same grid,
+  largest absolute difference at most the limit.</li>
+<li><strong>Required matrix</strong>: the same comparison on 606 transitions built in the test (three states, plus
+  pairs on both edges of the range, on interior bin edges and outside it), so the method is checked
+  on every push without the archive.</li>
+<li><strong>Deliberate errors</strong>: a filter of 1.1 bins on both axes, on the initial or the final axis alone,
+  and a view left unnormalized each exceed the limit by more than 10^6 (a required-matrix test).
+  With Tether's default filter set to 1.1 bins, the built-counts test and all seven weekly tests
+  fail.</li>
+</ul>
+<p><strong>Measured</strong> (run 44163991160 of a temporary workflow on the #1130 branch; NumPy 2.1.3 and SciPy
+1.18.0 on all three): the largest absolute difference is 0.0 on Linux, macOS and Windows, for each of
+the seven sheets and for the built counts. The smallest deliberate error measured 0.029 on the built
+counts and 0.067 on the sheets, the same on the three systems to the seventh digit.</p>
+<p><strong>The limit is not derived from the measurement.</strong> Both sides make the same SciPy calls on the same
+counts, so they agree to the bit wherever the counts are equal. The limit of 1e-12 that #1029 set is
+kept: about 4,500 times the spacing of doubles at the peak value 1, room for a change in the order of
+the operations, and more than 10^10 below the smallest error measured. The maintainer chose to keep
+it on the #1130 pull request (2026-11-17); a later change of it is again the maintainer's decision
+on its pull request (M19).</p>
+<h2 id="amendment-2026-11-17-fig-5c-the-closed-state-fraction-is-compared-1030-1131">Amendment, 2026-11-17 — Fig. 5c, the closed-state fraction, is compared (#1030, #1131)<a class="headerlink" href="#amendment-2026-11-17-fig-5c-the-closed-state-fraction-is-compared-1030-1131" title="Permanent link">&para;</a></h2>
+<p>The two-Gaussian fit of Fig. 5c had no test because Tether had no fit. #1030 added it
+(<a href="../0120-a-sum-of-gaussians-fit-of-a-fret-histogram-and-its-two-area-definitions/">ADR-0120</a>
+records the fit, the bin-sum area that the published fractions use, and the two Fig. 5c fractions
+that are not the notebook's). #1131 completes the comparison; the method above is unchanged.</p>
+<table>
+<thead>
+<tr>
+<th>Test</th>
+<th>What it holds</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>test_two_gaussian_fit_gives_the_closed_state_fraction</code> (weekly, 4 columns)</td>
+<td>No tRNA, 13 uM WT tRNA, 5 uM and 13 uM tRNA-ΔNCCA, from Tether's efficiencies of their 400-frame windows: fraction and the notebook's error within 5e-5 of the notebook's printed values</td>
+</tr>
+<tr>
+<td><code>test_5um_wt_trna_fraction_is_fitted_from_the_published_values_with_no_trace_data</code> (weekly)</td>
+<td>5 uM WT tRNA has no trace matrix, so the published Fig. 5b efficiencies are fitted, to the same limit</td>
+</tr>
+<tr>
+<td><code>test_the_fig5c_fit_gives_back_the_fractions_of_two_built_gaussians</code> (required matrix)</td>
+<td>Efficiencies at the quantiles of two Gaussians (0.1 and 0.4, widths 0.09 and 0.11, closed fractions 0.2, 0.35 and 0.5) through the same bins and starting point: the closed fraction within 5e-4 with the bin-sum area (measured 9.9e-5) and 5e-5 with the integral (8.6e-6)</td>
+</tr>
+<tr>
+<td><code>test_a_198_bin_histogram_fails_the_fig5c_comparison</code> (weekly)</td>
+<td>A deliberate error: one bin fewer than the notebook's 199 takes columns 0, 2 and 6 past the limit</td>
+</tr>
+</tbody>
+</table>
+<p><strong>The limit.</strong> 5e-5 is half a unit in the fourth decimal that Fig. 5c and the notebook print, so it
+is derived and not chosen. Measured on Linux, macOS and Windows (run 44165391097 of a temporary
+workflow on the #1131 branch; Python 3.12.13, NumPy 2.1.3, SciPy 1.18.0 of the base lock), the
+largest deviation is 4.5e-5 for a fraction (5 uM WT tRNA) and 4.7e-5 for an error (No tRNA)
+on each of the three: the three systems agree to 1.2e-9 in every fraction and error.</p>
+<p><strong>The deliberate error.</strong> With 198 bins the fraction moves by 3.1e-4 (No tRNA) and 5.8e-4
+(5 uM tRNA-ΔNCCA) from the printed values and the error of 5 uM WT tRNA by 3.4e-4, so those three
+fail; 13 uM WT tRNA and 13 uM tRNA-ΔNCCA stay inside (6.1e-6 and 2.6e-5), which is why the test asks
+that some column fail and not each. Setting the module's bin count to 198 fails the weekly tests of
+columns 0 and 6 and the 5 uM WT tRNA test (Linux, 2026-11-17), and the deliberate-error test with
+them, since it checks that the count is the notebook's.</p>
+<h2 id="amendment-2026-11-16-the-5-um-wt-trna-column-of-fig-5b-in-the-unpublished-per-run-files-1128">Amendment, 2026-11-16 — the 5 uM WT tRNA column of Fig. 5b in the unpublished per-run files (#1128)<a class="headerlink" href="#amendment-2026-11-16-the-5-um-wt-trna-column-of-fig-5b-in-the-unpublished-per-run-files-1128" title="Permanent link">&para;</a></h2>
+<p>The archive still has no trace data for this column, and the archive stays the reference: its
+traces keep no weekly test. A read-only check of the authors' per-run trace files of the three
+5 uM WT tRNA movies, which are not in the archive, found:</p>
+<ul>
+<li>Molecules 1 to 138 of the column are the three runs joined in order (66, 8 and 64 molecules).
+  Each block of 400 values is <code>A / (D + A)</code> of the first 400 frames of its molecule, the file read
+  with <code>skiprows=1</code> as the notebook reads it, to 1e-6.</li>
+<li>Molecules 139 to 163 (25) agree with no molecule of those files at any start frame (to 1e-4).
+  No file has 163 molecules.</li>
+</ul>
+<p><code>tests/test_campos_chavez_5um_runs.py</code> (tier <code>workstation</code>, ADR-0071) repeats the check where the
+workstation runner names the files under neutral ids. It fails if blocks 1 to 138 are not the
+joined runs, and it records the number of blocks that match nothing. Further files can be named for
+the search only (role <code>wt5_other</code>, never joined): a file that holds some of the 25 changes that
+number and does not fail the test. Nothing from the per-run files, and no
+path, is committed (ADR-0083). A corrected file in the archive is the authors' action, outside
+Tether.</p>
+<h2 id="amendment-2026-11-24-all-163-molecules-of-the-5-um-wt-trna-column-are-four-per-run-files-1344">Amendment, 2026-11-24 — all 163 molecules of the 5 uM WT tRNA column are four per-run files (#1344)<a class="headerlink" href="#amendment-2026-11-24-all-163-molecules-of-the-5-um-wt-trna-column-are-four-per-run-files-1344" title="Permanent link">&para;</a></h2>
+<p>This amendment supersedes the 2026-11-16 one, which stays as written. The maintainer has since
+named a fourth unpublished per-run file of the same condition. A read-only check on 2026-11-23
+found:</p>
+<ul>
+<li>The file holds 25 molecules. Read with <code>skiprows=1</code>, as the notebook reads every file, its
+  molecules are blocks 139 to 163 of the column, in order: each block of 400 values is
+  <code>A / (D + A)</code> of the first 400 frames of its molecule, to 1e-6.</li>
+<li>So all 163 molecules of the column are the four per-run files joined in order: 66, 8, 64 and
+  25 molecules. No block is left unmatched.</li>
+</ul>
+<p>The archive still has no trace data for this column (<code>intraFRET_WT+WT_5uM.txt</code> is a copy of the
+13 uM file), and the archive stays the reference: the column's traces keep no weekly test.</p>
+<p><code>tests/test_campos_chavez_5um_runs.py</code> (tier <code>workstation</code>, ADR-0071) now fails unless the files
+mapped with the role <code>wt5_run</code> give all 163 blocks of the column (<code>leading_equal == 163</code>) and no
+block is unmatched. The role <code>wt5_other</code> stays, for the search only. Nothing from the per-run files,
+and no file name or path, is committed (ADR-0083). A corrected file in the archive is the authors'
+action, outside Tether.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+    <div class="md-copyright__highlight">
+      Copyright &copy; 2026 The Tether Authors — GPL-3.0-or-later
+    </div>
+  
+  <div class="md-copyright__highlight">
+    AI tools draft this documentation.
+    <a href="../../ai-use/">How AI tools are used in Tether</a>
+  </div>
+  
+    Made with
+    <a href="https://zensical.org/" target="_blank" rel="noopener">
+      Zensical
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog" role="status" aria-atomic="true">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      
+      
+        
+        
+      <script id="__config" type="application/json">{"annotate":null,"base":"../..","features":["navigation.top","content.code.copy","search.suggest"],"redirect":null,"search":"../../assets/javascripts/workers/search.719e0d91.min.js","tags":null,"translations":{"clipboard.copied":"Copied to clipboard","clipboard.copy":"Copy to clipboard","clipboard.error":"Could not copy to clipboard","search.result.more.one":"1 more on this page","search.result.more.other":"# more on this page","search.result.none":"No matching documents","search.result.one":"1 matching document","search.result.other":"# matching documents","search.result.placeholder":"Type to start searching","search.result.term.missing":"Missing","select.version":"Select version"},"version":{"provider":"mike"}}</script>
+    
+    
+      <script src="../../assets/javascripts/bundle.ef37db6d.min.js"></script>
+      
+      
+    
+  </body>
+</html>

@@ -1,0 +1,3335 @@
+
+
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="A cross-platform single-molecule FRET desktop suite (Mondragón Lab, Northwestern).">
+      
+      
+      
+        <link rel="canonical" href="https://bioedca.github.io/tether/dev/adr/0103-the-project-dependency-graph-and-the-stale-rules/">
+      
+      
+      
+      
+      
+      
+        
+      
+      
+      <link rel="icon" href="../../assets/brand/favicon.svg">
+      <meta name="generator" content="zensical-0.1.4">
+    
+    
+      
+        <title>0103 — The dependency graph of a project and the rules that make a result stale - Tether</title>
+      
+    
+    
+      
+        
+      
+      <link rel="stylesheet" href="../../assets/stylesheets/classic/main.0006804e.min.css">
+      
+        
+          
+        
+        <link rel="stylesheet" href="../../assets/stylesheets/classic/palette.813d4b3f.min.css">
+      
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+    
+    
+      <link rel="stylesheet" href="../../assets/brand/brand.css">
+    
+      <link rel="stylesheet" href="../../stylesheets/site.css">
+    
+    <script>__md_scope=new URL("../..",location),__md_scope.pathname.endsWith("/")||(__md_scope=new URL(__md_scope.pathname+"/",location)),__md_hash=e=>[...e].reduce(((e,t)=>(e<<5)-e+t.charCodeAt(0)),0),__md_get=(e,t=localStorage,_=__md_scope)=>JSON.parse(t.getItem(_.pathname+"."+e)),__md_set=(e,t,_=localStorage,a=__md_scope)=>{try{_.setItem(a.pathname+"."+e,JSON.stringify(t))}catch(e){}},document.documentElement.setAttribute("data-platform",navigator.platform)</script>
+    
+      
+
+    
+    
+  
+  <script type="application/ld+json">{
+  "@context": "https://schema.org",
+  "@type": "SoftwareSourceCode",
+  "name": "Tether",
+  "description": "A cross-platform, provenance-first desktop suite for single-molecule FRET (smFRET) analysis: native movie-to-trace extraction, a trace-to-movie round-trip browser, per-condition machine-assisted curation, photophysical corrections, and HMM idealization via an isolated tMAVEN sidecar. Built for the Mondragón Lab, Northwestern University.",
+  "license": "https://spdx.org/licenses/GPL-3.0-or-later",
+  "codeRepository": "https://github.com/bioedca/tether",
+  "identifier": "https://doi.org/10.5281/zenodo.23306397",
+  "keywords": [
+    "single-molecule FRET",
+    "smFRET",
+    "TIRF microscopy",
+    "trace extraction",
+    "HMM idealization",
+    "provenance",
+    "napari",
+    "PySide6"
+  ],
+  "author": [
+    {
+      "@type": "Person",
+      "name": "Eduardo Campos-Chávez",
+      "@id": "https://orcid.org/0000-0002-6416-5408",
+      "givenName": "Eduardo",
+      "familyName": "Campos-Chávez",
+      "affiliation": {
+        "@type": "Organization",
+        "name": "Mondragón Lab, Northwestern University"
+      }
+    },
+    {
+      "@type": "Person",
+      "name": "Alfonso Mondragón",
+      "@id": "https://orcid.org/0000-0002-0423-6323",
+      "givenName": "Alfonso",
+      "familyName": "Mondragón",
+      "affiliation": {
+        "@type": "Organization",
+        "name": "Mondragón Lab, Northwestern University"
+      }
+    },
+    {
+      "@type": "Organization",
+      "name": "The Tether Authors"
+    }
+  ]
+}</script>
+
+
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="custom" data-md-color-accent="custom">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer" aria-hidden="true"></label>
+    <div data-md-component="skip">
+      <a href="#__skip" class="md-skip">
+        Skip to content
+      </a>
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+      <div data-md-color-scheme="default" data-md-component="outdated" hidden>
+        
+      </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="../.." title="Tether" class="md-header__button md-logo" aria-label="Tether" data-md-component="logo">
+      
+  <img src="../../assets/brand/logo.svg" alt="Tether">
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+      <span class="md-visually-hidden">Navigation</span>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            Tether
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              0103 — The dependency graph of a project and the rules that make a result stale
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="None" data-md-color-scheme="default" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a4 4 0 0 0-4 4 4 4 0 0 0 4 4 4 4 0 0 0 4-4 4 4 0 0 0-4-4m0 10a6 6 0 0 1-6-6 6 6 0 0 1 6-6 6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="None" data-md-color-scheme="slate" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 18c-.89 0-1.74-.2-2.5-.55C11.56 16.5 13 14.42 13 12s-1.44-4.5-3.5-5.45C10.26 6.2 11.11 6 12 6a6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+          <span class="md-visually-hidden">Search</span>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog" aria-label="Search">
+  <button type="button" class="md-search__button">
+    Search
+  </button>
+</div>
+      
+    
+    <div class="md-header__source">
+      
+        <a href="https://github.com/bioedca/tether" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.3.1 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2026 Fonticons, Inc.--><path fill="currentColor" d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    bioedca/tether
+  </div>
+</a>
+      
+    </div>
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="../.." title="Tether" class="md-nav__button md-logo" aria-label="Tether" data-md-component="logo">
+      
+  <img src="../../assets/brand/logo.svg" alt="Tether">
+
+    </a>
+    Tether
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/bioedca/tether" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.3.1 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2026 Fonticons, Inc.--><path fill="currentColor" d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    bioedca/tether
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1" >
+        
+          
+          <label class="md-nav__link" for="__nav_1" id="__nav_1_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Using Tether
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_1_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Using Tether
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Home
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../pipeline/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  How Tether works
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../compatibility/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Does Tether fit my data?
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_1_4" id="__nav_1_4_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Getting started
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_4_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1_4">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Getting started
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Install Tether
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../tutorial/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Tutorial: your first analysis
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../packaging/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Installers &amp; offline bundle
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_1_5" id="__nav_1_5_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  How-to guides
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_5_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1_5">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  How-to guides
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/import-movies/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Import movies and set their channels
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/extract-traces/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Extract traces from a dual-view movie
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/curate-traces/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Curate traces
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/apply-corrections/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Correct for leakage and gamma
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/idealize/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Idealize traces into FRET states
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/analyze/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Draw a histogram, TDP and dwell plots
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/export-results/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Export results
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/share-a-dataset/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Share and deposit a dataset
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/run-a-recipe/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Run a recipe again with no window
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_6" >
+        
+          
+          <label class="md-nav__link" for="__nav_1_6" id="__nav_1_6_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Import
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_6_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1_6">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Import
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../io/legacy-import/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Legacy Deep-LASI import
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_7" >
+        
+          
+          <label class="md-nav__link" for="__nav_1_7" id="__nav_1_7_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Idealization
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_7_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1_7">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Idealization
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../idealize/standalone-tmaven-handoff/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Standalone-tMAVEN hand-off
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_8" >
+        
+          
+          <label class="md-nav__link" for="__nav_1_8" id="__nav_1_8_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Analysis
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_8_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1_8">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Analysis
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../analysis/parity-gallery/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Seven-plot parity gallery
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../analysis/rate-bounds/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Rate constants with error bounds
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../validation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Validation &amp; benchmarks
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_10" >
+        
+          
+          <label class="md-nav__link" for="__nav_1_10" id="__nav_1_10_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Machine learning
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_10_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1_10">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Machine learning
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../ml/deep-classifier/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Deep trace classifier (GPU add-on)
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_11" >
+        
+          
+          <label class="md-nav__link" for="__nav_1_11" id="__nav_1_11_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Reference
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_11_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1_11">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Reference
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../cli/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Command line
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/movie-containers/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Movie containers (TIFF, CZI)
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/exports/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Exports (files, columns, units)
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/parameters/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Analysis parameters
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/tether-format/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Project file format (.tether HDF5 schema)
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/gui-theme/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Application window themes and trace colors
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reproducibility/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Reproducibility & reporting
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_12" >
+        
+          
+          <label class="md-nav__link" for="__nav_1_12" id="__nav_1_12_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  API reference
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_12_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1_12">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  API reference
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Overview
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/io/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.io
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/imaging/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.imaging
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/fret/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.fret
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/idealize/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.idealize
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/ml/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.ml
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/analysis/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.analysis
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/project/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.project
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/services/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.services
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/gui/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.gui
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../glossary/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Glossary
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../troubleshooting/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Troubleshooting
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../citing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Citing
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Project &amp; maintainers
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_2">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Project &amp; maintainers
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../roadmap/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Roadmap
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../stability/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Stability policy
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../privacy/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Privacy policy
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../brand/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Brand
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../maintainers/site-design/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Design of the documentation site
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../ai-use/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  How AI tools are used
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../maintainers/architecture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Architecture overview
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Architecture decisions
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../release/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Releasing (tag-driven pipeline)
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../maintainers/building-installers/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Building the installers
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../maintainers/standalone-tmaven-cross-os-record/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Standalone-tMAVEN cross-OS record
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../maintainers/workstation-runner/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Running the private-data checks
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../maintainers/merge-queue/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  The merge queue
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../maintainers/mutation-testing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Reading the mutation report
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../maintainers/writing-style/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Writing style for documentation
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../maintainers/docstring-style/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Writing docstrings
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../maintainers/ai-use-policy/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  AI-use policy for documentation
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  
+                  <div class="md-sidebar__inner">
+                    
+
+
+<nav class="md-nav md-nav--secondary" aria-label="On this page">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      On this page
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#context-and-problem-statement" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Context and problem statement
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#decision-drivers" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Decision drivers
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#considered-options" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Considered options
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#decision-outcome" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Decision outcome
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Decision outcome">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#1-the-graph-is-a-table-of-record-kinds" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        1. The graph is a table of record kinds
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#2-a-record-is-stale-when-a-recorded-input-identity-differs" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        2. A record is stale when a recorded input identity differs
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#3-what-a-stale-record-permits" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        3. What a stale record permits
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#4-the-identity-of-a-record" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        4. The identity of a record
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#5-the-idealization-rule-of-today-is-three-edges-of-the-graph" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        5. The idealization rule of today is three edges of the graph
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#6-the-store-data-is-additive-and-the-schema-version-does-not-change" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        6. The store data is additive, and the schema version does not change
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#7-where-each-rule-of-the-design-is" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        7. Where each rule of the design is
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#the-nodes" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        The nodes
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#the-edges" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        The edges
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#consequences" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Consequences
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#more-information" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        More information
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                <a id="__skip" tabindex="-1"></a>
+                
+                  
+
+  
+  
+
+
+<!--
+SPDX-FileCopyrightText: 2026 The Tether Authors <bioedca@u.northwestern.edu>
+SPDX-License-Identifier: GPL-3.0-or-later
+-->
+
+<h1 id="0103-the-dependency-graph-of-a-project-and-the-rules-that-make-a-result-stale">0103 — The dependency graph of a project and the rules that make a result stale<a class="headerlink" href="#0103-the-dependency-graph-of-a-project-and-the-rules-that-make-a-result-stale" title="Permanent link">&para;</a></h1>
+<ul>
+<li><strong>Status:</strong> accepted</li>
+<li><strong>Date:</strong> 2026-11-14</li>
+<li><strong>Deciders:</strong> bioedca (issue #893 approved 2026-11-14, track A of the workflow plan #890)</li>
+<li><strong>PRD anchor:</strong> §7.13 (FR-WORKFLOW-6), §5 (data model), §9.1 (load-bearing invariants)</li>
+<li><strong>Milestone:</strong> M14</li>
+</ul>
+<h2 id="context-and-problem-statement">Context and problem statement<a class="headerlink" href="#context-and-problem-statement" title="Permanent link">&para;</a></h2>
+<p>The workflow design of 2026-11-14 (<code>docs/design/</code>, tracking issue #890) gives the stale rules in
+notes. G05 note 03: <em>“Map/geometry edits invalidate extraction and descendants.
+Factor/calibration-window edits invalidate affected corrected data and descendants. Analysis-window
+edits invalidate dependent fits/plots. Membership edits invalidate only affected cohort results.”</em>
+G04 note 04 adds that <em>“stale fits never silently supply current results”</em>. G02 note 04, the
+transitions of G03 and G03 notes 03 and 04 add more events: a new trace generation, a change of the
+calibration evidence, an edit of the analysis windows or the curation, a change of the membership
+of an analysis set.</p>
+<p>Today the store has one stale rule, for idealizations (ADR-0024, ADR-0029). The other rules are not
+written. About twenty issues of #890 make or read the records that these rules connect, so two of
+them could implement two different rules for the same edge.</p>
+<p>Which records depend on which, what event makes each dependent record stale, what a stale record
+still permits, and how is the identity of each record calculated?</p>
+<h2 id="decision-drivers">Decision drivers<a class="headerlink" href="#decision-drivers" title="Permanent link">&para;</a></h2>
+<ul>
+<li><strong>One rule for each edge.</strong> The job and dependency coordinator (#895), the stage readiness of
+  <code>tether status</code> (#896), the correction states (#925) and the analysis sets (#934) must read one
+  table, not each carry their own copy.</li>
+<li><strong>Exactly the dependent results.</strong> FR-WORKFLOW-6: an edit makes stale exactly the results that
+  depend on it. A rule that stales too much (a global project version) contradicts G03 note 04,
+  which keeps the calibration when only the membership changes; a rule that stales too little lets
+  a stale fit supply a current result.</li>
+<li><strong>No change to the idealization rule.</strong> ADR-0024 and ADR-0029 are the tested stale rule of today,
+  with its per-factor scope. The graph must contain it as it is.</li>
+<li><strong>Additive only.</strong> §9.1 and ADR-0005: after M0 the store changes by additive data only.</li>
+<li><strong>Qt-free.</strong> The application, the command line and a recipe see the same rules (§7.11).</li>
+</ul>
+<h2 id="considered-options">Considered options<a class="headerlink" href="#considered-options" title="Permanent link">&para;</a></h2>
+<ul>
+<li><strong>A. One graph of record kinds, with the event, the guard and the diagram block of each edge; a
+  record is stale when an identity that it recorded at creation differs from the current one.</strong></li>
+<li><strong>B. A rule in each feature</strong>, written where the feature is made (the state of today).</li>
+<li><strong>C. One project version counter</strong>: any edit makes every result made before it stale.</li>
+<li><strong>D. Stored marks only</strong>: an edit writes a mark on each dependent record, and nothing computes
+  the marks again.</li>
+</ul>
+<h2 id="decision-outcome">Decision outcome<a class="headerlink" href="#decision-outcome" title="Permanent link">&para;</a></h2>
+<p>Chosen option: <strong>A</strong>.</p>
+<p>B is the problem that this record exists to remove. C is simple but wrong: a membership edit would
+stale the calibration, against G03 note 04 and FR-WORKFLOW-6, and an unrelated γ-median shift would
+stale every idealization, which ADR-0029 rejected for the same reason. D loses a mark when a write
+stops between the edit and the mark, and it disagrees with the idealization rule of today, which
+computes staleness again from the store each time.</p>
+<h3 id="1-the-graph-is-a-table-of-record-kinds">1. The graph is a table of record kinds<a class="headerlink" href="#1-the-graph-is-a-table-of-record-kinds" title="Permanent link">&para;</a></h3>
+<p>A node is a <em>kind</em> of record, an <em>instance</em> is one record, and an edge says that a downstream record
+is made from an upstream one. The graph has fifteen nodes and twenty-nine edges, below. It is a
+directed graph with no cycle. The Qt-free copy of the same table is
+<code>src/tether/project/dependency_graph.py</code> (<code>NODES</code>, <code>EDGES</code>). <code>descendants()</code> gives the transitive
+closure, and <code>marked_by()</code> gives what one edit marks before a new version is made (decision 2). <code>tests/test_dependency_graph.py</code> asserts that the two tables of this record and the module
+agree cell by cell; a change to one is a change to the other, in the same pull request.</p>
+<p>The issue lists fourteen nodes. This record adds <strong>analysis windows</strong> as a node of its own, because
+G03 note 03 makes it a separate thing from the calibration windows and G05 note 03 gives its edit a
+rule of its own; without the node, the rule “an analysis-window edit stales γ only if the estimator's
+inputs changed” has no edge to sit on.</p>
+<h3 id="2-a-record-is-stale-when-a-recorded-input-identity-differs">2. A record is stale when a recorded input identity differs<a class="headerlink" href="#2-a-record-is-stale-when-a-recorded-input-identity-differs" title="Permanent link">&para;</a></h3>
+<p>Each downstream record records, when it is made, the identity of each direct upstream instance that
+it was made from. The record is <strong>stale</strong> when one of those identities differs from the current
+identity of that upstream instance, and the descendants of a stale record are stale too, with the
+one stop of the next paragraph.</p>
+<p><strong>A Fit is compared by content.</strong> <code>CONTENT_COMPARED</code> holds one node, <strong>Fit</strong>: it is stale only when
+its <code>input_provenance_hash</code> differs, that is, when the input traces, the window bounds or the
+effective α and γ changed (decision 5). A mark on an upstream record whose content did not change
+does not reach it. So the mark of an edit reaches a fit only by an edge from the edited record
+itself, and <code>marked_by(key)</code> is the closure with that stop. A stale factor version, for example,
+marks the corrected data made from it, and corrected analysis on that data is disabled (decision 3),
+but the fit stays current until a new correction version changes its effective α or γ (edge 21).</p>
+<ul>
+<li>The <strong>event</strong> of an edge is the edit that changes the upstream identity. A <strong>guarded</strong> edge applies
+  only when its guard holds; the owner of the downstream record evaluates the guard (for example,
+  the γ estimator of #928 says whether its inputs changed). <code>descendants(key, follow_guarded=False)</code>
+  gives what an edit always stales, and the default gives what it can stale.</li>
+<li>The <strong>scope</strong> of a mark is the instances that recorded the changed instance, never every instance
+  of the node kind. An α change stales the corrections of its condition only; a membership edit
+  stales the fits of that one set only; a γ-median shift stales only the molecules that use the
+  fallback (ADR-0029).</li>
+<li>The comparison is the authority. A stored mark (#895) is a cache that can be calculated again from
+  the recorded identities; when the two differ, the comparison wins.</li>
+</ul>
+<h3 id="3-what-a-stale-record-permits">3. What a stale record permits<a class="headerlink" href="#3-what-a-stale-record-permits" title="Permanent link">&para;</a></h3>
+<p>For every node: a stale record <strong>stays readable and keeps its mark</strong>; it <strong>never supplies a current
+result</strong>; <strong>nothing is deleted</strong>. The last column of the node table adds what a stale record of
+each kind still permits. A historical result keeps the inputs that it was made from (G03 note 04),
+and the mark says why it is no longer current.</p>
+<h3 id="4-the-identity-of-a-record">4. The identity of a record<a class="headerlink" href="#4-the-identity-of-a-record" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Kind</th>
+<th>Rule</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>content hash</td>
+<td>SHA-256 over a canonical encoding of the record: a domain prefix with a version (<code>tether-&lt;node key&gt;-v1</code>, as <code>tether-idealization-provenance-v2</code> does today), JSON objects with sorted keys, floats as <code>float.hex</code> with explicit <code>nan</code> and <code>inf</code> tokens (<code>_canonical_float</code>). Two equal records get one identity on all three operating systems.</td>
+</tr>
+<tr>
+<td>version counter</td>
+<td>A counter that starts at 1 in its scope (a project, a condition, an analysis set), goes only up and is never reused. A frozen version is never edited: a change makes a new version. A version also records the content hash of what it froze, so that two copies of a project can be compared.</td>
+</tr>
+<tr>
+<td>external id</td>
+<td>The id that an external system assigns (Zenodo), stored as it is given and bound to the content hash of the manifest.</td>
+</tr>
+</tbody>
+</table>
+<p><strong>The stamps that exist stay as they are.</strong> A new identity uses an existing stamp as the identity
+(<code>/movies.sha256</code> for a source movie, <code>calibration_id</code> for a map) or folds it in as an input
+(<code>input_trace_hash</code>, <code>input_provenance_hash</code>). No existing stamp gets a new meaning, and no existing
+hash is calculated in a new way. The column <em>Existing stamp</em> of the node table names each one.</p>
+<h3 id="5-the-idealization-rule-of-today-is-three-edges-of-the-graph">5. The idealization rule of today is three edges of the graph<a class="headerlink" href="#5-the-idealization-rule-of-today-is-three-edges-of-the-graph" title="Permanent link">&para;</a></h3>
+<p><code>stale_molecule_keys</code> (<code>src/tether/project/idealize.py</code>) calculates the <code>input_provenance_hash</code> of
+each fitted molecule again from the current <code>/traces</code> and <code>/molecules</code> and compares it with the hash
+in <code>/idealization/{model}</code>. The three inputs of that hash are the upstream identities of three edges
+into <strong>Fit</strong>:</p>
+<ul>
+<li>the input-trace identity (<code>input_trace_hash</code>) is the <strong>trace generation</strong>, edge 10;</li>
+<li>the window bounds <code>(pre, post)</code> are the <strong>analysis windows</strong>, edge 18;</li>
+<li>the effective applied α and γ, with apparent E folded in as α = 0 and γ = 1, are the <strong>correction
+  version</strong>, edge 21.</li>
+</ul>
+<p>The graph has no edge from <strong>Curation labels</strong> into <strong>Fit</strong>, so a label edit does not make a
+project-level idealization stale, as today. A label edit of a γ contributor does mark the factor
+version (edge 11) and the corrected data after it (edge 19), but <strong>Fit</strong> is in <code>CONTENT_COMPARED</code>
+(decision 2), so that mark stops before the fit: <code>marked_by("curation_labels")</code> holds no fit. The
+fit becomes stale only when a new correction version changes its effective γ, which is edge 21 and
+a change of an input that the hash compares. The per-factor scope of ADR-0029 is the instance scope
+of decision 2. The analysis functions that leave stale molecules out unless <code>include_stale</code> is set
+(<code>tether.analysis.dwell</code>, <code>state_number</code>, <code>transition_prob</code>) are decision 3. <strong>This record changes no
+code of that rule</strong>, and the test asserts the three edges, the missing fourth, and the label-edit closure.</p>
+<h3 id="6-the-store-data-is-additive-and-the-schema-version-does-not-change">6. The store data is additive, and the schema version does not change<a class="headerlink" href="#6-the-store-data-is-additive-and-the-schema-version-does-not-change" title="Permanent link">&para;</a></h3>
+<p>This record adds no store structure. The records that the graph needs are written by the issues
+that make them, each as additive data in its own pull request: the source registry (#912), trace
+generations (#921), the α record, the γ evidence, calibration windows and factor versions
+(#926 to #929), the correction states (#925), analysis-set versions (#934), result snapshots
+(#943), the package manifest (#951), the deposit record (#957), and the recorded input identities
+and stale marks (#895).</p>
+<p><strong>Schema version: no change.</strong> <code>SCHEMA_VERSION</code> stays <strong>1</strong>. ADR-0005 and the <code>schema-guard</code> gate
+accept an additive change with no bump; a pull request that would remove, rename or retype a frozen
+field writes its own ADR and bumps the version, as §12.6 requires. This pull request does not change
+<code>schema/schema_frozen.json</code>, and <code>scripts/dump_schema.py --check</code> passes on it.</p>
+<h3 id="7-where-each-rule-of-the-design-is">7. Where each rule of the design is<a class="headerlink" href="#7-where-each-rule-of-the-design-is" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Rule of the design</th>
+<th>Edges</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>G05 note 03, <em>Map/geometry edits invalidate extraction and descendants</em></td>
+<td>3, 4, then the descendants of <strong>Trace generation</strong>; a fit when the new generation exists (edge 10, decision 2)</td>
+</tr>
+<tr>
+<td>G05 note 03, <em>Factor/calibration-window edits invalidate affected corrected data and descendants</em></td>
+<td>14, 19, then the descendants of <strong>Correction version</strong>; a fit when the new correction version exists (edge 21, decision 2)</td>
+</tr>
+<tr>
+<td>G05 note 03, <em>Analysis-window edits invalidate dependent fits/plots</em></td>
+<td>16, 17, 18 (and 15, guarded)</td>
+</tr>
+<tr>
+<td>G05 note 03, <em>Membership edits invalidate only affected cohort results</em></td>
+<td>23, 24; <strong>Analysis-set version</strong> has no edge back to the calibration</td>
+</tr>
+<tr>
+<td>G03 <em>calibration evidence changes</em></td>
+<td>7, 14, 20</td>
+</tr>
+<tr>
+<td>G03 <em>factor / contributor evidence changes</em></td>
+<td>11, 19</td>
+</tr>
+<tr>
+<td>G03 <em>edit analysis windows / curation</em></td>
+<td>12, 16</td>
+</tr>
+<tr>
+<td>G04 <em>Membership changed</em></td>
+<td>23</td>
+</tr>
+<tr>
+<td>G02 note 04, a new generation, label and fit reconciliation</td>
+<td>5, 6, 8, 10</td>
+</tr>
+<tr>
+<td>G04 note 04, <em>stale fits never silently supply current results</em></td>
+<td>25 and decision 3</td>
+</tr>
+</tbody>
+</table>
+<h3 id="the-nodes">The nodes<a class="headerlink" href="#the-nodes" title="Permanent link">&para;</a></h3>
+<!-- graph:nodes start -->
+<table>
+<thead>
+<tr>
+<th>Key</th>
+<th>Node</th>
+<th>Diagram block</th>
+<th>Identity kind</th>
+<th>Identity</th>
+<th>Existing stamp</th>
+<th>When stale, it still permits</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>source_movie</code></td>
+<td>Source movie</td>
+<td>G02 “Immutable source registry”; G05 “Raw / prepared movies”</td>
+<td>content hash</td>
+<td>SHA-256 of the file bytes</td>
+<td><code>/movies.sha256</code>; <code>molecule_key</code> is built on it</td>
+<td>Root: no upstream event makes it stale. A file whose bytes change is a different source: the registry shows the registered one as missing.</td>
+</tr>
+<tr>
+<td><code>geometry_recipe</code></td>
+<td>Geometry recipe</td>
+<td>G02 “Pair channels; assign D/A”</td>
+<td>content hash</td>
+<td>SHA-256 of the canonical recipe: channel roles, the per-channel convert, crop, rotate, flip and translate steps, and the adapter with its version</td>
+<td>the crop, rotation and flip fields of <code>/movies</code></td>
+<td>Root: no upstream event makes it stale. An edit makes a new recipe, and the old recipe stays in the registry.</td>
+</tr>
+<tr>
+<td><code>map</code></td>
+<td>Map</td>
+<td>G02 “Separate reusable map file”</td>
+<td>content hash</td>
+<td>SHA-256 of the map file: source ids, geometry, transform, projection settings and quality record</td>
+<td><code>/movies.calibration_id</code> and <code>/calibration/&lt;calibration_id&gt;</code></td>
+<td>Readable with its quality record. It is not applied to a new extraction until the reuse check passes again.</td>
+</tr>
+<tr>
+<td><code>trace_generation</code></td>
+<td>Trace generation</td>
+<td>G02 “New trace generation”</td>
+<td>version counter</td>
+<td>A counter per project; the generation records the identities of the sources, the recipe and the map that made it</td>
+<td><code>input_trace_hash</code> of each molecule (ADR-0024)</td>
+<td>The old generation stays readable. Its labels and analysis windows are carried to the new generation; no new fit or correction uses it as current.</td>
+</tr>
+<tr>
+<td><code>curation_labels</code></td>
+<td>Curation labels</td>
+<td>G03 “APPARENT_REVIEW”</td>
+<td>content hash</td>
+<td>SHA-256 of the curation label and the category of each molecule</td>
+<td><code>/molecules.curation_label</code> and the <code>/labels</code> log (ADR-0023)</td>
+<td>Readable and editable with the mark “carried” on the new generation, until the user reconciles them.</td>
+</tr>
+<tr>
+<td><code>analysis_windows</code></td>
+<td>Analysis windows</td>
+<td>G03 note 03; G03 “CORRECTED_REVIEW”</td>
+<td>content hash</td>
+<td>The (pre, post) frame bounds of each molecule</td>
+<td><code>/molecules.analysis_window</code>, folded into <code>input_provenance_hash</code> (ADR-0029)</td>
+<td>Readable and editable with the mark “carried” on the new generation, until the user reconciles them.</td>
+</tr>
+<tr>
+<td><code>calibration_windows</code></td>
+<td>Calibration windows</td>
+<td>G03 note 03</td>
+<td>content hash</td>
+<td>SHA-256 of the step window of each γ contributor</td>
+<td>none; <code>/molecules.bleach_frames</code> is the detected boundary, not a window</td>
+<td>Root: no upstream event makes it stale.</td>
+</tr>
+<tr>
+<td><code>factor_version</code></td>
+<td>Bleedthrough factor and gamma version</td>
+<td>G03 “CALIBRATION_APPROVED”; G05 “Factor versions + contributor evidence”</td>
+<td>version counter</td>
+<td>A counter per condition; the version also records the SHA-256 of the factors and of the contributor evidence frozen at approval</td>
+<td>the effective applied <code>/molecules.alpha</code>, <code>/molecules.gamma</code> and <code>/molecules.correction_method</code> (ADR-0029)</td>
+<td>Readable with its evidence (CALIBRATION_STALE). It is not applied as a new correction version.</td>
+</tr>
+<tr>
+<td><code>correction_version</code></td>
+<td>Correction version</td>
+<td>G03 “apply correction version”</td>
+<td>version counter</td>
+<td>A counter per project; the version records its trace generation and its factor version</td>
+<td>the effective α and γ folded into <code>input_provenance_hash</code> (ADR-0029)</td>
+<td>Corrected data stays readable with the mark. Corrected analysis on it is disabled; apparent E stays available.</td>
+</tr>
+<tr>
+<td><code>review_snapshot</code></td>
+<td>Review snapshot</td>
+<td>G03 “ANALYSIS_READY”</td>
+<td>content hash</td>
+<td>SHA-256 of the correction version and of the label, analysis window and bleach frames of each molecule</td>
+<td>none</td>
+<td>Readable. The project leaves ANALYSIS_READY; no corrected analysis set is frozen on it.</td>
+</tr>
+<tr>
+<td><code>analysis_set_version</code></td>
+<td>Analysis-set version</td>
+<td>G04 “Frozen analysis-set version”</td>
+<td>version counter</td>
+<td>A counter per analysis set; the version records the SHA-256 of its frozen definition</td>
+<td>none</td>
+<td>Readable and frozen. A new version is frozen for new fits.</td>
+</tr>
+<tr>
+<td><code>fit</code></td>
+<td>Fit</td>
+<td>G04 “Run model jobs in background”</td>
+<td>content hash</td>
+<td>SHA-256 of its input, family, K and effective settings, plus the <code>input_provenance_hash</code> of each molecule</td>
+<td>the per-molecule <code>input_hashes</code> of <code>/idealization/{model}</code> (ADR-0024, ADR-0029)</td>
+<td>Viewable with the mark. It is left out of the TDP, dwell and plot results unless the user asks to include stale fits; it is never the current result of an active fit.</td>
+</tr>
+<tr>
+<td><code>result_snapshot</code></td>
+<td>Result snapshot</td>
+<td>G04 “Versioned result snapshot”</td>
+<td>version counter</td>
+<td>A counter per project; the snapshot records the SHA-256 of its lineage: the analysis-set version, the active fit and the plot recipe</td>
+<td>the export provenance sidecar: <code>app_version</code>, <code>created_utc</code>, <code>parameters</code></td>
+<td>A historical result: readable with its original inputs, never shown as current.</td>
+</tr>
+<tr>
+<td><code>package_manifest</code></td>
+<td>Package manifest</td>
+<td>G06 “Portable package manifest”</td>
+<td>content hash</td>
+<td>SHA-256 of the manifest: relative paths, the SHA-256 of each file, and the lineage</td>
+<td>none</td>
+<td>Readable. It is not uploaded until it is built again.</td>
+</tr>
+<tr>
+<td><code>deposit_record</code></td>
+<td>Deposit record</td>
+<td>G06 “Save DOI + record version”</td>
+<td>external id</td>
+<td>The Zenodo deposit id, record id, record version and DOI, bound to the manifest hash</td>
+<td>none</td>
+<td>A published record stays a valid record of its version. A draft is bound to the new manifest before upload; a new publication is a new record version.</td>
+</tr>
+</tbody>
+</table>
+<!-- graph:nodes end -->
+
+<h3 id="the-edges">The edges<a class="headerlink" href="#the-edges" title="Permanent link">&para;</a></h3>
+<p>A dash in the <em>Guard</em> column means that the edge always applies.</p>
+<!-- graph:edges start -->
+<table>
+<thead>
+<tr>
+<th style="text-align: right;">#</th>
+<th>Upstream</th>
+<th>Downstream</th>
+<th>Event that makes the downstream stale</th>
+<th>Guard</th>
+<th>Diagram block</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: right;">1</td>
+<td><code>source_movie</code></td>
+<td><code>trace_generation</code></td>
+<td>Source change: the bytes no longer match the registered SHA-256</td>
+<td>—</td>
+<td>G02 “Immutable source registry”; G05 “Read source pixels”</td>
+</tr>
+<tr>
+<td style="text-align: right;">2</td>
+<td><code>geometry_recipe</code></td>
+<td><code>map</code></td>
+<td>Geometry edit</td>
+<td>only when the map no longer matches the channel geometry</td>
+<td>G02 “Saved map matches channel geometry?”; G02 note 02</td>
+</tr>
+<tr>
+<td style="text-align: right;">3</td>
+<td><code>geometry_recipe</code></td>
+<td><code>trace_generation</code></td>
+<td>Geometry edit</td>
+<td>—</td>
+<td>G05 note 03; G02 note 04</td>
+</tr>
+<tr>
+<td style="text-align: right;">4</td>
+<td><code>map</code></td>
+<td><code>trace_generation</code></td>
+<td>Map edit</td>
+<td>—</td>
+<td>G05 note 03; G02 note 04</td>
+</tr>
+<tr>
+<td style="text-align: right;">5</td>
+<td><code>trace_generation</code></td>
+<td><code>curation_labels</code></td>
+<td>New trace generation: labels are carried by <code>molecule_key</code></td>
+<td>—</td>
+<td>G02 note 04</td>
+</tr>
+<tr>
+<td style="text-align: right;">6</td>
+<td><code>trace_generation</code></td>
+<td><code>analysis_windows</code></td>
+<td>New trace generation: windows are carried by <code>molecule_key</code></td>
+<td>—</td>
+<td>G02 note 04</td>
+</tr>
+<tr>
+<td style="text-align: right;">7</td>
+<td><code>trace_generation</code></td>
+<td><code>factor_version</code></td>
+<td>New trace generation: calibration evidence changes</td>
+<td>only when the intensities of an α or γ contributor change</td>
+<td>G03 “calibration evidence changes”</td>
+</tr>
+<tr>
+<td style="text-align: right;">8</td>
+<td><code>trace_generation</code></td>
+<td><code>correction_version</code></td>
+<td>New trace generation</td>
+<td>—</td>
+<td>G02 note 04</td>
+</tr>
+<tr>
+<td style="text-align: right;">9</td>
+<td><code>trace_generation</code></td>
+<td><code>analysis_set_version</code></td>
+<td>New trace generation of a member movie</td>
+<td>—</td>
+<td>G04 “Frozen analysis-set version”</td>
+</tr>
+<tr>
+<td style="text-align: right;">10</td>
+<td><code>trace_generation</code></td>
+<td><code>fit</code></td>
+<td>New trace generation: the input-trace identity changes</td>
+<td>—</td>
+<td>G02 note 04</td>
+</tr>
+<tr>
+<td style="text-align: right;">11</td>
+<td><code>curation_labels</code></td>
+<td><code>factor_version</code></td>
+<td>Curation edit: factor / contributor evidence changes</td>
+<td>only when the label of a γ contributor changes</td>
+<td>G03 “factor / contributor evidence changes”</td>
+</tr>
+<tr>
+<td style="text-align: right;">12</td>
+<td><code>curation_labels</code></td>
+<td><code>review_snapshot</code></td>
+<td>Curation edit: edit analysis windows / curation</td>
+<td>—</td>
+<td>G03 “edit analysis windows / curation”</td>
+</tr>
+<tr>
+<td style="text-align: right;">13</td>
+<td><code>curation_labels</code></td>
+<td><code>analysis_set_version</code></td>
+<td>Curation edit of a member molecule</td>
+<td>only when it changes the result of the molecule filter of the set</td>
+<td>G04 “Corrections + review current for selection?”</td>
+</tr>
+<tr>
+<td style="text-align: right;">14</td>
+<td><code>calibration_windows</code></td>
+<td><code>factor_version</code></td>
+<td>Calibration-window edit: calibration evidence changes</td>
+<td>—</td>
+<td>G05 note 03; G03 note 03</td>
+</tr>
+<tr>
+<td style="text-align: right;">15</td>
+<td><code>analysis_windows</code></td>
+<td><code>factor_version</code></td>
+<td>Analysis-window edit</td>
+<td>only when the inputs of the γ estimator change</td>
+<td>G03 note 03</td>
+</tr>
+<tr>
+<td style="text-align: right;">16</td>
+<td><code>analysis_windows</code></td>
+<td><code>review_snapshot</code></td>
+<td>Analysis-window edit: edit analysis windows / curation</td>
+<td>—</td>
+<td>G03 “edit analysis windows / curation”</td>
+</tr>
+<tr>
+<td style="text-align: right;">17</td>
+<td><code>analysis_windows</code></td>
+<td><code>analysis_set_version</code></td>
+<td>Analysis-window edit of a member molecule</td>
+<td>—</td>
+<td>G05 note 03</td>
+</tr>
+<tr>
+<td style="text-align: right;">18</td>
+<td><code>analysis_windows</code></td>
+<td><code>fit</code></td>
+<td>Analysis-window edit</td>
+<td>—</td>
+<td>G05 note 03; G03 note 03</td>
+</tr>
+<tr>
+<td style="text-align: right;">19</td>
+<td><code>factor_version</code></td>
+<td><code>correction_version</code></td>
+<td>Factor edit: factor / contributor evidence changes</td>
+<td>—</td>
+<td>G05 note 03; G03 “factor / contributor evidence changes”</td>
+</tr>
+<tr>
+<td style="text-align: right;">20</td>
+<td><code>correction_version</code></td>
+<td><code>review_snapshot</code></td>
+<td>New correction version: calibration evidence changes</td>
+<td>—</td>
+<td>G03 “calibration evidence changes”; G03 “finish review [all dependencies current]”</td>
+</tr>
+<tr>
+<td style="text-align: right;">21</td>
+<td><code>correction_version</code></td>
+<td><code>fit</code></td>
+<td>New correction version: the effective α or γ of a molecule changes</td>
+<td>—</td>
+<td>G05 note 03</td>
+</tr>
+<tr>
+<td style="text-align: right;">22</td>
+<td><code>review_snapshot</code></td>
+<td><code>analysis_set_version</code></td>
+<td>New review snapshot of a member project</td>
+<td>only for an analysis set in corrected E</td>
+<td>G04 “Corrections + review current for selection?”</td>
+</tr>
+<tr>
+<td style="text-align: right;">23</td>
+<td><code>analysis_set_version</code></td>
+<td><code>fit</code></td>
+<td>Membership edit: Membership changed</td>
+<td>—</td>
+<td>G04 “Membership changed”; G05 note 03; G03 note 04</td>
+</tr>
+<tr>
+<td style="text-align: right;">24</td>
+<td><code>analysis_set_version</code></td>
+<td><code>result_snapshot</code></td>
+<td>New analysis-set version</td>
+<td>—</td>
+<td>G04 “Lineage to exact data and active fit”; G03 note 04</td>
+</tr>
+<tr>
+<td style="text-align: right;">25</td>
+<td><code>fit</code></td>
+<td><code>result_snapshot</code></td>
+<td>The active fit changes or goes stale</td>
+<td>—</td>
+<td>G04 note 04</td>
+</tr>
+<tr>
+<td style="text-align: right;">26</td>
+<td><code>source_movie</code></td>
+<td><code>package_manifest</code></td>
+<td>Source change or a missing source</td>
+<td>—</td>
+<td>G06 “All sources available and verified?”; G06 note 01</td>
+</tr>
+<tr>
+<td style="text-align: right;">27</td>
+<td><code>map</code></td>
+<td><code>package_manifest</code></td>
+<td>Map edit</td>
+<td>—</td>
+<td>G06 note 01</td>
+</tr>
+<tr>
+<td style="text-align: right;">28</td>
+<td><code>result_snapshot</code></td>
+<td><code>package_manifest</code></td>
+<td>New result snapshot</td>
+<td>—</td>
+<td>G06 note 04</td>
+</tr>
+<tr>
+<td style="text-align: right;">29</td>
+<td><code>package_manifest</code></td>
+<td><code>deposit_record</code></td>
+<td>Manifest change</td>
+<td>—</td>
+<td>G06 “Bind deposit ID to manifest”; G06 note 04</td>
+</tr>
+</tbody>
+</table>
+<!-- graph:edges end -->
+
+<h3 id="consequences">Consequences<a class="headerlink" href="#consequences" title="Permanent link">&para;</a></h3>
+<ul>
+<li>Good: one rule for each edge, in one table that the code reads. #895 sets marks, #896 reports
+  readiness and #925 moves the correction states from the same edges.</li>
+<li>Good: the rule of today for idealizations is part of the graph with no change, so its tests stay
+  the proof of that part.</li>
+<li>Good: a membership edit never touches the calibration, and an analysis-window edit stales γ only
+  through a guarded edge, as G03 notes 03 and 04 require.</li>
+<li>Trade-off: each downstream record must record the identities of its direct inputs. That is a small
+  additive field in each new record, and each implementing issue carries it.</li>
+<li>Trade-off: the guards are judgements of the owner of the downstream record. The table names them,
+  and the code that evaluates each one belongs to that owner's issue.</li>
+<li>Follow-up: <code>tests/test_dependency_graph.py</code> keeps this record and the module equal, checks that
+  the graph has no cycle, and checks each rule of decision 7 on the closure.</li>
+</ul>
+<h2 id="more-information">More information<a class="headerlink" href="#more-information" title="Permanent link">&para;</a></h2>
+<ul>
+<li>Workflow design: <a href="https://github.com/bioedca/tether/tree/main/docs/design"><code>docs/design/</code></a>
+  (diagrams G02 to G06; the notes are in the maintainer's PDF, and the PRD §7.13 FR-WORKFLOW-6 carries
+  the rules). Plan: <a href="https://github.com/bioedca/tether/issues/890">#890</a>.</li>
+<li>PRD §7.1 (trace generations, card C5), §7.2 (correction states), §7.4 (active fit), §7.7
+  (analysis sets, result snapshots), §7.13 FR-WORKFLOW-6, §7.14 FR-DEPOSIT.</li>
+<li>The stale rule of today: <a href="../0024-idealization-store-layout-staleness-and-nstates/">ADR-0024</a>,
+  <a href="../0029-idealization-correction-provenance-hash-and-per-factor-staleness/">ADR-0029</a>. The schema
+  freeze: <a href="../0005-m0-schema-freeze/">ADR-0005</a>. The label log:
+  <a href="../0023-curation-label-codec-and-labels-log/">ADR-0023</a>. One experiment is one project:
+  <a href="../0068-a-project-holds-one-experiment/">ADR-0068</a>.</li>
+<li>Users of the table: #895 (coordinator and marks), #896 (<code>tether status</code>), #925 (correction
+  states), #934 (analysis sets), #373 and #375 (the plot builder).</li>
+</ul>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+    <div class="md-copyright__highlight">
+      Copyright &copy; 2026 The Tether Authors — GPL-3.0-or-later
+    </div>
+  
+  <div class="md-copyright__highlight">
+    AI tools draft this documentation.
+    <a href="../../ai-use/">How AI tools are used in Tether</a>
+  </div>
+  
+    Made with
+    <a href="https://zensical.org/" target="_blank" rel="noopener">
+      Zensical
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog" role="status" aria-atomic="true">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      
+      
+        
+        
+      <script id="__config" type="application/json">{"annotate":null,"base":"../..","features":["navigation.top","content.code.copy","search.suggest"],"redirect":null,"search":"../../assets/javascripts/workers/search.719e0d91.min.js","tags":null,"translations":{"clipboard.copied":"Copied to clipboard","clipboard.copy":"Copy to clipboard","clipboard.error":"Could not copy to clipboard","search.result.more.one":"1 more on this page","search.result.more.other":"# more on this page","search.result.none":"No matching documents","search.result.one":"1 matching document","search.result.other":"# matching documents","search.result.placeholder":"Type to start searching","search.result.term.missing":"Missing","select.version":"Select version"},"version":{"provider":"mike"}}</script>
+    
+    
+      <script src="../../assets/javascripts/bundle.ef37db6d.min.js"></script>
+      
+      
+    
+  </body>
+</html>

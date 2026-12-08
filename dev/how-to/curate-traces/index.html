@@ -1,0 +1,3546 @@
+
+
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Look at each extracted trace in the Tether application window and mark the molecule accepted or rejected for your analysis.">
+      
+      
+      
+        <link rel="canonical" href="https://bioedca.github.io/tether/dev/how-to/curate-traces/">
+      
+      
+      
+      
+        <link rel="prev" href="../extract-traces/">
+      
+      
+        <link rel="next" href="../apply-corrections/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../../assets/brand/favicon.svg">
+      <meta name="generator" content="zensical-0.1.4">
+    
+    
+      
+        <title>Curate traces - Tether</title>
+      
+    
+    
+      
+        
+      
+      <link rel="stylesheet" href="../../assets/stylesheets/classic/main.0006804e.min.css">
+      
+        
+          
+        
+        <link rel="stylesheet" href="../../assets/stylesheets/classic/palette.813d4b3f.min.css">
+      
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+    
+    
+      <link rel="stylesheet" href="../../assets/brand/brand.css">
+    
+      <link rel="stylesheet" href="../../stylesheets/site.css">
+    
+    <script>__md_scope=new URL("../..",location),__md_scope.pathname.endsWith("/")||(__md_scope=new URL(__md_scope.pathname+"/",location)),__md_hash=e=>[...e].reduce(((e,t)=>(e<<5)-e+t.charCodeAt(0)),0),__md_get=(e,t=localStorage,_=__md_scope)=>JSON.parse(t.getItem(_.pathname+"."+e)),__md_set=(e,t,_=localStorage,a=__md_scope)=>{try{_.setItem(a.pathname+"."+e,JSON.stringify(t))}catch(e){}},document.documentElement.setAttribute("data-platform",navigator.platform)</script>
+    
+      
+
+    
+    
+  
+  <script type="application/ld+json">{
+  "@context": "https://schema.org",
+  "@type": "SoftwareSourceCode",
+  "name": "Tether",
+  "description": "A cross-platform, provenance-first desktop suite for single-molecule FRET (smFRET) analysis: native movie-to-trace extraction, a trace-to-movie round-trip browser, per-condition machine-assisted curation, photophysical corrections, and HMM idealization via an isolated tMAVEN sidecar. Built for the Mondragón Lab, Northwestern University.",
+  "license": "https://spdx.org/licenses/GPL-3.0-or-later",
+  "codeRepository": "https://github.com/bioedca/tether",
+  "identifier": "https://doi.org/10.5281/zenodo.23306397",
+  "keywords": [
+    "single-molecule FRET",
+    "smFRET",
+    "TIRF microscopy",
+    "trace extraction",
+    "HMM idealization",
+    "provenance",
+    "napari",
+    "PySide6"
+  ],
+  "author": [
+    {
+      "@type": "Person",
+      "name": "Eduardo Campos-Chávez",
+      "@id": "https://orcid.org/0000-0002-6416-5408",
+      "givenName": "Eduardo",
+      "familyName": "Campos-Chávez",
+      "affiliation": {
+        "@type": "Organization",
+        "name": "Mondragón Lab, Northwestern University"
+      }
+    },
+    {
+      "@type": "Person",
+      "name": "Alfonso Mondragón",
+      "@id": "https://orcid.org/0000-0002-0423-6323",
+      "givenName": "Alfonso",
+      "familyName": "Mondragón",
+      "affiliation": {
+        "@type": "Organization",
+        "name": "Mondragón Lab, Northwestern University"
+      }
+    },
+    {
+      "@type": "Organization",
+      "name": "The Tether Authors"
+    }
+  ]
+}</script>
+
+
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="custom" data-md-color-accent="custom">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer" aria-hidden="true"></label>
+    <div data-md-component="skip">
+      <a href="#__skip" class="md-skip">
+        Skip to content
+      </a>
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+      <div data-md-color-scheme="default" data-md-component="outdated" hidden>
+        
+      </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="../.." title="Tether" class="md-header__button md-logo" aria-label="Tether" data-md-component="logo">
+      
+  <img src="../../assets/brand/logo.svg" alt="Tether">
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+      <span class="md-visually-hidden">Navigation</span>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            Tether
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Curate traces
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="None" data-md-color-scheme="default" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a4 4 0 0 0-4 4 4 4 0 0 0 4 4 4 4 0 0 0 4-4 4 4 0 0 0-4-4m0 10a6 6 0 0 1-6-6 6 6 0 0 1 6-6 6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="None" data-md-color-scheme="slate" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 18c-.89 0-1.74-.2-2.5-.55C11.56 16.5 13 14.42 13 12s-1.44-4.5-3.5-5.45C10.26 6.2 11.11 6 12 6a6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+          <span class="md-visually-hidden">Search</span>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog" aria-label="Search">
+  <button type="button" class="md-search__button">
+    Search
+  </button>
+</div>
+      
+    
+    <div class="md-header__source">
+      
+        <a href="https://github.com/bioedca/tether" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.3.1 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2026 Fonticons, Inc.--><path fill="currentColor" d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    bioedca/tether
+  </div>
+</a>
+      
+    </div>
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="../.." title="Tether" class="md-nav__button md-logo" aria-label="Tether" data-md-component="logo">
+      
+  <img src="../../assets/brand/logo.svg" alt="Tether">
+
+    </a>
+    Tether
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/bioedca/tether" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.3.1 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2026 Fonticons, Inc.--><path fill="currentColor" d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    bioedca/tether
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_1" id="__nav_1_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Using Tether
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_1_label" aria-expanded="true">
+            <label class="md-nav__title" for="__nav_1">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Using Tether
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Home
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../pipeline/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  How Tether works
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../compatibility/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Does Tether fit my data?
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_1_4" id="__nav_1_4_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Getting started
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_4_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1_4">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Getting started
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Install Tether
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../tutorial/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Tutorial: your first analysis
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../packaging/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Installers &amp; offline bundle
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+    
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_5" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_1_5" id="__nav_1_5_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  How-to guides
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_5_label" aria-expanded="true">
+            <label class="md-nav__title" for="__nav_1_5">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  How-to guides
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../import-movies/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Import movies and set their channels
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../extract-traces/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Extract traces from a dual-view movie
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      
+        <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Curate traces
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="././" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Curate traces
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+
+<nav class="md-nav md-nav--secondary" aria-label="On this page">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      On this page
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#who-this-page-is-for" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Who this page is for
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#before-you-start" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Before you start
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#1-open-the-project" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        1. Open the project
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#2-move-from-trace-to-trace" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        2. Move from trace to trace
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="2. Move from trace to trace">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#see-the-state-of-each-molecule" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        See the state of each molecule
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#go-between-a-trace-and-its-movie-spot" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Go between a trace and its movie spot
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#move-through-the-trace-and-the-movie-together" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Move through the trace and the movie together
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#3-accept-or-reject-each-molecule" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        3. Accept or reject each molecule
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="3. Accept or reject each molecule">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#give-a-reject-its-reason" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Give a reject its reason
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#4-set-a-category-and-the-analysis-window" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        4. Set a category and the analysis window
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="4. Set a category and the analysis window">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#edit-the-categories-of-a-condition" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Edit the categories of a condition
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#5-change-your-mind" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        5. Change your mind
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="5. Change your mind">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#undo-a-key-you-pressed-by-mistake" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Undo a key you pressed by mistake
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#change-a-key" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Change a key
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-each-label-does-downstream" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        What each label does downstream
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#who-made-each-decision" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Who made each decision
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#after-a-movie-is-extracted-again" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        After a movie is extracted again
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-the-application-remembers-on-this-computer" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        What the application remembers on this computer
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#next" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Next
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../apply-corrections/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Correct for leakage and gamma
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../idealize/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Idealize traces into FRET states
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../analyze/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Draw a histogram, TDP and dwell plots
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../export-results/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Export results
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../share-a-dataset/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Share and deposit a dataset
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../run-a-recipe/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Run a recipe again with no window
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_6" >
+        
+          
+          <label class="md-nav__link" for="__nav_1_6" id="__nav_1_6_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Import
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_6_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1_6">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Import
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../io/legacy-import/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Legacy Deep-LASI import
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_7" >
+        
+          
+          <label class="md-nav__link" for="__nav_1_7" id="__nav_1_7_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Idealization
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_7_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1_7">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Idealization
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../idealize/standalone-tmaven-handoff/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Standalone-tMAVEN hand-off
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_8" >
+        
+          
+          <label class="md-nav__link" for="__nav_1_8" id="__nav_1_8_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Analysis
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_8_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1_8">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Analysis
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../analysis/parity-gallery/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Seven-plot parity gallery
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../analysis/rate-bounds/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Rate constants with error bounds
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../validation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Validation &amp; benchmarks
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_10" >
+        
+          
+          <label class="md-nav__link" for="__nav_1_10" id="__nav_1_10_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Machine learning
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_10_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1_10">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Machine learning
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../ml/deep-classifier/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Deep trace classifier (GPU add-on)
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_11" >
+        
+          
+          <label class="md-nav__link" for="__nav_1_11" id="__nav_1_11_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Reference
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_11_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1_11">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Reference
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../cli/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Command line
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/movie-containers/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Movie containers (TIFF, CZI)
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/exports/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Exports (files, columns, units)
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/parameters/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Analysis parameters
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/tether-format/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Project file format (.tether HDF5 schema)
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/gui-theme/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Application window themes and trace colors
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reproducibility/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Reproducibility & reporting
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_12" >
+        
+          
+          <label class="md-nav__link" for="__nav_1_12" id="__nav_1_12_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  API reference
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_12_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1_12">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  API reference
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Overview
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/io/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.io
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/imaging/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.imaging
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/fret/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.fret
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/idealize/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.idealize
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/ml/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.ml
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/analysis/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.analysis
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/project/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.project
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/services/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.services
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/gui/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.gui
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../glossary/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Glossary
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../troubleshooting/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Troubleshooting
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../citing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Citing
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Project &amp; maintainers
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_2">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Project &amp; maintainers
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../roadmap/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Roadmap
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../stability/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Stability policy
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../privacy/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Privacy policy
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../brand/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Brand
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../maintainers/site-design/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Design of the documentation site
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../ai-use/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  How AI tools are used
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../maintainers/architecture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Architecture overview
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Architecture decisions
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../release/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Releasing (tag-driven pipeline)
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../maintainers/building-installers/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Building the installers
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../maintainers/standalone-tmaven-cross-os-record/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Standalone-tMAVEN cross-OS record
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../maintainers/workstation-runner/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Running the private-data checks
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../maintainers/merge-queue/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  The merge queue
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../maintainers/mutation-testing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Reading the mutation report
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../maintainers/writing-style/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Writing style for documentation
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../maintainers/docstring-style/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Writing docstrings
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../maintainers/ai-use-policy/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  AI-use policy for documentation
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  
+                  <div class="md-sidebar__inner">
+                    
+
+
+<nav class="md-nav md-nav--secondary" aria-label="On this page">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      On this page
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#who-this-page-is-for" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Who this page is for
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#before-you-start" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Before you start
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#1-open-the-project" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        1. Open the project
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#2-move-from-trace-to-trace" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        2. Move from trace to trace
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="2. Move from trace to trace">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#see-the-state-of-each-molecule" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        See the state of each molecule
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#go-between-a-trace-and-its-movie-spot" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Go between a trace and its movie spot
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#move-through-the-trace-and-the-movie-together" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Move through the trace and the movie together
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#3-accept-or-reject-each-molecule" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        3. Accept or reject each molecule
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="3. Accept or reject each molecule">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#give-a-reject-its-reason" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Give a reject its reason
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#4-set-a-category-and-the-analysis-window" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        4. Set a category and the analysis window
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="4. Set a category and the analysis window">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#edit-the-categories-of-a-condition" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Edit the categories of a condition
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#5-change-your-mind" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        5. Change your mind
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="5. Change your mind">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#undo-a-key-you-pressed-by-mistake" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Undo a key you pressed by mistake
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#change-a-key" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Change a key
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-each-label-does-downstream" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        What each label does downstream
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#who-made-each-decision" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Who made each decision
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#after-a-movie-is-extracted-again" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        After a movie is extracted again
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-the-application-remembers-on-this-computer" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        What the application remembers on this computer
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#next" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Next
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                <a id="__skip" tabindex="-1"></a>
+                
+                  
+
+  
+  
+
+
+<h1 id="curate-traces-by-accepting-and-rejecting-molecules">Curate traces by accepting and rejecting molecules<a class="headerlink" href="#curate-traces-by-accepting-and-rejecting-molecules" title="Permanent link">&para;</a></h1>
+<h2 id="who-this-page-is-for">Who this page is for<a class="headerlink" href="#who-this-page-is-for" title="Permanent link">&para;</a></h2>
+<p>You have a <code>.tether</code> project with extracted traces. They come from
+<a href="../extract-traces/">Extract traces from a dual-view movie</a> or from a
+<a href="../../io/legacy-import/">Deep-LASI import</a>. You want to decide which molecules go into your
+analysis. You will look at each trace in the desktop application and mark it accepted or
+rejected.</p>
+<h2 id="before-you-start">Before you start<a class="headerlink" href="#before-you-start" title="Permanent link">&para;</a></h2>
+<ul>
+<li>The project file, here called <code>movie.tether</code>.</li>
+<li>The desktop application. After an installer install, it starts with <code>tether-gui</code>. See
+  <a href="../../cli/#launching-tether-after-an-installer-install">Launching Tether after an installer install</a>.</li>
+<li>No other Tether application window, script or batch run has the same project open. Only one writer may
+  change a project at a time, and a second application window opens it read-only. See
+  <a href="../../troubleshooting/#the-project-is-locked-by-another-user-or-machine">The project is locked by another user or
+  machine</a>.</li>
+</ul>
+<h2 id="1-open-the-project">1. Open the project<a class="headerlink" href="#1-open-the-project" title="Permanent link">&para;</a></h2>
+<div class="highlight"><pre><span></span><code>tether-gui<span class="w"> </span>movie.tether
+</code></pre></div>
+<p>On Windows and Linux, you can also start Tether from the Start menu or applications menu. The
+application window then shows the start page. To open the project, do one of these:</p>
+<ul>
+<li>Click <strong>Open project…</strong> on the start page.</li>
+<li>Choose <strong>File → Open project…</strong>.</li>
+<li>Drop the <code>.tether</code> file on the application window.</li>
+</ul>
+<p>A dropped file of a different type does not open, and the status bar says why.</p>
+<p><strong>File → Open recent</strong> lists the last ten projects you opened on this computer. A project
+whose file was moved or deleted shows grayed out, with its path.</p>
+<p>When the project opens, the status bar at the bottom of the application window names it and its molecule
+count:</p>
+<div class="highlight"><pre><span></span><code>Opened movie.tether — 412 molecule(s)
+</code></pre></div>
+<p>If that line ends in <code>(read-only)</code> after the file name, another writer holds the project.
+Then nothing you mark will be saved. Close the other writer and open the project again.</p>
+<p>The <strong>Movie</strong> box above the list names each movie of the project by its file name. The
+<strong>Movie</strong> panel on the right shows the chosen movie. A green dot marks each donor spot, and a
+red dot marks each acceptor spot. The ring around each dot is the integration aperture, at the
+radius the extraction used. To show another movie, choose it in the <strong>Movie</strong> box.</p>
+<p>Tether looks for each movie file at the path recorded when the traces were extracted. A
+relative path is looked up in the project's folder first. A movie whose file was moved or
+deleted shows grayed out, with <code>(file missing)</code>. A movie file whose size or modification time
+changed since extraction shows grayed out, with <code>(file changed since extraction)</code>. The status
+line then ends with, for example, <code>1 of 1 movie(s) not shown</code>.</p>
+<p>Tether does not download a movie that is only in the cloud, such as a OneDrive file. Such a
+movie shows <code>(file not on this disk)</code>. Make the file available on this computer, then open the
+project again. A project imported without spot coordinates has no movie panel.</p>
+<p>A project extracted from a movie pair keeps the donor and the acceptor in two files. The movie
+panel cannot show a pair yet. Such a movie shows grayed out and names the acceptor file, for
+example <code>(movie pair with cam2_acceptor.tif: the view of a pair is not available yet)</code>.
+Tether never shows the donor file as if it held both channels.</p>
+<p>A <a href="../../io/legacy-import/#round-trip-reconstruction">round-trip reconstruction</a> of a
+Deep-LASI export does not record where each channel sits in the frame. Its movie shows
+without dots, marked <code>(spot positions not recorded)</code>.</p>
+<p>A project you opened before on this computer opens at the molecule you last had selected in it.</p>
+<h2 id="2-move-from-trace-to-trace">2. Move from trace to trace<a class="headerlink" href="#2-move-from-trace-to-trace" title="Permanent link">&para;</a></h2>
+<p>The list on the left holds every molecule. The large panel shows the selected one. On top are
+the donor (green), the acceptor (magenta) and their total (gray). Underneath is its apparent
+FRET efficiency (blue).</p>
+<p>Once the project's correction is approved, you can select <strong>Corrected E</strong> above the plots.
+The FRET plot then draws corrected E, and its axis says which E it shows. A molecule with no
+valid correction stays in apparent E, with a note on the FRET plot. Click the box with the
+mouse: it takes no keyboard focus, so Space still accepts the molecule. See
+<a href="../apply-corrections/#where-the-corrected-efficiency-appears">Where the corrected efficiency appears</a>.</p>
+<p>Readers with a red-green color-vision deficiency can tell these colors apart. For a
+red acceptor, select <strong>View → Trace colors → Classic green and red</strong>. See
+<a href="../../reference/gui-theme/#select-the-trace-colors">Trace colors</a>.</p>
+<p>The bottom panel shows the donor–acceptor cross-correlation of the trace. While the total
+intensity stays about constant, a change in FRET raises one channel and lowers the other.
+The cross-correlation at lag 0 is then below zero. A change in the total intensity can make
+it positive even when FRET changes too.</p>
+<p>The lag axis uses the unit of the time axis, seconds or frames. It spans 50 frames either
+side of 0. A trace shorter than 51 frames shows a note in that panel instead of a curve.
+So does a trace with a missing value or a constant channel.</p>
+<p>The <strong>Intensity</strong> box above the panel chooses what the top plot draws:</p>
+<ul>
+<li><strong>ND-Raw</strong>, the default, draws the intensities and their total.</li>
+<li><strong>Relative</strong> draws each channel's share of the total intensity. The two shares add up to 1.</li>
+<li><strong>Normalized</strong> scales each channel to run from 0 to 1 inside the analysis window.</li>
+</ul>
+<p>The FRET plot does not change with it. Click the box with the mouse: it takes no keyboard
+focus, so the arrow keys still move between molecules.</p>
+<p>Gray shading covers the frames outside the analysis window, on both time plots. A dotted line
+in the donor or acceptor color marks where that channel first bleaches. These frames come from
+the project's photobleach detection. A molecule it has not run on shows no dotted line.</p>
+<p>Press <strong>G</strong> to hide or show the grid of the plots.</p>
+<ol>
+<li>Press <strong>Right arrow</strong> or <strong>Down arrow</strong> for the next molecule.</li>
+<li>Press <strong>Left arrow</strong> or <strong>Up arrow</strong> for the previous one.</li>
+<li>Or click a name in the list.</li>
+</ol>
+<h3 id="see-the-state-of-each-molecule">See the state of each molecule<a class="headerlink" href="#see-the-state-of-each-molecule" title="Permanent link">&para;</a></h3>
+<p>Each row of the list shows the name of the molecule and then its state. The state is
+<code>Accepted</code>, <code>Rejected</code> or <code>Undecided</code>.</p>
+<p>A mark at the start of the row also shows the state. The mark for accepted is a filled circle. The mark for rejected is a filled square. The mark
+for undecided is a ring. The shape and the words tell the states apart, so you do not need
+to see the colors.</p>
+<p>The row also shows the category of the molecule, for example <code>category bound</code>. When an
+idealization of the molecule exists, the row ends with <code>idealized</code>. When its trace or its
+analysis window changed after the fit, the row ends with <code>idealized, stale</code>. Refit the stale
+models to make them current.</p>
+<p>Above the list, two lines count the molecules. The first line counts the molecules of the
+movie of the selected molecule. The second line counts all the molecules of the project.
+Each line gives the number of accepted, rejected and undecided molecules, and the total. An
+accept or a reject changes the row and the counts immediately.</p>
+<p>The box above the list selects which molecules the list shows: <strong>All molecules</strong>,
+<strong>Undecided</strong>, <strong>Accepted</strong>, <strong>Rejected</strong>, or one category. The arrow keys then move only
+through the molecules that the list shows. The box only hides rows. It does not change the
+order of the list. When the selected molecule is hidden, Tether selects the next molecule
+that the list shows.</p>
+<p>To find the next molecule that has no decision, press <strong>U</strong>. Or select <strong>Curation → Next
+undecided molecule</strong>. Tether selects the next undecided molecule below the selected one.
+After the last row, it continues from the top of the list. It does not change the order of
+the list.</p>
+<p>When no molecule is undecided, the status bar reads <code>No undecided molecule is left</code>. When the box hides the undecided molecules, the status bar says how many it hides.</p>
+<p>The box and <strong>Next undecided molecule</strong> need extracted traces. Until the project has them,
+both are off and their tooltip names the step to do first.</p>
+<h3 id="go-between-a-trace-and-its-movie-spot">Go between a trace and its movie spot<a class="headerlink" href="#go-between-a-trace-and-its-movie-spot" title="Permanent link">&para;</a></h3>
+<p>The <strong>Movie</strong> panel follows the list. When you select a molecule, the panel shows the
+molecule's own movie and puts its donor spot in the center. If the molecule is in another
+movie, the panel changes to that movie, and the <strong>Movie</strong> box names it.</p>
+<ul>
+<li>To go back to the spot of the selected molecule, press <strong>Enter</strong>. Use this after you move
+  the view or choose another movie. The status bar then reads, for example,
+  <code>Jumped to mol-4 in movie movie_011.tif</code>.</li>
+<li>To select a molecule from the movie, click its donor or acceptor spot in the panel. The
+  click must be inside the ring of the spot. The list then selects that molecule and the
+  view does not move. A click outside all rings selects nothing, and a drag moves the view.</li>
+</ul>
+<p>A molecule whose movie is not shown has no spot to go to. For such a molecule, <strong>Enter</strong>
+gives the reason, for example
+<code>Jump to movie spot unavailable: mol-4 has no spot in a movie shown here</code>.</p>
+<h3 id="move-through-the-trace-and-the-movie-together">Move through the trace and the movie together<a class="headerlink" href="#move-through-the-trace-and-the-movie-together" title="Permanent link">&para;</a></h3>
+<p>The trace plots have a <strong>frame cursor</strong>: a vertical line on the intensity plot and on the
+FRET plot. The movie panel follows the cursor, and the cursor follows the movie.</p>
+<ul>
+<li>To see a frame of the trace in the movie, drag the cursor. It stops on whole frames, and
+  the panel shows the same frame of the molecule's movie.</li>
+<li>To see where a movie frame is on the trace, move the time slider under the movie. The
+  cursor moves to that frame. Before the trace starts or after it ends, the cursor stops at
+  the first or last frame of the trace.</li>
+<li>When you select another molecule in the list, the cursor stays on its frame and the movie
+  shows that frame.</li>
+<li>When you click a spot to select its molecule, the movie stays on its frame. The cursor
+  moves to that frame.</li>
+</ul>
+<p>The link works only while the panel shows the selected molecule's own movie. If you choose
+another movie in the <strong>Movie</strong> box, the cursor and that movie do not move each other. When
+you choose the molecule's movie again, the cursor moves to the frame that the movie shows.</p>
+<p>To turn the link off, clear <strong>Curation → Link trace and movie frames</strong>. The setting is for
+Curate and correct in this window only. It stays as you set it while the window is open, also
+when you open another project. When you start Tether again, the link is on.</p>
+<p><strong>Curation → Keyboard shortcuts…</strong> (also in the <strong>Help</strong> menu) shows every key at any time.
+The keys on this page are the ones Tether starts with. To move one, see
+<a href="#change-a-key">Change a key</a>.</p>
+<p>The curation keys act only in the <strong>Curate and correct</strong> section. In <strong>Prepare</strong> and
+<strong>Analyze</strong> they change no molecule. There, <strong>Help → Keyboard shortcuts…</strong> lists no key. To
+curate again, choose <strong>View → Section → Curate and correct</strong>.</p>
+<p>You can open a section at any time. Click its name on the section bar under the menu bar,
+or choose it in <strong>View → Section</strong>. Or press Ctrl+1 for Prepare, Ctrl+2 for Curate and correct
+and Ctrl+3 for Analyze. On macOS, use Cmd.</p>
+<p>The section bar also shows the next step that <code>tether status</code> gives for the open project.
+Click <strong>Go to</strong> on the bar to open the section of that step. A project made from imported
+traces opens in <strong>Curate and correct</strong>.</p>
+<p>A control that needs an earlier step is disabled. Its tooltip names the missing step and
+says what to do, and a screen reader reads the same text. To open the section of that step,
+click <strong>Go to this step</strong>. For a menu command it is the next item in the same menu. For a
+button it is next to the button.</p>
+<p>While no project is open, the text is "Open or import a project first." The text for each
+step is:</p>
+<ul>
+<li><strong>sources and geometry</strong>: Add a movie to the project in Prepare.</li>
+<li><strong>map</strong>: Make or choose a map for each movie in Prepare.</li>
+<li><strong>trace generation</strong>: Extract the traces of a movie in Prepare.</li>
+<li><strong>curation</strong>: Accept or reject the molecules in Curate and correct.</li>
+<li><strong>corrections</strong>: Complete the corrections in Curate and correct.</li>
+<li><strong>analysis sets</strong>: Make an analysis set in Analyze.</li>
+<li><strong>fits</strong>: Fit the molecules in Analyze.</li>
+<li><strong>results</strong>: Save a result snapshot in Analyze.</li>
+<li><strong>deposit</strong>: Make the deposit package in Deposit.</li>
+</ul>
+<p>The same table is <code>REQUIREMENTS</code> in
+<a href="../../api/gui/#tether.gui.requirements"><code>tether.gui.requirements</code></a>.</p>
+<p>The menu commands use your operating system's standard keys. Each key includes a modifier
+key or is a function key, so no menu command replaces a curation key. On macOS, use Cmd
+where this list shows Ctrl:</p>
+<ul>
+<li><strong>File → Open project…</strong>: Ctrl+O.</li>
+<li><strong>File → Close project</strong>: Ctrl+W.</li>
+<li><strong>File → Quit</strong>: Ctrl+Q.</li>
+<li><strong>Edit → Undo</strong>: Ctrl+Z.</li>
+<li><strong>Edit → Redo</strong>: Ctrl+Shift+Z. On Windows, Ctrl+Y also works.</li>
+<li><strong>Help → Documentation</strong>: F1. It opens the documentation for your version of Tether.</li>
+</ul>
+<p>Tether saves each mark when you make it, so <strong>File → Close project</strong> has nothing to save. It
+releases the project so that another application window can open it, and it shows the start page again. <strong>File → Quit</strong> releases the project in the
+same way before Tether closes.</p>
+<h2 id="3-accept-or-reject-each-molecule">3. Accept or reject each molecule<a class="headerlink" href="#3-accept-or-reject-each-molecule" title="Permanent link">&para;</a></h2>
+<ol>
+<li>Press <strong>Space</strong> to accept the selected molecule. The status bar reads <code>Accepted</code> followed
+   by the molecule's ID.</li>
+<li>Press <strong>Backspace</strong> or <strong>Delete</strong> to reject it. The status bar reads <code>Rejected</code> followed by
+   the ID.</li>
+</ol>
+<p>Each decision is written into the project as you make it. There is no save step.</p>
+<p>After an accept or a reject, Tether shows the next molecule in the list. One key decides and
+moves on. The status bar then reads <code>Accepted</code> or <code>Rejected</code> and the ID. After that it names the
+new molecule and its place in the list, for example <code>Molecule mol-4 (5/412)</code>. Some actions do
+not move the selection:</p>
+<ul>
+<li>If the decision was not saved, the selection stays where it is and the status bar gives the
+  reason. This happens when the project is read-only or the write fails.</li>
+<li><strong>Un-reject</strong> and the number keys do not move the selection.</li>
+<li>On the last molecule of the list, the selection stays and the status bar ends with
+  <code>end of the list reached</code>.</li>
+<li>If some molecules are hidden from the list, Tether shows the next molecule that the list
+  shows. Moving on never changes the order of the list.</li>
+</ul>
+<p>This behavior is the preference <strong>Advance after accept or reject</strong>, which is on by default.
+<strong>Curation → Keyboard shortcuts…</strong> shows whether it is on. There is no settings window for it
+yet. A script that opens the window can turn it off with
+<code>TetherShell(advance_after_curation=False)</code>. Then Space and Backspace store the decision and
+keep the same molecule selected.</p>
+<p>When a button has the keyboard focus, <strong>Space</strong> and <strong>Enter</strong> push that button. They do not
+accept the molecule or jump to it. Click the molecule list to curate with the keys again.</p>
+<h3 id="give-a-reject-its-reason">Give a reject its reason<a class="headerlink" href="#give-a-reject-its-reason" title="Permanent link">&para;</a></h3>
+<p>Each reject keeps a reason, so a later reader knows why the molecule is out. The reject key
+stays one key. A reject with no choice records the reason <code>unspecified</code>. The reject key on a
+molecule that is rejected already keeps the reason it has.</p>
+<p>The <strong>Reject reason</strong> row under the plots shows the reason of the selected molecule's reject.
+To choose another reason:</p>
+<ol>
+<li>Select the rejected molecule. After a reject, the selection moves on, so go back one row.</li>
+<li>Choose the reason in the list of the row.</li>
+<li>For the reason <code>other</code>, type a note that says the reason. For the other reasons a note is
+   optional.</li>
+<li>Click <strong>Set reason</strong>, or press <strong>Enter</strong> in the note field. The status bar reads
+   <code>Reject reason of</code>, the ID and the reason.</li>
+</ol>
+<p>The reasons are these:</p>
+<ul>
+<li><code>unspecified</code>: no reason was given.</li>
+<li><code>no-anticorrelation</code>: donor and acceptor do not anti-correlate.</li>
+<li><code>multiple-molecules</code>: more than one donor or acceptor is in the spot.</li>
+<li><code>artifact</code>: a blink, spike, drift or other artifact makes the trace unusable.</li>
+<li><code>low-signal</code>: the signal is too low or too noisy to use.</li>
+<li><code>other</code>: another reason, which the note says.</li>
+</ul>
+<p>The list leaves out <code>threshold</code>. A score threshold writes that reason, with the threshold
+value, and the row shows it. For such a reject the list selects no reason, so choose one before
+<strong>Set reason</strong>.</p>
+<p>The reason <code>other</code> with no note is refused, and nothing is written. The status bar then reads
+<code>Reject reason refused</code> and the cause. The row's controls are off for a molecule that is not
+rejected and in a read-only project. Point at a control to see why it is off.</p>
+<p><strong>Edit → Undo</strong> takes a reason change back. The menu reads, for example,
+<strong>Undo reject reason of mol-0412</strong>. A reason never changes which molecules an analysis uses.
+Only the reject does that.</p>
+<p>The command line gives a reason with the same rows, through
+<a href="../../cli/#tether-label-reject"><code>tether label reject</code></a>. It records your login name unless you
+give your curator name with <code>--by</code>. Close the application window first:</p>
+<div class="highlight"><pre><span></span><code><span class="go">tether label reject movie.tether --molecule 9f3c2a71 --reason other --note "two spots merge" --by ana</span>
+</code></pre></div>
+<h2 id="4-set-a-category-and-the-analysis-window">4. Set a category and the analysis window<a class="headerlink" href="#4-set-a-category-and-the-analysis-window" title="Permanent link">&para;</a></h2>
+<p>These keys save to the project at once, like accept and reject. None of them moves the
+selection.</p>
+<ul>
+<li><strong>1</strong> to <strong>9</strong> give the selected molecule a category from the list of its condition.
+  <strong>1</strong> is the first name in the list, <strong>2</strong> the second, and so on. The status bar reads, for
+  example, <code>Category 2 (bound) set for</code> and the ID. <strong>Curation → Keyboard shortcuts…</strong> shows
+  the name each number key gives, for example <code>Assign category 2 (bound)</code>. For a category
+  after the ninth, choose <strong>Curation → Assign category (overflow)…</strong> and pick it from the
+  list. A number past the end of the list changes nothing. The status bar then says how many
+  categories the condition has.</li>
+<li><strong>0</strong> clears the category. The molecule is then <em>uncategorized</em>, which is not the same as
+  any named category.</li>
+<li><strong>-</strong> and <strong>=</strong> move the start of the
+  <a href="../../reference/parameters/">analysis window</a> one frame earlier or later. <strong>[</strong> and <strong>]</strong>
+  move its end. The analysis window is the part of the trace that the histograms,
+  idealization and the other analyses read.</li>
+<li><strong>R</strong> resets the analysis window to the whole trace.</li>
+<li><strong>P</strong> finds where the total intensity photobleaches and ends the analysis window there. The
+  start stays where it is. If the trace does not bleach, the window ends at the last frame.</li>
+</ul>
+<p>The trace panel marks the analysis window with two dashed lines on the FRET plot. It shades
+the frames outside the window in gray. An idealization is drawn only inside it.</p>
+<p>After each window key the status bar gives the window
+that is now saved, for example <code>Analysis window [12, 340) for</code> and the ID. The first number
+is the first frame inside the window and the second is the first frame after it. A window key
+that would move a bound off the trace or empty the window changes nothing. The status bar
+then says why.</p>
+<p>These keys change nothing while a project fit runs or when the project is read-only. The
+status bar then reads <code>unavailable</code> and gives the reason. Each saved change is added to the
+project's molecule edit log, with your curator name.</p>
+<p>A window you set by hand is kept when photobleach detection runs again over the whole project.
+After <strong>R</strong>, that detection may set the window of the molecule automatically again.</p>
+<h3 id="edit-the-categories-of-a-condition">Edit the categories of a condition<a class="headerlink" href="#edit-the-categories-of-a-condition" title="Permanent link">&para;</a></h3>
+<p>Each condition has its own list of categories. Tether gives no categories of its own: you
+make the list. To change it, select a molecule of that condition. Then click
+<strong>Categories…</strong> in the panel on the left, or choose <strong>Curation → Categories…</strong>. The window
+shows the list of the selected molecule's condition, with the number key of each name. When
+the project has several conditions, select a molecule of the other condition to edit its
+list.</p>
+<ul>
+<li><strong>Add</strong>: type a name in the field and click <strong>Add</strong>. The new name goes at the end of the
+  list and takes the next number key.</li>
+<li><strong>Rename</strong>: click a name, change it in the field and click <strong>Rename</strong>. The name keeps its
+  number key. Each molecule that had the old name gets the new name. The molecule edit log
+  records each one, with the reason <code>category renamed from</code> the old name <code>to</code> the new name.</li>
+<li><strong>Move up</strong> and <strong>Move down</strong>: the name moves one place in the list. The two names then
+  change number keys. Each molecule keeps its category.</li>
+<li><strong>Remove…</strong>: click a name and click <strong>Remove…</strong>. When molecules have that name, Tether
+  first says how many and asks. Those molecules keep the name as their category. But the name
+  is no longer in the list, so no number key gives it again. To change it, select the molecule
+  and press <strong>0</strong> or a number key. The names after the removed one move up by one number key.</li>
+</ul>
+<p>Two names in one list cannot be the same. A name that is already in the list is refused,
+and the window says why. The changes save to the project at once. They are not available
+when the project is read-only.</p>
+<p>The digits and letters type into the name field of this window. There they never curate.</p>
+<h2 id="5-change-your-mind">5. Change your mind<a class="headerlink" href="#5-change-your-mind" title="Permanent link">&para;</a></h2>
+<ul>
+<li>To accept a molecule you rejected, select it and press <strong>Space</strong>. Tether then shows the
+  next molecule, as after any accept.</li>
+<li>To return a rejected molecule to <em>uncurated</em>, select it. Then click <strong>Un-reject selected</strong>
+  in the panel on the left. You can also move the focus to that button with <strong>Tab</strong> and press
+  <strong>Space</strong> or <strong>Enter</strong>. The status bar reads <code>Un-rejected</code> and the ID. On a molecule that is
+  not rejected it reads <code>Un-reject unavailable: selected molecule is not rejected</code> and changes
+  nothing.</li>
+</ul>
+<h3 id="undo-a-key-you-pressed-by-mistake">Undo a key you pressed by mistake<a class="headerlink" href="#undo-a-key-you-pressed-by-mistake" title="Permanent link">&para;</a></h3>
+<p>To take back the last curation action, choose <strong>Edit → Undo</strong> or press <strong>Ctrl+Z</strong> (<strong>Cmd+Z</strong>
+on macOS). To do it again, choose <strong>Edit → Redo</strong> or press <strong>Ctrl+Shift+Z</strong>. On Windows,
+<strong>Ctrl+Y</strong> also works. Undo works for these actions:</p>
+<ul>
+<li>Accept, reject and un-reject.</li>
+<li>A category key (<strong>1</strong>–<strong>9</strong>, the overflow list) and <strong>0</strong>.</li>
+<li>The analysis-window keys <strong>-</strong>, <strong>=</strong>, <strong>[</strong>, <strong>]</strong> and <strong>R</strong>, and the photobleach key <strong>P</strong>.</li>
+<li>A reason you set in the <strong>Reject reason</strong> row.</li>
+</ul>
+<p>The menu names the action, for example <strong>Undo reject mol-0412</strong>. You can undo several
+actions, one at a time, newest first. After an undo, the list selects the molecule again, so
+you see what changed. The status bar starts with <code>Undo</code> or <code>Redo</code> and names the action. A new
+action clears the redo list.</p>
+<p>An undo gives the molecule back what it had before the action. That includes the reason of a
+reject and the review mark of a label from an earlier
+<a href="#after-a-movie-is-extracted-again">extraction</a>. The undo list belongs to the open project in
+this session. Tether clears it when you close the project, when you open another one, and
+when the project becomes read-only. Tether does not save it in the project file. In a
+read-only project, the status bar reads <code>Undo unavailable: project is read-only</code> and the
+reason.</p>
+<p>Undo does not take back a correction pass, an idealization, an import or a bulk
+threshold-reject.</p>
+<p>Sometimes Tether cannot read a molecule's state around an action, or a write fails part way.
+Then Tether keeps what was stored and removes that molecule's actions from both lists.</p>
+<p>An import or a bulk reject can also change a molecule after an action on the list. Then the
+undo of that action does not run. The status bar says so, and the molecule's actions leave
+the lists. So an undo never takes back a change that is not on the list.</p>
+<p>Nothing you do here deletes a molecule or a decision. An undo adds the rows that restore the
+earlier state. It removes no row, so the history survives a reversal.</p>
+<p>Each accept, reject, un-reject and reason change goes to the project's
+<a href="../../reference/tether-format/#labels-the-append-only-curation-log">curation log</a>. So does its
+undo or redo. A category or window edit, and its undo or redo, goes to the molecule edit log
+<code>/settings/molecule_audit</code>.</p>
+<h2 id="change-a-key">Change a key<a class="headerlink" href="#change-a-key" title="Permanent link">&para;</a></h2>
+<p>You can move every curation key, for example to a key that is easier to reach. Choose
+<strong>Curation → Edit keyboard shortcuts…</strong>. The window lists each action with its key.</p>
+<ol>
+<li>Click the action, for example <strong>Accept trace</strong>.</li>
+<li>Click the <strong>New key</strong> field and press the key you want. You can hold Shift, Ctrl or Alt
+   with it.</li>
+<li>If the key is free, click <strong>Assign</strong>. The table shows the new key.</li>
+<li>Click <strong>Save</strong>. The new key works at once. <strong>Curation → Keyboard shortcuts…</strong> shows it.
+   Tether uses it again the next time it starts.</li>
+</ol>
+<p><strong>Cancel</strong> closes the window and keeps the keys you had.</p>
+<p>The window tells you when it cannot use a key, and <strong>Assign</strong> stays off:</p>
+<ul>
+<li>A key another action already has. Each key does one thing, so give that action another key
+  first.</li>
+<li><strong>C</strong> and <strong>V</strong>. They stay reserved and do nothing.</li>
+<li>A key a menu command already uses, such as Ctrl+O for <strong>File → Open project…</strong>.</li>
+<li><strong>Tab</strong>, <strong>Shift+Tab</strong> and <strong>Esc</strong>. They move between the fields and close the window.</li>
+</ul>
+<p>A letter or digit you assign still types into the name field of the <strong>Categories…</strong> window.
+There it never curates.</p>
+<p>An action you give a new key loses its old keys. <strong>Reject trace</strong>, for example, then has
+only the new key. To get an action's first keys back, click it and then <strong>Restore default</strong>.
+When another action now has one of those keys, the window names it and changes nothing.
+<strong>Restore all defaults</strong> gives every action its first keys.</p>
+<p>Tether keeps the keys in a file named <code>keymap.json</code>. The editor shows where, under the table:</p>
+<ul>
+<li>Windows: <code>%LOCALAPPDATA%\MondragonLab\Tether\tether\</code></li>
+<li>macOS: <code>~/Library/Preferences/MondragonLab/Tether/tether/</code></li>
+<li>Linux: <code>~/.config/MondragonLab/Tether/tether/</code>, or under <code>$XDG_CONFIG_HOME</code> when that
+  variable is set</li>
+</ul>
+<p>Delete that file to start with the first keys again. Tether may not be able to use the file,
+for example after an edit by hand. It then starts with the first keys and says so once in the
+status bar. It does not change the file until you save new keys in the editor.</p>
+<p>A file from an older version of Tether keeps your keys. An action that version did not have
+gets its first key, unless you already use that key.</p>
+<h2 id="what-each-label-does-downstream">What each label does downstream<a class="headerlink" href="#what-each-label-does-downstream" title="Permanent link">&para;</a></h2>
+<ul>
+<li><strong>Uncurated</strong> is where every molecule starts. Uncurated molecules are <strong>included</strong> in
+  histograms, idealization and the other analyses, exactly like accepted ones.</li>
+<li><strong>Accept</strong> records your judgment. Accepting an uncurated molecule does not change which
+  molecules an analysis uses, because only rejection removes a molecule. Accepting a
+  rejected one does: it replaces the rejection and puts the molecule back in.</li>
+<li><strong>Reject</strong> keeps the molecule out of population analyses and idealization, and out of the
+  trace matrix and subset exports. The molecule-table CSV still lists it, with <code>reject</code> in
+  its <code>curation_label</code> column. That table is a full inventory
+  (<a href="../../reference/exports/#selection">Exports: selection</a>).</li>
+</ul>
+<p>Accepts and rejects are also the training labels for the quality ranker that orders molecules
+for review (<a href="../../glossary/#curation-label-category-quality-class">curation label</a>).</p>
+<h2 id="who-made-each-decision">Who made each decision<a class="headerlink" href="#who-made-each-decision" title="Permanent link">&para;</a></h2>
+<p>Every row in the curation log records a <code>labeler</code>: the name of the curator who made the
+decision. The desktop application fills it in with your login name on this computer, unless
+you set a curator name. The status bar shows the name for new decisions, for example
+<code>Curator: ana</code>.</p>
+<p>To use a different name, choose <strong>File → Curator name…</strong> and type it. Do this on a lab
+computer that several people share under one login. Decisions you make after that carry the
+new name. Decisions already recorded keep their name. Leave the field empty to go back to your
+login name. The application keeps the name for your next session on this computer.</p>
+<p>From a script, pass the name with
+<code>labeler=</code>. For example, this script un-rejects every rejected molecule in the project and
+credits the change to <code>your-name</code>. Close the Tether application window first. Then run the
+script with the Python that came with Tether. At the default install locations, that is:</p>
+<ul>
+<li><code>~/tether/envs/tether/bin/python</code> on Linux.</li>
+<li><code>~/Tether/envs/tether/bin/python</code> on macOS.</li>
+<li><code>$env:USERPROFILE\Tether\envs\tether\python.exe</code> on Windows.</li>
+</ul>
+<div class="highlight"><pre><span></span><code><span class="kn">from</span><span class="w"> </span><span class="nn">tether.project.core</span><span class="w"> </span><span class="kn">import</span> <span class="n">Project</span>
+
+<span class="n">project</span> <span class="o">=</span> <span class="n">Project</span><span class="o">.</span><span class="n">open</span><span class="p">(</span><span class="s2">"movie.tether"</span><span class="p">)</span>
+<span class="k">for</span> <span class="n">key</span> <span class="ow">in</span> <span class="nb">sorted</span><span class="p">(</span><span class="n">project</span><span class="o">.</span><span class="n">rejected_molecule_keys</span><span class="p">()):</span>
+    <span class="n">project</span><span class="o">.</span><span class="n">unreject</span><span class="p">(</span><span class="n">key</span><span class="p">,</span> <span class="n">labeler</span><span class="o">=</span><span class="s2">"your-name"</span><span class="p">)</span>
+</code></pre></div>
+<p><code>project.accept(key, labeler=…)</code> and <code>project.reject(key, labeler=…)</code> work the same way.</p>
+<h2 id="after-a-movie-is-extracted-again">After a movie is extracted again<a class="headerlink" href="#after-a-movie-is-extracted-again" title="Permanent link">&para;</a></h2>
+<p>A new map, channel geometry or extraction option can make you extract a movie again. Use
+<a href="../../cli/#tether-reextract"><code>tether reextract</code></a> or a recipe step for it. That writes a new
+<em>trace generation</em> and keeps the one you curated
+(<a href="../../adr/0136-a-new-extraction-of-a-movie-is-a-new-trace-generation/">ADR-0136</a>). A molecule
+that did not move keeps its key. Its label, category and analysis window move to it with the
+mark <strong>carried</strong>. Every fit and correction of the movie becomes stale.</p>
+<p>To see what moved, open the project and choose <strong>Curation → Reconcile trace generations…</strong>.
+The page lists each movie extracted again, in three groups:</p>
+<ul>
+<li><strong>Carried</strong>: the label moved. The row names who labeled the molecule and when. It says
+  <em>waiting for confirmation</em> until you confirm it.</li>
+<li><strong>New</strong>: a molecule with no partner in the previous extraction. It has no labels yet.</li>
+<li><strong>Lost</strong>: a molecule of the previous extraction with no partner in the new one. It and its
+  labels stay in the previous generation. The trace view does not show it.</li>
+</ul>
+<p>Check <strong>Show only the carried molecules</strong> to hide the other two groups. To see the trace of a
+carried or new molecule, double-click it. You can also select it and click <strong>Open in trace
+view</strong>.</p>
+<p>Click <strong>Confirm selected</strong> for the molecules you selected. Click <strong>Confirm all carried</strong> for
+every molecule that waits. A confirmation removes the mark and records your curator name and
+the time. The label does not change.</p>
+<p>A carried label does not train the quality ranker until you confirm it. An accept or a reject
+of the molecule confirms it too. <code>tether status</code> prints the counts of the three groups.</p>
+<h2 id="what-the-application-remembers-on-this-computer">What the application remembers on this computer<a class="headerlink" href="#what-the-application-remembers-on-this-computer" title="Permanent link">&para;</a></h2>
+<p>Between sessions the desktop application keeps these things for your user account on this
+computer:</p>
+<ul>
+<li>The last ten projects you opened, for <strong>File → Open recent</strong>.</li>
+<li>For each project, the molecule you had selected when you closed it.</li>
+<li>The size of the window and the positions of its panels.</li>
+<li>The curator name, if you set one.</li>
+<li>Whether the application opens your last project when it starts.</li>
+</ul>
+<p>When you start the application without a project, it opens the top project of
+<strong>File → Open recent</strong> again. Then it shows the section of the next step that <code>tether status</code>
+gives. It does not show the section that was open when you closed the project.</p>
+<p>If the project or its next step cannot be read, the start page shows. The status bar then says
+why. To start on the start page, clear <strong>File → Reopen last project at start</strong>. A project that
+you name at start, or open from your file manager, opens in place of the last project.</p>
+<p><strong>View → Reset layout</strong> puts the window and its panels back in their first positions. It also
+forgets the saved positions.</p>
+<p>The application writes none of this into the <code>.tether</code> file, so a project you share carries
+none of it. It keeps it in a file named <code>preferences.json</code> in your own settings folder:</p>
+<ul>
+<li>Windows: <code>%LOCALAPPDATA%\MondragonLab\Tether\</code></li>
+<li>macOS: <code>~/Library/Application Support/MondragonLab/Tether/</code></li>
+<li>Linux: <code>~/.config/tether/</code>, or <code>$XDG_CONFIG_HOME/tether/</code> when that variable is set</li>
+</ul>
+<p>Delete that file and the application forgets all of it. Nothing else changes. Beside it sits
+an empty file, <code>preferences.json.lock</code>. It lets two open Tether windows take turns saving, so
+neither loses what the other saved. To use another
+file, set the environment variable <code>TETHER_PREFERENCES_FILE</code> to its full path.</p>
+<h2 id="next">Next<a class="headerlink" href="#next" title="Permanent link">&para;</a></h2>
+<p><a href="../apply-corrections/">Correct the dataset for leakage and gamma</a>, then
+<a href="../idealize/">idealize the traces</a>.</p>
+
+
+
+
+
+
+
+
+
+  
+  
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+    <div class="md-copyright__highlight">
+      Copyright &copy; 2026 The Tether Authors — GPL-3.0-or-later
+    </div>
+  
+  <div class="md-copyright__highlight">
+    AI tools draft this documentation.
+    <a href="../../ai-use/">How AI tools are used in Tether</a>
+  </div>
+  
+    Made with
+    <a href="https://zensical.org/" target="_blank" rel="noopener">
+      Zensical
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog" role="status" aria-atomic="true">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      
+      
+        
+        
+      <script id="__config" type="application/json">{"annotate":null,"base":"../..","features":["navigation.top","content.code.copy","search.suggest"],"redirect":null,"search":"../../assets/javascripts/workers/search.719e0d91.min.js","tags":null,"translations":{"clipboard.copied":"Copied to clipboard","clipboard.copy":"Copy to clipboard","clipboard.error":"Could not copy to clipboard","search.result.more.one":"1 more on this page","search.result.more.other":"# more on this page","search.result.none":"No matching documents","search.result.one":"1 matching document","search.result.other":"# matching documents","search.result.placeholder":"Type to start searching","search.result.term.missing":"Missing","select.version":"Select version"},"version":{"provider":"mike"}}</script>
+    
+    
+      <script src="../../assets/javascripts/bundle.ef37db6d.min.js"></script>
+      
+      
+    
+  </body>
+</html>

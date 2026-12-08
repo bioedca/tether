@@ -1,0 +1,5422 @@
+
+
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="The generated API reference: every public function and class of the tether package, one page for each subpackage.">
+      
+      
+      
+        <link rel="canonical" href="https://bioedca.github.io/tether/dev/api/">
+      
+      
+      
+      
+        <link rel="prev" href="../reproducibility/">
+      
+      
+        <link rel="next" href="./io/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../assets/brand/favicon.svg">
+      <meta name="generator" content="zensical-0.1.4">
+    
+    
+      
+        <title>Overview - Tether</title>
+      
+    
+    
+      
+        
+      
+      <link rel="stylesheet" href="../assets/stylesheets/classic/main.0006804e.min.css">
+      
+        
+          
+        
+        <link rel="stylesheet" href="../assets/stylesheets/classic/palette.813d4b3f.min.css">
+      
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+    
+    
+      <link rel="stylesheet" href="../assets/brand/brand.css">
+    
+      <link rel="stylesheet" href="../stylesheets/site.css">
+    
+    <script>__md_scope=new URL("..",location),__md_scope.pathname.endsWith("/")||(__md_scope=new URL(__md_scope.pathname+"/",location)),__md_hash=e=>[...e].reduce(((e,t)=>(e<<5)-e+t.charCodeAt(0)),0),__md_get=(e,t=localStorage,_=__md_scope)=>JSON.parse(t.getItem(_.pathname+"."+e)),__md_set=(e,t,_=localStorage,a=__md_scope)=>{try{_.setItem(a.pathname+"."+e,JSON.stringify(t))}catch(e){}},document.documentElement.setAttribute("data-platform",navigator.platform)</script>
+    
+      
+
+    
+    
+  
+  <script type="application/ld+json">{
+  "@context": "https://schema.org",
+  "@type": "SoftwareSourceCode",
+  "name": "Tether",
+  "description": "A cross-platform, provenance-first desktop suite for single-molecule FRET (smFRET) analysis: native movie-to-trace extraction, a trace-to-movie round-trip browser, per-condition machine-assisted curation, photophysical corrections, and HMM idealization via an isolated tMAVEN sidecar. Built for the Mondragón Lab, Northwestern University.",
+  "license": "https://spdx.org/licenses/GPL-3.0-or-later",
+  "codeRepository": "https://github.com/bioedca/tether",
+  "identifier": "https://doi.org/10.5281/zenodo.23306397",
+  "keywords": [
+    "single-molecule FRET",
+    "smFRET",
+    "TIRF microscopy",
+    "trace extraction",
+    "HMM idealization",
+    "provenance",
+    "napari",
+    "PySide6"
+  ],
+  "author": [
+    {
+      "@type": "Person",
+      "name": "Eduardo Campos-Chávez",
+      "@id": "https://orcid.org/0000-0002-6416-5408",
+      "givenName": "Eduardo",
+      "familyName": "Campos-Chávez",
+      "affiliation": {
+        "@type": "Organization",
+        "name": "Mondragón Lab, Northwestern University"
+      }
+    },
+    {
+      "@type": "Person",
+      "name": "Alfonso Mondragón",
+      "@id": "https://orcid.org/0000-0002-0423-6323",
+      "givenName": "Alfonso",
+      "familyName": "Mondragón",
+      "affiliation": {
+        "@type": "Organization",
+        "name": "Mondragón Lab, Northwestern University"
+      }
+    },
+    {
+      "@type": "Organization",
+      "name": "The Tether Authors"
+    }
+  ]
+}</script>
+
+
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="custom" data-md-color-accent="custom">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer" aria-hidden="true"></label>
+    <div data-md-component="skip">
+      <a href="#__skip" class="md-skip">
+        Skip to content
+      </a>
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+      <div data-md-color-scheme="default" data-md-component="outdated" hidden>
+        
+      </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="./.." title="Tether" class="md-header__button md-logo" aria-label="Tether" data-md-component="logo">
+      
+  <img src="../assets/brand/logo.svg" alt="Tether">
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+      <span class="md-visually-hidden">Navigation</span>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            Tether
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Overview
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="None" data-md-color-scheme="default" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a4 4 0 0 0-4 4 4 4 0 0 0 4 4 4 4 0 0 0 4-4 4 4 0 0 0-4-4m0 10a6 6 0 0 1-6-6 6 6 0 0 1 6-6 6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="None" data-md-color-scheme="slate" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 18c-.89 0-1.74-.2-2.5-.55C11.56 16.5 13 14.42 13 12s-1.44-4.5-3.5-5.45C10.26 6.2 11.11 6 12 6a6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+          <span class="md-visually-hidden">Search</span>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog" aria-label="Search">
+  <button type="button" class="md-search__button">
+    Search
+  </button>
+</div>
+      
+    
+    <div class="md-header__source">
+      
+        <a href="https://github.com/bioedca/tether" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.3.1 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2026 Fonticons, Inc.--><path fill="currentColor" d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    bioedca/tether
+  </div>
+</a>
+      
+    </div>
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="./.." title="Tether" class="md-nav__button md-logo" aria-label="Tether" data-md-component="logo">
+      
+  <img src="../assets/brand/logo.svg" alt="Tether">
+
+    </a>
+    Tether
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/bioedca/tether" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.3.1 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2026 Fonticons, Inc.--><path fill="currentColor" d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    bioedca/tether
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_1" id="__nav_1_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Using Tether
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_1_label" aria-expanded="true">
+            <label class="md-nav__title" for="__nav_1">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Using Tether
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="./.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Home
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../pipeline/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  How Tether works
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../compatibility/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Does Tether fit my data?
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_1_4" id="__nav_1_4_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Getting started
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_4_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1_4">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Getting started
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../install/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Install Tether
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorial/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Tutorial: your first analysis
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../packaging/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Installers &amp; offline bundle
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_1_5" id="__nav_1_5_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  How-to guides
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_5_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1_5">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  How-to guides
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../how-to/import-movies/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Import movies and set their channels
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../how-to/extract-traces/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Extract traces from a dual-view movie
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../how-to/curate-traces/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Curate traces
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../how-to/apply-corrections/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Correct for leakage and gamma
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../how-to/idealize/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Idealize traces into FRET states
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../how-to/analyze/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Draw a histogram, TDP and dwell plots
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../how-to/export-results/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Export results
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../how-to/share-a-dataset/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Share and deposit a dataset
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../how-to/run-a-recipe/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Run a recipe again with no window
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_6" >
+        
+          
+          <label class="md-nav__link" for="__nav_1_6" id="__nav_1_6_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Import
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_6_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1_6">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Import
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../io/legacy-import/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Legacy Deep-LASI import
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_7" >
+        
+          
+          <label class="md-nav__link" for="__nav_1_7" id="__nav_1_7_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Idealization
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_7_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1_7">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Idealization
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../idealize/standalone-tmaven-handoff/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Standalone-tMAVEN hand-off
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_8" >
+        
+          
+          <label class="md-nav__link" for="__nav_1_8" id="__nav_1_8_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Analysis
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_8_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1_8">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Analysis
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../analysis/parity-gallery/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Seven-plot parity gallery
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../analysis/rate-bounds/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Rate constants with error bounds
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../validation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Validation &amp; benchmarks
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_10" >
+        
+          
+          <label class="md-nav__link" for="__nav_1_10" id="__nav_1_10_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Machine learning
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_10_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1_10">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Machine learning
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ml/deep-classifier/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Deep trace classifier (GPU add-on)
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_11" >
+        
+          
+          <label class="md-nav__link" for="__nav_1_11" id="__nav_1_11_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Reference
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_11_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1_11">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Reference
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cli/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Command line
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/movie-containers/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Movie containers (TIFF, CZI)
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/exports/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Exports (files, columns, units)
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/parameters/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Analysis parameters
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/tether-format/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Project file format (.tether HDF5 schema)
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/gui-theme/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Application window themes and trace colors
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reproducibility/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Reproducibility & reporting
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+    
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_12" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_1_12" id="__nav_1_12_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  API reference
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_12_label" aria-expanded="true">
+            <label class="md-nav__title" for="__nav_1_12">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  API reference
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      
+        <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Overview
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="././" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Overview
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+
+<nav class="md-nav md-nav--secondary" aria-label="On this page">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      On this page
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#the-top-level-package" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        The top-level package
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#tether" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        tether
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#tether.cli" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        cli
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="cli">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#tether.cli.BATCH_EXIT_OK" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        BATCH_EXIT_OK
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#tether.cli.BATCH_EXIT_FAILED" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        BATCH_EXIT_FAILED
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#tether.cli.BATCH_EXIT_USAGE" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        BATCH_EXIT_USAGE
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#tether.cli.BATCH_EXIT_DEFERRED" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        BATCH_EXIT_DEFERRED
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#tether.cli.BATCH_EXIT_MEANINGS" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        BATCH_EXIT_MEANINGS
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#tether.cli.EXIT_SIDECAR_UNAVAILABLE" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        EXIT_SIDECAR_UNAVAILABLE
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#tether.cli.LABEL_ROUTE" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        LABEL_ROUTE
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#tether.cli.EXIT_APPROVAL_NEEDED" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        EXIT_APPROVAL_NEEDED
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#tether.cli.STATUS_NOT_READY_EXIT" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        STATUS_NOT_READY_EXIT
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#tether.cli.build_parser" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        build_parser
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#tether.cli.batch_exit_code" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        batch_exit_code
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#tether.cli.unrouted_commands" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        unrouted_commands
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#tether.cli.main" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        main
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#tether.cli_apertures" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        cli_apertures
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="cli_apertures">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#tether.cli_apertures.add_apertures_parser" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        add_apertures_parser
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#tether.cli_apertures.run_apertures" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        run_apertures
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#tether.cli_maps" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        cli_maps
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="cli_maps">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#tether.cli_maps.MAP_ROUTE" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        MAP_ROUTE
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#tether.cli_maps.add_map_create_parser" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        add_map_create_parser
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#tether.cli_maps.map_create_request" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        map_create_request
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#tether.cli_maps.run_map_create" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        run_map_create
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#tether.cli_maps.add_map_check_parser" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        add_map_check_parser
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#tether.cli_maps.map_check_request" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        map_check_request
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#tether.cli_maps.run_map_check" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        run_map_check
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#tether.cli_maps.add_map_show_parser" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        add_map_show_parser
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#tether.cli_maps.map_show_request" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        map_show_request
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#tether.cli_maps.run_map_show" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        run_map_show
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#tether.cli_export" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        cli_export
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="cli_export">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#tether.cli_export.EXPORT_FORMS" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        EXPORT_FORMS
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#tether.cli_export.INTENSITY_QUANTITIES" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        INTENSITY_QUANTITIES
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#tether.cli_export.TRACES_SUFFIX" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        TRACES_SUFFIX
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#tether.cli_export.add_export_parser" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        add_export_parser
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#tether.cli_export.run_export" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        run_export
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#tether.cli_handoff" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        cli_handoff
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="cli_handoff">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#tether.cli_handoff.add_hand_off_parser" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        add_hand_off_parser
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#tether.cli_handoff.hand_off_request" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        hand_off_request
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#tether.cli_handoff.run_hand_off" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        run_hand_off
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#tether.cli_handoff.add_return_leg_parser" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        add_return_leg_parser
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#tether.cli_handoff.return_leg_request" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        return_leg_request
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#tether.cli_handoff.run_return_leg" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        run_return_leg
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#tether.cli_deeplasi" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        cli_deeplasi
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="cli_deeplasi">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#tether.cli_deeplasi.add_deeplasi_import_parser" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        add_deeplasi_import_parser
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#tether.cli_deeplasi.deeplasi_import_request" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        deeplasi_import_request
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#tether.cli_deeplasi.run_deeplasi_import" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        run_deeplasi_import
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#tether.extract_choices" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        extract_choices
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="extract_choices">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#tether.extract_choices.DONOR_SIDES" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        DONOR_SIDES
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#tether.extract_choices.DETECTION_MODES" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        DETECTION_MODES
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#tether.extract_choices.PREALIGN_MODES" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        PREALIGN_MODES
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#tether.extract_choices.PARTNER_IN_BOTH" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        PARTNER_IN_BOTH
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#tether.extract_choices.DONOR_ANCHORED" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        DONOR_ANCHORED
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#tether.extract_choices.COLOCALIZATION_POLICIES" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        COLOCALIZATION_POLICIES
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#tether.extract_choices.DEFAULT_COLOCALIZATION_POLICY" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        DEFAULT_COLOCALIZATION_POLICY
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#tether.idealize_choices" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        idealize_choices
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="idealize_choices">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#tether.idealize_choices.IDEALIZE_METHODS" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        IDEALIZE_METHODS
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="./io/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.io
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="./imaging/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.imaging
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="./fret/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.fret
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="./idealize/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.idealize
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="./ml/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.ml
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="./analysis/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.analysis
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="./project/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.project
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="./services/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.services
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="./gui/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.gui
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../glossary/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Glossary
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../troubleshooting/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Troubleshooting
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../citing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Citing
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Project &amp; maintainers
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_2">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Project &amp; maintainers
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../roadmap/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Roadmap
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../stability/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Stability policy
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../privacy/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Privacy policy
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../brand/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Brand
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../maintainers/site-design/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Design of the documentation site
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ai-use/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  How AI tools are used
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../maintainers/architecture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Architecture overview
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../adr/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Architecture decisions
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../release/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Releasing (tag-driven pipeline)
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../maintainers/building-installers/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Building the installers
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../maintainers/standalone-tmaven-cross-os-record/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Standalone-tMAVEN cross-OS record
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../maintainers/workstation-runner/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Running the private-data checks
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../maintainers/merge-queue/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  The merge queue
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../maintainers/mutation-testing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Reading the mutation report
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../maintainers/writing-style/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Writing style for documentation
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../maintainers/docstring-style/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Writing docstrings
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../maintainers/ai-use-policy/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  AI-use policy for documentation
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  
+                  <div class="md-sidebar__inner">
+                    
+
+
+<nav class="md-nav md-nav--secondary" aria-label="On this page">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      On this page
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#the-top-level-package" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        The top-level package
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#tether" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        tether
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#tether.cli" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        cli
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="cli">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#tether.cli.BATCH_EXIT_OK" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        BATCH_EXIT_OK
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#tether.cli.BATCH_EXIT_FAILED" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        BATCH_EXIT_FAILED
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#tether.cli.BATCH_EXIT_USAGE" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        BATCH_EXIT_USAGE
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#tether.cli.BATCH_EXIT_DEFERRED" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        BATCH_EXIT_DEFERRED
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#tether.cli.BATCH_EXIT_MEANINGS" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        BATCH_EXIT_MEANINGS
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#tether.cli.EXIT_SIDECAR_UNAVAILABLE" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        EXIT_SIDECAR_UNAVAILABLE
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#tether.cli.LABEL_ROUTE" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        LABEL_ROUTE
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#tether.cli.EXIT_APPROVAL_NEEDED" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        EXIT_APPROVAL_NEEDED
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#tether.cli.STATUS_NOT_READY_EXIT" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        STATUS_NOT_READY_EXIT
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#tether.cli.build_parser" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        build_parser
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#tether.cli.batch_exit_code" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        batch_exit_code
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#tether.cli.unrouted_commands" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        unrouted_commands
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#tether.cli.main" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        main
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#tether.cli_apertures" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        cli_apertures
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="cli_apertures">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#tether.cli_apertures.add_apertures_parser" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        add_apertures_parser
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#tether.cli_apertures.run_apertures" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        run_apertures
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#tether.cli_maps" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        cli_maps
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="cli_maps">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#tether.cli_maps.MAP_ROUTE" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        MAP_ROUTE
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#tether.cli_maps.add_map_create_parser" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        add_map_create_parser
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#tether.cli_maps.map_create_request" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        map_create_request
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#tether.cli_maps.run_map_create" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        run_map_create
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#tether.cli_maps.add_map_check_parser" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        add_map_check_parser
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#tether.cli_maps.map_check_request" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        map_check_request
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#tether.cli_maps.run_map_check" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        run_map_check
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#tether.cli_maps.add_map_show_parser" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        add_map_show_parser
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#tether.cli_maps.map_show_request" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        map_show_request
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#tether.cli_maps.run_map_show" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        run_map_show
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#tether.cli_export" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        cli_export
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="cli_export">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#tether.cli_export.EXPORT_FORMS" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        EXPORT_FORMS
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#tether.cli_export.INTENSITY_QUANTITIES" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        INTENSITY_QUANTITIES
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#tether.cli_export.TRACES_SUFFIX" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        TRACES_SUFFIX
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#tether.cli_export.add_export_parser" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        add_export_parser
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#tether.cli_export.run_export" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        run_export
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#tether.cli_handoff" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        cli_handoff
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="cli_handoff">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#tether.cli_handoff.add_hand_off_parser" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        add_hand_off_parser
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#tether.cli_handoff.hand_off_request" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        hand_off_request
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#tether.cli_handoff.run_hand_off" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        run_hand_off
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#tether.cli_handoff.add_return_leg_parser" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        add_return_leg_parser
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#tether.cli_handoff.return_leg_request" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        return_leg_request
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#tether.cli_handoff.run_return_leg" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        run_return_leg
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#tether.cli_deeplasi" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        cli_deeplasi
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="cli_deeplasi">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#tether.cli_deeplasi.add_deeplasi_import_parser" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        add_deeplasi_import_parser
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#tether.cli_deeplasi.deeplasi_import_request" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        deeplasi_import_request
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#tether.cli_deeplasi.run_deeplasi_import" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        run_deeplasi_import
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#tether.extract_choices" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        extract_choices
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="extract_choices">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#tether.extract_choices.DONOR_SIDES" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        DONOR_SIDES
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#tether.extract_choices.DETECTION_MODES" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        DETECTION_MODES
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#tether.extract_choices.PREALIGN_MODES" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        PREALIGN_MODES
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#tether.extract_choices.PARTNER_IN_BOTH" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        PARTNER_IN_BOTH
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#tether.extract_choices.DONOR_ANCHORED" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        DONOR_ANCHORED
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#tether.extract_choices.COLOCALIZATION_POLICIES" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        COLOCALIZATION_POLICIES
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#tether.extract_choices.DEFAULT_COLOCALIZATION_POLICY" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        DEFAULT_COLOCALIZATION_POLICY
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#tether.idealize_choices" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        idealize_choices
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="idealize_choices">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#tether.idealize_choices.IDEALIZE_METHODS" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        IDEALIZE_METHODS
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                <a id="__skip" tabindex="-1"></a>
+                
+                  
+
+  
+  
+
+
+<h1 id="api-reference">API reference<a class="headerlink" href="#api-reference" title="Permanent link">&para;</a></h1>
+<p><strong>Who this page is for.</strong> You want to call Tether from a Python script instead of from the
+window. For example, you draw a histogram, read a project file or export a dataset with no
+display. This page tells you where each part of the package is documented. It needs no write
+access to <code>bioedca/tether</code>.</p>
+<p>The pages in this section are generated from the docstrings of the package when the site is
+built. So a name, a signature and a default value on these pages always match the code of this
+version. Each page shows one subpackage, one module at a time. Each module shows only the names
+in its <code>__all__</code> list.</p>
+<table>
+<thead>
+<tr>
+<th>Subpackage</th>
+<th>What it holds</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="io/"><code>tether.io</code></a></td>
+<td>Movie and file readers, the project file schema and the exporters</td>
+</tr>
+<tr>
+<td><a href="imaging/"><code>tether.imaging</code></a></td>
+<td>Movie splitting, spot detection, registration and trace extraction</td>
+</tr>
+<tr>
+<td><a href="fret/"><code>tether.fret</code></a></td>
+<td>Photobleaching detection, leakage and gamma corrections, corrected FRET</td>
+</tr>
+<tr>
+<td><a href="idealize/"><code>tether.idealize</code></a></td>
+<td>The tMAVEN sidecar driver, the standalone hand-off and parity checks</td>
+</tr>
+<tr>
+<td><a href="ml/"><code>tether.ml</code></a></td>
+<td>Trace features, the quality ranker and the deep classifier</td>
+</tr>
+<tr>
+<td><a href="analysis/"><code>tether.analysis</code></a></td>
+<td>Histograms, transition-density plots, dwell times, rates and statistics</td>
+</tr>
+<tr>
+<td><a href="project/"><code>tether.project</code></a></td>
+<td>The project model, the headless core and the batch runner</td>
+</tr>
+<tr>
+<td><a href="services/"><code>tether.services</code></a></td>
+<td>One Qt-free command for each action, shared by the application, the command line and recipes</td>
+</tr>
+<tr>
+<td><a href="gui/"><code>tether.gui</code></a></td>
+<td>The desktop window, its docks and its dialogs</td>
+</tr>
+</tbody>
+</table>
+<p>The command line has its own page, <a href="../cli/">Command line</a>.</p>
+<h2 id="the-top-level-package">The top-level package<a class="headerlink" href="#the-top-level-package" title="Permanent link">&para;</a></h2>
+
+
+<div class="doc doc-object doc-module">
+
+
+
+<h2 id="tether" class="doc doc-heading">
+            <code>tether</code>
+
+
+<a href="#tether" class="headerlink" title="Permanent link">&para;</a></h2>
+
+    <div class="doc doc-contents first">
+
+        <p>Tether — a cross-platform single-molecule FRET desktop suite.</p>
+<p>Tether is the Mondragón Lab (Northwestern) smFRET analysis application: a
+PySide6 shell with an embedded napari movie panel and pyqtgraph trace docks,
+backed by a single self-describing HDF5 (<code>.tether</code>) project store that carries
+full provenance for every datum. See <code>docs/PRD.md</code> for the product spec.</p>
+<p>The package is organized into the eight modules described in PRD §4.2:
+<a class="autorefs autorefs-internal" href="io/#tether.io"><code>tether.io</code></a>, <a class="autorefs autorefs-internal" href="imaging/#tether.imaging"><code>tether.imaging</code></a>, <a class="autorefs autorefs-internal" href="fret/#tether.fret"><code>tether.fret</code></a>,
+<a class="autorefs autorefs-internal" href="idealize/#tether.idealize"><code>tether.idealize</code></a>, <a class="autorefs autorefs-internal" href="ml/#tether.ml"><code>tether.ml</code></a>, <a class="autorefs autorefs-internal" href="analysis/#tether.analysis"><code>tether.analysis</code></a>,
+<a class="autorefs autorefs-internal" href="gui/#tether.gui"><code>tether.gui</code></a>, and <a class="autorefs autorefs-internal" href="project/#tether.project"><code>tether.project</code></a>.</p>
+
+
+
+
+
+
+
+
+
+
+<div class="doc doc-children">
+
+
+
+
+
+
+
+
+
+
+
+
+  </div>
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-module">
+
+
+
+<h2 id="tether.cli" class="doc doc-heading">
+            <code>tether.cli</code>
+
+
+<a href="#tether.cli" class="headerlink" title="Permanent link">&para;</a></h2>
+
+    <div class="doc doc-contents first">
+
+        <p>The <code>tether</code> command-line entry point (PRD §7.11, NFR-REPRO).</p>
+<p>A thin headless front door over the service commands of <a class="autorefs autorefs-internal" href="services/#tether.services"><code>tether.services</code></a>
+(ADR-0100) and over <a class="autorefs autorefs-internal" href="project/#tether.project"><code>tether.project</code></a>. <code>tether --version</code> reports the git-derived app
+version (NFR-REPRO: "the app version is derived from git"). <code>tether extract</code> and
+<code>tether batch</code> are the command-line routes of two registered service commands: each
+builds the command's request from its options, runs the command, and prints the result.
+<code>tether extract</code> runs the M1 native extraction pipeline (movie -&gt; <code>.tether</code>) — see
+<a class="autorefs autorefs-internal" href="services/#tether.services.extract"><code>tether.services.extract</code></a>; <code>tether batch</code> runs the extract -&gt; correct -&gt; idealize
+pipeline over many movies — see <a class="autorefs autorefs-internal" href="services/#tether.services.batch"><code>tether.services.batch</code></a>; <code>tether idealize</code> fits the
+molecules of one project, or refits its stale models — see <a class="autorefs autorefs-internal" href="services/#tether.services.idealize"><code>tether.services.idealize</code></a>;
+<code>tether map create</code>, <code>check</code> and <code>show</code> make, check and print a channel map file
+for <code>tether extract --map</code> — see <a class="autorefs autorefs-internal" href="./#tether.cli_maps"><code>tether.cli_maps</code></a>; <code>tether hand-off</code> and
+<code>tether return-leg</code> run the standalone-tMAVEN round trip — see <a class="autorefs autorefs-internal" href="services/#tether.services.handoff"><code>tether.services.handoff</code></a>;
+<code>tether deeplasi-import</code> makes a project from a folder of Deep-LASI files — see
+<a class="autorefs autorefs-internal" href="services/#tether.services.deeplasi"><code>tether.services.deeplasi</code></a>; <code>tether label reject</code> rejects a molecule with a reason, or
+gives its reject another — see <a class="autorefs autorefs-internal" href="services/#tether.services.curation"><code>tether.services.curation</code></a>. Their subcommands are made
+from <a class="autorefs autorefs-internal" title="COMMANDS = (ServiceCommand(name=&#x27;extract&#x27;, request_type=extract.ExtractRequest, result_type=extract.ExtractResult, run=extract.run, summary=&#x27;extract traces from a dual-channel movie into a .tether project&#x27;), ServiceCommand(name=&#x27;reextract&#x27;, request_type=reextract.ReextractRequest, result_type=reextract.ReextractResult, run=reextract.run, summary=&#x27;extract a movie of a .tether project again, as a new trace generation&#x27;), ServiceCommand(name=&#x27;batch&#x27;, request_type=batch.BatchRequest, result_type=batch.BatchResult, run=batch.run, summary=&#x27;run the extract -&gt; correct -&gt; idealize pipeline over many movies&#x27;), ServiceCommand(name=&#x27;import&#x27;, request_type=import_movies.ImportRequest, result_type=import_movies.ImportResult, run=import_movies.run, summary=&#x27;append movies to a .tether project with extraction, and print their sources&#x27;), ServiceCommand(name=&#x27;idealize&#x27;, request_type=idealize.IdealizeRequest, result_type=idealize.IdealizeResult, run=idealize.run, summary=&#x27;fit the molecules of a .tether project, or refit its stale models&#x27;), ServiceCommand(name=&#x27;map&#x27;, request_type=maps.MapCreateRequest, result_type=maps.MapCreateResult, run=maps.run, summary=&#x27;make a channel map file (.npz) from a bead video or image, with its report&#x27;, approval_steps=(maps.MAP_ACCEPT,)), ServiceCommand(name=&#x27;map check&#x27;, request_type=maps.MapCheckRequest, result_type=maps.MapCheckResult, run=maps.run_check, summary=&#x27;check whether a map file may register a movie (the reuse check)&#x27;), ServiceCommand(name=&#x27;map show&#x27;, request_type=maps.MapShowRequest, result_type=maps.MapShowResult, run=maps.run_show, summary=&#x27;print the record of a map file&#x27;), ServiceCommand(name=&#x27;approve&#x27;, request_type=approve.ApproveRequest, result_type=approve.ApproveResult, run=approve.run, summary=&#x27;record that a person approved a step that needs a person&#x27;), ServiceCommand(name=&#x27;save-composition&#x27;, request_type=compositions.SaveCompositionRequest, result_type=compositions.SaveCompositionResult, run=compositions.run_save, summary=&#x27;save a plot composition of the plot builder to a file (no trace data)&#x27;), ServiceCommand(name=&#x27;open-composition&#x27;, request_type=compositions.OpenCompositionRequest, result_type=compositions.OpenCompositionResult, run=compositions.run_open, summary=&#x27;open a saved plot composition and name each series that cannot be found&#x27;), ServiceCommand(name=&#x27;hand-off&#x27;, request_type=handoff.HandOffRequest, result_type=handoff.HandOffResult, run=handoff.run_hand_off, summary=&#x27;write the molecules of a .tether project to an SMD file for standalone tMAVEN&#x27;), ServiceCommand(name=&#x27;return-leg&#x27;, request_type=handoff.ReturnLegRequest, result_type=handoff.ReturnLegResult, run=handoff.run_return_leg, summary=&#x27;read what a tMAVEN return leg changes, and write the changes a person names&#x27;), ServiceCommand(name=&#x27;deeplasi-import&#x27;, request_type=deeplasi.DeepLasiImportRequest, result_type=deeplasi.DeepLasiImportResult, run=deeplasi.run_import, summary=&#x27;import the Deep-LASI acquisitions of a folder into a .tether project&#x27;), ServiceCommand(name=&#x27;label reject&#x27;, request_type=curation.LabelRejectRequest, result_type=curation.LabelRejectResult, run=curation.run, summary=&#x27;reject a molecule of a .tether project with a reason, or give its reject another&#x27;))
+
+  
+      module-attribute
+  " href="services/#tether.services.registry.COMMANDS"><code>tether.services.registry.COMMANDS</code></a>, and <a class="autorefs autorefs-internal" title="unrouted_commands()" href="./#tether.cli.unrouted_commands"><code>unrouted_commands</code></a> names any
+registered command that has no route here. <code>tether info</code> prints a read-only summary of
+what a project holds — see <a class="autorefs autorefs-internal" href="project/#tether.project.summary"><code>tether.project.summary</code></a>. <code>tether metadata</code> shows and
+gives a project's movie metadata with its origin — see
+<a class="autorefs autorefs-internal" href="project/#tether.project.movie_metadata"><code>tether.project.movie_metadata</code></a>. <code>tether export</code> writes the molecule table, the
+trace text file or a subset project — see <a class="autorefs autorefs-internal" href="./#tether.cli_export"><code>tether.cli_export</code></a>. <code>tether status</code> prints
+the readiness of each stage of a project and its next step — see
+<a class="autorefs autorefs-internal" href="project/#tether.project.readiness"><code>tether.project.readiness</code></a>.</p>
+<p>The CLI deliberately uses the standard-library <code>argparse</code> rather than a
+third-party framework: a base <code>conda-lock</code> regeneration to add click/typer is
+not justified by the current command surface (the pin-and-hold invariant). The
+heavy imaging/IO stack is imported only when a service command runs, so that
+<code>tether --version</code> stays dependency-light.</p>
+
+
+
+
+
+
+
+
+
+
+<div class="doc doc-children">
+
+
+
+
+
+
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="tether.cli.BATCH_EXIT_OK" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">BATCH_EXIT_OK</span> <span class="o">=</span> <span class="mi">0</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-module-attribute"><code>module-attribute</code></small>
+  </span>
+
+<a href="#tether.cli.BATCH_EXIT_OK" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="tether.cli.BATCH_EXIT_FAILED" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">BATCH_EXIT_FAILED</span> <span class="o">=</span> <span class="mi">1</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-module-attribute"><code>module-attribute</code></small>
+  </span>
+
+<a href="#tether.cli.BATCH_EXIT_FAILED" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="tether.cli.BATCH_EXIT_USAGE" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">BATCH_EXIT_USAGE</span> <span class="o">=</span> <span class="mi">2</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-module-attribute"><code>module-attribute</code></small>
+  </span>
+
+<a href="#tether.cli.BATCH_EXIT_USAGE" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="tether.cli.BATCH_EXIT_DEFERRED" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">BATCH_EXIT_DEFERRED</span> <span class="o">=</span> <span class="mi">3</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-module-attribute"><code>module-attribute</code></small>
+  </span>
+
+<a href="#tether.cli.BATCH_EXIT_DEFERRED" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="tether.cli.BATCH_EXIT_MEANINGS" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">BATCH_EXIT_MEANINGS</span> <span class="o">=</span> <span class="p">{</span><span class="n">BATCH_EXIT_OK</span><span class="p">:</span> <span class="s1">'every requested stage ran for every movie'</span><span class="p">,</span> <span class="n">BATCH_EXIT_FAILED</span><span class="p">:</span> <span class="s1">'at least one movie had a failed stage, or the output could not be written'</span><span class="p">,</span> <span class="n">BATCH_EXIT_USAGE</span><span class="p">:</span> <span class="s1">'a usage error: bad arguments, or the run refused to start'</span><span class="p">,</span> <span class="n">BATCH_EXIT_DEFERRED</span><span class="p">:</span> <span class="s1">'no movie failed, but a requested stage was deferred for at least one movie'</span><span class="p">}</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-module-attribute"><code>module-attribute</code></small>
+  </span>
+
+<a href="#tether.cli.BATCH_EXIT_MEANINGS" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="tether.cli.EXIT_SIDECAR_UNAVAILABLE" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">EXIT_SIDECAR_UNAVAILABLE</span> <span class="o">=</span> <span class="mi">3</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-module-attribute"><code>module-attribute</code></small>
+  </span>
+
+<a href="#tether.cli.EXIT_SIDECAR_UNAVAILABLE" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="tether.cli.LABEL_ROUTE" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">LABEL_ROUTE</span> <span class="o">=</span> <span class="s1">'label_service_command'</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-module-attribute"><code>module-attribute</code></small>
+  </span>
+
+<a href="#tether.cli.LABEL_ROUTE" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="tether.cli.EXIT_APPROVAL_NEEDED" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">EXIT_APPROVAL_NEEDED</span> <span class="o">=</span> <span class="mi">4</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-module-attribute"><code>module-attribute</code></small>
+  </span>
+
+<a href="#tether.cli.EXIT_APPROVAL_NEEDED" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="tether.cli.STATUS_NOT_READY_EXIT" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">STATUS_NOT_READY_EXIT</span> <span class="o">=</span> <span class="mi">3</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-module-attribute"><code>module-attribute</code></small>
+  </span>
+
+<a href="#tether.cli.STATUS_NOT_READY_EXIT" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+    </div>
+
+</div>
+
+
+
+
+<div class="doc doc-object doc-function">
+
+
+<h3 id="tether.cli.build_parser" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">build_parser</span><span class="p">()</span></code>
+
+<a href="#tether.cli.build_parser" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+        <p>Construct the top-level <code>tether</code> argument parser.</p>
+
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-function">
+
+
+<h3 id="tether.cli.batch_exit_code" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">batch_exit_code</span><span class="p">(</span><span class="n">summary</span><span class="p">)</span></code>
+
+<a href="#tether.cli.batch_exit_code" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+        <p>The exit code for a finished batch run: <code>1</code>, then <code>3</code>, then <code>0</code>.</p>
+<p>A stage the user did not ask for is recorded
+<code>not-requested</code>, never <code>deferred</code>, so <code>--no-idealize</code> alone never yields <code>3</code>.</p>
+
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-function">
+
+
+<h3 id="tether.cli.unrouted_commands" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">unrouted_commands</span><span class="p">()</span></code>
+
+<a href="#tether.cli.unrouted_commands" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+        <p>Name each registered service command that has no command-line route.</p>
+
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-function">
+
+
+<h3 id="tether.cli.main" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">main</span><span class="p">(</span><span class="n">argv</span><span class="o">=</span><span class="kc">None</span><span class="p">)</span></code>
+
+<a href="#tether.cli.main" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+        <p>Run the CLI. Returns a process exit code (<code>0</code> on success).</p>
+<p><code>--version</code> is handled by argparse (which exits <code>0</code>). With no subcommand
+this prints help and returns <code>0</code> — a no-op success, not an error.</p>
+
+
+    </div>
+
+</div>
+
+
+
+  </div>
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-module">
+
+
+
+<h2 id="tether.cli_apertures" class="doc doc-heading">
+            <code>tether.cli_apertures</code>
+
+
+<a href="#tether.cli_apertures" class="headerlink" title="Permanent link">&para;</a></h2>
+
+    <div class="doc doc-contents first">
+
+        <p><code>tether apertures</code>: the aperture and background report from the command line (#922).</p>
+<p>The report of the Prepare page <strong>Apertures and background</strong>
+(<a class="autorefs autorefs-internal" href="gui/#tether.gui.apertures"><code>tether.gui.apertures</code></a>): the command previews the movie with
+<a class="autorefs autorefs-internal" title="review_movie(movie, options, *, tmap=None, map_path=None)" href="services/#tether.services.apertures.review_movie"><code>review_movie</code></a> and writes the report with
+<a class="autorefs autorefs-internal" title="write_report(review, frame, json_path, png_path=None, *, molecules=())" href="services/#tether.services.apertures.write_report"><code>write_report</code></a>, the two functions the page calls, so
+for the same movie, options, registration source and molecules the files are the same.</p>
+<p>The options are those of an extraction profile (<code>--profile</code>, the file the GUI and
+<code>tether extract --profile</code> read), with the default options without one, and the four
+aperture options on top. The review writes nothing to a project. Exit codes: 0 written,
+1 the review failed, 2 refused (an existing output without <code>--overwrite</code>, bad options).</p>
+<p>Only <code>argparse</code> is imported at module level, so <code>tether --version</code> stays free of the
+imaging stack.</p>
+
+
+
+
+
+
+
+
+
+
+<div class="doc doc-children">
+
+
+
+
+
+
+
+
+
+
+<div class="doc doc-object doc-function">
+
+
+<h3 id="tether.cli_apertures.add_apertures_parser" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">add_apertures_parser</span><span class="p">(</span><span class="n">subparsers</span><span class="p">)</span></code>
+
+<a href="#tether.cli_apertures.add_apertures_parser" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+        <p>Register the <code>apertures</code> subcommand.</p>
+
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-function">
+
+
+<h3 id="tether.cli_apertures.run_apertures" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">run_apertures</span><span class="p">(</span><span class="n">args</span><span class="p">)</span></code>
+
+<a href="#tether.cli_apertures.run_apertures" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+        <p>Handle <code>tether apertures</code>; return the exit code.</p>
+
+
+    </div>
+
+</div>
+
+
+
+  </div>
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-module">
+
+
+
+<h2 id="tether.cli_maps" class="doc doc-heading">
+            <code>tether.cli_maps</code>
+
+
+<a href="#tether.cli_maps" class="headerlink" title="Permanent link">&para;</a></h2>
+
+    <div class="doc doc-contents first">
+
+        <p><code>tether map</code>: make, check and show a channel map file (#353, #918).</p>
+<p>Three registered service commands of <a class="autorefs autorefs-internal" href="services/#tether.services.maps"><code>tether.services.maps</code></a> share the <code>map</code>
+subcommand: <code>tether map create</code> (the <code>map</code> command), <code>tether map check</code> and
+<code>tether map show</code>. Each action parser names its command in the namespace attribute
+<a class="autorefs autorefs-internal" title="MAP_ROUTE = &#x27;map_service_command&#x27;
+
+  
+      module-attribute
+  " href="./#tether.cli_maps.MAP_ROUTE"><code>MAP_ROUTE</code></a>, so <code>tether.cli.main</code> runs the route of that command.</p>
+<p><code>tether map create</code> writes the map file and its report (JSON and PNG); <code>--accept
+PROJECT</code> records the acceptance of the map in that project (ADR-0102). <code>tether map
+check MAP MOVIE</code> exits <code>0</code> for a map that may register the movie, <code>1</code> with the reason
+for one that may not, and <code>2</code> for bad arguments or a map or movie that cannot be read.
+<code>tether map show MAP</code> prints the map's record, as text or with <code>--json</code>.</p>
+<p>Only <code>argparse</code> is imported at module level, so <code>tether --version</code> stays free of the
+imaging stack.</p>
+
+
+
+
+
+
+
+
+
+
+<div class="doc doc-children">
+
+
+
+
+
+
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="tether.cli_maps.MAP_ROUTE" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">MAP_ROUTE</span> <span class="o">=</span> <span class="s1">'map_service_command'</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-module-attribute"><code>module-attribute</code></small>
+  </span>
+
+<a href="#tether.cli_maps.MAP_ROUTE" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+    </div>
+
+</div>
+
+
+
+
+<div class="doc doc-object doc-function">
+
+
+<h3 id="tether.cli_maps.add_map_create_parser" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">add_map_create_parser</span><span class="p">(</span><span class="n">subparsers</span><span class="p">,</span> <span class="n">summary</span><span class="p">)</span></code>
+
+<a href="#tether.cli_maps.add_map_create_parser" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+        <p>Register <code>tether map create</code> (the <code>map</code> service command).</p>
+
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-function">
+
+
+<h3 id="tether.cli_maps.map_create_request" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">map_create_request</span><span class="p">(</span><span class="n">args</span><span class="p">)</span></code>
+
+<a href="#tether.cli_maps.map_create_request" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+        <p>Build the <code>map</code> request from the parsed options.</p>
+
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-function">
+
+
+<h3 id="tether.cli_maps.run_map_create" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">run_map_create</span><span class="p">(</span><span class="n">args</span><span class="p">)</span></code>
+
+<a href="#tether.cli_maps.run_map_create" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+        <p>Handle <code>tether map create</code>; a failed or refused map is exit code 1.</p>
+
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-function">
+
+
+<h3 id="tether.cli_maps.add_map_check_parser" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">add_map_check_parser</span><span class="p">(</span><span class="n">subparsers</span><span class="p">,</span> <span class="n">summary</span><span class="p">)</span></code>
+
+<a href="#tether.cli_maps.add_map_check_parser" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+        <p>Register <code>tether map check</code>.</p>
+
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-function">
+
+
+<h3 id="tether.cli_maps.map_check_request" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">map_check_request</span><span class="p">(</span><span class="n">args</span><span class="p">)</span></code>
+
+<a href="#tether.cli_maps.map_check_request" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+        <p>Build the <code>map check</code> request from the parsed options.</p>
+
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-function">
+
+
+<h3 id="tether.cli_maps.run_map_check" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">run_map_check</span><span class="p">(</span><span class="n">args</span><span class="p">)</span></code>
+
+<a href="#tether.cli_maps.run_map_check" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+        <p>Handle <code>tether map check</code>: <code>0</code> usable, <code>1</code> not usable, <code>2</code> not readable.</p>
+
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-function">
+
+
+<h3 id="tether.cli_maps.add_map_show_parser" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">add_map_show_parser</span><span class="p">(</span><span class="n">subparsers</span><span class="p">,</span> <span class="n">summary</span><span class="p">)</span></code>
+
+<a href="#tether.cli_maps.add_map_show_parser" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+        <p>Register <code>tether map show</code>.</p>
+
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-function">
+
+
+<h3 id="tether.cli_maps.map_show_request" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">map_show_request</span><span class="p">(</span><span class="n">args</span><span class="p">)</span></code>
+
+<a href="#tether.cli_maps.map_show_request" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+        <p>Build the <code>map show</code> request from the parsed options.</p>
+
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-function">
+
+
+<h3 id="tether.cli_maps.run_map_show" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">run_map_show</span><span class="p">(</span><span class="n">args</span><span class="p">)</span></code>
+
+<a href="#tether.cli_maps.run_map_show" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+        <p>Handle <code>tether map show</code>; a map that cannot be read is exit code 2.</p>
+
+
+    </div>
+
+</div>
+
+
+
+  </div>
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-module">
+
+
+
+<h2 id="tether.cli_export" class="doc doc-heading">
+            <code>tether.cli_export</code>
+
+
+<a href="#tether.cli_export" class="headerlink" title="Permanent link">&para;</a></h2>
+
+    <div class="doc doc-contents first">
+
+        <p><code>tether export</code>: the three project exports from the command line (#658, FR-EXPORT).</p>
+<p>Each form calls one function of <code>tether.project.export</code> and nothing else, so a file
+written here is the file that function writes for the same arguments:</p>
+<ul>
+<li><code>tether export table</code> calls <code>export_molecule_table_csv</code>;</li>
+<li><code>tether export traces</code> calls <code>export_deeplasi_txt</code>;</li>
+<li><code>tether export subset</code> calls <code>export_subset_tether</code>.</li>
+</ul>
+<p>The flags map one-to-one to the function's parameters. What this module adds is only
+what a command line needs and a Python call does not: output naming for several
+projects, a refusal to replace an existing output without <code>--overwrite</code>, a refusal to
+write over the source project, the destination's writer lock for <code>subset
+--overwrite</code>, and exit codes (0 written, 1 failed, 2 usage).</p>
+<p>An export only reads the source project. It takes no writer lock on it and never
+touches its <code>&lt;file&gt;.lock</code>, so it works on a project another user holds open. The
+destination of <code>subset</code> is a project too: with <code>--overwrite</code> the command holds that
+project's writer lock while it writes, and passes the lock's check to the function as
+<code>publish_guard</code>, so it never replaces a project another writer holds (#1667, ADR-0112).</p>
+<p>Only <code>argparse</code> is imported at module level: <code>tether.cli.build_parser</code> registers
+these parsers on the <code>tether --version</code> path, which must stay free of the HDF5 stack.
+The export functions are imported inside <a class="autorefs autorefs-internal" title="run_export(args)" href="./#tether.cli_export.run_export"><code>run_export</code></a>.</p>
+
+
+
+
+
+
+
+
+
+
+<div class="doc doc-children">
+
+
+
+
+
+
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="tether.cli_export.EXPORT_FORMS" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">EXPORT_FORMS</span> <span class="o">=</span> <span class="p">(</span><span class="s1">'table'</span><span class="p">,</span> <span class="s1">'traces'</span><span class="p">,</span> <span class="s1">'subset'</span><span class="p">)</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-module-attribute"><code>module-attribute</code></small>
+  </span>
+
+<a href="#tether.cli_export.EXPORT_FORMS" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="tether.cli_export.INTENSITY_QUANTITIES" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">INTENSITY_QUANTITIES</span> <span class="o">=</span> <span class="p">(</span><span class="s1">'corrected'</span><span class="p">,</span> <span class="s1">'raw'</span><span class="p">)</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-module-attribute"><code>module-attribute</code></small>
+  </span>
+
+<a href="#tether.cli_export.INTENSITY_QUANTITIES" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="tether.cli_export.TRACES_SUFFIX" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">TRACES_SUFFIX</span> <span class="o">=</span> <span class="s1">'-donc-accc-w.txt'</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-module-attribute"><code>module-attribute</code></small>
+  </span>
+
+<a href="#tether.cli_export.TRACES_SUFFIX" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+    </div>
+
+</div>
+
+
+
+
+<div class="doc doc-object doc-function">
+
+
+<h3 id="tether.cli_export.add_export_parser" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">add_export_parser</span><span class="p">(</span><span class="n">subparsers</span><span class="p">)</span></code>
+
+<a href="#tether.cli_export.add_export_parser" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+        <p>Register <code>tether export</code> and its three forms on the top-level subparsers.</p>
+
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-function">
+
+
+<h3 id="tether.cli_export.run_export" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">run_export</span><span class="p">(</span><span class="n">args</span><span class="p">)</span></code>
+
+<a href="#tether.cli_export.run_export" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+        <p>Handle <code>tether export &lt;form&gt;</code>: 0 all written, 1 any export failed, 2 usage.</p>
+<p>Projects are exported one after the other. A failure is reported on stderr and the
+remaining projects are still exported, as <code>tether batch</code> does with movies.</p>
+
+
+    </div>
+
+</div>
+
+
+
+  </div>
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-module">
+
+
+
+<h2 id="tether.cli_handoff" class="doc doc-heading">
+            <code>tether.cli_handoff</code>
+
+
+<a href="#tether.cli_handoff" class="headerlink" title="Permanent link">&para;</a></h2>
+
+    <div class="doc doc-contents first">
+
+        <p><code>tether hand-off</code> and <code>tether return-leg</code>: the standalone-tMAVEN round trip (#1704).</p>
+<p>The command-line routes of the two registered service commands of
+<a class="autorefs autorefs-internal" href="services/#tether.services.handoff"><code>tether.services.handoff</code></a>, which run the functions the application's <strong>Hand-off</strong> menu
+runs (the parity rule, PRD §7.11):</p>
+<ul>
+<li><code>tether hand-off PROJECT -o SMD</code> writes the molecules of a project to an SMD file that
+  the standalone tMAVEN window opens (<a class="autorefs autorefs-internal" title="hand_off(project, molecule_keys, *, out_path, intensity_quantity=&#x27;corrected&#x27;)" href="services/#tether.services.handoff.hand_off"><code>hand_off</code></a>). It
+  reads the project and changes nothing in it.</li>
+<li><code>tether return-leg PROJECT SMD</code> prints what the file tMAVEN saved would change: the
+  window and the class of each matched trace and the returning model
+  (<a class="autorefs autorefs-internal" title="preview_return_leg(project, smd_path, *, model_path=None, intensity_quantity=&#x27;corrected&#x27;, model_name=None)" href="services/#tether.services.handoff.preview_return_leg"><code>preview_return_leg</code></a>). With <code>--apply</code> it
+  writes the changes that <code>--windows</code>, <code>--classes</code> and <code>--idealization</code> name
+  (<a class="autorefs autorefs-internal" title="apply_return_leg(project, smd_path, *, model_path=None, intensity_quantity=&#x27;corrected&#x27;, model_name=None, accept_windows=False, accept_classes=False, import_idealization=False, overwrite=False, previewed=None)" href="services/#tether.services.handoff.apply_return_leg"><code>apply_return_leg</code></a>), as the application
+  writes what a person accepts in its reconcile prompt.</li>
+</ul>
+<p>Exit codes: 0 done, 1 the command ran and failed, 2 refused (nothing written). Only
+<code>argparse</code> is imported at module level, so <code>tether --version</code> stays free of the imaging
+stack.</p>
+
+
+
+
+
+
+
+
+
+
+<div class="doc doc-children">
+
+
+
+
+
+
+
+
+
+
+<div class="doc doc-object doc-function">
+
+
+<h3 id="tether.cli_handoff.add_hand_off_parser" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">add_hand_off_parser</span><span class="p">(</span><span class="n">subparsers</span><span class="p">,</span> <span class="n">summary</span><span class="p">)</span></code>
+
+<a href="#tether.cli_handoff.add_hand_off_parser" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+        <p>Register the <code>hand-off</code> subcommand (the outbound SMD of the tMAVEN round trip).</p>
+
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-function">
+
+
+<h3 id="tether.cli_handoff.hand_off_request" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">hand_off_request</span><span class="p">(</span><span class="n">args</span><span class="p">)</span></code>
+
+<a href="#tether.cli_handoff.hand_off_request" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+        <p>Build the <code>hand-off</code> request from the parsed options.</p>
+
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-function">
+
+
+<h3 id="tether.cli_handoff.run_hand_off" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">run_hand_off</span><span class="p">(</span><span class="n">args</span><span class="p">)</span></code>
+
+<a href="#tether.cli_handoff.run_hand_off" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+        <p>Handle <code>tether hand-off</code>; exit 2 on a refused request, 1 on a failed write.</p>
+
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-function">
+
+
+<h3 id="tether.cli_handoff.add_return_leg_parser" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">add_return_leg_parser</span><span class="p">(</span><span class="n">subparsers</span><span class="p">,</span> <span class="n">summary</span><span class="p">)</span></code>
+
+<a href="#tether.cli_handoff.add_return_leg_parser" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+        <p>Register the <code>return-leg</code> subcommand (read, and apply, a tMAVEN return leg).</p>
+
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-function">
+
+
+<h3 id="tether.cli_handoff.return_leg_request" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">return_leg_request</span><span class="p">(</span><span class="n">args</span><span class="p">)</span></code>
+
+<a href="#tether.cli_handoff.return_leg_request" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+        <p>Build the <code>return-leg</code> request from the parsed options.</p>
+
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-function">
+
+
+<h3 id="tether.cli_handoff.run_return_leg" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">run_return_leg</span><span class="p">(</span><span class="n">args</span><span class="p">)</span></code>
+
+<a href="#tether.cli_handoff.run_return_leg" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+        <p>Handle <code>tether return-leg</code>; exit 2 on a refused request, 1 on a failed read or write.</p>
+
+
+    </div>
+
+</div>
+
+
+
+  </div>
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-module">
+
+
+
+<h2 id="tether.cli_deeplasi" class="doc doc-heading">
+            <code>tether.cli_deeplasi</code>
+
+
+<a href="#tether.cli_deeplasi" class="headerlink" title="Permanent link">&para;</a></h2>
+
+    <div class="doc doc-contents first">
+
+        <p><code>tether deeplasi-import</code>: a project from a folder of Deep-LASI files (#1704).</p>
+<p>The command-line route of the registered service command <code>deeplasi-import</code> of
+<a class="autorefs autorefs-internal" href="services/#tether.services.deeplasi"><code>tether.services.deeplasi</code></a>. It runs the functions that the application's <strong>New project
+from Deep-LASI data</strong> wizard runs (the parity rule, PRD §7.11): it discovers the
+acquisitions of a folder and imports each that can be imported, with the plan the wizard
+proposes and its one-project layout, without re-extraction.</p>
+<p>Exit codes: 0 every acquisition that can be imported was imported, 1 at least one failed,
+2 refused (nothing written). Only <code>argparse</code> is imported at module level, so
+<code>tether --version</code> stays free of the imaging stack.</p>
+
+
+
+
+
+
+
+
+
+
+<div class="doc doc-children">
+
+
+
+
+
+
+
+
+
+
+<div class="doc doc-object doc-function">
+
+
+<h3 id="tether.cli_deeplasi.add_deeplasi_import_parser" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">add_deeplasi_import_parser</span><span class="p">(</span><span class="n">subparsers</span><span class="p">,</span> <span class="n">summary</span><span class="p">)</span></code>
+
+<a href="#tether.cli_deeplasi.add_deeplasi_import_parser" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+        <p>Register the <code>deeplasi-import</code> subcommand.</p>
+
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-function">
+
+
+<h3 id="tether.cli_deeplasi.deeplasi_import_request" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">deeplasi_import_request</span><span class="p">(</span><span class="n">args</span><span class="p">)</span></code>
+
+<a href="#tether.cli_deeplasi.deeplasi_import_request" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+        <p>Build the <code>deeplasi-import</code> request from the parsed options.</p>
+
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-function">
+
+
+<h3 id="tether.cli_deeplasi.run_deeplasi_import" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">run_deeplasi_import</span><span class="p">(</span><span class="n">args</span><span class="p">)</span></code>
+
+<a href="#tether.cli_deeplasi.run_deeplasi_import" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+        <p>Handle <code>tether deeplasi-import</code>; exit 2 if it refused, 1 if an acquisition failed.</p>
+
+
+    </div>
+
+</div>
+
+
+
+  </div>
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-module">
+
+
+
+<h2 id="tether.extract_choices" class="doc doc-heading">
+            <code>tether.extract_choices</code>
+
+
+<a href="#tether.extract_choices" class="headerlink" title="Permanent link">&para;</a></h2>
+
+    <div class="doc doc-contents first">
+
+        <p>The allowed values of the choice options of <code>tether extract</code> (#654, #920).</p>
+<p><a class="autorefs autorefs-internal" title="ExtractOptions
+
+
+  
+      dataclass
+  " href="project/#tether.project.extract.ExtractOptions"><code>ExtractOptions</code></a> validates <code>donor_side</code>,
+<code>detection_mode</code>, <code>prealign</code> and <code>colocalization</code> against these tuples, and <a class="autorefs autorefs-internal" href="./#tether.cli"><code>tether.cli</code></a>
+gives the same tuples to argparse as <code>choices</code>. One source for both means the
+parser and the library cannot accept different values.</p>
+<p>This module imports nothing. <a class="autorefs autorefs-internal" href="./#tether.cli"><code>tether.cli</code></a> reads it when it builds the parser,
+and that also happens for <code>tether --version</code>, which must not load the imaging or
+HDF5 stack (ADR-0018).</p>
+
+
+
+
+
+
+
+
+
+
+<div class="doc doc-children">
+
+
+
+
+
+
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="tether.extract_choices.DONOR_SIDES" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">DONOR_SIDES</span> <span class="o">=</span> <span class="p">(</span><span class="s1">'left'</span><span class="p">,</span> <span class="s1">'right'</span><span class="p">)</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-module-attribute"><code>module-attribute</code></small>
+  </span>
+
+<a href="#tether.extract_choices.DONOR_SIDES" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+        <p>The horizontal half of the frame that carries the donor channel.</p>
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="tether.extract_choices.DETECTION_MODES" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">DETECTION_MODES</span> <span class="o">=</span> <span class="p">(</span><span class="s1">'wavelet'</span><span class="p">,</span> <span class="s1">'intensity'</span><span class="p">,</span> <span class="s1">'bandpass'</span><span class="p">,</span> <span class="s1">'zmw'</span><span class="p">)</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-module-attribute"><code>module-attribute</code></small>
+  </span>
+
+<a href="#tether.extract_choices.DETECTION_MODES" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+        <p>The spot detectors, in Deep-LASI <code>findPart</code> mode order (modes 1, 2, 3 and 5; ADR-0143).</p>
+<p>These are the values of
+<a class="autorefs autorefs-internal" href="imaging/#tether.imaging.detect.ParticleDetectionMode"><code>ParticleDetectionMode</code></a>; a test keeps the two
+equal.</p>
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="tether.extract_choices.PREALIGN_MODES" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">PREALIGN_MODES</span> <span class="o">=</span> <span class="p">(</span><span class="s1">'translation'</span><span class="p">,</span> <span class="s1">'similarity'</span><span class="p">)</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-module-attribute"><code>module-attribute</code></small>
+  </span>
+
+<a href="#tether.extract_choices.PREALIGN_MODES" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+        <p>The degrees of freedom of the registration prealign.</p>
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="tether.extract_choices.PARTNER_IN_BOTH" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">PARTNER_IN_BOTH</span> <span class="o">=</span> <span class="s1">'partner-in-both'</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-module-attribute"><code>module-attribute</code></small>
+  </span>
+
+<a href="#tether.extract_choices.PARTNER_IN_BOTH" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+        <p>Keep a molecule only when a spot was detected in both channels (Deep-LASI's rule, ADR-0127).</p>
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="tether.extract_choices.DONOR_ANCHORED" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">DONOR_ANCHORED</span> <span class="o">=</span> <span class="s1">'donor-anchored'</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-module-attribute"><code>module-attribute</code></small>
+  </span>
+
+<a href="#tether.extract_choices.DONOR_ANCHORED" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+        <p>Keep every in-frame donor spot, detected acceptor or not (the rule of ADR-0015).</p>
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="tether.extract_choices.COLOCALIZATION_POLICIES" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">COLOCALIZATION_POLICIES</span> <span class="o">=</span> <span class="p">(</span><span class="n">PARTNER_IN_BOTH</span><span class="p">,</span> <span class="n">DONOR_ANCHORED</span><span class="p">)</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-module-attribute"><code>module-attribute</code></small>
+  </span>
+
+<a href="#tether.extract_choices.COLOCALIZATION_POLICIES" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+        <p>The colocalization rules a new extraction can use, the default first (ADR-0127).</p>
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="tether.extract_choices.DEFAULT_COLOCALIZATION_POLICY" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">DEFAULT_COLOCALIZATION_POLICY</span> <span class="o">=</span> <span class="n">PARTNER_IN_BOTH</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-module-attribute"><code>module-attribute</code></small>
+  </span>
+
+<a href="#tether.extract_choices.DEFAULT_COLOCALIZATION_POLICY" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+        <p>The rule of a new extraction when nothing selects another (maintainer decision C1, #920).</p>
+
+    </div>
+
+</div>
+
+
+
+
+
+
+  </div>
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-module">
+
+
+
+<h2 id="tether.idealize_choices" class="doc doc-heading">
+            <code>tether.idealize_choices</code>
+
+
+<a href="#tether.idealize_choices" class="headerlink" title="Permanent link">&para;</a></h2>
+
+    <div class="doc doc-contents first">
+
+        <p>The methods <code>tether idealize --method</code> offers (#657).</p>
+<p><a class="autorefs autorefs-internal" href="project/#tether.project.idealize"><code>tether.project.idealize</code></a> exports this tuple as its own list of whole-project methods,
+and <a class="autorefs autorefs-internal" href="./#tether.cli"><code>tether.cli</code></a> gives it to argparse as <code>choices</code>, so the parser and the library
+cannot offer different methods.</p>
+<p>This module imports nothing. <a class="autorefs autorefs-internal" href="./#tether.cli"><code>tether.cli</code></a> reads it when it builds the parser, and that
+also happens for <code>tether --version</code>, which must not load the HDF5 stack (ADR-0018), as
+<code>tether.extract_choices</code> does for <code>tether extract</code>.</p>
+
+
+
+
+
+
+
+
+
+
+<div class="doc doc-children">
+
+
+
+
+
+
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="tether.idealize_choices.IDEALIZE_METHODS" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">IDEALIZE_METHODS</span> <span class="o">=</span> <span class="p">(</span><span class="s1">'vbconhmm'</span><span class="p">,</span> <span class="s1">'ebhmm'</span><span class="p">)</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-module-attribute"><code>module-attribute</code></small>
+  </span>
+
+<a href="#tether.idealize_choices.IDEALIZE_METHODS" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+        <p>The whole-project fits: the consensus VB-HMM (the default, first) and ebFRET.</p>
+<p>These are <a class="autorefs autorefs-internal" title="MODEL_TYPE_DEFAULT = &#x27;vbconhmm&#x27;
+
+  
+      module-attribute
+  " href="project/#tether.project.idealize.MODEL_TYPE_DEFAULT"><code>MODEL_TYPE_DEFAULT</code></a> and
+<a class="autorefs autorefs-internal" title="MODEL_TYPE_EBHMM = &#x27;ebhmm&#x27;
+
+  
+      module-attribute
+  " href="project/#tether.project.idealize.MODEL_TYPE_EBHMM"><code>MODEL_TYPE_EBHMM</code></a>; a test keeps them equal. A
+model scan over every tMAVEN modeler is #937's, not this list's.</p>
+
+    </div>
+
+</div>
+
+
+
+
+
+
+  </div>
+
+    </div>
+
+</div>
+
+
+
+
+
+
+
+
+
+  
+  
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+    <div class="md-copyright__highlight">
+      Copyright &copy; 2026 The Tether Authors — GPL-3.0-or-later
+    </div>
+  
+  <div class="md-copyright__highlight">
+    AI tools draft this documentation.
+    <a href="../ai-use/">How AI tools are used in Tether</a>
+  </div>
+  
+    Made with
+    <a href="https://zensical.org/" target="_blank" rel="noopener">
+      Zensical
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog" role="status" aria-atomic="true">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      
+      
+        
+        
+      <script id="__config" type="application/json">{"annotate":null,"base":"..","features":["navigation.top","content.code.copy","search.suggest"],"redirect":null,"search":"../assets/javascripts/workers/search.719e0d91.min.js","tags":null,"translations":{"clipboard.copied":"Copied to clipboard","clipboard.copy":"Copy to clipboard","clipboard.error":"Could not copy to clipboard","search.result.more.one":"1 more on this page","search.result.more.other":"# more on this page","search.result.none":"No matching documents","search.result.one":"1 matching document","search.result.other":"# matching documents","search.result.placeholder":"Type to start searching","search.result.term.missing":"Missing","select.version":"Select version"},"version":{"provider":"mike"}}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.ef37db6d.min.js"></script>
+      
+      
+    
+  </body>
+</html>

@@ -1,0 +1,476 @@
+# SPDX-FileCopyrightText: 2026 The Tether Authors
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# The style budget of each nav page and top-level page, checked by tests/test_docs_style_budget.py
+# (#592). A budget may go down; raising one is a reviewed decision. The rules and how to read a
+# failure: docs/maintainers/writing-style.md, "The style budget".
+
+[retired]
+phrases = [
+    "provenance sidecar",
+    "JSON sidecar",
+    "project store",
+    "belt-and-braces",
+    "politely classified",
+    "poisoned time axis",
+    "acceptor dies",
+    "keeps them honest",
+    "comfortably under",
+    "the road a movie takes",
+    "running in single file",
+    "on trust",
+    "pays off most",
+    "phones home",
+    "the only tell",
+    "gotcha",
+    "the whole story",
+    "escape hatch",
+    "blast radius",
+    "flaky machine",
+    "catch people out",
+    "cost you a dataset",
+    "naming inversion trap",
+    "by eye",
+    "a night's worth",
+    "out of the box",
+    "one wrinkle",
+    "colour",
+    "colours",
+    "coloured",
+    "analyse",
+    "analysed",
+    "analysing",
+    "behaviour",
+    "behaviours",
+    "labelled",
+    "labelling",
+    "artefact",
+    "artefacts",
+]
+
+[pages."README.md"]
+kind = "descriptive"
+long_share = 0.0
+semicolons = 0
+long_paragraphs = 0
+retired = 0
+
+[pages."CONTRIBUTING.md"]
+kind = "procedure"
+long_share = 2.5
+semicolons = 0
+long_paragraphs = 0
+retired = 0
+
+[pages."SECURITY.md"]
+kind = "descriptive"
+long_share = 0.0
+semicolons = 0
+long_paragraphs = 0
+retired = 0
+
+[pages."docs/index.md"]
+kind = "descriptive"
+long_share = 0.0
+semicolons = 0
+long_paragraphs = 0
+retired = 0
+
+[pages."docs/pipeline.md"]
+kind = "descriptive"
+long_share = 0.0
+semicolons = 18
+long_paragraphs = 0
+retired = 0
+
+[pages."docs/compatibility.md"]
+kind = "descriptive"
+long_share = 0.0
+semicolons = 0
+long_paragraphs = 0
+retired = 0
+
+[pages."docs/install.md"]
+kind = "procedure"
+long_share = 0.0
+semicolons = 0
+long_paragraphs = 0
+retired = 0
+
+[pages."docs/tutorial.md"]
+kind = "procedure"
+long_share = 0.0
+semicolons = 0
+long_paragraphs = 0
+retired = 0
+
+[pages."docs/packaging.md"]
+kind = "descriptive"
+long_share = 0.0
+semicolons = 1
+long_paragraphs = 0
+retired = 0
+
+[pages."docs/how-to/import-movies.md"]
+kind = "procedure"
+long_share = 0.0
+semicolons = 0
+long_paragraphs = 0
+retired = 0
+
+[pages."docs/how-to/extract-traces.md"]
+kind = "procedure"
+long_share = 0.0
+semicolons = 0
+long_paragraphs = 0
+retired = 0
+
+[pages."docs/how-to/curate-traces.md"]
+kind = "procedure"
+long_share = 0.0
+semicolons = 0
+long_paragraphs = 0
+retired = 0
+
+[pages."docs/how-to/apply-corrections.md"]
+kind = "procedure"
+long_share = 0.0
+semicolons = 0
+long_paragraphs = 0
+retired = 0
+
+[pages."docs/how-to/idealize.md"]
+kind = "procedure"
+long_share = 0.0
+semicolons = 0
+long_paragraphs = 0
+retired = 0
+
+[pages."docs/how-to/analyze.md"]
+kind = "procedure"
+long_share = 0.0
+semicolons = 0
+long_paragraphs = 0
+retired = 0
+
+[pages."docs/how-to/export-results.md"]
+kind = "procedure"
+long_share = 0.0
+semicolons = 0
+long_paragraphs = 0
+retired = 0
+
+[pages."docs/how-to/share-a-dataset.md"]
+kind = "procedure"
+long_share = 8.0
+semicolons = 0
+long_paragraphs = 0
+retired = 0
+
+[pages."docs/how-to/run-a-recipe.md"]
+kind = "procedure"
+long_share = 0.0
+semicolons = 0
+long_paragraphs = 0
+retired = 0
+
+[pages."docs/io/legacy-import.md"]
+kind = "procedure"
+long_share = 54.5
+semicolons = 13
+long_paragraphs = 0
+retired = 0
+
+[pages."docs/idealize/standalone-tmaven-handoff.md"]
+kind = "procedure"
+long_share = 0.0
+semicolons = 0
+long_paragraphs = 0
+retired = 0
+
+[pages."docs/analysis/parity-gallery.md"]
+kind = "descriptive"
+long_share = 29.1
+semicolons = 71
+long_paragraphs = 1
+retired = 0
+
+[pages."docs/analysis/rate-bounds.md"]
+kind = "descriptive"
+long_share = 13.9
+semicolons = 0
+long_paragraphs = 0
+retired = 0
+
+[pages."docs/validation.md"]
+kind = "descriptive"
+long_share = 31.6
+semicolons = 82
+long_paragraphs = 12
+retired = 0
+
+[pages."docs/ml/deep-classifier.md"]
+kind = "descriptive"
+long_share = 13.9
+semicolons = 2
+long_paragraphs = 0
+retired = 0
+
+[pages."docs/cli.md"]
+kind = "descriptive"
+long_share = 0.0
+semicolons = 0
+long_paragraphs = 0
+retired = 0
+
+[pages."docs/reference/movie-containers.md"]
+kind = "descriptive"
+long_share = 1.4
+semicolons = 0
+long_paragraphs = 0
+retired = 0
+
+[pages."docs/reference/exports.md"]
+kind = "descriptive"
+long_share = 0.0
+semicolons = 0
+long_paragraphs = 0
+retired = 0
+
+[pages."docs/reference/parameters.md"]
+kind = "descriptive"
+long_share = 1.2
+semicolons = 0
+long_paragraphs = 0
+retired = 0
+
+[pages."docs/reference/tether-format.md"]
+kind = "descriptive"
+long_share = 0.0
+semicolons = 0
+long_paragraphs = 0
+retired = 0
+
+[pages."docs/reference/gui-theme.md"]
+kind = "descriptive"
+long_share = 2.4
+semicolons = 0
+long_paragraphs = 0
+retired = 0
+
+[pages."docs/reproducibility.md"]
+kind = "descriptive"
+long_share = 1.1
+semicolons = 2
+long_paragraphs = 0
+retired = 0
+
+[pages."docs/api/index.md"]
+kind = "descriptive"
+long_share = 0.0
+semicolons = 0
+long_paragraphs = 0
+retired = 0
+
+[pages."docs/api/io.md"]
+kind = "descriptive"
+long_share = 0.0
+semicolons = 0
+long_paragraphs = 0
+retired = 0
+
+[pages."docs/api/imaging.md"]
+kind = "descriptive"
+long_share = 0.0
+semicolons = 0
+long_paragraphs = 0
+retired = 0
+
+[pages."docs/api/fret.md"]
+kind = "descriptive"
+long_share = 0.0
+semicolons = 0
+long_paragraphs = 0
+retired = 0
+
+[pages."docs/api/idealize.md"]
+kind = "descriptive"
+long_share = 0.0
+semicolons = 0
+long_paragraphs = 0
+retired = 0
+
+[pages."docs/api/ml.md"]
+kind = "descriptive"
+long_share = 0.0
+semicolons = 0
+long_paragraphs = 0
+retired = 0
+
+[pages."docs/api/analysis.md"]
+kind = "descriptive"
+long_share = 0.0
+semicolons = 0
+long_paragraphs = 0
+retired = 0
+
+[pages."docs/api/project.md"]
+kind = "descriptive"
+long_share = 0.0
+semicolons = 0
+long_paragraphs = 0
+retired = 0
+
+[pages."docs/api/services.md"]
+kind = "descriptive"
+long_share = 0.0
+semicolons = 0
+long_paragraphs = 0
+retired = 0
+
+[pages."docs/api/gui.md"]
+kind = "descriptive"
+long_share = 0.0
+semicolons = 0
+long_paragraphs = 0
+retired = 0
+
+[pages."docs/glossary.md"]
+kind = "descriptive"
+long_share = 1.9
+semicolons = 11
+long_paragraphs = 0
+retired = 0
+
+[pages."docs/troubleshooting.md"]
+kind = "descriptive"
+long_share = 0.9
+semicolons = 0
+long_paragraphs = 0
+retired = 0
+
+[pages."docs/citing.md"]
+kind = "descriptive"
+long_share = 1.0
+semicolons = 0
+long_paragraphs = 0
+retired = 0
+
+[pages."docs/roadmap.md"]
+kind = "descriptive"
+long_share = 8.6
+semicolons = 9
+long_paragraphs = 0
+retired = 0
+
+[pages."docs/stability.md"]
+kind = "descriptive"
+long_share = 0.0
+semicolons = 0
+long_paragraphs = 0
+retired = 0
+
+[pages."docs/privacy.md"]
+kind = "descriptive"
+long_share = 1.5
+semicolons = 1
+long_paragraphs = 0
+retired = 0
+
+[pages."docs/brand.md"]
+kind = "descriptive"
+long_share = 0.0
+semicolons = 0
+long_paragraphs = 0
+retired = 0
+
+[pages."docs/maintainers/site-design.md"]
+kind = "descriptive"
+long_share = 0.0
+semicolons = 0
+long_paragraphs = 0
+retired = 0
+
+[pages."docs/ai-use.md"]
+kind = "descriptive"
+long_share = 0.0
+semicolons = 0
+long_paragraphs = 0
+retired = 0
+
+[pages."docs/adr/README.md"]
+kind = "descriptive"
+long_share = 6.2
+semicolons = 1
+long_paragraphs = 0
+retired = 0
+
+[pages."docs/release.md"]
+kind = "procedure"
+long_share = 2.0
+semicolons = 0
+long_paragraphs = 0
+retired = 0
+
+[pages."docs/maintainers/architecture.md"]
+kind = "descriptive"
+long_share = 0.0
+semicolons = 0
+long_paragraphs = 0
+retired = 0
+
+[pages."docs/maintainers/building-installers.md"]
+kind = "procedure"
+long_share = 2.8
+semicolons = 0
+long_paragraphs = 0
+retired = 0
+
+[pages."docs/maintainers/standalone-tmaven-cross-os-record.md"]
+kind = "descriptive"
+long_share = 0.0
+semicolons = 0
+long_paragraphs = 0
+retired = 0
+
+[pages."docs/maintainers/workstation-runner.md"]
+kind = "procedure"
+long_share = 12.9
+semicolons = 3
+long_paragraphs = 2
+retired = 0
+
+[pages."docs/maintainers/merge-queue.md"]
+kind = "descriptive"
+long_share = 0.0
+semicolons = 0
+long_paragraphs = 0
+retired = 0
+
+[pages."docs/maintainers/mutation-testing.md"]
+kind = "descriptive"
+long_share = 8.0
+semicolons = 2
+long_paragraphs = 1
+retired = 0
+
+[pages."docs/maintainers/writing-style.md"]
+kind = "descriptive"
+long_share = 0.0
+semicolons = 0
+long_paragraphs = 0
+retired = 0
+
+[pages."docs/maintainers/docstring-style.md"]
+kind = "descriptive"
+long_share = 0.0
+semicolons = 0
+long_paragraphs = 0
+retired = 0
+
+[pages."docs/maintainers/ai-use-policy.md"]
+kind = "descriptive"
+long_share = 0.0
+semicolons = 0
+long_paragraphs = 0
+retired = 0

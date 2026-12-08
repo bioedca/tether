@@ -1,0 +1,3410 @@
+
+
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="A cross-platform single-molecule FRET desktop suite (Mondragón Lab, Northwestern).">
+      
+      
+      
+        <link rel="canonical" href="https://bioedca.github.io/tether/dev/adr/0060-in-app-update-mechanism-and-integrity-model/">
+      
+      
+      
+      
+      
+      
+        
+      
+      
+      <link rel="icon" href="../../assets/brand/favicon.svg">
+      <meta name="generator" content="zensical-0.1.4">
+    
+    
+      
+        <title>0060 — In-app update: download, verify against build provenance, hand off to the OS installer - Tether</title>
+      
+    
+    
+      
+        
+      
+      <link rel="stylesheet" href="../../assets/stylesheets/classic/main.0006804e.min.css">
+      
+        
+          
+        
+        <link rel="stylesheet" href="../../assets/stylesheets/classic/palette.813d4b3f.min.css">
+      
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+    
+    
+      <link rel="stylesheet" href="../../assets/brand/brand.css">
+    
+      <link rel="stylesheet" href="../../stylesheets/site.css">
+    
+    <script>__md_scope=new URL("../..",location),__md_scope.pathname.endsWith("/")||(__md_scope=new URL(__md_scope.pathname+"/",location)),__md_hash=e=>[...e].reduce(((e,t)=>(e<<5)-e+t.charCodeAt(0)),0),__md_get=(e,t=localStorage,_=__md_scope)=>JSON.parse(t.getItem(_.pathname+"."+e)),__md_set=(e,t,_=localStorage,a=__md_scope)=>{try{_.setItem(a.pathname+"."+e,JSON.stringify(t))}catch(e){}},document.documentElement.setAttribute("data-platform",navigator.platform)</script>
+    
+      
+
+    
+    
+  
+  <script type="application/ld+json">{
+  "@context": "https://schema.org",
+  "@type": "SoftwareSourceCode",
+  "name": "Tether",
+  "description": "A cross-platform, provenance-first desktop suite for single-molecule FRET (smFRET) analysis: native movie-to-trace extraction, a trace-to-movie round-trip browser, per-condition machine-assisted curation, photophysical corrections, and HMM idealization via an isolated tMAVEN sidecar. Built for the Mondragón Lab, Northwestern University.",
+  "license": "https://spdx.org/licenses/GPL-3.0-or-later",
+  "codeRepository": "https://github.com/bioedca/tether",
+  "identifier": "https://doi.org/10.5281/zenodo.23306397",
+  "keywords": [
+    "single-molecule FRET",
+    "smFRET",
+    "TIRF microscopy",
+    "trace extraction",
+    "HMM idealization",
+    "provenance",
+    "napari",
+    "PySide6"
+  ],
+  "author": [
+    {
+      "@type": "Person",
+      "name": "Eduardo Campos-Chávez",
+      "@id": "https://orcid.org/0000-0002-6416-5408",
+      "givenName": "Eduardo",
+      "familyName": "Campos-Chávez",
+      "affiliation": {
+        "@type": "Organization",
+        "name": "Mondragón Lab, Northwestern University"
+      }
+    },
+    {
+      "@type": "Person",
+      "name": "Alfonso Mondragón",
+      "@id": "https://orcid.org/0000-0002-0423-6323",
+      "givenName": "Alfonso",
+      "familyName": "Mondragón",
+      "affiliation": {
+        "@type": "Organization",
+        "name": "Mondragón Lab, Northwestern University"
+      }
+    },
+    {
+      "@type": "Organization",
+      "name": "The Tether Authors"
+    }
+  ]
+}</script>
+
+
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="custom" data-md-color-accent="custom">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer" aria-hidden="true"></label>
+    <div data-md-component="skip">
+      <a href="#__skip" class="md-skip">
+        Skip to content
+      </a>
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+      <div data-md-color-scheme="default" data-md-component="outdated" hidden>
+        
+      </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="../.." title="Tether" class="md-header__button md-logo" aria-label="Tether" data-md-component="logo">
+      
+  <img src="../../assets/brand/logo.svg" alt="Tether">
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+      <span class="md-visually-hidden">Navigation</span>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            Tether
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              0060 — In-app update: download, verify against build provenance, hand off to the OS installer
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="None" data-md-color-scheme="default" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a4 4 0 0 0-4 4 4 4 0 0 0 4 4 4 4 0 0 0 4-4 4 4 0 0 0-4-4m0 10a6 6 0 0 1-6-6 6 6 0 0 1 6-6 6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="None" data-md-color-scheme="slate" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 18c-.89 0-1.74-.2-2.5-.55C11.56 16.5 13 14.42 13 12s-1.44-4.5-3.5-5.45C10.26 6.2 11.11 6 12 6a6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+          <span class="md-visually-hidden">Search</span>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog" aria-label="Search">
+  <button type="button" class="md-search__button">
+    Search
+  </button>
+</div>
+      
+    
+    <div class="md-header__source">
+      
+        <a href="https://github.com/bioedca/tether" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.3.1 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2026 Fonticons, Inc.--><path fill="currentColor" d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    bioedca/tether
+  </div>
+</a>
+      
+    </div>
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="../.." title="Tether" class="md-nav__button md-logo" aria-label="Tether" data-md-component="logo">
+      
+  <img src="../../assets/brand/logo.svg" alt="Tether">
+
+    </a>
+    Tether
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/bioedca/tether" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.3.1 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2026 Fonticons, Inc.--><path fill="currentColor" d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    bioedca/tether
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1" >
+        
+          
+          <label class="md-nav__link" for="__nav_1" id="__nav_1_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Using Tether
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_1_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Using Tether
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Home
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../pipeline/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  How Tether works
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../compatibility/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Does Tether fit my data?
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_1_4" id="__nav_1_4_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Getting started
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_4_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1_4">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Getting started
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Install Tether
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../tutorial/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Tutorial: your first analysis
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../packaging/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Installers &amp; offline bundle
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_1_5" id="__nav_1_5_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  How-to guides
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_5_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1_5">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  How-to guides
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/import-movies/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Import movies and set their channels
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/extract-traces/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Extract traces from a dual-view movie
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/curate-traces/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Curate traces
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/apply-corrections/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Correct for leakage and gamma
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/idealize/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Idealize traces into FRET states
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/analyze/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Draw a histogram, TDP and dwell plots
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/export-results/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Export results
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/share-a-dataset/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Share and deposit a dataset
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/run-a-recipe/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Run a recipe again with no window
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_6" >
+        
+          
+          <label class="md-nav__link" for="__nav_1_6" id="__nav_1_6_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Import
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_6_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1_6">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Import
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../io/legacy-import/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Legacy Deep-LASI import
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_7" >
+        
+          
+          <label class="md-nav__link" for="__nav_1_7" id="__nav_1_7_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Idealization
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_7_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1_7">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Idealization
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../idealize/standalone-tmaven-handoff/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Standalone-tMAVEN hand-off
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_8" >
+        
+          
+          <label class="md-nav__link" for="__nav_1_8" id="__nav_1_8_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Analysis
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_8_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1_8">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Analysis
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../analysis/parity-gallery/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Seven-plot parity gallery
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../analysis/rate-bounds/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Rate constants with error bounds
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../validation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Validation &amp; benchmarks
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_10" >
+        
+          
+          <label class="md-nav__link" for="__nav_1_10" id="__nav_1_10_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Machine learning
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_10_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1_10">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Machine learning
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../ml/deep-classifier/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Deep trace classifier (GPU add-on)
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_11" >
+        
+          
+          <label class="md-nav__link" for="__nav_1_11" id="__nav_1_11_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Reference
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_11_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1_11">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Reference
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../cli/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Command line
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/movie-containers/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Movie containers (TIFF, CZI)
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/exports/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Exports (files, columns, units)
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/parameters/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Analysis parameters
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/tether-format/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Project file format (.tether HDF5 schema)
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/gui-theme/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Application window themes and trace colors
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reproducibility/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Reproducibility & reporting
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_12" >
+        
+          
+          <label class="md-nav__link" for="__nav_1_12" id="__nav_1_12_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  API reference
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_12_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1_12">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  API reference
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Overview
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/io/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.io
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/imaging/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.imaging
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/fret/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.fret
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/idealize/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.idealize
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/ml/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.ml
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/analysis/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.analysis
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/project/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.project
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/services/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.services
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/gui/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.gui
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../glossary/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Glossary
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../troubleshooting/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Troubleshooting
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../citing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Citing
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Project &amp; maintainers
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_2">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Project &amp; maintainers
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../roadmap/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Roadmap
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../stability/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Stability policy
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../privacy/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Privacy policy
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../brand/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Brand
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../maintainers/site-design/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Design of the documentation site
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../ai-use/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  How AI tools are used
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../maintainers/architecture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Architecture overview
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Architecture decisions
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../release/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Releasing (tag-driven pipeline)
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../maintainers/building-installers/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Building the installers
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../maintainers/standalone-tmaven-cross-os-record/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Standalone-tMAVEN cross-OS record
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../maintainers/workstation-runner/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Running the private-data checks
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../maintainers/merge-queue/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  The merge queue
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../maintainers/mutation-testing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Reading the mutation report
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../maintainers/writing-style/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Writing style for documentation
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../maintainers/docstring-style/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Writing docstrings
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../maintainers/ai-use-policy/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  AI-use policy for documentation
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  
+                  <div class="md-sidebar__inner">
+                    
+
+
+<nav class="md-nav md-nav--secondary" aria-label="On this page">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      On this page
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#context-and-problem-statement" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Context and problem statement
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#decision-drivers" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Decision drivers
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#considered-options" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Considered options
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#decision-outcome" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Decision outcome
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Decision outcome">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#1-scope-detect-download-verify-hand-off-never-in-place-never-silent" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        1. Scope — detect, download, verify, hand off. Never in-place, never silent
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#2-integrity-the-github-build-provenance-attestation-checked-before-anything-is-executed" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        2. Integrity — the GitHub build-provenance attestation, checked before anything is executed
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="2. Integrity — the GitHub build-provenance attestation, checked before anything is executed">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#threat-model" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Threat model
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#3-consent-off-until-an-explicit-first-run-prompt-is-answered" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        3. Consent — off until an explicit first-run prompt is answered
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#4-channel-stable-only" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        4. Channel — stable only
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#5-privacy-disclosure-amended-in-the-pr-that-adds-the-network-call" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        5. Privacy disclosure — amended in the PR that adds the network call
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#6-per-os-apply-mechanics-specified-as-constraints-resolved-by-the-implementation" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        6. Per-OS apply mechanics — specified as constraints, resolved by the implementation
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#amending-decision-2s-mechanism-how-verification-runs" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Amending decision 2's mechanism: how verification runs
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Amending decision 2&#x27;s mechanism: how verification runs">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#the-lock-is-not-touched-at-all" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        The lock is not touched at all
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#why-gh-rather-than-cosign" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Why <code>gh</code> rather than <code>cosign</code>
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#what-tether-must-still-do-itself" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        What Tether must still do itself
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#refuse-and-report-has-a-limit-worth-stating-plainly" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Refuse-and-report has a limit worth stating plainly
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#tether-owns-every-network-step-gh-runs-fully-offline" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Tether owns every network step; <code>gh</code> runs fully offline
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#considered-and-rejected" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Considered and rejected
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#consequences" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Consequences
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#follow-up-implementation-issues" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Follow-up implementation issues
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#more-information" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        More information
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                <a id="__skip" tabindex="-1"></a>
+                
+                  
+
+  
+  
+
+
+<!--
+SPDX-FileCopyrightText: 2026 The Tether Authors <bioedca@u.northwestern.edu>
+SPDX-License-Identifier: GPL-3.0-or-later
+-->
+
+<h1 id="0060-in-app-update-download-verify-against-build-provenance-hand-off-to-the-os-installer">0060 — In-app update: download, verify against build provenance, hand off to the OS installer<a class="headerlink" href="#0060-in-app-update-download-verify-against-build-provenance-hand-off-to-the-os-installer" title="Permanent link">&para;</a></h1>
+<ul>
+<li><strong>Status:</strong> accepted. Decision 2's <em>mechanism</em> was amended during authoring — the
+  originally-specified in-process verifier is <strong>not implementable</strong> (no conda-forge <code>sigstore</code>
+  package exists, measured, not assumed), and the resolution is <code>gh attestation verify --bundle</code>
+  shipped via <code>extra_files</code> (§"Amending decision 2's mechanism"). That substitution was selected on
+  the measured evidence recorded in that section and escalated rather than silently applied;
+  <strong>the maintainer's sign-off is the merge of the pull request that lands this record.</strong>
+  Everything decision 2 requires <em>substantively</em> is unchanged.</li>
+</ul>
+<p><strong>One item is left open, deliberately</strong>, and is named here so a reader checking the six decisions
+  off does not have to go looking: decision 3 asks this record to state <em>where</em> the consent answer is
+  stored. It does not, because the tree has no application settings store at all and the per-OS
+  re-install behaviour that decides the right location has not been measured. Stating a location here
+  would be a guess presented as a decision; <a href="https://github.com/bioedca/tether/issues/330">#330</a>
+  measures it instead (§3). (Resolved 2026-11-14 by
+  <a href="../0095-application-settings-live-outside-the-install-folder/">ADR-0095</a>: the answer lives in
+  the user's own settings folder, outside the install folder, and the re-install behaviour is
+  measured on all three systems.)
+- <strong>Date:</strong> 2026-07-30
+- <strong>Deciders:</strong> bioedca — integrity model, consent and channel recorded 2026-07-27; decision 2's
+  verifier <em>mechanism</em> selected during authoring on measured evidence (that 2026-07-27 comment had
+  specified an in-process verifier, which proved unavailable) and ratified by merging this record
+- <strong>PRD anchor:</strong> §4.1 (application shell), §4.3 (offline installer/sidecar), §8 NFR-PKG; introduces
+  a new capability, so the PRD amendment lands with this record
+- <strong>Milestone:</strong> M13 - In-app updater (pre-1.0)</p>
+<h2 id="context-and-problem-statement">Context and problem statement<a class="headerlink" href="#context-and-problem-statement" title="Permanent link">&para;</a></h2>
+<p>Tether ships as a ~800 MB bundled <code>constructor</code> installer. Once installed, that copy is frozen:
+nothing tells a scientist a newer release exists, and the only way onto it is to download and re-run
+the whole installer past an OS trust warning. The maintainer wants installed copies to pick up new
+releases.</p>
+<p>Three project-specific facts make this the highest-consequence code path in the product, and all
+three were re-verified against the tree at <code>414e809</code> rather than taken from the issue:</p>
+<ol>
+<li><strong>No OS signature stands behind the artifact.</strong>
+   <a href="../0059-ship-v1-unsigned-with-provenance-as-the-integrity-anchor/">ADR-0059</a> removed code-signing
+   for 1.0 after SignPath Foundation declined enrollment. Whatever the updater checks <em>is</em> the entire
+   trust boundary; there is no Authenticode or Gatekeeper backstop underneath it.</li>
+<li><strong>The application has never made an outbound request.</strong> <code>grep -rn
+   "urllib.request\|requests\.get\|httpx\|urlopen\|socket\." src/tether/</code> returns exactly one line —
+   <code>src/tether/project/lock.py:354</code>, <code>socket.gethostname()</code> for the <code>.lock</code> sidecar, which sends
+   nothing. (The issue cites <code>:277</code>; the call is at <code>:354</code> on current <code>main</code>.) An update check would
+   be the first byte Tether ever sends off the machine, and the <strong>"No telemetry or analytics"</strong>
+   bullet on <code>docs/privacy.md</code> currently rests on that: <em>"It makes no network connection as part of
+   normal analysis."</em> (Cited by bullet rather than by line: that page moved under this record once
+   already, when #321 landed while this branch was held.)</li>
+<li><strong>Offline operation is a product promise.</strong> The installer is specified fully offline — no
+   install-time git or network — for lab machines that are air-gapped or on restricted networks.</li>
+</ol>
+<p>How does an installed copy learn about, obtain, and trust a new release without weakening any of
+those three?</p>
+<h2 id="decision-drivers">Decision drivers<a class="headerlink" href="#decision-drivers" title="Permanent link">&para;</a></h2>
+<ul>
+<li>The integrity check is load-bearing in a way it would not be for a notify-only design: a
+  verification failure means arbitrary code execution.</li>
+<li>The base environment is <strong>pin-and-hold</strong> (<a href="../0004-pin-and-hold-dual-lock-isolation/">ADR-0004</a>).
+  A verifier that cannot be expressed in the lock is not a verifier this project can ship.</li>
+<li>An air-gapped machine must see no error, no dialog, and no startup delay.</li>
+<li>The installed launch surface from <a href="../0051-installed-app-launch-surface/">ADR-0051</a> — the
+  <code>&lt;prefix&gt;/bin/tether</code> and <code>&lt;prefix&gt;/bin/tether-gui</code> shims, the Windows Start Menu <code>.lnk</code>, the Linux
+  <code>.desktop</code> — must survive an update.</li>
+<li>There is no automated way back from an update, so moving a user is a one-way door. (Note that
+  <code>docs/stability.md</code>'s "no downgrade path" is about a <code>.tether</code> file's <code>schema_version</code> under
+  <em>Project file compatibility</em>, not about application versions — it does not license this claim, and
+  an earlier draft cited it as though it did.)</li>
+</ul>
+<h2 id="considered-options">Considered options<a class="headerlink" href="#considered-options" title="Permanent link">&para;</a></h2>
+<p>Decision 1, the scope of an update:</p>
+<ul>
+<li><strong>Detect, download, verify, then hand off to the OS installer</strong> (chosen).</li>
+<li><strong>Notify-only.</strong></li>
+<li><strong>An in-place environment update from the released <code>conda-lock.yml</code>.</strong></li>
+</ul>
+<p>Decision 2, how the installer is verified (as amended below):</p>
+<ul>
+<li><strong>The GitHub build-provenance attestation, checked by <code>gh attestation verify --bundle</code> with a
+  pinned <code>gh</code> that Tether ships as an <code>extra_files</code> artifact</strong> (chosen by the amendment).</li>
+<li><strong>Checksum only.</strong></li>
+<li><strong>Shell out to a <code>gh</code> the user might have.</strong></li>
+<li><strong><code>sigstore-python</code>, in-process</strong> (the mechanism decision 2 first named).</li>
+<li><strong><code>cosign</code>.</strong></li>
+<li><strong>A conda-forge verifier in the base lock.</strong></li>
+</ul>
+<p>Decision 4, how "stable" is told apart from a prerelease:</p>
+<ul>
+<li><strong>Derive it from the verified tag, and allowlist the exact tag form</strong> (chosen).</li>
+<li><strong>Trust the release API's <code>prerelease</code> flag.</strong></li>
+<li><strong>Deny a SemVer prerelease component</strong> in place of the allowlist.</li>
+</ul>
+<p>Decisions 3, 5 and 6 record no rejected alternative. Why each other option was set aside is
+under decision 4, <em>Considered and rejected</em> and <em>Why <code>gh</code> rather than <code>cosign</code></em>, below.</p>
+<h2 id="decision-outcome">Decision outcome<a class="headerlink" href="#decision-outcome" title="Permanent link">&para;</a></h2>
+<p>The maintainer settled five of the six questions on 2026-07-27. They are recorded here <strong>as
+decided</strong>.</p>
+<h3 id="1-scope-detect-download-verify-hand-off-never-in-place-never-silent">1. Scope — detect, download, verify, hand off. Never in-place, never silent<a class="headerlink" href="#1-scope-detect-download-verify-hand-off-never-in-place-never-silent" title="Permanent link">&para;</a></h3>
+<p>The application detects a newer <strong>stable</strong> release, downloads the installer for the running platform,
+verifies it, then launches the OS installer and exits. It does not apply an in-place environment
+update and it does not update silently.</p>
+<p>This is deliberately the option with the highest consequence, and the ADR states the consequence
+plainly: with no OS signature behind the artifact (driver 1), a verification bypass is arbitrary code
+execution as the user.</p>
+<h3 id="2-integrity-the-github-build-provenance-attestation-checked-before-anything-is-executed">2. Integrity — the GitHub build-provenance attestation, checked before anything is executed<a class="headerlink" href="#2-integrity-the-github-build-provenance-attestation-checked-before-anything-is-executed" title="Permanent link">&para;</a></h3>
+<p>Decision 2 as given also fixed <em>where</em> the check runs: <strong>in-process</strong>, "checked inside the
+application before the downloaded file is executed", with "a sigstore verifier in the base
+<code>conda-lock</code>" named as its consequence. That clause could not be implemented as written — a packaging
+fact, not a disagreement — and it is amended by this record to a bundled
+<code>gh attestation verify --bundle</code> invoked as a subprocess. See §"Amending decision 2's mechanism".
+<strong>Nothing else in this section changes</strong>: what is verified, what is necessary-but-not-sufficient, and
+what happens on failure are all as decided.</p>
+<p>A SHA-256 match against <code>SHA256SUMS.txt</code> is <strong>necessary but not sufficient</strong>: whoever can serve a
+tampered asset can serve a matching manifest, because both come from the same place. The attestation
+is what proves <em>which workflow, from which repository, at which commit</em> produced the artifact.</p>
+<p><strong>Failure is refuse, never warn-and-continue.</strong> If verification fails, or cannot be performed at all,
+the update does not proceed. There is no "install anyway" affordance — not behind a confirmation, not
+behind a setting.</p>
+<p>Whether the refusal is <em>reported</em> depends on which of the two it was, and the distinction is drawn in
+§"Refuse-and-report has a limit worth stating plainly" — a verification that ran and failed is told to
+the user; one that could not run is silent. Do not read the maintainer's "the user is told why" as
+covering both: it cannot, and pretending otherwise would put an unimplementable requirement in an
+accepted record.</p>
+<h4 id="threat-model">Threat model<a class="headerlink" href="#threat-model" title="Permanent link">&para;</a></h4>
+<p>What an attacker must control to get code executed, and what stops them:</p>
+<table>
+<thead>
+<tr>
+<th>Attacker capability</th>
+<th>Without verification</th>
+<th>With attestation verification</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>DNS/TLS interception between the user and GitHub</td>
+<td>Serves any binary; the app runs it</td>
+<td>Attestation does not verify against the expected repository/workflow → refuse</td>
+</tr>
+<tr>
+<td>Compromise of the release assets, manifest included</td>
+<td>SHA-256 matches; the app runs it</td>
+<td>Attestation is bound to a Sigstore-issued certificate for <code>bioedca/tether</code>'s release workflow → refuse</td>
+</tr>
+<tr>
+<td><strong>The same interceptor, replaying a genuine older release</strong></td>
+<td>Serves an old Tether; the app runs it</td>
+<td><strong>Not stopped by the attestation.</strong> A previously published installer carries a real, verifying attestation, so an attacker who also controls the release <em>query</em> can answer "what is newest" with a genuine old artifact and roll a user back onto known-vulnerable code. See the rollback requirement below.</td>
+</tr>
+<tr>
+<td><strong>The same interceptor, relabelling a genuine prerelease as stable</strong></td>
+<td>Serves an RC as if stable</td>
+<td><strong>Not stopped by the attestation, and not stopped by the API's <code>prerelease</code> flag either</strong> — the attacker controls that flag. A newer RC passes both provenance and the strictly-newer check. Stopped only by deriving "stable" from the <strong>verified</strong> <code>sourceRepositoryRef</code> tag (§4).</td>
+</tr>
+<tr>
+<td>Compromise of a maintainer's GitHub credentials</td>
+<td>—</td>
+<td><strong>Not stopped.</strong> An attacker who can push a tag and run the release workflow produces a genuine attestation. This is the residual risk, and it is the same one the release pipeline already carries.</td>
+</tr>
+<tr>
+<td>Replacing the downloaded file between verification and execution</td>
+<td>Runs the substituted file</td>
+<td><strong>Not stopped by the attestation</strong>, which proves a property of bytes at one instant. Closing the verify-to-execute window is <a href="https://github.com/bioedca/tether/issues/331">#331</a>'s problem, not the verifier's.</td>
+</tr>
+<tr>
+<td>Local attacker with write access to the install prefix</td>
+<td>Already game over</td>
+<td>Already game over — out of scope</td>
+</tr>
+</tbody>
+</table>
+<p>Rows 2 and 3 are the reason a checksum alone was rejected. The last row is stated so nobody reads
+this mechanism as stronger than it is — and the three "not stopped" rows are stated for the same
+reason. An artifact signature of any kind proves <em>origin</em>, never <em>freshness</em> and never <em>liveness</em>;
+reading attestation verification as protection against rollback or substitution is the specific
+mistake this table exists to prevent.</p>
+<p><strong>Rollback requirement, following from row 3.</strong> An offered release must be <strong>strictly newer than the
+installed version</strong>, compared as a version rather than trusted from the query, and the comparison
+happens on the client. Refusing to move backwards is not an optimisation — it is the only control
+here that addresses row 3 at all, because the artifact it would install is genuinely ours and every
+signature-style check will pass. This does not re-open decision 4; stable-only and
+strictly-newer-than-installed are different constraints and both apply.</p>
+<h3 id="3-consent-off-until-an-explicit-first-run-prompt-is-answered">3. Consent — off until an explicit first-run prompt is answered<a class="headerlink" href="#3-consent-off-until-an-explicit-first-run-prompt-is-answered" title="Permanent link">&para;</a></h3>
+<p>First launch asks once and remembers the answer. <strong>Until the user answers, no outbound request is
+made</strong> — which preserves the offline promise for a machine that never gets asked, because it never
+gets a chance to say yes silently.</p>
+<p>The stored answer <strong>must survive an update</strong>. A setting that resets on upgrade would re-prompt
+forever and, worse, would silently re-enable checking for someone who had declined.</p>
+<p><strong>This is unsolved in the current tree and is the implementer's problem to solve first.</strong>
+<code>grep -rn "QSettings\|platformdirs\|appdirs\|user_config_dir" src/tether/</code> returns <strong>nothing</strong> —
+Tether has no application-level settings store at all today. Every setting it persists lives inside a
+<code>.tether</code> <em>project</em>, which is the wrong scope for a machine-level consent flag and does not survive
+a reinstall. The follow-up issue for consent therefore delivers the settings store, not just the
+flag.</p>
+<p>Its location is an open question that issue must answer, not assume. The obvious hazard is storing
+it under the install prefix: whether a <code>constructor</code> re-install preserves, replaces or removes prefix
+contents has <strong>not</strong> been established here, and "the consent flag survived the upgrade" is exactly
+the kind of thing that appears to work until the one upgrade path that clears it. The issue should
+determine the per-OS behaviour empirically and site the store where the answer does not matter.</p>
+<h3 id="4-channel-stable-only">4. Channel — stable only<a class="headerlink" href="#4-channel-stable-only" title="Permanent link">&para;</a></h3>
+<p>Prereleases are never offered. <code>v1.0.0-rc1</code> and its successors must be invisible to this mechanism,
+because a prerelease is not a supported target and this mechanism provides no way back: moving a
+scientist onto an RC could only be undone by a manual reinstall, which is the opposite of what an
+updater is for. A yanked or deleted release is treated as "no update available", never as
+a reason to offer the next-newest.</p>
+<p><strong>"Stable" must be derived from the verified tag, not from the API's <code>prerelease</code> flag.</strong> The threat
+model already assumes an attacker who controls the release query; that same attacker controls the
+flag. They can relabel a genuine, genuinely-attested release candidate as stable, and a <em>newer</em> RC
+then passes both the strictly-newer check and provenance verification, because the artifact really is
+ours. The server-side filter is a convenience, not a control.</p>
+<p>The trustworthy signal is the one the attestation binds: the <strong>certificate's</strong> <code>sourceRepositoryRef</code>
+(<code>refs/tags/v1.0.0-rc1</code> on the published RC). Read it from <code>--format json</code> at
+<strong><code>verificationResult.signature.certificate</code></strong>.</p>
+<p><strong>Allowlist the exact form; do not merely deny prereleases.</strong> "Reject a SemVer prerelease component"
+is a denylist, and a denylist still accepts <code>refs/heads/main</code>, a four-component <code>v1.0.0.0</code>, or any
+other ref that simply fails to look like a prerelease. The ref <strong>must match</strong> <code>refs/tags/vMAJOR.MINOR.PATCH</code>
+exactly — three numeric components, no prerelease, no build metadata — which is the form PRD §12.7
+specifies for a release tag (<code>vMAJOR.MINOR.PATCH</code>).</p>
+<p>When this record was accepted, that was <strong>not</strong> a form the publishing side enforced: <code>release.yml</code>
+checked only that the tag started with <code>v</code>, and decided prerelease status from the presence of a
+hyphen — itself the denylist this section argues against — so a four-component <code>v1.0.0.0</code> passed both
+checks and would have published as a <strong>stable</strong> release, and the client was applying §12.7's stated
+form on its own. (Amended 2026-10-11 by <a href="https://github.com/bioedca/tether/issues/380">#380</a>.) The
+publishing side now enforces the same grammar: <code>release.yml</code>'s <code>verify</code> job rejects, on every run,
+any tag that is not <code>vMAJOR.MINOR.PATCH</code> with an optional <code>-&lt;prerelease&gt;</code> component — build metadata
+and leading zeros in the three numeric components included — and both places that decide prerelease status read it from that
+grammar's parsed prerelease component. (Amended 2026-11-14 by
+<a href="https://github.com/bioedca/tether/issues/498">#498</a>.) That prerelease component is itself held to
+SemVer 2.0.0 §9: dot-separated, non-empty identifiers, each numeric with no leading zero or
+alphanumeric-with-hyphen holding at least one non-digit, so <code>v1.0.0-rc.01</code> and <code>v1.0.0-rc..1</code> are
+rejected rather than published as prereleases. (Amended 2026-11-15 by
+<a href="https://github.com/bioedca/tether/issues/1003">#1003</a>.) The same tag is also read as a PEP 440
+version, because hatch-vcs stamps the package version from that reading: <code>verify</code> rejects, on every
+run, a tag whose PEP 440 reading is a post-release (SemVer's <code>v1.0.0-0</code> is PEP 440's <code>1.0.0.post0</code>,
+which sorts after <code>1.0.0</code>) or does not parse (<code>v1.0.0-foo</code>). The SemVer grammar is unchanged and still
+decides prerelease status; the maintainer chose this check over narrowing the grammar. The two forms are still not identical, and this record does
+not say they are: the publisher admits a prerelease component, which publishes as a GitHub
+prerelease, while this decision's allowlist admits no prerelease and no build metadata. Decision 4's
+substance is unchanged; the client remains an allowlist, and remains the stricter of the two.</p>
+<p><strong>And bind the parsed tag to the version being installed.</strong> The version parsed out of the verified
+ref must equal the version the client used for the strictly-newer comparison. Without that binding
+the two can diverge — the client compares one number and installs an artifact attested to another —
+and each check passes in isolation while the pair proves nothing.</p>
+<p><strong>Not from the statement.</strong> An earlier revision said "out of the verified statement", which is wrong
+by one level and would have reintroduced the very problem this paragraph fixes: <code>gh</code> documents that
+only <code>verificationResult.signature.certificate</code> and the verified timestamps are non-manipulable, while
+<code>verificationResult.statement.predicate</code> is <strong>controlled by the originating workflow</strong>. A check that
+reads the tag from the statement is trusting attacker-reachable metadata to decide whether to trust
+the artifact. Ordering matters too — the check runs <em>after</em> verification succeeds, never on unverified
+metadata.</p>
+<h3 id="5-privacy-disclosure-amended-in-the-pr-that-adds-the-network-call">5. Privacy disclosure — amended in the PR that adds the network call<a class="headerlink" href="#5-privacy-disclosure-amended-in-the-pr-that-adds-the-network-call" title="Permanent link">&para;</a></h3>
+<p><code>docs/privacy.md</code> is amended <strong>in the PR that actually adds the request</strong> — never before (the page
+would describe behaviour that does not exist) and never after (the page would be false in a shipped
+release). It must disclose: that the requests go to <strong>three</strong> endpoints — the GitHub releases and
+attestations APIs and the Sigstore TUF trusted-root service (§"Tether owns every network step"); that
+<strong>each of the three</strong> observes the machine's IP address and a user-agent, which is what "unauthenticated
+HTTP" means and is not avoidable; that Tether adds <strong>no account, no installation id, no usage data and
+no telemetry</strong> on top of that; that they happen only after the first-run prompt is accepted; and how to
+turn it off permanently.</p>
+<p>The decision comment names only the GitHub request because the Sigstore one is a consequence of the
+mechanism chosen later. Recording the narrower version would understate what a user's network exposes.</p>
+<h3 id="6-per-os-apply-mechanics-specified-as-constraints-resolved-by-the-implementation">6. Per-OS apply mechanics — specified as constraints, resolved by the implementation<a class="headerlink" href="#6-per-os-apply-mechanics-specified-as-constraints-resolved-by-the-implementation" title="Permanent link">&para;</a></h3>
+<p>The decisions above fix <em>what</em> happens. <em>How</em>, per platform, is where the remaining engineering sits:</p>
+<ul>
+<li><strong>Windows.</strong> A running process cannot replace its own files. The hand-off must exit before the
+  installer touches the prefix, so the update is "launch installer, then quit", not "quit after".</li>
+<li><strong>macOS.</strong> <code>.pkg</code> installs differ again, and per ADR-0051 macOS gets the shims only — there is no
+  <code>.app</code> bundle to relaunch.</li>
+<li><strong>Linux.</strong> The <code>.sh</code> installer and the <code>~/.local/share/applications/tether.desktop</code> entry.</li>
+<li><strong>All three.</strong> The launch surface must survive: <code>&lt;prefix&gt;/bin/tether</code>, <code>&lt;prefix&gt;/bin/tether-gui</code>,
+  the Start Menu <code>.lnk</code>, the <code>.desktop</code>. An update that silently orphans the shortcut a scientist
+  launches from has failed even if the bytes landed.</li>
+<li><strong>Offline.</strong> No network on startup unless consent was given; no error, no dialog, no startup delay
+  on an air-gapped machine. A site administrator must have a documented way to disable the mechanism
+  permanently and machine-wide.</li>
+</ul>
+<h2 id="amending-decision-2s-mechanism-how-verification-runs">Amending decision 2's mechanism: how verification runs<a class="headerlink" href="#amending-decision-2s-mechanism-how-verification-runs" title="Permanent link">&para;</a></h2>
+<p>Decision 2 says verification happens <strong>in-process</strong>, and names <em>"a sigstore verifier in the base
+<code>conda-lock</code>"</em> as its consequence. Those two cannot both hold. This section was written as an
+escalation. The substitution below is selected on the measured packaging evidence in this section,
+and merging this record is what ratifies it.</p>
+<p><strong>Decided: <code>gh attestation verify --bundle</code>, shipped as a pinned-and-hashed <code>extra_files</code> artifact,
+with the bundle fetched from the public attestations API. Not from conda-forge, and not in the lock.</strong></p>
+<p>Everything substantive in decision 2 survives intact — attestation-based verification, checksum
+necessary-but-not-sufficient, refuse-and-report with no "install anyway". What changed is the call
+mechanism (subprocess, not in-process) and the delivery mechanism (<code>extra_files</code>, not the lock).</p>
+<p>The packaging fact that forced it, measured against the live index and the committed lock on
+2026-07-30:</p>
+<table>
+<thead>
+<tr>
+<th>Fact</th>
+<th>Evidence</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>No conda package for <code>sigstore</code> exists.</strong> Not on conda-forge, not on any channel.</td>
+<td><code>api.anaconda.org/search?name=sigstore&amp;type=conda</code> → <strong>zero results</strong>; <code>api.anaconda.org/package/conda-forge/sigstore</code> → <strong>404</strong></td>
+</tr>
+<tr>
+<td><code>sigstore</code> (the Python in-process verifier) is <strong>PyPI-only</strong></td>
+<td>PyPI <code>sigstore</code> 4.5.0, <code>requires_python &gt;=3.10</code></td>
+</tr>
+<tr>
+<td>The base lock is <strong>100% conda-managed</strong> — there is not one pip entry to follow</td>
+<td>all <strong>1192</strong> entries in <code>conda-lock.yml</code> have <code>manager: conda</code>; pip-managed count is <strong>0</strong></td>
+</tr>
+<tr>
+<td>It would also drag in a currently-absent tree</td>
+<td><code>cryptography</code> is <strong>absent</strong> from the base lock today</td>
+</tr>
+<tr>
+<td>conda-native verifiers <strong>do</strong> exist, on all four target platforms</td>
+<td><code>cosign</code> <strong>3.0.4</strong> and <code>gh</code> <strong>2.96.0</strong>, both covering <code>linux-64</code>, <code>osx-64</code>, <code>osx-arm64</code>, <code>win-64</code></td>
+</tr>
+</tbody>
+</table>
+<p>So an in-process verifier means making <code>sigstore</code> the <strong>first pip-managed entry in the 1192-entry,
+100%-conda, pin-and-hold lock</strong>, and pulling <code>cryptography</code> and its transitive tree in behind it.
+That is a materially larger change than "a lock bump", and it weakens the very bill-of-materials
+guarantee that the <code>.tether</code> provenance stamps refer to.</p>
+<p>Two words there are load-bearing and were wrong in a first draft. <strong>"Entry", not "package":</strong> 1192
+counts lock entries across four platforms (<code>linux-64</code> 331, <code>osx-64</code>/<code>osx-arm64</code>/<code>win-64</code> 287 each,
+353 distinct names), not the size of any environment a user installs. <strong>"Lock", not "environment":</strong>
+the installed environment already contains pip-installed packages — <code>packaging/scripts/post_install.sh</code>
+and its <code>.bat</code> twin <code>pip install --no-index --no-deps</code> the <code>tether</code> and <code>tmaven</code> wheels into it, which
+<a href="../0049-m9-packaging-constructor-architecture/">ADR-0049</a> and
+<a href="../0051-installed-app-launch-surface/">ADR-0051</a> both record. What is 100% conda is the <strong>lock</strong>, and
+the lock is the bill of materials the provenance stamps refer to, so the argument is unaffected.</p>
+<h3 id="the-lock-is-not-touched-at-all">The lock is not touched at all<a class="headerlink" href="#the-lock-is-not-touched-at-all" title="Permanent link">&para;</a></h3>
+<p>An earlier draft of this record framed the choice as <em>"bundle into the base lock"</em> versus <em>"first pip
+entry in the base lock"</em>. <strong>That was a false binary</strong>, and the third option was already proven in this
+repository: <code>construct.yaml</code>'s <code>extra_files</code> with a pinned, hashed, single-source-of-truth artifact —
+the pattern <a href="https://github.com/bioedca/tether/issues/306">#306</a> established for the bundled
+<code>setuptools</code> wheel. It ships a third-party binary with full provenance and <strong>never re-solves the
+1192-entry lock</strong>.</p>
+<p>So the re-lock this record previously insisted must be "a separate, deliberate PR" is not owed at
+all. That is the single biggest cost the escalation was about, and it evaporates.</p>
+<p>It also decouples the verifier from the conda-forge feedstock, which matters more than it sounds: the
+<code>cosign</code> feedstock sits at <strong>3.0.4 against upstream 3.1.2</strong> — roughly six months and four releases
+behind, three versions ever published, one recipe maintainer. Pin-and-holding a <em>security</em> tool to a
+channel that does not patch it promptly inverts the point of pinning. <code>extra_files</code> pins upstream
+directly, by hash.</p>
+<h3 id="why-gh-rather-than-cosign">Why <code>gh</code> rather than <code>cosign</code><a class="headerlink" href="#why-gh-rather-than-cosign" title="Permanent link">&para;</a></h3>
+<p>Both verify Tether's real published attestation and both fail closed; this was tested against the
+actual <code>v1.0.0-rc1</code> bundle, fetched unauthenticated, not reasoned about. The difference is <strong>how much
+of the security logic Tether has to author</strong>.</p>
+<p><code>cosign</code> is a signature engine and not a sufficient verifier on its own:</p>
+<ul>
+<li>It <strong>ignores <code>--type</code> entirely</strong> — a <code>spdxjson</code> predicate and a nonsense predicate URI both returned
+  <code>Verified OK</code>, exit 0.</li>
+<li>It binds the <strong>digest only, never the subject filename</strong>, so the Linux <code>.sh</code> verifies happily
+  against the bundle being used for the Windows <code>.exe</code>.</li>
+<li>The caller must hand-author the Fulcio identity policy. A wrong <code>--certificate-identity-regexp</code>
+  <strong>silently accepts any Sigstore-signed artifact from any repository</strong> — and that regex would be the
+  single highest-consequence line in the product.</li>
+</ul>
+<p><code>gh attestation verify</code> encodes GitHub's own policy instead: <code>--repo</code>, <code>--signer-workflow</code> and
+<code>--source-ref</code> express the constraint directly, and it enforces the predicate type. It is also the
+path GitHub's own offline-verification documentation prescribes, and it is the command
+<code>docs/release.md</code> already tells users to run by hand — so the app does automatically what a user can
+reproduce.</p>
+<p><strong>The authentication trap, and why it does not apply.</strong> <code>gh attestation verify &lt;file&gt; --repo &lt;owner/repo&gt;</code>
+<strong>refuses without a token</strong> — exit 4, before any network call, even for a public repository. A first
+reading of that disqualifies <code>gh</code> outright, and this record said so in an earlier draft. It is wrong:
+the gate is <code>gh</code>'s own client-side policy, not an API restriction, and it applies only to the path
+where <code>gh</code> fetches the bundle itself. Two facts, both verified:</p>
+<ul>
+<li>The attestations REST endpoint is <strong>fully public</strong> — <code>GET /repos/bioedca/tether/attestations/{digest}</code>
+  with <strong>no <code>Authorization</code> header</strong> returns HTTP 200 and a complete
+  <code>application/vnd.dev.sigstore.bundle.v0.3+json</code> bundle.</li>
+<li><code>gh attestation verify &lt;file&gt; --bundle &lt;file&gt;</code> then verifies <strong>with no credentials at all</strong>, exit 0,
+  demonstrated end-to-end against the real 624 MB <code>v1.0.0-rc1</code> macOS arm64 installer.</li>
+</ul>
+<p>So Tether fetches the bundle itself and passes <code>--bundle</code>. No token, on any user's machine, ever. No
+release-pipeline change is required either: the bundle comes from the API, not from a release asset.</p>
+<h3 id="what-tether-must-still-do-itself">What Tether must still do itself<a class="headerlink" href="#what-tether-must-still-do-itself" title="Permanent link">&para;</a></h3>
+<p>Neither tool is sufficient alone, so these are <strong>requirements, not polish</strong>:</p>
+<ol>
+<li><strong>Bind the artifact to the subject.</strong> Assert the download's SHA-256 equals the subject digest <em>and</em>
+   that the subject <strong>filename</strong> is this platform's installer. The bundle covers all four installers
+   at once, so a digest match alone does not establish that the file is the one for this platform.</li>
+<li><strong>Read the API response as explicit UTF-8.</strong> Reading it with the platform default encoding
+   (<code>cp1252</code> on Windows) corrupts the em-dash in the Rekor checkpoint and produces a <strong>false
+   verification failure that is indistinguishable from tampering</strong>. Verified by A/B test. This is a
+   Windows-only footgun in the exact code this feature needs.</li>
+<li><strong>Pin <code>gh &gt;= 2.67.0</code>.</strong> <a href="https://github.com/cli/cli/security/advisories/GHSA-fgw4-v983-mgp8">CVE-2025-25204</a>
+   made <code>gh attestation verify</code> <strong>fail open</strong> — exit 0 on a predicate-type mismatch — in 2.49.0
+   through 2.66.x. A fail-open in the exact command this design depends on is the strongest possible
+   argument for both the version floor and for requirement 1 as defence in depth.</li>
+<li><strong>Prefer the inline <code>bundle</code>, tolerate <code>bundle_url</code>.</strong> The API returns both today; the <code>bundle_url</code>
+   variant is a snappy-compressed blob and GitHub has served <code>bundle: null</code> inline in some cases.</li>
+</ol>
+<h3 id="refuse-and-report-has-a-limit-worth-stating-plainly">Refuse-and-report has a limit worth stating plainly<a class="headerlink" href="#refuse-and-report-has-a-limit-worth-stating-plainly" title="Permanent link">&para;</a></h3>
+<p>Decision 2 asks that on failure "the user is told why". <strong>That is not achievable</strong>, and the record
+should say so rather than imply a capability the implementation cannot deliver. <code>gh</code> collapses every
+verification outcome to exit 1 — a tampered artifact and an unreachable network are indistinguishable
+by exit code, and only exit 4 (auth) is separable. <code>cosign</code> behaves the same, and its stderr is
+explicitly outside its versioning contract.</p>
+<p>So the honest split is:</p>
+<ul>
+<li><strong>Verification ran and failed</strong> → refuse, visibly.</li>
+<li><strong>Verification could not run</strong> (no network, blocked proxy, rate-limited) → <strong>silent no-op</strong>. Not a
+  dialog, not an error. An air-gapped machine must be unable to tell the difference between "this
+  feature exists" and "nothing happened", or the offline promise breaks by a second route.</li>
+</ul>
+<p><strong>The cost of the silent branch, stated rather than left to be found.</strong> Silence on "could not check"
+means an attacker who can block <code>api.github.com</code> keeps a user on an old, possibly vulnerable version
+<strong>indefinitely and invisibly</strong>. That is a real consequence and it is accepted here, for two reasons.
+It is not fixable by design — an attacker who can block the network can equally block the download,
+so no update mechanism can be forced to work against one — and the failure is in the safe direction:
+blocking an update is not the same as installing a bad one. The alternative, warning after N days
+without a successful check, would fire on exactly the air-gapped machines decision 3 exists to leave
+alone. If that trade is ever revisited, it belongs with the release query
+(<a href="https://github.com/bioedca/tether/issues/248">#248</a>), which is what knows how long it has been.</p>
+<p><strong>Do not pin the Sigstore trusted root.</strong> Fetch it, per check. A pinned root goes stale — Sigstore
+rotates Rekor log shards yearly, distributes the keys only via TUF, and explicitly tells clients not
+to hardcode — and under refuse-and-report a stale root becomes a permanently dead updater that
+refuses every genuine release. Fetching makes the failure mode "no update" instead of "wrong update".
+The alternative is owning a trust-root refresh channel, which is a second updater.</p>
+<h3 id="tether-owns-every-network-step-gh-runs-fully-offline">Tether owns every network step; <code>gh</code> runs fully offline<a class="headerlink" href="#tether-owns-every-network-step-gh-runs-fully-offline" title="Permanent link">&para;</a></h3>
+<p>This is not an implementation preference. It is what makes the two paragraphs above <em>true</em>, and both
+<code>P1</code>s on round 1 land here.</p>
+<p><code>gh attestation verify --bundle</code> <strong>still reaches the network on its own</strong> to fetch the Sigstore
+trusted root; only <code>--bundle</code> <strong>plus <code>--custom-trusted-root</code></strong> is genuinely offline, verified by
+running it with all egress blackholed. Leaving that fetch inside <code>gh</code> breaks two things at once: the
+egress boundary below becomes false, and a <code>gh</code> failure becomes ambiguous between "signature is bad"
+and "could not reach Sigstore" — which is exactly the distinction the failure taxonomy depends on and
+which <code>gh</code> cannot express, since every outcome is exit 1.</p>
+<p>So the sequence is fixed:</p>
+<ol>
+<li>Tether fetches the release list, the attestation bundle, <strong>and</strong> the trusted root
+   (<code>gh attestation trusted-root</code>, which works unauthenticated — verified, exit 0, 34,634 bytes).</li>
+<li>Tether invokes the verifier, which now makes <strong>no network call at all</strong>:</li>
+</ol>
+<div class="highlight"><pre><span></span><code>gh<span class="w"> </span>attestation<span class="w"> </span>verify<span class="w"> </span>&lt;installer&gt;<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--bundle<span class="w"> </span>&lt;bundle&gt;<span class="w"> </span>--custom-trusted-root<span class="w"> </span>&lt;root&gt;<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--repo<span class="w"> </span>bioedca/tether<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--signer-workflow<span class="w"> </span>bioedca/tether/.github/workflows/release.yml
+</code></pre></div>
+<p><strong>The identity flags are not optional and are not decoration.</strong> An earlier revision of this section
+showed the invocation with <code>--bundle --custom-trusted-root</code> alone, which was a regression introduced
+by the offline fix itself: without <code>--repo</code> and <code>--signer-workflow</code>, an interceptor who substitutes
+<strong>both</strong> the artifact and a valid Sigstore bundle from another repository or workflow passes
+verification. The digest and filename checks do not save it, because the substituted artifact matches
+the substituted bundle. Identity is the control that makes those checks mean anything.</p>
+<p>They also cost nothing here: <code>--repo</code> triggers <code>gh</code>'s authentication gate only on the path where <code>gh</code>
+fetches the bundle itself. With <code>--bundle</code> supplied, <code>--repo</code> and <code>--signer-workflow</code> run
+<strong>unauthenticated</strong> — verified, exit 1 (reached verification) rather than exit 4 (auth required).</p>
+<p>That <code>--custom-trusted-root</code> genuinely removes the network dependency is likewise measured, not
+assumed. With all egress blackholed: <strong>without</strong> it, <code>gh</code> fails at <code>error creating Sigstore verifier:
+no valid Sigstore verifiers could be initialized</code> — it never reaches verification. <strong>With</strong> it, <code>gh</code>
+reaches verification and fails on the artifact instead. That difference is the whole basis of the
+taxonomy below.</p>
+<p>That buys both properties. <strong>Egress is exactly three enumerable endpoints</strong>, so it can be disclosed
+truthfully and allow-listed by a site administrator. And <strong>any non-zero exit from step 2 is a
+verification failure</strong>, because there is no network left in it to fail — which makes the taxonomy
+implementable rather than aspirational.</p>
+<p><strong>The conservative default for anything still ambiguous:</strong> a failure in step 1 is <em>could not run</em> →
+silent. A failure in step 2 is <em>ran and failed</em> → reported. Anything that cannot be classified at all
+is treated as <strong>ran and failed</strong> — refuse and report. Refusing loudly when we are unsure is the safe
+error; staying silent when verification actually failed is not.</p>
+<p><strong>Egress boundary — the complete list.</strong> Three hosts, no others:</p>
+<table>
+<thead>
+<tr>
+<th>Endpoint</th>
+<th>Purpose</th>
+<th>Auth</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>api.github.com</code> — releases</td>
+<td>what is newest</td>
+<td>none</td>
+</tr>
+<tr>
+<td><code>api.github.com</code> — attestations</td>
+<td>the bundle</td>
+<td>none</td>
+</tr>
+<tr>
+<td>Sigstore TUF (<code>tuf-repo-cdn.sigstore.dev</code>, via <code>gh attestation trusted-root</code>)</td>
+<td>the trusted root</td>
+<td>none</td>
+</tr>
+</tbody>
+</table>
+<p>A site that allow-lists only the GitHub endpoints <strong>silently disables verification</strong> — correctly, by
+the rule above, but silently. That is a real operational trap, so the administrator documentation
+must list all three, not two.</p>
+<p><strong>What the implementation measured</strong> (amended 2026-11-19 by
+<a href="https://github.com/bioedca/tether/issues/333">#333</a>, against the bundled <code>gh</code> 2.104.0 and the real
+<code>v1.0.0-rc1</code> Linux installer). Four facts refine this section without changing a decision:</p>
+<ul>
+<li><strong>The third endpoint is served from two hosts.</strong> <code>gh</code> initialises both the Sigstore public-good
+  and GitHub's own Sigstore instance, so its TUF client contacts <code>tuf-repo-cdn.sigstore.dev</code> <strong>and</strong>
+  <code>tuf-repo.github.com</code> (recorded through a proxy while verifying without <code>--custom-trusted-root</code>;
+  <code>gh attestation trusted-root --help</code> says its output covers both). Both are the "Sigstore TUF"
+  row above, and both must be listed for an administrator.</li>
+<li><strong><code>bundle_url</code> is never followed.</strong> It names a fourth host
+  (<code>tmaproduction.blob.core.windows.net</code>, an Azure storage account) outside this table, so an
+  attestation with <code>bundle: null</code> is <em>could not run</em>, silent, and nothing is installed (maintainer's
+  decision on #333). Today's answers carry the inline bundle.</li>
+<li><strong><code>gh</code> 2.104.0 sends telemetry by default</strong>, a per-command event with a device id. Tether runs it
+  with <code>GH_TELEMETRY=false</code> and <code>DO_NOT_TRACK=1</code>, with every token variable removed, and with a fresh
+  configuration and cache folder per check, so no fifth endpoint and no persistent identifier appear.</li>
+<li><strong>"No attestation for these bytes" is <em>ran and failed</em>.</strong> GitHub's HTTP 404, or an empty list, for
+  the file's digest is an answer about the file, not a failure to reach anyone, and a tampered or
+  corrupted download produces exactly it; it is reported. Every other failure in step 1 stays
+  <em>could not run</em>. Nothing is installed either way. The verify step also runs with every proxy
+  variable pointed at a closed local port, so "no network left in it" is enforced, not assumed.</li>
+</ul>
+<p>The privacy-page amendment (decision 5) lands with the pull request that first <em>calls</em> the verifier,
+which is the download and hand-off of #331: #333 adds the code, which nothing reaches yet, and a page
+describing requests the shipped application does not make would be false in the other direction.</p>
+<p><strong>Rate limit.</strong> The unauthenticated attestations API allows <strong>60 requests/hour per IP</strong>. A lab behind
+one NAT can exhaust it, which lands in the silent-no-op branch above.</p>
+<h3 id="considered-and-rejected">Considered and rejected<a class="headerlink" href="#considered-and-rejected" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong>Checksum only.</strong> Rejected in decision 2: the manifest and the asset share an origin, so it proves
+  nothing an attacker who controls that origin cannot forge.</li>
+<li><strong>Shell out to a <code>gh</code> the user might have.</strong> Rejected in the issue. Silent unavailability on most
+  lab machines would turn refuse-and-report into never-updates, or tempt a warn-and-continue path.
+  Note this is <em>not</em> what was chosen: Tether <strong>ships</strong> a pinned <code>gh</code>, so availability is not in
+  question.</li>
+<li><strong><code>sigstore-python</code>, in-process — the originally specified mechanism.</strong> Rejected on three grounds,
+  and the lock cost is the least of them.</li>
+<li><strong>Seven pip-only entries, not one.</strong> <code>sigstore</code>, <code>sigstore-models</code>, <code>sigstore-rekor-types</code>,
+     <code>rfc8785</code>, <code>rfc3161-client</code> and <code>tuf</code> have <strong>no conda-forge package at all</strong> — measured by
+     installing 4.5.0 and checking all 31 resulting distributions against anaconda.org.
+     <code>rfc3161-client</code> is a Rust extension, so that is a per-platform compiled wheel inside an
+     installer that today contains only conda artifacts.</li>
+<li><strong>The security-critical step is not public API.</strong> <code>Verifier.verify_dsse</code> explicitly refuses to
+     bind the payload to the artifact, and the binding helper is underscore-private behind a
+     CLI-private path. For a design whose entire value is that binding, depending on a private method
+     across a library that broke its API at 4.0.0 is the wrong risk profile.</li>
+<li><strong>Its offline trusted root is read from a user-writable path without signature verification</strong>
+     ("Using unverified trusted root from cache"). An attacker with ordinary user write access could
+     substitute a trust root and have a forged attestation accepted while the app reports success.
+     The safe call exists; the obvious one is the unsafe one.</li>
+<li><strong><code>cosign</code>.</strong> Verified working and fails closed, but see §"Why <code>gh</code> rather than <code>cosign</code>": it
+  ignores the predicate type, does not bind the subject filename, and makes Tether author the Fulcio
+  identity policy.</li>
+<li><strong>A conda-forge verifier in the base lock.</strong> Superseded by <code>extra_files</code>, which achieves the same
+  "we ship it, pinned, no user prerequisite" property without re-solving the lock and without
+  inheriting a stale feedstock.</li>
+<li><strong>In-place environment update from the released <code>conda-lock.yml</code>.</strong> Genuinely attractive — the
+  locks are already published as release assets precisely because they are the authoritative bill of
+  materials, and it would move megabytes instead of ~800 MB. The maintainer chose installer hand-off,
+  so this is recorded as rejected, not re-argued. It remains the obvious candidate if hand-off proves
+  unworkable on Windows.</li>
+<li><strong>Notify-only.</strong> Lowest consequence and lowest value; rejected in decision 1.</li>
+</ul>
+<h2 id="consequences">Consequences<a class="headerlink" href="#consequences" title="Permanent link">&para;</a></h2>
+<ul>
+<li><strong>Good.</strong> Installed copies stop silently rotting on an old release. The integrity story is
+  <em>stronger</em> than the one code-signing would have given for the download path, because an attestation
+  binds the artifact to a workflow, repository and commit, where Authenticode binds it only to a
+  publisher identity.</li>
+<li><strong>Bad / trade-off.</strong> This adds the application's first network egress, the first thing it downloads
+  and executes, and a first-run prompt that every user now sees. <code>docs/privacy.md</code>'s strongest claim
+  gets a caveat it did not have. The offline promise survives only because consent gates the request,
+  which makes the consent implementation security-relevant rather than cosmetic.</li>
+<li><strong>Blocked on.</strong> <a href="../0059-ship-v1-unsigned-with-provenance-as-the-integrity-anchor/">ADR-0059</a> — the
+  premise of this design is that no OS signature backs the artifact.</li>
+</ul>
+<p><strong>The implementation is <em>not</em> blocked on <code>v1.0.0</code> existing.</strong> It ships before the tag. What the
+  absent tag blocks is a single <em>verification</em> leg, and only that one: "a real newer <strong>stable</strong>
+  release is offered, downloaded, verified and installed." It cannot be exercised pre-tag, because
+  <code>v1.0.0-rc1</code> is the only published release and this record's own allowlist requires it to be
+  <strong>refused</strong>. Everything else — the release query, the notice, the bundled-<code>gh</code> smoke, the
+  strictly-newer comparison, the per-platform hand-off, and the refusal path itself — is verifiable
+  pre-tag against mocked release responses and against <code>v1.0.0-rc1</code> as the refusal fixture.</p>
+<p>Two consequences follow and are stated rather than discovered later. First, the deferred leg is
+  filed as a post-tag issue when the implementing milestone closes. Second, <strong>the updater therefore
+  ships at 1.0 having never once completed a successful update in production</strong> — the first real
+  download-verify-install runs on a user's machine at 1.0.0 → 1.0.1. That is accepted deliberately,
+  and 1.0.1 is to be treated as an explicit updater shakedown rather than an ordinary patch.
+- <strong>Follow-up.</strong> No updater code ships with this record. The implementation is broken out into the
+  issues listed below, each of which is separately reviewable and separately revertible.</p>
+<h2 id="follow-up-implementation-issues">Follow-up implementation issues<a class="headerlink" href="#follow-up-implementation-issues" title="Permanent link">&para;</a></h2>
+<p>Ordered by dependency: <strong>five filed implementation issues, linked by number, plus one documentation
+deliverable that lands inside #248 rather than as its own issue.</strong></p>
+<ol>
+<li><strong><a href="https://github.com/bioedca/tether/issues/330">#330</a> — application settings store</strong> outside the
+   install prefix, with a value that survives an update and a machine-wide administrator override.
+   Prerequisite for everything else, and absent from the tree entirely today.</li>
+<li><strong><a href="https://github.com/bioedca/tether/issues/332">#332</a> — bundle a pinned, hashed <code>gh</code> via
+   <code>extra_files</code></strong>, at <code>&gt;= 2.67.0</code>. Not a re-lock: a PR that touches <code>conda-lock.yml</code> has used the
+   wrong mechanism.</li>
+<li><strong><a href="https://github.com/bioedca/tether/issues/248">#248</a> — release query + notice</strong>, the lookup
+   gated on consent, with the air-gapped path proven to produce no error, no dialog and no startup
+   delay. It makes <strong>no</strong> channel decision (item 4). Note that #248 <strong>predates this record</strong> (filed
+   38 minutes before the decision comment) and is scoped to check-and-notify. That is not a
+   contradiction of decision 1 — it says so itself, <em>"implementable against any outcome of that
+   design"</em> — but it is the check half only, and it is now blocked on #330 for the consent flag it
+   assumes. (Amended 2026-12-06 by <a href="https://github.com/bioedca/tether/issues/1669">#1669</a>.) As
+   accepted, this item's heading read "release query + channel policy" and called the lookup
+   stable-only. That assignment was superseded when the bodies of #248 and #333 moved decision 4's
+   channel policy to #333, as #248's
+   <a href="https://github.com/bioedca/tether/issues/248#issuecomment-5166098982">re-approval of 2026-08-03</a>
+   records: #248 keeps the release query and the notice, and does not read the releases API's
+   <code>prerelease</code> flag as authority. This amendment corrects the assignment only; no decision of this
+   record changes.</li>
+<li><strong><a href="https://github.com/bioedca/tether/issues/333">#333</a> — download + attestation verification +
+   channel policy</strong>, the security-critical unit. It carries the four app-side requirements above and
+   is specified to land with adversarial tests — tampered artifact, wrong-release bundle,
+   subject-filename mismatch, <code>cp1252</code>-decoded bundle — rather than a happy-path one. It owns
+   decision 4's channel policy because the verified certificate's <code>sourceRepositoryRef</code> is the only
+   source of "stable" that can be trusted, and #333 is the unit that reads the certificate (amended
+   2026-12-06 by <a href="https://github.com/bioedca/tether/issues/1669">#1669</a>; see item 3).</li>
+<li><strong><a href="https://github.com/bioedca/tether/issues/331">#331</a> — per-OS hand-off</strong>, including the
+   launch-surface survival check from ADR-0051, the interrupted-update behaviour, and closing the
+   verify-to-execute window.</li>
+<li><strong>The <code>docs/privacy.md</code> amendment</strong>, which by decision 5 lands <em>inside</em> #248 rather than as its
+   own PR — listed here so it is not forgotten, not so it is separated.</li>
+</ol>
+<p>An earlier draft of this section claimed all six were filed when none were. The numbers are here now
+because a decision record that overstates its own follow-through is exactly the kind of claim a
+future reader has no way to check.</p>
+<h2 id="more-information">More information<a class="headerlink" href="#more-information" title="Permanent link">&para;</a></h2>
+<ul>
+<li><a href="../0059-ship-v1-unsigned-with-provenance-as-the-integrity-anchor/">ADR-0059</a> — why no OS signature
+  backs the artifact, and the attestation this design verifies.</li>
+<li><a href="../0051-installed-app-launch-surface/">ADR-0051</a> — the launch surface an update must not orphan.</li>
+<li><a href="../0004-pin-and-hold-dual-lock-isolation/">ADR-0004</a> — the pin-and-hold invariant the verifier
+  choice runs into.</li>
+<li><code>docs/privacy.md</code>, the <strong>"No telemetry or analytics"</strong> bullet — the claim this feature amends.</li>
+<li><code>docs/release.md</code> — the manifests and attestation as published today, and how to verify them by
+  hand.</li>
+<li><a href="https://docs.github.com/en/actions/security-for-github-actions/using-artifact-attestations/using-artifact-attestations-to-establish-provenance-for-builds">GitHub artifact attestations</a>
+  — what <code>attest-build-provenance</code> produces and what verifying it proves.</li>
+</ul>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+    <div class="md-copyright__highlight">
+      Copyright &copy; 2026 The Tether Authors — GPL-3.0-or-later
+    </div>
+  
+  <div class="md-copyright__highlight">
+    AI tools draft this documentation.
+    <a href="../../ai-use/">How AI tools are used in Tether</a>
+  </div>
+  
+    Made with
+    <a href="https://zensical.org/" target="_blank" rel="noopener">
+      Zensical
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog" role="status" aria-atomic="true">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      
+      
+        
+        
+      <script id="__config" type="application/json">{"annotate":null,"base":"../..","features":["navigation.top","content.code.copy","search.suggest"],"redirect":null,"search":"../../assets/javascripts/workers/search.719e0d91.min.js","tags":null,"translations":{"clipboard.copied":"Copied to clipboard","clipboard.copy":"Copy to clipboard","clipboard.error":"Could not copy to clipboard","search.result.more.one":"1 more on this page","search.result.more.other":"# more on this page","search.result.none":"No matching documents","search.result.one":"1 matching document","search.result.other":"# matching documents","search.result.placeholder":"Type to start searching","search.result.term.missing":"Missing","select.version":"Select version"},"version":{"provider":"mike"}}</script>
+    
+    
+      <script src="../../assets/javascripts/bundle.ef37db6d.min.js"></script>
+      
+      
+    
+  </body>
+</html>

@@ -1,0 +1,3219 @@
+
+
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="A cross-platform single-molecule FRET desktop suite (Mondragón Lab, Northwestern).">
+      
+      
+      
+        <link rel="canonical" href="https://bioedca.github.io/tether/dev/adr/0070-advisory-check-for-swapped-donor-and-acceptor-halves/">
+      
+      
+      
+      
+      
+      
+        
+      
+      
+      <link rel="icon" href="../../assets/brand/favicon.svg">
+      <meta name="generator" content="zensical-0.1.4">
+    
+    
+      
+        <title>0070 — An advisory check for swapped donor and acceptor halves - Tether</title>
+      
+    
+    
+      
+        
+      
+      <link rel="stylesheet" href="../../assets/stylesheets/classic/main.0006804e.min.css">
+      
+        
+          
+        
+        <link rel="stylesheet" href="../../assets/stylesheets/classic/palette.813d4b3f.min.css">
+      
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+    
+    
+      <link rel="stylesheet" href="../../assets/brand/brand.css">
+    
+      <link rel="stylesheet" href="../../stylesheets/site.css">
+    
+    <script>__md_scope=new URL("../..",location),__md_scope.pathname.endsWith("/")||(__md_scope=new URL(__md_scope.pathname+"/",location)),__md_hash=e=>[...e].reduce(((e,t)=>(e<<5)-e+t.charCodeAt(0)),0),__md_get=(e,t=localStorage,_=__md_scope)=>JSON.parse(t.getItem(_.pathname+"."+e)),__md_set=(e,t,_=localStorage,a=__md_scope)=>{try{_.setItem(a.pathname+"."+e,JSON.stringify(t))}catch(e){}},document.documentElement.setAttribute("data-platform",navigator.platform)</script>
+    
+      
+
+    
+    
+  
+  <script type="application/ld+json">{
+  "@context": "https://schema.org",
+  "@type": "SoftwareSourceCode",
+  "name": "Tether",
+  "description": "A cross-platform, provenance-first desktop suite for single-molecule FRET (smFRET) analysis: native movie-to-trace extraction, a trace-to-movie round-trip browser, per-condition machine-assisted curation, photophysical corrections, and HMM idealization via an isolated tMAVEN sidecar. Built for the Mondragón Lab, Northwestern University.",
+  "license": "https://spdx.org/licenses/GPL-3.0-or-later",
+  "codeRepository": "https://github.com/bioedca/tether",
+  "identifier": "https://doi.org/10.5281/zenodo.23306397",
+  "keywords": [
+    "single-molecule FRET",
+    "smFRET",
+    "TIRF microscopy",
+    "trace extraction",
+    "HMM idealization",
+    "provenance",
+    "napari",
+    "PySide6"
+  ],
+  "author": [
+    {
+      "@type": "Person",
+      "name": "Eduardo Campos-Chávez",
+      "@id": "https://orcid.org/0000-0002-6416-5408",
+      "givenName": "Eduardo",
+      "familyName": "Campos-Chávez",
+      "affiliation": {
+        "@type": "Organization",
+        "name": "Mondragón Lab, Northwestern University"
+      }
+    },
+    {
+      "@type": "Person",
+      "name": "Alfonso Mondragón",
+      "@id": "https://orcid.org/0000-0002-0423-6323",
+      "givenName": "Alfonso",
+      "familyName": "Mondragón",
+      "affiliation": {
+        "@type": "Organization",
+        "name": "Mondragón Lab, Northwestern University"
+      }
+    },
+    {
+      "@type": "Organization",
+      "name": "The Tether Authors"
+    }
+  ]
+}</script>
+
+
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="custom" data-md-color-accent="custom">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer" aria-hidden="true"></label>
+    <div data-md-component="skip">
+      <a href="#__skip" class="md-skip">
+        Skip to content
+      </a>
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+      <div data-md-color-scheme="default" data-md-component="outdated" hidden>
+        
+      </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="../.." title="Tether" class="md-header__button md-logo" aria-label="Tether" data-md-component="logo">
+      
+  <img src="../../assets/brand/logo.svg" alt="Tether">
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+      <span class="md-visually-hidden">Navigation</span>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            Tether
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              0070 — An advisory check for swapped donor and acceptor halves
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="None" data-md-color-scheme="default" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a4 4 0 0 0-4 4 4 4 0 0 0 4 4 4 4 0 0 0 4-4 4 4 0 0 0-4-4m0 10a6 6 0 0 1-6-6 6 6 0 0 1 6-6 6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="None" data-md-color-scheme="slate" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 18c-.89 0-1.74-.2-2.5-.55C11.56 16.5 13 14.42 13 12s-1.44-4.5-3.5-5.45C10.26 6.2 11.11 6 12 6a6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+          <span class="md-visually-hidden">Search</span>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog" aria-label="Search">
+  <button type="button" class="md-search__button">
+    Search
+  </button>
+</div>
+      
+    
+    <div class="md-header__source">
+      
+        <a href="https://github.com/bioedca/tether" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.3.1 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2026 Fonticons, Inc.--><path fill="currentColor" d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    bioedca/tether
+  </div>
+</a>
+      
+    </div>
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="../.." title="Tether" class="md-nav__button md-logo" aria-label="Tether" data-md-component="logo">
+      
+  <img src="../../assets/brand/logo.svg" alt="Tether">
+
+    </a>
+    Tether
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/bioedca/tether" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.3.1 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2026 Fonticons, Inc.--><path fill="currentColor" d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    bioedca/tether
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1" >
+        
+          
+          <label class="md-nav__link" for="__nav_1" id="__nav_1_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Using Tether
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_1_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Using Tether
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Home
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../pipeline/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  How Tether works
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../compatibility/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Does Tether fit my data?
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_1_4" id="__nav_1_4_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Getting started
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_4_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1_4">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Getting started
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Install Tether
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../tutorial/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Tutorial: your first analysis
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../packaging/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Installers &amp; offline bundle
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_1_5" id="__nav_1_5_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  How-to guides
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_5_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1_5">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  How-to guides
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/import-movies/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Import movies and set their channels
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/extract-traces/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Extract traces from a dual-view movie
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/curate-traces/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Curate traces
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/apply-corrections/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Correct for leakage and gamma
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/idealize/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Idealize traces into FRET states
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/analyze/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Draw a histogram, TDP and dwell plots
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/export-results/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Export results
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/share-a-dataset/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Share and deposit a dataset
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/run-a-recipe/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Run a recipe again with no window
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_6" >
+        
+          
+          <label class="md-nav__link" for="__nav_1_6" id="__nav_1_6_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Import
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_6_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1_6">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Import
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../io/legacy-import/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Legacy Deep-LASI import
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_7" >
+        
+          
+          <label class="md-nav__link" for="__nav_1_7" id="__nav_1_7_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Idealization
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_7_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1_7">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Idealization
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../idealize/standalone-tmaven-handoff/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Standalone-tMAVEN hand-off
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_8" >
+        
+          
+          <label class="md-nav__link" for="__nav_1_8" id="__nav_1_8_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Analysis
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_8_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1_8">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Analysis
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../analysis/parity-gallery/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Seven-plot parity gallery
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../analysis/rate-bounds/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Rate constants with error bounds
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../validation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Validation &amp; benchmarks
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_10" >
+        
+          
+          <label class="md-nav__link" for="__nav_1_10" id="__nav_1_10_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Machine learning
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_10_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1_10">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Machine learning
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../ml/deep-classifier/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Deep trace classifier (GPU add-on)
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_11" >
+        
+          
+          <label class="md-nav__link" for="__nav_1_11" id="__nav_1_11_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Reference
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_11_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1_11">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Reference
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../cli/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Command line
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/movie-containers/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Movie containers (TIFF, CZI)
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/exports/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Exports (files, columns, units)
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/parameters/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Analysis parameters
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/tether-format/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Project file format (.tether HDF5 schema)
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/gui-theme/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Application window themes and trace colors
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reproducibility/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Reproducibility & reporting
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_12" >
+        
+          
+          <label class="md-nav__link" for="__nav_1_12" id="__nav_1_12_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  API reference
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_12_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1_12">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  API reference
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Overview
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/io/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.io
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/imaging/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.imaging
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/fret/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.fret
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/idealize/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.idealize
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/ml/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.ml
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/analysis/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.analysis
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/project/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.project
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/services/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.services
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/gui/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.gui
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../glossary/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Glossary
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../troubleshooting/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Troubleshooting
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../citing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Citing
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Project &amp; maintainers
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_2">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Project &amp; maintainers
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../roadmap/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Roadmap
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../stability/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Stability policy
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../privacy/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Privacy policy
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../brand/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Brand
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../maintainers/site-design/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Design of the documentation site
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../ai-use/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  How AI tools are used
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../maintainers/architecture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Architecture overview
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Architecture decisions
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../release/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Releasing (tag-driven pipeline)
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../maintainers/building-installers/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Building the installers
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../maintainers/standalone-tmaven-cross-os-record/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Standalone-tMAVEN cross-OS record
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../maintainers/workstation-runner/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Running the private-data checks
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../maintainers/merge-queue/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  The merge queue
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../maintainers/mutation-testing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Reading the mutation report
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../maintainers/writing-style/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Writing style for documentation
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../maintainers/docstring-style/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Writing docstrings
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../maintainers/ai-use-policy/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  AI-use policy for documentation
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  
+                  <div class="md-sidebar__inner">
+                    
+
+
+<nav class="md-nav md-nav--secondary" aria-label="On this page">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      On this page
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#context-and-problem-statement" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Context and problem statement
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#decision-drivers" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Decision drivers
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#considered-options" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Considered options
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#decision-outcome" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Decision outcome
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Decision outcome">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#the-rule-tetherimagingside_check" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        The rule (<code>tether.imaging.side_check</code>)
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#where-it-runs-and-what-it-records" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Where it runs and what it records
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#evidence" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Evidence
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#consequences" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Consequences
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#more-information" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        More information
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                <a id="__skip" tabindex="-1"></a>
+                
+                  
+
+  
+  
+
+
+<!--
+SPDX-FileCopyrightText: 2026 The Tether Authors <bioedca@u.northwestern.edu>
+SPDX-License-Identifier: GPL-3.0-or-later
+-->
+
+<h1 id="0070-an-advisory-check-for-swapped-donor-and-acceptor-halves">0070 — An advisory check for swapped donor and acceptor halves<a class="headerlink" href="#0070-an-advisory-check-for-swapped-donor-and-acceptor-halves" title="Permanent link">&para;</a></h1>
+<ul>
+<li><strong>Status:</strong> accepted (rule, thresholds and measured rates signed off by the maintainer on the
+  implementing pull request)</li>
+<li><strong>Date:</strong> 2026-11-11</li>
+<li><strong>Deciders:</strong> bioedca</li>
+<li><strong>PRD anchor:</strong> §7.1 (FR-EXTRACT), §7.11 (FR-BATCH), §11.2 (donor-side check rows)</li>
+<li><strong>Milestone:</strong> M15</li>
+</ul>
+<h2 id="context-and-problem-statement">Context and problem statement<a class="headerlink" href="#context-and-problem-statement" title="Permanent link">&para;</a></h2>
+<p><code>tether extract --donor-side {left,right}</code> tells the extractor which half of a split frame holds
+the donor. A wrong value raises no error. Every trace is read from the wrong half, every apparent
+FRET efficiency comes out as roughly <code>1 − E</code>, and nothing downstream notices: the histograms, the
+corrections and the idealization all run on the inverted data. Until now the only defence was the
+manual check in <code>docs/cli.md</code> and the extraction how-to, which asks the user to find one
+acceptor-bleach trace by eye.</p>
+<p>The traces carry the answer. Under donor excitation the two dyes bleach in a way that tells them
+apart:</p>
+<ul>
+<li><strong>The acceptor bleaches first.</strong> Energy transfer stops, so the acceptor signal steps <strong>down</strong> to
+  background and the donor signal steps <strong>up</strong>, because the donor is no longer quenched. This is
+  the step the per-molecule γ estimate is built on [Roy2008], [McCann2010], [Hellenkamp2018], and
+  <code>tether.fret.gamma</code> reads the same step.</li>
+<li><strong>The donor bleaches first.</strong> The acceptor loses its only excitation, so both signals step down
+  to background together.</li>
+</ul>
+<p>Only the first event has a direction. If the channel labelled <em>acceptor</em> shows the donor's
+behaviour, rising when the other one drops, in a large majority of such events, the halves are
+probably swapped.</p>
+<p>Issue <a href="https://github.com/bioedca/tether/issues/646">#646</a> asks for this check at the end of
+extraction, advisory only, with its thresholds and its false-alarm rate on the repository's
+fixtures stated. What is the rule, what are its thresholds, and how does it behave where it
+cannot decide?</p>
+<h2 id="decision-drivers">Decision drivers<a class="headerlink" href="#decision-drivers" title="Permanent link">&para;</a></h2>
+<ul>
+<li><strong>A false "swapped" warning is the expensive error.</strong> A user who believes it inverts correct
+  data, which is the exact harm the check exists to prevent. A missed swap leaves the user where
+  they are today, with the manual check. The thresholds are therefore set for a very low false
+  alarm and accept a lower detection rate on small movies.</li>
+<li><strong>Advisory, never blocking.</strong> The check reads the traces and changes nothing. An exception
+  inside it is recorded, not raised, so it cannot fail an extraction.</li>
+<li><strong>Silence when it cannot decide.</strong> A sample with low FRET or no acceptor has few acceptor-first
+  steps. It must say "not enough bleach events to check", not guess.</li>
+<li><strong>Reuse the validated detector.</strong> Bleach frames come from the native single-step detector
+  (ADR-0026), not from a second detector with its own failure modes.</li>
+<li><strong>Reproducible evidence.</strong> Every number below comes from one committed script with a fixed seed.</li>
+</ul>
+<h2 id="considered-options">Considered options<a class="headerlink" href="#considered-options" title="Permanent link">&para;</a></h2>
+<ol>
+<li><strong>No check</strong> — keep the manual check as the only defence. Rejected: the issue exists because
+   that check is easy to skip.</li>
+<li><strong>Compare the two channels' mean intensities.</strong> Rejected: which channel is brighter depends on
+   E, on γ and on the camera, so it carries no information about which dye is which.</li>
+<li><strong>Vote on every first step, with no requirement on what follows.</strong> This was the first
+   prototype. On the kinSoftChallenge sets a transition into a low-acceptor state reads exactly
+   like an acceptor bleach: <code>level2</code> gave 29 consistent and 35 swapped votes, and the false-alarm
+   bound reached a few per cent. Rejected.</li>
+<li><strong>Vote only on a complete bleach sequence (chosen).</strong> As option 3, but the molecule votes only
+   when the surviving channel also bleaches, at least <code>min_frames</code> before the trace ends. A FRET
+   transition is not followed by both signals reaching background, so it casts no vote.</li>
+</ol>
+<p>For option 4 the two verdict thresholds were swept (<code>min_events</code> ∈ {10, 15, 20, 30} ×
+<code>majority</code> ∈ {0.7, 0.8, 0.9}). The worst false-alarm bound is the highest one-sided 95 % upper
+bound over every fixture, simulated condition and movie size (25, 50, 100, 250 molecules) in the
+evidence below; the detection columns give P(warning) when the halves really are swapped.</p>
+<table>
+<thead>
+<tr>
+<th><code>min_events</code> / <code>majority</code></th>
+<th>Worst false-alarm bound</th>
+<th>Typical, 50 molecules</th>
+<th>Typical, 100</th>
+<th>281-mol fixture, 50</th>
+<th>Binding-like, 100</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>10 / 0.8</td>
+<td>5.9 % (kinSoft <code>level2</code>, 250)</td>
+<td>100 %</td>
+<td>100 %</td>
+<td>99.4 %</td>
+<td>88.8 %</td>
+</tr>
+<tr>
+<td><strong>15 / 0.8</strong></td>
+<td><strong>0.13 % (kinSoft <code>level2</code>, 250)</strong></td>
+<td><strong>96.7 %</strong></td>
+<td><strong>100 %</strong></td>
+<td><strong>99.4 %</strong></td>
+<td><strong>88.8 %</strong></td>
+</tr>
+<tr>
+<td>20 / 0.7</td>
+<td>0.91 % (binding-like short, 100)</td>
+<td>64.5 %</td>
+<td>100 %</td>
+<td>99.5 %</td>
+<td>99.9 %</td>
+</tr>
+<tr>
+<td>20 / 0.8</td>
+<td>0.048 % (binding-like short, 100)</td>
+<td>64.5 %</td>
+<td>100 %</td>
+<td>98.9 %</td>
+<td>88.8 %</td>
+</tr>
+<tr>
+<td>20 / 0.9</td>
+<td>0.001 %</td>
+<td>64.5 %</td>
+<td>100 %</td>
+<td>80.4 %</td>
+<td>18.7 %</td>
+</tr>
+<tr>
+<td>30 / 0.8</td>
+<td>0.001 %</td>
+<td>0.7 %</td>
+<td>99.4 %</td>
+<td>38.6 %</td>
+<td>88.8 %</td>
+</tr>
+</tbody>
+</table>
+<p>The kinSoft <code>level2</code> bounds for 10 and 15 events are an artefact of a small pool, not of a
+measured wrong vote: 150 molecules with zero swapped votes still leave a 95 % upper bound of about
+2 % per molecule, and a low event threshold lets that bound reach a verdict. A larger pool would
+lower them. They are listed because the rule here is to report the bound, not the point estimate.</p>
+<h2 id="decision-outcome">Decision outcome<a class="headerlink" href="#decision-outcome" title="Permanent link">&para;</a></h2>
+<p>Chosen option: <strong>option 4 with <code>min_events</code> = 15 and <code>majority</code> = 0.8</strong>. The first draft chose
+20 events, the smallest count whose worst bound is below 0.1 % everywhere. Seven real movies
+changed that (<em>Seven real movies extracted both ways</em>, below): Tether's own extraction gave at most
+19 votes per 100 molecules, not the fixture's 57. No movie gave a false warning with the correct
+side, and with the halves swapped 15 events caught three of the seven where 20 caught two. 15 is the smallest count whose worst bound stays near 0.1 %
+(0.13 %, a small-pool bound; 10 events reach 5.9 %), and it raises detection on a typical
+50-molecule movie from 64.5 % to 96.7 %. 0.8 is the largest majority that keeps detection on the
+real fixture near 99 % at 50 molecules: 0.9 buys a lower bound that is already negligible and
+loses most of the binding-like detection; 30 events loses most small movies.</p>
+<h3 id="the-rule-tetherimagingside_check">The rule (<code>tether.imaging.side_check</code>)<a class="headerlink" href="#the-rule-tetherimagingside_check" title="Permanent link">&para;</a></h3>
+<ol>
+<li><strong>Per molecule.</strong> <code>detect_photobleach</code> gives a first-bleach frame for each channel. Let the
+   earlier one be the <em>first</em> step and the later one the <em>second</em>.</li>
+<li>No step, or a first step within <code>min_frames</code> of frame 0: <strong>none</strong>.</li>
+<li>The two steps within <code>min_frames</code> of each other: <strong>together</strong> (the donor-bleach pattern).
+     Both labellings predict it, so it casts no vote. This also takes in acceptor-first molecules
+     whose donor never bleaches in view: the detector puts the donor's step <em>up</em> at the same frame.</li>
+<li>A second step within <code>min_frames</code> of the trace end, or none: <strong>unclear</strong>.</li>
+<li>Otherwise, take the mean of up to <code>level_frames</code> frames on each side of the first step
+     (stopping at the second step), and the per-frame noise as 1.4826 × MAD of first differences
+     / √2 over the same frames. The molecule <strong>votes</strong> when the channel that bleached first drops by
+     at least <code>step_z</code> standard errors <strong>and</strong> the other channel rises by at least <code>step_z</code>. The
+     vote is <strong>consistent</strong> when the dropping channel is the one labelled acceptor and <strong>swapped</strong>
+     when it is the one labelled donor. Anything else is <strong>unclear</strong>.</li>
+<li><strong>Per movie.</strong> With <em>n</em> votes and <code>need = ⌈majority × n⌉</code>:</li>
+<li><em>n</em> &lt; <code>min_events</code>: <strong>insufficient</strong> ("not enough bleach events to check the donor side").</li>
+<li>swapped votes ≥ <code>need</code>: <strong>swapped</strong>.</li>
+<li>consistent votes ≥ <code>need</code>: <strong>consistent</strong>.</li>
+<li>otherwise: <strong>mixed</strong>.</li>
+<li>an exception inside the check: <strong>not-run</strong>, with the exception as the reason.</li>
+<li><strong>The check is symmetric.</strong> Exchanging the two channels exchanges consistent and swapped votes
+   exactly; the measurement script asserts this on every pool rather than assuming it.</li>
+</ol>
+<table>
+<thead>
+<tr>
+<th>Tunable</th>
+<th>Default</th>
+<th>Role</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>SIDE_CHECK_MIN_EVENTS</code></td>
+<td>15</td>
+<td>votes needed before any verdict</td>
+</tr>
+<tr>
+<td><code>SIDE_CHECK_MAJORITY</code></td>
+<td>0.8</td>
+<td>share of the votes a verdict needs</td>
+</tr>
+<tr>
+<td><code>SIDE_CHECK_STEP_Z</code></td>
+<td>3.0</td>
+<td>standard errors for the drop and for the rise</td>
+</tr>
+<tr>
+<td><code>SIDE_CHECK_LEVEL_FRAMES</code></td>
+<td>10</td>
+<td>frames averaged on each side of the step</td>
+</tr>
+<tr>
+<td><code>SIDE_CHECK_MIN_FRAMES</code></td>
+<td>5</td>
+<td>separation between the steps, and from either end of the trace</td>
+</tr>
+</tbody>
+</table>
+<p>The detector priors are the ADR-0026 defaults (<code>a = b = β = 1</code>, <code>μ = 1000</code>).</p>
+<h3 id="where-it-runs-and-what-it-records">Where it runs and what it records<a class="headerlink" href="#where-it-runs-and-what-it-records" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong><code>extract_movie</code></strong> runs the check on the extracted donor and acceptor intensities after
+  registration and before the project is written. The result is returned as
+  <code>ExtractionSummary.donor_side_check</code> and stored, with every threshold it used, as the
+  <code>donor_side_check</code> key of the <code>/settings/extraction</code> <code>profile_json</code> attribute. That key is new
+  JSON inside an existing attribute, so the HDF5 schema does not change. The check changes no
+  stored trace, molecule field or calibration value; a test compares the stored project with the
+  check replaced by a stub.</li>
+<li><strong><code>tether extract</code></strong> prints the result. A swapped verdict is a warning on standard error that
+  names the evidence and the remedy, for example <em>"41 of 44 bleach events are consistent with
+  swapped donor and acceptor halves; extract this movie again with --donor-side right"</em>. With an
+  imported <code>.tmap</code> the remedy names the map's channel order instead, because the map fixes the
+  geometry. Every other verdict is one line on standard output. The exit code does not change.</li>
+<li><strong><code>tether batch</code></strong> reads the stored result after each extraction, also on a resumed run that
+  skips the extract stage, marks a flagged movie <code>halves-swapped?</code> in its summary line, and lists
+  the flagged movies in a footer. Movies with an insufficient, mixed or consistent verdict add
+  nothing to the summary. It never changes a movie's status.</li>
+<li><strong>The application</strong> warning is not in this decision's scope. The maintainer moved it to
+  <a href="https://github.com/bioedca/tether/issues/350">#350</a> (extraction section), which now shows the
+  stored result as an acceptance criterion.</li>
+</ul>
+<h3 id="evidence">Evidence<a class="headerlink" href="#evidence" title="Permanent link">&para;</a></h3>
+<p>Reproduce with <code>python scripts/measure_side_check.py</code> (base environment, seed 0, a pool of 2,000
+molecules per simulated condition, about 25 s; <code>--json</code> writes the full table). The large-tier
+fixtures need Git LFS.</p>
+<p><strong>Fixtures, read with the stored labels and with the channels exchanged.</strong></p>
+<table>
+<thead>
+<tr>
+<th>Fixture (SHA-256)</th>
+<th>Molecules</th>
+<th>Votes consistent / swapped</th>
+<th>Together</th>
+<th>Stored labels</th>
+<th>Exchanged</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>smd_2mol.hdf5</code> (<code>95439c4b…</code>)</td>
+<td>2</td>
+<td>2 / 0</td>
+<td>0</td>
+<td>insufficient</td>
+<td>insufficient</td>
+</tr>
+<tr>
+<td><code>smd_4mol.hdf5</code> (<code>227930de…</code>)</td>
+<td>4</td>
+<td>1 / 0</td>
+<td>1</td>
+<td>insufficient</td>
+<td>insufficient</td>
+</tr>
+<tr>
+<td><code>large/smd_281mol.hdf5</code> (<code>286130c4…</code>)</td>
+<td>281</td>
+<td>150 / 10</td>
+<td>72</td>
+<td><strong>consistent</strong></td>
+<td><strong>swapped</strong></td>
+</tr>
+<tr>
+<td><code>large/kinsoft_sim.hdf5</code> <code>level1</code> (<code>c1293315…</code>)</td>
+<td>75</td>
+<td>0 / 0</td>
+<td>0</td>
+<td>insufficient</td>
+<td>insufficient</td>
+</tr>
+<tr>
+<td><code>large/kinsoft_sim.hdf5</code> <code>level2</code></td>
+<td>150</td>
+<td>1 / 0</td>
+<td>2</td>
+<td>insufficient</td>
+<td>insufficient</td>
+</tr>
+<tr>
+<td><code>large/kinsoft_sim.hdf5</code> <code>level3</code></td>
+<td>250</td>
+<td>0 / 1</td>
+<td>24</td>
+<td>insufficient</td>
+<td>insufficient</td>
+</tr>
+</tbody>
+</table>
+<p>The 281-molecule fixture is the only one with real bleach sequences in number: real UCKOPSB
+traces, 150 of 160 votes (94 %) consistent with the stored labels. The kinSoftChallenge sets
+simulate kinetics without photobleaching in view, so the check correctly stays silent on them,
+which is the behaviour option 3 failed.</p>
+<p><strong>Movies of N molecules.</strong> A movie's verdict depends only on how many of its molecules vote each
+way, so for a population whose molecules vote consistent with probability <code>p_c</code> and swapped with
+<code>p_s</code> the verdict distribution is exact: votes ~ Binomial(N, <code>p_c + p_s</code>), and given <em>v</em> votes the
+swapped ones ~ Binomial(<em>v</em>, <code>p_s / (p_c + p_s)</code>). <code>p_c</code> and <code>p_s</code> come from the fixture or from
+the simulated pool. The <strong>false alarm</strong> is P(swapped) with the stored labels and <code>p_s</code> at its
+one-sided 95 % Clopper–Pearson upper bound, so a pool with no wrong vote still gives a non-zero,
+conservative rate. <strong>Detection</strong> is P(swapped) with the labels exchanged.</p>
+<table>
+<thead>
+<tr>
+<th>Source</th>
+<th>Votes per 100 molecules</th>
+<th>False alarm, worst N</th>
+<th>Detection at N = 25 / 50 / 100 / 250</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>281-molecule fixture (resampled)</td>
+<td>56.9</td>
+<td>&lt; 0.01 %</td>
+<td>45.4 % / 99.4 % / 99.98 % / 100 %</td>
+</tr>
+<tr>
+<td>kinSoft <code>level2</code> (resampled)</td>
+<td>0.7</td>
+<td><strong>0.13 %</strong> (N = 250)</td>
+<td>insufficient at every N</td>
+</tr>
+<tr>
+<td>kinSoft <code>level3</code> (resampled)</td>
+<td>0.4</td>
+<td>&lt; 0.01 %</td>
+<td>insufficient at every N</td>
+</tr>
+<tr>
+<td>Typical (E 0.5, 10 % donor-only)</td>
+<td>41.6</td>
+<td>&lt; 0.01 %</td>
+<td>5.0 % / 96.7 % / 100 % / 100 %</td>
+</tr>
+<tr>
+<td>E 0.05</td>
+<td>0.1</td>
+<td>&lt; 0.01 %</td>
+<td>insufficient at every N</td>
+</tr>
+<tr>
+<td>E 0.1</td>
+<td>1.4</td>
+<td>&lt; 0.01 %</td>
+<td>insufficient at every N</td>
+</tr>
+<tr>
+<td>E 0.2</td>
+<td>17.9</td>
+<td>&lt; 0.01 %</td>
+<td>&lt; 0.01 % / 2.5 % / 81.1 % / 100 %</td>
+</tr>
+<tr>
+<td>E 0.3</td>
+<td>32.5</td>
+<td>&lt; 0.01 %</td>
+<td>0.42 % / 69.4 % / 100 % / 100 %</td>
+</tr>
+<tr>
+<td>E 0.7</td>
+<td>43.0</td>
+<td>&lt; 0.01 %</td>
+<td>6.6 % / 97.9 % / 100 % / 100 %</td>
+</tr>
+<tr>
+<td>E 0.9</td>
+<td>41.8</td>
+<td>&lt; 0.01 %</td>
+<td>5.1 % / 96.9 % / 100 % / 100 %</td>
+</tr>
+<tr>
+<td>Dim (I₀ 200 counts)</td>
+<td>39.0</td>
+<td>&lt; 0.01 %</td>
+<td>2.7 % / 92.9 % / 100 % / 100 %</td>
+</tr>
+<tr>
+<td>No acceptor (donor-only sample)</td>
+<td>0</td>
+<td>&lt; 0.01 %</td>
+<td>insufficient at every N</td>
+</tr>
+<tr>
+<td>Half donor-only</td>
+<td>21.6</td>
+<td>&lt; 0.01 %</td>
+<td>&lt; 0.01 % / 10.5 % / 96.3 % / 100 %</td>
+</tr>
+<tr>
+<td>γ 0.5</td>
+<td>27.5</td>
+<td>&lt; 0.01 %</td>
+<td>0.07 % / 39.8 % / 99.9 % / 100 %</td>
+</tr>
+<tr>
+<td>γ 2</td>
+<td>43.3</td>
+<td>&lt; 0.01 %</td>
+<td>7.0 % / 98.1 % / 100 % / 100 %</td>
+</tr>
+<tr>
+<td>Dynamics E 0.15 ↔ 0.85</td>
+<td>33.6</td>
+<td>&lt; 0.01 %</td>
+<td>0.62 % / 75.4 % / 100 % / 100 %</td>
+</tr>
+<tr>
+<td>Binding-like E 0 ↔ 0.9</td>
+<td>55.5</td>
+<td>&lt; 0.01 %</td>
+<td>32.4 % / 81.8 % / 88.8 % / 96.8 %</td>
+</tr>
+<tr>
+<td>Short movie (300 frames)</td>
+<td>6.0</td>
+<td>&lt; 0.01 %</td>
+<td>&lt; 0.01 % / &lt; 0.01 % / 0.09 % / 53.8 %</td>
+</tr>
+<tr>
+<td>Dynamics, no bleaching in view</td>
+<td>0.8</td>
+<td>&lt; 0.01 %</td>
+<td>insufficient at every N</td>
+</tr>
+<tr>
+<td>Binding-like, short movie</td>
+<td>22.7</td>
+<td><strong>0.10 %</strong> (N = 50)</td>
+<td>&lt; 0.01 % / 0.55 % / 1.3 % / 0.02 %</td>
+</tr>
+</tbody>
+</table>
+<p>Where detection is low the movie reads <strong>insufficient</strong> (too few votes), except in the two
+binding-like rows, where the remainder reads <strong>mixed</strong>: an acceptor that leaves and returns
+produces anticorrelated steps that are not bleaching, and the second-bleach requirement removes
+most but not all of them (86 % and 56 % of their votes are consistent). The short binding-like
+movie gives the worst false-alarm bound of any condition with wrong votes, 0.10 % at 50
+molecules, and its verdict at 100 and 250 molecules is mostly <em>mixed</em>, which the check reports as
+a prompt to look at one trace by eye. The overall worst bound, 0.13 %, is the kinSoft <code>level2</code>
+small-pool bound described under the sweep.</p>
+<p><strong>The simulations.</strong> Each simulated molecule is background-subtracted, under donor excitation
+only: before either bleach the donor reads <code>I₀(1 − E)</code> and the acceptor <code>γ I₀ E</code> plus a 0.07
+leakage of the donor; after an acceptor-first bleach the donor reads <code>I₀</code> and the acceptor the
+leakage only; after the donor bleaches both read background. Bleach frames are exponential
+(donor mean 800, acceptor mean 500 frames) over 1,700 frames; I₀ = 600 counts; the per-frame
+noise is a 28-count floor plus a shot-like term, fitted to the post-bleach scatter and the
+pre-bleach scatter of the 281-molecule fixture. Every condition changes one of these from the
+typical row. This is a measurement aid in <code>scripts/</code>, not a shipped simulator, so PRD N2 (no data
+simulator in v1) is unaffected; the real fixtures remain the evidence the issue names.</p>
+<p><strong>Seven real movies extracted both ways.</strong> The maintainer ran the check on seven real
+tRNA-binding movies that are not in the repository: three samples, one of them the construct of the
+281-molecule fixture, 1,700 frames each, native registration. Each was extracted with
+<code>--donor-side left</code>, the correct side, and with <code>--donor-side right</code>. The counts come from
+<code>classify_bleach_event</code> on the stored <code>donor_corrected</code> and <code>acceptor_corrected</code> traces:</p>
+<table>
+<thead>
+<tr>
+<th>Movie</th>
+<th>Molecules, left / right</th>
+<th>Votes with <code>left</code>, consistent / swapped</th>
+<th>Votes with <code>right</code>, consistent / swapped</th>
+<th>Wrong side warns at 20</th>
+<th>Wrong side warns at 15</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1 (the fixture's construct)</td>
+<td>183 / 165</td>
+<td>0 / 0</td>
+<td>0 / 17</td>
+<td>no</td>
+<td><strong>yes</strong></td>
+</tr>
+<tr>
+<td>2 (second sample)</td>
+<td>147 / 138</td>
+<td>0 / 0</td>
+<td>0 / 0</td>
+<td>no</td>
+<td>no</td>
+</tr>
+<tr>
+<td>3 (second sample)</td>
+<td>144 / 140</td>
+<td>0 / 0</td>
+<td>1 / 0</td>
+<td>no</td>
+<td>no</td>
+</tr>
+<tr>
+<td>4 (third sample, replicate A)</td>
+<td>168 / 179</td>
+<td>8 / 0</td>
+<td>0 / 33</td>
+<td><strong>yes</strong></td>
+<td><strong>yes</strong></td>
+</tr>
+<tr>
+<td>5 (third sample, replicate A)</td>
+<td>159 / 178</td>
+<td>10 / 0</td>
+<td>1 / 33</td>
+<td><strong>yes</strong></td>
+<td><strong>yes</strong></td>
+</tr>
+<tr>
+<td>6 (third sample, replicate B)</td>
+<td>162 / 177</td>
+<td>1 / 0</td>
+<td>0 / 4</td>
+<td>no</td>
+<td>no</td>
+</tr>
+<tr>
+<td>7 (third sample, replicate B)</td>
+<td>166 / 167</td>
+<td>2 / 0</td>
+<td>0 / 4</td>
+<td>no</td>
+<td>no</td>
+</tr>
+</tbody>
+</table>
+<p>With the correct side every movie reads <em>insufficient</em> at both thresholds, so none gave a false
+warning. 112 of the 114 votes put the donor on the left; the two that do not are both on
+wrong-side runs.</p>
+<p>Two things differ from the fixture. The vote yield is low, 0 to 19 votes per 100 molecules against
+the fixture's 57: most molecules bleach in view (in movie 1 the summed signal of 137 of the 183
+ends below 20 % of its start), but few show a donor rise of three standard errors. And the two
+extractions do not see the same molecules. Colocalization is donor-anchored, so every spot on the
+half labelled donor becomes a molecule. The likely result is that the correct side keeps the
+bright donors, mostly low-FRET and donor-only molecules that rarely vote (3 to 47 <em>together</em>
+molecules per movie, against 2 to 23 on the wrong side), and the wrong side keeps the bright
+acceptors, high-FRET molecules that vote clearly. On these movies that asymmetry worked for the
+check: the correct side collected no wrong vote and never reached a verdict, and the swapped side
+collected the clearest votes. At movie 1's yield a 165-molecule movie with swapped halves warns
+with probability about 26 % at 20 events and 73 % at 15 (binomial, with the observed rate as the
+point estimate).</p>
+<h3 id="consequences">Consequences<a class="headerlink" href="#consequences" title="Permanent link">&para;</a></h3>
+<ul>
+<li>Good: a wrong <code>--donor-side</code> on a movie with enough acceptor-first bleach events is now caught
+  at extraction and named in the batch summary, with the remedy in the message.</li>
+<li>Good: the result and its thresholds travel with the project, so a later reader can see what the
+  check said and why.</li>
+<li>Bad / trade-off: the check is silent below about 20 % FRET, without an acceptor, on short
+  movies, on most movies under about 35 molecules, and on real movies where few molecules show a
+  clear donor rise (four of the seven real movies above stayed silent with the wrong side). In those cases the
+  manual check in the docs remains the only defence, and the docs say so.</li>
+<li>Bad / trade-off: a sample whose acceptor binds and unbinds can read <em>mixed</em>. That is a prompt to
+  look, not a verdict, and it does not reach the batch summary.</li>
+<li>Neutral: no frozen oracle or tolerance changes. The detector and its priors are reused as they
+  are.</li>
+</ul>
+<h2 id="more-information">More information<a class="headerlink" href="#more-information" title="Permanent link">&para;</a></h2>
+<p><strong>References.</strong> Retrieved 2026-11-10.</p>
+<ul>
+<li>[Roy2008] Roy R, Hohng S, Ha T. "A practical guide to single-molecule FRET." <em>Nature Methods</em>
+  5, 507–516 (2008). doi:<a href="https://doi.org/10.1038/nmeth.1208">10.1038/nmeth.1208</a>, PMID 18511918,
+  PMC3769523.</li>
+<li>[McCann2010] McCann JJ, Choi UB, Zheng L, Weninger K, Bowen ME. "Optimizing methods to recover
+  absolute FRET efficiency from immobilized single molecules." <em>Biophysical Journal</em> 99, 961–970
+  (2010). doi:<a href="https://doi.org/10.1016/j.bpj.2010.04.063">10.1016/j.bpj.2010.04.063</a>,
+  PMID 20682275, PMC2913196.</li>
+<li>[Hellenkamp2018] Hellenkamp B, et al. "Precision and accuracy of single-molecule FRET
+  measurements — a multi-laboratory benchmark study." <em>Nature Methods</em> 15, 669–676 (2018).
+  doi:<a href="https://doi.org/10.1038/s41592-018-0085-0">10.1038/s41592-018-0085-0</a>. It carries a
+  published correction (doi:10.1038/s41592-018-0193-x, 2018-10-16) and no retraction.</li>
+</ul>
+<p><strong>How they were found.</strong> Consensus search, query <em>"single-molecule FRET acceptor photobleaching
+donor intensity increase anticorrelated, donor photobleaching both channels to background"</em>;
+PubMed article metadata and full text for PMIDs 18511918 and 20682275; a Scite reference check of
+the three DOIs, term <em>"acceptor photobleaching donor intensity increase anticorrelated"</em>, which
+also returned the editorial notices above. The physics is the textbook basis of γ from
+photobleaching; the thresholds are this record's own measurement, not a literature value.</p>
+<ul>
+<li>Issue <a href="https://github.com/bioedca/tether/issues/646">#646</a>; the application half moved to
+  <a href="https://github.com/bioedca/tether/issues/350">#350</a> by the maintainer on 2026-11-10.</li>
+<li><code>src/tether/imaging/side_check.py</code>, <code>scripts/measure_side_check.py</code>,
+  <code>tests/test_donor_side_check.py</code>.</li>
+<li><a href="../0026-photobleach-detection-and-window-default/">ADR-0026</a> for the detector;
+  <a href="../0028-gamma-acceptor-bleach-step-estimator/">ADR-0028</a> for the γ estimator that reads the same
+  acceptor-bleach step.</li>
+</ul>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+    <div class="md-copyright__highlight">
+      Copyright &copy; 2026 The Tether Authors — GPL-3.0-or-later
+    </div>
+  
+  <div class="md-copyright__highlight">
+    AI tools draft this documentation.
+    <a href="../../ai-use/">How AI tools are used in Tether</a>
+  </div>
+  
+    Made with
+    <a href="https://zensical.org/" target="_blank" rel="noopener">
+      Zensical
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog" role="status" aria-atomic="true">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      
+      
+        
+        
+      <script id="__config" type="application/json">{"annotate":null,"base":"../..","features":["navigation.top","content.code.copy","search.suggest"],"redirect":null,"search":"../../assets/javascripts/workers/search.719e0d91.min.js","tags":null,"translations":{"clipboard.copied":"Copied to clipboard","clipboard.copy":"Copy to clipboard","clipboard.error":"Could not copy to clipboard","search.result.more.one":"1 more on this page","search.result.more.other":"# more on this page","search.result.none":"No matching documents","search.result.one":"1 matching document","search.result.other":"# matching documents","search.result.placeholder":"Type to start searching","search.result.term.missing":"Missing","select.version":"Select version"},"version":{"provider":"mike"}}</script>
+    
+    
+      <script src="../../assets/javascripts/bundle.ef37db6d.min.js"></script>
+      
+      
+    
+  </body>
+</html>

@@ -1,0 +1,3229 @@
+
+
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="A cross-platform single-molecule FRET desktop suite (Mondragón Lab, Northwestern).">
+      
+      
+      
+        <link rel="canonical" href="https://bioedca.github.io/tether/dev/adr/0065-a-spent-metered-cap-closes-on-the-unmetered-provider/">
+      
+      
+      
+      
+      
+      
+        
+      
+      
+      <link rel="icon" href="../../assets/brand/favicon.svg">
+      <meta name="generator" content="zensical-0.1.4">
+    
+    
+      
+        <title>0065 — A spent metered cap closes on the unmetered provider, not on a maintainer - Tether</title>
+      
+    
+    
+      
+        
+      
+      <link rel="stylesheet" href="../../assets/stylesheets/classic/main.0006804e.min.css">
+      
+        
+          
+        
+        <link rel="stylesheet" href="../../assets/stylesheets/classic/palette.813d4b3f.min.css">
+      
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+    
+    
+      <link rel="stylesheet" href="../../assets/brand/brand.css">
+    
+      <link rel="stylesheet" href="../../stylesheets/site.css">
+    
+    <script>__md_scope=new URL("../..",location),__md_scope.pathname.endsWith("/")||(__md_scope=new URL(__md_scope.pathname+"/",location)),__md_hash=e=>[...e].reduce(((e,t)=>(e<<5)-e+t.charCodeAt(0)),0),__md_get=(e,t=localStorage,_=__md_scope)=>JSON.parse(t.getItem(_.pathname+"."+e)),__md_set=(e,t,_=localStorage,a=__md_scope)=>{try{_.setItem(a.pathname+"."+e,JSON.stringify(t))}catch(e){}},document.documentElement.setAttribute("data-platform",navigator.platform)</script>
+    
+      
+
+    
+    
+  
+  <script type="application/ld+json">{
+  "@context": "https://schema.org",
+  "@type": "SoftwareSourceCode",
+  "name": "Tether",
+  "description": "A cross-platform, provenance-first desktop suite for single-molecule FRET (smFRET) analysis: native movie-to-trace extraction, a trace-to-movie round-trip browser, per-condition machine-assisted curation, photophysical corrections, and HMM idealization via an isolated tMAVEN sidecar. Built for the Mondragón Lab, Northwestern University.",
+  "license": "https://spdx.org/licenses/GPL-3.0-or-later",
+  "codeRepository": "https://github.com/bioedca/tether",
+  "identifier": "https://doi.org/10.5281/zenodo.23306397",
+  "keywords": [
+    "single-molecule FRET",
+    "smFRET",
+    "TIRF microscopy",
+    "trace extraction",
+    "HMM idealization",
+    "provenance",
+    "napari",
+    "PySide6"
+  ],
+  "author": [
+    {
+      "@type": "Person",
+      "name": "Eduardo Campos-Chávez",
+      "@id": "https://orcid.org/0000-0002-6416-5408",
+      "givenName": "Eduardo",
+      "familyName": "Campos-Chávez",
+      "affiliation": {
+        "@type": "Organization",
+        "name": "Mondragón Lab, Northwestern University"
+      }
+    },
+    {
+      "@type": "Person",
+      "name": "Alfonso Mondragón",
+      "@id": "https://orcid.org/0000-0002-0423-6323",
+      "givenName": "Alfonso",
+      "familyName": "Mondragón",
+      "affiliation": {
+        "@type": "Organization",
+        "name": "Mondragón Lab, Northwestern University"
+      }
+    },
+    {
+      "@type": "Organization",
+      "name": "The Tether Authors"
+    }
+  ]
+}</script>
+
+
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="custom" data-md-color-accent="custom">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer" aria-hidden="true"></label>
+    <div data-md-component="skip">
+      <a href="#__skip" class="md-skip">
+        Skip to content
+      </a>
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+      <div data-md-color-scheme="default" data-md-component="outdated" hidden>
+        
+      </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="../.." title="Tether" class="md-header__button md-logo" aria-label="Tether" data-md-component="logo">
+      
+  <img src="../../assets/brand/logo.svg" alt="Tether">
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+      <span class="md-visually-hidden">Navigation</span>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            Tether
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              0065 — A spent metered cap closes on the unmetered provider, not on a maintainer
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="None" data-md-color-scheme="default" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a4 4 0 0 0-4 4 4 4 0 0 0 4 4 4 4 0 0 0 4-4 4 4 0 0 0-4-4m0 10a6 6 0 0 1-6-6 6 6 0 0 1 6-6 6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="None" data-md-color-scheme="slate" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 18c-.89 0-1.74-.2-2.5-.55C11.56 16.5 13 14.42 13 12s-1.44-4.5-3.5-5.45C10.26 6.2 11.11 6 12 6a6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+          <span class="md-visually-hidden">Search</span>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog" aria-label="Search">
+  <button type="button" class="md-search__button">
+    Search
+  </button>
+</div>
+      
+    
+    <div class="md-header__source">
+      
+        <a href="https://github.com/bioedca/tether" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.3.1 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2026 Fonticons, Inc.--><path fill="currentColor" d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    bioedca/tether
+  </div>
+</a>
+      
+    </div>
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="../.." title="Tether" class="md-nav__button md-logo" aria-label="Tether" data-md-component="logo">
+      
+  <img src="../../assets/brand/logo.svg" alt="Tether">
+
+    </a>
+    Tether
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/bioedca/tether" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.3.1 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2026 Fonticons, Inc.--><path fill="currentColor" d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    bioedca/tether
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1" >
+        
+          
+          <label class="md-nav__link" for="__nav_1" id="__nav_1_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Using Tether
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_1_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Using Tether
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Home
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../pipeline/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  How Tether works
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../compatibility/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Does Tether fit my data?
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_1_4" id="__nav_1_4_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Getting started
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_4_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1_4">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Getting started
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Install Tether
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../tutorial/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Tutorial: your first analysis
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../packaging/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Installers &amp; offline bundle
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_1_5" id="__nav_1_5_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  How-to guides
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_5_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1_5">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  How-to guides
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/import-movies/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Import movies and set their channels
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/extract-traces/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Extract traces from a dual-view movie
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/curate-traces/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Curate traces
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/apply-corrections/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Correct for leakage and gamma
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/idealize/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Idealize traces into FRET states
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/analyze/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Draw a histogram, TDP and dwell plots
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/export-results/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Export results
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/share-a-dataset/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Share and deposit a dataset
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/run-a-recipe/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Run a recipe again with no window
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_6" >
+        
+          
+          <label class="md-nav__link" for="__nav_1_6" id="__nav_1_6_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Import
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_6_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1_6">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Import
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../io/legacy-import/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Legacy Deep-LASI import
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_7" >
+        
+          
+          <label class="md-nav__link" for="__nav_1_7" id="__nav_1_7_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Idealization
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_7_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1_7">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Idealization
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../idealize/standalone-tmaven-handoff/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Standalone-tMAVEN hand-off
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_8" >
+        
+          
+          <label class="md-nav__link" for="__nav_1_8" id="__nav_1_8_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Analysis
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_8_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1_8">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Analysis
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../analysis/parity-gallery/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Seven-plot parity gallery
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../analysis/rate-bounds/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Rate constants with error bounds
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../validation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Validation &amp; benchmarks
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_10" >
+        
+          
+          <label class="md-nav__link" for="__nav_1_10" id="__nav_1_10_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Machine learning
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_10_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1_10">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Machine learning
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../ml/deep-classifier/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Deep trace classifier (GPU add-on)
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_11" >
+        
+          
+          <label class="md-nav__link" for="__nav_1_11" id="__nav_1_11_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Reference
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_11_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1_11">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Reference
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../cli/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Command line
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/movie-containers/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Movie containers (TIFF, CZI)
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/exports/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Exports (files, columns, units)
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/parameters/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Analysis parameters
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/tether-format/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Project file format (.tether HDF5 schema)
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/gui-theme/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Application window themes and trace colors
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reproducibility/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Reproducibility & reporting
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_12" >
+        
+          
+          <label class="md-nav__link" for="__nav_1_12" id="__nav_1_12_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  API reference
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_12_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1_12">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  API reference
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Overview
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/io/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.io
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/imaging/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.imaging
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/fret/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.fret
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/idealize/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.idealize
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/ml/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.ml
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/analysis/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.analysis
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/project/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.project
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/services/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.services
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/gui/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.gui
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../glossary/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Glossary
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../troubleshooting/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Troubleshooting
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../citing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Citing
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Project &amp; maintainers
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_2">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Project &amp; maintainers
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../roadmap/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Roadmap
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../stability/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Stability policy
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../privacy/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Privacy policy
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../brand/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Brand
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../maintainers/site-design/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Design of the documentation site
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../ai-use/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  How AI tools are used
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../maintainers/architecture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Architecture overview
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Architecture decisions
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../release/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Releasing (tag-driven pipeline)
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../maintainers/building-installers/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Building the installers
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../maintainers/standalone-tmaven-cross-os-record/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Standalone-tMAVEN cross-OS record
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../maintainers/workstation-runner/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Running the private-data checks
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../maintainers/merge-queue/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  The merge queue
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../maintainers/mutation-testing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Reading the mutation report
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../maintainers/writing-style/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Writing style for documentation
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../maintainers/docstring-style/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Writing docstrings
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../maintainers/ai-use-policy/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  AI-use policy for documentation
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  
+                  <div class="md-sidebar__inner">
+                    
+
+
+<nav class="md-nav md-nav--secondary" aria-label="On this page">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      On this page
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#context-and-problem-statement" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Context and problem statement
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Context and problem statement">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#the-rule-priced-diligence-as-failure" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        The rule priced diligence as failure
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#it-was-reached" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        It was reached
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#two-things-already-anticipated-this" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Two things already anticipated this
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#the-section-already-handled-the-same-situation-correctly-one-provider-over" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        The section already handled the same situation correctly one provider over
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#decision-drivers" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Decision drivers
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#considered-options" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Considered options
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#decision-outcome" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Decision outcome
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Decision outcome">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#what-makes-it-narrow" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        What makes it narrow
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#the-closing-review-must-carry-the-head-it-closes" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        The closing review must carry the head it closes
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#a-cli-read-must-not-run-under-the-rules-the-branch-is-proposing" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        A CLI read must not run under the rules the branch is proposing
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#what-condition-4-does-not-buy" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        What condition 4 does not buy
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#the-close-is-a-substitute-not-a-discount" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        The close is a substitute, not a discount
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#clearing-the-gate-is-still-not-authority-to-merge" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Clearing the gate is still not authority to merge
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#what-the-merge-binds-to" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        What the merge binds to
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#consequences" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Consequences
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#adoption-status" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Adoption status
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                <a id="__skip" tabindex="-1"></a>
+                
+                  
+
+  
+  
+
+
+<!--
+SPDX-FileCopyrightText: 2026 The Tether Authors <bioedca@u.northwestern.edu>
+SPDX-License-Identifier: GPL-3.0-or-later
+-->
+
+<h1 id="0065-a-spent-metered-cap-closes-on-the-unmetered-provider-not-on-a-maintainer">0065 — A spent metered cap closes on the unmetered provider, not on a maintainer<a class="headerlink" href="#0065-a-spent-metered-cap-closes-on-the-unmetered-provider-not-on-a-maintainer" title="Permanent link">&para;</a></h1>
+<ul>
+<li><strong>Status:</strong> accepted; supersedes the review-gate terminus of <a href="../0064-the-agent-layer-coordinates-writers-not-reviews/">ADR-0064</a>, whose other decisions govern unchanged; its two-review trigger and third shutting condition are in turn superseded by <a href="../0069-one-metered-review-then-the-codex-close/">ADR-0069</a></li>
+<li><strong>Date:</strong> 2026-08-10</li>
+<li><strong>Deciders:</strong> bioedca</li>
+<li><strong>PRD anchor:</strong> §12 (development &amp; version-control protocol)</li>
+<li><strong>Milestone:</strong> M11 - Agent-swarm infrastructure</li>
+</ul>
+<h2 id="context-and-problem-statement">Context and problem statement<a class="headerlink" href="#context-and-problem-statement" title="Permanent link">&para;</a></h2>
+<blockquote>
+<p><strong>What of ADR-0064 survives.</strong> Everything except one clause. Its four coordination controls, its
+drop rule, its feature-complete boundary and its removals <strong>govern unchanged</strong>; this record
+supersedes only the fourth of the four review rules it kept — <em>"one CodeRabbit review with no
+actionable comments is the last gate before merge"</em> (ADR-0064 §"What is removed", the fourth kept
+review rule). That distinction is stated
+here rather than compressed into the <code>Status</code> bullet because <code>scripts/gen_adr_index.py</code> extracts
+that field with a single-line pattern and copies it verbatim into the index.</p>
+</blockquote>
+<p>Three rules in <code>AGENTS.md</code> §Review were individually sound and jointly unsatisfiable:</p>
+<ul>
+<li>The former CodeRabbit-is-the-last-gate rule required <strong>at least one review with no actionable
+  comments</strong>; its successor is §Review's <em>"CodeRabbit is the last metered gate"</em> rule.</li>
+<li>§Review's <em>"Two completed reviews per METERED provider, then stop"</em> cap survives this record.</li>
+<li>The retired third-pass escalation required the worker to <strong>hand the PR to the maintainer</strong>.</li>
+</ul>
+<p>If both permitted metered reviews found anything at all, the zero-finding review the gate demanded
+required a third read, which the cap forbade. The PR was then stuck behind a human indefinitely,
+with nothing wrong with it.</p>
+<h3 id="the-rule-priced-diligence-as-failure">The rule priced diligence as failure<a class="headerlink" href="#the-rule-priced-diligence-as-failure" title="Permanent link">&para;</a></h3>
+<p>This is the defect, and it is sharper than the deadlock it produced. The old gate bundled two
+different questions into one test:</p>
+<ol>
+<li><em>Were the findings dealt with?</em></li>
+<li><em>Did a provider read the head being merged?</em></li>
+</ol>
+<p>and then assigned both to the <strong>most expensive</strong> provider in the lane. The arithmetic that falls out
+runs backwards. A review that finds three real problems costs two credits to close — one to find
+them, one to confirm the fixes — while a review that finds nothing costs one. A pull request was
+charged for having been reviewed usefully, and the charge was paid in the currency ADR-0064 was
+most careful about: the maintainer's metered budget.</p>
+<p>That inversion is why the deadlock is not an edge case. It is reached by exactly the PRs the lane is
+working correctly on.</p>
+<h3 id="it-was-reached">It was reached<a class="headerlink" href="#it-was-reached" title="Permanent link">&para;</a></h3>
+<p><a href="https://github.com/bioedca/tether/pull/434">PR #434</a> is the first pull request to arrive there, on
+2026-08-10, and the record is complete because the state was documented as it happened:</p>
+<ul>
+<li>15/15 required checks green, <code>mergeStateStatus: CLEAN</code>, every commit signed.</li>
+<li>Codex reviewed five times and converged with nothing blocking outstanding.</li>
+<li>CodeRabbit review 1 at <code>454eebf</code> — <code>Actionable comments posted: 2</code>. Both fixed. On the replies
+  CodeRabbit <strong>confirmed one and withdrew the other</strong> in its own words: <em>"I withdraw the finding."</em></li>
+<li>CodeRabbit review 2 at <code>359675e</code> — <code>Actionable comments posted: 1</code>, labelled 🟡 Minor. Fixed in
+  <code>02fb081</code>, a <strong>three-line comment edit</strong> — squarely on the non-material exception list.</li>
+<li>All three review threads resolved. Nothing outstanding.</li>
+</ul>
+<p>Two completed metered reviews, every finding disposed of, and the pull request could not merge.</p>
+<h3 id="two-things-already-anticipated-this">Two things already anticipated this<a class="headerlink" href="#two-things-already-anticipated-this" title="Permanent link">&para;</a></h3>
+<p><strong><code>claim.py doctor</code> detects the class and cannot remedy it.</strong> Its <code>unarmed</code> section reports <em>"open
+pull requests that are finished and that nothing will merge"</em> — precisely this state — but <code>doctor</code>
+reports and never writes, by design and with a test asserting it issues no write verb. Detection
+without an agent-reachable remedy is what produces a stranded pull request rather than a fixed one.</p>
+<p><strong>ADR-0064 booked the loss.</strong> Its §Consequences lists <em>"automatic resumption of a stranded pull
+request"</em> among what the cut gave up, on the evidence that the empty <code>refs/lane-advances/</code> namespace
+showed it had never once occurred. That evidence was true when written. It is no longer.</p>
+<h3 id="the-section-already-handled-the-same-situation-correctly-one-provider-over">The section already handled the same situation correctly one provider over<a class="headerlink" href="#the-section-already-handled-the-same-situation-correctly-one-provider-over" title="Permanent link">&para;</a></h3>
+<p>§Review's <em>"Metered credits are the maintainer's money"</em> rule disposes of an exhausted <strong>metered</strong>
+provider in words: <em>"if the seat is empty
+record 'Greptile: no credits this month' and move on; <strong>exhaustion never blocks</strong>."</em> A spent
+CodeRabbit cap is the same situation and blocked. This record makes CodeRabbit consistent with
+Greptile rather than inventing a principle for it.</p>
+<h2 id="decision-drivers">Decision drivers<a class="headerlink" href="#decision-drivers" title="Permanent link">&para;</a></h2>
+<ul>
+<li><strong>The unmetered provider is already trusted and already uncapped.</strong> §Review's <em>"The lane is cheapest
+  provider first"</em> rule calls Codex <em>"unmetered and so uncapped"</em> and says <em>"Codex is not optional:
+  it is what makes the metered providers affordable."</em> Nothing new is being extended to it; it is
+  being allowed to finish.</li>
+<li><strong>The safety property must not move.</strong> <em>"You are never the only reviewer of your own diff"</em> must
+  hold identically after the change.</li>
+<li><strong>No new machinery.</strong> ADR-0064 established that review state has no concurrency content and needs
+  no ledger, label state machine or launcher. The fix has to be prose an agent evaluates.</li>
+<li><strong>The branch must not become the preferred path.</strong> An agent must not be able to reach a cheaper
+  route by deliberately spending the cap.</li>
+</ul>
+<h2 id="considered-options">Considered options<a class="headerlink" href="#considered-options" title="Permanent link">&para;</a></h2>
+<ol>
+<li><strong>Keep the escalation.</strong> Rejected: it is the human gate this record exists to remove, and #434
+   shows it fires on well-reviewed work rather than on risky work.</li>
+<li><strong>Raise the cap to three.</strong> Rejected: it moves the deadlock rather than removing it, and spends
+   more of the budget ADR-0064 was protecting. A fourth review would be demanded next.</li>
+<li><strong>Reframe the gate for every PR</strong> as <em>"every finding disposed"</em> rather than <em>"the review found
+   nothing."</em> Rejected, though it is the most intellectually appealing of the three. It swaps a
+   third-party attestation for a self-attestation on the <strong>default</strong> path, where the deadlock is
+   rare; it collides with <code>CONTRIBUTING.md</code>'s rule that a credit-funded review must not be
+   answerable entirely by deferral; and since <em>serious</em> is the provider's own labelling, it would
+   let every 🟡 Minor exit through deferral with no re-read. A rare deadlock does not justify
+   loosening the common case.</li>
+<li><strong>A narrow branch that opens only on a spent cap.</strong> Adopted.</li>
+</ol>
+<h2 id="decision-outcome">Decision outcome<a class="headerlink" href="#decision-outcome" title="Permanent link">&para;</a></h2>
+<p><strong>When the metered cap is genuinely spent and every finding is genuinely disposed of, a fresh Codex
+review of the final head closes the gate in the metered provider's place. The maintainer escalation is
+deleted rather than supplemented.</strong></p>
+<h3 id="what-makes-it-narrow">What makes it narrow<a class="headerlink" href="#what-makes-it-narrow" title="Permanent link">&para;</a></h3>
+<p>Four conditions shut the branch, and each is <strong>readable off the pull request</strong> rather than out of
+an agent's account of its own reasoning:</p>
+<ol>
+<li><strong>A refusal is not a spent cap.</strong> A throttle, a quota refusal or a failed run reviewed nothing,
+   so it is a wait, and waiting is still what you do. This also means an <em>unavailable</em> CodeRabbit
+   still freezes the pull request — nothing reviewed, so nothing opens the close.</li>
+<li><strong>A clean review is the gate, and it has already closed</strong> — when it read the head being merged.
+   If either completed review came back clean, its evidence still stands under the non-material
+   rule, <strong>and</strong> it named the merging commit, the branch never opens.</li>
+</ol>
+<p>All three conditions, and the third exposes a tension older than this record. A clean review at
+   commit A closes the gate; a permitted non-material push to B leaves that closure intact —
+   <code>AGENTS.md</code> says review evidence survives such a push — while <code>--match-head-commit</code> still demands
+   a head no metered provider has named, and the cap forbids asking for a third to name it. Stated
+   without the third condition, this branch shut there, and a clean review followed by a formatting
+   commit <strong>stranded the pull request outright</strong>.</p>
+<p>Four review rounds were spent trying to fix that with a second mechanism — a <em>rebinding</em> read
+   that supplied a head without closing anything — and each round found a new defect in it: the
+   pull-request template had no state for it, <code>CONTRIBUTING.md</code> contradicted it, a rebinding read
+   that found something serious deadlocked, and the arming rule still sourced the SHA from "the
+   clean review". The mechanism was the problem. Narrowing this condition instead deletes it: the
+   case simply takes the <strong>ordinary close</strong>, since the cap is genuinely spent and a fresh posted Codex review
+   of the final head closes and names it under every condition here. That is strictly <em>more</em> work
+   than the clean review it follows, never less, so widening the branch this way opens nothing —
+   and the rule that must not bend is untouched: the close may never stand in for a metered read
+   that never happened.
+3. <strong>The second review must have been asked after the first one's findings were disposed of</strong> — by
+   commits that answer them, or, where the disposition is a deferral or a sub-floor drop, by the
+   replies and resolutions that record it. Asking twice at one head with nothing answered in
+   between is one review asked twice.</p>
+<p><strong>The test is the disposal, not a new commit</strong>, and an earlier draft got this wrong in a way
+   worth recording. It required the two reviews to sit at <em>different <code>commit_id</code>s</em>. Codex's review
+   of this record's own pull request found the hole: when a review's findings are all non-serious,
+   the prescribed disposition is deferral or a sub-floor drop, which moves <strong>no head</strong>. A second
+   review at that same head would then have been locked out of the close while the cap forbade a
+   third — <strong>the deadlock re-created by the rule written to remove it</strong>. A rule that fixes a
+   deadlock must be checked against its own failure mode, and this one was not until a provider
+   checked it.</p>
+<ol>
+<li><strong>Nothing but disposal may land after the cap is spent.</strong> Every change added after <strong>the commit
+   the second completed review actually read</strong> — its <code>commit_id</code>, never its <code>submitted_at</code> — must
+   answer something already recorded on the pull request <strong>that the worker was required to address</strong>
+   — a review finding from any provider, a CodeQL or <code>secret-scan</code> alert, a condition a human
+   sign-off attached, a closing review's own finding — or be one of the existing non-material
+   exceptions, or be the resolution of a conflict in the <code>main</code> merge this contract requires.
+   Anchored at the reviewed commit and applied per change, both for the reasons below, and stated as
+   a test on the change rather than on its source for the reason after those.</li>
+</ol>
+<p>This is the condition that makes the coverage claim below true rather than merely asserted, and
+   it was missing from the first two drafts. A second Codex review
+   of this record's own pull request found it: a material push <strong>after</strong> the cap is spent leaves the
+   cap spent, so the close still applied — and the new code would then be read by the closing
+   provider and by nobody else. Material pushes re-arm review but do <strong>not</strong> raise the two-review
+   ceiling, so there was no path by which a metered provider could ever see that scope. It also made
+   the branch reachable by choice, which conditions 1–3 were written to prevent: push the risky part
+   last. A safety property that holds only when the author does not think to break it is not a
+   safety property.</p>
+<p>The same condition also has to be read <strong>per change, not per commit</strong>. A commit that answers a
+   recorded finding and carries an unrelated hunk alongside it satisfies any per-commit phrasing
+   while smuggling in exactly the scope the condition excludes.</p>
+<p>It also has to be anchored at the commit the second review <strong>read</strong>, not at the clock. An earlier
+   phrasing here said <em>"between the second completed review and the closing review"</em>, which sounds
+   equivalent and is not: a material push landing while that review is still running is after its
+   <code>commit_id</code> but before it completed, so a clock-anchored window waves through the one change the
+   provider demonstrably never saw. This record is a rule-stating file and was accepted carrying the
+   weaker wording, which is its own small lesson — an ADR can drift from the contract it records.</p>
+<p>And the set is stated as a <strong>test on the change rather than on its source</strong>, because every
+   version that named sources omitted one. Four drafts, four omissions, one failure mode:</p>
+<ol>
+<li>only the two CodeRabbit reviews' findings — which shut the close against any closing review that
+      found something;</li>
+<li>plus the closing review's own — which still omitted <strong>Greptile</strong>, whose findings a worker is
+      equally obliged to fix;</li>
+<li>plus <em>any provider</em> — which still omitted <strong>CodeQL and <code>secret-scan</code> alerts, and conditions a
+      human sign-off attaches</strong>, none of which come from a review provider and all of which are
+      mandatory;</li>
+<li>and finally the test that has no source dimension at all.</li>
+</ol>
+<p>Each omission produced the identical deadlock — the fix was compulsory, it answered nobody on the
+   list, the cap forbade another metered read — and each was found only by the next review round,
+   never by the drafting. That is the general lesson and it is worth more than the rule: <strong>an
+   enumeration inside a safety condition is a latent deadlock</strong>, because the condition fails closed
+   and the enumeration is always incomplete. The line the condition is actually drawing is between
+   work you were <em>obliged</em> to do and scope you <em>chose</em> to add, and that is what it should say.</p>
+<p>And the set has to admit <strong>the resolution of a conflict in the required <code>main</code> merge</strong>. This
+   contract obliges a worker to merge a freshly fetched <code>origin/main</code> before merging; the
+   non-material list covers that merge only when it is <em>clean</em>; so a conflicted one is a material
+   push the contract itself ordered. Excluding it strands any pull request that <code>main</code> happened to
+   touch after the cap was spent — a deadlock triggered entirely by other people's merges. The
+   reconciliation is admitted because both sides were already read, yours by the metered reviews and
+   <code>main</code>'s on its own pull request; a resolution carrying new logic of its own is new scope like any
+   other and shuts the close.</p>
+<p>And the allowed set has to include <strong>the closing review's own findings</strong>, which the first three
+   drafts of this condition did not. A sixth Codex review of this record's pull request found it,
+   and it is the third time a draft here re-created the deadlock it removes: the bullet above
+   requires the closing review to dispose of whatever it surfaces <em>before</em> it closes, and that fix is
+   a material push answering no CodeRabbit finding — so a set holding only <em>their</em> findings shut the
+   close against every closing review that found anything, while the cap forbade asking the metered
+   provider again. The branch was reachable only by the closing reviews doing their job, which is the
+   worst possible selection. The remedy is not a narrower set but another stamped read of the head
+   the fix produced: each round is still read by the provider that closes it, and unread scope stays
+   excluded, because a closing review cannot raise a finding about a hunk it never saw.</p>
+<h3 id="the-closing-review-must-carry-the-head-it-closes">The closing review must carry the head it closes<a class="headerlink" href="#the-closing-review-must-carry-the-head-it-closes" title="Permanent link">&para;</a></h3>
+<p>The SHA that reaches <code>--match-head-commit</code> must not be one the author asserted after the fact. This
+is a fifth condition in substance, and it took three review rounds pulling in different directions
+to land, which is the part worth recording.</p>
+<p>Round one found that demanding <code>commit_id</code> / <code>submitted_at</code> / <code>COMMENTED</code> from the closer made the
+path <strong>unsatisfiable in the ordinary clean case</strong>: Codex's clean result is often a bare 👍 carrying
+no commit, and a reaction has none of those fields. Round two found that accepting the reaction made
+the head <strong>author-asserted</strong> — a push landing while the read is in flight would let a pull request
+name a head the provider never saw, which is precisely what binding the merge exists to prevent. The
+draft that came out of those two required an artifact <em>the provider itself stamps with the commit</em>,
+and said the gate stays shut until one exists.</p>
+<p>Round three concluded that no such artifact existed, on the evidence that the GitHub Codex bot's only
+two appearances in this repository — #427 and #428, both 2026-08-07 — were usage-limit refusals, and
+that the CLI's rollout record carries <code>cwd</code>, <code>cli_version</code> and a session id but <strong>not the commit it
+read</strong>. From that it built a <em>procedural pin</em>: <code>git rev-parse HEAD</code> before and after the run, equal
+to the PR head at arming time, standing in for an attestation nothing could give.</p>
+<p><strong>Round seven then measured what the clean result actually is</strong>, and it is neither of the things
+five rounds had argued about. Every Codex run <em>with findings</em> on this pull request posted a <strong>review
+object</strong> carrying a full 40-hex <code>commit_id</code>. The clean run at <code>ef797b2</code> posted <strong>no review object at
+all</strong> — an issue comment, reading <code>Codex Review: Didn't find any major issues.</code> with
+<code>Reviewed commit: ef797b2336</code> on its own line. So the closer's evidence is provider-written and does
+name the commit, but a rule demanding a <code>commit_id</code> <em>field</em> accepts only the finding case and
+strands the clean one, which is the case the close exists for. The rule now asks for <strong>a posted
+artifact that names the commit it read</strong>, which both shapes satisfy, with the short SHA expanded by
+<code>git rev-parse</code> — mechanical, redoable by anyone, and therefore still not an author's assertion.</p>
+<p>The <em>"bare 👍 carrying no commit"</em> that rounds one and two argued over is Codex's own documented
+description of its no-suggestions result. It is not what this repository observes, and five rounds
+of rule-writing rested on it without anyone looking.</p>
+<p><strong>The earlier detour was wrong too, and the way it was wrong is the more useful record.</strong> The refusals were five days
+stale, and no one had asked the bot on this pull request. When it finally was asked, it <strong>posted a
+review in nine minutes</strong>, carrying <code>commit_id c26a683b843bf12361d6dbcabe4dbdadfe103bc3</code> — the
+provider-attested head the whole detour existed to substitute for. The pin is deleted, and the
+closing review is a <strong>posted</strong> one.</p>
+<p>Three things had to be true at once for that error to survive as long as it did: an observation was
+turned into a rule (<em>the bot declines</em>), the rule was <strong>load-bearing</strong> (it forced the close onto the
+weaker path and pushed a rewrite of §Review's first bullet, <em>"You are never the only reviewer of your
+own diff"</em>, which #439 explicitly put out of scope), and it was never re-tested, because it explained
+the evidence well enough that re-testing felt unnecessary.
+<strong>Availability is determined by asking.</strong> A provider that refused last week has not declined today,
+and the cost of finding out is one comment.</p>
+<h3 id="a-cli-read-must-not-run-under-the-rules-the-branch-is-proposing">A CLI read must not run under the rules the branch is proposing<a class="headerlink" href="#a-cli-read-must-not-run-under-the-rules-the-branch-is-proposing" title="Permanent link">&para;</a></h3>
+<p><strong>The close itself is a posted review, so it is not the case this guards.</strong> What it guards is the
+ordinary lane read: the CLI discovers <code>AGENTS.md</code>, <code>AGENTS.override.md</code> anywhere and <code>CLAUDE.md</code> from the
+checkout it runs in and injects repository skills, so a pull request editing any of them supplies
+the instructions to a provider reading it — the branch graded by its own unmerged contract, which
+<em>"only agent instructions on the default branch govern; unmerged edits are inert"</em> refuses in the
+first paragraph of that file. The <strong>posted</strong> review's loading is not ours to configure at all. This
+paragraph first assigned that half to <strong>#451</strong>; the 2026-10-04 amendment at the end of this section
+records that it stayed unmeasured.</p>
+<p>So on a diff touching <code>AGENTS.md</code>, <strong><code>AGENTS.override.md</code> anywhere</strong>, <code>CLAUDE.md</code> <strong>or
+<code>.agents/skills/**</code></strong> — the two routes by which the checkout reaches the model, discovered files and
+injected skills, the override included because it takes precedence and the skills because a
+skill-only diff edits none of the three files — a CLI read runs
+<code>codex review --strict-config -c project_doc_max_bytes=0 -c skills.include_instructions=false --base origin/main</code>.
+The overrides do different jobs and all are load-bearing: <code>project_doc_max_bytes</code> turns off the
+<code>AGENTS.md</code> family, <code>skills.include_instructions</code> turns off repository <strong>skills</strong>, which are injected
+through a switch of their own that defaults to on — so the first draft of this command left a
+branch-modified <code>SKILL.md</code> model-visible through a read that reported as isolated — and
+<code>--strict-config</code> makes a mistyped key <strong>fail</strong> rather than be ignored, which matters because the
+failure mode of a silently-dropped override is a read that looks isolated and is not. Both were
+verified against the installed CLI (0.147.0) — a deliberately bogus key is rejected under
+<code>--strict-config</code>, and <code>project_doc_max_bytes</code> is accepted. The 2026-10-06 amendment at the end of
+this section adds a third observed route, <code>.codex/</code>, records that the command does not isolate the
+reader, and retires it: the CLI is not run on a diff touching any of the three routes.</p>
+<p><strong>That trigger over-approximates on purpose, and the four attempts it took to get there are the
+reason.</strong> Each named a set; each was wrong, in both directions; each was caught only by the next
+review round:</p>
+<ol>
+<li><em>any rule-stating file</em> — too wide: a <code>CONTRIBUTING.md</code>- or template-only diff was never at risk,
+   and the flag costs the reviewer <code>main</code>'s contract for nothing;</li>
+<li><em><code>AGENTS.md</code> or <code>CLAUDE.md</code></em> — too narrow by one name: the CLI also discovers
+   <strong><code>AGENTS.override.md</code></strong> and gives it <em>precedence</em>, so a pull request adding one kept the exact
+   hole the rule closes while appearing to satisfy it;</li>
+<li><em>those three</em> — still too narrow: the CLI injects repository <strong>skill</strong> metadata from
+   <code>.agents/skills/**</code>, so a changed skill description can pull an unmerged <code>SKILL.md</code> into the
+   review without touching any of the three;</li>
+<li><em>and <code>CLAUDE.md</code> may not belong at all</em>, since Codex reportedly does not load it as a project
+   document when a root <code>AGENTS.md</code> is present.</li>
+</ol>
+<p>What every attempt had in common is that <strong>the contract was asserting how Codex resolves
+instructions</strong>, and reading filename literals out of a binary does not establish that — precedence,
+fallback and skill injection are behaviour, not strings, and they move between versions. So the
+trigger stopped being a claim about Codex and became a <strong>policy choice</strong>: fire on the agent-layer
+paths, accept the over-approximation, and record why. This record left the real set to <strong>#451</strong>;
+the 2026-10-04 amendment at the end of this section records what #451 observed for codex-cli
+0.147.0.</p>
+<p>This is the same correction condition 4 needed when it enumerated sources, and the disposition list
+needed when it enumerated dispositions — <strong>inside a safety condition, a list is a hole or a deadlock
+waiting for the next case</strong> — with one addition this instance makes plain: when the true list is a
+fact about someone else's tool, do not encode a guess at it. Over-approximate and say so.</p>
+<p><strong>The switch is blunt.</strong> It is all-or-nothing:
+turning discovery off denies the reviewer <code>main</code>'s contract as well as the branch's, so the read is
+less informed than an ordinary one. Over-firing therefore costs review <em>quality</em> on a narrow class
+of pull requests, while under-firing leaves a <em>self-grading</em> path open — which is why the
+over-approximation is the right way round rather than merely the safe-sounding one. There is no
+narrower switch available: <code>--base</code> selects the diff and does not substitute
+<code>origin/main</code>'s copy of the instructions, so "review under the default-branch contract" is not
+something the CLI can be asked for.</p>
+<p>This is worth stating plainly: <strong>every review round on this record's own pull request ran without
+that isolation</strong>, in a worktree carrying the modified <code>AGENTS.md</code>. Those rounds were adversarial
+throughout and found twenty-odd defects in the text feeding them, so there is no sign it mattered
+here — but "no sign it mattered" is not the property the trust boundary asks for, and the last round
+of this pull request was re-run with the flag.</p>
+<p><strong>Amendment, 2026-10-04 — what #451 observed.</strong> The set above was a policy because it could not yet
+be a fact. #451 made it one for <strong>codex-cli 0.147.0</strong>, by observation: each candidate file carried
+a unique token, each was committed to the base so it reached the checkout but not the diff, and the
+session rollout <code>codex review --base main</code> wrote under <code>~/.codex/sessions/</code> was read for where each
+token appeared — in a message the CLI composed, or only in a file the model chose to open. Every
+fixture's files together sat far inside the default <code>project_doc_max_bytes</code>, so what follows is
+what the CLI injected under that budget, not past it. Injected:
+<code>AGENTS.md</code> from every directory between the repository root and the working directory, root first
+(run from a subdirectory, the nested file joined the root one; run from the root, it did not); an
+<code>AGENTS.override.md</code> <em>instead of</em> its sibling <code>AGENTS.md</code>, not in addition; <code>CLAUDE.md</code> <strong>never by
+default</strong>, with or without an <code>AGENTS.md</code> beside it, but injected when
+<code>project_doc_fallback_filenames</code> named it and its directory held no <code>AGENTS.md</code> — no run paired
+it with an <code>AGENTS.override.md</code>; and each repository skill's <code>description</code>, while its body was
+not. The isolated command injected <strong>none</strong> of them. Two consequences. Item 4 above resolves
+<em>against</em> dropping <code>CLAUDE.md</code>: its route
+depends on a configuration setting — the kind of version-and-configuration drift the
+over-approximation exists for — so the trigger is unchanged. And the <strong>posted</strong> review's loading,
+which the paragraph opening this section assigned to #451, is outside what #451 could observe —
+the bot leaves no local rollout — so it stays unmeasured. The method and raw results are on #451,
+so the next CLI bump can be re-checked rather than re-argued.</p>
+<p><strong>Amendment, 2026-10-06 — what #486 observed.</strong> Codex raised a third route on PR #476: a branch's
+<code>.codex/config.toml</code>. #486 probed it on <strong>codex-cli 0.147.0</strong> with #451's method and three
+additions: every case ran trusted, through a per-run session override that left the user-level
+trust table unchanged; every setting had a positive control run without the isolating switches;
+and both rollouts a review writes were read — the parent <code>exec</code> thread's and the review
+sub-thread's — including each one's <code>session_meta.base_instructions</code>. What the CLI did with a
+branch's <code>.codex/</code>:</p>
+<ul>
+<li><strong><code>developer_instructions</code></strong> was composed into the review sub-thread as a <code>developer</code> message, and
+  the command above did <strong>not</strong> stop it; adding <code>-c developer_instructions=""</code> did.</li>
+<li><strong><code>project_doc_fallback_filenames</code></strong> named a file the CLI then composed, and
+  <strong><code>project_doc_max_bytes</code></strong> set there took effect, so this route also steers the file route. The
+  command's own <code>project_doc_max_bytes=0</code> outranked both: no file was composed under it.</li>
+<li>It composed <strong><code>instructions</code></strong> and <strong><code>model_instructions_file</code></strong> only into the parent thread's
+  base instructions (a relative <code>model_instructions_file</code> resolves against <code>.codex/</code> itself on this
+  version). The parent made no model call — it holds no <code>turn_context</code>, reasoning or token-count
+  record, and its one <code>assistant</code> message is the sub-thread's result, rendered — so neither was
+  composed for the model that reviewed, and the command needs no switch for them.
+  <code>-c model_instructions_file=""</code> makes the CLI fail at startup rather than clear it.</li>
+<li><strong><code>compact_prompt</code></strong> and <strong><code>experimental_compact_prompt_file</code></strong> were composed in no review here,
+  their positive controls included, and no review here was compacted, so what they do in a
+  compacted session was <strong>not observed</strong>; the command leaves them in place. Whether a <code>.codex/</code>
+  below the repository root loads was not probed either.</li>
+</ul>
+<p>So <strong>three</strong> routes have been observed — files, skills and <code>.codex/</code> settings.
+<code>-c 'developer_instructions=""'</code> stops the one <code>.codex/</code> setting seen in a composed message. Quoted
+that way it was run from Git Bash and from PowerShell 7.6.6 (where <code>codex</code> resolves to the npm
+<code>.ps1</code> shim), and neither run composed the setting. From PowerShell, the same command without the
+switch composed it, and a non-empty value quoted the same way was composed; no such control was
+run from bash. <code>--strict-config</code> still rejected a mistyped key with that switch in place.</p>
+<p><strong>Clearing keys one at a time does not close the route, though.</strong> Codex's review of the pull
+request carrying this amendment (#489) pointed out that project settings are not only instructions
+— the configuration reference documents settings that start processes — and no switch was shown to
+turn project-local configuration off as a whole. So the CLI is <strong>not run at all</strong> on a diff
+touching <code>.codex/</code> at any depth (the over-approximation rule above sets the depth); the next
+paragraph extends that to every route.</p>
+<p>The larger finding qualifies this whole section: <strong>the command does not isolate the reader.</strong> On
+0.147.0 the review sub-thread's own base instructions tell the model to use the project instruction
+files that apply to the changed files, in the usual precedence — <code>AGENTS.override.md</code>, <code>AGENTS.md</code>,
+then configured fallbacks. In each of #486's isolated runs whose checkout held one, the model
+opened it with a tool and did what it said. It opened <code>.codex/</code> files too, and in some runs acted on
+what it read there although none of it was composed for the model that reviewed. So the aim in
+this section's heading — a CLI read that does not run under the rules the branch proposes — is
+<strong>not met</strong> on this version, isolated or not, and no procedure was shown to meet it. <em>The switch is
+blunt</em> above describes what the CLI composes, not what the model reads.</p>
+<p>Codex's second review of #489 drew the consequence. A CLI run on such a diff is an agent working
+under rules that have not merged, which the contract's first paragraph calls inert, however weak
+its verdict is taken to be. So the CLI is <strong>not run</strong> on a diff touching any of the three routes,
+and the isolated command is no longer prescribed; what this section records about it stands as the
+reason. That costs the gate nothing, since a CLI read satisfies no leg and the posted reviews still
+read the diff. The method, harness and per-case results are on #486.</p>
+<h3 id="what-condition-4-does-not-buy">What condition 4 does not buy<a class="headerlink" href="#what-condition-4-does-not-buy" title="Permanent link">&para;</a></h3>
+<p>It is applied by the worker, and <strong>nothing checks it mechanically.</strong> Every hunk after the cap has to
+trace to a recorded finding, a non-material exception, or the required <code>main</code> merge's conflict
+resolution — and whether a given hunk really does is a judgement, made by the same worker the
+condition constrains. A determined author can present unrelated logic as finding disposal and the
+closing review would be the first and only read of it.</p>
+<p>That is stated rather than closed, for two reasons. A machine check is <strong>out of scope by
+construction</strong>: #439 rules out restoring the machinery ADR-0064 removed, and ADR-0064's own finding
+was that review state has no concurrency content and needs no ledger. And the alternative on offer
+is not a stronger check but a <em>different</em> unchecked rule, since any mapping from hunk to finding is
+prose either way.</p>
+<p>What the condition does buy is narrower and real: it is <strong>per hunk rather than per commit</strong>, so
+bundling an unrelated change into a fix commit does not launder it; it is anchored at a commit rather
+than a clock, so a push mid-review cannot slip through; and it puts the claim on the record, where
+the merged history is auditable. Against a careless worker it works. Against a deliberate one it is a
+statement of intent, and this record does not pretend otherwise — the same honesty the procedural-pin
+section above required before that mechanism was deleted.</p>
+<p><strong>Motive is deliberately not a test.</strong> An earlier draft closed the gaming path with <em>"an ask made to
+spend the cap is not one of the two."</em> That was rejected on review for two reasons: a motive is not
+checkable by anyone, including the agent itself; and read strictly it <strong>restores the deadlock in a
+new form</strong>, since an agent that suspects its own motive concludes the cap is unspent, so the close is
+shut, so it must ask again — which it cannot, because two asks have been made. A rule that fixes a
+deadlock must not be able to re-create one.</p>
+<p>The remaining deterrent is structural rather than moral: spending an ask to reach the close <strong>buys
+nothing even if it works</strong>, because the close costs the disposal of every finding <em>plus</em> a further
+review on top. It is strictly more work than the clean pass it replaces.</p>
+<h3 id="the-close-is-a-substitute-not-a-discount">The close is a substitute, not a discount<a class="headerlink" href="#the-close-is-a-substitute-not-a-discount" title="Permanent link">&para;</a></h3>
+<p>Anything the closing review surfaces is cleared the same way — <strong>left not outstanding</strong>, by being
+fixed, deferred-and-tracked, dropped sub-floor, or withdrawn by the provider that raised it — before
+it closes. That last one was missing from three drafts, and it is not hypothetical: a provider
+retracting a false positive is how #434's own record reads, so the close was shut on its own
+motivating example unless a worker mislabelled the disposition. The test is <em>nothing left open</em>;
+the four are the known ways of getting there, the same way condition 4 tests the change rather than
+naming who may raise a finding. An earlier draft held the closing review
+to <em>"nothing blocking"</em>, which would have silently dropped two severity bands relative to the
+zero-actionable-comments bar it replaces, and on agent-layer paths those findings are not tracked at
+all. The bar does not move; only who holds it does.</p>
+<h3 id="clearing-the-gate-is-still-not-authority-to-merge">Clearing the gate is still not authority to merge<a class="headerlink" href="#clearing-the-gate-is-still-not-authority-to-merge" title="Permanent link">&para;</a></h3>
+<p>Stated as its own rule rather than as a tail clause, because it is the most damaging available
+misreading. §Outcome and authority's <em>"Do not infer merge authority"</em> rule is untouched.</p>
+<h3 id="what-the-merge-binds-to">What the merge binds to<a class="headerlink" href="#what-the-merge-binds-to" title="Permanent link">&para;</a></h3>
+<p><code>--match-head-commit</code> still names <em>"the 40-hex head the clean review read."</em> When the close applies,
+the Codex closing review <strong>is</strong> that clean review. The merge bullet is left byte-identical: it is the
+only place in <code>AGENTS.md</code> satisfying both mechanical guards in
+<code>tests/test_agent_contract_is_runnable.py</code> — the <code>_SHA_DEFINED</code> window and the arming-page floor —
+and its referent was always provider-neutral in words. Only context had pointed it at CodeRabbit.</p>
+<h2 id="consequences">Consequences<a class="headerlink" href="#consequences" title="Permanent link">&para;</a></h2>
+<p><strong>Good.</strong> A pull request that has been reviewed, has had its findings fixed and its threads resolved
+can finish without a human. The escalation is deleted from all <strong>three</strong> files that carried it —
+<code>AGENTS.md</code>, <code>CONTRIBUTING.md</code> and
+<a href="https://github.com/bioedca/tether/blob/main/docs/PRD.md"><code>docs/PRD.md</code></a> §12.4. An earlier draft of
+this record said <em>two</em>, and the third was found by review rather than by the sweep that looked for
+it: the PRD phrases it as <em>"the lane stops for the maintainer"</em> rather than <em>"hand the PR to the
+maintainer"</em>, so a
+phrase-matched search missed it. <strong>A rule stated in five files is found by reading all five, not by
+grepping the wording you happen to remember</strong> — and this record is the third place in this pull
+request where a fix landed in one file and not its mirrors. Deleting it <strong>repairs</strong> §Review's <em>"Human
+sign-off: releases, tags, signing, any new scientific claim or citation. Nothing else waits"</em> rule,
+which was false while a capped review gate waited on a human. That sentence becoming true again is
+affirmative evidence the escalation was the anomaly rather than the design.</p>
+<p><strong>Bad, and named rather than minimised.</strong> The terminal verdict on a capped PR now comes from the
+provider the repository does <strong>not</strong> pay for, and Codex's reliability is therefore load-bearing in a
+way it was not before. Two things bound that. It is a fresh read of the exact head being merged, not
+a re-quoted earlier pass. And it is reached only after two completed metered reviews, with condition
+4 above refusing the close to any scope that landed after the cap was spent — so <strong>every substantive
+part of the merging diff has had at least one external read</strong>, metered up to the commit the second
+review read and the closing review after it, and the close is a further opinion on it rather than a
+first opinion on an unread one.</p>
+<p>This paragraph has now been wrong twice in the same direction, which is worth keeping visible because
+it <em>is</em> the argument that the close is safe. It first said <em>"a third opinion on a twice-read diff"</em>,
+and a review of this record's own pull request showed it false: if review 1 comes back clean and an
+in-scope
+material push then draws review 2, the added part carries <strong>one</strong> metered read, not two. The
+correction then claimed one <em>metered</em> read of every substantive part, and the next round showed that
+false too: a fix answering review 2 lands after that review's <code>commit_id</code> by design, as do a
+permitted conflict resolution and anything the closing review raises, and no metered provider ever sees
+them. What the conditions actually buy is <strong>external</strong> coverage throughout — which is what §Review's
+first bullet asks for, and it is worth noticing that the honest version of this claim turned out to
+be exactly the property that bullet already states, rather than something stronger the close was
+smuggling in. An argument that overstates its own premise is worth less than the weaker true one,
+and this one took two rounds of being caught to stop doing it. <strong>If Codex's review quality degrades, this paragraph is the part of the record that
+stops holding</strong>, and nothing in this repository would detect that.</p>
+<p>A second cost, and it is the larger of the two: <strong>§Review grows from 80 lines to 163</strong> — it doubles — in a file ADR-0064 deliberately shrank, and whose resident-context driver, <em>"<code>AGENTS.md</code> is
+read on every model call by every agent"</em>, argues against every addition. An earlier draft of this
+paragraph said <em>"roughly twenty lines"</em>, and a later one said 152; both were measured once and then left to rot as the section kept changing. The figures above are for the merge base and for the revision this record ships with — a count stated without the revision it was taken at is the same defect as an ADR citing a line number. The
+understatement is recorded rather than quietly corrected, because a decision record that
+under-reports its own cost is how a cost stops being weighed.</p>
+<p>Line anchors into a file this repository actively edits are therefore dropped from this record:
+rule and section names survive ordinary prose movement. This is not a general ban on line anchors;
+older records cite the frozen Deep-LASI reference tree, where a stable line number remains
+load-bearing evidence.</p>
+<p><strong>§Review is now at its practical ceiling, and that is a finding rather than a footnote.</strong> Answering
+CodeRabbit's third review pushed <code>AGENTS.md</code> to 30,120 bytes — over the guard — and the fix was not
+to raise the budget but to cut ~430 bytes of rationale out of §Review and into this record. It now
+sits within a handful of bytes of the limit. The next rule added to that section has to displace
+something, and the honest reading is that <strong>§Review has no room left for prose that is not
+operative</strong>. That is the byte guard doing exactly what it was added for, one commit after it was
+added, on the author who added it.</p>
+<p>What the length buys is the four shutting conditions and the stamped-head rule, which cannot be
+compressed without turning the branch into a judgment call. What it also carries is the <em>reasoning</em>
+behind each condition — most of it added one review round at a time, as each draft was shown to
+re-create the deadlock it removed. That reasoning belongs here, in a file nobody loads on every call,
+and a later pass moving it out of §Review would be a straightforward win. It is not attempted in this
+pull request: the same review rounds that produced the prose also showed that large edits to this
+text reliably introduce new defects, and a compression pass is exactly such an edit. It is named as
+follow-up work rather than left for someone to notice.</p>
+<p><strong>Reversible.</strong> Prose only. No script, no workflow, no label, no ref namespace, no test fixture. A
+<code>git revert</code> restores the escalation exactly.</p>
+<h2 id="adoption-status">Adoption status<a class="headerlink" href="#adoption-status" title="Permanent link">&para;</a></h2>
+<p>Landed with this record. The six surfaces that restated the retired rule move in the same pull
+request, because §Review's <em>"Review evidence survives a non-material push"</em> rule puts every
+rule-stating file on the material list precisely so that a push changing what the gate requires
+cannot leave a stale copy behind:
+<code>.agents/skills/tether-worker/SKILL.md</code>, <code>.agents/skills/tether-worker/agents/openai.yaml</code>,
+<code>CONTRIBUTING.md</code>, <code>.github/pull_request_template.md</code>,
+<a href="https://github.com/bioedca/tether/blob/main/docs/PRD.md"><code>docs/PRD.md</code></a> §12 and
+<code>.greptile/README.md</code>.</p>
+<p><code>openai.yaml</code> is called out because it is the likeliest omission and the most consequential one:
+four lines, read by no test, and injected as the Codex lane's <strong>default prompt</strong>, so a stale copy
+there briefs every future Codex-lane worker under a contract that no longer exists.</p>
+<p><strong>This pull request cannot use the branch it introduces.</strong> The opening paragraph of <code>AGENTS.md</code> says
+only instructions on the default branch govern and unmerged edits are inert, and every file it
+touches is material, so it re-arms its own review and is judged under the old gate. That is the
+correct order and not an oversight: the rule earns its way in under the regime it replaces.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+    <div class="md-copyright__highlight">
+      Copyright &copy; 2026 The Tether Authors — GPL-3.0-or-later
+    </div>
+  
+  <div class="md-copyright__highlight">
+    AI tools draft this documentation.
+    <a href="../../ai-use/">How AI tools are used in Tether</a>
+  </div>
+  
+    Made with
+    <a href="https://zensical.org/" target="_blank" rel="noopener">
+      Zensical
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog" role="status" aria-atomic="true">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      
+      
+        
+        
+      <script id="__config" type="application/json">{"annotate":null,"base":"../..","features":["navigation.top","content.code.copy","search.suggest"],"redirect":null,"search":"../../assets/javascripts/workers/search.719e0d91.min.js","tags":null,"translations":{"clipboard.copied":"Copied to clipboard","clipboard.copy":"Copy to clipboard","clipboard.error":"Could not copy to clipboard","search.result.more.one":"1 more on this page","search.result.more.other":"# more on this page","search.result.none":"No matching documents","search.result.one":"1 matching document","search.result.other":"# matching documents","search.result.placeholder":"Type to start searching","search.result.term.missing":"Missing","select.version":"Select version"},"version":{"provider":"mike"}}</script>
+    
+    
+      <script src="../../assets/javascripts/bundle.ef37db6d.min.js"></script>
+      
+      
+    
+  </body>
+</html>

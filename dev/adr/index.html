@@ -1,4 +1,6 @@
 
+
+
 <!doctype html>
 <html lang="en" class="no-js">
   <head>
@@ -6,24 +8,26 @@
       <meta charset="utf-8">
       <meta name="viewport" content="width=device-width,initial-scale=1">
       
-        <meta name="description" content="A cross-platform single-molecule FRET desktop suite (Mondragón Lab, Northwestern).">
+        <meta name="description" content="The architecture decision records of Tether: the reasoning, the options and the result of each consequential design choice.">
       
       
       
         <link rel="canonical" href="https://bioedca.github.io/tether/dev/adr/">
       
       
-        <link rel="prev" href="../release/">
       
       
-        <link rel="next" href="../stability/">
+        <link rel="prev" href="../maintainers/architecture/">
+      
+      
+        <link rel="next" href="../release/">
       
       
         
       
       
-      <link rel="icon" href="../assets/images/favicon.png">
-      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.7.7">
+      <link rel="icon" href="../assets/brand/favicon.svg">
+      <meta name="generator" content="zensical-0.1.4">
     
     
       
@@ -31,28 +35,88 @@
       
     
     
-      <link rel="stylesheet" href="../assets/stylesheets/main.ec1eaa64.min.css">
       
         
-        <link rel="stylesheet" href="../assets/stylesheets/palette.ab4e12ef.min.css">
+      
+      <link rel="stylesheet" href="../assets/stylesheets/classic/main.0006804e.min.css">
+      
+        
+          
+        
+        <link rel="stylesheet" href="../assets/stylesheets/classic/palette.813d4b3f.min.css">
+      
       
       
 
-
-    
-    
-      
-    
-    
-      
-    
-    
-    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
-    
-      
 
     
     
+      
+    
+    
+      
+    
+    
+      <link rel="stylesheet" href="../assets/brand/brand.css">
+    
+      <link rel="stylesheet" href="../stylesheets/site.css">
+    
+    <script>__md_scope=new URL("..",location),__md_scope.pathname.endsWith("/")||(__md_scope=new URL(__md_scope.pathname+"/",location)),__md_hash=e=>[...e].reduce(((e,t)=>(e<<5)-e+t.charCodeAt(0)),0),__md_get=(e,t=localStorage,_=__md_scope)=>JSON.parse(t.getItem(_.pathname+"."+e)),__md_set=(e,t,_=localStorage,a=__md_scope)=>{try{_.setItem(a.pathname+"."+e,JSON.stringify(t))}catch(e){}},document.documentElement.setAttribute("data-platform",navigator.platform)</script>
+    
+      
+
+    
+    
+  
+  <script type="application/ld+json">{
+  "@context": "https://schema.org",
+  "@type": "SoftwareSourceCode",
+  "name": "Tether",
+  "description": "A cross-platform, provenance-first desktop suite for single-molecule FRET (smFRET) analysis: native movie-to-trace extraction, a trace-to-movie round-trip browser, per-condition machine-assisted curation, photophysical corrections, and HMM idealization via an isolated tMAVEN sidecar. Built for the Mondragón Lab, Northwestern University.",
+  "license": "https://spdx.org/licenses/GPL-3.0-or-later",
+  "codeRepository": "https://github.com/bioedca/tether",
+  "identifier": "https://doi.org/10.5281/zenodo.23306397",
+  "keywords": [
+    "single-molecule FRET",
+    "smFRET",
+    "TIRF microscopy",
+    "trace extraction",
+    "HMM idealization",
+    "provenance",
+    "napari",
+    "PySide6"
+  ],
+  "author": [
+    {
+      "@type": "Person",
+      "name": "Eduardo Campos-Chávez",
+      "@id": "https://orcid.org/0000-0002-6416-5408",
+      "givenName": "Eduardo",
+      "familyName": "Campos-Chávez",
+      "affiliation": {
+        "@type": "Organization",
+        "name": "Mondragón Lab, Northwestern University"
+      }
+    },
+    {
+      "@type": "Person",
+      "name": "Alfonso Mondragón",
+      "@id": "https://orcid.org/0000-0002-0423-6323",
+      "givenName": "Alfonso",
+      "familyName": "Mondragón",
+      "affiliation": {
+        "@type": "Organization",
+        "name": "Mondragón Lab, Northwestern University"
+      }
+    },
+    {
+      "@type": "Organization",
+      "name": "The Tether Authors"
+    }
+  ]
+}</script>
+
+
   </head>
   
   
@@ -63,19 +127,16 @@
     
     
     
-    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo">
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="custom" data-md-color-accent="custom">
   
     
     <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
     <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
-    <label class="md-overlay" for="__drawer"></label>
+    <label class="md-overlay" for="__drawer" aria-hidden="true"></label>
     <div data-md-component="skip">
-      
-        
-        <a href="#architecture-decision-records-adrs" class="md-skip">
-          Skip to content
-        </a>
-      
+      <a href="#__skip" class="md-skip">
+        Skip to content
+      </a>
     </div>
     <div data-md-component="announce">
       
@@ -92,15 +153,15 @@
 
 <header class="md-header md-header--shadow" data-md-component="header">
   <nav class="md-header__inner md-grid" aria-label="Header">
-    <a href=".." title="Tether" class="md-header__button md-logo" aria-label="Tether" data-md-component="logo">
+    <a href="./.." title="Tether" class="md-header__button md-logo" aria-label="Tether" data-md-component="logo">
       
-  
-  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+  <img src="../assets/brand/logo.svg" alt="Tether">
 
     </a>
     <label class="md-header__button md-icon" for="__drawer">
       
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+      <span class="md-visually-hidden">Navigation</span>
     </label>
     <div class="md-header__title" data-md-component="header-title">
       <div class="md-header__ellipsis">
@@ -125,7 +186,7 @@
     
     
     
-    <input class="md-option" data-md-color-media="" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_0">
+    <input class="md-option" data-md-color-media="None" data-md-color-scheme="default" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_0">
     
       <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_1" hidden>
         <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a4 4 0 0 0-4 4 4 4 0 0 0 4 4 4 4 0 0 0 4-4 4 4 0 0 0-4-4m0 10a6 6 0 0 1-6-6 6 6 0 0 1 6-6 6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
@@ -135,7 +196,7 @@
     
     
     
-    <input class="md-option" data-md-color-media="" data-md-color-scheme="slate" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_1">
+    <input class="md-option" data-md-color-media="None" data-md-color-scheme="slate" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_1">
     
       <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_0" hidden>
         <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 18c-.89 0-1.74-.2-2.5-.55C11.56 16.5 13 14.42 13 12s-1.44-4.5-3.5-5.45C10.26 6.2 11.11 6 12 6a6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
@@ -155,56 +216,28 @@
         <label class="md-header__button md-icon" for="__search">
           
           <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+          <span class="md-visually-hidden">Search</span>
         </label>
-        <div class="md-search" data-md-component="search" role="dialog">
-  <label class="md-search__overlay" for="__search"></label>
-  <div class="md-search__inner" role="search">
-    <form class="md-search__form" name="search">
-      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
-      <label class="md-search__icon md-icon" for="__search">
-        
-        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
-        
-        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
-      </label>
-      <nav class="md-search__options" aria-label="Search">
-        
-        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
-          
-          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
-        </button>
-      </nav>
-      
-        <div class="md-search__suggest" data-md-component="search-suggest"></div>
-      
-    </form>
-    <div class="md-search__output">
-      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
-        <div class="md-search-result" data-md-component="search-result">
-          <div class="md-search-result__meta">
-            Initializing search
-          </div>
-          <ol class="md-search-result__list" role="presentation"></ol>
-        </div>
-      </div>
-    </div>
-  </div>
+        <div class="md-search" data-md-component="search" role="dialog" aria-label="Search">
+  <button type="button" class="md-search__button">
+    Search
+  </button>
 </div>
       
     
-    
-      <div class="md-header__source">
+    <div class="md-header__source">
+      
         <a href="https://github.com/bioedca/tether" title="Go to repository" class="md-source" data-md-component="source">
   <div class="md-source__icon md-icon">
     
-    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.3.1 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2026 Fonticons, Inc.--><path fill="currentColor" d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
   </div>
   <div class="md-source__repository">
     bioedca/tether
   </div>
 </a>
-      </div>
-    
+      
+    </div>
   </nav>
   
 </header>
@@ -230,10 +263,9 @@
 
 <nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
   <label class="md-nav__title" for="__drawer">
-    <a href=".." title="Tether" class="md-nav__button md-logo" aria-label="Tether" data-md-component="logo">
+    <a href="./.." title="Tether" class="md-nav__button md-logo" aria-label="Tether" data-md-component="logo">
       
-  
-  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+  <img src="../assets/brand/logo.svg" alt="Tether">
 
     </a>
     Tether
@@ -243,7 +275,7 @@
       <a href="https://github.com/bioedca/tether" title="Go to repository" class="md-source" data-md-component="source">
   <div class="md-source__icon md-icon">
     
-    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.3.1 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2026 Fonticons, Inc.--><path fill="currentColor" d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
   </div>
   <div class="md-source__repository">
     bioedca/tether
@@ -259,16 +291,61 @@
   
   
   
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1" >
+        
+          
+          <label class="md-nav__link" for="__nav_1" id="__nav_1_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Using Tether
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_1_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Using Tether
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
     <li class="md-nav__item">
-      <a href=".." class="md-nav__link">
+      <a href="./.." class="md-nav__link">
         
   
   
   <span class="md-ellipsis">
     
   
-    Home
-  
+  Home
 
     
   </span>
@@ -279,9 +356,37 @@
     </li>
   
 
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../pipeline/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
     
-      
-      
+  
+  How Tether works
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
   
   
   
@@ -294,8 +399,7 @@
   <span class="md-ellipsis">
     
   
-    Does Tether fit my data?
-  
+  Does Tether fit my data?
 
     
   </span>
@@ -306,36 +410,10 @@
     </li>
   
 
-    
-      
-      
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../roadmap/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Roadmap
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-    
-      
-      
+                
+              
+                
+                  
   
   
   
@@ -349,18 +427,17 @@
       
         
         
-        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" >
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_4" >
         
           
-          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="0">
+          <label class="md-nav__link" for="__nav_1_4" id="__nav_1_4_label" tabindex="0">
             
   
   
   <span class="md-ellipsis">
     
   
-    Import
-  
+  Getting started
 
     
   </span>
@@ -370,33 +447,32 @@
             <span class="md-nav__icon md-icon"></span>
           </label>
         
-        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
-          <label class="md-nav__title" for="__nav_4">
-            <span class="md-nav__icon md-icon"></span>
-            
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_4_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1_4">
+              <span class="md-nav__icon md-icon"></span>
+              
   
-    Import
-  
+  Getting started
 
-          </label>
-          <ul class="md-nav__list" data-md-scrollfix>
-            
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
               
                 
+                  
   
   
   
   
     <li class="md-nav__item">
-      <a href="../io/legacy-import/" class="md-nav__link">
+      <a href="../install/" class="md-nav__link">
         
   
   
   <span class="md-ellipsis">
     
   
-    Legacy Deep-LASI import
-  
+  Install Tether
 
     
   </span>
@@ -407,78 +483,23 @@
     </li>
   
 
-              
-            
-          </ul>
-        </nav>
-      
-    </li>
-  
-
-    
-      
-      
-  
-  
-  
-  
-    
-    
-    
-    
-    
-    <li class="md-nav__item md-nav__item--nested">
-      
-        
-        
-        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" >
-        
-          
-          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="0">
-            
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Idealization
-  
-
-    
-  </span>
-  
-  
-
-            <span class="md-nav__icon md-icon"></span>
-          </label>
-        
-        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
-          <label class="md-nav__title" for="__nav_5">
-            <span class="md-nav__icon md-icon"></span>
-            
-  
-    Idealization
-  
-
-          </label>
-          <ul class="md-nav__list" data-md-scrollfix>
-            
+                
               
                 
+                  
   
   
   
   
     <li class="md-nav__item">
-      <a href="../idealize/standalone-tmaven-handoff/" class="md-nav__link">
+      <a href="../tutorial/" class="md-nav__link">
         
   
   
   <span class="md-ellipsis">
     
   
-    Standalone-tMAVEN hand-off
-  
+  Tutorial: your first analysis
 
     
   </span>
@@ -489,475 +510,10 @@
     </li>
   
 
-              
-            
-          </ul>
-        </nav>
-      
-    </li>
-  
-
-    
-      
-      
-  
-  
-  
-  
-    
-    
-    
-    
-    
-    <li class="md-nav__item md-nav__item--nested">
-      
-        
-        
-        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6" >
-        
-          
-          <label class="md-nav__link" for="__nav_6" id="__nav_6_label" tabindex="0">
-            
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Analysis
-  
-
-    
-  </span>
-  
-  
-
-            <span class="md-nav__icon md-icon"></span>
-          </label>
-        
-        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_6_label" aria-expanded="false">
-          <label class="md-nav__title" for="__nav_6">
-            <span class="md-nav__icon md-icon"></span>
-            
-  
-    Analysis
-  
-
-          </label>
-          <ul class="md-nav__list" data-md-scrollfix>
-            
+                
               
                 
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../analysis/parity-gallery/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Seven-plot parity gallery
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-          </ul>
-        </nav>
-      
-    </li>
-  
-
-    
-      
-      
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../validation/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Validation &amp; benchmarks
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-    
-      
-      
-  
-  
-  
-  
-    
-    
-    
-    
-    
-    <li class="md-nav__item md-nav__item--nested">
-      
-        
-        
-        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_8" >
-        
-          
-          <label class="md-nav__link" for="__nav_8" id="__nav_8_label" tabindex="0">
-            
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Machine learning
-  
-
-    
-  </span>
-  
-  
-
-            <span class="md-nav__icon md-icon"></span>
-          </label>
-        
-        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_8_label" aria-expanded="false">
-          <label class="md-nav__title" for="__nav_8">
-            <span class="md-nav__icon md-icon"></span>
-            
-  
-    Machine learning
-  
-
-          </label>
-          <ul class="md-nav__list" data-md-scrollfix>
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../ml/deep-classifier/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Deep trace classifier (GPU add-on)
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-          </ul>
-        </nav>
-      
-    </li>
-  
-
-    
-      
-      
-  
-  
-  
-  
-    
-    
-    
-    
-    
-    <li class="md-nav__item md-nav__item--nested">
-      
-        
-        
-        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_9" >
-        
-          
-          <label class="md-nav__link" for="__nav_9" id="__nav_9_label" tabindex="0">
-            
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Reference
-  
-
-    
-  </span>
-  
-  
-
-            <span class="md-nav__icon md-icon"></span>
-          </label>
-        
-        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_9_label" aria-expanded="false">
-          <label class="md-nav__title" for="__nav_9">
-            <span class="md-nav__icon md-icon"></span>
-            
-  
-    Reference
-  
-
-          </label>
-          <ul class="md-nav__list" data-md-scrollfix>
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../cli/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Command line
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../reference/exports/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Exports (files, columns, units)
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../reference/parameters/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Analysis parameters
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../reference/tether-format/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Project store (.tether HDF5 schema)
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-          </ul>
-        </nav>
-      
-    </li>
-  
-
-    
-      
-      
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../glossary/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Glossary
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-    
-      
-      
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../troubleshooting/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Troubleshooting
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-    
-      
-      
-  
-  
-  
-  
-    
-    
-    
-    
-    
-    <li class="md-nav__item md-nav__item--nested">
-      
-        
-        
-        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_12" >
-        
-          
-          <label class="md-nav__link" for="__nav_12" id="__nav_12_label" tabindex="0">
-            
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Packaging
-  
-
-    
-  </span>
-  
-  
-
-            <span class="md-nav__icon md-icon"></span>
-          </label>
-        
-        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_12_label" aria-expanded="false">
-          <label class="md-nav__title" for="__nav_12">
-            <span class="md-nav__icon md-icon"></span>
-            
-  
-    Packaging
-  
-
-          </label>
-          <ul class="md-nav__list" data-md-scrollfix>
-            
-              
-                
+                  
   
   
   
@@ -970,8 +526,7 @@
   <span class="md-ellipsis">
     
   
-    Installers &amp; offline bundle
-  
+  Installers &amp; offline bundle
 
     
   </span>
@@ -982,24 +537,78 @@
     </li>
   
 
+                
               
-            
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
               
                 
+                  
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_1_5" id="__nav_1_5_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  How-to guides
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_5_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1_5">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  How-to guides
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
   
   
   
   
     <li class="md-nav__item">
-      <a href="../release/" class="md-nav__link">
+      <a href="../how-to/import-movies/" class="md-nav__link">
         
   
   
   <span class="md-ellipsis">
     
   
-    Releasing (signed installers)
-  
+  Import movies and set their channels
 
     
   </span>
@@ -1010,10 +619,1268 @@
     </li>
   
 
+                
               
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../how-to/extract-traces/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Extract traces from a dual-view movie
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../how-to/curate-traces/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Curate traces
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../how-to/apply-corrections/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Correct for leakage and gamma
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../how-to/idealize/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Idealize traces into FRET states
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../how-to/analyze/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Draw a histogram, TDP and dwell plots
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../how-to/export-results/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Export results
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../how-to/share-a-dataset/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Share and deposit a dataset
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../how-to/run-a-recipe/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Run a recipe again with no window
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_6" >
+        
+          
+          <label class="md-nav__link" for="__nav_1_6" id="__nav_1_6_label" tabindex="0">
             
-          </ul>
-        </nav>
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Import
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_6_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1_6">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Import
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../io/legacy-import/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Legacy Deep-LASI import
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_7" >
+        
+          
+          <label class="md-nav__link" for="__nav_1_7" id="__nav_1_7_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Idealization
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_7_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1_7">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Idealization
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../idealize/standalone-tmaven-handoff/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Standalone-tMAVEN hand-off
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_8" >
+        
+          
+          <label class="md-nav__link" for="__nav_1_8" id="__nav_1_8_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Analysis
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_8_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1_8">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Analysis
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../analysis/parity-gallery/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Seven-plot parity gallery
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../analysis/rate-bounds/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Rate constants with error bounds
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../validation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Validation &amp; benchmarks
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_10" >
+        
+          
+          <label class="md-nav__link" for="__nav_1_10" id="__nav_1_10_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Machine learning
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_10_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1_10">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Machine learning
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ml/deep-classifier/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Deep trace classifier (GPU add-on)
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_11" >
+        
+          
+          <label class="md-nav__link" for="__nav_1_11" id="__nav_1_11_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Reference
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_11_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1_11">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Reference
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cli/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Command line
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/movie-containers/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Movie containers (TIFF, CZI)
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/exports/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Exports (files, columns, units)
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/parameters/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Analysis parameters
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/tether-format/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Project file format (.tether HDF5 schema)
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/gui-theme/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Application window themes and trace colors
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reproducibility/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Reproducibility & reporting
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_12" >
+        
+          
+          <label class="md-nav__link" for="__nav_1_12" id="__nav_1_12_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  API reference
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_12_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1_12">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  API reference
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Overview
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../api/io/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.io
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../api/imaging/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.imaging
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../api/fret/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.fret
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../api/idealize/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.idealize
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../api/ml/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.ml
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../api/analysis/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.analysis
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../api/project/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.project
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../api/services/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.services
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../api/gui/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.gui
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../glossary/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Glossary
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../troubleshooting/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Troubleshooting
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../citing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Citing
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
       
     </li>
   
@@ -1021,6 +1888,243 @@
     
       
       
+  
+  
+    
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Project &amp; maintainers
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="true">
+            <label class="md-nav__title" for="__nav_2">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Project &amp; maintainers
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../roadmap/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Roadmap
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../stability/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Stability policy
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../privacy/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Privacy policy
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../brand/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Brand
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../maintainers/site-design/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Design of the documentation site
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ai-use/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  How AI tools are used
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../maintainers/architecture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Architecture overview
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
   
   
     
@@ -1029,7 +2133,9 @@
   
     <li class="md-nav__item md-nav__item--active">
       
-      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+        <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
       
       
         
@@ -1042,8 +2148,7 @@
   <span class="md-ellipsis">
     
   
-    Architecture decisions
-  
+  Architecture decisions
 
     
   </span>
@@ -1053,15 +2158,14 @@
           <span class="md-nav__icon md-icon"></span>
         </label>
       
-      <a href="./" class="md-nav__link md-nav__link--active">
+      <a href="././" class="md-nav__link md-nav__link--active">
         
   
   
   <span class="md-ellipsis">
     
   
-    Architecture decisions
-  
+  Architecture decisions
 
     
   </span>
@@ -1072,7 +2176,8 @@
       
         
 
-<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+
+<nav class="md-nav md-nav--secondary" aria-label="On this page">
   
   
   
@@ -1081,16 +2186,27 @@
   
     <label class="md-nav__title" for="__toc">
       <span class="md-nav__icon md-icon"></span>
-      Table of contents
+      On this page
     </label>
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
   <a href="#how-adrs-are-created" class="md-nav__link">
     <span class="md-ellipsis">
-      
+      <span class="md-typeset">
         How ADRs are created
+      </span>
+    </span>
+  </a>
+  
+</li>
       
+        <li class="md-nav__item">
+  <a href="#a-note-on-plan-n-references-in-historical-records" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        A note on <code>PLAN §N</code> references in historical records
+      </span>
     </span>
   </a>
   
@@ -1099,9 +2215,9 @@
         <li class="md-nav__item">
   <a href="#index" class="md-nav__link">
     <span class="md-ellipsis">
-      
+      <span class="md-typeset">
         Index
-      
+      </span>
     </span>
   </a>
   
@@ -1109,11 +2225,11 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
-  <a href="#foundational-cross-cutting-m0-seed-plan-m0-s1" class="md-nav__link">
+  <a href="#foundational-cross-cutting-m0-seed" class="md-nav__link">
     <span class="md-ellipsis">
-      
-        Foundational, cross-cutting (M0 seed — PLAN M0 S1)
-      
+      <span class="md-typeset">
+        Foundational, cross-cutting (M0 seed)
+      </span>
     </span>
   </a>
   
@@ -1122,9 +2238,9 @@
           <li class="md-nav__item">
   <a href="#homed-incrementally-by-implementing-prs" class="md-nav__link">
     <span class="md-ellipsis">
-      
+      <span class="md-typeset">
         Homed incrementally by implementing PRs
-      
+      </span>
     </span>
   </a>
   
@@ -1142,23 +2258,23 @@
     </li>
   
 
-    
-      
-      
+                
+              
+                
+                  
   
   
   
   
     <li class="md-nav__item">
-      <a href="../stability/" class="md-nav__link">
+      <a href="../release/" class="md-nav__link">
         
   
   
   <span class="md-ellipsis">
     
   
-    Stability policy
-  
+  Releasing (tag-driven pipeline)
 
     
   </span>
@@ -1169,23 +2285,23 @@
     </li>
   
 
-    
-      
-      
+                
+              
+                
+                  
   
   
   
   
     <li class="md-nav__item">
-      <a href="../privacy/" class="md-nav__link">
+      <a href="../maintainers/building-installers/" class="md-nav__link">
         
   
   
   <span class="md-ellipsis">
     
   
-    Privacy policy
-  
+  Building the installers
 
     
   </span>
@@ -1193,6 +2309,204 @@
   
 
       </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../maintainers/standalone-tmaven-cross-os-record/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Standalone-tMAVEN cross-OS record
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../maintainers/workstation-runner/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Running the private-data checks
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../maintainers/merge-queue/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  The merge queue
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../maintainers/mutation-testing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Reading the mutation report
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../maintainers/writing-style/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Writing style for documentation
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../maintainers/docstring-style/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Writing docstrings
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../maintainers/ai-use-policy/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  AI-use policy for documentation
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
     </li>
   
 
@@ -1207,10 +2521,12 @@
               
               <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
                 <div class="md-sidebar__scrollwrap">
+                  
                   <div class="md-sidebar__inner">
                     
 
-<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+
+<nav class="md-nav md-nav--secondary" aria-label="On this page">
   
   
   
@@ -1219,16 +2535,27 @@
   
     <label class="md-nav__title" for="__toc">
       <span class="md-nav__icon md-icon"></span>
-      Table of contents
+      On this page
     </label>
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
   <a href="#how-adrs-are-created" class="md-nav__link">
     <span class="md-ellipsis">
-      
+      <span class="md-typeset">
         How ADRs are created
+      </span>
+    </span>
+  </a>
+  
+</li>
       
+        <li class="md-nav__item">
+  <a href="#a-note-on-plan-n-references-in-historical-records" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        A note on <code>PLAN §N</code> references in historical records
+      </span>
     </span>
   </a>
   
@@ -1237,9 +2564,9 @@
         <li class="md-nav__item">
   <a href="#index" class="md-nav__link">
     <span class="md-ellipsis">
-      
+      <span class="md-typeset">
         Index
-      
+      </span>
     </span>
   </a>
   
@@ -1247,11 +2574,11 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
-  <a href="#foundational-cross-cutting-m0-seed-plan-m0-s1" class="md-nav__link">
+  <a href="#foundational-cross-cutting-m0-seed" class="md-nav__link">
     <span class="md-ellipsis">
-      
-        Foundational, cross-cutting (M0 seed — PLAN M0 S1)
-      
+      <span class="md-typeset">
+        Foundational, cross-cutting (M0 seed)
+      </span>
     </span>
   </a>
   
@@ -1260,9 +2587,9 @@
           <li class="md-nav__item">
   <a href="#homed-incrementally-by-implementing-prs" class="md-nav__link">
     <span class="md-ellipsis">
-      
+      <span class="md-typeset">
         Homed incrementally by implementing PRs
-      
+      </span>
     </span>
   </a>
   
@@ -1285,32 +2612,52 @@
             <div class="md-content" data-md-component="content">
               
               <article class="md-content__inner md-typeset">
+                <a id="__skip" tabindex="-1"></a>
                 
                   
 
-
   
   
 
 
-<h1 id="architecture-decision-records-adrs">Architecture Decision Records (ADRs)</h1>
+<h1 id="architecture-decision-records-adrs">Architecture Decision Records (ADRs)<a class="headerlink" href="#architecture-decision-records-adrs" title="Permanent link">&para;</a></h1>
+<p><strong>Who this page is for.</strong> Anyone who wants the reasoning behind a consequential Tether design
+choice; reading needs no repository access. A record is added or changed only in the pull
+request that implements its decision, which a maintainer with write access to <code>bioedca/tether</code>
+merges.</p>
 <p>This directory records Tether's architecture decisions in
 <a href="https://adr.github.io/madr/">MADR</a> format. Each ADR captures one decision, its
 context, the options weighed, and the consequences, so the <em>rationale</em> survives
 prose harmonization of the PRD (PRD §12.7).</p>
-<h2 id="how-adrs-are-created">How ADRs are created</h2>
+<p>For a map of how the decisions fit together, and the records to read first, see the
+<a href="../maintainers/architecture/#where-decisions-are-recorded">architecture overview</a>.</p>
+<h2 id="how-adrs-are-created">How ADRs are created<a class="headerlink" href="#how-adrs-are-created" title="Permanent link">&para;</a></h2>
 <ul>
 <li>New file: <code>NNNN-kebab-title.md</code>, copied from <a href="0000-template/"><code>0000-template.md</code></a>,
-  <code>NNNN</code> = the next zero-padded integer.</li>
-<li><strong>Incremental rule (PLAN §0.4 DoD).</strong> A PR that <em>implements</em> a still-unhomed
-  resolved PRD decision lands that decision's ADR <strong>in the same PR</strong>.</li>
+  <code>NNNN</code> = the number reserved first, as
+  <a href="../agents/adr/#reserving-a-number">Reserving a number</a> describes. Gaps are allowed.
+  Never reuse a number.</li>
+<li><strong>Incremental rule.</strong> A PR that <em>implements</em> a still-unhomed resolved PRD
+  decision lands that decision's ADR <strong>in the same PR</strong> (<code>AGENTS.md</code> §Agile
+  execution).</li>
 <li><strong>M9 gate.</strong> The M9 docs PR fails unless this index is complete (no placeholder
   gaps) — closing PRD §12.7's "home the resolved decisions" deliverable.</li>
 </ul>
-<h2 id="index">Index</h2>
+<h2 id="a-note-on-plan-n-references-in-historical-records">A note on <code>PLAN §N</code> references in historical records<a class="headerlink" href="#a-note-on-plan-n-references-in-historical-records" title="Permanent link">&para;</a></h2>
+<p>Some records below cite <code>PLAN §N</code> or <code>PLAN M&lt;n&gt; S&lt;n&gt;</code>. Those refer to a private
+development-planning document retired on 2026-08-02. It was never tracked in this
+repository and is not recoverable from it. The durable content it carried — the
+load-bearing invariants and the fixture and validation-oracle map — lives in
+<a href="https://github.com/bioedca/tether/blob/main/docs/PRD.md">the PRD</a> §8 and §9.
+(The PRD is kept in the repository rather than published to this site, so that
+link goes to GitHub.)</p>
+<p>Those citations are left <strong>exactly as written</strong>. An accepted record states the
+reasoning that was actually used at the time, and rewriting it to point somewhere
+else would make it a worse historical record in exchange for a working link.</p>
+<h2 id="index">Index<a class="headerlink" href="#index" title="Permanent link">&para;</a></h2>
 <!-- gen:adr-index start (scripts/gen_adr_index.py --write) -->
 
-<h3 id="foundational-cross-cutting-m0-seed-plan-m0-s1">Foundational, cross-cutting (M0 seed — PLAN M0 S1)</h3>
+<h3 id="foundational-cross-cutting-m0-seed">Foundational, cross-cutting (M0 seed)<a class="headerlink" href="#foundational-cross-cutting-m0-seed" title="Permanent link">&para;</a></h3>
 <table>
 <thead>
 <tr>
@@ -1371,7 +2718,7 @@ prose harmonization of the PRD (PRD §12.7).</p>
 </tr>
 </tbody>
 </table>
-<h3 id="homed-incrementally-by-implementing-prs">Homed incrementally by implementing PRs</h3>
+<h3 id="homed-incrementally-by-implementing-prs">Homed incrementally by implementing PRs<a class="headerlink" href="#homed-incrementally-by-implementing-prs" title="Permanent link">&para;</a></h3>
 <table>
 <thead>
 <tr>
@@ -1409,7 +2756,7 @@ prose harmonization of the PRD (PRD §12.7).</p>
 <tr>
 <td style="text-align: right;"><a href="0013-fourier-mellin-similarity-prealign/">0013</a></td>
 <td>4-DOF Fourier-Mellin similarity prealign: log-polar recovery, masked-NCC disambiguation, real-data oracle</td>
-<td>accepted</td>
+<td>accepted; amended by <a href="0089-the-similarity-prealign-samples-a-square-padded-spectrum/">ADR-0089</a> on the spectrum sampling, the band-pass default and the regime</td>
 <td>App E §7, §11.2</td>
 </tr>
 <tr>
@@ -1421,7 +2768,7 @@ prose harmonization of the PRD (PRD §12.7).</p>
 <tr>
 <td style="text-align: right;"><a href="0015-donor-anchored-colocalization/">0015</a></td>
 <td>Donor-anchored colocalization: keep dark/low-FRET acceptors, apply the map in the coordinate domain</td>
-<td>accepted</td>
+<td>accepted; molecule anchor superseded by <a href="0127-colocalization-policy-partner-in-both-by-default-or-donor-anchored/">ADR-0127</a></td>
 <td>§7.1, App E §11–13, §11.2</td>
 </tr>
 <tr>
@@ -1631,13 +2978,13 @@ prose harmonization of the PRD (PRD §12.7).</p>
 <tr>
 <td style="text-align: right;"><a href="0050-release-pipeline-and-code-signing/">0050</a></td>
 <td>Release pipeline + code-signing (tag-driven, SignPath for Windows, gated Apple)</td>
-<td>accepted</td>
+<td>accepted; code-signing half superseded by <a href="0059-ship-v1-unsigned-with-provenance-as-the-integrity-anchor/">0059</a></td>
 <td>§9 M9, §12.7, §4.1</td>
 </tr>
 <tr>
 <td style="text-align: right;"><a href="0051-installed-app-launch-surface/">0051</a></td>
 <td>The installed app's launch surface: a real GUI entry point, prefix shims, and a menu shortcut</td>
-<td>accepted</td>
+<td>accepted; amended by <a href="0094-the-launchers-get-a-folder-of-their-own/">ADR-0094</a> on the folder that holds the launchers</td>
 <td>§7.8, §4.1, §9 M9</td>
 </tr>
 <tr>
@@ -1655,7 +3002,7 @@ prose harmonization of the PRD (PRD §12.7).</p>
 <tr>
 <td style="text-align: right;"><a href="0055-gui-session-writer-ownership/">0055</a></td>
 <td>GUI session writer ownership</td>
-<td>accepted</td>
+<td>accepted; amended by <a href="0096-the-lock-guard-is-shared-with-directory-writers/">ADR-0096</a> on the lifecycle guard's permissions</td>
 <td>§5.4, §7.3, §7.5, §7.10</td>
 </tr>
 <tr>
@@ -1667,8 +3014,638 @@ prose harmonization of the PRD (PRD §12.7).</p>
 <tr>
 <td style="text-align: right;"><a href="0057-github-native-swarm-coordination/">0057</a></td>
 <td>GitHub-native swarm coordination</td>
-<td>accepted</td>
+<td>accepted in part; supersedes <a href="0052-concurrent-agent-swarm-coordination/">ADR-0052</a> in full and <a href="0053-structured-backlog-intake-gates-swarm-admission/">ADR-0053</a> only in its admitting mechanism — ADR-0053’s intake gates remain in force as the claim precondition; its review gate, round cap, slot launcher and advisory scope guard superseded by <a href="0064-the-agent-layer-coordinates-writers-not-reviews/">ADR-0064</a></td>
 <td>§12.2–§12.5</td>
+</tr>
+<tr>
+<td style="text-align: right;"><a href="0059-ship-v1-unsigned-with-provenance-as-the-integrity-anchor/">0059</a></td>
+<td>Ship v1.0.0 unsigned, with SHA-256 manifests + build provenance as the integrity anchor</td>
+<td>accepted; supersedes the code-signing half of <a href="0050-release-pipeline-and-code-signing/">0050</a></td>
+<td>§9 M9, §12.7, §4.1, NFR-PKG</td>
+</tr>
+<tr>
+<td style="text-align: right;"><a href="0060-in-app-update-mechanism-and-integrity-model/">0060</a></td>
+<td>In-app update: download, verify against build provenance, hand off to the OS installer</td>
+<td>accepted; decision 2's mechanism amended to bundled <code>gh attestation verify --bundle</code>; store location delegated to <a href="https://github.com/bioedca/tether/issues/330">#330</a></td>
+<td>§4.1, §4.3, §8 NFR-PKG, §7.12 FR-UPDATE</td>
+</tr>
+<tr>
+<td style="text-align: right;"><a href="0061-transport-failures-and-the-strict-x509-opt-out/">0061</a></td>
+<td>A transport failure is not a scope verdict, and strict X.509 conformance is opt-out</td>
+<td>accepted; reverses a non-goal of <a href="https://github.com/bioedca/tether/issues/315">#315</a></td>
+<td>§12.2–§12.5</td>
+</tr>
+<tr>
+<td style="text-align: right;"><a href="0062-draft-first-review-lane-with-metered-providers/">0062</a></td>
+<td>Draft-first review lane: spend the free provider before the metered ones</td>
+<td>superseded by <a href="0064-the-agent-layer-coordinates-writers-not-reviews/">ADR-0064</a></td>
+<td>§12</td>
+</tr>
+<tr>
+<td style="text-align: right;"><a href="0063-review-evidence-is-read-not-inferred/">0063</a></td>
+<td>Review evidence is read from the payload, not inferred from its shape</td>
+<td>superseded by <a href="0064-the-agent-layer-coordinates-writers-not-reviews/">ADR-0064</a>; its measurements stand as evidence</td>
+<td>§12</td>
+</tr>
+<tr>
+<td style="text-align: right;"><a href="0064-the-agent-layer-coordinates-writers-not-reviews/">0064</a></td>
+<td>The agent layer coordinates writers, not reviews</td>
+<td>accepted; supersedes <a href="0062-draft-first-review-lane-with-metered-providers/">ADR-0062</a> and <a href="0063-review-evidence-is-read-not-inferred/">ADR-0063</a>, and the review gate, round cap, slot launcher and advisory scope guard of <a href="0057-github-native-swarm-coordination/">ADR-0057</a>; its review-gate terminus is in turn superseded by <a href="0065-a-spent-metered-cap-closes-on-the-unmetered-provider/">ADR-0065</a>, the rest governing unchanged</td>
+<td>§12 (development &amp; version-control protocol)</td>
+</tr>
+<tr>
+<td style="text-align: right;"><a href="0065-a-spent-metered-cap-closes-on-the-unmetered-provider/">0065</a></td>
+<td>A spent metered cap closes on the unmetered provider, not on a maintainer</td>
+<td>accepted; supersedes the review-gate terminus of <a href="0064-the-agent-layer-coordinates-writers-not-reviews/">ADR-0064</a>, whose other decisions govern unchanged; its two-review trigger and third shutting condition are in turn superseded by <a href="0069-one-metered-review-then-the-codex-close/">ADR-0069</a></td>
+<td>§12 (development &amp; version-control protocol)</td>
+</tr>
+<tr>
+<td style="text-align: right;"><a href="0066-read-issue-markdown-with-a-real-parser/">0066</a></td>
+<td>Read issue Markdown with a real parser, as a dev-only dependency</td>
+<td>accepted</td>
+<td>§4.1 (pin-and-hold), §12.5–§12.6</td>
+</tr>
+<tr>
+<td style="text-align: right;"><a href="0067-github-releases-are-the-only-change-record/">0067</a></td>
+<td>GitHub Releases are the only change record</td>
+<td>accepted; supersedes the committed-<code>CHANGELOG.md</code> wording of PRD §12.7 and its single "Internal" changelog bucket</td>
+<td>§12.7 (Releases &amp; versioning), §12.2 / §12.6 (Conventional Commits)</td>
+</tr>
+<tr>
+<td style="text-align: right;"><a href="0068-a-project-holds-one-experiment/">0068</a></td>
+<td>A project holds one experiment, and a condition can span projects</td>
+<td>accepted</td>
+<td>§5.1 (project, experiment, condition), §3.1 UC3, §5.4, §7.5, §7.6, §7.7, §7.11</td>
+</tr>
+<tr>
+<td style="text-align: right;"><a href="0069-one-metered-review-then-the-codex-close/">0069</a></td>
+<td>One metered review, then the Codex close; Greptile stands in for a long CodeRabbit refusal</td>
+<td>accepted; supersedes the two-review trigger and the third shutting condition of <a href="0065-a-spent-metered-cap-closes-on-the-unmetered-provider/">ADR-0065</a>, whose other decisions govern unchanged</td>
+<td>§12 (development &amp; version-control protocol)</td>
+</tr>
+<tr>
+<td style="text-align: right;"><a href="0070-advisory-check-for-swapped-donor-and-acceptor-halves/">0070</a></td>
+<td>An advisory check for swapped donor and acceptor halves</td>
+<td>accepted</td>
+<td>§7.1 (FR-EXTRACT), §7.11 (FR-BATCH), §11.2 (donor-side check rows)</td>
+</tr>
+<tr>
+<td style="text-align: right;"><a href="0071-private-data-checks-run-from-a-workstation-task/">0071</a></td>
+<td>Private-data checks run from a scheduled task on the maintainer's workstation</td>
+<td>accepted</td>
+<td>§9.5 (the validation suite), §12.6 (continuous integration)</td>
+</tr>
+<tr>
+<td style="text-align: right;"><a href="0072-coverage-floors-that-only-go-up/">0072</a></td>
+<td>Coverage floors that only go up, measured on the Linux leg</td>
+<td>accepted</td>
+<td>§12.6 (CI merge gate); NFR-REPRO</td>
+</tr>
+<tr>
+<td style="text-align: right;"><a href="0073-one-manifest-for-reference-data-sets/">0073</a></td>
+<td>One manifest and four storage tiers for reference data sets</td>
+<td>accepted</td>
+<td>§8 (NFR-FIXTURES, NFR-VALID), §12.1 (SPDX / REUSE), §12.6 (CI)</td>
+</tr>
+<tr>
+<td style="text-align: right;"><a href="0074-matlab-reference-outputs-come-from-pinned-runs/">0074</a></td>
+<td>MATLAB reference outputs come from pinned runs with a provenance record</td>
+<td>accepted</td>
+<td>§1 (reference tools), §8 NFR-VALID, §8 NFR-FIXTURES</td>
+</tr>
+<tr>
+<td style="text-align: right;"><a href="0075-seeded-ebfret-parity-gate/">0075</a></td>
+<td>The ebFRET parity gate runs on two fixed seeds</td>
+<td>accepted; amends <a href="0007-parity-is-statistical/">ADR-0007</a> on pinning the seed</td>
+<td>§7.4 (parity definition), §11.2 (the ebFRET tolerance row), §12.6 (<code>sidecar/parity</code>), §9 M6</td>
+</tr>
+<tr>
+<td style="text-align: right;"><a href="0076-the-gui-activates-its-own-dll-path/">0076</a></td>
+<td>The GUI puts its env's DLL folders first on PATH, so the Windows shortcut needs no console</td>
+<td>accepted; changes the Windows shortcut part of <a href="0051-installed-app-launch-surface/">ADR-0051</a>, whose other decisions govern unchanged</td>
+<td>§12.7 (installers), §7.8</td>
+</tr>
+<tr>
+<td style="text-align: right;"><a href="0077-a-condition-retrain-reads-its-source-projects/">0077</a></td>
+<td>A condition's retrain reads the labels from its source projects</td>
+<td>accepted</td>
+<td>§7.5 (FR-ML), §5.1 (<code>/labels</code>, <code>/models</code>, the project definition), §5.4, UC3</td>
+</tr>
+<tr>
+<td style="text-align: right;"><a href="0078-benchmarks-compare-a-pull-request-with-its-merge-base/">0078</a></td>
+<td>Benchmarks compare a pull request with its merge base on one runner</td>
+<td>accepted</td>
+<td>§8 (NFR-PERF), §12.6 (continuous integration)</td>
+</tr>
+<tr>
+<td style="text-align: right;"><a href="0079-rf2-arfa-authors-data-oracle/">0079</a></td>
+<td>The tMAVEN authors' RF2-ArfA data set is a reference oracle</td>
+<td>accepted</td>
+<td>§7.4 (parity definition), §8 NFR-VALID and NFR-FIXTURES, §11.2 (the frozen tolerance), §12.6 (<code>sidecar/parity</code>)</td>
+</tr>
+<tr>
+<td style="text-align: right;"><a href="0080-self-drift-golden-numbers/">0080</a></td>
+<td>A self-drift suite freezes end-to-end numbers in golden files</td>
+<td>accepted</td>
+<td>§9.5 (the validation suite), §12.6 (continuous integration)</td>
+</tr>
+<tr>
+<td style="text-align: right;"><a href="0081-kinsoft-levels-two-and-three-are-reported/">0081</a></td>
+<td>kinSoft levels 2 and 3 are reported against the simulator settings, never band-checked</td>
+<td>accepted; amends <a href="0048-kinsoft-kinetics-oracle/">ADR-0048</a> on the deferred levels</td>
+<td>§8 NFR-VALID(c), §9 M8, §11.2 (the kinSoftChallenge parity band row), N2</td>
+</tr>
+<tr>
+<td style="text-align: right;"><a href="0082-measured-kinsoft-sets-are-placed-not-scored/">0082</a></td>
+<td>The measured kinSoft sets are placed among the published results, not scored</td>
+<td>accepted</td>
+<td>§8 NFR-VALID(c), §9 M8, §11.2</td>
+</tr>
+<tr>
+<td style="text-align: right;"><a href="0083-unchanged-copies-of-cc-by-nc-nd-reference-data/">0083</a></td>
+<td>Unchanged copies of CC BY-NC-ND 4.0 reference data in a GPL-3.0 repository</td>
+<td>accepted</td>
+<td>§8 (NFR-FIXTURES, NFR-VALID), §12.1 (SPDX / REUSE)</td>
+</tr>
+<tr>
+<td style="text-align: right;"><a href="0084-smfret-analysis2-is-a-reference-at-a-pinned-commit/">0084</a></td>
+<td>smfret-analysis2 at a pinned commit is the reference for the histogram and the cross-correlation</td>
+<td>accepted</td>
+<td>§1 (the two model-free lenses), §7.7 FR-ANALYZE, §8 NFR-VALID, N4</td>
+</tr>
+<tr>
+<td style="text-align: right;"><a href="0085-a-trailing-dwell-keeps-the-last-window-frame/">0085</a></td>
+<td>A trailing dwell keeps the last frame of its analysis window</td>
+<td>accepted (the maintainer accepted the re-frozen tMAVEN-app limit on 2026-11-12)</td>
+<td>§7.7 FR-ANALYZE, Appendix C A2 (post-synchronized heatmap)</td>
+</tr>
+<tr>
+<td style="text-align: right;"><a href="0086-ha-laboratory-snapshot-histogram-is-a-reference/">0086</a></td>
+<td>The Ha-laboratory SAM/SAH snapshot histogram is a reference, compared by its peaks</td>
+<td>accepted</td>
+<td>§1 (the apparent-E histogram), §2.2 (N4), §8 NFR-VALID, §8 NFR-FIXTURES</td>
+</tr>
+<tr>
+<td style="text-align: right;"><a href="0087-mash-fret-is-a-reference-for-corrected-fret/">0087</a></td>
+<td>MASH-FRET's published project files are a reference for leakage and corrected FRET</td>
+<td>accepted</td>
+<td>§7.2 (corrections), §7.4 (FRET efficiency), §2.2 (what the tests can use), §8 NFR-VALID</td>
+</tr>
+<tr>
+<td style="text-align: right;"><a href="0088-extraction-test-on-mash-fret-simulated-videos/">0088</a></td>
+<td>An extraction test on videos with known truth from the MASH-FRET simulator</td>
+<td>accepted; amended by <a href="0107-the-mash-fret-extraction-test-counts-duplicate-molecules/">ADR-0107</a> on the frozen limits (a duplicate count)</td>
+<td>§9.5 (the validation suite), §8 NFR-VALID, §8 NFR-FIXTURES</td>
+</tr>
+<tr>
+<td style="text-align: right;"><a href="0089-the-similarity-prealign-samples-a-square-padded-spectrum/">0089</a></td>
+<td>The similarity prealign samples a square, padded, emphasised spectrum</td>
+<td>accepted; amends <a href="0013-fourier-mellin-similarity-prealign/">ADR-0013</a> on the spectrum sampling, the band-pass default and the stated regime</td>
+<td>App E §7, §11.2</td>
+</tr>
+<tr>
+<td style="text-align: right;"><a href="0090-measured-vbfret-paths-are-a-dwell-reference/">0090</a></td>
+<td>Measured traces with a stored vbFRET path are a dwell and transition reference</td>
+<td>accepted</td>
+<td>§2.2 (rule 2), §8 (NFR-VALID (b), NFR-FIXTURES), §7.7 (dwell times and the TDP)</td>
+</tr>
+<tr>
+<td style="text-align: right;"><a href="0091-macos-launcher-bundle/">0091</a></td>
+<td>The macOS installer adds a Tether.app launcher bundle</td>
+<td>accepted</td>
+<td>§4.1 NFR-PKG, goal G6, §9.6 (M18 clean-machine acceptance)</td>
+</tr>
+<tr>
+<td style="text-align: right;"><a href="0092-dirichlet-rate-bounds-from-the-count-matrix/">0092</a></td>
+<td>Rate constants with Dirichlet bounds come from the count matrix, as in Campos-Chavez et al. 2024</td>
+<td>accepted</td>
+<td>§7.7 FR-ANALYZE, §8 NFR-VALID, NFR-REPRO</td>
+</tr>
+<tr>
+<td style="text-align: right;"><a href="0093-numpy-docstrings-and-mkdocstrings-cross-references/">0093</a></td>
+<td>NumPy docstrings, with cross-references in the form of mkdocstrings</td>
+<td>accepted</td>
+<td>§12.4 (definition of done), §12.6 (the <code>lint</code> gate), §12.9 (pre-commit)</td>
+</tr>
+<tr>
+<td style="text-align: right;"><a href="0094-the-launchers-get-a-folder-of-their-own/">0094</a></td>
+<td>The two launchers get a folder of their own: <code>&lt;prefix&gt;/launchers</code></td>
+<td>accepted; amends <a href="0051-installed-app-launch-surface/">ADR-0051</a> on the folder that holds the launchers</td>
+<td>§4.1 (installers), §9 M9 (packaging &amp; docs)</td>
+</tr>
+<tr>
+<td style="text-align: right;"><a href="0095-application-settings-live-outside-the-install-folder/">0095</a></td>
+<td>Application settings live outside the install folder</td>
+<td>accepted; amended by <a href="0123-the-settings-store-also-keeps-the-trace-colors/">ADR-0123</a> on what the settings file stores</td>
+<td>§7.12 FR-UPDATE (consent, and the requirement that the answer survives an update); §4.1 (application shell)</td>
+</tr>
+<tr>
+<td style="text-align: right;"><a href="0096-the-lock-guard-is-shared-with-directory-writers/">0096</a></td>
+<td>The lock lifecycle guard is shared with everyone who can write the project directory</td>
+<td>accepted; amends <a href="0055-gui-session-writer-ownership/">ADR-0055</a> on the guard's permissions</td>
+<td>§5.4 (single writer, steal-lock), §7.10 FR-CONCURRENCY</td>
+</tr>
+<tr>
+<td style="text-align: right;"><a href="0097-the-2024-t-box-source-data-is-an-advisory-analysis-reference/">0097</a></td>
+<td>The Source Data of the 2024 T-box paper is an advisory reference for the analysis functions</td>
+<td>accepted</td>
+<td>§8 (NFR-VALID), §7.4 (apparent E), §7.7 (histograms, dwell times, the TDP)</td>
+</tr>
+<tr>
+<td style="text-align: right;"><a href="0098-the-pysmacks-labels-are-the-deep-classifier-reference/">0098</a></td>
+<td>The PySMACKS tutorial labels are the reference of the deep classifier</td>
+<td>accepted</td>
+<td>§7.5 (quality ranking), §9 M8 (the deep classifier), §9.5 (the validation suite)</td>
+</tr>
+<tr>
+<td style="text-align: right;"><a href="0099-load-bearing-pull-requests-take-one-greptile-review/">0099</a></td>
+<td>Load-bearing pull requests take one Greptile review, not CodeRabbit</td>
+<td>accepted; amends <a href="0069-one-metered-review-then-the-codex-close/">ADR-0069</a>, whose other decisions govern unchanged</td>
+<td>§12 (development &amp; version-control protocol)</td>
+</tr>
+<tr>
+<td style="text-align: right;"><a href="0100-service-commands-are-the-one-way-to-run-an-action/">0100</a></td>
+<td>Service commands are the one way to run an action</td>
+<td>accepted</td>
+<td>§7.11 (FR-BATCH, the parity rule), §7.13 (FR-WORKFLOW-7), §4.2</td>
+</tr>
+<tr>
+<td style="text-align: right;"><a href="0101-mash-fret-analyses-are-a-histogram-and-state-reference/">0101</a></td>
+<td>MASH-FRET's stored analyses are an exact histogram reference and a measured state reference</td>
+<td>accepted</td>
+<td>§7.7 FR-ANALYZE, §7.4 (idealization), §8 NFR-VALID, NFR-FIXTURES, §11.2</td>
+</tr>
+<tr>
+<td style="text-align: right;"><a href="0102-a-batch-run-stops-at-an-approval-step-or-applies-a-recipe-policy/">0102</a></td>
+<td>A batch run stops at a step that needs a person, unless the recipe names a policy</td>
+<td>accepted</td>
+<td>§7.11 (FR-BATCH, the parity rule), §7.1 (low-confidence registration), §7.2 (correction states)</td>
+</tr>
+<tr>
+<td style="text-align: right;"><a href="0103-the-project-dependency-graph-and-the-stale-rules/">0103</a></td>
+<td>The dependency graph of a project and the rules that make a result stale</td>
+<td>accepted</td>
+<td>§7.13 (FR-WORKFLOW-6), §5 (data model), §9.1 (load-bearing invariants)</td>
+</tr>
+<tr>
+<td style="text-align: right;"><a href="0104-a-reject-reason-log-under-labels/">0104</a></td>
+<td>The reason of a reject is an append-only log under <code>/labels</code></td>
+<td>accepted</td>
+<td>§5.1 (<code>/labels</code>), §7.2 ("a reject has a reason"), §7.5 (reject semantics)</td>
+</tr>
+<tr>
+<td style="text-align: right;"><a href="0105-the-successive-frame-fret-cloud-and-its-script-reference/">0105</a></td>
+<td>The successive-frame FRET cloud, and the laboratory script as its reference</td>
+<td>accepted</td>
+<td>§1 (item 2), §7.7 (analysis plots), §11.2 (tunables), §8 (NFR-VALID)</td>
+</tr>
+<tr>
+<td style="text-align: right;"><a href="0106-campos-chavez-tmaven-fits-are-an-advisory-reference/">0106</a></td>
+<td>The tMAVEN fits of Campos-Chavez et al. 2024 are an advisory reference for the sidecar fits</td>
+<td>accepted</td>
+<td>§7.4 (idealization), §8 NFR-VALID, NFR-FIXTURES, §11.2</td>
+</tr>
+<tr>
+<td style="text-align: right;"><a href="0107-the-mash-fret-extraction-test-counts-duplicate-molecules/">0107</a></td>
+<td>The MASH-FRET extraction test counts duplicate molecules</td>
+<td>accepted; amends <a href="0088-extraction-test-on-mash-fret-simulated-videos/">ADR-0088</a> on the frozen limits</td>
+<td>§9.5 (the validation suite), §8 NFR-VALID</td>
+</tr>
+<tr>
+<td style="text-align: right;"><a href="0108-mash-fret-s-stored-bootstrap-is-the-reference-for-tether-s-bootstrap/">0108</a></td>
+<td>MASH-FRET's stored bootstrap is the reference for Tether's histogram bootstrap</td>
+<td>accepted</td>
+<td>§7.7 FR-ANALYZE (FRET histogram with bootstrap CI), §8 NFR-VALID, §11.2</td>
+</tr>
+<tr>
+<td style="text-align: right;"><a href="0109-one-selection-argument-and-one-return-shape-on-the-population-functions/">0109</a></td>
+<td>One selection argument and one return shape on the population functions</td>
+<td>accepted</td>
+<td>§7.7 FR-ANALYZE (population views), §5.1 (stale idealizations), §7.5 (the curation filter)</td>
+</tr>
+<tr>
+<td style="text-align: right;"><a href="0110-idealization-parity-gaps-per-trace-transition-matrix-refreeze-and-bound-lock/">0110</a></td>
+<td>Idealization parity: per-trace vbFRET, the transition-matrix term, the re-freeze on the pinned build, and a lock on the frozen bounds</td>
+<td>accepted</td>
+<td>§7.4, §9.2 (the idealization-parity gate), §9.6, §11.2, §8 NFR-VALID (b)</td>
+</tr>
+<tr>
+<td style="text-align: right;"><a href="0111-the-api-reference-links-only-tether-objects/">0111</a></td>
+<td>The API reference is built offline and links only Tether objects</td>
+<td>accepted; amends <a href="0093-numpy-docstrings-and-mkdocstrings-cross-references/">ADR-0093</a></td>
+<td>§12.4 (definition of done), §12.6 (the <code>docs-build</code> gate), §4.1 (pin-and-hold)</td>
+</tr>
+<tr>
+<td style="text-align: right;"><a href="0112-every-publishing-writer-holds-its-destination-lock/">0112</a></td>
+<td>Every publishing writer holds its destination lock, and one helper names a file</td>
+<td>accepted; amends <a href="0055-gui-session-writer-ownership/">ADR-0055</a> on the GUI write freeze and the file identity</td>
+<td>§5.4 (single writer), §7.10 FR-CONCURRENCY</td>
+</tr>
+<tr>
+<td style="text-align: right;"><a href="0113-one-movie-reader-interface-an-adapter-registry-and-a-rule-for-reader-packages/">0113</a></td>
+<td>One movie reader interface, an adapter registry, and a rule for reader packages</td>
+<td>accepted</td>
+<td>§7.1 FR-EXTRACT, Appendix A (input formats)</td>
+</tr>
+<tr>
+<td style="text-align: right;"><a href="0114-leave-one-video-out-is-the-second-held-out-ranker-protocol/">0114</a></td>
+<td>Leave-one-video-out is the second held-out ranker protocol</td>
+<td>accepted</td>
+<td>§8 NFR-VALID (d), §7.5 (FR-ML precision@k), §9 M5, §9.6, §11.2 (ranker</td>
+</tr>
+<tr>
+<td style="text-align: right;"><a href="0115-deep-lasi-acquisitions-in-oracle-a-and-how-a-failure-is-handled/">0115</a></td>
+<td>Deep-LASI acquisitions in oracle (a), and how a failure on one is handled</td>
+<td>accepted</td>
+<td>§9.5 (the validation suite, oracle (a)), §8 NFR-VALID (a), §8 NFR-FIXTURES</td>
+</tr>
+<tr>
+<td style="text-align: right;"><a href="0116-the-shell-hosts-its-sections-in-one-stack/">0116</a></td>
+<td>The shell hosts its sections in one stack, and each dock belongs to one section</td>
+<td>accepted</td>
+<td>§4.2 (<code>tether.gui</code>), §7.3 (the curation shell), §7.10 FR-CONCURRENCY, FR-WORKFLOW</td>
+</tr>
+<tr>
+<td style="text-align: right;"><a href="0117-a-movie-is-appended-to-a-project-once-under-its-writer-lock/">0117</a></td>
+<td>A movie is appended to a project once, under its writer lock, and keeps its own settings</td>
+<td>accepted</td>
+<td>§5.1 (data model), §5.4 (single writer), §7.11 FR-EXTRACT / FR-BATCH, §7.8 (the</td>
+</tr>
+<tr>
+<td style="text-align: right;"><a href="0118-the-tether-file-type-is-registered-by-the-installer/">0118</a></td>
+<td>The installer registers the .tether file type on each system</td>
+<td>accepted</td>
+<td>§4.1 NFR-PKG, goal G6</td>
+</tr>
+<tr>
+<td style="text-align: right;"><a href="0119-the-condition-model-has-its-own-lock-and-a-project-reference/">0119</a></td>
+<td>The condition model has its own single-writer lock, and a project records it under <code>/models</code></td>
+<td>accepted; completes the store integration that <a href="0035-portable-model-persistence/">ADR-0035</a> deferred</td>
+<td>§5.1 (<code>/models</code>), §5.4 (single writer, steal-lock), §7.5 (FR-ML), §7.10 FR-CONCURRENCY</td>
+</tr>
+<tr>
+<td style="text-align: right;"><a href="0120-a-sum-of-gaussians-fit-of-a-fret-histogram-and-its-two-area-definitions/">0120</a></td>
+<td>A sum-of-Gaussians fit of a FRET histogram, its two area definitions and its errors</td>
+<td>proposed</td>
+<td>§7.7 FR-ANALYZE (FRET histograms), §8 NFR-VALID</td>
+</tr>
+<tr>
+<td style="text-align: right;"><a href="0121-each-lock-takeover-leaves-a-record-in-the-project/">0121</a></td>
+<td>Each lock takeover leaves a record in the project</td>
+<td>accepted</td>
+<td>§7.10 FR-CONCURRENCY, §5.4 (single writer), §5 (schema)</td>
+</tr>
+<tr>
+<td style="text-align: right;"><a href="0122-the-session-is-remembered-in-a-preferences-file-beside-the-settings-file/">0122</a></td>
+<td>The session is remembered in a preferences file beside the settings file</td>
+<td>accepted</td>
+<td>§7.3 (the curation shell); §5.1 <code>/labels</code> (the <code>labeler</code>); goal G6</td>
+</tr>
+<tr>
+<td style="text-align: right;"><a href="0123-the-settings-store-also-keeps-the-trace-colors/">0123</a></td>
+<td>The settings store also keeps the trace colors</td>
+<td>accepted; amends <a href="0095-application-settings-live-outside-the-install-folder/">ADR-0095</a> on what the settings file stores</td>
+<td>§7.3 (familiar conventions); §4.1 (application shell)</td>
+</tr>
+<tr>
+<td style="text-align: right;"><a href="0124-the-plot-builder-s-composition-unit-renderer-and-staleness-and-frame-time-policies/">0124</a></td>
+<td>The plot builder's composition unit, its one renderer, and its staleness and frame-time policies</td>
+<td>accepted</td>
+<td>§7.7 FR-PLOT (composed plots), §7.9 FR-EXPORT, §4.1 (no PyQt in the base stack)</td>
+</tr>
+<tr>
+<td style="text-align: right;"><a href="0125-the-tmaven-class-lookup-follows-the-category-list/">0125</a></td>
+<td>The tMAVEN class lookup follows the category list</td>
+<td>accepted; amends <a href="0025-tmaven-handoff-and-return-leg-reconcile/">ADR-0025</a> on the tMAVEN class leg</td>
+<td>§5.1 (the category list and its lookup), §7.3 (the hotkeys), §7.4 FR-IDEALIZE, Appendix D.1</td>
+</tr>
+<tr>
+<td style="text-align: right;"><a href="0126-jobs-and-stale-marks-are-stored-in-the-project/">0126</a></td>
+<td>Jobs, their checkpoints and the stale marks are stored in the project</td>
+<td>accepted</td>
+<td>§7.13 (FR-WORKFLOW), §7.10 (FR-CONCURRENCY), §5 (data model)</td>
+</tr>
+<tr>
+<td style="text-align: right;"><a href="0127-colocalization-policy-partner-in-both-by-default-or-donor-anchored/">0127</a></td>
+<td>The colocalization policy: a partner in both channels by default, or donor-anchored</td>
+<td>accepted</td>
+<td>§7.1, App E §11, §11.2, §5</td>
+</tr>
+<tr>
+<td style="text-align: right;"><a href="0128-the-map-file-carries-a-format-version-and-a-reader-refuses-a-newer-one/">0128</a></td>
+<td>The map file carries a format version, and a reader refuses a newer one</td>
+<td>accepted</td>
+<td>§7.1 FR-EXTRACT (registration), Appendix E Stage 10 (map persistence)</td>
+</tr>
+<tr>
+<td style="text-align: right;"><a href="0129-an-extraction-profile-is-a-file-in-the-request-text-form/">0129</a></td>
+<td>An extraction profile is a file in the request text form, and <code>--tdat</code> sets two fields</td>
+<td>accepted</td>
+<td>§7.11 (FR-EXTRACT, FR-BATCH), §11.2, §8 NFR-REPRO</td>
+</tr>
+<tr>
+<td style="text-align: right;"><a href="0130-the-gamma-levels-are-averaged-over-20-frames-each-side/">0130</a></td>
+<td>The γ levels are averaged over 20 frames each side of the acceptor-bleach step</td>
+<td>accepted; amends <a href="0028-gamma-acceptor-bleach-step-estimator/">ADR-0028</a> on the frames each γ level is averaged over, whose other decisions govern unchanged</td>
+<td>§7.2 (γ), §11.2 (the correction tolerance window row), Appendix B.2 step 4</td>
+</tr>
+<tr>
+<td style="text-align: right;"><a href="0131-the-correction-states-are-a-transition-log-in-the-project/">0131</a></td>
+<td>The correction states of G03 are a transition log stored in the project</td>
+<td>accepted</td>
+<td>§7.2 (FR-CORRECT, the correction states), Appendix B, §7.13 (FR-WORKFLOW), §5 (data model)</td>
+</tr>
+<tr>
+<td style="text-align: right;"><a href="0132-several-series-on-one-figure-one-color-cycle-small-multiples-and-one-grid/">0132</a></td>
+<td>Several series on one figure: one color cycle, small multiples where an overlay has no meaning, and one grid</td>
+<td>accepted</td>
+<td>§7.7 FR-PLOT (a plot is a layer list), §7.9 FR-EXPORT (per-series provenance)</td>
+</tr>
+<tr>
+<td style="text-align: right;"><a href="0133-the-leakage-band-runs-on-the-donor-only-sample-and-the-gamma-leg-stays-withheld/">0133</a></td>
+<td>The leakage-α band runs on the donor-only sample; the γ-vs-Deep-LASI leg stays withheld</td>
+<td>accepted</td>
+<td>§7.2, §9.1 item 8, §9.3 (Corrections), §9.5 oracle (e), §9.6, §11.2 (leakage-α validation band, γ-agreement tolerance)</td>
+</tr>
+<tr>
+<td style="text-align: right;"><a href="0134-a-gamma-from-few-clean-acceptor-bleach-steps-is-reported-with-a-warning/">0134</a></td>
+<td>A γ from few clean acceptor-bleach steps is reported with a warning</td>
+<td>accepted; adds to <a href="0028-gamma-acceptor-bleach-step-estimator/">ADR-0028</a> and <a href="0130-the-gamma-levels-are-averaged-over-20-frames-each-side/">ADR-0130</a>, whose decisions govern unchanged</td>
+<td>§7.2 (γ), §11.2 (the γ clean-step warning fraction row), Appendix B.2 step 4</td>
+</tr>
+<tr>
+<td style="text-align: right;"><a href="0135-a-merge-queue-of-our-own-tests-each-pull-request-on-the-ones-ahead-of-it/">0135</a></td>
+<td>A merge queue of our own tests each pull request on top of the ones ahead of it</td>
+<td>accepted</td>
+<td>§12.3 (branch protection and how a merge is bound), §12.6 (CI)</td>
+</tr>
+<tr>
+<td style="text-align: right;"><a href="0136-a-new-extraction-of-a-movie-is-a-new-trace-generation/">0136</a></td>
+<td>A new extraction of a movie is a new trace generation, and the previous one is archived unchanged</td>
+<td>accepted</td>
+<td>§5 (data model), §9.1 (additive-only schema), §7.1, §7.5 (FR-ML), §11.2</td>
+</tr>
+<tr>
+<td style="text-align: right;"><a href="0137-a-verified-clean-coderabbit-walkthrough-is-the-metered-gate/">0137</a></td>
+<td>A verified clean CodeRabbit walkthrough is the metered gate, and the Codex handoff ends</td>
+<td>accepted; amends <a href="0065-a-spent-metered-cap-closes-on-the-unmetered-provider/">ADR-0065</a> and <a href="0069-one-metered-review-then-the-codex-close/">ADR-0069</a> where they read a clean CodeRabbit review as a review object; their other decisions govern unchanged</td>
+<td>§12 (development &amp; version-control protocol)</td>
+</tr>
+<tr>
+<td style="text-align: right;"><a href="0138-an-independent-scikit-learn-fit-is-the-reference-for-the-vbgmm-key/">0138</a></td>
+<td>An independent scikit-learn fit is the reference for the <code>vbgmm</code> key, and the pinned tMAVEN fails it</td>
+<td>accepted</td>
+<td>§7.4 (idealization), §8 NFR-VALID, NFR-FIXTURES, §11.2</td>
+</tr>
+<tr>
+<td style="text-align: right;"><a href="0139-the-vbgmm-key-runs-a-corrected-loop-in-tether/">0139</a></td>
+<td>The <code>vbgmm</code> key runs a corrected vbGMM loop in Tether, and tMAVEN's own loop stays for the published-fit check</td>
+<td>accepted</td>
+<td>§4.3 (sidecar isolation), §7.4 (idealization), §8 NFR-VALID</td>
+</tr>
+<tr>
+<td style="text-align: right;"><a href="0140-a-source-registry-records-each-source-file-and-what-was-derived-from-it/">0140</a></td>
+<td>A source registry records each source file and what was derived from it</td>
+<td>accepted</td>
+<td>§5 (data model), §5.4 (migration), §7.3 (FR-ROUNDTRIP), §7.13 (jobs)</td>
+</tr>
+<tr>
+<td style="text-align: right;"><a href="0141-the-update-helper-moves-the-install-aside-and-puts-it-back-on-failure/">0141</a></td>
+<td>The update helper moves the install aside, installs unattended, and puts it back on failure</td>
+<td>accepted</td>
+<td>§7.12 (FR-UPDATE), §4.1 (application shell), §11.2 (tunables)</td>
+</tr>
+<tr>
+<td style="text-align: right;"><a href="0142-greptile-is-the-metered-gate-for-code-and-codex-closes-docs-and-tests/">0142</a></td>
+<td>Greptile is the metered gate for code, Codex alone closes docs and tests, and CodeRabbit is the fallback</td>
+<td>accepted; amends <a href="0065-a-spent-metered-cap-closes-on-the-unmetered-provider/">ADR-0065</a> where it names CodeRabbit as the metered gate, <a href="0069-one-metered-review-then-the-codex-close/">ADR-0069</a> (the optional Greptile review and the Greptile stand-in are retired) and <a href="0099-load-bearing-pull-requests-take-one-greptile-review/">ADR-0099</a> (its route test is replaced); their other decisions govern unchanged</td>
+<td>§12 (development &amp; version-control protocol)</td>
+</tr>
+<tr>
+<td style="text-align: right;"><a href="0143-deep-lasi-detection-mode-5-is-ported-and-mode-4-stays-refused/">0143</a></td>
+<td>Deep-LASI detection mode 5 is ported, and mode 4 stays refused because Deep-LASI cannot run it</td>
+<td>accepted</td>
+<td>§7.1 FR-EXTRACT, §11.2 (the particle-detection rows), Appendix E stage 3</td>
+</tr>
+<tr>
+<td style="text-align: right;"><a href="0144-czi-movies-are-read-with-czifile-and-only-as-one-whole-movie/">0144</a></td>
+<td>CZI movies are read with czifile, and only as one whole movie</td>
+<td>accepted</td>
+<td>§7.1 FR-EXTRACT, Appendix A (input formats)</td>
+</tr>
+<tr>
+<td style="text-align: right;"><a href="0145-the-analyze-section-is-the-plot-builder-and-the-histogram-dock-is-retired/">0145</a></td>
+<td>The Analyze section's page is the plot builder, and the population-histogram dock is retired</td>
+<td>accepted; changes one consequence of <a href="0124-the-plot-builder-s-composition-unit-renderer-and-staleness-and-frame-time-policies/">ADR-0124</a> (the histogram dock no longer keeps pyqtgraph) and the Analyze part of <a href="0116-the-shell-hosts-its-sections-in-one-stack/">ADR-0116</a> (Analyze has no dock and no menu); their other decisions govern unchanged</td>
+<td>§7.7 FR-PLOT (composed plots), §7.11 (the application calls the service layer)</td>
+</tr>
+<tr>
+<td style="text-align: right;"><a href="0146-the-map-file-is-a-separate-asset-and-reuse-checks-optics-not-the-date/">0146</a></td>
+<td>The map file is a separate asset, and its reuse checks the optics, not the date</td>
+<td>accepted</td>
+<td>§7.1 (FR-EXTRACT), Appendix E stage 10, §5 (data model)</td>
+</tr>
+<tr>
+<td style="text-align: right;"><a href="0147-cellsens-vsi-movies-are-read-by-bio-formats-in-an-isolated-fourth-stack/">0147</a></td>
+<td>cellSens <code>.vsi</code> movies are read by Bio-Formats in an isolated fourth stack</td>
+<td>accepted</td>
+<td>§7.1 FR-EXTRACT, Appendix A (input formats), §4.1 (technology stack), §9.1 (isolated dependency locks)</td>
+</tr>
+<tr>
+<td style="text-align: right;"><a href="0148-tether-reads-nd2-with-its-own-reader-and-no-reader-package/">0148</a></td>
+<td>Tether reads ND2 with its own reader and no reader package</td>
+<td>accepted</td>
+<td>§7.1 FR-EXTRACT, Appendix A (input formats)</td>
+</tr>
+<tr>
+<td style="text-align: right;"><a href="0149-extraction-reads-every-registered-reader-through-read-frames/">0149</a></td>
+<td>Extraction reads every registered reader through read_frames</td>
+<td>accepted</td>
+<td>§7.1 FR-EXTRACT, Appendix A (input formats), §11.2</td>
+</tr>
+<tr>
+<td style="text-align: right;"><a href="0150-tether-reads-sif-with-its-own-reader-and-only-raw-counts/">0150</a></td>
+<td>Tether reads SIF with its own reader, and only movies of raw counts</td>
+<td>accepted</td>
+<td>§7.1 FR-EXTRACT, Appendix A (input formats)</td>
+</tr>
+<tr>
+<td style="text-align: right;"><a href="0151-a-movie-pair-is-one-movies-row-named-by-the-checksum-of-both-files/">0151</a></td>
+<td>A movie pair is one /movies row named by the checksum of both files</td>
+<td>accepted</td>
+<td>§5 (data model), §7.1 FR-EXTRACT, Appendix E stage 1</td>
+</tr>
+<tr>
+<td style="text-align: right;"><a href="0152-tether-reads-sira-with-its-own-reader-and-only-the-current-layout/">0152</a></td>
+<td>Tether reads SIRA with its own reader, and only the current layout</td>
+<td>accepted</td>
+<td>§7.1 FR-EXTRACT, Appendix A (input formats)</td>
+</tr>
+<tr>
+<td style="text-align: right;"><a href="0153-a-cellsens-vsi-movie-s-checksum-covers-its-frame-files/">0153</a></td>
+<td>A cellSens .vsi movie's checksum covers its frame files</td>
+<td>accepted</td>
+<td>§5 (data model, <code>/movies.sha256</code>), §7.1 FR-EXTRACT, Appendix A (input formats)</td>
+</tr>
+<tr>
+<td style="text-align: right;"><a href="0154-tether-reads-avi-with-its-own-reader-and-only-uncompressed-8-bit-gray/">0154</a></td>
+<td>Tether reads AVI with its own reader, and only uncompressed 8-bit gray</td>
+<td>accepted; its 16-bit gray refusal is amended by <a href="0160-avi-also-reads-uncompressed-16-bit-gray-as-imagej-lays-it-out/">ADR-0160</a></td>
+<td>§7.1 FR-EXTRACT, Appendix A (input formats)</td>
+</tr>
+<tr>
+<td style="text-align: right;"><a href="0155-the-release-set-of-validation-evidence/">0155</a></td>
+<td>The release set of validation evidence lives beside the tag, and its one-commit rule runs only in the release workflow</td>
+<td>accepted</td>
+<td>§9.3 Stable release acceptance, §9.5 (the validation suite), §12.7</td>
+</tr>
+<tr>
+<td style="text-align: right;"><a href="0156-a-trace-s-calibration-window-is-stored-apart-from-its-analysis-window/">0156</a></td>
+<td>A trace's calibration window is stored apart from its analysis window</td>
+<td>accepted</td>
+<td>§5 (data model), §7.2 FR-CORRECT (G03), §7.6 FR-ANNOTATE</td>
+</tr>
+<tr>
+<td style="text-align: right;"><a href="0157-frame-steps-run-on-the-whole-frame-before-the-split/">0157</a></td>
+<td>Frame steps run on the whole frame before the split, and a movie's own replace the map's default</td>
+<td>accepted</td>
+<td>§7.1 (FR-EXTRACT), Appendix E stages 1 and 10, §5 (data model)</td>
+</tr>
+<tr>
+<td style="text-align: right;"><a href="0158-leakage-and-gamma-are-estimated-per-condition-inside-the-project/">0158</a></td>
+<td>Leakage and gamma are estimated per condition inside the project</td>
+<td>accepted</td>
+<td>§7.2 FR-CORRECT, §5.1 (conditions), §11.2</td>
+</tr>
+<tr>
+<td style="text-align: right;"><a href="0159-every-merge-to-main-goes-through-the-merge-queue/">0159</a></td>
+<td>Every merge to main goes through the merge queue</td>
+<td>accepted</td>
+<td>§12.3 (branch protection and how a merge is bound), §12.4 (pull requests)</td>
+</tr>
+<tr>
+<td style="text-align: right;"><a href="0160-avi-also-reads-uncompressed-16-bit-gray-as-imagej-lays-it-out/">0160</a></td>
+<td>AVI also reads uncompressed 16-bit gray, laid out as ImageJ reads it</td>
+<td>accepted; amends the 16-bit gray refusal of <a href="0154-tether-reads-avi-with-its-own-reader-and-only-uncompressed-8-bit-gray/">ADR-0154</a>, whose other decisions govern unchanged</td>
+<td>§7.1 FR-EXTRACT, Appendix A (input formats), FR-WORKFLOW-8</td>
+</tr>
+<tr>
+<td style="text-align: right;"><a href="0161-zensical-builds-the-documentation-site/">0161</a></td>
+<td>Zensical builds the documentation site, under a contract of ten items</td>
+<td>accepted</td>
+<td>§4.1 (technology stack, the pinned docs toolchain), §12.3 (the required <code>docs-build</code> check), §12.7 (the docs deploy)</td>
+</tr>
+<tr>
+<td style="text-align: right;"><a href="0163-sprint-projects-run-with-a-coordinator-and-the-maintainer-decides-on-the-decision-desk/">0163</a></td>
+<td>Sprint projects run with a coordinator, and the maintainer decides on the Decision Desk</td>
+<td>accepted; supersedes the "there is no coordinator agent" part of <a href="0057-github-native-swarm-coordination/">ADR-0057</a>, whose claim mutex, generation and reaper stand; supersedes ADR-0162 as drafted in <a href="https://github.com/bioedca/tether/pull/1673">#1673</a>, which never merged; replaces the 45-credit share of <a href="0142-greptile-is-the-metered-gate-for-code-and-codex-closes-docs-and-tests/">ADR-0142</a> with Tether's priority on the whole seat</td>
+<td>§12.3 (how a merge is authorized), §12.4 (pull requests, the Greptile limit), §12.5 (concurrent automated work)</td>
+</tr>
+<tr>
+<td style="text-align: right;"><a href="0164-a-channel-recipe-beside-a-map-brings-the-channel-into-the-map-s-coordinates/">0164</a></td>
+<td>A channel recipe beside a map brings the channel into the map's coordinates</td>
+<td>accepted</td>
+<td>§7.1 (FR-EXTRACT), Appendix E stages 1 and 10</td>
 </tr>
 </tbody>
 </table>
@@ -1682,6 +3659,11 @@ by the PRs that implement them.</em></p>
 
 
 
+
+
+
+  
+  
 
 
 
@@ -1714,10 +3696,14 @@ by the PRs that implement them.</em></p>
       Copyright &copy; 2026 The Tether Authors — GPL-3.0-or-later
     </div>
   
+  <div class="md-copyright__highlight">
+    AI tools draft this documentation.
+    <a href="../ai-use/">How AI tools are used in Tether</a>
+  </div>
   
     Made with
-    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
-      Material for MkDocs
+    <a href="https://zensical.org/" target="_blank" rel="noopener">
+      Zensical
     </a>
   
 </div>
@@ -1727,7 +3713,7 @@ by the PRs that implement them.</em></p>
 </footer>
       
     </div>
-    <div class="md-dialog" data-md-component="dialog">
+    <div class="md-dialog" data-md-component="dialog" role="status" aria-atomic="true">
       <div class="md-dialog__inner md-typeset"></div>
     </div>
     
@@ -1735,10 +3721,15 @@ by the PRs that implement them.</em></p>
     
       
       
-      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.top", "content.code.copy", "search.suggest"], "search": "../assets/javascripts/workers/search.2c215733.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": {"provider": "mike"}}</script>
+      
+      
+        
+        
+      <script id="__config" type="application/json">{"annotate":null,"base":"..","features":["navigation.top","content.code.copy","search.suggest"],"redirect":null,"search":"../assets/javascripts/workers/search.719e0d91.min.js","tags":null,"translations":{"clipboard.copied":"Copied to clipboard","clipboard.copy":"Copy to clipboard","clipboard.error":"Could not copy to clipboard","search.result.more.one":"1 more on this page","search.result.more.other":"# more on this page","search.result.none":"No matching documents","search.result.one":"1 matching document","search.result.other":"# matching documents","search.result.placeholder":"Type to start searching","search.result.term.missing":"Missing","select.version":"Select version"},"version":{"provider":"mike"}}</script>
     
     
-      <script src="../assets/javascripts/bundle.d7400e89.min.js"></script>
+      <script src="../assets/javascripts/bundle.ef37db6d.min.js"></script>
+      
       
     
   </body>

@@ -1,0 +1,3113 @@
+
+
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="The movie containers Tether reads (TIFF, CZI, ND2, SIF, cellSens VSI, SIRA, AVI), what each refuses, and the source of the frame time, pixel size and channels.">
+      
+      
+      
+        <link rel="canonical" href="https://bioedca.github.io/tether/dev/reference/movie-containers/">
+      
+      
+      
+      
+        <link rel="prev" href="../../cli/">
+      
+      
+        <link rel="next" href="../exports/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../../assets/brand/favicon.svg">
+      <meta name="generator" content="zensical-0.1.4">
+    
+    
+      
+        <title>Movie containers (TIFF, CZI) - Tether</title>
+      
+    
+    
+      
+        
+      
+      <link rel="stylesheet" href="../../assets/stylesheets/classic/main.0006804e.min.css">
+      
+        
+          
+        
+        <link rel="stylesheet" href="../../assets/stylesheets/classic/palette.813d4b3f.min.css">
+      
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+    
+    
+      <link rel="stylesheet" href="../../assets/brand/brand.css">
+    
+      <link rel="stylesheet" href="../../stylesheets/site.css">
+    
+    <script>__md_scope=new URL("../..",location),__md_scope.pathname.endsWith("/")||(__md_scope=new URL(__md_scope.pathname+"/",location)),__md_hash=e=>[...e].reduce(((e,t)=>(e<<5)-e+t.charCodeAt(0)),0),__md_get=(e,t=localStorage,_=__md_scope)=>JSON.parse(t.getItem(_.pathname+"."+e)),__md_set=(e,t,_=localStorage,a=__md_scope)=>{try{_.setItem(a.pathname+"."+e,JSON.stringify(t))}catch(e){}},document.documentElement.setAttribute("data-platform",navigator.platform)</script>
+    
+      
+
+    
+    
+  
+  <script type="application/ld+json">{
+  "@context": "https://schema.org",
+  "@type": "SoftwareSourceCode",
+  "name": "Tether",
+  "description": "A cross-platform, provenance-first desktop suite for single-molecule FRET (smFRET) analysis: native movie-to-trace extraction, a trace-to-movie round-trip browser, per-condition machine-assisted curation, photophysical corrections, and HMM idealization via an isolated tMAVEN sidecar. Built for the Mondragón Lab, Northwestern University.",
+  "license": "https://spdx.org/licenses/GPL-3.0-or-later",
+  "codeRepository": "https://github.com/bioedca/tether",
+  "identifier": "https://doi.org/10.5281/zenodo.23306397",
+  "keywords": [
+    "single-molecule FRET",
+    "smFRET",
+    "TIRF microscopy",
+    "trace extraction",
+    "HMM idealization",
+    "provenance",
+    "napari",
+    "PySide6"
+  ],
+  "author": [
+    {
+      "@type": "Person",
+      "name": "Eduardo Campos-Chávez",
+      "@id": "https://orcid.org/0000-0002-6416-5408",
+      "givenName": "Eduardo",
+      "familyName": "Campos-Chávez",
+      "affiliation": {
+        "@type": "Organization",
+        "name": "Mondragón Lab, Northwestern University"
+      }
+    },
+    {
+      "@type": "Person",
+      "name": "Alfonso Mondragón",
+      "@id": "https://orcid.org/0000-0002-0423-6323",
+      "givenName": "Alfonso",
+      "familyName": "Mondragón",
+      "affiliation": {
+        "@type": "Organization",
+        "name": "Mondragón Lab, Northwestern University"
+      }
+    },
+    {
+      "@type": "Organization",
+      "name": "The Tether Authors"
+    }
+  ]
+}</script>
+
+
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="custom" data-md-color-accent="custom">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer" aria-hidden="true"></label>
+    <div data-md-component="skip">
+      <a href="#__skip" class="md-skip">
+        Skip to content
+      </a>
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+      <div data-md-color-scheme="default" data-md-component="outdated" hidden>
+        
+      </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="../.." title="Tether" class="md-header__button md-logo" aria-label="Tether" data-md-component="logo">
+      
+  <img src="../../assets/brand/logo.svg" alt="Tether">
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+      <span class="md-visually-hidden">Navigation</span>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            Tether
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Movie containers (TIFF, CZI)
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="None" data-md-color-scheme="default" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a4 4 0 0 0-4 4 4 4 0 0 0 4 4 4 4 0 0 0 4-4 4 4 0 0 0-4-4m0 10a6 6 0 0 1-6-6 6 6 0 0 1 6-6 6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="None" data-md-color-scheme="slate" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 18c-.89 0-1.74-.2-2.5-.55C11.56 16.5 13 14.42 13 12s-1.44-4.5-3.5-5.45C10.26 6.2 11.11 6 12 6a6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+          <span class="md-visually-hidden">Search</span>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog" aria-label="Search">
+  <button type="button" class="md-search__button">
+    Search
+  </button>
+</div>
+      
+    
+    <div class="md-header__source">
+      
+        <a href="https://github.com/bioedca/tether" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.3.1 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2026 Fonticons, Inc.--><path fill="currentColor" d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    bioedca/tether
+  </div>
+</a>
+      
+    </div>
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="../.." title="Tether" class="md-nav__button md-logo" aria-label="Tether" data-md-component="logo">
+      
+  <img src="../../assets/brand/logo.svg" alt="Tether">
+
+    </a>
+    Tether
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/bioedca/tether" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.3.1 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2026 Fonticons, Inc.--><path fill="currentColor" d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    bioedca/tether
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_1" id="__nav_1_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Using Tether
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_1_label" aria-expanded="true">
+            <label class="md-nav__title" for="__nav_1">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Using Tether
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Home
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../pipeline/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  How Tether works
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../compatibility/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Does Tether fit my data?
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_1_4" id="__nav_1_4_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Getting started
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_4_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1_4">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Getting started
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Install Tether
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../tutorial/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Tutorial: your first analysis
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../packaging/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Installers &amp; offline bundle
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_1_5" id="__nav_1_5_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  How-to guides
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_5_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1_5">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  How-to guides
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/import-movies/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Import movies and set their channels
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/extract-traces/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Extract traces from a dual-view movie
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/curate-traces/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Curate traces
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/apply-corrections/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Correct for leakage and gamma
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/idealize/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Idealize traces into FRET states
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/analyze/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Draw a histogram, TDP and dwell plots
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/export-results/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Export results
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/share-a-dataset/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Share and deposit a dataset
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/run-a-recipe/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Run a recipe again with no window
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_6" >
+        
+          
+          <label class="md-nav__link" for="__nav_1_6" id="__nav_1_6_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Import
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_6_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1_6">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Import
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../io/legacy-import/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Legacy Deep-LASI import
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_7" >
+        
+          
+          <label class="md-nav__link" for="__nav_1_7" id="__nav_1_7_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Idealization
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_7_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1_7">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Idealization
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../idealize/standalone-tmaven-handoff/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Standalone-tMAVEN hand-off
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_8" >
+        
+          
+          <label class="md-nav__link" for="__nav_1_8" id="__nav_1_8_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Analysis
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_8_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1_8">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Analysis
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../analysis/parity-gallery/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Seven-plot parity gallery
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../analysis/rate-bounds/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Rate constants with error bounds
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../validation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Validation &amp; benchmarks
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_10" >
+        
+          
+          <label class="md-nav__link" for="__nav_1_10" id="__nav_1_10_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Machine learning
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_10_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1_10">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Machine learning
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../ml/deep-classifier/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Deep trace classifier (GPU add-on)
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+    
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_11" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_1_11" id="__nav_1_11_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Reference
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_11_label" aria-expanded="true">
+            <label class="md-nav__title" for="__nav_1_11">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Reference
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../cli/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Command line
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      
+        <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Movie containers (TIFF, CZI)
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="././" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Movie containers (TIFF, CZI)
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+
+<nav class="md-nav md-nav--secondary" aria-label="On this page">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      On this page
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#tiff" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        TIFF
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#czi" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        CZI
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#sif" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        SIF
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#cellsens-vsi" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        cellSens VSI
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#sira" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        SIRA
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#avi" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        AVI
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../exports/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Exports (files, columns, units)
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../parameters/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Analysis parameters
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tether-format/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Project file format (.tether HDF5 schema)
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../gui-theme/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Application window themes and trace colors
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reproducibility/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Reproducibility & reporting
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_12" >
+        
+          
+          <label class="md-nav__link" for="__nav_1_12" id="__nav_1_12_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  API reference
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_12_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1_12">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  API reference
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Overview
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/io/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.io
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/imaging/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.imaging
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/fret/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.fret
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/idealize/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.idealize
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/ml/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.ml
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/analysis/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.analysis
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/project/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.project
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/services/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.services
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/gui/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.gui
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../glossary/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Glossary
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../troubleshooting/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Troubleshooting
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../citing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Citing
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Project &amp; maintainers
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_2">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Project &amp; maintainers
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../roadmap/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Roadmap
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../stability/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Stability policy
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../privacy/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Privacy policy
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../brand/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Brand
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../maintainers/site-design/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Design of the documentation site
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../ai-use/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  How AI tools are used
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../maintainers/architecture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Architecture overview
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Architecture decisions
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../release/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Releasing (tag-driven pipeline)
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../maintainers/building-installers/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Building the installers
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../maintainers/standalone-tmaven-cross-os-record/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Standalone-tMAVEN cross-OS record
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../maintainers/workstation-runner/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Running the private-data checks
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../maintainers/merge-queue/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  The merge queue
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../maintainers/mutation-testing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Reading the mutation report
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../maintainers/writing-style/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Writing style for documentation
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../maintainers/docstring-style/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Writing docstrings
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../maintainers/ai-use-policy/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  AI-use policy for documentation
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  
+                  <div class="md-sidebar__inner">
+                    
+
+
+<nav class="md-nav md-nav--secondary" aria-label="On this page">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      On this page
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#tiff" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        TIFF
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#czi" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        CZI
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#sif" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        SIF
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#cellsens-vsi" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        cellSens VSI
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#sira" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        SIRA
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#avi" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        AVI
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                <a id="__skip" tabindex="-1"></a>
+                
+                  
+
+  
+  
+
+
+<!--
+SPDX-FileCopyrightText: 2026 The Tether Authors <bioedca@u.northwestern.edu>
+SPDX-License-Identifier: GPL-3.0-or-later
+-->
+
+<h1 id="movie-containers">Movie containers<a class="headerlink" href="#movie-containers" title="Permanent link">&para;</a></h1>
+<p><strong>Who this page is for.</strong> Anyone who wants to know whether Tether opens a movie file, why it
+refuses one, and where each metadata value comes from. It assumes you know the
+container your microscope software writes. It does not assume you know Python.</p>
+<p>Tether opens a movie through a reader for its container. The first bytes of the file choose the
+reader, and the file name only breaks a tie, so a renamed file still opens
+(<a href="../../adr/0113-one-movie-reader-interface-an-adapter-registry-and-a-rule-for-reader-packages/">ADR-0113</a>).
+Each metadata value has an origin: <code>file</code> (read from the movie), <code>user</code> (you gave it) or
+<code>unknown</code> (the file does not hold it, and Tether does not guess it).</p>
+<table>
+<thead>
+<tr>
+<th>Container</th>
+<th>Extensions</th>
+<th>Reader</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>TIFF</td>
+<td><code>.tif</code>, <code>.tiff</code></td>
+<td>Tether, with tifffile</td>
+</tr>
+<tr>
+<td>CZI (ZEISS ZEN)</td>
+<td><code>.czi</code></td>
+<td>czifile 2026.6.12 (<a href="../../adr/0144-czi-movies-are-read-with-czifile-and-only-as-one-whole-movie/">ADR-0144</a>)</td>
+</tr>
+<tr>
+<td>ND2 (Nikon NIS-Elements)</td>
+<td><code>.nd2</code></td>
+<td>Tether's own reader (<a href="../../adr/0148-tether-reads-nd2-with-its-own-reader-and-no-reader-package/">ADR-0148</a>, <a href="../../compatibility/#nd2-movies">ND2 movies</a>)</td>
+</tr>
+<tr>
+<td>SIF (Andor Solis)</td>
+<td><code>.sif</code></td>
+<td>Tether (<a href="../../adr/0150-tether-reads-sif-with-its-own-reader-and-only-raw-counts/">ADR-0150</a>)</td>
+</tr>
+<tr>
+<td>cellSens VSI (Olympus/Evident)</td>
+<td><code>.vsi</code></td>
+<td>Bio-Formats 8.0.0, in the optional Bio-Formats stack (<a href="../../adr/0147-cellsens-vsi-movies-are-read-by-bio-formats-in-an-isolated-fourth-stack/">ADR-0147</a>)</td>
+</tr>
+<tr>
+<td>SIRA (MASH-FRET)</td>
+<td><code>.sira</code></td>
+<td>Tether (<a href="../../adr/0152-tether-reads-sira-with-its-own-reader-and-only-the-current-layout/">ADR-0152</a>)</td>
+</tr>
+<tr>
+<td>AVI, uncompressed 8-bit or 16-bit gray</td>
+<td><code>.avi</code></td>
+<td>Tether (<a href="../../adr/0154-tether-reads-avi-with-its-own-reader-and-only-uncompressed-8-bit-gray/">ADR-0154</a>, <a href="../../adr/0160-avi-also-reads-uncompressed-16-bit-gray-as-imagej-lays-it-out/">ADR-0160</a>)</td>
+</tr>
+</tbody>
+</table>
+<p>Extraction (the application, <code>tether extract</code> and <code>tether batch</code>) reads TIFF, CZI, ND2,
+cellSens VSI, SIF, SIRA and AVI (<a href="../../adr/0149-extraction-reads-every-registered-reader-through-read-frames/">ADR-0149</a>).
+A CZI movie and the TIFF of the same frames extract to the same traces, bit for bit (#1390). So do
+a SIF movie and its TIFF (#1497). So do a SIRA movie of whole counts and its TIFF, with
+negative counts or without (#1498).</p>
+<p>An AVI movie and its TIFF extract to the same traces, bit for bit, too (#1499). This holds for each AVI
+file the reader reads. Those are 8-bit gray frames in a DIB, bottom-up or top-down, or under the
+FourCC <code>Y800</code>, and 16-bit gray frames under <code>Y16</code>.</p>
+<p>MASH-FRET stores a SIRA frame with negative values with an offset (see <a href="#sira">SIRA</a>). Tether
+takes the offset off in 32-bit float arithmetic. For whole counts this gives back each value bit
+for bit. A value with a fraction can come back a little different.</p>
+<p>A CZI, SIF, SIRA or AVI file that the reader refuses fails with the reader's own message.
+Examples are a CZI of two channels and an AVI of compressed or color frames. A <code>.vsi</code> movie needs the optional Bio-Formats stack. Without it,
+extraction fails with the message that says how to install it.</p>
+<h2 id="tiff">TIFF<a class="headerlink" href="#tiff" title="Permanent link">&para;</a></h2>
+<p><a href="../../compatibility/#movie-files">Does Tether fit my data?</a> gives what the TIFF reader accepts and
+refuses.</p>
+<table>
+<thead>
+<tr>
+<th>Value</th>
+<th>Where it comes from</th>
+<th>When it is <code>unknown</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Frame time (s)</td>
+<td>the ImageJ <code>finterval</code> tag</td>
+<td>no tag, or a value that is not finite and positive</td>
+</tr>
+<tr>
+<td>Pixel size (µm)</td>
+<td>the <code>XResolution</code> and <code>YResolution</code> tags, when the ImageJ unit is micrometres</td>
+<td>no ImageJ micrometre unit, no tags, the <code>1/1</code> placeholder, or the two differ</td>
+</tr>
+<tr>
+<td>Channels</td>
+<td>not read</td>
+<td>always</td>
+</tr>
+</tbody>
+</table>
+<h2 id="czi">CZI<a class="headerlink" href="#czi" title="Permanent link">&para;</a></h2>
+<p>Tether reads a CZI file <strong>only when it can read all of it as one movie</strong>:</p>
+<ul>
+<li>One scene, one channel, one Z plane, and one tile for each frame.</li>
+<li>Every frame at full resolution (no image pyramid), of one size and at one position.</li>
+<li>One frame for each time point from the first to the last, with none missing or repeated.</li>
+<li>One pixel type with one real sample: Gray8, Gray16, Gray32, Gray32Float or Gray64.</li>
+<li>The codec none, Zstd, or Zstd with the byte shuffle.</li>
+<li>One file, not one part of a multi-file acquisition.</li>
+<li>Every pixel of a frame acquired. A frame whose validity mask marks pixels that the camera did
+  not cover is refused when it is read.</li>
+</ul>
+<p>Any other file is refused, and the message names the reason, for example "this file holds 2
+channels". JPEG and JPEG XR can be lossy and the file does not say when they are not, so Tether
+refuses them by name. A CZI pixel is little-endian, so a Gray16 movie has the pixel type <code>&lt;u2</code>.</p>
+<table>
+<thead>
+<tr>
+<th>Value</th>
+<th>Where it comes from (the CZI XML metadata)</th>
+<th>When it is <code>unknown</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Frame time (s)</td>
+<td><code>Information/Image/Dimensions/T/Positions/Interval/Increment</code>, the interval ZEN records</td>
+<td>absent, not a number, or not finite and positive</td>
+</tr>
+<tr>
+<td>Pixel size (µm)</td>
+<td><code>Scaling/Items/Distance</code> <code>X</code> and <code>Y</code>, stored in metres</td>
+<td>either is absent or not positive, or the two differ</td>
+</tr>
+<tr>
+<td>Channels</td>
+<td>the <code>Name</code> of the one channel in <code>Information/Image/Dimensions/Channels</code></td>
+<td>no name, or not exactly one channel</td>
+</tr>
+</tbody>
+</table>
+<p>To make a CZI movie that Tether reads, export one channel and one position for each file from ZEN
+with no compression or with Zstd. For two channels in one camera frame, export the whole frame.
+Tether splits it (see <a href="../../compatibility/#acquisition-geometry">Acquisition geometry</a>).</p>
+<p>The CZI reader is checked on a ZEN movie of ZEISS, Zenodo
+<a href="https://doi.org/10.5281/zenodo.7015307">doi:10.5281/zenodo.7015307</a> (CC-BY-4.0): its two frames
+are equal, byte for byte, to the same frames read by ZEISS pylibCZIrw 6.1.0.</p>
+<h2 id="sif">SIF<a class="headerlink" href="#sif" title="Permanent link">&para;</a></h2>
+<p>Andor Solis saves a <code>.sif</code> file with up to five data blocks. They are the signal, a reference, a
+background, a live image and a source. The movie is the signal block. Tether reads a
+SIF file <strong>only when it can read all of it as one movie of counts</strong>:</p>
+<ul>
+<li>The signal block is present, and its data type is <code>Counts</code>. A file whose stored frames Solis
+  has processed (<code>Counts (Bg Corrected)</code>, <code>Counts per second</code> and the like) is refused, because
+  those are not the values that the camera recorded.</li>
+<li>One image area for each frame. A multi-track, random-track or fast-kinetics acquisition is
+  refused.</li>
+<li>Every frame that the header declares is in the file. A file cut short, or an acquisition that
+  Solis spooled to other files, is refused.</li>
+<li>The format version is 65559 or older, or 65566 or newer. A version between them is a layout
+  that Tether has not met, so it is refused.</li>
+<li>The frames end where the header says. Any other layout is refused, not guessed.</li>
+</ul>
+<p>Any other file is refused, and the message names the reason. An example is "this file holds
+frames of the data type 'Counts (Bg Corrected)'". Solis stores each count as a 32-bit float, so the pixel
+type is <code>&lt;f4</code>. The other blocks (a background, for example) are not read.</p>
+<p><strong>Row order.</strong> A SIF file stores the bottom row of each frame first. Tether gives the top row
+first, as Solis shows the image and as Solis exports it to TIFF. A movie that you open as SIF
+therefore has the orientation of the TIFF you exported from Solis. A map or a channel layout that
+you made on that TIFF still fits.</p>
+<table>
+<thead>
+<tr>
+<th>Value</th>
+<th>Where it comes from (the SIF header)</th>
+<th>When it is <code>unknown</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Frame time (s)</td>
+<td>the kinetic cycle time</td>
+<td>one frame, or a value that is not finite and positive</td>
+</tr>
+<tr>
+<td>Pixel size (µm)</td>
+<td>not read</td>
+<td>always. The header gives the camera's pixel size on the sensor (16 µm for an iXon 897), not the size at the sample</td>
+</tr>
+<tr>
+<td>Channels</td>
+<td>not read</td>
+<td>always. The file names no channel</td>
+</tr>
+</tbody>
+</table>
+<p>To make a SIF movie that Tether reads, save a kinetic series of raw counts with one image area,
+without background correction. Two channels side by side on one camera are one image area, and
+Tether splits the frame (see <a href="../../compatibility/#acquisition-geometry">Acquisition geometry</a>).</p>
+<p>The SIF reader is checked on files that Solis wrote. Two spectra of Zenodo
+<a href="https://doi.org/10.5281/zenodo.18293266">doi:10.5281/zenodo.18293266</a> (CC-BY-4.0) equal Solis's
+own ASCII export, value for value. An Andor Zyla image of Dryad
+<a href="https://doi.org/10.5061/dryad.80gb5mkpx">doi:10.5061/dryad.80gb5mkpx</a> (CC0) equals the
+independent reader sif_parser 0.3.6, bit for bit. Its row order is that of the TIFF that Solis
+exported from it. A 250-frame iXon movie of Zenodo
+<a href="https://doi.org/10.5281/zenodo.11185140">doi:10.5281/zenodo.11185140</a> (CC-BY-4.0) reads whole.</p>
+<h2 id="cellsens-vsi">cellSens VSI<a class="headerlink" href="#cellsens-vsi" title="Permanent link">&para;</a></h2>
+<p>A <code>.vsi</code> file needs the <a href="../../install/#the-optional-bio-formats-stack-cellsens-vsi-movies">optional Bio-Formats stack</a>.
+The file begins with a TIFF header, so its extension chooses this reader. A renamed <code>.vsi</code> is read
+as a TIFF. Keep the <code>_&lt;name&gt;_</code> folder that cellSens writes beside the file, because the frames are
+in its <code>.ets</code> files.</p>
+<p>The movie's checksum covers the <code>.ets</code> files too, so a movie whose <code>.ets</code> files changed is a new
+movie to <code>tether batch --into</code>
+(<a href="../../adr/0153-a-cellsens-vsi-movie-s-checksum-covers-its-frame-files/">ADR-0153</a>). To rename the
+movie, rename the file and the folder together. The checksum stays the same.</p>
+<p><strong>Orientation.</strong> Tether reads a <code>.vsi</code> movie in the orientation that its <code>.ets</code> files store. The
+reader does not rotate, flip or transpose a frame. A TIFF made from the same <code>.vsi</code> in ImageJ can
+have another orientation. An ImageJ step that turns each frame with <em>Rotate 90 Degrees Right</em>
+gives a TIFF turned 90° clockwise.</p>
+<p>A map that you made on such TIFFs does not fit the <code>.vsi</code>. Tether extracts it without an error,
+but reads the wrong part of the frame. Give the turn as
+<a href="../../cli/#frame-steps-turn-the-frame-before-the-split">frame steps</a>: <code>--frame-steps "rotate 90"</code>
+for each <code>.vsi</code>, or the same steps as the map's default.</p>
+<p>Of the series in the file, Tether reads the one with the most time points, at full resolution. It
+refuses the file in these cases:</p>
+<ul>
+<li>Two series are movies of the same length, so Tether cannot tell which one to read.</li>
+<li>The movie has more than one channel or focal plane.</li>
+<li>The pixels are color or palette values, not one intensity.</li>
+<li>The tiles are stored with JPEG or JPEG 2000, which can be lossy.</li>
+</ul>
+<table>
+<thead>
+<tr>
+<th>Value</th>
+<th>Where it comes from (the Bio-Formats OME metadata)</th>
+<th>When it is <code>unknown</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Frame time (s)</td>
+<td>the <code>TimeIncrement</code> of the image, or else the mean step of the <code>DeltaT</code> of its planes</td>
+<td>neither is there, or the step is not a positive number</td>
+</tr>
+<tr>
+<td>Pixel size (µm)</td>
+<td><code>PhysicalSizeX</code> and <code>PhysicalSizeY</code>, when they agree</td>
+<td>either is not there, the two differ, or a value is not positive</td>
+</tr>
+<tr>
+<td>Channels</td>
+<td>the <code>Name</code> of the one channel</td>
+<td>no name</td>
+</tr>
+</tbody>
+</table>
+<p>Tether has no <code>.vsi</code> movie that it may share. So CI checks the reader on OME-TIFF movies through
+Bio-Formats, and a laboratory <code>.vsi</code> movie is checked on the maintainer's workstation.</p>
+<h2 id="sira">SIRA<a class="headerlink" href="#sira" title="Permanent link">&para;</a></h2>
+<p>MASH-FRET saves a <code>.sira</code> file when it exports a simulated movie (Simulation module). It also
+saves one for an edited movie or an average image (Video processing module). Tether reads a SIRA
+file <strong>only when it can read all of it</strong>:</p>
+<ul>
+<li>The first line is the header of MASH-FRET 1.003.41 or later (<code>MASH-FRET exported binary graphic
+  Version: …</code>). An older header (<code>SIRA exported binary graphic</code>, <code>MASH smFRET exported binary
+  graphic</code>), or MASH-FRET 1.003 before 1.003.41, is refused. Those layouts can hold 16-bit pixels
+  and no offsets, and Tether has not been checked against them.</li>
+<li>The width, the height and the frame count in the header are whole numbers of 1 or more.</li>
+<li>The file holds every frame that the header declares, and nothing after them. An incomplete copy
+  is refused.</li>
+<li>Each frame's offset is a finite number of 0 or more (see below).</li>
+</ul>
+<p>Any other file is refused, and the message names the reason. An example is "this file has the
+older header 'SIRA exported binary graphic'". MASH-FRET stores each pixel as a 32-bit float, so
+the pixel type is <code>&lt;f4</code>.</p>
+<p><strong>Offsets.</strong> When a frame has negative values, MASH-FRET adds the size of the lowest value to
+each pixel before it stores the frame. It stores that number, the offset, after the frame.
+Tether takes the offset off again, so each pixel is the value that MASH-FRET wrote. MASH-FRET's
+own reader takes it off when it reads one frame, but adds it again when it reads the whole movie
+(<a href="../../adr/0152-tether-reads-sira-with-its-own-reader-and-only-the-current-layout/">ADR-0152</a>).
+On a frame with no negative value the offset is 0, and the two agree.</p>
+<p><strong>Row order.</strong> Frame row 0 is the top row of the image as MASH-FRET shows it. MASH-FRET's TIFF
+export writes that row first too.</p>
+<table>
+<thead>
+<tr>
+<th>Value</th>
+<th>Where it comes from (the SIRA header)</th>
+<th>When it is <code>unknown</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Frame time (s)</td>
+<td>the frame time</td>
+<td>one frame (an average image), or a value that is not finite and positive</td>
+</tr>
+<tr>
+<td>Pixel size (µm)</td>
+<td>not read</td>
+<td>always. The file does not record it</td>
+</tr>
+<tr>
+<td>Channels</td>
+<td>not read</td>
+<td>always. Two or more channels are side by side in each frame, and the file names none</td>
+</tr>
+</tbody>
+</table>
+<p>Two channels side by side in one frame are one movie, and Tether splits the frame (see
+<a href="../../compatibility/#acquisition-geometry">Acquisition geometry</a>).</p>
+<p>The SIRA reader is checked on the test movies of the MASH-FRET repository
+(<a href="https://github.com/RNA-FRETools/MASH-FRET">RNA-FRETools/MASH-FRET</a>, commit 2877992, GPL-3.0). A
+64 x 64 movie of 200 frames and a 256 x 256 movie of 20 frames are checked. Each equals, bit for
+bit, MASH-FRET's own reader <code>readSira.m</code> run under GNU Octave 8.4.0. A movie that MASH-FRET's writer stored with
+offsets gives back the frames that were written.</p>
+<h2 id="avi">AVI<a class="headerlink" href="#avi" title="Permanent link">&para;</a></h2>
+<p>An AVI file can hold its frames in many codecs. Most of them, such as Motion JPEG, MPEG-4 and
+H.264, can be lossy. Then the pixel values are not the values that the camera measured. So Tether
+reads an AVI file <strong>only when its frames are not compressed and each pixel is one 8-bit or
+16-bit gray level</strong>. Three forms are read:</p>
+<ul>
+<li>An uncompressed 8-bit DIB (<code>BI_RGB</code>). ImageJ and most Windows programs write this form. Its
+  color table must be the gray ramp, in which entry <em>i</em> is the gray level <em>i</em>.</li>
+<li>The 8-bit gray FourCCs <code>Y800</code>, <code>Y8</code> and <code>GREY</code>. FFmpeg writes <code>Y800</code> for its <code>gray</code> format.</li>
+<li>The 16-bit gray FourCCs <code>Y16</code> and <code>MIL</code> (Matrox Imaging Library). Each pixel is a little-endian
+  16-bit value. The rows are stored bottom-up, and each is padded to a multiple of 4 bytes, as
+  ImageJ reads these files (<a href="../../adr/0160-avi-also-reads-uncompressed-16-bit-gray-as-imagej-lays-it-out/">ADR-0160</a>).</li>
+</ul>
+<p>Each pixel is the stored value and is never scaled. The pixel type is <code>|u1</code> for 8-bit frames and
+<code>&lt;u2</code> for 16-bit frames. A 12-bit camera that stores its counts in 16-bit words gives those
+counts.</p>
+<p>A DIB with a positive height stores its
+rows bottom-up. Tether turns them over, so frame row 0 is the top row of the picture. A movie
+larger than 1 GB holds its frames in OpenDML extensions (<code>RIFF AVIX</code>). Tether reads it whole.</p>
+<p>Tether refuses these files, and the message names the reason:</p>
+<ul>
+<li>A codec that can be lossy, such as Motion JPEG, MPEG-4, DivX, Xvid, H.264, H.265, VP8, VP9,
+  AV1, Cinepak, Indeo or DV. The message says "which can be lossy".</li>
+<li>A lossless codec that Tether does not decode, such as FFV1, HuffYUV, Lagarith, PNG, Ut Video,
+  MagicYUV, zlib or a run-length DIB. Any codec that Tether does not know is refused too.</li>
+<li>Color pixels (a DIB of 16, 24 or 32 bits). A 16-bit DIB is RGB 5-5-5 color and not gray.
+  FFmpeg writes one when it is asked for 16-bit gray (<code>gray16le</code>).</li>
+<li>A <code>Y16</code> or <code>MIL</code> file with a negative height. The height says the rows are top-down, but
+  ImageJ reads them bottom-up, so the two programs would show the picture upside down to each
+  other.</li>
+<li>An 8-bit DIB whose color table is not the gray ramp. Its pixels are table indices, not the
+  stored intensities. FFmpeg's <code>pal8</code> export is one example.</li>
+<li>A file whose header says that its index, not the order in the file, gives the order of the
+  frames (<code>AVIF_MUSTUSEINDEX</code>). Tether reads the frames in file order.</li>
+<li>Two or more video streams, or a color table that changes inside the movie. Tether leaves out an
+  audio stream, and the audio does not stop the read.</li>
+<li>A damaged video format header: one that declares other than one plane, or more bytes than its
+  chunk holds.</li>
+<li>A frame of the wrong size, or a frame of no bytes. A frame of no bytes is a dropped frame, which
+  a player shows as a repeat.</li>
+<li>Fewer or more frames than the stream header declares, or a file that ends inside a chunk. An
+  incomplete copy is refused for one of these reasons.</li>
+</ul>
+<table>
+<thead>
+<tr>
+<th>Value</th>
+<th>Where it comes from</th>
+<th>When it is <code>unknown</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Frame time (s)</td>
+<td>not read</td>
+<td>always. The frame rate in an AVI is the rate at which a player shows the movie. The program that writes the file chooses it, often by default: ImageJ uses 7 frames a second and FFmpeg 25. It is not the acquisition interval (<a href="../../adr/0154-tether-reads-avi-with-its-own-reader-and-only-uncompressed-8-bit-gray/">ADR-0154</a>)</td>
+</tr>
+<tr>
+<td>Pixel size (µm)</td>
+<td>not read</td>
+<td>always. The file does not record it</td>
+</tr>
+<tr>
+<td>Channels</td>
+<td>not read</td>
+<td>always. The file names none</td>
+</tr>
+</tbody>
+</table>
+<p>Give the frame time and the pixel size yourself. Tether then records them with the origin <code>user</code>.</p>
+<p>The AVI reader is checked on three committed 8-bit movies of 8 frames of 37 x 23. FFmpeg 6.1.1
+wrote a <code>Y800</code> movie and a top-down DIB. Tether's test writer wrote a bottom-up DIB. The frames of
+each equal, bit for bit, the frames that FFmpeg 6.1.1 decodes from the same file. Tether refuses
+each of five other files that FFmpeg wrote by name: FFV1, Motion JPEG, <code>pal8</code>, 24-bit color and
+16-bit <code>gray16le</code>.</p>
+<p>A committed 16-bit <code>Y16</code> movie of the same size equals its reference TIFF bit for bit. FFmpeg
+neither writes nor reads a 16-bit gray AVI. So that reference holds the frames that the test
+writer stored, and a separate test checks the bytes of the file against ImageJ's layout.</p>
+
+
+
+
+
+
+
+
+
+  
+  
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+    <div class="md-copyright__highlight">
+      Copyright &copy; 2026 The Tether Authors — GPL-3.0-or-later
+    </div>
+  
+  <div class="md-copyright__highlight">
+    AI tools draft this documentation.
+    <a href="../../ai-use/">How AI tools are used in Tether</a>
+  </div>
+  
+    Made with
+    <a href="https://zensical.org/" target="_blank" rel="noopener">
+      Zensical
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog" role="status" aria-atomic="true">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      
+      
+        
+        
+      <script id="__config" type="application/json">{"annotate":null,"base":"../..","features":["navigation.top","content.code.copy","search.suggest"],"redirect":null,"search":"../../assets/javascripts/workers/search.719e0d91.min.js","tags":null,"translations":{"clipboard.copied":"Copied to clipboard","clipboard.copy":"Copy to clipboard","clipboard.error":"Could not copy to clipboard","search.result.more.one":"1 more on this page","search.result.more.other":"# more on this page","search.result.none":"No matching documents","search.result.one":"1 matching document","search.result.other":"# matching documents","search.result.placeholder":"Type to start searching","search.result.term.missing":"Missing","select.version":"Select version"},"version":{"provider":"mike"}}</script>
+    
+    
+      <script src="../../assets/javascripts/bundle.ef37db6d.min.js"></script>
+      
+      
+    
+  </body>
+</html>

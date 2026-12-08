@@ -1,4 +1,6 @@
 
+
+
 <!doctype html>
 <html lang="en" class="no-js">
   <head>
@@ -6,11 +8,13 @@
       <meta charset="utf-8">
       <meta name="viewport" content="width=device-width,initial-scale=1">
       
-        <meta name="description" content="A cross-platform single-molecule FRET desktop suite (Mondragón Lab, Northwestern).">
+        <meta name="description" content="Train the optional deep-learning trace classifier on your own curation labels, or use it to score traces. A GPU is optional.">
       
       
       
         <link rel="canonical" href="https://bioedca.github.io/tether/dev/ml/deep-classifier/">
+      
+      
       
       
         <link rel="prev" href="../../validation/">
@@ -22,8 +26,8 @@
         
       
       
-      <link rel="icon" href="../../assets/images/favicon.png">
-      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.7.7">
+      <link rel="icon" href="../../assets/brand/favicon.svg">
+      <meta name="generator" content="zensical-0.1.4">
     
     
       
@@ -31,28 +35,88 @@
       
     
     
-      <link rel="stylesheet" href="../../assets/stylesheets/main.ec1eaa64.min.css">
       
         
-        <link rel="stylesheet" href="../../assets/stylesheets/palette.ab4e12ef.min.css">
+      
+      <link rel="stylesheet" href="../../assets/stylesheets/classic/main.0006804e.min.css">
+      
+        
+          
+        
+        <link rel="stylesheet" href="../../assets/stylesheets/classic/palette.813d4b3f.min.css">
+      
       
       
 
-
-    
-    
-      
-    
-    
-      
-    
-    
-    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
-    
-      
 
     
     
+      
+    
+    
+      
+    
+    
+      <link rel="stylesheet" href="../../assets/brand/brand.css">
+    
+      <link rel="stylesheet" href="../../stylesheets/site.css">
+    
+    <script>__md_scope=new URL("../..",location),__md_scope.pathname.endsWith("/")||(__md_scope=new URL(__md_scope.pathname+"/",location)),__md_hash=e=>[...e].reduce(((e,t)=>(e<<5)-e+t.charCodeAt(0)),0),__md_get=(e,t=localStorage,_=__md_scope)=>JSON.parse(t.getItem(_.pathname+"."+e)),__md_set=(e,t,_=localStorage,a=__md_scope)=>{try{_.setItem(a.pathname+"."+e,JSON.stringify(t))}catch(e){}},document.documentElement.setAttribute("data-platform",navigator.platform)</script>
+    
+      
+
+    
+    
+  
+  <script type="application/ld+json">{
+  "@context": "https://schema.org",
+  "@type": "SoftwareSourceCode",
+  "name": "Tether",
+  "description": "A cross-platform, provenance-first desktop suite for single-molecule FRET (smFRET) analysis: native movie-to-trace extraction, a trace-to-movie round-trip browser, per-condition machine-assisted curation, photophysical corrections, and HMM idealization via an isolated tMAVEN sidecar. Built for the Mondragón Lab, Northwestern University.",
+  "license": "https://spdx.org/licenses/GPL-3.0-or-later",
+  "codeRepository": "https://github.com/bioedca/tether",
+  "identifier": "https://doi.org/10.5281/zenodo.23306397",
+  "keywords": [
+    "single-molecule FRET",
+    "smFRET",
+    "TIRF microscopy",
+    "trace extraction",
+    "HMM idealization",
+    "provenance",
+    "napari",
+    "PySide6"
+  ],
+  "author": [
+    {
+      "@type": "Person",
+      "name": "Eduardo Campos-Chávez",
+      "@id": "https://orcid.org/0000-0002-6416-5408",
+      "givenName": "Eduardo",
+      "familyName": "Campos-Chávez",
+      "affiliation": {
+        "@type": "Organization",
+        "name": "Mondragón Lab, Northwestern University"
+      }
+    },
+    {
+      "@type": "Person",
+      "name": "Alfonso Mondragón",
+      "@id": "https://orcid.org/0000-0002-0423-6323",
+      "givenName": "Alfonso",
+      "familyName": "Mondragón",
+      "affiliation": {
+        "@type": "Organization",
+        "name": "Mondragón Lab, Northwestern University"
+      }
+    },
+    {
+      "@type": "Organization",
+      "name": "The Tether Authors"
+    }
+  ]
+}</script>
+
+
   </head>
   
   
@@ -63,19 +127,16 @@
     
     
     
-    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo">
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="custom" data-md-color-accent="custom">
   
     
     <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
     <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
-    <label class="md-overlay" for="__drawer"></label>
+    <label class="md-overlay" for="__drawer" aria-hidden="true"></label>
     <div data-md-component="skip">
-      
-        
-        <a href="#deep-trace-classifier-optional-gpu-add-on" class="md-skip">
-          Skip to content
-        </a>
-      
+      <a href="#__skip" class="md-skip">
+        Skip to content
+      </a>
     </div>
     <div data-md-component="announce">
       
@@ -94,13 +155,13 @@
   <nav class="md-header__inner md-grid" aria-label="Header">
     <a href="../.." title="Tether" class="md-header__button md-logo" aria-label="Tether" data-md-component="logo">
       
-  
-  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+  <img src="../../assets/brand/logo.svg" alt="Tether">
 
     </a>
     <label class="md-header__button md-icon" for="__drawer">
       
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+      <span class="md-visually-hidden">Navigation</span>
     </label>
     <div class="md-header__title" data-md-component="header-title">
       <div class="md-header__ellipsis">
@@ -125,7 +186,7 @@
     
     
     
-    <input class="md-option" data-md-color-media="" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_0">
+    <input class="md-option" data-md-color-media="None" data-md-color-scheme="default" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_0">
     
       <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_1" hidden>
         <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a4 4 0 0 0-4 4 4 4 0 0 0 4 4 4 4 0 0 0 4-4 4 4 0 0 0-4-4m0 10a6 6 0 0 1-6-6 6 6 0 0 1 6-6 6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
@@ -135,7 +196,7 @@
     
     
     
-    <input class="md-option" data-md-color-media="" data-md-color-scheme="slate" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_1">
+    <input class="md-option" data-md-color-media="None" data-md-color-scheme="slate" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_1">
     
       <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_0" hidden>
         <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 18c-.89 0-1.74-.2-2.5-.55C11.56 16.5 13 14.42 13 12s-1.44-4.5-3.5-5.45C10.26 6.2 11.11 6 12 6a6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
@@ -155,56 +216,28 @@
         <label class="md-header__button md-icon" for="__search">
           
           <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+          <span class="md-visually-hidden">Search</span>
         </label>
-        <div class="md-search" data-md-component="search" role="dialog">
-  <label class="md-search__overlay" for="__search"></label>
-  <div class="md-search__inner" role="search">
-    <form class="md-search__form" name="search">
-      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
-      <label class="md-search__icon md-icon" for="__search">
-        
-        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
-        
-        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
-      </label>
-      <nav class="md-search__options" aria-label="Search">
-        
-        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
-          
-          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
-        </button>
-      </nav>
-      
-        <div class="md-search__suggest" data-md-component="search-suggest"></div>
-      
-    </form>
-    <div class="md-search__output">
-      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
-        <div class="md-search-result" data-md-component="search-result">
-          <div class="md-search-result__meta">
-            Initializing search
-          </div>
-          <ol class="md-search-result__list" role="presentation"></ol>
-        </div>
-      </div>
-    </div>
-  </div>
+        <div class="md-search" data-md-component="search" role="dialog" aria-label="Search">
+  <button type="button" class="md-search__button">
+    Search
+  </button>
 </div>
       
     
-    
-      <div class="md-header__source">
+    <div class="md-header__source">
+      
         <a href="https://github.com/bioedca/tether" title="Go to repository" class="md-source" data-md-component="source">
   <div class="md-source__icon md-icon">
     
-    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.3.1 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2026 Fonticons, Inc.--><path fill="currentColor" d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
   </div>
   <div class="md-source__repository">
     bioedca/tether
   </div>
 </a>
-      </div>
-    
+      
+    </div>
   </nav>
   
 </header>
@@ -232,8 +265,7 @@
   <label class="md-nav__title" for="__drawer">
     <a href="../.." title="Tether" class="md-nav__button md-logo" aria-label="Tether" data-md-component="logo">
       
-  
-  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+  <img src="../../assets/brand/logo.svg" alt="Tether">
 
     </a>
     Tether
@@ -243,7 +275,7 @@
       <a href="https://github.com/bioedca/tether" title="Go to repository" class="md-source" data-md-component="source">
   <div class="md-source__icon md-icon">
     
-    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.3.1 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2026 Fonticons, Inc.--><path fill="currentColor" d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
   </div>
   <div class="md-source__repository">
     bioedca/tether
@@ -252,360 +284,6 @@
     </div>
   
   <ul class="md-nav__list" data-md-scrollfix>
-    
-      
-      
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../.." class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Home
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-    
-      
-      
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../../compatibility/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Does Tether fit my data?
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-    
-      
-      
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../../roadmap/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Roadmap
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-    
-      
-      
-  
-  
-  
-  
-    
-    
-    
-    
-    
-    <li class="md-nav__item md-nav__item--nested">
-      
-        
-        
-        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" >
-        
-          
-          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="0">
-            
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Import
-  
-
-    
-  </span>
-  
-  
-
-            <span class="md-nav__icon md-icon"></span>
-          </label>
-        
-        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
-          <label class="md-nav__title" for="__nav_4">
-            <span class="md-nav__icon md-icon"></span>
-            
-  
-    Import
-  
-
-          </label>
-          <ul class="md-nav__list" data-md-scrollfix>
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../../io/legacy-import/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Legacy Deep-LASI import
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-          </ul>
-        </nav>
-      
-    </li>
-  
-
-    
-      
-      
-  
-  
-  
-  
-    
-    
-    
-    
-    
-    <li class="md-nav__item md-nav__item--nested">
-      
-        
-        
-        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" >
-        
-          
-          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="0">
-            
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Idealization
-  
-
-    
-  </span>
-  
-  
-
-            <span class="md-nav__icon md-icon"></span>
-          </label>
-        
-        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
-          <label class="md-nav__title" for="__nav_5">
-            <span class="md-nav__icon md-icon"></span>
-            
-  
-    Idealization
-  
-
-          </label>
-          <ul class="md-nav__list" data-md-scrollfix>
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../../idealize/standalone-tmaven-handoff/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Standalone-tMAVEN hand-off
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-          </ul>
-        </nav>
-      
-    </li>
-  
-
-    
-      
-      
-  
-  
-  
-  
-    
-    
-    
-    
-    
-    <li class="md-nav__item md-nav__item--nested">
-      
-        
-        
-        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6" >
-        
-          
-          <label class="md-nav__link" for="__nav_6" id="__nav_6_label" tabindex="0">
-            
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Analysis
-  
-
-    
-  </span>
-  
-  
-
-            <span class="md-nav__icon md-icon"></span>
-          </label>
-        
-        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_6_label" aria-expanded="false">
-          <label class="md-nav__title" for="__nav_6">
-            <span class="md-nav__icon md-icon"></span>
-            
-  
-    Analysis
-  
-
-          </label>
-          <ul class="md-nav__list" data-md-scrollfix>
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../../analysis/parity-gallery/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Seven-plot parity gallery
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-          </ul>
-        </nav>
-      
-    </li>
-  
-
-    
-      
-      
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../../validation/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Validation &amp; benchmarks
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
     
       
       
@@ -624,18 +302,17 @@
       
         
         
-        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_8" checked>
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1" checked>
         
           
-          <label class="md-nav__link" for="__nav_8" id="__nav_8_label" tabindex="0">
+          <label class="md-nav__link" for="__nav_1" id="__nav_1_label" tabindex="0">
             
   
   
   <span class="md-ellipsis">
     
   
-    Machine learning
-  
+  Using Tether
 
     
   </span>
@@ -645,60 +322,32 @@
             <span class="md-nav__icon md-icon"></span>
           </label>
         
-        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_8_label" aria-expanded="true">
-          <label class="md-nav__title" for="__nav_8">
-            <span class="md-nav__icon md-icon"></span>
-            
+        
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_1_label" aria-expanded="true">
+            <label class="md-nav__title" for="__nav_1">
+              <span class="md-nav__icon md-icon"></span>
+              
   
-    Machine learning
-  
+  Using Tether
 
-          </label>
-          <ul class="md-nav__list" data-md-scrollfix>
-            
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
               
                 
+                  
   
   
-    
   
   
-  
-    <li class="md-nav__item md-nav__item--active">
-      
-      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
-      
-      
-        
-      
-      
-        <label class="md-nav__link md-nav__link--active" for="__toc">
-          
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Deep trace classifier (GPU add-on)
-  
-
-    
-  </span>
-  
-  
-
-          <span class="md-nav__icon md-icon"></span>
-        </label>
-      
-      <a href="./" class="md-nav__link md-nav__link--active">
+    <li class="md-nav__item">
+      <a href="../.." class="md-nav__link">
         
   
   
   <span class="md-ellipsis">
     
   
-    Deep trace classifier (GPU add-on)
-  
+  Home
 
     
   </span>
@@ -706,151 +355,67 @@
   
 
       </a>
-      
-        
-
-<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
-  
-  
-  
-    
-  
-  
-    <label class="md-nav__title" for="__toc">
-      <span class="md-nav__icon md-icon"></span>
-      Table of contents
-    </label>
-    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
-      
-        <li class="md-nav__item">
-  <a href="#why-a-third-isolated-environment" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        Why a third isolated environment
-      
-    </span>
-  </a>
-  
-</li>
-      
-        <li class="md-nav__item">
-  <a href="#the-deep-environment" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        The deep/ environment
-      
-    </span>
-  </a>
-  
-    <nav class="md-nav" aria-label="The deep/ environment">
-      <ul class="md-nav__list">
-        
-          <li class="md-nav__item">
-  <a href="#cpu-setup-local" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        CPU setup (local)
-      
-    </span>
-  </a>
-  
-</li>
-        
-          <li class="md-nav__item">
-  <a href="#gpu-cuda-setup" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        GPU (CUDA) setup
-      
-    </span>
-  </a>
-  
-</li>
-        
-      </ul>
-    </nav>
-  
-</li>
-      
-        <li class="md-nav__item">
-  <a href="#training-and-inference" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        Training and inference
-      
-    </span>
-  </a>
-  
-    <nav class="md-nav" aria-label="Training and inference">
-      <ul class="md-nav__list">
-        
-          <li class="md-nav__item">
-  <a href="#preprocessing-the-never-fabricate-discipline" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        Preprocessing (the never-fabricate discipline)
-      
-    </span>
-  </a>
-  
-</li>
-        
-      </ul>
-    </nav>
-  
-</li>
-      
-        <li class="md-nav__item">
-  <a href="#continuous-integration" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        Continuous integration
-      
-    </span>
-  </a>
-  
-</li>
-      
-        <li class="md-nav__item">
-  <a href="#status-and-scope" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        Status and scope
-      
-    </span>
-  </a>
-  
-</li>
-      
-        <li class="md-nav__item">
-  <a href="#references" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        References
-      
-    </span>
-  </a>
-  
-</li>
-      
-    </ul>
-  
-</nav>
-      
     </li>
   
 
+                
               
-            
-          </ul>
-        </nav>
-      
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../pipeline/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  How Tether works
+
+    
+  </span>
+  
+  
+
+      </a>
     </li>
   
 
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../compatibility/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
     
-      
-      
+  
+  Does Tether fit my data?
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
   
   
   
@@ -864,18 +429,17 @@
       
         
         
-        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_9" >
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_4" >
         
           
-          <label class="md-nav__link" for="__nav_9" id="__nav_9_label" tabindex="0">
+          <label class="md-nav__link" for="__nav_1_4" id="__nav_1_4_label" tabindex="0">
             
   
   
   <span class="md-ellipsis">
     
   
-    Reference
-  
+  Getting started
 
     
   </span>
@@ -885,33 +449,32 @@
             <span class="md-nav__icon md-icon"></span>
           </label>
         
-        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_9_label" aria-expanded="false">
-          <label class="md-nav__title" for="__nav_9">
-            <span class="md-nav__icon md-icon"></span>
-            
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_4_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1_4">
+              <span class="md-nav__icon md-icon"></span>
+              
   
-    Reference
-  
+  Getting started
 
-          </label>
-          <ul class="md-nav__list" data-md-scrollfix>
-            
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
               
                 
+                  
   
   
   
   
     <li class="md-nav__item">
-      <a href="../../cli/" class="md-nav__link">
+      <a href="../../install/" class="md-nav__link">
         
   
   
   <span class="md-ellipsis">
     
   
-    Command line
-  
+  Install Tether
 
     
   </span>
@@ -922,24 +485,23 @@
     </li>
   
 
-              
-            
+                
               
                 
+                  
   
   
   
   
     <li class="md-nav__item">
-      <a href="../../reference/exports/" class="md-nav__link">
+      <a href="../../tutorial/" class="md-nav__link">
         
   
   
   <span class="md-ellipsis">
     
   
-    Exports (files, columns, units)
-  
+  Tutorial: your first analysis
 
     
   </span>
@@ -950,174 +512,10 @@
     </li>
   
 
-              
-            
+                
               
                 
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../../reference/parameters/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Analysis parameters
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../../reference/tether-format/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Project store (.tether HDF5 schema)
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-          </ul>
-        </nav>
-      
-    </li>
-  
-
-    
-      
-      
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../../glossary/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Glossary
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-    
-      
-      
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../../troubleshooting/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Troubleshooting
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-    
-      
-      
-  
-  
-  
-  
-    
-    
-    
-    
-    
-    <li class="md-nav__item md-nav__item--nested">
-      
-        
-        
-        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_12" >
-        
-          
-          <label class="md-nav__link" for="__nav_12" id="__nav_12_label" tabindex="0">
-            
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Packaging
-  
-
-    
-  </span>
-  
-  
-
-            <span class="md-nav__icon md-icon"></span>
-          </label>
-        
-        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_12_label" aria-expanded="false">
-          <label class="md-nav__title" for="__nav_12">
-            <span class="md-nav__icon md-icon"></span>
-            
-  
-    Packaging
-  
-
-          </label>
-          <ul class="md-nav__list" data-md-scrollfix>
-            
-              
-                
+                  
   
   
   
@@ -1130,8 +528,7 @@
   <span class="md-ellipsis">
     
   
-    Installers &amp; offline bundle
-  
+  Installers &amp; offline bundle
 
     
   </span>
@@ -1142,59 +539,78 @@
     </li>
   
 
+                
               
-            
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
               
                 
+                  
   
   
   
   
-    <li class="md-nav__item">
-      <a href="../../release/" class="md-nav__link">
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
         
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Releasing (signed installers)
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_1_5" id="__nav_1_5_label" tabindex="0">
             
-          </ul>
-        </nav>
-      
-    </li>
   
+  
+  <span class="md-ellipsis">
+    
+  
+  How-to guides
 
     
-      
-      
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_5_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1_5">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  How-to guides
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
   
   
   
   
     <li class="md-nav__item">
-      <a href="../../adr/" class="md-nav__link">
+      <a href="../../how-to/import-movies/" class="md-nav__link">
         
   
   
   <span class="md-ellipsis">
     
   
-    Architecture decisions
-  
+  Import movies and set their channels
 
     
   </span>
@@ -1205,9 +621,1555 @@
     </li>
   
 
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/extract-traces/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Extract traces from a dual-view movie
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/curate-traces/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Curate traces
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/apply-corrections/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Correct for leakage and gamma
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/idealize/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Idealize traces into FRET states
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/analyze/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Draw a histogram, TDP and dwell plots
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/export-results/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Export results
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/share-a-dataset/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Share and deposit a dataset
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/run-a-recipe/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Run a recipe again with no window
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_6" >
+        
+          
+          <label class="md-nav__link" for="__nav_1_6" id="__nav_1_6_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Import
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_6_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1_6">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Import
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../io/legacy-import/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Legacy Deep-LASI import
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_7" >
+        
+          
+          <label class="md-nav__link" for="__nav_1_7" id="__nav_1_7_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Idealization
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_7_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1_7">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Idealization
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../idealize/standalone-tmaven-handoff/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Standalone-tMAVEN hand-off
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_8" >
+        
+          
+          <label class="md-nav__link" for="__nav_1_8" id="__nav_1_8_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Analysis
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_8_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1_8">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Analysis
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../analysis/parity-gallery/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Seven-plot parity gallery
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../analysis/rate-bounds/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Rate constants with error bounds
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../validation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Validation &amp; benchmarks
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+    
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_10" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_1_10" id="__nav_1_10_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Machine learning
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_10_label" aria-expanded="true">
+            <label class="md-nav__title" for="__nav_1_10">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Machine learning
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      
+        <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Deep trace classifier (GPU add-on)
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="././" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Deep trace classifier (GPU add-on)
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+
+<nav class="md-nav md-nav--secondary" aria-label="On this page">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      On this page
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#setup" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Setup
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Setup">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#cpu-setup-local" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        CPU setup (local)
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#gpu-cuda-setup" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        GPU (CUDA) setup
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#using-the-classifier" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Using the classifier
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Using the classifier">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#training-and-inference" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Training and inference
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Training and inference">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#preprocessing-the-never-fabricate-discipline" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Preprocessing (the never-fabricate discipline)
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#why-a-third-isolated-environment" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Why a third isolated environment
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Why a third isolated environment">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#the-deep-environment" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        The <code>deep/</code> environment
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#continuous-integration" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Continuous integration
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#reference-on-public-labeled-traces" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Reference on public labeled traces
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#status-and-scope" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Status and scope
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#references" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        References
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_11" >
+        
+          
+          <label class="md-nav__link" for="__nav_1_11" id="__nav_1_11_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Reference
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_11_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1_11">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Reference
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../cli/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Command line
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/movie-containers/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Movie containers (TIFF, CZI)
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/exports/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Exports (files, columns, units)
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/parameters/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Analysis parameters
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/tether-format/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Project file format (.tether HDF5 schema)
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/gui-theme/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Application window themes and trace colors
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reproducibility/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Reproducibility & reporting
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_12" >
+        
+          
+          <label class="md-nav__link" for="__nav_1_12" id="__nav_1_12_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  API reference
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_12_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1_12">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  API reference
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Overview
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/io/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.io
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/imaging/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.imaging
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/fret/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.fret
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/idealize/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.idealize
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/ml/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.ml
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/analysis/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.analysis
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/project/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.project
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/services/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.services
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/gui/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.gui
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../glossary/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Glossary
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../troubleshooting/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Troubleshooting
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../citing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Citing
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
     
       
       
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Project &amp; maintainers
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_2">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Project &amp; maintainers
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../roadmap/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Roadmap
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
   
   
   
@@ -1220,8 +2182,7 @@
   <span class="md-ellipsis">
     
   
-    Stability policy
-  
+  Stability policy
 
     
   </span>
@@ -1232,9 +2193,10 @@
     </li>
   
 
-    
-      
-      
+                
+              
+                
+                  
   
   
   
@@ -1247,8 +2209,7 @@
   <span class="md-ellipsis">
     
   
-    Privacy policy
-  
+  Privacy policy
 
     
   </span>
@@ -1256,6 +2217,393 @@
   
 
       </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../brand/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Brand
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../maintainers/site-design/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Design of the documentation site
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../ai-use/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  How AI tools are used
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../maintainers/architecture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Architecture overview
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Architecture decisions
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../release/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Releasing (tag-driven pipeline)
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../maintainers/building-installers/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Building the installers
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../maintainers/standalone-tmaven-cross-os-record/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Standalone-tMAVEN cross-OS record
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../maintainers/workstation-runner/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Running the private-data checks
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../maintainers/merge-queue/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  The merge queue
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../maintainers/mutation-testing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Reading the mutation report
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../maintainers/writing-style/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Writing style for documentation
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../maintainers/docstring-style/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Writing docstrings
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../maintainers/ai-use-policy/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  AI-use policy for documentation
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
     </li>
   
 
@@ -1270,10 +2618,12 @@
               
               <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
                 <div class="md-sidebar__scrollwrap">
+                  
                   <div class="md-sidebar__inner">
                     
 
-<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+
+<nav class="md-nav md-nav--secondary" aria-label="On this page">
   
   
   
@@ -1282,39 +2632,28 @@
   
     <label class="md-nav__title" for="__toc">
       <span class="md-nav__icon md-icon"></span>
-      Table of contents
+      On this page
     </label>
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
-  <a href="#why-a-third-isolated-environment" class="md-nav__link">
+  <a href="#setup" class="md-nav__link">
     <span class="md-ellipsis">
-      
-        Why a third isolated environment
-      
+      <span class="md-typeset">
+        Setup
+      </span>
     </span>
   </a>
   
-</li>
-      
-        <li class="md-nav__item">
-  <a href="#the-deep-environment" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        The deep/ environment
-      
-    </span>
-  </a>
-  
-    <nav class="md-nav" aria-label="The deep/ environment">
+    <nav class="md-nav" aria-label="Setup">
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
   <a href="#cpu-setup-local" class="md-nav__link">
     <span class="md-ellipsis">
-      
+      <span class="md-typeset">
         CPU setup (local)
-      
+      </span>
     </span>
   </a>
   
@@ -1323,9 +2662,9 @@
           <li class="md-nav__item">
   <a href="#gpu-cuda-setup" class="md-nav__link">
     <span class="md-ellipsis">
-      
+      <span class="md-typeset">
         GPU (CUDA) setup
-      
+      </span>
     </span>
   </a>
   
@@ -1337,11 +2676,23 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#using-the-classifier" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Using the classifier
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Using the classifier">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
   <a href="#training-and-inference" class="md-nav__link">
     <span class="md-ellipsis">
-      
+      <span class="md-typeset">
         Training and inference
-      
+      </span>
     </span>
   </a>
   
@@ -1351,9 +2702,64 @@
           <li class="md-nav__item">
   <a href="#preprocessing-the-never-fabricate-discipline" class="md-nav__link">
     <span class="md-ellipsis">
-      
+      <span class="md-typeset">
         Preprocessing (the never-fabricate discipline)
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
       
+        <li class="md-nav__item">
+  <a href="#why-a-third-isolated-environment" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Why a third isolated environment
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Why a third isolated environment">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#the-deep-environment" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        The <code>deep/</code> environment
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#continuous-integration" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Continuous integration
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#reference-on-public-labeled-traces" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Reference on public labeled traces
+      </span>
     </span>
   </a>
   
@@ -1365,22 +2771,11 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#continuous-integration" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        Continuous integration
-      
-    </span>
-  </a>
-  
-</li>
-      
-        <li class="md-nav__item">
   <a href="#status-and-scope" class="md-nav__link">
     <span class="md-ellipsis">
-      
+      <span class="md-typeset">
         Status and scope
-      
+      </span>
     </span>
   </a>
   
@@ -1389,9 +2784,9 @@
         <li class="md-nav__item">
   <a href="#references" class="md-nav__link">
     <span class="md-ellipsis">
-      
+      <span class="md-typeset">
         References
-      
+      </span>
     </span>
   </a>
   
@@ -1409,32 +2804,112 @@
             <div class="md-content" data-md-component="content">
               
               <article class="md-content__inner md-typeset">
+                <a id="__skip" tabindex="-1"></a>
                 
                   
 
-
   
   
 
 
-<h1 id="deep-trace-classifier-optional-gpu-add-on">Deep trace classifier (optional GPU add-on)</h1>
-<p>Tether's M8 milestone adds a <strong>deep</strong> trace classifier — a 1-D CNN/LSTM that scores each
-molecule accept/reject from its raw windowed donor/acceptor intensities, in the
-DeepFRET/Deep-LASI lineage of deep-learning smFRET trace selection
+<h1 id="deep-trace-classifier-optional-gpu-add-on">Deep trace classifier (optional GPU add-on)<a class="headerlink" href="#deep-trace-classifier-optional-gpu-add-on" title="Permanent link">&para;</a></h1>
+<p><strong>Who this page is for.</strong> Anyone who wants to train a deep-learning model on their own
+curation labels, or use one to sort traces. It assumes you can build a conda environment from a
+lock file and call Tether from Python. A GPU is optional.</p>
+<p>Tether has an optional <strong>deep</strong> trace classifier. It scores each molecule
+<a href="../../pipeline/#curate">accept/reject</a> from its raw windowed donor/acceptor intensities. It is
+in the DeepFRET/Deep-LASI lineage of deep-learning smFRET trace selection
 (<a href="#deepfret">Thomsen 2020</a>; <a href="#deeplasi">Wanninger 2023</a>; <a href="#autosim">Li 2020</a>). It is a
-<strong>terminal optional add-on</strong>: the classifier is a strict superset of the CPU app, and the
-load-bearing acceptance clause (PRD §9 M8) is that <em>"a deep classifier trains on the shared
-label store </em><em>and is optional — the CPU base app is unaffected</em><em>."</em></p>
-<p>This page is the setup and usage reference for that add-on: where PyTorch lives, how to build
-the CPU and GPU environments, the training/inference API, and the two advisory CI legs. The
-design rationale is recorded in ADR-0047 (<em>Deep-model optional stack + torch-free dataset
-substrate</em>).</p>
+<strong>terminal optional add-on</strong>. The classifier is a strict superset of the CPU app, and the CPU
+base app is unaffected.</p>
+<p>The classifier is a 1-D CNN/LSTM. Its load-bearing requirement comes from Tether's product
+specification. It reads: <em>"a deep classifier trains on the shared label store <strong>and is
+optional — the CPU base app is unaffected</strong>."</em></p>
+<p>This page puts what you run first:</p>
+<ol>
+<li><strong>Setup</strong>: the CPU environment from the committed lock, then the CUDA wheel for a GPU.</li>
+<li><strong>Using the classifier</strong>: the training/inference API and its preprocessing contract.</li>
+<li><strong>Why</strong> the add-on lives in a third isolated environment, with the lock it pins and the two
+   advisory CI legs.</li>
+</ol>
+<p>ADR-0047 (<em>Deep-model optional stack + torch-free dataset substrate</em>) records the design
+rationale.</p>
 <blockquote>
 <p><strong>You do not need any of this to run Tether.</strong> The base app never imports a deep-learning
 framework. Everything below is opt-in, for users who want to train or run the deep model on
-their own labels. If you only want the classical per-condition ranker (M5), stop here.</p>
+their own labels. If you only want the classical per-condition ranker, stop here.</p>
 </blockquote>
-<h2 id="why-a-third-isolated-environment">Why a third isolated environment</h2>
+<h2 id="setup">Setup<a class="headerlink" href="#setup" title="Permanent link">&para;</a></h2>
+<p>The add-on runs in its own <code>tether-deep</code> environment, built from the committed
+<code>deep/conda-lock.yml</code>. That lock is CPU-only. A GPU box adds a CUDA PyTorch wheel on top.
+<a href="#why-a-third-isolated-environment">Why a third isolated environment</a> below explains the split.</p>
+<h3 id="cpu-setup-local">CPU setup (local)<a class="headerlink" href="#cpu-setup-local" title="Permanent link">&para;</a></h3>
+<p>Build the environment from the committed lock. Restore it, and never solve it fresh. Then
+install Tether without dependencies, because the lock is authoritative. CONTRIBUTING describes
+the same steps for the base and sidecar stacks:</p>
+<div class="highlight"><pre><span></span><code>conda-lock<span class="w"> </span>install<span class="w"> </span>--name<span class="w"> </span>tether-deep<span class="w"> </span>deep/conda-lock.yml
+conda<span class="w"> </span>activate<span class="w"> </span>tether-deep
+pip<span class="w"> </span>install<span class="w"> </span>-e<span class="w"> </span>.<span class="w"> </span>--no-deps
+</code></pre></div>
+<p>Verify that the two halves import together:</p>
+<div class="highlight"><pre><span></span><code>python<span class="w"> </span>-c<span class="w"> </span><span class="s2">"import torch, tether.ml.deep.dataset; print(torch.__version__)"</span>
+</code></pre></div>
+<h3 id="gpu-cuda-setup">GPU (CUDA) setup<a class="headerlink" href="#gpu-cuda-setup" title="Permanent link">&para;</a></h3>
+<p>The CUDA build is the <strong>documented, unpinned</strong> path (ADR-0047). The committed
+<code>deep/conda-lock.yml</code> stays CPU-only for reproducible CI. You select a CUDA build at install
+time on a GPU box. The RTX-4060 is the reference GPU floor.</p>
+<p>The channel of the CUDA wheel must match your installed NVIDIA driver. The PyTorch
+<a href="https://pytorch.org/get-started/locally/">Start Locally</a> selector shows which channel to use.
+In the deep environment (or a fresh virtualenv), install a CUDA PyTorch wheel from the PyTorch
+index:</p>
+<div class="highlight"><pre><span></span><code><span class="c1"># cu126 / cu124 / cu128 — pick the channel matching your NVIDIA driver</span>
+pip<span class="w"> </span>install<span class="w"> </span><span class="s2">"torch&gt;=2.2,&lt;3"</span><span class="w"> </span>--index-url<span class="w"> </span>https://download.pytorch.org/whl/cu126
+</code></pre></div>
+<p>The CUDA wheel bundles the CUDA runtime. So you need only an NVIDIA <strong>driver</strong>, and no system
+CUDA toolkit. This install is intentionally outside pin-and-hold. Only the advisory GPU CI leg
+(below) exercises it, never a gating check.</p>
+<h2 id="using-the-classifier">Using the classifier<a class="headerlink" href="#using-the-classifier" title="Permanent link">&para;</a></h2>
+<h3 id="training-and-inference">Training and inference<a class="headerlink" href="#training-and-inference" title="Permanent link">&para;</a></h3>
+<p>The classifier consumes the raw windowed traces (not the ranker's nine-feature vector) as
+fixed-length tensors. Assemble a <code>DeepTraceDataset</code> from a <code>.tether</code> project, train, and score:</p>
+<div class="highlight"><pre><span></span><code><span class="kn">from</span><span class="w"> </span><span class="nn">tether.project.deep_dataset</span><span class="w"> </span><span class="kn">import</span> <span class="n">build_deep_dataset</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">tether.ml.deep.model</span><span class="w"> </span><span class="kn">import</span> <span class="n">predict_proba</span><span class="p">,</span> <span class="n">train_classifier</span>
+
+<span class="c1"># Reuses the ranker's exact labeled set + cold-start weights, joined per molecule_id to the</span>
+<span class="c1"># same analysis-window-sliced traces the engineered features use. Requires /features/table</span>
+<span class="c1"># (run tether.project.features.compute_features first). Read-only over the frozen store.</span>
+<span class="n">dataset</span> <span class="o">=</span> <span class="n">build_deep_dataset</span><span class="p">(</span><span class="n">project</span><span class="p">)</span>          <span class="c1"># intensity_quantity="corrected" by default</span>
+
+<span class="n">trained</span> <span class="o">=</span> <span class="n">train_classifier</span><span class="p">(</span><span class="n">dataset</span><span class="p">)</span>            <span class="c1"># lazily imports torch; needs the deep/ env</span>
+<span class="n">scores</span> <span class="o">=</span> <span class="n">predict_proba</span><span class="p">(</span><span class="n">trained</span><span class="p">,</span> <span class="n">dataset</span><span class="p">)</span>       <span class="c1"># per-molecule accept probability, rows aligned</span>
+</code></pre></div>
+<p><code>build_deep_dataset</code> builds the framework-free substrate (base env). <code>train_classifier</code> and
+<code>predict_proba</code> are the torch consumers (deep env). The returned <code>TrainedDeepClassifier</code> is a
+frozen record carrying the trained model, the per-epoch weighted-loss <code>history</code>, the full
+hyperparameter set, and the <strong>preprocessing provenance</strong> (channels, channel count, model window
+length, normalization, intensity quantity) — the reproducibility stamp (NFR-REPRO).</p>
+<p>That provenance is also a <strong>safety contract</strong>: <code>predict_proba</code> rejects an inference dataset
+whose preprocessing differs from what the model was trained on across <strong>all five</strong> recorded
+fields — channel order, channel count, model window length, normalization, and intensity quantity —
+because a mismatch keeps a compatible tensor <em>shape</em> yet would produce silently invalid scores.
+Pass a bare <code>nn.Module</code> to opt out and own the contract yourself.</p>
+<h4 id="preprocessing-the-never-fabricate-discipline">Preprocessing (the never-fabricate discipline)<a class="headerlink" href="#preprocessing-the-never-fabricate-discipline" title="Permanent link">&para;</a></h4>
+<p>Two substrate defaults matter for correctness (both are registered tunables, retuned to the
+trained model):</p>
+<ul>
+<li><strong><code>per_trace_total</code> normalization</strong> divides donor <strong>and</strong> acceptor by one shared per-trace
+  scale (the max total intensity <code>D + A</code>), preserving their relative magnitude and hence the
+  apparent-FRET ratio <code>E = A/(D + A)</code> — the very signal the classifier learns from. An
+  independent per-channel standardization would rescale the two channels differently and
+  destroy that ratio.</li>
+<li><strong>Windowing</strong> crops a long trace to its leading, information-rich (pre-bleach) frames and
+  zero-pads a short one to <code>window_length</code> (default 500), with a boolean <strong><code>mask</code></strong> marking
+  the real observed frames. Padding is masked, <strong>never zero-filled as real data</strong>, and the
+  LSTM consumes packed sequences so padded frames are excluded — never treated as observations.</li>
+</ul>
+<p>Labels are the shared <strong>binary</strong> accept(1)/reject(0) curation labels. The six-way
+DeepFRET taxonomy awaits the category codec of ADR-0023 and is a later extension.</p>
+<h2 id="why-a-third-isolated-environment">Why a third isolated environment<a class="headerlink" href="#why-a-third-isolated-environment" title="Permanent link">&para;</a></h2>
 <p>PyTorch is heavy and GPU-specific, so putting it in the base lock would bloat every install
 and break the "optional / CPU base unaffected" contract. Tether therefore keeps <strong>three</strong>
 pin-and-held conda stacks fully isolated (ADR-0004, extended by ADR-0047) — never merged:</p>
@@ -1473,11 +2948,11 @@ be merged into the base or sidecar environment, and a re-lock of any stack is a 
 maintainer-approved PR — not a casual bump.</p>
 <p>The split runs through the code, too. The framework-agnostic <strong>dataset substrate</strong>
 (<code>tether.ml.deep.dataset</code>, pure NumPy) lives in the base env and is covered by the default
-3-OS test matrix; <strong>PyTorch is imported lazily, inside functions</strong> in <code>tether.ml.deep.model</code>,
+3-OS test matrix. <strong>PyTorch is imported lazily, inside functions</strong> in <code>tether.ml.deep.model</code>,
 so merely importing the module in the base env pulls no framework. Only calling
 <code>train_classifier</code> / <code>predict_proba</code> needs the <code>deep/</code> stack.</p>
-<h2 id="the-deep-environment">The <code>deep/</code> environment</h2>
-<p><code>deep/environment.yml</code> expresses the constraints; the committed, multi-platform
+<h3 id="the-deep-environment">The <code>deep/</code> environment<a class="headerlink" href="#the-deep-environment" title="Permanent link">&para;</a></h3>
+<p><code>deep/environment.yml</code> expresses the constraints. The committed, multi-platform
 <code>deep/conda-lock.yml</code> pins the exact versions and is the single source of truth (the required
 <code>conda-lock-verify</code> check restores it and never solves fresh). It is <strong>CPU-only and
 cross-platform</strong> (<code>linux-64</code>, <code>osx-64</code>, <code>osx-arm64</code>, <code>win-64</code>):</p>
@@ -1488,78 +2963,14 @@ cross-platform</strong> (<code>linux-64</code>, <code>osx-64</code>, <code>osx-a
   environment stays lean (~200 MB vs ~2 GB for a CUDA build)</li>
 <li><code>numpy&gt;=1.26,&lt;2.2</code>, <code>scipy&gt;=1.13</code>, <code>h5py&gt;=3.11</code> — the empirically verified import footprint
   of the shared substrate (importing <code>tether.ml.deep.dataset</code> runs the <code>tether.ml</code> package
-  init, which pulls the M5 ranker's <code>scipy.spatial.cKDTree</code> and, transitively, the <code>h5py</code>
-  store bridge; scikit-learn / xgboost stay lazy and are not needed here)</li>
+  init, which pulls the ranker's <code>scipy.spatial.cKDTree</code> and, transitively, the <code>h5py</code>
+  project-file bridge). The scikit-learn and xgboost packages stay lazy and are not needed here.</li>
 </ul>
-<h3 id="cpu-setup-local">CPU setup (local)</h3>
-<p>Build the environment from the committed lock — restore it, never solve fresh — then install
-Tether without dependencies (the lock is authoritative), exactly as CONTRIBUTING describes for
-the base and sidecar stacks:</p>
-<pre><code class="language-bash">conda-lock install --name tether-deep deep/conda-lock.yml
-conda activate tether-deep
-pip install -e . --no-deps
-</code></pre>
-<p>Verify the two halves co-import:</p>
-<pre><code class="language-bash">python -c &quot;import torch, tether.ml.deep.dataset; print(torch.__version__)&quot;
-</code></pre>
-<h3 id="gpu-cuda-setup">GPU (CUDA) setup</h3>
-<p>The CUDA build is the <strong>documented, unpinned</strong> path (ADR-0047): the committed
-<code>deep/conda-lock.yml</code> stays CPU-only for reproducible CI, and a CUDA build is selected at
-install time on a GPU box. The RTX-4060 is the reference GPU floor. In the deep environment
-(or a fresh virtualenv), install a CUDA PyTorch wheel from the PyTorch index whose channel
-matches your installed NVIDIA driver (see the PyTorch
-<a href="https://pytorch.org/get-started/locally/">Start Locally</a> selector):</p>
-<pre><code class="language-bash"># cu126 / cu124 / cu128 — pick the channel matching your NVIDIA driver
-pip install &quot;torch&gt;=2.2,&lt;3&quot; --index-url https://download.pytorch.org/whl/cu126
-</code></pre>
-<p>The CUDA wheel bundles the CUDA runtime, so only an NVIDIA <strong>driver</strong> is required — no
-system CUDA toolkit. This install is intentionally outside pin-and-hold; it is only ever
-exercised on the advisory GPU CI leg (below), never on a gating check.</p>
-<h2 id="training-and-inference">Training and inference</h2>
-<p>The classifier consumes the raw windowed traces (not the M5 nine-feature vector) as
-fixed-length tensors. Assemble a <code>DeepTraceDataset</code> from a <code>.tether</code> project, train, and score:</p>
-<pre><code class="language-python">from tether.project.deep_dataset import build_deep_dataset
-from tether.ml.deep.model import predict_proba, train_classifier
-
-# Reuses the M5 ranker's exact labeled set + cold-start weights, joined per molecule_id to the
-# same analysis-window-sliced traces the engineered features use. Requires /features/table
-# (run tether.project.features.compute_features first). Read-only over the frozen store.
-dataset = build_deep_dataset(project)          # intensity_quantity=&quot;corrected&quot; by default
-
-trained = train_classifier(dataset)            # lazily imports torch; needs the deep/ env
-scores = predict_proba(trained, dataset)       # per-molecule accept probability, rows aligned
-</code></pre>
-<p><code>build_deep_dataset</code> builds the framework-free substrate (base env); <code>train_classifier</code> and
-<code>predict_proba</code> are the torch consumers (deep env). The returned <code>TrainedDeepClassifier</code> is a
-frozen record carrying the trained model, the per-epoch weighted-loss <code>history</code>, the full
-hyperparameter set, and the <strong>preprocessing provenance</strong> (channels, channel count, window
-length, normalization, intensity quantity) — the reproducibility stamp (NFR-REPRO).</p>
-<p>That provenance is also a <strong>safety contract</strong>: <code>predict_proba</code> rejects an inference dataset
-whose preprocessing differs from what the model was trained on across <strong>all five</strong> recorded
-fields — channel order, channel count, window length, normalization, and intensity quantity —
-because a mismatch keeps a compatible tensor <em>shape</em> yet would produce silently invalid scores.
-Pass a bare <code>nn.Module</code> to opt out and own the contract yourself.</p>
-<h3 id="preprocessing-the-never-fabricate-discipline">Preprocessing (the never-fabricate discipline)</h3>
-<p>Two substrate defaults matter for correctness (both are PRD §11.2 tunables, retuned to the
-trained model):</p>
-<ul>
-<li><strong><code>per_trace_total</code> normalization</strong> divides donor <strong>and</strong> acceptor by one shared per-trace
-  scale (the max total intensity <code>D + A</code>), preserving their relative magnitude and hence the
-  apparent-FRET ratio <code>E = A/(D + A)</code> — the very signal the classifier learns from. An
-  independent per-channel standardization would rescale the two channels differently and
-  destroy that ratio.</li>
-<li><strong>Windowing</strong> crops a long trace to its leading, information-rich (pre-bleach) frames and
-  zero-pads a short one to <code>window_length</code> (default 500), with a boolean <strong><code>mask</code></strong> marking
-  the real observed frames. Padding is masked, <strong>never zero-filled as real data</strong>, and the
-  LSTM consumes packed sequences so padded frames are excluded — never treated as observations.</li>
-</ul>
-<p>Labels are the shared-store <strong>binary</strong> accept(1)/reject(0) curation labels; the six-way
-DeepFRET taxonomy awaits the M4 category codec (ADR-0023) and is a later extension.</p>
-<h2 id="continuous-integration">Continuous integration</h2>
+<h3 id="continuous-integration">Continuous integration<a class="headerlink" href="#continuous-integration" title="Permanent link">&para;</a></h3>
 <p>The deep add-on is validated by two <strong>non-required</strong> legs, so it never gates a merge and the
 base app stays torch-free. The base 3-OS <code>test</code> matrix deselects the <code>deep</code> marker
-(<code>-m "not large and not sidecar and not deep"</code>), and <code>tests/test_marker_contract.py</code> keeps the
-<code>tests/test_*_deep.py</code> collection glob in lockstep with that marker so a new deep test can
+(<code>-m "not large and not sidecar and not deep and not workstation"</code>), and <a href="https://github.com/bioedca/tether/blob/main/tests/test_marker_contract.py"><code>tests/test_marker_contract.py</code></a> keeps the
+<a href="https://github.com/bioedca/tether/tree/main/tests"><code>tests/test_*_deep.py</code></a> collection glob in lockstep with that marker so a new deep test can
 neither escape these legs nor redden the base matrix.</p>
 <table>
 <thead>
@@ -1574,17 +2985,24 @@ neither escape these legs nor redden the base matrix.</p>
 <tbody>
 <tr>
 <td><strong>CPU smoke</strong></td>
-<td><code>deep.yml</code></td>
+<td><code>deep.yml</code> (<code>deep / smoke</code>)</td>
 <td>pull_request (deep paths), nightly cron, manual</td>
 <td><code>ubuntu-latest</code></td>
-<td>restores <code>deep/conda-lock.yml</code>; trains a tiny CNN/LSTM on synthetic labeled traces and asserts it trains, predicts, and is reproducible on CPU</td>
+<td>restores <code>deep/conda-lock.yml</code>; trains a tiny CNN/LSTM on synthetic labeled traces and asserts it trains, predicts, and is reproducible on CPU; trains the default model on the public PySMACKS labels and checks the frozen numbers and the accuracy floor (below)</td>
+</tr>
+<tr>
+<td><strong>Ranker comparison</strong></td>
+<td><code>deep.yml</code> (<code>deep / ranker</code>)</td>
+<td>after <code>deep / smoke</code></td>
+<td><code>ubuntu-latest</code></td>
+<td>restores the base lock; trains the gradient-boosting quality ranker on the same split and writes both models' scores to the job summary; no limit</td>
 </tr>
 <tr>
 <td><strong>GPU smoke</strong></td>
 <td><code>deep-gpu.yml</code></td>
 <td><code>workflow_dispatch</code> <strong>only</strong></td>
 <td>self-hosted CUDA runner</td>
-<td>installs the documented CUDA wheel at run time and exercises the <code>device="cuda"</code> training + inference path; self-skips off-GPU</td>
+<td>installs the documented CUDA wheel at run time and exercises the <code>device="cuda"</code> training + inference path; the job fails when the runner has no visible CUDA device, so a green run means the GPU tests ran</td>
 </tr>
 </tbody>
 </table>
@@ -1594,12 +3012,36 @@ gates). <code>deep-gpu.yml</code> is <strong>non-required by construction</stron
 therefore can never become a required merge check. To run the GPU leg, dispatch it against a
 self-hosted runner labeled <code>self-hosted</code> + your GPU label (default <code>gpu</code>), choosing the CUDA
 channel (<code>cu126</code> / <code>cu124</code> / <code>cu128</code>) that matches the runner's driver.</p>
-<h2 id="status-and-scope">Status and scope</h2>
-<p>The deep classifier is the M8 add-on; the milestone also carries kinSoftChallenge kinetics
-validation and a classical→deep fine-tuning path as separate PRs. The classifier is optional,
-the base app is unaffected, the schema is untouched (the substrate is read-only over the
-M0-frozen store), and every tunable is registered in PRD §11.2 — the single source of truth.</p>
-<h2 id="references">References</h2>
+<h3 id="reference-on-public-labeled-traces">Reference on public labeled traces<a class="headerlink" href="#reference-on-public-labeled-traces" title="Permanent link">&para;</a></h3>
+<p>Tether ships no trained model, so no reference model exists to compare with. The reference is a
+public labeled set instead (<a href="../../adr/0098-the-pysmacks-labels-are-the-deep-classifier-reference/">ADR-0098</a>,
+#759): the traces file of the PySMACKS tutorial record (Zenodo
+<a href="https://doi.org/10.5281/zenodo.21793247">10.5281/zenodo.21793247</a>, CC0-1.0). A person marked
+frame ranges of 123 traces as <code>FRET</code>, <code>DO</code> (donor only) or <code>AO</code> (acceptor only). Each range is one
+sample: <code>FRET</code> is accept, <code>DO</code> and <code>AO</code> are reject (149 ranges, 52 accept).
+<code>schema/deep_classifier_reference.json</code> holds the split (by trace, 37 of the 123 traces are the
+test part), the training seed, the metric and the floor.</p>
+<p>The nightly <code>deep / smoke</code> job trains the model once, at the default hyperparameters, and checks
+two things:</p>
+<ul>
+<li><strong>Frozen numbers.</strong> The loss of each epoch, the score of each test range and the metrics equal the
+  <a href="https://github.com/bioedca/tether/blob/main/tests/golden/deep/pysmacks_classifier.json">committed golden file</a>
+  within a relative limit measured in ten runs on GitHub runners. A deliberate change runs <code>python scripts/update_deep_golden.py</code> in the deep env
+  (with <code>TETHER_REFERENCE_DOWNLOAD=1</code> when the PySMACKS traces are not cached yet, or it stops
+  with exit 2) and pastes the old/new table, with a <code>Cause:</code> line, in the pull request (the rule of the
+  self-drift suite, ADR-0080).</li>
+<li><strong>Accuracy floor.</strong> The area under the ROC curve on the test part must reach the floor, which
+  sits below the scores of ten training seeds by three standard deviations of those scores. A
+  model that predicts the majority class gets 0.5 and fails it.</li>
+</ul>
+<p>The floor says that the default model learns this one human-labeled distinction on CPU. It is
+not a measure of how well the model sorts other data. <code>deep / ranker</code> puts the scores of the
+quality ranker on the same split beside it, as a report.</p>
+<h2 id="status-and-scope">Status and scope<a class="headerlink" href="#status-and-scope" title="Permanent link">&para;</a></h2>
+<p>The classifier is optional, the base app is unaffected, the schema is untouched (the substrate
+is read-only over the project file, whose layout is frozen), and every tunable is registered in the
+product specification's table of tunables — the single source of truth.</p>
+<h2 id="references">References<a class="headerlink" href="#references" title="Permanent link">&para;</a></h2>
 <p>Verified via <a href="https://consensus.app">Consensus</a> during authoring:</p>
 <ul>
 <li><a id="deepfret"></a><strong>[Thomsen 2020]</strong> Thomsen et al. <a href="https://consensus.app/papers/details/65a1d86b8a7c53ed977c66ce608454c1/?utm_source=claude_code"><em>DeepFRET, a software for rapid and
@@ -1624,7 +3066,7 @@ M0-frozen store), and every tunable is registered in PRD §11.2 — the single s
   assumptions — the LSTM-for-smFRET precedent behind the model's recurrent stage.</li>
 </ul>
 <p>The <a href="https://github.com/bioedca/tether/blob/main/docs/PRD.md">internal product specification</a>
-(§4.1, §7.5, §9 M8, §11.2) and ADR-0047 in the repository carry the full design rationale
+and ADR-0047 in the repository carry the full design rationale
 and the enumerated tunables.</p>
 
 
@@ -1632,6 +3074,11 @@ and the enumerated tunables.</p>
 
 
 
+
+
+
+  
+  
 
 
 
@@ -1664,10 +3111,14 @@ and the enumerated tunables.</p>
       Copyright &copy; 2026 The Tether Authors — GPL-3.0-or-later
     </div>
   
+  <div class="md-copyright__highlight">
+    AI tools draft this documentation.
+    <a href="../../ai-use/">How AI tools are used in Tether</a>
+  </div>
   
     Made with
-    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
-      Material for MkDocs
+    <a href="https://zensical.org/" target="_blank" rel="noopener">
+      Zensical
     </a>
   
 </div>
@@ -1677,7 +3128,7 @@ and the enumerated tunables.</p>
 </footer>
       
     </div>
-    <div class="md-dialog" data-md-component="dialog">
+    <div class="md-dialog" data-md-component="dialog" role="status" aria-atomic="true">
       <div class="md-dialog__inner md-typeset"></div>
     </div>
     
@@ -1685,10 +3136,15 @@ and the enumerated tunables.</p>
     
       
       
-      <script id="__config" type="application/json">{"annotate": null, "base": "../..", "features": ["navigation.top", "content.code.copy", "search.suggest"], "search": "../../assets/javascripts/workers/search.2c215733.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": {"provider": "mike"}}</script>
+      
+      
+        
+        
+      <script id="__config" type="application/json">{"annotate":null,"base":"../..","features":["navigation.top","content.code.copy","search.suggest"],"redirect":null,"search":"../../assets/javascripts/workers/search.719e0d91.min.js","tags":null,"translations":{"clipboard.copied":"Copied to clipboard","clipboard.copy":"Copy to clipboard","clipboard.error":"Could not copy to clipboard","search.result.more.one":"1 more on this page","search.result.more.other":"# more on this page","search.result.none":"No matching documents","search.result.one":"1 matching document","search.result.other":"# matching documents","search.result.placeholder":"Type to start searching","search.result.term.missing":"Missing","select.version":"Select version"},"version":{"provider":"mike"}}</script>
     
     
-      <script src="../../assets/javascripts/bundle.d7400e89.min.js"></script>
+      <script src="../../assets/javascripts/bundle.ef37db6d.min.js"></script>
+      
       
     
   </body>

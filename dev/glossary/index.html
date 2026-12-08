@@ -1,4 +1,6 @@
 
+
+
 <!doctype html>
 <html lang="en" class="no-js">
   <head>
@@ -6,14 +8,16 @@
       <meta charset="utf-8">
       <meta name="viewport" content="width=device-width,initial-scale=1">
       
-        <meta name="description" content="A cross-platform single-molecule FRET desktop suite (Mondragón Lab, Northwestern).">
+        <meta name="description" content="Short definitions of the terms that the Tether documentation uses, in an A to Z list, each with a link to the page that explains it.">
       
       
       
         <link rel="canonical" href="https://bioedca.github.io/tether/dev/glossary/">
       
       
-        <link rel="prev" href="../reference/tether-format/">
+      
+      
+        <link rel="prev" href="../api/gui/">
       
       
         <link rel="next" href="../troubleshooting/">
@@ -22,8 +26,8 @@
         
       
       
-      <link rel="icon" href="../assets/images/favicon.png">
-      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.7.7">
+      <link rel="icon" href="../assets/brand/favicon.svg">
+      <meta name="generator" content="zensical-0.1.4">
     
     
       
@@ -31,28 +35,88 @@
       
     
     
-      <link rel="stylesheet" href="../assets/stylesheets/main.ec1eaa64.min.css">
       
         
-        <link rel="stylesheet" href="../assets/stylesheets/palette.ab4e12ef.min.css">
+      
+      <link rel="stylesheet" href="../assets/stylesheets/classic/main.0006804e.min.css">
+      
+        
+          
+        
+        <link rel="stylesheet" href="../assets/stylesheets/classic/palette.813d4b3f.min.css">
+      
       
       
 
-
-    
-    
-      
-    
-    
-      
-    
-    
-    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
-    
-      
 
     
     
+      
+    
+    
+      
+    
+    
+      <link rel="stylesheet" href="../assets/brand/brand.css">
+    
+      <link rel="stylesheet" href="../stylesheets/site.css">
+    
+    <script>__md_scope=new URL("..",location),__md_scope.pathname.endsWith("/")||(__md_scope=new URL(__md_scope.pathname+"/",location)),__md_hash=e=>[...e].reduce(((e,t)=>(e<<5)-e+t.charCodeAt(0)),0),__md_get=(e,t=localStorage,_=__md_scope)=>JSON.parse(t.getItem(_.pathname+"."+e)),__md_set=(e,t,_=localStorage,a=__md_scope)=>{try{_.setItem(a.pathname+"."+e,JSON.stringify(t))}catch(e){}},document.documentElement.setAttribute("data-platform",navigator.platform)</script>
+    
+      
+
+    
+    
+  
+  <script type="application/ld+json">{
+  "@context": "https://schema.org",
+  "@type": "SoftwareSourceCode",
+  "name": "Tether",
+  "description": "A cross-platform, provenance-first desktop suite for single-molecule FRET (smFRET) analysis: native movie-to-trace extraction, a trace-to-movie round-trip browser, per-condition machine-assisted curation, photophysical corrections, and HMM idealization via an isolated tMAVEN sidecar. Built for the Mondragón Lab, Northwestern University.",
+  "license": "https://spdx.org/licenses/GPL-3.0-or-later",
+  "codeRepository": "https://github.com/bioedca/tether",
+  "identifier": "https://doi.org/10.5281/zenodo.23306397",
+  "keywords": [
+    "single-molecule FRET",
+    "smFRET",
+    "TIRF microscopy",
+    "trace extraction",
+    "HMM idealization",
+    "provenance",
+    "napari",
+    "PySide6"
+  ],
+  "author": [
+    {
+      "@type": "Person",
+      "name": "Eduardo Campos-Chávez",
+      "@id": "https://orcid.org/0000-0002-6416-5408",
+      "givenName": "Eduardo",
+      "familyName": "Campos-Chávez",
+      "affiliation": {
+        "@type": "Organization",
+        "name": "Mondragón Lab, Northwestern University"
+      }
+    },
+    {
+      "@type": "Person",
+      "name": "Alfonso Mondragón",
+      "@id": "https://orcid.org/0000-0002-0423-6323",
+      "givenName": "Alfonso",
+      "familyName": "Mondragón",
+      "affiliation": {
+        "@type": "Organization",
+        "name": "Mondragón Lab, Northwestern University"
+      }
+    },
+    {
+      "@type": "Organization",
+      "name": "The Tether Authors"
+    }
+  ]
+}</script>
+
+
   </head>
   
   
@@ -63,19 +127,16 @@
     
     
     
-    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo">
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="custom" data-md-color-accent="custom">
   
     
     <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
     <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
-    <label class="md-overlay" for="__drawer"></label>
+    <label class="md-overlay" for="__drawer" aria-hidden="true"></label>
     <div data-md-component="skip">
-      
-        
-        <a href="#glossary" class="md-skip">
-          Skip to content
-        </a>
-      
+      <a href="#__skip" class="md-skip">
+        Skip to content
+      </a>
     </div>
     <div data-md-component="announce">
       
@@ -92,15 +153,15 @@
 
 <header class="md-header md-header--shadow" data-md-component="header">
   <nav class="md-header__inner md-grid" aria-label="Header">
-    <a href=".." title="Tether" class="md-header__button md-logo" aria-label="Tether" data-md-component="logo">
+    <a href="./.." title="Tether" class="md-header__button md-logo" aria-label="Tether" data-md-component="logo">
       
-  
-  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+  <img src="../assets/brand/logo.svg" alt="Tether">
 
     </a>
     <label class="md-header__button md-icon" for="__drawer">
       
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+      <span class="md-visually-hidden">Navigation</span>
     </label>
     <div class="md-header__title" data-md-component="header-title">
       <div class="md-header__ellipsis">
@@ -125,7 +186,7 @@
     
     
     
-    <input class="md-option" data-md-color-media="" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_0">
+    <input class="md-option" data-md-color-media="None" data-md-color-scheme="default" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_0">
     
       <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_1" hidden>
         <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a4 4 0 0 0-4 4 4 4 0 0 0 4 4 4 4 0 0 0 4-4 4 4 0 0 0-4-4m0 10a6 6 0 0 1-6-6 6 6 0 0 1 6-6 6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
@@ -135,7 +196,7 @@
     
     
     
-    <input class="md-option" data-md-color-media="" data-md-color-scheme="slate" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_1">
+    <input class="md-option" data-md-color-media="None" data-md-color-scheme="slate" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_1">
     
       <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_0" hidden>
         <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 18c-.89 0-1.74-.2-2.5-.55C11.56 16.5 13 14.42 13 12s-1.44-4.5-3.5-5.45C10.26 6.2 11.11 6 12 6a6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
@@ -155,56 +216,28 @@
         <label class="md-header__button md-icon" for="__search">
           
           <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+          <span class="md-visually-hidden">Search</span>
         </label>
-        <div class="md-search" data-md-component="search" role="dialog">
-  <label class="md-search__overlay" for="__search"></label>
-  <div class="md-search__inner" role="search">
-    <form class="md-search__form" name="search">
-      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
-      <label class="md-search__icon md-icon" for="__search">
-        
-        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
-        
-        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
-      </label>
-      <nav class="md-search__options" aria-label="Search">
-        
-        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
-          
-          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
-        </button>
-      </nav>
-      
-        <div class="md-search__suggest" data-md-component="search-suggest"></div>
-      
-    </form>
-    <div class="md-search__output">
-      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
-        <div class="md-search-result" data-md-component="search-result">
-          <div class="md-search-result__meta">
-            Initializing search
-          </div>
-          <ol class="md-search-result__list" role="presentation"></ol>
-        </div>
-      </div>
-    </div>
-  </div>
+        <div class="md-search" data-md-component="search" role="dialog" aria-label="Search">
+  <button type="button" class="md-search__button">
+    Search
+  </button>
 </div>
       
     
-    
-      <div class="md-header__source">
+    <div class="md-header__source">
+      
         <a href="https://github.com/bioedca/tether" title="Go to repository" class="md-source" data-md-component="source">
   <div class="md-source__icon md-icon">
     
-    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.3.1 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2026 Fonticons, Inc.--><path fill="currentColor" d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
   </div>
   <div class="md-source__repository">
     bioedca/tether
   </div>
 </a>
-      </div>
-    
+      
+    </div>
   </nav>
   
 </header>
@@ -230,10 +263,9 @@
 
 <nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
   <label class="md-nav__title" for="__drawer">
-    <a href=".." title="Tether" class="md-nav__button md-logo" aria-label="Tether" data-md-component="logo">
+    <a href="./.." title="Tether" class="md-nav__button md-logo" aria-label="Tether" data-md-component="logo">
       
-  
-  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+  <img src="../assets/brand/logo.svg" alt="Tether">
 
     </a>
     Tether
@@ -243,7 +275,7 @@
       <a href="https://github.com/bioedca/tether" title="Go to repository" class="md-source" data-md-component="source">
   <div class="md-source__icon md-icon">
     
-    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.3.1 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2026 Fonticons, Inc.--><path fill="currentColor" d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
   </div>
   <div class="md-source__repository">
     bioedca/tether
@@ -257,18 +289,65 @@
       
   
   
+    
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_1" id="__nav_1_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Using Tether
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_1_label" aria-expanded="true">
+            <label class="md-nav__title" for="__nav_1">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Using Tether
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
   
   
     <li class="md-nav__item">
-      <a href=".." class="md-nav__link">
+      <a href="./.." class="md-nav__link">
         
   
   
   <span class="md-ellipsis">
     
   
-    Home
-  
+  Home
 
     
   </span>
@@ -279,9 +358,37 @@
     </li>
   
 
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../pipeline/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
     
-      
-      
+  
+  How Tether works
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
   
   
   
@@ -294,8 +401,7 @@
   <span class="md-ellipsis">
     
   
-    Does Tether fit my data?
-  
+  Does Tether fit my data?
 
     
   </span>
@@ -306,36 +412,10 @@
     </li>
   
 
-    
-      
-      
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../roadmap/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Roadmap
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-    
-      
-      
+                
+              
+                
+                  
   
   
   
@@ -349,18 +429,17 @@
       
         
         
-        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" >
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_4" >
         
           
-          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="0">
+          <label class="md-nav__link" for="__nav_1_4" id="__nav_1_4_label" tabindex="0">
             
   
   
   <span class="md-ellipsis">
     
   
-    Import
-  
+  Getting started
 
     
   </span>
@@ -370,19 +449,453 @@
             <span class="md-nav__icon md-icon"></span>
           </label>
         
-        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
-          <label class="md-nav__title" for="__nav_4">
-            <span class="md-nav__icon md-icon"></span>
-            
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_4_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1_4">
+              <span class="md-nav__icon md-icon"></span>
+              
   
-    Import
-  
+  Getting started
 
-          </label>
-          <ul class="md-nav__list" data-md-scrollfix>
-            
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
               
                 
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../install/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Install Tether
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorial/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Tutorial: your first analysis
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../packaging/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Installers &amp; offline bundle
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_1_5" id="__nav_1_5_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  How-to guides
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_5_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1_5">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  How-to guides
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../how-to/import-movies/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Import movies and set their channels
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../how-to/extract-traces/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Extract traces from a dual-view movie
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../how-to/curate-traces/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Curate traces
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../how-to/apply-corrections/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Correct for leakage and gamma
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../how-to/idealize/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Idealize traces into FRET states
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../how-to/analyze/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Draw a histogram, TDP and dwell plots
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../how-to/export-results/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Export results
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../how-to/share-a-dataset/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Share and deposit a dataset
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../how-to/run-a-recipe/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Run a recipe again with no window
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_6" >
+        
+          
+          <label class="md-nav__link" for="__nav_1_6" id="__nav_1_6_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Import
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_6_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1_6">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Import
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
   
   
   
@@ -395,8 +908,7 @@
   <span class="md-ellipsis">
     
   
-    Legacy Deep-LASI import
-  
+  Legacy Deep-LASI import
 
     
   </span>
@@ -407,17 +919,19 @@
     </li>
   
 
+                
               
-            
-          </ul>
-        </nav>
+            </ul>
+          </nav>
+        
       
     </li>
   
 
-    
-      
-      
+                
+              
+                
+                  
   
   
   
@@ -431,18 +945,17 @@
       
         
         
-        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" >
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_7" >
         
           
-          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="0">
+          <label class="md-nav__link" for="__nav_1_7" id="__nav_1_7_label" tabindex="0">
             
   
   
   <span class="md-ellipsis">
     
   
-    Idealization
-  
+  Idealization
 
     
   </span>
@@ -452,19 +965,19 @@
             <span class="md-nav__icon md-icon"></span>
           </label>
         
-        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
-          <label class="md-nav__title" for="__nav_5">
-            <span class="md-nav__icon md-icon"></span>
-            
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_7_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1_7">
+              <span class="md-nav__icon md-icon"></span>
+              
   
-    Idealization
-  
+  Idealization
 
-          </label>
-          <ul class="md-nav__list" data-md-scrollfix>
-            
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
               
                 
+                  
   
   
   
@@ -477,8 +990,7 @@
   <span class="md-ellipsis">
     
   
-    Standalone-tMAVEN hand-off
-  
+  Standalone-tMAVEN hand-off
 
     
   </span>
@@ -489,17 +1001,19 @@
     </li>
   
 
+                
               
-            
-          </ul>
-        </nav>
+            </ul>
+          </nav>
+        
       
     </li>
   
 
-    
-      
-      
+                
+              
+                
+                  
   
   
   
@@ -513,18 +1027,17 @@
       
         
         
-        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6" >
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_8" >
         
           
-          <label class="md-nav__link" for="__nav_6" id="__nav_6_label" tabindex="0">
+          <label class="md-nav__link" for="__nav_1_8" id="__nav_1_8_label" tabindex="0">
             
   
   
   <span class="md-ellipsis">
     
   
-    Analysis
-  
+  Analysis
 
     
   </span>
@@ -534,19 +1047,19 @@
             <span class="md-nav__icon md-icon"></span>
           </label>
         
-        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_6_label" aria-expanded="false">
-          <label class="md-nav__title" for="__nav_6">
-            <span class="md-nav__icon md-icon"></span>
-            
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_8_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1_8">
+              <span class="md-nav__icon md-icon"></span>
+              
   
-    Analysis
-  
+  Analysis
 
-          </label>
-          <ul class="md-nav__list" data-md-scrollfix>
-            
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
               
                 
+                  
   
   
   
@@ -559,8 +1072,7 @@
   <span class="md-ellipsis">
     
   
-    Seven-plot parity gallery
-  
+  Seven-plot parity gallery
 
     
   </span>
@@ -571,17 +1083,46 @@
     </li>
   
 
+                
               
-            
-          </ul>
-        </nav>
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../analysis/rate-bounds/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Rate constants with error bounds
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
       
     </li>
   
 
-    
-      
-      
+                
+              
+                
+                  
   
   
   
@@ -594,8 +1135,7 @@
   <span class="md-ellipsis">
     
   
-    Validation &amp; benchmarks
-  
+  Validation &amp; benchmarks
 
     
   </span>
@@ -606,9 +1146,10 @@
     </li>
   
 
-    
-      
-      
+                
+              
+                
+                  
   
   
   
@@ -622,18 +1163,17 @@
       
         
         
-        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_8" >
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_10" >
         
           
-          <label class="md-nav__link" for="__nav_8" id="__nav_8_label" tabindex="0">
+          <label class="md-nav__link" for="__nav_1_10" id="__nav_1_10_label" tabindex="0">
             
   
   
   <span class="md-ellipsis">
     
   
-    Machine learning
-  
+  Machine learning
 
     
   </span>
@@ -643,19 +1183,19 @@
             <span class="md-nav__icon md-icon"></span>
           </label>
         
-        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_8_label" aria-expanded="false">
-          <label class="md-nav__title" for="__nav_8">
-            <span class="md-nav__icon md-icon"></span>
-            
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_10_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1_10">
+              <span class="md-nav__icon md-icon"></span>
+              
   
-    Machine learning
-  
+  Machine learning
 
-          </label>
-          <ul class="md-nav__list" data-md-scrollfix>
-            
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
               
                 
+                  
   
   
   
@@ -668,8 +1208,7 @@
   <span class="md-ellipsis">
     
   
-    Deep trace classifier (GPU add-on)
-  
+  Deep trace classifier (GPU add-on)
 
     
   </span>
@@ -680,17 +1219,19 @@
     </li>
   
 
+                
               
-            
-          </ul>
-        </nav>
+            </ul>
+          </nav>
+        
       
     </li>
   
 
-    
-      
-      
+                
+              
+                
+                  
   
   
   
@@ -704,18 +1245,17 @@
       
         
         
-        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_9" >
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_11" >
         
           
-          <label class="md-nav__link" for="__nav_9" id="__nav_9_label" tabindex="0">
+          <label class="md-nav__link" for="__nav_1_11" id="__nav_1_11_label" tabindex="0">
             
   
   
   <span class="md-ellipsis">
     
   
-    Reference
-  
+  Reference
 
     
   </span>
@@ -725,19 +1265,19 @@
             <span class="md-nav__icon md-icon"></span>
           </label>
         
-        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_9_label" aria-expanded="false">
-          <label class="md-nav__title" for="__nav_9">
-            <span class="md-nav__icon md-icon"></span>
-            
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_11_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1_11">
+              <span class="md-nav__icon md-icon"></span>
+              
   
-    Reference
-  
+  Reference
 
-          </label>
-          <ul class="md-nav__list" data-md-scrollfix>
-            
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
               
                 
+                  
   
   
   
@@ -750,8 +1290,7 @@
   <span class="md-ellipsis">
     
   
-    Command line
-  
+  Command line
 
     
   </span>
@@ -762,10 +1301,37 @@
     </li>
   
 
-              
-            
+                
               
                 
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/movie-containers/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Movie containers (TIFF, CZI)
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
   
   
   
@@ -778,8 +1344,7 @@
   <span class="md-ellipsis">
     
   
-    Exports (files, columns, units)
-  
+  Exports (files, columns, units)
 
     
   </span>
@@ -790,10 +1355,10 @@
     </li>
   
 
-              
-            
+                
               
                 
+                  
   
   
   
@@ -806,8 +1371,7 @@
   <span class="md-ellipsis">
     
   
-    Analysis parameters
-  
+  Analysis parameters
 
     
   </span>
@@ -818,10 +1382,10 @@
     </li>
   
 
-              
-            
+                
               
                 
+                  
   
   
   
@@ -834,8 +1398,7 @@
   <span class="md-ellipsis">
     
   
-    Project store (.tether HDF5 schema)
-  
+  Project file format (.tether HDF5 schema)
 
     
   </span>
@@ -846,17 +1409,398 @@
     </li>
   
 
+                
               
-            
-          </ul>
-        </nav>
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/gui-theme/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Application window themes and trace colors
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reproducibility/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Reproducibility & reporting
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
       
     </li>
   
 
+                
+              
+                
+                  
+  
+  
+  
+  
     
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
       
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_12" >
+        
+          
+          <label class="md-nav__link" for="__nav_1_12" id="__nav_1_12_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  API reference
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_12_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1_12">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  API reference
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Overview
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../api/io/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.io
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../api/imaging/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.imaging
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../api/fret/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.fret
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../api/idealize/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.idealize
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../api/ml/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.ml
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../api/analysis/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.analysis
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../api/project/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.project
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../api/services/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.services
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../api/gui/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.gui
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
       
+    </li>
+  
+
+                
+              
+                
+                  
   
   
     
@@ -865,7 +1809,9 @@
   
     <li class="md-nav__item md-nav__item--active">
       
-      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+        <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
       
       
         
@@ -878,8 +1824,7 @@
   <span class="md-ellipsis">
     
   
-    Glossary
-  
+  Glossary
 
     
   </span>
@@ -889,15 +1834,14 @@
           <span class="md-nav__icon md-icon"></span>
         </label>
       
-      <a href="./" class="md-nav__link md-nav__link--active">
+      <a href="././" class="md-nav__link md-nav__link--active">
         
   
   
   <span class="md-ellipsis">
     
   
-    Glossary
-  
+  Glossary
 
     
   </span>
@@ -908,7 +1852,8 @@
       
         
 
-<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+
+<nav class="md-nav md-nav--secondary" aria-label="On this page">
   
   
   
@@ -917,16 +1862,27 @@
   
     <label class="md-nav__title" for="__toc">
       <span class="md-nav__icon md-icon"></span>
-      Table of contents
+      On this page
     </label>
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#all-terms-a-to-z" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        All terms, A to Z
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#fret-efficiency-and-the-correction-factors" class="md-nav__link">
     <span class="md-ellipsis">
-      
+      <span class="md-typeset">
         FRET efficiency and the correction factors
-      
+      </span>
     </span>
   </a>
   
@@ -936,9 +1892,9 @@
           <li class="md-nav__item">
   <a href="#proximity-ratio" class="md-nav__link">
     <span class="md-ellipsis">
-      
+      <span class="md-typeset">
         proximity ratio
-      
+      </span>
     </span>
   </a>
   
@@ -947,9 +1903,9 @@
           <li class="md-nav__item">
   <a href="#apparent-e" class="md-nav__link">
     <span class="md-ellipsis">
-      
+      <span class="md-typeset">
         apparent E
-      
+      </span>
     </span>
   </a>
   
@@ -958,9 +1914,9 @@
           <li class="md-nav__item">
   <a href="#corrected-e-accurate-fret" class="md-nav__link">
     <span class="md-ellipsis">
-      
+      <span class="md-typeset">
         corrected E (accurate FRET)
-      
+      </span>
     </span>
   </a>
   
@@ -969,9 +1925,9 @@
           <li class="md-nav__item">
   <a href="#correction-order" class="md-nav__link">
     <span class="md-ellipsis">
-      
+      <span class="md-typeset">
         correction order
-      
+      </span>
     </span>
   </a>
   
@@ -980,9 +1936,9 @@
           <li class="md-nav__item">
   <a href="#leakage-bleedthrough" class="md-nav__link">
     <span class="md-ellipsis">
-      
+      <span class="md-typeset">
         α (leakage, bleedthrough)
-      
+      </span>
     </span>
   </a>
   
@@ -991,9 +1947,9 @@
           <li class="md-nav__item">
   <a href="#gamma-detection-correction" class="md-nav__link">
     <span class="md-ellipsis">
-      
+      <span class="md-typeset">
         γ (gamma, detection-correction)
-      
+      </span>
     </span>
   </a>
   
@@ -1002,9 +1958,9 @@
           <li class="md-nav__item">
   <a href="#delta-direct-excitation" class="md-nav__link">
     <span class="md-ellipsis">
-      
+      <span class="md-typeset">
         δ (delta, direct excitation)
-      
+      </span>
     </span>
   </a>
   
@@ -1013,9 +1969,9 @@
           <li class="md-nav__item">
   <a href="#correction_method" class="md-nav__link">
     <span class="md-ellipsis">
-      
+      <span class="md-typeset">
         correction_method
-      
+      </span>
     </span>
   </a>
   
@@ -1024,9 +1980,9 @@
           <li class="md-nav__item">
   <a href="#withheld-factor-nan-sentinel" class="md-nav__link">
     <span class="md-ellipsis">
-      
+      <span class="md-typeset">
         withheld factor / NaN sentinel
-      
+      </span>
     </span>
   </a>
   
@@ -1038,23 +1994,23 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#photobleaching-windows-and-curation" class="md-nav__link">
+  <a href="#photobleaching-analysis-windows-and-curation" class="md-nav__link">
     <span class="md-ellipsis">
-      
-        Photobleaching, windows and curation
-      
+      <span class="md-typeset">
+        Photobleaching, analysis windows and curation
+      </span>
     </span>
   </a>
   
-    <nav class="md-nav" aria-label="Photobleaching, windows and curation">
+    <nav class="md-nav" aria-label="Photobleaching, analysis windows and curation">
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
   <a href="#photobleach-frames-first-bleach-frame" class="md-nav__link">
     <span class="md-ellipsis">
-      
+      <span class="md-typeset">
         photobleach frames (first-bleach frame)
-      
+      </span>
     </span>
   </a>
   
@@ -1063,20 +2019,31 @@
           <li class="md-nav__item">
   <a href="#analysis-window" class="md-nav__link">
     <span class="md-ellipsis">
-      
+      <span class="md-typeset">
         analysis window
-      
+      </span>
     </span>
   </a>
   
 </li>
         
           <li class="md-nav__item">
-  <a href="#window-overloaded-four-meanings" class="md-nav__link">
+  <a href="#calibration-window" class="md-nav__link">
     <span class="md-ellipsis">
-      
-        window (overloaded — four meanings)
-      
+      <span class="md-typeset">
+        calibration window
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#window-always-with-a-qualifier" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        window (always with a qualifier)
+      </span>
     </span>
   </a>
   
@@ -1085,9 +2052,9 @@
           <li class="md-nav__item">
   <a href="#curation-label-category-quality-class" class="md-nav__link">
     <span class="md-ellipsis">
-      
+      <span class="md-typeset">
         curation label / category / quality class
-      
+      </span>
     </span>
   </a>
   
@@ -1101,9 +2068,9 @@
         <li class="md-nav__item">
   <a href="#imaging-extraction-and-registration" class="md-nav__link">
     <span class="md-ellipsis">
-      
+      <span class="md-typeset">
         Imaging, extraction and registration
-      
+      </span>
     </span>
   </a>
   
@@ -1113,9 +2080,9 @@
           <li class="md-nav__item">
   <a href="#tirf" class="md-nav__link">
     <span class="md-ellipsis">
-      
+      <span class="md-typeset">
         TIRF
-      
+      </span>
     </span>
   </a>
   
@@ -1124,9 +2091,9 @@
           <li class="md-nav__item">
   <a href="#alex-pie" class="md-nav__link">
     <span class="md-ellipsis">
-      
+      <span class="md-typeset">
         ALEX / PIE
-      
+      </span>
     </span>
   </a>
   
@@ -1135,9 +2102,9 @@
           <li class="md-nav__item">
   <a href="#dual-view" class="md-nav__link">
     <span class="md-ellipsis">
-      
+      <span class="md-typeset">
         dual-view
-      
+      </span>
     </span>
   </a>
   
@@ -1146,9 +2113,20 @@
           <li class="md-nav__item">
   <a href="#aperture" class="md-nav__link">
     <span class="md-ellipsis">
-      
+      <span class="md-typeset">
         aperture
-      
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#background-subtracted-intensity-corrected" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        background-subtracted intensity (<code>corrected</code>)
+      </span>
     </span>
   </a>
   
@@ -1157,9 +2135,20 @@
           <li class="md-nav__item">
   <a href="#donor-anchored-colocalization" class="md-nav__link">
     <span class="md-ellipsis">
-      
+      <span class="md-typeset">
         donor-anchored colocalization
-      
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#partner-in-both-colocalization" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        partner-in-both colocalization
+      </span>
     </span>
   </a>
   
@@ -1168,9 +2157,9 @@
           <li class="md-nav__item">
   <a href="#registration-tmap" class="md-nav__link">
     <span class="md-ellipsis">
-      
-        registration / .tmap
-      
+      <span class="md-typeset">
+        registration / <code>.tmap</code>
+      </span>
     </span>
   </a>
   
@@ -1179,9 +2168,9 @@
           <li class="md-nav__item">
   <a href="#rms-gate-low-confidence-registration" class="md-nav__link">
     <span class="md-ellipsis">
-      
+      <span class="md-typeset">
         RMS gate / low-confidence-registration
-      
+      </span>
     </span>
   </a>
   
@@ -1190,9 +2179,9 @@
           <li class="md-nav__item">
   <a href="#a-trous-starlet-wavelet-mad" class="md-nav__link">
     <span class="md-ellipsis">
-      
+      <span class="md-typeset">
         à trous / starlet wavelet, MAD
-      
+      </span>
     </span>
   </a>
   
@@ -1206,9 +2195,9 @@
         <li class="md-nav__item">
   <a href="#idealization-and-kinetics" class="md-nav__link">
     <span class="md-ellipsis">
-      
+      <span class="md-typeset">
         Idealization and kinetics
-      
+      </span>
     </span>
   </a>
   
@@ -1218,9 +2207,9 @@
           <li class="md-nav__item">
   <a href="#idealization" class="md-nav__link">
     <span class="md-ellipsis">
-      
+      <span class="md-typeset">
         idealization
-      
+      </span>
     </span>
   </a>
   
@@ -1229,9 +2218,9 @@
           <li class="md-nav__item">
   <a href="#vbfret-ebfret-consensus-vb-hmm" class="md-nav__link">
     <span class="md-ellipsis">
-      
+      <span class="md-typeset">
         vbFRET / ebFRET / consensus VB-HMM
-      
+      </span>
     </span>
   </a>
   
@@ -1240,9 +2229,9 @@
           <li class="md-nav__item">
   <a href="#elbo" class="md-nav__link">
     <span class="md-ellipsis">
-      
+      <span class="md-typeset">
         ELBO
-      
+      </span>
     </span>
   </a>
   
@@ -1251,9 +2240,9 @@
           <li class="md-nav__item">
   <a href="#state" class="md-nav__link">
     <span class="md-ellipsis">
-      
+      <span class="md-typeset">
         state
-      
+      </span>
     </span>
   </a>
   
@@ -1262,9 +2251,9 @@
           <li class="md-nav__item">
   <a href="#viterbi-path-state-path" class="md-nav__link">
     <span class="md-ellipsis">
-      
+      <span class="md-typeset">
         Viterbi path / state path
-      
+      </span>
     </span>
   </a>
   
@@ -1273,9 +2262,9 @@
           <li class="md-nav__item">
   <a href="#no_state" class="md-nav__link">
     <span class="md-ellipsis">
-      
-        NO_STATE
-      
+      <span class="md-typeset">
+        <code>NO_STATE</code>
+      </span>
     </span>
   </a>
   
@@ -1284,9 +2273,9 @@
           <li class="md-nav__item">
   <a href="#dwell-time-dwell-time-survival" class="md-nav__link">
     <span class="md-ellipsis">
-      
+      <span class="md-typeset">
         dwell time / dwell-time survival
-      
+      </span>
     </span>
   </a>
   
@@ -1295,9 +2284,9 @@
           <li class="md-nav__item">
   <a href="#tdp-transition-density-plot" class="md-nav__link">
     <span class="md-ellipsis">
-      
+      <span class="md-typeset">
         TDP (transition density plot)
-      
+      </span>
     </span>
   </a>
   
@@ -1306,9 +2295,9 @@
           <li class="md-nav__item">
   <a href="#post-synchronization" class="md-nav__link">
     <span class="md-ellipsis">
-      
+      <span class="md-typeset">
         post-synchronization
-      
+      </span>
     </span>
   </a>
   
@@ -1317,9 +2306,9 @@
           <li class="md-nav__item">
   <a href="#staleness-stale-fresh-live" class="md-nav__link">
     <span class="md-ellipsis">
-      
+      <span class="md-typeset">
         staleness (stale / fresh / live)
-      
+      </span>
     </span>
   </a>
   
@@ -1328,9 +2317,9 @@
           <li class="md-nav__item">
   <a href="#fresh-idealization-gating-curation-filter" class="md-nav__link">
     <span class="md-ellipsis">
-      
+      <span class="md-typeset">
         fresh-idealization gating / curation filter
-      
+      </span>
     </span>
   </a>
   
@@ -1339,9 +2328,9 @@
           <li class="md-nav__item">
   <a href="#precisionk-never-auto-drop" class="md-nav__link">
     <span class="md-ellipsis">
-      
+      <span class="md-typeset">
         precision@k / never-auto-drop
-      
+      </span>
     </span>
   </a>
   
@@ -1350,9 +2339,9 @@
           <li class="md-nav__item">
   <a href="#kinsoftchallenge" class="md-nav__link">
     <span class="md-ellipsis">
-      
+      <span class="md-typeset">
         kinSoftChallenge
-      
+      </span>
     </span>
   </a>
   
@@ -1366,9 +2355,9 @@
         <li class="md-nav__item">
   <a href="#plot-vocabulary-carried-over-from-tmaven" class="md-nav__link">
     <span class="md-ellipsis">
-      
+      <span class="md-typeset">
         Plot vocabulary carried over from tMAVEN
-      
+      </span>
     </span>
   </a>
   
@@ -1378,9 +2367,9 @@
           <li class="md-nav__item">
   <a href="#nd-normalized-nd-raw" class="md-nav__link">
     <span class="md-ellipsis">
-      
+      <span class="md-typeset">
         ND-Normalized / ND-Raw
-      
+      </span>
     </span>
   </a>
   
@@ -1394,9 +2383,9 @@
         <li class="md-nav__item">
   <a href="#files-and-formats" class="md-nav__link">
     <span class="md-ellipsis">
-      
+      <span class="md-typeset">
         Files and formats
-      
+      </span>
     </span>
   </a>
   
@@ -1406,9 +2395,9 @@
           <li class="md-nav__item">
   <a href="#molecule-vs-trace" class="md-nav__link">
     <span class="md-ellipsis">
-      
+      <span class="md-typeset">
         molecule vs trace
-      
+      </span>
     </span>
   </a>
   
@@ -1417,9 +2406,9 @@
           <li class="md-nav__item">
   <a href="#condition" class="md-nav__link">
     <span class="md-ellipsis">
-      
+      <span class="md-typeset">
         condition
-      
+      </span>
     </span>
   </a>
   
@@ -1428,9 +2417,9 @@
           <li class="md-nav__item">
   <a href="#tirfdata-mcos-refs" class="md-nav__link">
     <span class="md-ellipsis">
-      
-        TIRFdata / MCOS / #refs#
-      
+      <span class="md-typeset">
+        <code>TIRFdata</code> / MCOS / <code>#refs#</code>
+      </span>
     </span>
   </a>
   
@@ -1439,9 +2428,9 @@
           <li class="md-nav__item">
   <a href="#tmap-tdat" class="md-nav__link">
     <span class="md-ellipsis">
-      
-        .tmap / .tdat
-      
+      <span class="md-typeset">
+        <code>.tmap</code> / <code>.tdat</code>
+      </span>
     </span>
   </a>
   
@@ -1450,9 +2439,9 @@
           <li class="md-nav__item">
   <a href="#smd" class="md-nav__link">
     <span class="md-ellipsis">
-      
+      <span class="md-typeset">
         SMD
-      
+      </span>
     </span>
   </a>
   
@@ -1461,9 +2450,31 @@
           <li class="md-nav__item">
   <a href="#tether-project" class="md-nav__link">
     <span class="md-ellipsis">
-      
-        .tether project
-      
+      <span class="md-typeset">
+        <code>.tether</code> project
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#trace-generation" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        trace generation
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#provenance-file" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        provenance file
+      </span>
     </span>
   </a>
   
@@ -1472,9 +2483,9 @@
           <li class="md-nav__item">
   <a href="#analysis-only-import" class="md-nav__link">
     <span class="md-ellipsis">
-      
+      <span class="md-typeset">
         analysis-only import
-      
+      </span>
     </span>
   </a>
   
@@ -1488,9 +2499,9 @@
         <li class="md-nav__item">
   <a href="#running-tether" class="md-nav__link">
     <span class="md-ellipsis">
-      
+      <span class="md-typeset">
         Running Tether
-      
+      </span>
     </span>
   </a>
   
@@ -1500,9 +2511,9 @@
           <li class="md-nav__item">
   <a href="#sidecar" class="md-nav__link">
     <span class="md-ellipsis">
-      
+      <span class="md-typeset">
         sidecar
-      
+      </span>
     </span>
   </a>
   
@@ -1511,9 +2522,9 @@
           <li class="md-nav__item">
   <a href="#transient-vs-deterministic-sidecar-failure" class="md-nav__link">
     <span class="md-ellipsis">
-      
+      <span class="md-typeset">
         transient vs deterministic sidecar failure
-      
+      </span>
     </span>
   </a>
   
@@ -1522,9 +2533,9 @@
           <li class="md-nav__item">
   <a href="#stage-status-batch" class="md-nav__link">
     <span class="md-ellipsis">
-      
+      <span class="md-typeset">
         stage status (batch)
-      
+      </span>
     </span>
   </a>
   
@@ -1533,9 +2544,9 @@
           <li class="md-nav__item">
   <a href="#write-lock-stale-lock" class="md-nav__link">
     <span class="md-ellipsis">
-      
+      <span class="md-typeset">
         write lock / stale lock
-      
+      </span>
     </span>
   </a>
   
@@ -1544,9 +2555,9 @@
           <li class="md-nav__item">
   <a href="#schema_version" class="md-nav__link">
     <span class="md-ellipsis">
-      
+      <span class="md-typeset">
         schema_version
-      
+      </span>
     </span>
   </a>
   
@@ -1560,9 +2571,9 @@
         <li class="md-nav__item">
   <a href="#related-pages" class="md-nav__link">
     <span class="md-ellipsis">
-      
+      <span class="md-typeset">
         Related pages
-      
+      </span>
     </span>
   </a>
   
@@ -1575,9 +2586,10 @@
     </li>
   
 
-    
-      
-      
+                
+              
+                
+                  
   
   
   
@@ -1590,8 +2602,7 @@
   <span class="md-ellipsis">
     
   
-    Troubleshooting
-  
+  Troubleshooting
 
     
   </span>
@@ -1599,6 +2610,42 @@
   
 
       </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../citing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Citing
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
     </li>
   
 
@@ -1618,18 +2665,17 @@
       
         
         
-        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_12" >
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" >
         
           
-          <label class="md-nav__link" for="__nav_12" id="__nav_12_label" tabindex="0">
+          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="0">
             
   
   
   <span class="md-ellipsis">
     
   
-    Packaging
-  
+  Project &amp; maintainers
 
     
   </span>
@@ -1639,33 +2685,32 @@
             <span class="md-nav__icon md-icon"></span>
           </label>
         
-        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_12_label" aria-expanded="false">
-          <label class="md-nav__title" for="__nav_12">
-            <span class="md-nav__icon md-icon"></span>
-            
+        
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_2">
+              <span class="md-nav__icon md-icon"></span>
+              
   
-    Packaging
-  
+  Project &amp; maintainers
 
-          </label>
-          <ul class="md-nav__list" data-md-scrollfix>
-            
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
               
                 
+                  
   
   
   
   
     <li class="md-nav__item">
-      <a href="../packaging/" class="md-nav__link">
+      <a href="../roadmap/" class="md-nav__link">
         
   
   
   <span class="md-ellipsis">
     
   
-    Installers &amp; offline bundle
-  
+  Roadmap
 
     
   </span>
@@ -1676,72 +2721,10 @@
     </li>
   
 
-              
-            
+                
               
                 
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../release/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Releasing (signed installers)
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-          </ul>
-        </nav>
-      
-    </li>
-  
-
-    
-      
-      
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../adr/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Architecture decisions
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-    
-      
-      
+                  
   
   
   
@@ -1754,8 +2737,7 @@
   <span class="md-ellipsis">
     
   
-    Stability policy
-  
+  Stability policy
 
     
   </span>
@@ -1766,9 +2748,10 @@
     </li>
   
 
-    
-      
-      
+                
+              
+                
+                  
   
   
   
@@ -1781,8 +2764,7 @@
   <span class="md-ellipsis">
     
   
-    Privacy policy
-  
+  Privacy policy
 
     
   </span>
@@ -1790,6 +2772,393 @@
   
 
       </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../brand/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Brand
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../maintainers/site-design/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Design of the documentation site
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ai-use/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  How AI tools are used
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../maintainers/architecture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Architecture overview
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../adr/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Architecture decisions
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../release/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Releasing (tag-driven pipeline)
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../maintainers/building-installers/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Building the installers
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../maintainers/standalone-tmaven-cross-os-record/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Standalone-tMAVEN cross-OS record
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../maintainers/workstation-runner/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Running the private-data checks
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../maintainers/merge-queue/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  The merge queue
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../maintainers/mutation-testing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Reading the mutation report
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../maintainers/writing-style/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Writing style for documentation
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../maintainers/docstring-style/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Writing docstrings
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../maintainers/ai-use-policy/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  AI-use policy for documentation
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
     </li>
   
 
@@ -1804,10 +3173,12 @@
               
               <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
                 <div class="md-sidebar__scrollwrap">
+                  
                   <div class="md-sidebar__inner">
                     
 
-<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+
+<nav class="md-nav md-nav--secondary" aria-label="On this page">
   
   
   
@@ -1816,16 +3187,27 @@
   
     <label class="md-nav__title" for="__toc">
       <span class="md-nav__icon md-icon"></span>
-      Table of contents
+      On this page
     </label>
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#all-terms-a-to-z" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        All terms, A to Z
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#fret-efficiency-and-the-correction-factors" class="md-nav__link">
     <span class="md-ellipsis">
-      
+      <span class="md-typeset">
         FRET efficiency and the correction factors
-      
+      </span>
     </span>
   </a>
   
@@ -1835,9 +3217,9 @@
           <li class="md-nav__item">
   <a href="#proximity-ratio" class="md-nav__link">
     <span class="md-ellipsis">
-      
+      <span class="md-typeset">
         proximity ratio
-      
+      </span>
     </span>
   </a>
   
@@ -1846,9 +3228,9 @@
           <li class="md-nav__item">
   <a href="#apparent-e" class="md-nav__link">
     <span class="md-ellipsis">
-      
+      <span class="md-typeset">
         apparent E
-      
+      </span>
     </span>
   </a>
   
@@ -1857,9 +3239,9 @@
           <li class="md-nav__item">
   <a href="#corrected-e-accurate-fret" class="md-nav__link">
     <span class="md-ellipsis">
-      
+      <span class="md-typeset">
         corrected E (accurate FRET)
-      
+      </span>
     </span>
   </a>
   
@@ -1868,9 +3250,9 @@
           <li class="md-nav__item">
   <a href="#correction-order" class="md-nav__link">
     <span class="md-ellipsis">
-      
+      <span class="md-typeset">
         correction order
-      
+      </span>
     </span>
   </a>
   
@@ -1879,9 +3261,9 @@
           <li class="md-nav__item">
   <a href="#leakage-bleedthrough" class="md-nav__link">
     <span class="md-ellipsis">
-      
+      <span class="md-typeset">
         α (leakage, bleedthrough)
-      
+      </span>
     </span>
   </a>
   
@@ -1890,9 +3272,9 @@
           <li class="md-nav__item">
   <a href="#gamma-detection-correction" class="md-nav__link">
     <span class="md-ellipsis">
-      
+      <span class="md-typeset">
         γ (gamma, detection-correction)
-      
+      </span>
     </span>
   </a>
   
@@ -1901,9 +3283,9 @@
           <li class="md-nav__item">
   <a href="#delta-direct-excitation" class="md-nav__link">
     <span class="md-ellipsis">
-      
+      <span class="md-typeset">
         δ (delta, direct excitation)
-      
+      </span>
     </span>
   </a>
   
@@ -1912,9 +3294,9 @@
           <li class="md-nav__item">
   <a href="#correction_method" class="md-nav__link">
     <span class="md-ellipsis">
-      
+      <span class="md-typeset">
         correction_method
-      
+      </span>
     </span>
   </a>
   
@@ -1923,9 +3305,9 @@
           <li class="md-nav__item">
   <a href="#withheld-factor-nan-sentinel" class="md-nav__link">
     <span class="md-ellipsis">
-      
+      <span class="md-typeset">
         withheld factor / NaN sentinel
-      
+      </span>
     </span>
   </a>
   
@@ -1937,23 +3319,23 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#photobleaching-windows-and-curation" class="md-nav__link">
+  <a href="#photobleaching-analysis-windows-and-curation" class="md-nav__link">
     <span class="md-ellipsis">
-      
-        Photobleaching, windows and curation
-      
+      <span class="md-typeset">
+        Photobleaching, analysis windows and curation
+      </span>
     </span>
   </a>
   
-    <nav class="md-nav" aria-label="Photobleaching, windows and curation">
+    <nav class="md-nav" aria-label="Photobleaching, analysis windows and curation">
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
   <a href="#photobleach-frames-first-bleach-frame" class="md-nav__link">
     <span class="md-ellipsis">
-      
+      <span class="md-typeset">
         photobleach frames (first-bleach frame)
-      
+      </span>
     </span>
   </a>
   
@@ -1962,20 +3344,31 @@
           <li class="md-nav__item">
   <a href="#analysis-window" class="md-nav__link">
     <span class="md-ellipsis">
-      
+      <span class="md-typeset">
         analysis window
-      
+      </span>
     </span>
   </a>
   
 </li>
         
           <li class="md-nav__item">
-  <a href="#window-overloaded-four-meanings" class="md-nav__link">
+  <a href="#calibration-window" class="md-nav__link">
     <span class="md-ellipsis">
-      
-        window (overloaded — four meanings)
-      
+      <span class="md-typeset">
+        calibration window
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#window-always-with-a-qualifier" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        window (always with a qualifier)
+      </span>
     </span>
   </a>
   
@@ -1984,9 +3377,9 @@
           <li class="md-nav__item">
   <a href="#curation-label-category-quality-class" class="md-nav__link">
     <span class="md-ellipsis">
-      
+      <span class="md-typeset">
         curation label / category / quality class
-      
+      </span>
     </span>
   </a>
   
@@ -2000,9 +3393,9 @@
         <li class="md-nav__item">
   <a href="#imaging-extraction-and-registration" class="md-nav__link">
     <span class="md-ellipsis">
-      
+      <span class="md-typeset">
         Imaging, extraction and registration
-      
+      </span>
     </span>
   </a>
   
@@ -2012,9 +3405,9 @@
           <li class="md-nav__item">
   <a href="#tirf" class="md-nav__link">
     <span class="md-ellipsis">
-      
+      <span class="md-typeset">
         TIRF
-      
+      </span>
     </span>
   </a>
   
@@ -2023,9 +3416,9 @@
           <li class="md-nav__item">
   <a href="#alex-pie" class="md-nav__link">
     <span class="md-ellipsis">
-      
+      <span class="md-typeset">
         ALEX / PIE
-      
+      </span>
     </span>
   </a>
   
@@ -2034,9 +3427,9 @@
           <li class="md-nav__item">
   <a href="#dual-view" class="md-nav__link">
     <span class="md-ellipsis">
-      
+      <span class="md-typeset">
         dual-view
-      
+      </span>
     </span>
   </a>
   
@@ -2045,9 +3438,20 @@
           <li class="md-nav__item">
   <a href="#aperture" class="md-nav__link">
     <span class="md-ellipsis">
-      
+      <span class="md-typeset">
         aperture
-      
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#background-subtracted-intensity-corrected" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        background-subtracted intensity (<code>corrected</code>)
+      </span>
     </span>
   </a>
   
@@ -2056,9 +3460,20 @@
           <li class="md-nav__item">
   <a href="#donor-anchored-colocalization" class="md-nav__link">
     <span class="md-ellipsis">
-      
+      <span class="md-typeset">
         donor-anchored colocalization
-      
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#partner-in-both-colocalization" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        partner-in-both colocalization
+      </span>
     </span>
   </a>
   
@@ -2067,9 +3482,9 @@
           <li class="md-nav__item">
   <a href="#registration-tmap" class="md-nav__link">
     <span class="md-ellipsis">
-      
-        registration / .tmap
-      
+      <span class="md-typeset">
+        registration / <code>.tmap</code>
+      </span>
     </span>
   </a>
   
@@ -2078,9 +3493,9 @@
           <li class="md-nav__item">
   <a href="#rms-gate-low-confidence-registration" class="md-nav__link">
     <span class="md-ellipsis">
-      
+      <span class="md-typeset">
         RMS gate / low-confidence-registration
-      
+      </span>
     </span>
   </a>
   
@@ -2089,9 +3504,9 @@
           <li class="md-nav__item">
   <a href="#a-trous-starlet-wavelet-mad" class="md-nav__link">
     <span class="md-ellipsis">
-      
+      <span class="md-typeset">
         à trous / starlet wavelet, MAD
-      
+      </span>
     </span>
   </a>
   
@@ -2105,9 +3520,9 @@
         <li class="md-nav__item">
   <a href="#idealization-and-kinetics" class="md-nav__link">
     <span class="md-ellipsis">
-      
+      <span class="md-typeset">
         Idealization and kinetics
-      
+      </span>
     </span>
   </a>
   
@@ -2117,9 +3532,9 @@
           <li class="md-nav__item">
   <a href="#idealization" class="md-nav__link">
     <span class="md-ellipsis">
-      
+      <span class="md-typeset">
         idealization
-      
+      </span>
     </span>
   </a>
   
@@ -2128,9 +3543,9 @@
           <li class="md-nav__item">
   <a href="#vbfret-ebfret-consensus-vb-hmm" class="md-nav__link">
     <span class="md-ellipsis">
-      
+      <span class="md-typeset">
         vbFRET / ebFRET / consensus VB-HMM
-      
+      </span>
     </span>
   </a>
   
@@ -2139,9 +3554,9 @@
           <li class="md-nav__item">
   <a href="#elbo" class="md-nav__link">
     <span class="md-ellipsis">
-      
+      <span class="md-typeset">
         ELBO
-      
+      </span>
     </span>
   </a>
   
@@ -2150,9 +3565,9 @@
           <li class="md-nav__item">
   <a href="#state" class="md-nav__link">
     <span class="md-ellipsis">
-      
+      <span class="md-typeset">
         state
-      
+      </span>
     </span>
   </a>
   
@@ -2161,9 +3576,9 @@
           <li class="md-nav__item">
   <a href="#viterbi-path-state-path" class="md-nav__link">
     <span class="md-ellipsis">
-      
+      <span class="md-typeset">
         Viterbi path / state path
-      
+      </span>
     </span>
   </a>
   
@@ -2172,9 +3587,9 @@
           <li class="md-nav__item">
   <a href="#no_state" class="md-nav__link">
     <span class="md-ellipsis">
-      
-        NO_STATE
-      
+      <span class="md-typeset">
+        <code>NO_STATE</code>
+      </span>
     </span>
   </a>
   
@@ -2183,9 +3598,9 @@
           <li class="md-nav__item">
   <a href="#dwell-time-dwell-time-survival" class="md-nav__link">
     <span class="md-ellipsis">
-      
+      <span class="md-typeset">
         dwell time / dwell-time survival
-      
+      </span>
     </span>
   </a>
   
@@ -2194,9 +3609,9 @@
           <li class="md-nav__item">
   <a href="#tdp-transition-density-plot" class="md-nav__link">
     <span class="md-ellipsis">
-      
+      <span class="md-typeset">
         TDP (transition density plot)
-      
+      </span>
     </span>
   </a>
   
@@ -2205,9 +3620,9 @@
           <li class="md-nav__item">
   <a href="#post-synchronization" class="md-nav__link">
     <span class="md-ellipsis">
-      
+      <span class="md-typeset">
         post-synchronization
-      
+      </span>
     </span>
   </a>
   
@@ -2216,9 +3631,9 @@
           <li class="md-nav__item">
   <a href="#staleness-stale-fresh-live" class="md-nav__link">
     <span class="md-ellipsis">
-      
+      <span class="md-typeset">
         staleness (stale / fresh / live)
-      
+      </span>
     </span>
   </a>
   
@@ -2227,9 +3642,9 @@
           <li class="md-nav__item">
   <a href="#fresh-idealization-gating-curation-filter" class="md-nav__link">
     <span class="md-ellipsis">
-      
+      <span class="md-typeset">
         fresh-idealization gating / curation filter
-      
+      </span>
     </span>
   </a>
   
@@ -2238,9 +3653,9 @@
           <li class="md-nav__item">
   <a href="#precisionk-never-auto-drop" class="md-nav__link">
     <span class="md-ellipsis">
-      
+      <span class="md-typeset">
         precision@k / never-auto-drop
-      
+      </span>
     </span>
   </a>
   
@@ -2249,9 +3664,9 @@
           <li class="md-nav__item">
   <a href="#kinsoftchallenge" class="md-nav__link">
     <span class="md-ellipsis">
-      
+      <span class="md-typeset">
         kinSoftChallenge
-      
+      </span>
     </span>
   </a>
   
@@ -2265,9 +3680,9 @@
         <li class="md-nav__item">
   <a href="#plot-vocabulary-carried-over-from-tmaven" class="md-nav__link">
     <span class="md-ellipsis">
-      
+      <span class="md-typeset">
         Plot vocabulary carried over from tMAVEN
-      
+      </span>
     </span>
   </a>
   
@@ -2277,9 +3692,9 @@
           <li class="md-nav__item">
   <a href="#nd-normalized-nd-raw" class="md-nav__link">
     <span class="md-ellipsis">
-      
+      <span class="md-typeset">
         ND-Normalized / ND-Raw
-      
+      </span>
     </span>
   </a>
   
@@ -2293,9 +3708,9 @@
         <li class="md-nav__item">
   <a href="#files-and-formats" class="md-nav__link">
     <span class="md-ellipsis">
-      
+      <span class="md-typeset">
         Files and formats
-      
+      </span>
     </span>
   </a>
   
@@ -2305,9 +3720,9 @@
           <li class="md-nav__item">
   <a href="#molecule-vs-trace" class="md-nav__link">
     <span class="md-ellipsis">
-      
+      <span class="md-typeset">
         molecule vs trace
-      
+      </span>
     </span>
   </a>
   
@@ -2316,9 +3731,9 @@
           <li class="md-nav__item">
   <a href="#condition" class="md-nav__link">
     <span class="md-ellipsis">
-      
+      <span class="md-typeset">
         condition
-      
+      </span>
     </span>
   </a>
   
@@ -2327,9 +3742,9 @@
           <li class="md-nav__item">
   <a href="#tirfdata-mcos-refs" class="md-nav__link">
     <span class="md-ellipsis">
-      
-        TIRFdata / MCOS / #refs#
-      
+      <span class="md-typeset">
+        <code>TIRFdata</code> / MCOS / <code>#refs#</code>
+      </span>
     </span>
   </a>
   
@@ -2338,9 +3753,9 @@
           <li class="md-nav__item">
   <a href="#tmap-tdat" class="md-nav__link">
     <span class="md-ellipsis">
-      
-        .tmap / .tdat
-      
+      <span class="md-typeset">
+        <code>.tmap</code> / <code>.tdat</code>
+      </span>
     </span>
   </a>
   
@@ -2349,9 +3764,9 @@
           <li class="md-nav__item">
   <a href="#smd" class="md-nav__link">
     <span class="md-ellipsis">
-      
+      <span class="md-typeset">
         SMD
-      
+      </span>
     </span>
   </a>
   
@@ -2360,9 +3775,31 @@
           <li class="md-nav__item">
   <a href="#tether-project" class="md-nav__link">
     <span class="md-ellipsis">
-      
-        .tether project
-      
+      <span class="md-typeset">
+        <code>.tether</code> project
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#trace-generation" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        trace generation
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#provenance-file" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        provenance file
+      </span>
     </span>
   </a>
   
@@ -2371,9 +3808,9 @@
           <li class="md-nav__item">
   <a href="#analysis-only-import" class="md-nav__link">
     <span class="md-ellipsis">
-      
+      <span class="md-typeset">
         analysis-only import
-      
+      </span>
     </span>
   </a>
   
@@ -2387,9 +3824,9 @@
         <li class="md-nav__item">
   <a href="#running-tether" class="md-nav__link">
     <span class="md-ellipsis">
-      
+      <span class="md-typeset">
         Running Tether
-      
+      </span>
     </span>
   </a>
   
@@ -2399,9 +3836,9 @@
           <li class="md-nav__item">
   <a href="#sidecar" class="md-nav__link">
     <span class="md-ellipsis">
-      
+      <span class="md-typeset">
         sidecar
-      
+      </span>
     </span>
   </a>
   
@@ -2410,9 +3847,9 @@
           <li class="md-nav__item">
   <a href="#transient-vs-deterministic-sidecar-failure" class="md-nav__link">
     <span class="md-ellipsis">
-      
+      <span class="md-typeset">
         transient vs deterministic sidecar failure
-      
+      </span>
     </span>
   </a>
   
@@ -2421,9 +3858,9 @@
           <li class="md-nav__item">
   <a href="#stage-status-batch" class="md-nav__link">
     <span class="md-ellipsis">
-      
+      <span class="md-typeset">
         stage status (batch)
-      
+      </span>
     </span>
   </a>
   
@@ -2432,9 +3869,9 @@
           <li class="md-nav__item">
   <a href="#write-lock-stale-lock" class="md-nav__link">
     <span class="md-ellipsis">
-      
+      <span class="md-typeset">
         write lock / stale lock
-      
+      </span>
     </span>
   </a>
   
@@ -2443,9 +3880,9 @@
           <li class="md-nav__item">
   <a href="#schema_version" class="md-nav__link">
     <span class="md-ellipsis">
-      
+      <span class="md-typeset">
         schema_version
-      
+      </span>
     </span>
   </a>
   
@@ -2459,9 +3896,9 @@
         <li class="md-nav__item">
   <a href="#related-pages" class="md-nav__link">
     <span class="md-ellipsis">
-      
+      <span class="md-typeset">
         Related pages
-      
+      </span>
     </span>
   </a>
   
@@ -2479,114 +3916,140 @@
             <div class="md-content" data-md-component="content">
               
               <article class="md-content__inner md-typeset">
+                <a id="__skip" tabindex="-1"></a>
                 
                   
 
-
   
   
 
 
-<h1 id="glossary">Glossary</h1>
-<p><strong>Who this page is for.</strong> A bench scientist or new contributor reading the rest of this
-site and hitting a term — <code>apparent E</code>, <code>NO_STATE</code>, <code>ND-Normalized</code>, a Viterbi path, α/γ/δ,
-<code>TIRFdata</code> — that the surrounding page assumes you already know. Every entry below defines
-the term <strong>as this codebase uses it</strong>, names the module or constant that pins it, and links
-to the page that goes deeper. Where Tether's usage differs from generic smFRET usage, the
-entry says so explicitly — those divergences are the ones that cost you a dataset.</p>
-<p>Terms are grouped by the stage of the pipeline they belong to. If something went wrong
-rather than merely reading oddly, start at <a href="../troubleshooting/">Troubleshooting</a>.</p>
-<hr />
-<h2 id="fret-efficiency-and-the-correction-factors">FRET efficiency and the correction factors</h2>
-<h3 id="proximity-ratio">proximity ratio</h3>
-<p><code>A / (D + A)</code> — acceptor intensity over total intensity, computed frame by frame with no
-photophysical correction applied. In Tether this is a synonym for <a href="#apparent-e">apparent E</a>;
-there is exactly one implementation
-(<a href="https://doi.org/10.1016/j.bpj.2010.04.063">McCann 2010</a>).</p>
-<h3 id="apparent-e">apparent E</h3>
-<p><code>tether.fret.efficiency.apparent_fret(donor, acceptor)</code>. Defined <em>literally</em> as
-<code>corrected_fret(..., alpha=0.0, gamma=1.0)</code> so the two cannot drift apart. Three Tether
-specifics worth knowing:</p>
+<h1 id="glossary">Glossary<a class="headerlink" href="#glossary" title="Permanent link">&para;</a></h1>
+<p><strong>Who this page is for.</strong> A lab scientist who reads a Tether page and finds a term that the
+page does not define. You want the meaning of the term in Tether, in one or two sentences. The
+page assumes that you know the basics of single-molecule FRET.</p>
+<p>Each entry starts with a definition. Where Tether's meaning is different from the usual smFRET
+meaning, the definition says so. The last lines of an entry link to the page that explains the
+term, and name the source module or constant for contributors. If something went wrong, start
+at <a href="../troubleshooting/">Troubleshooting</a>.</p>
+<h2 id="all-terms-a-to-z">All terms, A to Z<a class="headerlink" href="#all-terms-a-to-z" title="Permanent link">&para;</a></h2>
+<p>The list also gives other names of a term. Each link goes to the entry that defines it. After
+the list, the entries are grouped by the stage of the pipeline.</p>
 <ul>
-<li>It is <strong>not clipped to <code>[0, 1]</code></strong> — a corrected value slightly outside that range on a
-  noisy frame is a real fluctuation, and hiding it would be a silent distortion.</li>
-<li>A zero denominator yields <strong>NaN</strong>, drawn as a gap, never <code>0</code>.</li>
-<li><strong>Every population plot is always apparent E</strong>, even after a successful correction:
-  <code>tether.analysis.histogram</code> and <code>tether.analysis.cloud</code> call <code>apparent_fret</code>
-  unconditionally, and the GUI axis label is the literal string <code>"apparent E"</code>
-  (<code>tether.gui.histogram_dock</code>, <code>tether.gui.trace_dock</code>). To find out whether corrections
-  actually succeeded you must read <code>/settings/correction</code>, not the plot — see
-  <a href="#correction_method">correction_method</a>.</li>
+<li><strong>A:</strong> <a href="#a-trous-starlet-wavelet-mad">à trous / starlet wavelet, MAD</a> ·
+  <a href="#corrected-e-accurate-fret">accurate FRET</a> · <a href="#alex-pie">ALEX / PIE</a> ·
+  <a href="#leakage-bleedthrough">α, alpha (leakage)</a> · <a href="#analysis-window">analysis window</a> ·
+  <a href="#analysis-only-import">analysis-only import</a> · <a href="#aperture">aperture</a> ·
+  <a href="#apparent-e">apparent E</a></li>
+<li><strong>B:</strong> <a href="#background-subtracted-intensity-corrected">background-subtracted intensity</a> ·
+  <a href="#leakage-bleedthrough">bleedthrough</a></li>
+<li><strong>C:</strong> <a href="#calibration-window">calibration window</a> ·
+  <a href="#curation-label-category-quality-class">category</a> · <a href="#condition">condition</a> ·
+  <a href="#vbfret-ebfret-consensus-vb-hmm">consensus VB-HMM</a> · <a href="#corrected-e-accurate-fret">corrected E</a> ·
+  <a href="#corrected-e-accurate-fret">corrected FRET</a> · <a href="#correction-order">correction order</a> ·
+  <a href="#correction_method">correction_method</a> · <a href="#fresh-idealization-gating-curation-filter">curation filter</a> ·
+  <a href="#curation-label-category-quality-class">curation label</a></li>
+<li><strong>D:</strong> <a href="#delta-direct-excitation">δ, delta (direct excitation)</a> ·
+  <a href="#transient-vs-deterministic-sidecar-failure">deterministic sidecar failure</a> ·
+  <a href="#donor-anchored-colocalization">donor-anchored colocalization</a> · <a href="#dual-view">dual-view</a> ·
+  <a href="#dwell-time-dwell-time-survival">dwell time / dwell-time survival</a></li>
+<li><strong>E:</strong> <a href="#vbfret-ebfret-consensus-vb-hmm">ebFRET</a> · <a href="#elbo">ELBO</a></li>
+<li><strong>F:</strong> <a href="#photobleach-frames-first-bleach-frame">first-bleach frame</a> ·
+  <a href="#fresh-idealization-gating-curation-filter">fresh-idealization gating</a></li>
+<li><strong>G:</strong> <a href="#gamma-detection-correction">γ, gamma (detection correction)</a></li>
+<li><strong>I:</strong> <a href="#idealization">idealization</a></li>
+<li><strong>K:</strong> <a href="#kinsoftchallenge">kinSoftChallenge</a></li>
+<li><strong>L:</strong> <a href="#write-lock-stale-lock">lock file</a> ·
+  <a href="#rms-gate-low-confidence-registration">low-confidence-registration</a></li>
+<li><strong>M:</strong> <a href="#a-trous-starlet-wavelet-mad">MAD</a> · <a href="#tirfdata-mcos-refs">MCOS</a> ·
+  <a href="#molecule-vs-trace">molecule vs trace</a></li>
+<li><strong>N:</strong> <a href="#withheld-factor-nan-sentinel">NaN sentinel</a> · <a href="#nd-normalized-nd-raw">ND-Normalized / ND-Raw</a> ·
+  <a href="#precisionk-never-auto-drop">never-auto-drop</a> · <a href="#no_state"><code>NO_STATE</code></a></li>
+<li><strong>P:</strong> <a href="#partner-in-both-colocalization">partner-in-both colocalization</a> ·
+  <a href="#photobleach-frames-first-bleach-frame">photobleach frames</a> ·
+  <a href="#post-synchronization">post-synchronization</a> · <a href="#precisionk-never-auto-drop">precision@k</a> ·
+  <a href="#tether-project">project, project file</a> · <a href="#provenance-file">provenance file</a> ·
+  <a href="#proximity-ratio">proximity ratio</a></li>
+<li><strong>Q:</strong> <a href="#curation-label-category-quality-class">quality class</a></li>
+<li><strong>R:</strong> <a href="#registration-tmap">registration / <code>.tmap</code></a> ·
+  <a href="#rms-gate-low-confidence-registration">RMS gate</a></li>
+<li><strong>S:</strong> <a href="#schema_version">schema_version</a> · <a href="#sidecar">sidecar</a> · <a href="#smd">SMD</a> ·
+  <a href="#stage-status-batch">stage status (batch)</a> · <a href="#write-lock-stale-lock">stale lock</a> ·
+  <a href="#staleness-stale-fresh-live">staleness (stale / fresh / live)</a> · <a href="#state">state</a> ·
+  <a href="#viterbi-path-state-path">state path</a> · <a href="#tether-project">store</a></li>
+<li><strong>T:</strong> <a href="#tmap-tdat"><code>.tdat</code></a> · <a href="#tdp-transition-density-plot">TDP (transition density plot)</a> · <a href="#tether-project"><code>.tether</code> project</a> · <a href="#tirf">TIRF</a> ·
+  <a href="#tirfdata-mcos-refs"><code>TIRFdata</code> / MCOS / <code>#refs#</code></a> · <a href="#tmap-tdat"><code>.tmap</code> / <code>.tdat</code></a> ·
+  <a href="#trace-generation">trace generation</a> ·
+  <a href="#transient-vs-deterministic-sidecar-failure">transient vs deterministic sidecar failure</a></li>
+<li><strong>V:</strong> <a href="#vbfret-ebfret-consensus-vb-hmm">vbFRET</a> ·
+  <a href="#viterbi-path-state-path">Viterbi path / state path</a></li>
+<li><strong>W:</strong> <a href="#window-always-with-a-qualifier">window (always with a qualifier)</a> ·
+  <a href="#withheld-factor-nan-sentinel">withheld factor / NaN sentinel</a> ·
+  <a href="#write-lock-stale-lock">write lock / stale lock</a></li>
 </ul>
-<h3 id="corrected-e-accurate-fret">corrected E (accurate FRET)</h3>
-<p><code>tether.fret.efficiency.corrected_fret(donor, acceptor, *, alpha, gamma)</code>, applying
-<code>I_A,corr = I_A − α·I_D</code>, a <strong>bare</strong> <code>I_D,corr = I_D</code>, and
+<hr />
+<h2 id="fret-efficiency-and-the-correction-factors">FRET efficiency and the correction factors<a class="headerlink" href="#fret-efficiency-and-the-correction-factors" title="Permanent link">&para;</a></h2>
+<h3 id="proximity-ratio">proximity ratio<a class="headerlink" href="#proximity-ratio" title="Permanent link">&para;</a></h3>
+<p>The acceptor intensity divided by the sum of the donor and acceptor intensities, frame by frame,
+with no photophysical correction. In Tether it is another name for apparent E.</p>
+<p>Formula: <code>A / (D + A)</code>. Tether has one implementation of it
+(<a href="https://doi.org/10.1016/j.bpj.2010.04.063">McCann 2010</a>). See <a href="#apparent-e">apparent E</a>.</p>
+<h3 id="apparent-e">apparent E<a class="headerlink" href="#apparent-e" title="Permanent link">&para;</a></h3>
+<p>The FRET efficiency from the background-subtracted intensities, with no leakage or γ correction.
+Tether shows it by default, also after a correction succeeds.</p>
+<p>Tether defines it as corrected E with α = 0 and γ = 1, so the two cannot drift apart. It is
+not clipped to <code>[0, 1]</code>. A frame with zero total intensity gives NaN, drawn as a gap, never <code>0</code>.
+An apparent-E plot does not show whether a correction was applied: read
+<a href="#correction_method">correction_method</a>. See
+<a href="../pipeline/#proximity-ratio-versus-corrected-e">Proximity ratio versus corrected E</a>. Code:
+<code>tether.fret.efficiency.apparent_fret</code>.</p>
+<h3 id="corrected-e-accurate-fret">corrected E (accurate FRET)<a class="headerlink" href="#corrected-e-accurate-fret" title="Permanent link">&para;</a></h3>
+<p>The FRET efficiency after Tether subtracts donor leakage (α) from the acceptor and corrects the
+detection imbalance (γ). In prose, "corrected E" and "corrected FRET" mean this value only.</p>
+<p>Formula: <code>I_A,corr = I_A − α·I_D</code>, a bare <code>I_D,corr = I_D</code>, and
 <code>E = I_A,corr / (I_A,corr + γ·I_D,corr)</code>
-(<a href="https://doi.org/10.1038/s41592-018-0085-0">Hellenkamp 2018</a>).</p>
-<blockquote>
-<p><strong>Tether does not scale the donor by <code>(1 + α)</code> the way Deep-LASI does.</strong> γ is defined
-consistently with the bare <code>I_D</code>, so Tether's γ is systematically ≈<code>(1 + α)</code>× Deep-LASI's
-on the same bleach step (≈9 % at α ≈ 0.09). A cross-tool γ comparison must control for
-that (<code>tether.fret.gamma</code>; ADR-0028).</p>
-</blockquote>
-<h3 id="correction-order">correction order</h3>
-<p>The fixed chain, repeated verbatim in three modules
-(<code>tether.fret.efficiency</code>, <code>.leakage</code>, <code>.gamma</code>):
-<strong>background → leakage α → direct excitation δ (= 0) → γ</strong>. At the store level the chain is
-<strong>photobleach → leakage α → γ → corrected FRET</strong> (<code>tether.project.correct</code>) and it is
-enforced at runtime — calling the steps out of order raises with the next command named in
-the message (see
-<a href="../troubleshooting/#a-correction-step-refuses-run-something-else-first">a correction step says to run something first</a>).</p>
-<h3 id="leakage-bleedthrough">α (leakage, bleedthrough)</h3>
-<p>Donor emission detected in the acceptor channel, applied <strong>additively to the acceptor only</strong>
-(<code>tether.fret.leakage</code>). Tether estimates it from each trace's own <strong>post-acceptor-bleach
-tail</strong> as <code>mean(I_DA) / mean(I_DD)</code> — a ratio of window means, not a mean of per-frame
-ratios. Gates: tail ≥ <code>DEFAULT_MIN_WINDOW_FRAMES = 20</code> frames; per-trace α outside
-<code>[0, LEAKAGE_CEILING = 0.3]</code> dropped; the dataset value is the <strong>median</strong> of qualifying
-traces and is <strong>withheld</strong> below <code>DEFAULT_MIN_QUALIFYING_TRACES = 10</code> rather than fabricated
-(ADR-0027).</p>
-<p><strong>Scope:</strong> α is <strong>store-wide</strong> in Tether. <code>compute_leakage_alpha</code> fits one dataset median over
-every analysable molecule in the <code>.tether</code> — it does <strong>not</strong> partition by
-<a href="#condition">condition</a> — and writes that single value into every one of their
-<code>/molecules.alpha</code> cells, which is the field <code>tether.project.correct</code> reads back as the
-applied factor. The estimator's provenance lands on <code>/settings/leakage</code>.
-<code>/conditions.leakage_alpha</code> also exists in the schema (<code>tether.io.schema</code>), but it is a
-<strong>curator-editable field</strong> whose only writer is <code>register_condition(..., leakage_alpha=...)</code>
-(the idempotent upsert in <code>tether.project.conditions</code> — there is no separate
-<code>update_condition</code>; the same call inserts a missing row and updates the provided fields of an
-existing one). Nothing in the correction chain reads it and the estimator never writes it.
-ADR-0027 describes moving the applied α there per condition, but files that under <em>Deferred</em>
-— it has not happened, so read that ADR's "α is per-condition" as intent, not as current
-behaviour.</p>
-<h3 id="gamma-detection-correction">γ (gamma, detection-correction)</h3>
-<p>The detection-efficiency / quantum-yield ratio between the channels
-(<code>tether.fret.gamma</code>). Estimated across the <strong>acceptor-bleach step</strong> as <code>ΔI_A / ΔI_D</code> on
-leakage-corrected intensities, with levels averaged over a 3-frame half-window each side.
-Same <code>DEFAULT_MIN_WINDOW_FRAMES = 20</code> / 10-trace parameters as α, but the frame gate is
-<strong>stricter and two-sided</strong>: both the pre-step FRET segment <code>[0, step)</code> and the post-step
-donor-only segment <code>[step, donor_bleach)</code> must be <strong>strictly longer than</strong> 20 frames (<code>&gt; 20</code>,
-where the α tail only needs <code>≥ 20</code>), or the trace is dropped as <code>short-pre</code> / <code>short-post</code>.
-Per-trace γ outside <code>(0, GAMMA_CEILING = 5.0]</code> is dropped
-(ADR-0028).</p>
-<p><strong>Scope:</strong> γ is <strong>per-molecule with a population-median fallback</strong> — a qualifying molecule
-keeps its own γ, a non-qualifying one silently takes the dataset median and is counted in
-<code>/settings/gamma.attrs["n_fallback"]</code>. There is no per-row marker distinguishing the two.</p>
-<h3 id="delta-direct-excitation">δ (delta, direct excitation)</h3>
-<p>Direct excitation of the acceptor by the donor laser. Measuring it requires the
-acceptor-under-acceptor-excitation channel that only <a href="#alex-pie">ALEX/PIE</a> provides, and
-Tether is single-laser two-colour by design (non-goal N1) — so δ is carried as an <strong>inert
-<code>0.0</code></strong>, not "unset" (<code>rows["delta"] = 0.0</code> in <code>tether.imaging.extract</code>;
-ADR-0008).</p>
-<blockquote>
-<p><strong>The naming inversion trap.</strong> Deep-LASI's stored <code>Beta</code> is what Tether calls <strong>α</strong>
-(leakage), and Deep-LASI's stored <code>Alpha</code> is direct excitation, which Tether calls <strong>δ</strong>
-and forces to <code>0</code>. Reading Deep-LASI <code>Alpha</code> as Tether α drops a real leakage correction
-and shifts every efficiency. See
+(<a href="https://doi.org/10.1038/s41592-018-0085-0">Hellenkamp 2018</a>). Tether does not scale the donor
+by <code>(1 + α)</code> as Deep-LASI does, so the γ of the two tools is different on the same data
+(<a href="../pipeline/#what-per-molecule-changes-about-a-published-number">What per-molecule γ changes</a>;
+ADR-0028). Code: <code>tether.fret.efficiency.corrected_fret</code>.
+The <strong>Corrected E</strong> checkbox draws it once the correction is approved: <a href="../how-to/apply-corrections/#where-the-corrected-efficiency-appears">Apply corrections</a>.</p>
+<h3 id="correction-order">correction order<a class="headerlink" href="#correction-order" title="Permanent link">&para;</a></h3>
+<p>The fixed order of the correction steps. Tether refuses a step that runs out of order, and the
+message names the step to run first.</p>
+<p>Intensities: background → leakage α → direct excitation δ (= 0) → γ, the same in
+<code>tether.fret.efficiency</code>, <code>.leakage</code> and <code>.gamma</code>. Project: photobleach → leakage α → γ →
+corrected FRET (<code>tether.project.correct</code>). See
+<a href="../troubleshooting/#a-correction-step-refuses-run-something-else-first">a correction step says to run something first</a>.</p>
+<h3 id="leakage-bleedthrough">α (leakage, bleedthrough)<a class="headerlink" href="#leakage-bleedthrough" title="Permanent link">&para;</a></h3>
+<p>The donor emission that the acceptor channel detects. Tether subtracts it from the acceptor only,
+and uses one value for the whole project, not one value for each condition.</p>
+<p>Tether estimates α from each trace's post-acceptor-bleach tail as <code>mean(I_DA) / mean(I_DD)</code>, a
+ratio of means and not a mean of per-frame ratios. A trace qualifies with a tail of at least 20
+frames (<code>DEFAULT_MIN_WINDOW_FRAMES</code>) and an α in <code>[0, 0.3]</code> (<code>LEAKAGE_CEILING</code>). The dataset
+value is the median of the qualifying traces. Below 10 of them
+(<code>DEFAULT_MIN_QUALIFYING_TRACES</code>) Tether withholds it rather than fabricate it (ADR-0027). See
+<a href="../reference/parameters/#leakage-is-one-value-for-the-whole-project">Leakage is one value for the whole project</a>.
+Code: <code>tether.fret.leakage</code>.</p>
+<h3 id="gamma-detection-correction">γ (gamma, detection-correction)<a class="headerlink" href="#gamma-detection-correction" title="Permanent link">&para;</a></h3>
+<p>The ratio of detection efficiency and quantum yield between the two channels. Tether keeps one γ
+for each molecule, and a molecule that does not qualify takes the dataset median.</p>
+<p>Tether estimates γ across the acceptor-bleach step as <code>ΔI_A / ΔI_D</code> on leakage-corrected
+intensities, with the levels averaged over 20 frames each side
+(<a href="../adr/0130-the-gamma-levels-are-averaged-over-20-frames-each-side/">ADR-0130</a>). The segments
+before and after the step must each be longer than 20 frames. A per-trace γ outside
+<code>(0, 5.0]</code> (<code>GAMMA_CEILING</code>) is dropped, and the 10-trace minimum of α applies (ADR-0028). See
+<a href="../reference/parameters/#how-tether-estimates-gamma">How Tether estimates gamma</a>. Code:
+<code>tether.fret.gamma</code>.</p>
+<h3 id="delta-direct-excitation">δ (delta, direct excitation)<a class="headerlink" href="#delta-direct-excitation" title="Permanent link">&para;</a></h3>
+<p>Direct excitation of the acceptor by the donor laser. Tether cannot measure it, so it stores δ
+as a fixed 0.0, which does not mean "unset".</p>
+<p>Measuring δ needs the acceptor-under-acceptor-excitation channel that only <a href="#alex-pie">ALEX/PIE</a>
+gives. Tether is single-laser two-color by design (non-goal N1; ADR-0008). Code:
+<code>rows["delta"] = 0.0</code> in <code>tether.imaging.extract</code>. Deep-LASI uses the opposite Greek letters
+for leakage and direct excitation: see
 <a href="../io/legacy-import/#correction-factor-remap">Correction-factor remap</a>.</p>
-</blockquote>
-<h3 id="correction_method">correction_method</h3>
-<p>The per-molecule provenance stamp on <code>/molecules</code> telling every reader <em>how</em> E was
-computed (<code>tether.project.correct</code>). Exactly four literal values:</p>
+<h3 id="correction_method">correction_method<a class="headerlink" href="#correction_method" title="Permanent link">&para;</a></h3>
+<p>The stamp on each molecule that records how Tether computed its E. It has exactly four values.</p>
 <table>
 <thead>
 <tr>
@@ -2605,425 +4068,388 @@ computed (<code>tether.project.correct</code>). Exactly four literal values:</p>
 </tr>
 <tr>
 <td><code>apparent-E (corrections unavailable)</code></td>
-<td>total correction failure — the <em>expected</em> case for a pure-FRET acquisition with no clean acceptor-bleach step</td>
+<td>total correction failure: the <em>expected</em> case for a pure-FRET acquisition with no clean acceptor-bleach step</td>
 </tr>
 <tr>
 <td><code>apparent-E (user toggle)</code></td>
-<td>valid factors exist; the user deliberately chose the apparent-E view</td>
+<td>valid factors exist, and the user chose the apparent-E view</td>
 </tr>
 </tbody>
 </table>
-<p>Paired with <code>correction_confidence</code> — <code>1.0</code> or <code>0.0</code>, explicitly <strong>a provenance flag, not a
-statistical interval</strong>.</p>
-<h3 id="withheld-factor-nan-sentinel">withheld factor / NaN sentinel</h3>
-<p>α or γ arriving as <strong>NaN</strong> means the min-qualifying-traces gate withheld it. The NaN <strong>stays
-in <code>/molecules.alpha</code> / <code>.gamma</code></strong> — absent a manual override <code>compute_corrected_fret</code> only
-stamps <code>correction_method</code> / <code>correction_confidence</code> — so NaN factors sitting next to
-<code>apparent-E (corrections unavailable)</code> are the <em>expected</em> signature of a withhold, not
-corruption (see
-<a href="../troubleshooting/#the-batch-says-correctdone-but-no-corrections-were-applied">the batch says <code>correct=done</code> but no corrections were applied</a>).
-What the writer never emits is a NaN <strong>corrected E</strong>: a non-finite factor routes the molecule
-to apparent E instead (ADR-0003). This NaN is distinct
-from the <code>-1</code> <a href="#photobleach-frames-first-bleach-frame">undetected sentinel</a> and from
-<a href="#no_state"><code>NO_STATE</code></a>.</p>
+<p>Paired with <code>correction_confidence</code>, <code>1.0</code> or <code>0.0</code>: a provenance flag, not a statistical interval (<code>tether.project.correct</code>).</p>
+<h3 id="withheld-factor-nan-sentinel">withheld factor / NaN sentinel<a class="headerlink" href="#withheld-factor-nan-sentinel" title="Permanent link">&para;</a></h3>
+<p>A NaN in a molecule's α or γ cell, which means that no factor was applied to that molecule. One
+cause is that the estimator withheld the factor because too few traces qualified.</p>
+<p>An analysis-only import also seeds every row at NaN, and it carries <code>/settings/analysis_only</code>. A
+withhold sets the <code>withheld</code> flag in <code>/settings/leakage</code> (α) or <code>/settings/gamma</code> (γ). Neither case is damage to the file.
+A missing factor never becomes a NaN in E: Tether gives that molecule apparent E (ADR-0003). A NaN E
+on a frame whose denominator is zero is not this sentinel, and neither is the <code>-1</code>
+<a href="#photobleach-frames-first-bleach-frame">undetected sentinel</a> or <a href="#no_state"><code>NO_STATE</code></a>. See
+<a href="../reference/tether-format/#two-sentinels-and-two-derivations-worth-reading-twice">Two sentinels</a> and
+<a href="../troubleshooting/#the-batch-says-correctdone-but-no-corrections-were-applied">the batch says <code>correct=done</code> but no corrections were applied</a>.</p>
 <hr />
-<h2 id="photobleaching-windows-and-curation">Photobleaching, windows and curation</h2>
-<h3 id="photobleach-frames-first-bleach-frame">photobleach frames (first-bleach frame)</h3>
-<p><code>/molecules.bleach_frames</code> — a <code>(donor, acceptor)</code> pair of <strong>absolute</strong> frame indices.
-Tether's detector is a headless reimplementation of tMAVEN's Bayesian <strong>single-step
-change-point</strong> model (<code>tether.fret.photobleach</code>), run <strong>independently per channel</strong> so α
-and γ each get the bleach frame they need
-(ADR-0026).</p>
-<p>Two values must not be confused:</p>
+<h2 id="photobleaching-analysis-windows-and-curation">Photobleaching, analysis windows and curation<a class="headerlink" href="#photobleaching-analysis-windows-and-curation" title="Permanent link">&para;</a></h2>
+<h3 id="photobleach-frames-first-bleach-frame">photobleach frames (first-bleach frame)<a class="headerlink" href="#photobleach-frames-first-bleach-frame" title="Permanent link">&para;</a></h3>
+<p>The first frame at which each dye bleaches, stored as a donor and acceptor pair of absolute frame
+indices. Tether detects each channel on its own, so α and γ each get the frame that they need.</p>
 <ul>
-<li><code>(-1, -1)</code> — the <strong>undetected sentinel</strong>: the detector has not run. Downstream steps
-  refuse loudly rather than guess.</li>
-<li><code>== frame_range[1]</code> — the detector ran and that channel does not bleach within the trace.</li>
+<li><code>(-1, -1)</code> is the undetected sentinel: the detector has not run, and later steps refuse to guess.</li>
+<li>A value equal to <code>frame_range[1]</code> means that the detector ran and the channel does not bleach
+  within the trace.</li>
 </ul>
-<p>Detection runs on <strong>background-subtracted (<code>corrected</code>)</strong> traces by default, because the
-model detects a decay to <code>N(0)</code>; raw traces keep a large offset and never look bleached.</p>
-<h3 id="analysis-window">analysis window</h3>
-<p><code>/molecules.analysis_window</code> — an <code>(start, end)</code> frame pair, the universal slicing contract
-every downstream reader honours (histograms, cross-correlation, features, idealization),
-each falling back to <code>frame_range</code> when it is unset.</p>
-<p>The <strong>auto</strong> default is trace start → first bleach of the <strong>summed</strong> donor+acceptor
-intensity — not per-channel (ADR-0026).
-<strong>Manual wins</strong>: the auto value is written only where the window still equals the extraction
-default, so a curator-narrowed window is never overwritten.</p>
-<h3 id="window-overloaded-four-meanings">window (overloaded — four meanings)</h3>
+<p>Stored in <code>/molecules.bleach_frames</code>. The detector reimplements tMAVEN's Bayesian single-step
+change-point model and runs on the background-subtracted layer by default
+(<code>tether.fret.photobleach</code>; ADR-0026). See <a href="../pipeline/#why-bleach-frames-come-first-and-why-your-analysis-window-wins">Why bleach frames come first</a>.</p>
+<h3 id="analysis-window">analysis window<a class="headerlink" href="#analysis-window" title="Permanent link">&para;</a></h3>
+<p>The start and end frame of the part of a trace that histograms, cross-correlation, features and
+idealization read. By default it runs from the trace start to the first bleach of the summed donor
+and acceptor intensity.</p>
+<p>Each reader uses <code>frame_range</code> when it is unset. The α and γ estimators do not use it: α reads
+the full trace and its bleach frames, and γ reads the <a href="#calibration-window">calibration window</a>. A manual analysis window wins: Tether writes the automatic
+value only where the analysis window still equals the extraction default (ADR-0026). Stored in
+<code>/molecules.analysis_window</code>. See
+<a href="../pipeline/#why-bleach-frames-come-first-and-why-your-analysis-window-wins">Why your analysis window wins</a>.</p>
+<h3 id="calibration-window">calibration window<a class="headerlink" href="#calibration-window" title="Permanent link">&para;</a></h3>
+<p>The start and end frame of the part of a trace that γ reads its acceptor-bleach step from.
+It is kept apart from the <a href="#analysis-window">analysis window</a> (#928).</p>
+<p>By default it runs from the trace start to the donor's first-bleach frame. So it keeps the
+frames after the acceptor bleach, which the analysis window leaves out. A person or a recipe
+policy can set it. An edit of it is the G03 event <em>calibration evidence changes</em>, and an edit of
+the analysis window is not. Stored in <code>/calibration_windows/table</code> (<a href="../adr/0156-a-trace-s-calibration-window-is-stored-apart-from-its-analysis-window/">ADR-0156</a>). The trace view
+draws it as a shaded band, and the analysis window as two dashed lines.</p>
+<h3 id="window-always-with-a-qualifier">window (always with a qualifier)<a class="headerlink" href="#window-always-with-a-qualifier" title="Permanent link">&para;</a></h3>
+<p>A word that these pages never use alone. Each use names one of these six kinds.</p>
 <ol>
-<li><strong>analysis window</strong> — frames, above.</li>
-<li><strong>aperture window</strong> — the <code>21 × 21</code> <strong>pixel</strong> crop side length (<code>tether.imaging.aperture</code>,
-   <code>tether.project.extract</code>); must be a positive <strong>odd</strong> integer.</li>
-<li><strong>estimator windows</strong> — the leakage tail window and γ's 3-frame half-window, in frames.</li>
-<li><strong>deep-model <code>window_length</code></strong> — 500 frames, the ML classifier's input length
-   (<a href="../ml/deep-classifier/">Deep trace classifier</a>).</li>
+<li><strong>analysis</strong> and <strong>calibration window</strong>: frames, see <a href="#analysis-window">analysis</a>, <a href="#calibration-window">calibration</a>.</li>
+<li><strong>aperture window</strong>: the 21 × 21 pixel crop side, a positive odd integer. The CLI flag and
+   the stored setting keep the name <code>window</code> (<code>tether.imaging.aperture</code>, <code>tether.project.extract</code>).</li>
+<li><strong>estimator windows</strong>: the leakage tail window and γ's 20-frame half-window, in frames.</li>
+<li><strong>model window</strong>: the deep model's 500-frame input <code>window_length</code> (<a href="../ml/deep-classifier/">Deep trace classifier</a>).</li>
+<li><strong>application window</strong>: the Tether or tMAVEN desktop window, with its main window and splash window.</li>
+<li><strong>post-synchronization window</strong>: the frames binned around each transition (<code>single_dwell</code>,
+   <code>sync_preframe</code>; see <a href="#post-synchronization">post-synchronization</a>).</li>
 </ol>
-<h3 id="curation-label-category-quality-class">curation label / category / quality class</h3>
-<p>Three <strong>independent</strong> fields on <code>/molecules</code> (PRD §5.1):</p>
+<h3 id="curation-label-category-quality-class">curation label / category / quality class<a class="headerlink" href="#curation-label-category-quality-class" title="Permanent link">&para;</a></h3>
+<p>Three independent fields on each molecule: the accept or reject state, an optional category, and
+the quality class from the ranker. A category does not imply accept.</p>
 <ul>
-<li><code>curation_label</code> — the accept/reject state. Codec <code>CurationLabel</code> in
-  <code>tether.project.labels</code>: <code>UNCURATED = 0</code>, <code>ACCEPT = +1</code>, <code>REJECT = -1</code>
-  (ADR-0023).</li>
-<li><code>category</code> — an optional value from the editable per-condition list. Assigning one does
-  <strong>not</strong> imply accept.</li>
-<li><code>quality_class</code> — read-only ML ranker output, never a user input.</li>
+<li><code>curation_label</code>: <code>UNCURATED = 0</code>, <code>ACCEPT = +1</code>, <code>REJECT = -1</code> (codec <code>CurationLabel</code> in <code>tether.project.labels</code>; ADR-0023).</li>
+<li><code>category</code>: an optional value from the editable list of each condition.</li>
+<li><code>quality_class</code>: read-only ML ranker output, never a user input.</li>
 </ul>
-<p>A <strong>reject is a reversible sticky tag, never a deletion</strong>: it persists, carries across files
-on <a href="#molecule-vs-trace">molecule_key</a>, is reversible in one call
-(<code>tether.project.labels.unreject</code>), and is excluded by the <strong>toggleable</strong> curation filter
-(<code>include_rejected=False</code> by default). <code>tether.project.labels.accept</code> / <code>reject</code> / <code>unreject</code>
-each append one provenance-stamped row to <code>/labels/table</code> — <code>unreject</code> only when the molecule
-really is rejected, since on any other state it is a documented no-op that writes nothing.
-The GUI exposes that reversal as <strong>Un-reject selected</strong> in the Browser dock; it is intentionally
-a visible control rather than a hidden global shortcut.
-Nothing appends a row for a category assignment; <code>category</code> lives only on <code>/molecules</code>. No row
-is ever deleted (a reversal is logged as its own row), but those three wrappers are not the
-log's only appenders: <code>tether.project.reconstruct</code> records provisional Deep-LASI accept priors
-through <code>set_curation_label</code>, and <code>tether.project.merge</code> appends a contributor's human rows
-when two projects are merged — matched and de-duplicated, with each appended row's
-<code>condition_id</code> rewritten to the owner project's value. Append-only does not mean immutable
-either: retraining the ranker rewrites the <code>weight</code> column of every existing row in place
-(<code>tether.project.weighting.recompute_label_weights</code>).</p>
+<p>A reject is a reversible tag, never a deletion. The curation filter leaves rejected molecules
+out by default (<code>include_rejected=False</code>). See <a href="../how-to/curate-traces/">Curate traces</a> and
+<a href="../reference/tether-format/#labels-the-append-only-curation-log"><code>/labels</code></a>.</p>
 <hr />
-<h2 id="imaging-extraction-and-registration">Imaging, extraction and registration</h2>
-<h3 id="tirf">TIRF</h3>
-<p>Total internal reflection fluorescence microscopy — the illumination geometry that confines
-excitation to an evanescent field ≈100 nm above the coverslip, giving the
-signal-to-background needed for surface-immobilized single molecules
-(<a href="https://doi.org/10.1016/S0076-6879(03)61003-7">Axelrod 2003</a>). Tether's input is a
-dual-view TIRF movie; it does not itself model the optics.</p>
-<h3 id="alex-pie">ALEX / PIE</h3>
-<p>Alternating-laser excitation / pulsed interleaved excitation — acquisition schemes that add
-an acceptor-under-acceptor-excitation channel, enabling direct-excitation (δ) and
-stoichiometry correction (<a href="https://doi.org/10.1529/biophysj.104.054114">Lee 2005</a>).
-<strong>Out of scope for Tether</strong> (non-goal N1): single-laser, two-colour only. This is why
-<a href="#delta-direct-excitation">δ</a> is structurally zero.</p>
-<h3 id="dual-view">dual-view</h3>
-<p>Donor and acceptor imaged side by side on one chip through a splitter, so each frame is two
-half-width channels that must be registered to each other. <code>--donor-side</code> names which
-horizontal half is the donor; the <a href="#registration-tmap">registration</a> map relates the two.</p>
-<blockquote>
-<p>Getting <code>--donor-side</code> wrong is silent and produces a complete, plausible, inverted
-dataset — see
-<a href="../troubleshooting/#every-efficiency-is-mirrored-when-donor-side-is-backwards">every efficiency is mirrored</a>.</p>
-</blockquote>
-<h3 id="aperture">aperture</h3>
-<p>The <code>21 × 21</code> pixel crop holding a central <strong>PSF disk</strong> (radius 3 px) and a concentric
-<strong>background ring</strong> (inner 6, outer 8), with a deliberate dead zone between them so the ring
-samples background uncontaminated by the PSF tail (<code>tether.imaging.aperture</code>). Integration
-is a sum (top-hat): <code>I = sum(crop · disk) − ring_background · N_psf</code>.</p>
-<p>This is what <code>corrected</code> means in <code>/traces</code> at extraction time — <strong>background-subtracted,
-not photophysically corrected</strong> (<code>tether.project.trace_layers</code>).</p>
-<h3 id="donor-anchored-colocalization">donor-anchored colocalization</h3>
-<p>Tether <strong>deliberately breaks</strong> Deep-LASI's rule here. Deep-LASI's <code>findColoc</code> keeps a
-molecule only if an independently-detected partner exists within 3 px in <em>every</em> channel,
-which silently discards the low-FRET and acceptor-dark population — exactly the molecules a
-FRET histogram must keep. Tether instead anchors on the donor: <strong>every in-frame donor spot
-becomes a molecule</strong>, and acceptor intensity is read at the <em>mapped</em> position whether or not
-an acceptor was independently detected. The independent-detection test survives only as the
-informational <code>ColocalizedMolecules.acceptor_detected</code> flag and <strong>never drops a molecule</strong>
-(<code>tether.imaging.coloc</code>; ADR-0015).</p>
-<p>Two adjacent facts: <strong>the movie is never resampled</strong> — the map is applied to <em>coordinates</em>,
-never pixels, to avoid interpolation bias in integrated intensities; and a molecule is
-extractable only if its full aperture lies inside the frame <strong>in both channels</strong>, so
-out-of-frame spots are dropped rather than zero-filled.</p>
-<h3 id="registration-tmap">registration / <code>.tmap</code></h3>
-<p>The donor↔acceptor <strong>coordinate</strong> map for the dual-view split. Two sources, one type
-(<code>RegistrationMap</code> in <code>tether.imaging.calibrate</code>), stamped <code>source</code>:</p>
+<h2 id="imaging-extraction-and-registration">Imaging, extraction and registration<a class="headerlink" href="#imaging-extraction-and-registration" title="Permanent link">&para;</a></h2>
+<h3 id="tirf">TIRF<a class="headerlink" href="#tirf" title="Permanent link">&para;</a></h3>
+<p>Total internal reflection fluorescence microscopy, which excites only an evanescent field about
+100 nm above the coverslip. It gives the signal-to-background that surface-immobilized single
+molecules need.</p>
+<p>Tether's input is a dual-view TIRF movie, and Tether does not model the optics
+(<a href="https://doi.org/10.1016/S0076-6879(03)61003-7">Axelrod 2003</a>).</p>
+<h3 id="alex-pie">ALEX / PIE<a class="headerlink" href="#alex-pie" title="Permanent link">&para;</a></h3>
+<p>Alternating-laser excitation and pulsed interleaved excitation, two acquisition schemes that add
+an acceptor-under-acceptor-excitation channel. Tether does not support them.</p>
+<p>The extra channel enables direct-excitation (δ) and stoichiometry correction
+(<a href="https://doi.org/10.1529/biophysj.104.054114">Lee 2005</a>). Tether is single-laser two-color only
+(non-goal N1), which is why <a href="#delta-direct-excitation">δ</a> is always zero.</p>
+<h3 id="dual-view">dual-view<a class="headerlink" href="#dual-view" title="Permanent link">&para;</a></h3>
+<p>An imaging layout that puts the donor and the acceptor side by side on one camera chip, through
+a splitter. Each frame holds two half-width channels that Tether registers to each other.</p>
+<p><code>--donor-side</code> names the horizontal half that holds the donor, and the
+<a href="#registration-tmap">registration</a> map relates the two halves. A wrong <code>--donor-side</code> raises no
+error: see <a href="../cli/#get-donor-side-right-and-read-the-donor-side-check">the donor-side check</a>.</p>
+<h3 id="aperture">aperture<a class="headerlink" href="#aperture" title="Permanent link">&para;</a></h3>
+<p>The 21 × 21 pixel crop that Tether sums to get a molecule's intensity in one frame. It holds a
+central disk for the spot and a concentric ring for the local background.</p>
+<p>The PSF disk has a radius of 3 px. The background ring has an inner radius of 6 and an outer
+radius of 8, and the gap between them keeps the PSF tail out of the ring. Integration is a sum
+(top-hat): <code>I = sum(crop · disk) − ring_background · N_psf</code>. The result is the
+<a href="#background-subtracted-intensity-corrected">background-subtracted</a> layer, which is not
+photophysically corrected. Code: <code>tether.imaging.aperture</code>, <code>tether.project.trace_layers</code>.</p>
+<h3 id="background-subtracted-intensity-corrected">background-subtracted intensity (<code>corrected</code>)<a class="headerlink" href="#background-subtracted-intensity-corrected" title="Permanent link">&para;</a></h3>
+<p>The trace layer with the local background removed: the aperture sum minus the ring background.
+It is not corrected for leakage or γ.</p>
+<p>Tether stores this layer as <code>intensity_quantity="corrected"</code>. It is the default layer for
+photobleach detection, the correction factors, idealization and the analyses. These pages write
+"background-subtracted" for it in prose, and write the stored value <code>corrected</code> in code
+formatting only.</p>
+<h3 id="donor-anchored-colocalization">donor-anchored colocalization<a class="headerlink" href="#donor-anchored-colocalization" title="Permanent link">&para;</a></h3>
+<p>The colocalization rule that keeps every in-frame donor spot as a molecule, with or without a
+detected acceptor spot. It is the option to the default partner-in-both rule.</p>
+<p>Tether reads the acceptor at the mapped position. The rule keeps the low-FRET and acceptor-dark
+molecules that Deep-LASI's <code>findColoc</code> discards, because it does not need an
+independently-detected partner within 3 px in every channel. Select it with
+<code>--colocalization donor-anchored</code>. The independent-detection result is still stored in
+<code>/molecules/acceptor_detected</code> (<code>tether.imaging.coloc</code>; ADR-0015, ADR-0127). A project extracted
+before the rule could be chosen reads as donor-anchored.</p>
+<h3 id="partner-in-both-colocalization">partner-in-both colocalization<a class="headerlink" href="#partner-in-both-colocalization" title="Permanent link">&para;</a></h3>
+<p>The default colocalization rule, which is also Deep-LASI's rule. A donor spot becomes a molecule
+only when an acceptor spot is detected within 3 px of its mapped position.</p>
+<p>The acceptor is still read at the mapped donor position, so a molecule that both rules keep has
+the same traces under both. The rule drops molecules with a dark or weak acceptor. Use
+<a href="#donor-anchored-colocalization">donor-anchored</a> to keep them (ADR-0127). See
+<a href="../pipeline/#colocalize">Colocalize</a>.</p>
+<h3 id="registration-tmap">registration / <code>.tmap</code><a class="headerlink" href="#registration-tmap" title="Permanent link">&para;</a></h3>
+<p>The map that carries a donor coordinate to the acceptor coordinate in the other half of a
+dual-view movie. Tether fits it from the movie, or applies a Deep-LASI map file.</p>
 <ul>
-<li><strong>native</strong> — a fit from control points paired out of the movie's own detections
-  (degree-2 polynomial at ≥ 6 pairs, a 4-DOF similarity below that).</li>
-<li><strong>imported</strong> — a Deep-LASI <a href="#tmap-tdat"><code>.tmap</code></a> applied as-is. Its residual is left
-  NaN, so an imported map can never trip the RMS gate, and <code>--donor-side</code> is <strong>ignored</strong>
-  (the split comes from the <code>.tmap</code>'s own crop geometry).</li>
+<li><strong>native</strong>: a fit from control points paired out of the movie's own detections, a degree-2
+  polynomial at 6 pairs or more and a 4-DOF similarity below that.</li>
+<li><strong>imported</strong>: a Deep-LASI <a href="#tmap-tdat"><code>.tmap</code></a> applied as-is. Its residual is NaN, so it can
+  never trip the RMS gate. <code>--donor-side</code> is ignored, because the <code>.tmap</code>'s crop geometry gives
+  the split.</li>
 </ul>
-<h3 id="rms-gate-low-confidence-registration">RMS gate / low-confidence-registration</h3>
-<p>The registration quality number is the <strong>RMS residual in pixels</strong>, gated at
-<code>DEFAULT_RMS_GATE_PX = 0.5</code> (<code>tether.imaging.calibrate</code>; <code>--rms-gate</code>). This numeric gate is
-Tether's improvement over Deep-LASI's visual-only QA.</p>
-<p>Over-gate is <strong>never a silent drop</strong>: the calibration is marked <code>low_confidence</code> and every
-molecule it produces is tagged <code>low-confidence-registration</code> (<code>LOW_CONFIDENCE_TAG</code>), then
-kept (ADR-0014). Batch policy is
-<code>warn</code> (accept-with-flag) by default, <code>fail</code> on request.</p>
-<blockquote>
-<p>The residual only <em>measures</em> something when the control points over-determine the fit —
-2 pairs for the similarity and 6 for the degree-2 polynomial make it exactly zero by
-construction, and an imported <code>.tmap</code> leaves it NaN. See
-<a href="../troubleshooting/#registration-passed-the-gate-with-a-suspiciously-perfect-residual">a suspiciously perfect residual</a>.</p>
-</blockquote>
-<p>Nothing downstream currently filters on the tag — see
-<a href="../troubleshooting/#registration-was-flagged-low-confidence">registration was flagged low-confidence</a>.</p>
-<h3 id="a-trous-starlet-wavelet-mad">à trous / starlet wavelet, MAD</h3>
-<p>The undecimated wavelet transform whose multiscale product is Tether's default spot detector
-(<a href="https://doi.org/10.1016/S0031-3203%2801%2900127-3">Olivo-Marin 2002</a>); <strong>MAD</strong> (median
-absolute deviation) is its per-scale noise estimate. The alternatives are the <code>intensity</code> and
-<code>bandpass</code> modes ported from Deep-LASI's <code>findPart</code>
-(ADR-0021).</p>
+<p>Both are a <code>RegistrationMap</code> (<code>tether.imaging.calibrate</code>), stamped with its <code>source</code>.</p>
+<h3 id="rms-gate-low-confidence-registration">RMS gate / low-confidence-registration<a class="headerlink" href="#rms-gate-low-confidence-registration" title="Permanent link">&para;</a></h3>
+<p>The quality check on a registration map: Tether compares the RMS residual of the fit, in pixels,
+with a gate of 0.5 px. A map over the gate is kept and flagged, never silently dropped.</p>
+<p>The calibration is marked <code>low_confidence</code>, and every molecule that it gives is tagged
+<code>low-confidence-registration</code> (<code>LOW_CONFIDENCE_TAG</code>; ADR-0014). Batch policy is <code>warn</code>
+(accept with a flag) by default and <code>fail</code> on request. Nothing downstream filters on the tag
+yet. Code: <code>DEFAULT_RMS_GATE_PX</code> in <code>tether.imaging.calibrate</code>, flag <code>--rms-gate</code>. See
+<a href="../troubleshooting/#registration-was-flagged-low-confidence">registration was flagged low-confidence</a>
+and <a href="../troubleshooting/#registration-passed-the-gate-with-a-suspiciously-perfect-residual">a suspiciously perfect residual</a>.</p>
+<h3 id="a-trous-starlet-wavelet-mad">à trous / starlet wavelet, MAD<a class="headerlink" href="#a-trous-starlet-wavelet-mad" title="Permanent link">&para;</a></h3>
+<p>The undecimated wavelet transform whose multiscale product is Tether's default spot detector.
+MAD, the median absolute deviation, is its noise estimate at each scale.</p>
+<p>(<a href="https://doi.org/10.1016/S0031-3203%2801%2900127-3">Olivo-Marin 2002</a>). The alternatives are
+the <code>intensity</code>, <code>bandpass</code> and <code>zmw</code> modes, ported from Deep-LASI's <code>findPart</code> (ADR-0021,
+ADR-0143).</p>
 <hr />
-<h2 id="idealization-and-kinetics">Idealization and kinetics</h2>
-<h3 id="idealization">idealization</h3>
-<p>In Tether this means specifically <strong>a fitted HMM persisted as additive data under
-<code>/idealization/{model_name}</code></strong> (<code>tether.project.idealize</code>), not merely "fitting an HMM". The
-fit itself runs in an isolated <a href="#sidecar">sidecar</a> interpreter driving tMAVEN headlessly
-(<a href="https://doi.org/10.1016/j.bpj.2024.01.022">Verma 2024</a>).</p>
-<h3 id="vbfret-ebfret-consensus-vb-hmm">vbFRET / ebFRET / consensus VB-HMM</h3>
-<p>The three model families reachable through tMAVEN:</p>
+<h2 id="idealization-and-kinetics">Idealization and kinetics<a class="headerlink" href="#idealization-and-kinetics" title="Permanent link">&para;</a></h2>
+<h3 id="idealization">idealization<a class="headerlink" href="#idealization" title="Permanent link">&para;</a></h3>
+<p>A hidden Markov model fitted to the traces and saved as additive data in the project file. In
+Tether the word means the saved fit, not only the act of fitting.</p>
+<p>Stored under <code>/idealization/{model_name}</code> (<code>tether.project.idealize</code>). The fit runs in the
+isolated <a href="#sidecar">sidecar</a>, which drives tMAVEN headlessly
+(<a href="https://doi.org/10.1016/j.bpj.2024.01.022">Verma 2024</a>). See
+<a href="../how-to/idealize/">Idealize traces into FRET states</a>.</p>
+<h3 id="vbfret-ebfret-consensus-vb-hmm">vbFRET / ebFRET / consensus VB-HMM<a class="headerlink" href="#vbfret-ebfret-consensus-vb-hmm" title="Permanent link">&para;</a></h3>
+<p>The three hidden Markov model families that Tether reaches through tMAVEN. Tether always saves a
+consensus model, one shared model for the population, and never independent per-trace models.</p>
 <ul>
-<li><strong>vbFRET</strong> — variational-Bayes <strong>per-trace</strong> HMM
-  (<a href="https://doi.org/10.1016/j.bpj.2009.09.031">Bronson 2009</a>).</li>
-<li><strong>ebFRET</strong> — empirical-Bayes <strong>population</strong> HMM
-  (<a href="https://doi.org/10.1016/j.bpj.2013.12.055">van de Meent 2014</a>).</li>
-<li><strong>consensus VB-HMM</strong> (<code>vbconhmm</code>) — one shared model fitted across the population.
-  This is <code>MODEL_TYPE_DEFAULT</code> in Tether.</li>
+<li><strong>vbFRET</strong>: variational-Bayes per-trace HMM (<a href="https://doi.org/10.1016/j.bpj.2009.09.031">Bronson 2009</a>).</li>
+<li><strong>ebFRET</strong>: empirical-Bayes population HMM (<a href="https://doi.org/10.1016/j.bpj.2013.12.055">van de Meent 2014</a>).</li>
+<li><strong>consensus VB-HMM</strong> (<code>vbconhmm</code>): one shared model fitted across the population, the default
+  <code>MODEL_TYPE_DEFAULT</code>.</li>
 </ul>
-<blockquote>
-<p><strong>Tether always persists a consensus model</strong> — one shared state count, one shared
-transition matrix, one <code>/idealization/{model}</code> for the whole population, plus each
-molecule's Viterbi path. It does <strong>not</strong> persist independent per-trace HMMs. Two tMAVEN
-plots that read per-trace fits are therefore <em>re-derivations, not ports</em>: B3 becomes the
-empirical per-molecule transition frequency, and C1 becomes the count of distinct states
-each Viterbi path actually occupies — a 3-state consensus model still yields "1 state" for
-a trace that never leaves one level. See the
+<p>Two tMAVEN plots that read per-trace fits are therefore re-derivations, not ports: see the
 <a href="../analysis/parity-gallery/#c1-vbfret-state-number-distribution">parity gallery</a>.</p>
-</blockquote>
-<h3 id="elbo">ELBO</h3>
-<p>Evidence Lower BOund — the variational objective. Tether uses it for <strong>state-count
-selection</strong>: <code>nstates</code> is either fixed, or auto-selected as the maximum ELBO over
-<code>NSTATES_GRID_DEFAULT = (1, 2, 3, 4)</code>, recorded as
-<code>nstates_selected_by ∈ {"max-elbo", "fixed"}</code>
-(ADR-0024).</p>
-<h3 id="state">state</h3>
-<p>An index into the model's shared <code>means</code> vector — that state's FRET level. Not a label a
-human assigns.</p>
-<h3 id="viterbi-path-state-path">Viterbi path / state path</h3>
-<p><code>state_paths</code> — an <code>int64 (n_molecules, n_frames)</code> array of state indices, the persisted
-primitive every group-B/C analysis re-derives from. Tether obtains it by <strong>nearest-mean
-assignment</strong> of the float idealized level (<code>states_from_idealized</code> in
+<h3 id="elbo">ELBO<a class="headerlink" href="#elbo" title="Permanent link">&para;</a></h3>
+<p>The evidence lower bound, the objective of a variational fit. Tether uses it to choose the
+number of states.</p>
+<p><code>nstates</code> is either fixed or auto-selected as the maximum ELBO over
+<code>NSTATES_GRID_DEFAULT = (1, 2, 3, 4)</code>, and Tether records which in
+<code>nstates_selected_by ∈ {"max-elbo", "fixed"}</code> (ADR-0024).</p>
+<h3 id="state">state<a class="headerlink" href="#state" title="Permanent link">&para;</a></h3>
+<p>An index into the shared list of FRET levels of a fitted model, so each state is one FRET level.
+A state is not a label that a person assigns.</p>
+<p>Code: an index into the model's <code>means</code> vector.</p>
+<h3 id="viterbi-path-state-path">Viterbi path / state path<a class="headerlink" href="#viterbi-path-state-path" title="Permanent link">&para;</a></h3>
+<p>The sequence of state indices, one for each frame, that a fitted model gives a molecule. Every
+dwell, transition and state-count analysis reads it.</p>
+<p>Stored as <code>state_paths</code>, an <code>int64 (n_molecules, n_frames)</code> array. Tether gets it by
+nearest-mean assignment of the float idealized level (<code>states_from_idealized</code> in
 <code>tether.idealize.driver</code>).</p>
-<h3 id="no_state"><code>NO_STATE</code></h3>
-<p><code>NO_STATE = -1</code> (<code>tether.idealize.driver</code>) — the sentinel filling a Viterbi path outside the
-analysis window, in interior gaps, and wherever the idealized level is non-finite. A
-<code>NO_STATE</code> frame is <strong>never itself a dwell and never a transition</strong> — but it does <strong>not split
-a run either</strong>. <code>tether.analysis.dwell.state_dwells</code> <em>strips</em> the <code>NO_STATE</code> frames before
-splitting on state change (tMAVEN's NaN strip), so an interior gap between two frames of the
-same state is stitched over: <code>0,0,NO_STATE,0,0</code> is <strong>one 4-frame dwell</strong> of state 0, not two
-2-frame dwells. On the <a href="#tdp-transition-density-plot">TDP</a> side the gap becomes <code>NaN</code> and the
-non-finite pair is dropped, so a <code>NO_STATE</code> border never emits a transition point.</p>
-<h3 id="dwell-time-dwell-time-survival">dwell time / dwell-time survival</h3>
-<p>A <strong>dwell</strong> is a run of constant state in a Viterbi path (<code>tether.analysis.dwell</code>). Faithful
-to tMAVEN's <code>generate_dwells</code>, the <strong>first and last dwell of every molecule are censored</strong>
-(the last always; the first unless <code>include_first</code>) — standard right-censoring for a finite
-observation window.</p>
-<p><strong>Survival</strong> is the empirical <code>S(τ) = P(dwell &gt; τ)</code>, fitted with single / double / triple /
-stretched exponentials plus covariance standard errors and Student-<em>t</em> confidence intervals.</p>
-<blockquote>
-<p><strong>Units caveat.</strong> <code>DEFAULT_DWELL_DT = 1.0</code>, so fitted rates are <strong>per frame</strong> unless you
-pass the movie's frame time as <code>dt</code>.</p>
-</blockquote>
-<h3 id="tdp-transition-density-plot">TDP (transition density plot)</h3>
-<p>A 2-D histogram of <strong>initial vs final</strong> idealized FRET level over every state-change frame
-of a population (<a href="https://doi.org/10.1529/biophysj.106.082487">McKinney 2006</a>). Tether's is
-the "real" TDP: built from a persisted model's Viterbi paths, with a point emitted <strong>only at
-state-change frames</strong>, initial and final read <code>DEFAULT_TDP_NSKIP = 2</code> frames apart
-(<code>tether.analysis.tdp</code>). The stored array is the exact unsmoothed histogram in raw counts;
-log-normalization and smoothing are display-only.</p>
-<h3 id="post-synchronization">post-synchronization</h3>
-<p>The A2b heatmap variant: every selected state jump is aligned to a common column so
-asynchronous stochastic transitions add coherently, revealing the population's average
-approach to and departure from a transition. Relative time zero sits at
-<code>DEFAULT_SYNC_PREFRAME = 50</code> and the time edges run negative before it
-(<code>tether.analysis.histogram</code>; see
+<h3 id="no_state"><code>NO_STATE</code><a class="headerlink" href="#no_state" title="Permanent link">&para;</a></h3>
+<p>The value that marks a frame of a state path with no assigned state. Such a frame is never
+itself a dwell and never a transition.</p>
+<p><code>NO_STATE = -1</code> (<code>tether.idealize.driver</code>). It fills a path outside the analysis window, in
+interior gaps, and wherever the idealized level is not finite. <code>state_dwells</code> strips it, so the
+same-state runs on both sides of an interior gap become one dwell. <code>dwells_from_states</code> ends a
+run at it. See
+<a href="../reference/exports/#how-a-no_state-gap-changes-the-dwells">How a <code>NO_STATE</code> gap changes the dwells</a>.</p>
+<h3 id="dwell-time-dwell-time-survival">dwell time / dwell-time survival<a class="headerlink" href="#dwell-time-dwell-time-survival" title="Permanent link">&para;</a></h3>
+<p>A dwell is one run of constant state in a Viterbi path. Dwell-time survival is the fraction of
+the dwells that last longer than each dwell time.</p>
+<p>As in tMAVEN, Tether drops the last dwell of each molecule always and the first unless
+<code>include_first</code>, because neither is fully observed (<code>tether.analysis.dwell</code>). Survival is the empirical
+<code>S(τ) = P(dwell &gt; τ)</code>, fitted with single, double, triple or stretched exponentials, with covariance standard errors and
+Student-<em>t</em> confidence intervals. Fitted rates are per frame unless you pass the movie's frame
+time as <code>dt</code> (<code>DEFAULT_DWELL_DT = 1.0</code>). See
+<a href="../reference/exports/#how-a-no_state-gap-changes-the-dwells">How a <code>NO_STATE</code> gap changes the dwells</a>.</p>
+<h3 id="tdp-transition-density-plot">TDP (transition density plot)<a class="headerlink" href="#tdp-transition-density-plot" title="Permanent link">&para;</a></h3>
+<p>A 2-D histogram of the initial and the final idealized FRET level at each state change of a
+population. Tether builds it from a saved model's Viterbi paths only.</p>
+<p>(<a href="https://doi.org/10.1529/biophysj.106.082487">McKinney 2006</a>). A point is emitted only at a
+state-change frame, with initial and final read <code>DEFAULT_TDP_NSKIP = 2</code> frames apart
+(<code>tether.analysis.tdp</code>). The stored array is the exact unsmoothed histogram in raw counts. Log
+normalization and smoothing are display-only. The plot export draws a zero-safe log color scale
+by default and records the scale in the provenance file.</p>
+<h3 id="post-synchronization">post-synchronization<a class="headerlink" href="#post-synchronization" title="Permanent link">&para;</a></h3>
+<p>The heatmap variant that aligns every selected state jump to a common column. Transitions at
+different times then add up, and show the population's average approach to and departure from
+a transition.</p>
+<p>This is plot A2b. Relative time zero sits at <code>DEFAULT_SYNC_PREFRAME = 50</code>, and the time edges
+before it are negative (<code>tether.analysis.histogram</code>; see
 <a href="../analysis/parity-gallery/#a2-2-d-time-vs-signal-histogram-synchronized-fret-heatmap">A2</a>).</p>
-<h3 id="staleness-stale-fresh-live">staleness (stale / fresh / live)</h3>
-<p>A Tether-only concept with no tMAVEN analogue, and it gates most analyses. Every molecule in
-a persisted model carries a <strong>composite input-provenance hash</strong> folding the windowed input
-trace, the analysis-window bounds, and the molecule's <strong>effective applied α and γ</strong>. If any
-of those change, the recomputed hash diverges and the molecule is <strong>stale</strong>;
-<code>live_molecule_keys()</code> is the complement that TDP / dwell / state-number /
-transition-probability keep by default
-(ADR-0029).</p>
-<p>Consequence: re-estimating <strong>α</strong> re-stales <strong>every molecule in the project</strong>, because the α
-estimator is <strong>store-wide</strong> — one median written to every analysable
-molecule's <code>/molecules.alpha</code>. A γ-median shift re-stales only the molecules that took the
-fallback.</p>
-<h3 id="fresh-idealization-gating-curation-filter">fresh-idealization gating / curation filter</h3>
-<p>The two Tether-added, on-by-default invariants on every store-level group-B/C entry point:
-stale molecules are excluded unless <code>include_stale=True</code>, and rejected molecules are excluded
-unless <code>include_rejected=True</code>. Both are toggles, not deletions.</p>
-<h3 id="precisionk-never-auto-drop">precision@k / never-auto-drop</h3>
-<p>The quality ranker's metric and its contract: the model <strong>shall only re-order — never
-auto-drop</strong> (<code>tether.ml.ranking</code>). A ranking is a permutation; a molecule that cannot be
-scored gets a NaN score (never a fabricated <code>0</code>), is ranked <strong>last</strong>, and is kept.</p>
-<h3 id="kinsoftchallenge">kinSoftChallenge</h3>
-<p>A blind community benchmark of single-molecule kinetics analysis tools
-(<a href="https://doi.org/10.1038/s41467-022-33023-3">Götz 2022</a>), used as Tether's advisory kinetics
-oracle (ADR-0048).</p>
+<h3 id="staleness-stale-fresh-live">staleness (stale / fresh / live)<a class="headerlink" href="#staleness-stale-fresh-live" title="Permanent link">&para;</a></h3>
+<p>The state of a molecule in a saved model whose inputs changed after the fit. It is a Tether-only
+concept with no tMAVEN analog, and it gates most analyses.</p>
+<p>Each molecule carries a hash of its windowed input trace, its analysis window bounds and its
+effective applied α and γ. When one of these changes, the hash diverges and the molecule is
+stale. <code>live_molecule_keys()</code> gives the rest, which the TDP, dwell, state-number and
+transition-probability analyses keep by default (ADR-0029). Because α is project-wide,
+re-estimating α makes every molecule stale. A γ-median shift makes stale only the molecules that
+took the fallback. See <a href="../how-to/idealize/#after-you-change-the-project">After you change the project</a>.</p>
+<h3 id="fresh-idealization-gating-curation-filter">fresh-idealization gating / curation filter<a class="headerlink" href="#fresh-idealization-gating-curation-filter" title="Permanent link">&para;</a></h3>
+<p>The two filters, on by default, of every project-level analysis that reads a saved model (groups
+B and C of the parity gallery). They leave out stale molecules and rejected molecules.</p>
+<p>Pass <code>include_stale=True</code> or <code>include_rejected=True</code> to keep them. Both are toggles, not
+deletions.</p>
+<h3 id="precisionk-never-auto-drop">precision@k / never-auto-drop<a class="headerlink" href="#precisionk-never-auto-drop" title="Permanent link">&para;</a></h3>
+<p>The metric of the quality ranker, and its contract: the ranker only re-orders the molecules and
+never drops one by itself.</p>
+<p>A ranking is a permutation. A molecule that cannot be scored gets a NaN score, never a
+fabricated <code>0</code>, is ranked last, and is kept (<code>tether.ml.ranking</code>).</p>
+<h3 id="kinsoftchallenge">kinSoftChallenge<a class="headerlink" href="#kinsoftchallenge" title="Permanent link">&para;</a></h3>
+<p>A blind community benchmark of single-molecule kinetics analysis tools. Tether uses it as its
+advisory kinetics oracle.</p>
+<p>(<a href="https://doi.org/10.1038/s41467-022-33023-3">Götz 2022</a>; ADR-0048).</p>
 <hr />
-<h2 id="plot-vocabulary-carried-over-from-tmaven">Plot vocabulary carried over from tMAVEN</h2>
-<h3 id="nd-normalized-nd-raw">ND-Normalized / ND-Raw</h3>
-<p>tMAVEN <code>plot_mode</code> presets that switch the <strong>signal axis away from FRET</strong>
-(<code>tmaven/tmaven/controllers/analysis_plots/data_hist1d.py</code>, <code>normalized_defaults</code> /
-<code>raw_defaults</code>): <code>ND Normalized</code> labels the axis <em>Normalized Intensity</em> over
-<code>[-0.25, 1.25]</code>, <code>ND Raw</code> labels it <em>Intensity (A.U.)</em> over <code>[-500, 10000]</code>, against
-<code>smFRET</code>'s <em>E_FRET</em> over <code>[-0.25, 1.25]</code>.</p>
-<p><strong>Tether does not port them.</strong> Its signal axis is always <a href="#apparent-e">apparent E</a>;
-<code>intensity_quantity</code> only selects which <code>/traces</code> layer (<code>corrected</code> vs <code>raw</code>) feeds it.
-The terms appear on this site only because the
-<a href="../analysis/parity-gallery/">parity gallery</a> enumerates tMAVEN's variants.</p>
+<h2 id="plot-vocabulary-carried-over-from-tmaven">Plot vocabulary carried over from tMAVEN<a class="headerlink" href="#plot-vocabulary-carried-over-from-tmaven" title="Permanent link">&para;</a></h2>
+<h3 id="nd-normalized-nd-raw">ND-Normalized / ND-Raw<a class="headerlink" href="#nd-normalized-nd-raw" title="Permanent link">&para;</a></h3>
+<p>Two tMAVEN plot presets that put intensity, not FRET, on the signal axis. Tether's histograms do
+not port them, because their signal axis is always a FRET efficiency.</p>
+<p>In tMAVEN, <code>ND Normalized</code> labels the axis <em>Normalized Intensity</em> over <code>[-0.25, 1.25]</code> and
+<code>ND Raw</code> labels it <em>Intensity (A.U.)</em> over <code>[-500, 10000]</code>, against <code>smFRET</code>'s <em>E_FRET</em> over
+<code>[-0.25, 1.25]</code> (<code>tmaven/tmaven/controllers/analysis_plots/data_hist1d.py</code>,
+<code>normalized_defaults</code> / <code>raw_defaults</code>). In Tether, <code>intensity_quantity</code> only selects the
+<code>/traces</code> layer (<code>corrected</code> or <code>raw</code>) that feeds the axis. The trace panel's intensity switch
+borrows the name ND-Raw for the stored intensities (see the
+<a href="../analysis/parity-gallery/">parity gallery</a>).</p>
 <hr />
-<h2 id="files-and-formats">Files and formats</h2>
-<h3 id="molecule-vs-trace">molecule vs trace</h3>
-<p>A <strong>molecule</strong> is one row in <code>/molecules</code> — one donor spot in one movie — carrying two
-identities:</p>
+<h2 id="files-and-formats">Files and formats<a class="headerlink" href="#files-and-formats" title="Permanent link">&para;</a></h2>
+<h3 id="molecule-vs-trace">molecule vs trace<a class="headerlink" href="#molecule-vs-trace" title="Permanent link">&para;</a></h3>
+<p>A molecule is one donor spot in one movie, one row in the molecule table. A trace is that
+molecule's intensities over time, its row in the trace arrays.</p>
 <ul>
-<li><code>molecule_id</code> — a globally stable UUID, inherited unchanged by any split or subset file.</li>
-<li><code>molecule_key</code> — cross-file <em>content</em> identity, <code>sha256(movie_sha256 | quantized donor_xy)</code>
-  at <code>MOLECULE_KEY_QUANTUM_PX = 0.1</code> px. It is the join key for split-file merge-back and is
-  <strong>not unique</strong> (quantized coordinates can collide) — use <code>molecule_id</code> when uniqueness
-  matters.</li>
+<li><code>molecule_id</code>: a globally stable UUID, kept unchanged by any split or subset file.</li>
+<li><code>molecule_key</code>: the cross-file content identity, <code>sha256(movie_sha256 | quantized donor_xy)</code>
+  at <code>MOLECULE_KEY_QUANTUM_PX = 0.1</code> px. It is the join key for split-file merge-back and it is
+  not unique, so use <code>molecule_id</code> when uniqueness matters.</li>
 </ul>
-<p>A <strong>trace</strong> is that molecule's row <em>slice</em> in the rectangular <code>/traces/*</code> arrays, zero-padded
-to the experiment-max frame count because one experiment spans movies of differing length;
-<code>frame_range</code> delimits the valid native extent inside the pad.</p>
-<h3 id="condition">condition</h3>
-<p>Not free text. A condition is identified by a <strong>chemistry/optics key</strong> — construct/variant,
-dye, ligand + concentration, buffer, temperature, laser power (<code>tether.io.filename</code>,
-<code>tether.project.conditions</code>). <code>date</code>, replicate and source file deliberately <strong>vary within</strong>
-a condition and are not part of its identity. <code>condition_id</code> is a content hash of that exact
-key, and validation is <strong>referential</strong>: an id is valid only if it resolves to a
-<code>/conditions</code> row whose stored fields hash back to it.</p>
-<p><strong>Keep-separate by default</strong> — two near-miss filename parses yield different ids and stay
-separate; collapsing them requires an explicit confirmed re-key
-(ADR-0033). At extraction the id is
-<em>provisional-from-filename</em> and is retained forever in <code>condition_id_provisional</code>.</p>
-<h3 id="tirfdata-mcos-refs"><code>TIRFdata</code> / MCOS / <code>#refs#</code></h3>
-<p>Deep-LASI's custom MATLAB class, stored as MATLAB-Class-Object-System (MCOS) objects inside a
-v7.3 (HDF5) <code>.tdat</code>. Decoding it requires resolving the <code>#refs#</code> / <code>#subsystem#</code> blobs —
-which is what <code>tether.io.mcos</code> does. See
+<p>The trace arrays are zero-padded to the longest movie of the experiment, and <code>frame_range</code>
+marks the valid native frames inside the pad.</p>
+<h3 id="condition">condition<a class="headerlink" href="#condition" title="Permanent link">&para;</a></h3>
+<p>The experimental condition of a molecule, identified by its chemistry and optics key and not by
+free text. Date, replicate, source file and project file vary within one condition.</p>
+<p>The key: construct or variant, dye, ligand and concentration, buffer, temperature and laser
+power (<code>tether.io.filename</code>, <code>tether.project.conditions</code>; ADR-0068). <code>condition_id</code> is a content
+hash of that key, valid only if it resolves to a <code>/conditions</code> row whose fields hash back to it.
+A key parsed from a filename is provisional, kept in <code>condition_id_provisional</code>, and gives no
+buffer, temperature or laser power. Near-miss parses stay separate until an explicit confirmed
+re-key (ADR-0033). See <a href="../reference/tether-format/#conditions-the-structured-experimental-conditions"><code>/conditions</code></a>.</p>
+<h3 id="tirfdata-mcos-refs"><code>TIRFdata</code> / MCOS / <code>#refs#</code><a class="headerlink" href="#tirfdata-mcos-refs" title="Permanent link">&para;</a></h3>
+<p>Deep-LASI's custom MATLAB class, stored as MATLAB Class Object System (MCOS) objects inside a
+version 7.3 (HDF5) project file. Tether decodes it to import a Deep-LASI session.</p>
+<p>Decoding it needs the <code>#refs#</code> and <code>#subsystem#</code> blobs, which <code>tether.io.mcos</code> resolves. See
 <a href="../io/legacy-import/#tirfdata-decode">TIRFdata decode</a>.</p>
-<h3 id="tmap-tdat"><code>.tmap</code> / <code>.tdat</code></h3>
-<p>Deep-LASI's registration-<strong>map</strong> file (<code>.tmap</code>) versus its full-session <strong>project</strong> file
-(<code>.tdat</code>). The <code>.tmap</code> is a classic MATLAB v5 MAT-file whose transform coefficients live in
-the MCOS <code>__function_workspace__</code> blob, in MATLAB <strong>1-based</strong> pixel coordinates
-(<code>tether.imaging.register.read_tmap</code>). The <code>.tdat</code> is MATLAB v7.3 and carries coordinates,
-correction factors and the particle-detection mode.</p>
-<h3 id="smd">SMD</h3>
-<p>Single-Molecule Dataset — a generalized HDF5 storage format for single-molecule data
-(<a href="https://doi.org/10.1186/s12859-014-0429-4">Greenfeld 2015</a>), and tMAVEN's interchange
-container. Tether writes a <strong>superset</strong> SMD carrying coordinates
-(ADR-0002), because a tMAVEN-written SMD has no
-per-molecule metadata slot — so after a standalone-tMAVEN round trip the trace↔movie link
-survives only by exact intensity-trace matching. See the
+<h3 id="tmap-tdat"><code>.tmap</code> / <code>.tdat</code><a class="headerlink" href="#tmap-tdat" title="Permanent link">&para;</a></h3>
+<p>Deep-LASI's two file types: the registration-map file and the full-session project file. The
+map file is a classic MATLAB version 5 MAT-file, and the session file is MATLAB version 7.3.</p>
+<p>The <code>.tmap</code> keeps its transform coefficients in the MCOS <code>__function_workspace__</code> blob, in MATLAB
+1-based pixel coordinates (<code>tether.imaging.register.read_tmap</code>). The <code>.tdat</code> carries
+coordinates, correction factors and the particle-detection mode.</p>
+<h3 id="smd">SMD<a class="headerlink" href="#smd" title="Permanent link">&para;</a></h3>
+<p>Single-Molecule Dataset, a general HDF5 storage format for single-molecule data and tMAVEN's
+exchange format. Tether writes a superset of it that also carries coordinates.</p>
+<p>(<a href="https://doi.org/10.1186/s12859-014-0429-4">Greenfeld 2015</a>; ADR-0002). A tMAVEN-written SMD has
+no per-molecule metadata slot. So after a standalone-tMAVEN round trip, the link from trace to
+movie survives only by exact intensity-trace matching. See the
 <a href="../idealize/standalone-tmaven-handoff/">hand-off page</a>.</p>
-<h3 id="tether-project"><code>.tether</code> project</h3>
-<p>One HDF5 file per experiment, with root attribute <code>format = "tether-project"</code> and a
-monotonic <code>schema_version</code> (currently <code>1</code>). The <strong>entire group skeleton was forward-declared
-at M0</strong>, so later milestones add <em>data</em>, never <em>structure</em>
-(ADR-0005); a <code>schema-guard</code> CI gate enforces it.</p>
-<p>A file stamped with a <strong>higher</strong> <code>schema_version</code> than the running app is refused outright
-rather than partially read.</p>
-<h3 id="analysis-only-import">analysis-only import</h3>
-<p>A coordinate-less import — traces without a movie. Every molecule is tagged
-<code>round-trip-unavailable</code>, <code>/settings/analysis_only</code> records the banner
-<code>coordinates and patches absent; movie round-trip and spot/overlap views unavailable</code>, and
-the shell leaves the spot/overlap seam unwired
-(ADR-0046). Idealization, histograms, TDP and
-kinetics all still work. See
+<h3 id="tether-project"><code>.tether</code> project<a class="headerlink" href="#tether-project" title="Permanent link">&para;</a></h3>
+<p>A project is the unit of work that you open and save in Tether. The project file is the
+.tether file that holds it, one HDF5 file for each experiment.</p>
+<p>An experiment is one day or one session of acquisition. A project can hold several movies and
+several conditions, and one condition can span several projects (ADR-0068). <code>tether extract</code>
+writes a project of one movie, and
+<a href="../how-to/extract-traces/#add-another-movie-to-a-project">Add another movie to a project</a> adds
+the others. "Store" names the HDF5 layout inside a project file, and only the
+<a href="../reference/tether-format/">format reference</a> and the contributor pages use it. The root
+attribute <code>format = "tether-project"</code> and the <a href="#schema_version">schema_version</a> mark the file.</p>
+<h3 id="trace-generation">trace generation<a class="headerlink" href="#trace-generation" title="Permanent link">&para;</a></h3>
+<p>One extraction of one movie. Each new extraction of the same movie, for example with a new map,
+is the next generation.</p>
+<p>The first extraction is generation 1. The shared trace arrays hold only the active (newest) generation. Before its rows are replaced, the previous generation is copied unchanged to
+<code>/generations/archive/&lt;movie_id&gt;/&lt;generation&gt;</code>, and <code>/generations/table</code> records one row per generation (<code>tether.io.generations</code>). A molecule within 0.5 px (<code>GENERATION_MATCH_PX</code>) of its
+closest partner keeps its <code>molecule_key</code>, label, category and analysis window. Every fit and
+correction of the movie becomes stale
+(<a href="../adr/0136-a-new-extraction-of-a-movie-is-a-new-trace-generation/">ADR-0136</a>,
+<a href="../reference/tether-format/#generations-the-trace-generations-of-each-movie"><code>/generations</code></a>).</p>
+<h3 id="provenance-file">provenance file<a class="headerlink" href="#provenance-file" title="Permanent link">&para;</a></h3>
+<p>The JSON file that every export writes beside its output. It records the Tether version, the
+source project and the export's own parameters.</p>
+<p>The file name ends in <code>.provenance.json</code>. A table or subset export names it after the output file (<code>molecules.csv.provenance.json</code> beside
+<code>molecules.csv</code>). A plot export writes one for all its formats, named after the stem
+(<code>figure.provenance.json</code> beside <code>figure.png</code>, <code>figure.pdf</code> and <code>figure.svg</code>). It has no
+relation to the <a href="#sidecar">sidecar</a>. See <a href="../reference/exports/#provenance-file">Provenance file</a>.</p>
+<h3 id="analysis-only-import">analysis-only import<a class="headerlink" href="#analysis-only-import" title="Permanent link">&para;</a></h3>
+<p>An import of traces without a movie, so the project has no coordinates or image patches.
+Idealization, histograms, TDP and kinetics still work.</p>
+<p>Every molecule is tagged <code>round-trip-unavailable</code>, and <code>/settings/analysis_only</code> records the
+banner <code>coordinates and patches absent; movie round-trip and spot/overlap views unavailable</code>.
+The shell leaves the spot/overlap seam unwired (ADR-0046). See
 <a href="../io/legacy-import/#round-trip-vs-analysis-only">Round-trip vs analysis-only</a>.</p>
 <hr />
-<h2 id="running-tether">Running Tether</h2>
-<h3 id="sidecar">sidecar</h3>
-<p>The isolated conda environment (<code>numpy&lt;2</code> + PyQt5 + tMAVEN) in which idealization runs,
-because tMAVEN's pins cannot share a process with Tether's PySide6 / current-numpy base
-stack (ADR-0004). Resolution order for the
-interpreter is: explicit argument → <code>TETHER_SIDECAR_PYTHON</code> → the installer's sibling
-<code>envs/sidecar</code> derived from <code>sys.prefix</code>
-(ADR-0051). That last fallback exists because a
-menu shortcut, <code>PATH</code> shim or <code>.desktop</code> launch never runs the conda <code>activate.d</code> hook that
-would have set the variable.</p>
-<h3 id="transient-vs-deterministic-sidecar-failure">transient vs deterministic sidecar failure</h3>
-<p><code>SidecarError.transient</code> (<code>tether.idealize.driver</code>) decides whether the supervisor retries:</p>
+<h2 id="running-tether">Running Tether<a class="headerlink" href="#running-tether" title="Permanent link">&para;</a></h2>
+<h3 id="sidecar">sidecar<a class="headerlink" href="#sidecar" title="Permanent link">&para;</a></h3>
+<p>The isolated conda environment, with tMAVEN, PyQt5 and a NumPy older than version 2, in which
+idealization runs. These pages use "sidecar" for this environment only.</p>
+<p>tMAVEN's pins cannot share a process with Tether's PySide6 and current-NumPy stack (ADR-0004).
+Tether looks for the interpreter in this order: an explicit argument, <code>TETHER_SIDECAR_PYTHON</code>,
+then the installer's sibling <code>envs/sidecar</code> derived from <code>sys.prefix</code> (ADR-0051). The last one
+exists because a menu shortcut, <code>PATH</code> shim or <code>.desktop</code> launch never runs the conda
+<code>activate.d</code> hook that sets the variable. The JSON file beside an export is the
+<a href="#provenance-file">provenance file</a>, and the <code>.lock</code> file beside an open project is the
+<a href="#write-lock-stale-lock">lock file</a>.</p>
+<h3 id="transient-vs-deterministic-sidecar-failure">transient vs deterministic sidecar failure<a class="headerlink" href="#transient-vs-deterministic-sidecar-failure" title="Permanent link">&para;</a></h3>
+<p>The two kinds of sidecar failure. Tether retries a transient failure and never retries a
+deterministic one.</p>
 <ul>
-<li><strong>transient</strong> — a crash or a timeout. Auto-restarted, up to <code>--max-restarts</code> (default 3).</li>
-<li><strong>deterministic</strong> — a fit error the sidecar itself reported, or a missing interpreter.
-  Never retried; restarting cannot change the outcome.</li>
+<li><strong>transient</strong>: a crash or a timeout. Restarted up to <code>--max-restarts</code> times (default 3).</li>
+<li><strong>deterministic</strong>: a fit error that the sidecar itself reported, or a missing interpreter. A
+  restart cannot change the outcome.</li>
 </ul>
-<h3 id="stage-status-batch">stage status (batch)</h3>
-<p>The vocabulary <code>tether batch</code> prints per movie (<code>tether.project.batch</code>):</p>
-<table>
-<thead>
-<tr>
-<th>Status</th>
-<th>Meaning</th>
-<th>Counts as failure?</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td><code>done</code></td>
-<td>the stage ran and succeeded</td>
-<td>no</td>
-</tr>
-<tr>
-<td><code>skipped</code></td>
-<td>a checkpoint found the stage already complete</td>
-<td>no</td>
-</tr>
-<tr>
-<td><code>failed</code></td>
-<td>the stage raised (or an over-gate movie under <code>--policy fail</code>)</td>
-<td><strong>yes</strong></td>
-</tr>
-<tr>
-<td><code>blocked</code></td>
-<td>an upstream stage failed</td>
-<td>no</td>
-</tr>
-<tr>
-<td><code>deferred</code></td>
-<td>the sidecar was unavailable at startup</td>
-<td>no</td>
-</tr>
-<tr>
-<td><code>not-requested</code></td>
-<td><code>--no-idealize</code></td>
-<td>no</td>
-</tr>
-<tr>
-<td><code>warning</code></td>
-<td>non-fatal, e.g. provenance stamping failed</td>
-<td>no</td>
-</tr>
-</tbody>
-</table>
-<p>Only <code>failed</code> makes the run exit non-zero — which is why
-<a href="../troubleshooting/#the-batch-finished-ok-but-nothing-was-idealized">a deferred idealization exits 0</a>.</p>
-<p><code>blocked</code> is the one row that never shows up on an exit-<code>0</code> run in practice: a stage is
-blocked only when its upstream stage was not <code>done</code>/<code>skipped</code>, so a <code>blocked</code> always travels
-with a <code>failed</code> in the same movie and the run exits <code>1</code> anyway.</p>
-<h3 id="write-lock-stale-lock">write lock / stale lock</h3>
-<p>Single-writer ownership is held by a <code>&lt;project&gt;.tether.lock</code> JSON sidecar carrying
-<code>host / user / pid / timestamp</code> plus a per-acquisition nonce (<code>tether.project.lock</code>).
-Ownership is the full <code>(host, user, pid)</code> triple — <code>user</code> is included deliberately so a
-recycled PID under a different login is never silently granted write access.</p>
-<p>Liveness is judged by a <strong>wall-clock staleness timeout of ≈30 min</strong>, not by probing the PID
-(a remote PID cannot be probed and cloud sync is eventually consistent). A stale lock is
-reclaimable only by an <strong>explicit steal</strong>, never automatically. The <code>.lock</code> sidecar is not
-part of the schema.</p>
-<h3 id="schema_version">schema_version</h3>
-<p>The monotonic on-disk stamp on a <code>.tether</code> file's root, currently <code>1</code>
-(<code>tether.io.schema</code>). A file whose stamp is <strong>higher</strong> than the running app's is refused —
-the app upgrades, the file is never downgraded.</p>
+<p>Code: <code>SidecarError.transient</code> in <code>tether.idealize.driver</code>.</p>
+<h3 id="stage-status-batch">stage status (batch)<a class="headerlink" href="#stage-status-batch" title="Permanent link">&para;</a></h3>
+<p>The word that the batch command prints for each stage of each movie. It tells you whether the
+stage ran and whether it counts as a failure.</p>
+<p>The values are <code>done</code>, <code>skipped</code>, <code>failed</code>, <code>blocked</code>, <code>deferred</code> and <code>not-requested</code>
+(<code>tether.project.batch</code>). A <code>warning</code> is a log event, not a stage status. In a finished run, only
+<code>failed</code> makes the run exit <code>1</code>. A run that cannot create its output directory or write its log
+also exits <code>1</code>, with no summary. A <code>deferred</code> stage in a run with no <code>failed</code> stage makes it exit
+<code>3</code>: see
+<a href="../troubleshooting/#the-batch-finished-ok-but-nothing-was-idealized">a deferred idealization exits 3</a>.
+The <a href="../cli/#stage-status-in-the-batch-summary">stage status table</a> gives the meaning of each.</p>
+<h3 id="write-lock-stale-lock">write lock / stale lock<a class="headerlink" href="#write-lock-stale-lock" title="Permanent link">&para;</a></h3>
+<p>The lock file beside a project that lets one process at a time write the project. A lock older
+than about 30 minutes is stale, and only an explicit steal reclaims it.</p>
+<p>The file is <code>&lt;project&gt;.tether.lock</code>, in JSON, with <code>host / user / pid / timestamp</code> and a nonce for each acquisition
+(<code>tether.project.lock</code>). Ownership is the full <code>(host, user, pid)</code> triple, so a recycled PID
+under another login never gets write access. Tether judges liveness by the wall-clock timeout,
+not by a PID probe, because a remote PID cannot be probed and cloud sync is eventually
+consistent. The lock file is not part of the schema.</p>
+<h3 id="schema_version">schema_version<a class="headerlink" href="#schema_version" title="Permanent link">&para;</a></h3>
+<p>The version number on the root of a project file, currently 4. Tether refuses a file whose
+number is higher than its own: the app upgrades, and the file is never downgraded.</p>
+<p>The number only goes up (<code>tether.io.schema</code>). The skeleton was frozen in ADR-0005. The structure
+changes only in a versioned step with an ADR and a migration test. Version 2 added
+<a href="#trace-generation">trace generations</a> (<a href="../adr/0136-a-new-extraction-of-a-movie-is-a-new-trace-generation/">ADR-0136</a>),
+3 the <code>/sources</code> registry (<a href="../adr/0140-a-source-registry-records-each-source-file-and-what-was-derived-from-it/">ADR-0140</a>)
+and 4 the <a href="#calibration-window">calibration windows</a> (<a href="../adr/0156-a-trace-s-calibration-window-is-stored-apart-from-its-analysis-window/">ADR-0156</a>).
+A <code>schema-guard</code> CI gate refuses a change that removes, renames or retypes a frozen field.</p>
 <hr />
-<h2 id="related-pages">Related pages</h2>
+<h2 id="related-pages">Related pages<a class="headerlink" href="#related-pages" title="Permanent link">&para;</a></h2>
 <ul>
-<li><a href="../troubleshooting/">Troubleshooting</a> — symptom-keyed failure modes, including the silent ones.</li>
-<li><a href="../analysis/parity-gallery/">Seven-plot parity gallery</a> — where the plot vocabulary is asserted against tMAVEN.</li>
-<li><a href="../io/legacy-import/">Legacy Deep-LASI import</a> — <code>.tdat</code> / <code>.tmap</code> / <code>.mat</code> formats and the correction-factor remap.</li>
-<li><a href="../idealize/standalone-tmaven-handoff/">Standalone-tMAVEN hand-off</a> — the sidecar and the SMD round trip.</li>
-<li><a href="../ml/deep-classifier/">Deep trace classifier</a> — the optional GPU add-on.</li>
-<li><a href="../adr/">Architecture decisions</a> — the rationale behind most entries above.</li>
+<li><a href="../troubleshooting/">Troubleshooting</a>: symptom-keyed failure modes, including the silent ones.</li>
+<li><a href="../analysis/parity-gallery/">Seven-plot parity gallery</a>: where the plot vocabulary is checked against tMAVEN.</li>
+<li><a href="../io/legacy-import/">Legacy Deep-LASI import</a>: <code>.tdat</code> / <code>.tmap</code> / <code>.mat</code> formats and the correction-factor remap.</li>
+<li><a href="../idealize/standalone-tmaven-handoff/">Standalone-tMAVEN hand-off</a>: the sidecar and the SMD round trip.</li>
+<li><a href="../ml/deep-classifier/">Deep trace classifier</a>: the optional GPU add-on.</li>
+<li><a href="../adr/">Architecture decisions</a>: the rationale behind most entries above.</li>
 </ul>
 
 
@@ -3031,6 +4457,11 @@ the app upgrades, the file is never downgraded.</p>
 
 
 
+
+
+
+  
+  
 
 
 
@@ -3063,10 +4494,14 @@ the app upgrades, the file is never downgraded.</p>
       Copyright &copy; 2026 The Tether Authors — GPL-3.0-or-later
     </div>
   
+  <div class="md-copyright__highlight">
+    AI tools draft this documentation.
+    <a href="../ai-use/">How AI tools are used in Tether</a>
+  </div>
   
     Made with
-    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
-      Material for MkDocs
+    <a href="https://zensical.org/" target="_blank" rel="noopener">
+      Zensical
     </a>
   
 </div>
@@ -3076,7 +4511,7 @@ the app upgrades, the file is never downgraded.</p>
 </footer>
       
     </div>
-    <div class="md-dialog" data-md-component="dialog">
+    <div class="md-dialog" data-md-component="dialog" role="status" aria-atomic="true">
       <div class="md-dialog__inner md-typeset"></div>
     </div>
     
@@ -3084,10 +4519,15 @@ the app upgrades, the file is never downgraded.</p>
     
       
       
-      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.top", "content.code.copy", "search.suggest"], "search": "../assets/javascripts/workers/search.2c215733.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": {"provider": "mike"}}</script>
+      
+      
+        
+        
+      <script id="__config" type="application/json">{"annotate":null,"base":"..","features":["navigation.top","content.code.copy","search.suggest"],"redirect":null,"search":"../assets/javascripts/workers/search.719e0d91.min.js","tags":null,"translations":{"clipboard.copied":"Copied to clipboard","clipboard.copy":"Copy to clipboard","clipboard.error":"Could not copy to clipboard","search.result.more.one":"1 more on this page","search.result.more.other":"# more on this page","search.result.none":"No matching documents","search.result.one":"1 matching document","search.result.other":"# matching documents","search.result.placeholder":"Type to start searching","search.result.term.missing":"Missing","select.version":"Select version"},"version":{"provider":"mike"}}</script>
     
     
-      <script src="../assets/javascripts/bundle.d7400e89.min.js"></script>
+      <script src="../assets/javascripts/bundle.ef37db6d.min.js"></script>
+      
       
     
   </body>

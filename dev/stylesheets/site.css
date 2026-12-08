@@ -1,0 +1,118 @@
+/*
+ * SPDX-FileCopyrightText: 2026 The Tether Authors <bioedca@u.northwestern.edu>
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ *
+ * The documentation site's own layer on top of the kit's brand.css (#674). brand.css is a
+ * generated kit file (scripts/brand/build.py) and loads no font, so the heading font and the
+ * two palette adjustments below live here.
+ */
+
+/*
+ * Heading font: Red Hat Display, from font files that this site serves itself. The files in
+ * ../assets/fonts/ are the upstream TTF files unchanged (SIL OFL 1.1, OFL.txt beside them). A
+ * relative URL resolves inside every versioned build that mike publishes, and no page asks
+ * another host for a font, so the "no third-party asset requests" statement in
+ * docs/privacy.md stays true. Body text keeps the visitor's system font
+ * (`theme.font: false` in mkdocs.yml).
+ */
+@font-face {
+  font-family: "Red Hat Display";
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url("../assets/fonts/RedHatDisplay-Medium.ttf") format("truetype");
+}
+@font-face {
+  font-family: "Red Hat Display";
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url("../assets/fonts/RedHatDisplay-Bold.ttf") format("truetype");
+}
+
+/* Headings only. The fallback is Material's own system-font stack. */
+.md-typeset h1,
+.md-typeset h2,
+.md-typeset h3,
+.md-typeset h4,
+.md-typeset h5,
+.md-typeset h6,
+.md-header__title {
+  font-family: "Red Hat Display", var(--md-text-font-family);
+}
+.md-typeset h1,
+.md-typeset h2,
+.md-typeset h3 {
+  font-weight: 500;
+}
+
+/*
+ * The navigation marks the current page with the link colour. In a monochrome palette that
+ * colour is the text colour, so the mark would vanish: show the current page in bold instead.
+ * Not in the table of contents, where the mark moves while the reader scrolls.
+ */
+.md-nav--primary .md-nav__link--active:not(.md-nav--secondary .md-nav__link) {
+  font-weight: 700;
+}
+
+/*
+ * Material's faintest footer text ("Made with") is white at 45 % opacity. On the dark scheme's
+ * footer (#08090b) that is 4.49:1, below the 4.5:1 of WCAG 2.1 AA. The brand's own grey
+ * (#8d969c) gives 6.37:1 on the light scheme's footer and 6.62:1 on the dark one. The selector
+ * matches the one Material declares the colour on, so this later file wins in both schemes.
+ */
+:root,
+[data-md-color-scheme] {
+  --md-footer-fg-color--lighter: #8d969c;
+}
+
+/*
+ * Callouts (#186). A page writes `!!! note` or `!!! warning` and no other kind. The design
+ * record (docs/maintainers/site-design.md, "Callout") gives a callout three parts: a vertical
+ * line, an icon and a label. The brand has no state color, so these rules replace Material's
+ * blue and orange. A warning differs from a note by its heavier, darker line, its icon and
+ * its label, and never by a hue. The callout sits on the page ground, so each text in it has
+ * the contrast that it has on the page: text 17.8:1 (light) and 16.3:1 (dark), label 7.6:1
+ * and 9.5:1. tests/test_docs_site_brand.py computes these. #1557 gives the final style.
+ */
+[data-md-color-scheme="default"] {
+  --tether-callout-line: #b6bdc2; /* the "strong line" of the design: the rule of a note */
+}
+[data-md-color-scheme="slate"] {
+  --tether-callout-line: #4b535a;
+}
+.md-typeset .admonition.note,
+.md-typeset .admonition.warning {
+  color: var(--md-default-fg-color);
+  background-color: transparent;
+  border: 0;
+  border-inline-start: 2px solid var(--tether-callout-line);
+  border-radius: 0;
+  box-shadow: none;
+}
+/* The rule of a warning: 4 px in the strong color, which is the text color. */
+.md-typeset .admonition.warning {
+  border-inline-start: 4px solid var(--md-default-fg-color);
+}
+.md-typeset .admonition.note:focus-within,
+.md-typeset .admonition.warning:focus-within {
+  box-shadow: none;
+}
+/* The label: Red Hat Display 700 in capitals, 0.74 of the body text (0.8rem in Material). */
+.md-typeset .admonition.note > .admonition-title,
+.md-typeset .admonition.warning > .admonition-title {
+  font-family: "Red Hat Display", var(--md-text-font-family);
+  font-size: 0.592rem;
+  font-weight: 700;
+  letter-spacing: 0.17em;
+  text-transform: uppercase;
+  color: var(--md-default-fg-color--light);
+  background-color: transparent;
+}
+/* The icon: Material's own pencil and triangle, in the label color and the strong color. */
+.md-typeset .admonition.note > .admonition-title::before {
+  background-color: var(--md-default-fg-color--light);
+}
+.md-typeset .admonition.warning > .admonition-title::before {
+  background-color: var(--md-default-fg-color);
+}

@@ -1,0 +1,3724 @@
+
+
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Download, verify, install and uninstall the Tether desktop installer on Windows, macOS or Linux. No Python or conda knowledge is necessary.">
+      
+      
+      
+        <link rel="canonical" href="https://bioedca.github.io/tether/dev/install/">
+      
+      
+      
+      
+        <link rel="prev" href="../compatibility/">
+      
+      
+        <link rel="next" href="../tutorial/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../assets/brand/favicon.svg">
+      <meta name="generator" content="zensical-0.1.4">
+    
+    
+      
+        <title>Install Tether - Tether</title>
+      
+    
+    
+      
+        
+      
+      <link rel="stylesheet" href="../assets/stylesheets/classic/main.0006804e.min.css">
+      
+        
+          
+        
+        <link rel="stylesheet" href="../assets/stylesheets/classic/palette.813d4b3f.min.css">
+      
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+    
+    
+      <link rel="stylesheet" href="../assets/brand/brand.css">
+    
+      <link rel="stylesheet" href="../stylesheets/site.css">
+    
+    <script>__md_scope=new URL("..",location),__md_scope.pathname.endsWith("/")||(__md_scope=new URL(__md_scope.pathname+"/",location)),__md_hash=e=>[...e].reduce(((e,t)=>(e<<5)-e+t.charCodeAt(0)),0),__md_get=(e,t=localStorage,_=__md_scope)=>JSON.parse(t.getItem(_.pathname+"."+e)),__md_set=(e,t,_=localStorage,a=__md_scope)=>{try{_.setItem(a.pathname+"."+e,JSON.stringify(t))}catch(e){}},document.documentElement.setAttribute("data-platform",navigator.platform)</script>
+    
+      
+
+    
+    
+  
+  <script type="application/ld+json">{
+  "@context": "https://schema.org",
+  "@type": "SoftwareSourceCode",
+  "name": "Tether",
+  "description": "A cross-platform, provenance-first desktop suite for single-molecule FRET (smFRET) analysis: native movie-to-trace extraction, a trace-to-movie round-trip browser, per-condition machine-assisted curation, photophysical corrections, and HMM idealization via an isolated tMAVEN sidecar. Built for the Mondragón Lab, Northwestern University.",
+  "license": "https://spdx.org/licenses/GPL-3.0-or-later",
+  "codeRepository": "https://github.com/bioedca/tether",
+  "identifier": "https://doi.org/10.5281/zenodo.23306397",
+  "keywords": [
+    "single-molecule FRET",
+    "smFRET",
+    "TIRF microscopy",
+    "trace extraction",
+    "HMM idealization",
+    "provenance",
+    "napari",
+    "PySide6"
+  ],
+  "author": [
+    {
+      "@type": "Person",
+      "name": "Eduardo Campos-Chávez",
+      "@id": "https://orcid.org/0000-0002-6416-5408",
+      "givenName": "Eduardo",
+      "familyName": "Campos-Chávez",
+      "affiliation": {
+        "@type": "Organization",
+        "name": "Mondragón Lab, Northwestern University"
+      }
+    },
+    {
+      "@type": "Person",
+      "name": "Alfonso Mondragón",
+      "@id": "https://orcid.org/0000-0002-0423-6323",
+      "givenName": "Alfonso",
+      "familyName": "Mondragón",
+      "affiliation": {
+        "@type": "Organization",
+        "name": "Mondragón Lab, Northwestern University"
+      }
+    },
+    {
+      "@type": "Organization",
+      "name": "The Tether Authors"
+    }
+  ]
+}</script>
+
+
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="custom" data-md-color-accent="custom">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer" aria-hidden="true"></label>
+    <div data-md-component="skip">
+      <a href="#__skip" class="md-skip">
+        Skip to content
+      </a>
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+      <div data-md-color-scheme="default" data-md-component="outdated" hidden>
+        
+      </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="./.." title="Tether" class="md-header__button md-logo" aria-label="Tether" data-md-component="logo">
+      
+  <img src="../assets/brand/logo.svg" alt="Tether">
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+      <span class="md-visually-hidden">Navigation</span>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            Tether
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Install Tether
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="None" data-md-color-scheme="default" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a4 4 0 0 0-4 4 4 4 0 0 0 4 4 4 4 0 0 0 4-4 4 4 0 0 0-4-4m0 10a6 6 0 0 1-6-6 6 6 0 0 1 6-6 6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="None" data-md-color-scheme="slate" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 18c-.89 0-1.74-.2-2.5-.55C11.56 16.5 13 14.42 13 12s-1.44-4.5-3.5-5.45C10.26 6.2 11.11 6 12 6a6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+          <span class="md-visually-hidden">Search</span>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog" aria-label="Search">
+  <button type="button" class="md-search__button">
+    Search
+  </button>
+</div>
+      
+    
+    <div class="md-header__source">
+      
+        <a href="https://github.com/bioedca/tether" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.3.1 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2026 Fonticons, Inc.--><path fill="currentColor" d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    bioedca/tether
+  </div>
+</a>
+      
+    </div>
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="./.." title="Tether" class="md-nav__button md-logo" aria-label="Tether" data-md-component="logo">
+      
+  <img src="../assets/brand/logo.svg" alt="Tether">
+
+    </a>
+    Tether
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/bioedca/tether" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.3.1 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2026 Fonticons, Inc.--><path fill="currentColor" d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    bioedca/tether
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_1" id="__nav_1_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Using Tether
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_1_label" aria-expanded="true">
+            <label class="md-nav__title" for="__nav_1">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Using Tether
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="./.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Home
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../pipeline/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  How Tether works
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../compatibility/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Does Tether fit my data?
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+    
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_4" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_1_4" id="__nav_1_4_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Getting started
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_4_label" aria-expanded="true">
+            <label class="md-nav__title" for="__nav_1_4">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Getting started
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      
+        <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Install Tether
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="././" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Install Tether
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+
+<nav class="md-nav md-nav--secondary" aria-label="On this page">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      On this page
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#1-download-the-installer-for-your-computer" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        1. Download the installer for your computer
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#2-check-the-download" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        2. Check the download
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#3-run-the-installer" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        3. Run the installer
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="3. Run the installer">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#why-the-installers-are-unsigned" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Why the installers are unsigned
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#4-open-a-terminal-where-tether-works" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        4. Open a terminal where <code>tether</code> works
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="4. Open a terminal where tether works">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#optional-put-the-launcher-folder-on-your-path" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Optional: put the launcher folder on your PATH
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#5-check-that-tether-runs" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        5. Check that Tether runs
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-gets-installed-and-where" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        What gets installed, and where
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#settings-tether-keeps-outside-the-install-folder" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Settings Tether keeps outside the install folder
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Settings Tether keeps outside the install folder">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#for-a-site-administrator-turn-the-update-check-off-for-every-user" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        For a site administrator: turn the update check off for every user
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#if-it-did-not-work" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        If it did not work
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#update-tether" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Update Tether
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Update Tether">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#find-out-when-a-newer-release-is-out" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Find out when a newer release is out
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#install-an-update-from-inside-tether" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Install an update from inside Tether
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#if-an-update-stopped-halfway" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        If an update stopped halfway
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#uninstall" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Uninstall
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-optional-gpu-add-on" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        The optional GPU add-on
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-optional-bio-formats-stack-cellsens-vsi-movies" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        The optional Bio-Formats stack (cellSens <code>.vsi</code> movies)
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorial/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Tutorial: your first analysis
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../packaging/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Installers &amp; offline bundle
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_1_5" id="__nav_1_5_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  How-to guides
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_5_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1_5">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  How-to guides
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../how-to/import-movies/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Import movies and set their channels
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../how-to/extract-traces/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Extract traces from a dual-view movie
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../how-to/curate-traces/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Curate traces
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../how-to/apply-corrections/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Correct for leakage and gamma
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../how-to/idealize/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Idealize traces into FRET states
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../how-to/analyze/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Draw a histogram, TDP and dwell plots
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../how-to/export-results/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Export results
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../how-to/share-a-dataset/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Share and deposit a dataset
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../how-to/run-a-recipe/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Run a recipe again with no window
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_6" >
+        
+          
+          <label class="md-nav__link" for="__nav_1_6" id="__nav_1_6_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Import
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_6_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1_6">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Import
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../io/legacy-import/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Legacy Deep-LASI import
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_7" >
+        
+          
+          <label class="md-nav__link" for="__nav_1_7" id="__nav_1_7_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Idealization
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_7_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1_7">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Idealization
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../idealize/standalone-tmaven-handoff/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Standalone-tMAVEN hand-off
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_8" >
+        
+          
+          <label class="md-nav__link" for="__nav_1_8" id="__nav_1_8_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Analysis
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_8_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1_8">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Analysis
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../analysis/parity-gallery/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Seven-plot parity gallery
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../analysis/rate-bounds/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Rate constants with error bounds
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../validation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Validation &amp; benchmarks
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_10" >
+        
+          
+          <label class="md-nav__link" for="__nav_1_10" id="__nav_1_10_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Machine learning
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_10_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1_10">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Machine learning
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ml/deep-classifier/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Deep trace classifier (GPU add-on)
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_11" >
+        
+          
+          <label class="md-nav__link" for="__nav_1_11" id="__nav_1_11_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Reference
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_11_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1_11">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Reference
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cli/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Command line
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/movie-containers/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Movie containers (TIFF, CZI)
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/exports/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Exports (files, columns, units)
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/parameters/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Analysis parameters
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/tether-format/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Project file format (.tether HDF5 schema)
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/gui-theme/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Application window themes and trace colors
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reproducibility/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Reproducibility & reporting
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_12" >
+        
+          
+          <label class="md-nav__link" for="__nav_1_12" id="__nav_1_12_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  API reference
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_12_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_1_12">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  API reference
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Overview
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../api/io/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.io
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../api/imaging/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.imaging
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../api/fret/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.fret
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../api/idealize/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.idealize
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../api/ml/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.ml
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../api/analysis/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.analysis
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../api/project/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.project
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../api/services/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.services
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../api/gui/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tether.gui
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../glossary/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Glossary
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../troubleshooting/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Troubleshooting
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../citing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Citing
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Project &amp; maintainers
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_2">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Project &amp; maintainers
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../roadmap/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Roadmap
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../stability/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Stability policy
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../privacy/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Privacy policy
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../brand/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Brand
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../maintainers/site-design/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Design of the documentation site
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ai-use/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  How AI tools are used
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../maintainers/architecture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Architecture overview
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../adr/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Architecture decisions
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../release/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Releasing (tag-driven pipeline)
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../maintainers/building-installers/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Building the installers
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../maintainers/standalone-tmaven-cross-os-record/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Standalone-tMAVEN cross-OS record
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../maintainers/workstation-runner/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Running the private-data checks
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../maintainers/merge-queue/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  The merge queue
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../maintainers/mutation-testing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Reading the mutation report
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../maintainers/writing-style/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Writing style for documentation
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../maintainers/docstring-style/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Writing docstrings
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../maintainers/ai-use-policy/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  AI-use policy for documentation
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  
+                  <div class="md-sidebar__inner">
+                    
+
+
+<nav class="md-nav md-nav--secondary" aria-label="On this page">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      On this page
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#1-download-the-installer-for-your-computer" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        1. Download the installer for your computer
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#2-check-the-download" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        2. Check the download
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#3-run-the-installer" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        3. Run the installer
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="3. Run the installer">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#why-the-installers-are-unsigned" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Why the installers are unsigned
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#4-open-a-terminal-where-tether-works" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        4. Open a terminal where <code>tether</code> works
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="4. Open a terminal where tether works">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#optional-put-the-launcher-folder-on-your-path" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Optional: put the launcher folder on your PATH
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#5-check-that-tether-runs" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        5. Check that Tether runs
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-gets-installed-and-where" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        What gets installed, and where
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#settings-tether-keeps-outside-the-install-folder" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Settings Tether keeps outside the install folder
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Settings Tether keeps outside the install folder">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#for-a-site-administrator-turn-the-update-check-off-for-every-user" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        For a site administrator: turn the update check off for every user
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#if-it-did-not-work" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        If it did not work
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#update-tether" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Update Tether
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Update Tether">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#find-out-when-a-newer-release-is-out" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Find out when a newer release is out
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#install-an-update-from-inside-tether" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Install an update from inside Tether
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#if-an-update-stopped-halfway" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        If an update stopped halfway
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#uninstall" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Uninstall
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-optional-gpu-add-on" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        The optional GPU add-on
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-optional-bio-formats-stack-cellsens-vsi-movies" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        The optional Bio-Formats stack (cellSens <code>.vsi</code> movies)
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                <a id="__skip" tabindex="-1"></a>
+                
+                  
+
+  
+  
+
+
+<h1 id="install-tether">Install Tether<a class="headerlink" href="#install-tether" title="Permanent link">&para;</a></h1>
+<p><strong>Who this page is for.</strong> A lab scientist who wants to run Tether on their own Windows, macOS
+or Linux computer. It assumes you can download a file and type a command into a terminal
+window. It does <strong>not</strong> assume you know Python, conda or how software environments work. The
+installer brings everything Tether needs, including its own Python. Nothing here asks you to
+manage it.</p>
+<p>If you have not decided yet whether Tether suits your experiment, read
+<a href="../compatibility/">Does Tether fit my data?</a> first. This page is not for you if you want to
+build Tether from a source checkout or contribute to it. For that, read
+<a href="../packaging/">Installers &amp; offline bundle</a> and the repository's <code>CONTRIBUTING.md</code>.</p>
+<p>The steps are: download one installer, check it, run it, open a terminal where <code>tether</code> works,
+and confirm it answers. Uninstalling is covered at the end.</p>
+<blockquote>
+<p><strong>The current release is a pre-release.</strong> The newest published release is
+<a href="https://github.com/bioedca/tether/releases/tag/v1.0.0-rc3"><code>v1.0.0-rc3</code></a>, a release
+candidate for 1.0. Every filename on this page is read off it. Do not use <code>v1.0.0-rc1</code>.
+Its one-click idealization fails with a <code>pkg_resources</code> error that rc2 fixes.</p>
+<p>Do not use <code>v1.0.0-rc2</code> on Windows. It creates no Start menu shortcut, and its launchers can crash when
+Tether does a one-click idealize or an extract. The rc3 release fixes both. On Linux and
+macOS, rc2 still works, but rc3 is the release this page describes.</p>
+</blockquote>
+<h2 id="1-download-the-installer-for-your-computer">1. Download the installer for your computer<a class="headerlink" href="#1-download-the-installer-for-your-computer" title="Permanent link">&para;</a></h2>
+<ol>
+<li>Open the <a href="https://github.com/bioedca/tether/releases/tag/v1.0.0-rc3">release page</a>.</li>
+<li>Expand <strong>Assets</strong>.</li>
+<li>Download two files: your installer and the checksum file that goes with it. The table below
+   names them.</li>
+<li>Put both files in the same folder. Your Downloads folder is fine.</li>
+</ol>
+<table>
+<thead>
+<tr>
+<th>Your computer</th>
+<th>Installer</th>
+<th>Checksum file</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Windows (64-bit)</td>
+<td><code>Tether-1.0.0-rc3-Windows-x86_64.exe</code></td>
+<td><code>SHA256SUMS-win-64.txt</code></td>
+</tr>
+<tr>
+<td>Mac with Apple silicon (M1 or later)</td>
+<td><code>Tether-1.0.0-rc3-MacOSX-arm64.pkg</code></td>
+<td><code>SHA256SUMS-osx-arm64.txt</code></td>
+</tr>
+<tr>
+<td>Mac with an Intel processor</td>
+<td><code>Tether-1.0.0-rc3-MacOSX-x86_64.pkg</code></td>
+<td><code>SHA256SUMS-osx-64.txt</code></td>
+</tr>
+<tr>
+<td>Linux (64-bit x86)</td>
+<td><code>Tether-1.0.0-rc3-Linux-x86_64.sh</code></td>
+<td><code>SHA256SUMS-linux-64.txt</code></td>
+</tr>
+</tbody>
+</table>
+<p>On a Mac, <strong>Apple menu → About This Mac</strong> shows <em>Chip</em> (Apple silicon) or <em>Processor</em>
+(Intel). Each installer is roughly 660–830 MB because it carries everything offline. Nothing
+else is downloaded while it installs.</p>
+<h2 id="2-check-the-download">2. Check the download<a class="headerlink" href="#2-check-the-download" title="Permanent link">&para;</a></h2>
+<p>Tether's installers are <strong>not code-signed by Apple or Microsoft</strong>, and for 1.0 they will not
+be (<a href="../adr/0059-ship-v1-unsigned-with-provenance-as-the-integrity-anchor/">ADR-0059</a>). There
+are two checks, and they answer different questions.</p>
+<p>The <strong>checksum</strong> tells you that the download arrived whole. If the file on your disk gives the
+SHA-256 value the release lists, nothing was corrupted or cut short. The checksum does not
+tell you <em>who built</em> the file. The checksum list comes from the same release page as the
+installer. Anyone able to replace
+one could replace both.</p>
+<p>Open a terminal in the folder that holds both files. Then run the line for your system.</p>
+<p><strong>Linux</strong></p>
+<div class="highlight"><pre><span></span><code>sha256sum<span class="w"> </span>-c<span class="w"> </span>SHA256SUMS-linux-64.txt
+</code></pre></div>
+<p><strong>macOS</strong> (use <code>SHA256SUMS-osx-64.txt</code> on an Intel Mac)</p>
+<div class="highlight"><pre><span></span><code>shasum<span class="w"> </span>-a<span class="w"> </span><span class="m">256</span><span class="w"> </span>-c<span class="w"> </span>SHA256SUMS-osx-arm64.txt
+</code></pre></div>
+<p>Both print the installer's name followed by <code>OK</code>. Anything else, such as <code>FAILED</code>, means that
+the file does not match. Delete it and download it again.</p>
+<p><strong>Windows</strong> (in PowerShell, opened in the download folder)</p>
+<div class="highlight"><pre><span></span><code><span class="nv">$expected</span> <span class="p">=</span> <span class="p">((</span><span class="nb">Get-Content</span> <span class="p">.\</span><span class="n">SHA256SUMS-win</span><span class="p">-</span><span class="n">64</span><span class="p">.</span><span class="n">txt</span><span class="p">)</span> <span class="n">-split</span> <span class="s1">'\s+'</span><span class="p">)[</span><span class="n">0</span><span class="p">]</span>
+<span class="nv">$actual</span> <span class="p">=</span> <span class="p">(</span><span class="nb">Get-FileHash</span> <span class="n">-Algorithm</span> <span class="n">SHA256</span> <span class="p">`</span>
+  <span class="p">.\</span><span class="n">Tether</span><span class="p">-</span><span class="n">1</span><span class="p">.</span><span class="n">0</span><span class="p">.</span><span class="n">0-rc3-Windows-x86_64</span><span class="p">.</span><span class="n">exe</span><span class="p">).</span><span class="n">Hash</span><span class="p">.</span><span class="n">ToLowerInvariant</span><span class="p">()</span>
+<span class="k">if</span> <span class="p">(</span><span class="nv">$actual</span> <span class="o">-ne</span> <span class="nv">$expected</span><span class="p">)</span> <span class="p">{</span> <span class="k">throw</span> <span class="s2">"SHA-256 verification failed"</span> <span class="p">}</span> <span class="k">else</span> <span class="p">{</span> <span class="s2">"OK"</span> <span class="p">}</span>
+</code></pre></div>
+<p>It prints <code>OK</code>, or stops with <code>SHA-256 verification failed</code>.</p>
+<p>The release also carries <code>SHA256SUMS.txt</code>, one file that lists every asset. On Linux, you can
+check against it directly with <code>sha256sum -c --ignore-missing SHA256SUMS.txt</code>. This command
+skips the installers that you did not download.</p>
+<p>The <strong>build-provenance attestation</strong> is the check that the file is genuine. When the release is
+built, GitHub signs a record. The record binds each installer to this repository, the release
+workflow and the exact commit it was built from. The check below compares your file against
+that record. It needs the <a href="https://cli.github.com/">GitHub command-line tool</a> (<code>gh</code>), signed in
+to any GitHub account. Run it in the download folder with your installer's name:</p>
+<div class="highlight"><pre><span></span><code>gh<span class="w"> </span>attestation<span class="w"> </span>verify<span class="w"> </span>Tether-1.0.0-rc3-Linux-x86_64.sh<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--repo<span class="w"> </span>bioedca/tether<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--signer-workflow<span class="w"> </span>bioedca/tether/.github/workflows/release.yml<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--source-ref<span class="w"> </span>refs/tags/v1.0.0-rc3<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--source-digest<span class="w"> </span>6de7824fa73bebd70f8fbf6dda037b6857fd1b2f
+</code></pre></div>
+<p>In PowerShell, put the command on one line. Or end each continued line with a backtick
+(<code>`</code>) instead of <code>\</code>. A genuine installer reports that verification succeeded. If it
+reports anything else, do not run the installer.</p>
+<h2 id="3-run-the-installer">3. Run the installer<a class="headerlink" href="#3-run-the-installer" title="Permanent link">&para;</a></h2>
+<p>Because the installers are unsigned, Windows and macOS will warn you the first time you open
+one. The warning is expected. The attestation check above tells you that the file is genuine
+before you go past the warning. The checksum alone cannot tell you that.
+<a href="../troubleshooting/#the-installer-is-flagged-as-unsigned">The installer is flagged as unsigned</a>
+shows the warning on each system and how to get past it.
+<a href="#why-the-installers-are-unsigned">Why the installers are unsigned</a> is at the end of this step.</p>
+<p>This page assumes that you install for yourself only. That needs no administrator account on
+Windows or Linux. On macOS, it needs none if you use the Terminal command below. The macOS
+<strong>Open Anyway</strong> route asks for an administrator's password. On a Mac where you have no such
+password, use the Terminal command.</p>
+<p><strong>Windows.</strong> The steps after this one assume the suggested folder, <code>C:\Users\&lt;you&gt;\Tether</code>. If
+you choose another folder, use that path in its place.</p>
+<ol>
+<li>Double-click the <code>.exe</code>.</li>
+<li>When SmartScreen says <em>"Windows protected your PC"</em>, choose <strong>More info → Run anyway</strong>.</li>
+<li>Accept the license.</li>
+<li>Choose <strong>Just Me</strong>.</li>
+<li>Keep the suggested destination folder, unless you have a reason to change it.</li>
+</ol>
+<p><strong>macOS.</strong> The most reliable route is one Terminal command. Run it in the download folder. On
+an Intel Mac, use the <code>x86_64</code> name.</p>
+<div class="highlight"><pre><span></span><code>installer<span class="w"> </span>-pkg<span class="w"> </span>Tether-1.0.0-rc3-MacOSX-arm64.pkg<span class="w"> </span>-target<span class="w"> </span>CurrentUserHomeDirectory
+</code></pre></div>
+<p>It installs into <code>~/Tether</code>, the <code>Tether</code> folder in your home folder. It asks for no password.
+Tether's own macOS build check runs this exact command.</p>
+<p>You can also double-click the <code>.pkg</code> and choose to install for yourself only. If macOS blocks
+it, use <strong>System Settings → Privacy &amp; Security → Open Anyway</strong>. The troubleshooting entry
+linked above tells you how.</p>
+<p><strong>Linux.</strong> The install location <strong>must not contain a space</strong>. The installer refuses a location
+with a space. Run the installer with <code>sh</code>:</p>
+<div class="highlight"><pre><span></span><code>sh<span class="w"> </span>Tether-1.0.0-rc3-Linux-x86_64.sh
+</code></pre></div>
+<ol>
+<li>Page through the license.</li>
+<li>Type <code>yes</code>.</li>
+<li>Press Enter to accept the suggested location, <code>~/tether</code> (lower-case, in your home folder).</li>
+<li>Wait for <code>installation finished.</code></li>
+</ol>
+<p>Installing unpacks about 3.6 GB. On a Linux test machine, it took around a minute and a half.</p>
+<h3 id="why-the-installers-are-unsigned">Why the installers are unsigned<a class="headerlink" href="#why-the-installers-are-unsigned" title="Permanent link">&para;</a></h3>
+<p>Signing an installer takes a certificate from Apple or Microsoft. Both charge for it every
+year. At the prices they listed on 10 November 2026, that is roughly <strong>US$220 a year</strong>. That is
+US$99 for the <a href="https://developer.apple.com/support/purchase-activation">Apple Developer Program</a>
+and about US$9.99 a month for Microsoft's
+<a href="https://learn.microsoft.com/windows/apps/package-and-deploy/code-signing-options">Artifact Signing</a>.
+Individuals can use Artifact Signing only in the USA and Canada. A conventional Windows
+certificate costs roughly US$150–300 a year instead.</p>
+<p>The free program for open-source projects,
+SignPath Foundation, declined Tether in July 2026. The reason was that the project is still
+young. So for now the installers ship unsigned. The checks in step 2 are what tell you that a
+download is genuine.</p>
+<p>Signing would change more on macOS than on Windows. A signed and notarized macOS installer opens
+without the Gatekeeper block. To get there, every program inside the installer must also be
+signed. That work is still to be done.</p>
+<p>A signed Windows installer shows a verified publisher
+name instead of <em>"Unknown publisher"</em>. But Microsoft says SmartScreen
+<a href="https://learn.microsoft.com/windows/apps/package-and-deploy/smartscreen-reputation">can still warn</a>
+about a new release. It can warn until the release has built up a download reputation.</p>
+<p><strong>If Tether is useful to you, please consider
+<a href="https://github.com/sponsors/bioedca">sponsoring it</a>.</strong> Sponsorship pays for Tether's
+development, and code signing comes first. Then macOS stops blocking the installer, and Windows
+names who published it. When a funding goal for signing is set, that Sponsors page shows its
+progress.</p>
+<h2 id="4-open-a-terminal-where-tether-works">4. Open a terminal where <code>tether</code> works<a class="headerlink" href="#4-open-a-terminal-where-tether-works" title="Permanent link">&para;</a></h2>
+<p>The installer creates a <code>bin</code> folder inside the install folder. It holds two launchers:
+<code>tether</code> (the command-line tool) and <code>tether-gui</code> (the desktop application). The installer
+deliberately <strong>does not edit your PATH, shell settings or registry</strong>. So a new terminal cannot
+find those launchers by their names alone. Do the step for your system.</p>
+<p><strong>Windows.</strong> From the next release, the Start menu has a <strong>Tether Command Prompt</strong>
+(<a href="https://github.com/bioedca/tether/issues/666">#666</a>).</p>
+<ol>
+<li>Open the Start menu.</li>
+<li>Choose <strong>Tether Command Prompt</strong>.</li>
+</ol>
+<p>It opens a console in which <code>tether</code> works. Its first line shows the Tether version. Only that
+console finds the launchers. Your PATH does not change.</p>
+<p>The rc3 release has no such shortcut. With rc3, run the launcher by its full path in
+PowerShell:</p>
+<div class="highlight"><pre><span></span><code><span class="p">&amp;</span> <span class="s2">"$env:USERPROFILE\Tether\bin\tether.bat"</span> <span class="p">-</span><span class="n">-version</span>
+</code></pre></div>
+<p><strong>macOS and Linux.</strong> Run the launcher by its full path. This needs no change to a shell file:</p>
+<div class="highlight"><pre><span></span><code>~/Tether/bin/tether<span class="w"> </span>--version<span class="w">    </span><span class="c1"># macOS</span>
+~/tether/bin/tether<span class="w"> </span>--version<span class="w">    </span><span class="c1"># Linux</span>
+</code></pre></div>
+<p>From the next release, the launchers are in a folder named <code>launchers</code> instead of <code>bin</code>
+(<a href="https://github.com/bioedca/tether/issues/492">#492</a>). The commands are then
+<code>~/Tether/launchers/tether --version</code> and <code>~/tether/launchers/tether --version</code>.</p>
+<p>To type <code>tether</code> with no path in any terminal, put the launcher folder on your PATH. The next
+section tells you how. That step is optional on all three systems.</p>
+<h3 id="optional-put-the-launcher-folder-on-your-path">Optional: put the launcher folder on your PATH<a class="headerlink" href="#optional-put-the-launcher-folder-on-your-path" title="Permanent link">&para;</a></h3>
+<p>Run the line for your system. Then <strong>close the terminal and open a new one</strong>.</p>
+<p><strong>Linux</strong> (bash):</p>
+<div class="highlight"><pre><span></span><code><span class="nb">echo</span><span class="w"> </span><span class="s1">'export PATH="$PATH:$HOME/tether/bin"'</span><span class="w"> </span>&gt;&gt;<span class="w"> </span>~/.bashrc
+</code></pre></div>
+<p><strong>macOS</strong> (zsh, the default Terminal shell):</p>
+<div class="highlight"><pre><span></span><code><span class="nb">echo</span><span class="w"> </span><span class="s1">'export PATH="$PATH:$HOME/Tether/bin"'</span><span class="w"> </span>&gt;&gt;<span class="w"> </span>~/.zshrc
+</code></pre></div>
+<p><strong>Windows</strong> (in PowerShell). This line changes your own user PATH, not the system one:</p>
+<div class="highlight"><pre><span></span><code><span class="no">[Environment]</span><span class="p">::</span><span class="n">SetEnvironmentVariable</span><span class="p">(</span><span class="s2">"Path"</span><span class="p">,</span>
+  <span class="no">[Environment]</span><span class="p">::</span><span class="n">GetEnvironmentVariable</span><span class="p">(</span><span class="s2">"Path"</span><span class="p">,</span> <span class="s2">"User"</span><span class="p">)</span> <span class="p">+</span> <span class="s2">";$env:USERPROFILE\Tether\bin"</span><span class="p">,</span>
+  <span class="s2">"User"</span><span class="p">)</span>
+</code></pre></div>
+<p>The folder goes at the <strong>end</strong> of your PATH on purpose. In rc3, on Linux and macOS, the folder
+also holds the installer's own copies of <code>python</code>, <code>pip</code> and <code>conda</code>. At the end of your PATH,
+the copies of those programs that you already use keep working exactly as before.</p>
+<p><strong>From the next release</strong>, the installer puts the two launchers in a folder of their own,
+<code>launchers</code> (<a href="https://github.com/bioedca/tether/issues/492">#492</a>). That folder holds nothing
+else. With that release, write <code>launchers</code> in place of <code>bin</code> in the line for your system. For
+example, write <code>$HOME/tether/launchers</code> on Linux.</p>
+<h2 id="5-check-that-tether-runs">5. Check that Tether runs<a class="headerlink" href="#5-check-that-tether-runs" title="Permanent link">&para;</a></h2>
+<p>If you used neither the <strong>Tether Command Prompt</strong> nor the PATH step, run the full-path command
+from step 4 instead. Otherwise, in the <strong>Tether Command Prompt</strong> or in a <strong>new</strong>
+terminal, run:</p>
+<div class="highlight"><pre><span></span><code>tether<span class="w"> </span>--version
+</code></pre></div>
+<p>It prints <code>tether</code> and the version. For this release, it prints:</p>
+<div class="highlight"><pre><span></span><code>tether 1.0.0rc3
+</code></pre></div>
+<p>If it prints exactly that version, the install worked and your terminal finds its launcher.</p>
+<p>If it prints a <strong>different</strong> version, an older Tether comes earlier on your <code>PATH</code>. A source
+checkout is one example. That older Tether is the one that answers. Remove it from your <code>PATH</code>,
+or run the new launcher by its full path:</p>
+<ul>
+<li>Linux: <code>~/tether/bin/tether --version</code></li>
+<li>macOS: <code>~/Tether/bin/tether --version</code></li>
+<li>Windows PowerShell: <code>&amp; "$env:USERPROFILE\Tether\bin\tether.bat" --version</code></li>
+</ul>
+<p>To start the desktop application:</p>
+<ul>
+<li><strong>Windows:</strong> run <code>tether-gui</code> in a terminal, or run <code>C:\Users\&lt;you&gt;\Tether\bin\tether-gui.bat</code>.
+  The rc3 installer creates a <strong>Tether</strong> Start menu shortcut, but Start does not show it
+  (<a href="https://github.com/bioedca/tether/issues/578">#578</a>). The next release fixes this. If you
+  find a <strong>Tether</strong> entry in the Start menu, you can also choose it there. From the next
+  release, that entry also opens no console window
+  (<a href="https://github.com/bioedca/tether/issues/579">#579</a>).</li>
+<li><strong>Linux:</strong> choose <strong>Tether</strong> from your applications menu, or run <code>tether-gui</code> in a terminal.
+  If you skipped the optional PATH step, run <code>~/tether/bin/tether-gui</code>. From the next release,
+  that path is <code>~/tether/launchers/tether-gui</code>. A desktop that was already running may show the
+  menu entry only after you log out and back in.</li>
+<li><strong>macOS:</strong> with rc3, run <code>tether-gui</code> in Terminal. If you skipped the optional PATH step, run
+  <code>~/Tether/bin/tether-gui</code>. The Dock shows the Tether icon while the application runs. From
+  the next release, the installer also puts <strong>Tether</strong> in the <code>Applications</code> folder of your
+  home folder (<a href="https://github.com/bioedca/tether/issues/663">#663</a>). Open it from
+  <strong>Launchpad</strong>, find it with <strong>Spotlight</strong>, or double-click it in Finder. To find it with
+  Spotlight, press Command-Space and type <code>Tether</code>. You can keep it in the Dock. <code>tether-gui</code>
+  in Terminal still works and is the fallback. If you skipped the optional PATH step, the
+  fallback is <code>~/Tether/launchers/tether-gui</code>. If macOS blocks the first start of <strong>Tether</strong>,
+  see <a href="../troubleshooting/#if-macos-will-not-open-tetherapp">If macOS will not open Tether.app</a>.</li>
+</ul>
+<p>While the application loads, a splash window shows the Tether name, the version and
+<strong>Loading…</strong>. The splash window closes when the main window opens.</p>
+<p>The application opens with no project loaded. It shows the start page, with the Tether art and
+the tagline at the top. To open a project, do one of these:</p>
+<ul>
+<li>Click <strong>Open project…</strong> on the start page.</li>
+<li>Use <strong>File → Open project…</strong>.</li>
+<li>Drop a <code>.tether</code> file on the application window.</li>
+</ul>
+<p><strong>Help → About Tether</strong> shows the version, the commit, the two licenses and the citation with
+the DOI. It also shows links to the documentation and the source code. Its <strong>Copy</strong> button
+copies this text for a bug report. The <a href="../cli/">Command line</a> reference tells what <code>tether</code>
+itself can do.</p>
+<p>From the next release, a double-click on a <code>.tether</code> project opens it in Tether
+(<a href="https://github.com/bioedca/tether/issues/664">#664</a>). This works in Explorer, in Finder and in
+your Linux file manager.</p>
+<ul>
+<li>On Windows and Linux, each double-click starts a new Tether window.</li>
+<li>On macOS, a running Tether opens the project in its own window, as <strong>File → Open project…</strong>
+  does. It closes the project that was open first. If a dialog is open, the project opens when
+  you close the dialog.</li>
+<li>If another Tether window has the project open, the project opens read-only. A
+  <strong>Read-only project</strong> banner tells you why.</li>
+<li>On Windows, the installer leaves <code>.tether</code> files with a program that already opens them.
+  Tether is then in the <strong>Open with</strong> list of the file.</li>
+</ul>
+<h2 id="what-gets-installed-and-where">What gets installed, and where<a class="headerlink" href="#what-gets-installed-and-where" title="Permanent link">&para;</a></h2>
+<p>Everything lives in the single folder that you chose. By default, that is <code>~/tether</code> on Linux,
+<code>~/Tether</code> on macOS and <code>C:\Users\&lt;you&gt;\Tether</code> on Windows:</p>
+<table>
+<thead>
+<tr>
+<th>Inside the install folder</th>
+<th>What it is</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>bin/tether</code>, <code>bin/tether-gui</code> (on Windows, <code>bin\tether.bat</code>, <code>bin\tether-gui.bat</code>)</td>
+<td>The two launchers this page puts on your PATH. From the next release they are in <code>launchers/</code> (on Windows, <code>launchers\</code>), a folder that holds only them.</td>
+</tr>
+<tr>
+<td><code>envs/tether</code></td>
+<td>The Tether application and everything it runs on.</td>
+</tr>
+<tr>
+<td><code>envs/sidecar</code></td>
+<td>A separate, isolated copy of tMAVEN used for one-click idealization. It is kept apart because it needs older library versions than the application.</td>
+</tr>
+<tr>
+<td>everything else</td>
+<td>The small installer toolkit used once, at install time, to lay down the two folders above. It holds no Tether code.</td>
+</tr>
+</tbody>
+</table>
+<p>Outside the install folder, the installer adds one menu entry:</p>
+<ul>
+<li>On Windows, a <strong>Tether</strong> Start menu shortcut. From the next release, a
+  <strong>Tether Command Prompt</strong> shortcut is beside it. It runs <code>tether-prompt.bat</code> from the install
+  folder.</li>
+<li>On Linux, an application-menu entry at <code>~/.local/share/applications/tether.desktop</code>, with its
+  icon. The icon is nine files in <code>~/.local/share/icons/hicolor</code>. Eight are <code>tether.png</code>, in
+  the <code>apps</code> folder of each size folder: <code>16x16</code>, <code>24x24</code>, <code>32x32</code>, <code>48x48</code>, <code>64x64</code>,
+  <code>128x128</code>, <code>256x256</code> and <code>512x512</code>. The ninth is <code>tether.svg</code> in <code>scalable/apps</code>.</li>
+<li>On macOS, from the next release, the application <code>Tether.app</code> in <code>~/Applications</code>. It is in
+  <code>/Applications</code> instead when you installed into a folder outside your home folder.
+  <code>Tether.app</code> is a small launcher. It starts the application in the install folder and holds
+  no copy of it.</li>
+</ul>
+<p>From the next release the installer also registers the <code>.tether</code> file type:</p>
+<ul>
+<li>On Windows, it writes the <code>.tether</code> and <code>Tether.Project</code> keys under <code>Software\Classes</code> in the
+  registry. They are for your user only, or for all users when you installed for all users.</li>
+<li>On Linux, it writes the file <code>~/.local/share/mime/packages/tether.xml</code>. It then updates the
+  user MIME database in <code>~/.local/share/mime</code> with <code>update-mime-database</code>.</li>
+<li>On macOS, <code>Tether.app</code> itself declares the file type.</li>
+</ul>
+<p>Windows and macOS also keep their usual record of an installed program. On Windows, that is the
+<strong>Installed apps</strong> entry that the uninstaller runs from. On macOS, it is the package receipt
+that macOS records for every <code>.pkg</code>. Tether itself can also write the
+<a href="#settings-tether-keeps-outside-the-install-folder">settings file</a> below, but only after you
+answer its question.</p>
+<p>On a Linux test install of this release, the folder came to <strong>3.6 GB</strong>. The other systems have
+not been measured yet.</p>
+<h2 id="settings-tether-keeps-outside-the-install-folder">Settings Tether keeps outside the install folder<a class="headerlink" href="#settings-tether-keeps-outside-the-install-folder" title="Permanent link">&para;</a></h2>
+<p>Tether keeps two application settings outside any <code>.tether</code> project:</p>
+<ul>
+<li>Your answer to the question whether Tether may check for a newer release.</li>
+<li>Your selection in <strong>View → Trace colors</strong>: color-blind safe (the default) or classic. See
+  <a href="../reference/gui-theme/#select-the-trace-colors">Trace colors</a>.</li>
+</ul>
+<p>The first time the application starts, a bar at the top of the window asks a question. Its two
+answers are <strong>Check for new releases</strong> and <strong>Don't check</strong>. Until you answer yes, Tether makes
+no network connection. If you answer yes, Tether asks GitHub once at each start whether a newer
+release exists. If one does, a notice links to the
+<a href="https://github.com/bioedca/tether/releases">Releases page</a>. Tether downloads nothing.</p>
+<p>To change the answer, use <strong>Help → Check for new releases at startup</strong>. The
+<a href="../privacy/">privacy policy</a> says exactly what the request sends.</p>
+<p>The settings are outside the install folder, so a newer release installed over the old one does
+not lose them. They are in a small file in your own settings folder. An installer can replace
+or delete the install folder, so a file there could be lost on an update.</p>
+<table>
+<thead>
+<tr>
+<th>Your computer</th>
+<th>Settings file</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Windows</td>
+<td><code>%LOCALAPPDATA%\MondragonLab\Tether\settings.json</code></td>
+</tr>
+<tr>
+<td>macOS</td>
+<td><code>~/Library/Application Support/MondragonLab/Tether/settings.json</code></td>
+</tr>
+<tr>
+<td>Linux</td>
+<td><code>~/.config/tether/settings.json</code> (or <code>$XDG_CONFIG_HOME/tether/settings.json</code> if you set <code>XDG_CONFIG_HOME</code> to an absolute path)</td>
+</tr>
+</tbody>
+</table>
+<p>The file holds at most three values. They are a format number, your answer (<code>allowed</code> or
+<code>declined</code>) and your trace colors (<code>safe</code> or <code>classic</code>). Each value is there only after you give
+it. The file holds no name, no computer name, no time, no file path and no project data.</p>
+<p>If the file is missing, empty or damaged, Tether reads it as <em>no answer yet</em>. Damaged means
+unreadable, not JSON, or another format number. It makes no network connection, and the traces use the
+default colors. Tether never reads a damaged file as <em>allowed</em>.</p>
+<p>In a readable file, Tether reads each value on its own. An unknown trace-color value gives the
+default colors and keeps a valid answer to the update question. An unknown answer keeps the
+trace colors. A change of trace colors never writes an answer to the update question.</p>
+<p>Beside the file sits an empty file, <code>settings.json.lock</code>. It lets two open Tether windows take
+turns saving, so neither loses what the other saved. If the settings file is there but Tether
+cannot read it, Tether does not save over it. Its permissions are one possible cause. A new
+answer or color then applies only until Tether closes. The status bar says that it was not
+saved.</p>
+<h3 id="for-a-site-administrator-turn-the-update-check-off-for-every-user">For a site administrator: turn the update check off for every user<a class="headerlink" href="#for-a-site-administrator-turn-the-update-check-off-for-every-user" title="Permanent link">&para;</a></h3>
+<p>On a shared computer, an administrator can turn the update check off for every user. This
+applies whatever each user answers. To do this, create an empty file with this name:</p>
+<table>
+<thead>
+<tr>
+<th>Computer</th>
+<th>File to create</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Windows</td>
+<td><code>%PROGRAMDATA%\MondragonLab\Tether\disable-update-check</code> (normally <code>C:\ProgramData\MondragonLab\Tether\disable-update-check</code>)</td>
+</tr>
+<tr>
+<td>macOS</td>
+<td><code>/Library/Application Support/MondragonLab/Tether/disable-update-check</code></td>
+</tr>
+<tr>
+<td>Linux</td>
+<td><code>/etc/tether/disable-update-check</code></td>
+</tr>
+</tbody>
+</table>
+<p>The file can be empty. Tether does not read what is in it. While it is there, Tether makes no
+update request and does not ask the question. <strong>Help → Check for new releases at startup</strong>
+is greyed out.</p>
+<p>If Tether cannot examine the file, for example because a folder permission stops
+it, Tether also turns the check off. This file can only turn the check off. Nothing lets an
+administrator turn the check on for a user who did not agree.</p>
+<p>For example, on Linux:</p>
+<div class="highlight"><pre><span></span><code>sudo<span class="w"> </span>mkdir<span class="w"> </span>-p<span class="w"> </span>/etc/tether
+sudo<span class="w"> </span>touch<span class="w"> </span>/etc/tether/disable-update-check
+</code></pre></div>
+<p>On Windows, in a PowerShell window opened with <strong>Run as administrator</strong>:</p>
+<div class="highlight"><pre><span></span><code><span class="nb">New-Item</span> <span class="n">-ItemType</span> <span class="n">Directory</span> <span class="n">-Force</span> <span class="s2">"$env:ProgramData\MondragonLab\Tether"</span> <span class="p">|</span> <span class="nb">Out-Null</span>
+<span class="nb">New-Item</span> <span class="n">-ItemType</span> <span class="n">File</span> <span class="n">-Force</span> <span class="s2">"$env:ProgramData\MondragonLab\Tether\disable-update-check"</span> <span class="p">|</span> <span class="nb">Out-Null</span>
+</code></pre></div>
+<p>The override applies to the Tether application, not to a user who changes the files of their
+own install folder. Each user owns their own install, so the override is a site setting, not a
+lock. To remove it, delete the file.</p>
+<p><strong>The hosts the update reaches.</strong> A site that limits outgoing connections needs these hosts for
+the update check and for <strong>Install update</strong>. All use HTTPS on port 443.</p>
+<table>
+<thead>
+<tr>
+<th>Host</th>
+<th>Used for</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>api.github.com</code></td>
+<td>The newest-release check, and the attestation of a downloaded installer</td>
+</tr>
+<tr>
+<td><code>github.com</code> and <code>release-assets.githubusercontent.com</code></td>
+<td>The download of the installer</td>
+</tr>
+<tr>
+<td><code>tuf-repo-cdn.sigstore.dev</code> and <code>tuf-repo.github.com</code></td>
+<td>The trust root that the verifier checks the attestation against</td>
+</tr>
+</tbody>
+</table>
+<p>If the download hosts cannot be reached, the status bar says that the update could not be
+downloaded. If another host cannot be reached, Tether shows no error. Either way the notice keeps
+its link to the Releases page, and Tether installs nothing. The <a href="../privacy/">privacy policy</a> says what each
+request sends.</p>
+<h2 id="if-it-did-not-work">If it did not work<a class="headerlink" href="#if-it-did-not-work" title="Permanent link">&para;</a></h2>
+<p><strong><code>tether: command not found</code>, or <em>"is not recognized as the name of a cmdlet"</em>.</strong> The
+terminal cannot see the launcher folder. On Windows, from the next release, open the
+<strong>Tether Command Prompt</strong> from the Start menu. Type the command there.</p>
+<p>On any system, you can
+run the launcher by its full path, as step 4 shows. If you did the optional PATH step, check
+that you opened a <strong>new</strong> terminal after it. Also check that the folder in the PATH line
+matches where you installed.</p>
+<p><strong>The application does not open.</strong> Tether does not write a log file. So start it from a
+terminal with <code>tether-gui</code>, and read what it prints. The macOS <strong>Tether</strong> application and the
+Windows Start menu shortcut show no text when the start fails. On Windows, the Start menu
+shortcut and <code>tether-gui</code> show no console. So run this command instead to see the error text:</p>
+<div class="highlight"><pre><span></span><code><span class="p">&amp;</span> <span class="s2">"$env:USERPROFILE\Tether\envs\tether\python.exe"</span> <span class="n">-m</span> <span class="n">tether</span><span class="p">.</span><span class="n">gui</span>
+</code></pre></div>
+<p><strong>Linux: <em>"Could not load the Qt platform plugin "xcb""</em>.</strong> The full message looks like this:</p>
+<div class="highlight"><pre><span></span><code>qt.qpa.plugin: From 6.5.0, xcb-cursor0 or libxcb-cursor0 is needed to load the Qt xcb platform plugin.
+qt.qpa.plugin: Could not load the Qt platform plugin "xcb" in "" even though it was found.
+This application failed to start because no Qt platform plugin could be initialized. Reinstalling the application may fix this problem.
+</code></pre></div>
+<p>Reinstalling will not fix it. Two causes produce it:</p>
+<ul>
+<li>There is no graphical desktop, for example on a server or in an SSH session without display
+  forwarding. Use the <code>tether</code> command line instead, which needs no display.</li>
+<li>The system is missing a library that the installer cannot ship. On Debian and Ubuntu, add it
+  with <code>sudo apt install libxcb-cursor0</code>. On Fedora, add it with
+  <code>sudo dnf install xcb-util-cursor</code>.</li>
+</ul>
+<p>Everything else, keyed by the message you saw, is in <a href="../troubleshooting/">Troubleshooting</a>.</p>
+<h2 id="update-tether">Update Tether<a class="headerlink" href="#update-tether" title="Permanent link">&para;</a></h2>
+<p>To move to a newer release, remove the old install first. Then install the new release into the
+same folder.</p>
+<p>Your work and your settings stay:</p>
+<ul>
+<li>Projects, movies and exports that you saved outside the install folder are not touched.</li>
+<li>The <a href="#settings-tether-keeps-outside-the-install-folder">settings file</a> is outside the install
+  folder. The new release keeps your answer to the update question and your trace colors.</li>
+</ul>
+<blockquote>
+<p><strong>Check the folder first.</strong> Removing the old install deletes everything in the install folder.
+If you saved a project, a movie or an export there, move it to another folder first.</p>
+</blockquote>
+<p>Do these steps on any system:</p>
+<ol>
+<li>Close every Tether window.</li>
+<li>Download and check the new installer, as <a href="#1-download-the-installer-for-your-computer">step 1</a>
+   and <a href="#2-check-the-download">step 2</a> tell you. Those steps name the files, the tag and the
+   commit of the release that this page documents. Use the values of your new release instead.
+   Use its file names, its tag in <code>--source-ref</code> and its commit in <code>--source-digest</code>. To get the
+   commit, run this <a href="https://git-scm.com/">Git</a> command with the tag of your new release:</li>
+</ol>
+<div class="highlight"><pre><span></span><code>git<span class="w"> </span>ls-remote<span class="w"> </span>https://github.com/bioedca/tether<span class="w"> </span><span class="s2">"refs/tags/v1.0.0-rc3^{}"</span>
+</code></pre></div>
+<p>The first value it prints is the commit. For <code>v1.0.0-rc3</code>, that is
+   <code>6de7824fa73bebd70f8fbf6dda037b6857fd1b2f</code>.
+3. Remove the old install, as <a href="#uninstall">Uninstall</a> tells you for your system. You can keep
+   the PATH line from step 4, but see the note below.
+4. Make sure that the install folder is gone. If it is still there, delete it.
+5. Install the new release, as <a href="#3-run-the-installer">step 3</a> tells you. Use the same folder as
+   before.
+6. Check the version, as <a href="#5-check-that-tether-runs">step 5</a> tells you. It prints the version of
+   the new release.</p>
+<p><strong>The PATH line.</strong> Installers up to and including 1.0.0-rc3 put the launchers in <code>bin</code>. Later
+installers put them in <code>launchers</code>. If you move from such an installer to a later one, change
+<code>bin</code> to <code>launchers</code> in your PATH line.</p>
+<p><strong>What these steps rest on.</strong> Tether's installer build workflow tests these steps on Windows,
+macOS and Linux. It records an answer to the update question, removes the install and installs again. The
+settings file stays the same, byte for byte, and the new install reads the same answer. In
+that test, the same release is installed twice.</p>
+<p>The same test also runs the installer over an existing install, without a removal first:</p>
+<ul>
+<li>On Windows and macOS, the installer stopped with an error.</li>
+<li>On Linux, the installer stopped with <em>"File or directory already exists"</em>. It then names an
+  <code>-u</code> option that updates an existing install. Tether's tests ran <code>-u</code> only with the same
+  release twice, so this guide does not use it.</li>
+</ul>
+<p>Two releases installed side by side have not been tested. This guide does not cover that.</p>
+<h3 id="find-out-when-a-newer-release-is-out">Find out when a newer release is out<a class="headerlink" href="#find-out-when-a-newer-release-is-out" title="Permanent link">&para;</a></h3>
+<p>Tether can tell you when a newer release is published. The check is off until you turn it on.
+To turn it on or off, use <strong>Help → Check for new releases at startup</strong>. The first time the
+application starts, a bar also asks you. Its answers are <strong>Check for new releases</strong> and
+<strong>Don't check</strong>.</p>
+<p>When a newer release exists, a bar at the top of the window says:</p>
+<blockquote>
+<p><em>Tether &lt;new version&gt; is available (you have &lt;your version&gt;). Open the Releases
+page to download it.</em></p>
+</blockquote>
+<p>The link opens the <a href="https://github.com/bioedca/tether/releases">Releases page</a>. To install the
+new release by hand, do the steps above.</p>
+<h3 id="install-an-update-from-inside-tether">Install an update from inside Tether<a class="headerlink" href="#install-an-update-from-inside-tether" title="Permanent link">&para;</a></h3>
+<p>If this copy of Tether can replace itself, the bar also has an <strong>Install update</strong> button. The
+bar then says <em>Install it now, or open the Releases page</em>. Tether offers the button only when all of these are
+true:</p>
+<ul>
+<li>You allowed the update check.</li>
+<li>This copy was installed by a Tether installer, and its install folder has the bundled
+  verifier.</li>
+<li>On Windows, Tether was installed for <em>Just Me</em>. On macOS, Tether is in the <code>Tether</code> folder of
+  your home folder. On every system, you can write to the folder that holds the install folder.</li>
+<li>No earlier update left a <code>&lt;install folder&gt;.tether-update-backup</code> or
+  <code>&lt;install folder&gt;.tether-update-failed</code> folder beside the install.</li>
+</ul>
+<p>When you select <strong>Install update</strong>:</p>
+<ol>
+<li>Tether downloads the installer of the new release. A progress bar shows how much has
+   arrived. <strong>Cancel</strong> stops the download and deletes the file. If you close Tether before
+   the update starts, Tether also deletes the file.</li>
+<li>Tether checks the download against the release's build-provenance attestation, as
+   <a href="../packaging/#how-the-in-app-updater-checks-a-download">How the in-app updater checks a download</a>
+   tells you. If the check refuses the file, the bar gives the reason and Tether installs
+   nothing. If the check cannot run, for example with no network, the bar shows the notice
+   again with the link only.</li>
+<li>The bar says <em>Tether will close, install &lt;new version&gt; and start again. Save your work
+   first.</em> Save your work, then select <strong>Install and restart</strong>. <strong>Cancel</strong> stops here and
+   deletes the file.</li>
+<li>Tether closes. A small helper moves the install folder aside and runs the installer into
+   the same folder. It checks that every launcher starts the new version. Then it starts Tether
+   again. If the installer or the check fails, the helper puts the previous copy back.</li>
+</ol>
+<p>At the next start, the bar says once what happened. Tether was updated, the previous copy was
+put back, or nothing was changed.</p>
+<h3 id="if-an-update-stopped-halfway">If an update stopped halfway<a class="headerlink" href="#if-an-update-stopped-halfway" title="Permanent link">&para;</a></h3>
+<p>A power cut or a stopped helper during step 4 can leave no install folder. The previous copy is
+then in <code>&lt;install folder&gt;.tether-update-backup</code> beside it. The bar can also say that Tether could not
+put the previous copy back, and name that folder. To get the previous copy back:</p>
+<ol>
+<li>Close every Tether window.</li>
+<li>If the install folder is there, it holds the incomplete update. Delete it. Delete a
+   <code>&lt;install folder&gt;.tether-update-failed</code> folder too, if there is one.</li>
+<li>Rename <code>&lt;install folder&gt;.tether-update-backup</code> to the name of the install folder. For the
+   default folder on Linux, that is <code>mv ~/tether.tether-update-backup ~/tether</code>.</li>
+<li>Start Tether. It is the version you had before the update.</li>
+</ol>
+<p>If no backup folder is there, install Tether again, as <a href="#3-run-the-installer">step 3</a> tells you.
+Your projects and settings are outside the install folder, so they stay.</p>
+<p>The <a href="../privacy/">privacy policy</a> says what the check sends. The
+<a href="#settings-tether-keeps-outside-the-install-folder">settings section</a> says where Tether keeps
+your answer, and how an administrator turns the check off for every user.</p>
+<h2 id="uninstall">Uninstall<a class="headerlink" href="#uninstall" title="Permanent link">&para;</a></h2>
+<p>Tether keeps to its one folder, so removing it is mostly deleting that folder. If you did the
+optional PATH step in step 4, remove that PATH line too.</p>
+<blockquote>
+<p><strong>Check the folder first.</strong> Deleting the install folder deletes <em>everything</em> in it. If you
+ever saved a <code>.tether</code> project, a movie or an export inside it, move those out before you
+uninstall. Nothing below asks before it deletes them.</p>
+</blockquote>
+<p><strong>Linux</strong></p>
+<div class="highlight"><pre><span></span><code>rm<span class="w"> </span>-rf<span class="w"> </span>~/tether<span class="w"> </span>~/.local/share/applications/tether.desktop
+rm<span class="w"> </span>-f<span class="w"> </span>~/.local/share/icons/hicolor/<span class="o">{</span>16x16,24x24,32x32,48x48,64x64,128x128,256x256,512x512<span class="o">}</span>/apps/tether.png
+rm<span class="w"> </span>-f<span class="w"> </span>~/.local/share/icons/hicolor/scalable/apps/tether.svg
+rm<span class="w"> </span>-f<span class="w"> </span>~/.local/share/mime/packages/tether.xml
+<span class="nb">command</span><span class="w"> </span>-v<span class="w"> </span>update-mime-database<span class="w"> </span>&gt;/dev/null<span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span>update-mime-database<span class="w"> </span>~/.local/share/mime
+</code></pre></div>
+<p>The last two lines remove the <code>.tether</code> file type, which installers from the next release add.</p>
+<p>If you did the optional PATH step, delete the <code>export PATH=…/tether/bin</code> line from
+<code>~/.bashrc</code>. From the next release, that line ends in <code>…/tether/launchers</code>.</p>
+<p><strong>macOS</strong></p>
+<p>If you installed into a folder outside your home folder, use that folder in both commands
+below. Also put <code>sudo</code> before the first command, because the launcher is then in
+<code>/Applications</code>.</p>
+<p>First, remove the <strong>Tether</strong> application (<code>Tether.app</code>) that this install added:</p>
+<div class="highlight"><pre><span></span><code>~/Tether/envs/tether/bin/python<span class="w"> </span>-m<span class="w"> </span>tether.gui.macos_app<span class="w"> </span>remove<span class="w"> </span>--prefix<span class="w"> </span>~/Tether
+</code></pre></div>
+<p>It removes a <code>Tether.app</code> only when it is Tether's launcher for this install folder. Another
+program's <code>Tether.app</code> stays. If it says <code>could not remove</code>, run it again with <code>sudo</code> before you
+go on. With rc3, it says <code>No module named tether.gui.macos_app</code>. The rc3 release adds no
+<code>Tether.app</code>, so go on to the next command.</p>
+<p>Then delete the install folder:</p>
+<div class="highlight"><pre><span></span><code>rm<span class="w"> </span>-rf<span class="w"> </span>~/Tether
+</code></pre></div>
+<p>If you did the optional PATH step, delete the <code>export PATH=…/Tether/bin</code> line from
+<code>~/.zshrc</code>. From the next release, that line ends in <code>…/Tether/launchers</code>. The package receipt
+for the install stays on macOS. It is a small record, and it does no harm.</p>
+<p><strong>Windows</strong></p>
+<ol>
+<li>Open <strong>Settings → Apps → Installed apps</strong>.</li>
+<li>Find <strong>Tether</strong>.</li>
+<li>Choose <strong>Uninstall</strong>.</li>
+</ol>
+<p>The uninstaller also removes the Start menu shortcuts and the <code>.tether</code> file type. The
+shortcuts are <strong>Tether</strong> and, from the next release, <strong>Tether Command Prompt</strong>. An installer
+from 1.0.0-rc2 or earlier does not remove them. If a <strong>Tether</strong> folder is still in the Start
+menu after you uninstall such a release, delete it.</p>
+<p>If you did the optional PATH step, remove <code>C:\Users\&lt;you&gt;\Tether\bin</code> from your user PATH. From
+the next release, remove <code>C:\Users\&lt;you&gt;\Tether\launchers</code> instead. The user PATH is under
+<strong>Settings → System → About → Advanced system settings → Environment Variables</strong>.</p>
+<p>Projects, movies and exports saved anywhere <strong>outside</strong> the install folder are not touched
+by any of these steps.</p>
+<p>These steps do not touch the <a href="#settings-tether-keeps-outside-the-install-folder">settings file</a>
+either, so a later install keeps your answer. To remove it too, delete the <code>MondragonLab\Tether</code>
+folder on Windows and macOS. On Linux, delete the <code>tether</code> folder in <code>$XDG_CONFIG_HOME</code> if you
+set that variable to an absolute path. Otherwise, delete <code>~/.config/tether</code>.</p>
+<h2 id="the-optional-gpu-add-on">The optional GPU add-on<a class="headerlink" href="#the-optional-gpu-add-on" title="Permanent link">&para;</a></h2>
+<p>The deep trace classifier is an optional extra for users with an NVIDIA GPU. It lets them train
+or run a deep model on their own labels. It is <strong>not</strong> part of the installer, and Tether does
+not need it. <a href="../ml/deep-classifier/">Deep trace classifier</a> tells you how to set it up.</p>
+<h2 id="the-optional-bio-formats-stack-cellsens-vsi-movies">The optional Bio-Formats stack (cellSens <code>.vsi</code> movies)<a class="headerlink" href="#the-optional-bio-formats-stack-cellsens-vsi-movies" title="Permanent link">&para;</a></h2>
+<p>Tether reads Olympus/Evident cellSens <code>.vsi</code> movies through
+<a href="https://www.openmicroscopy.org/bio-formats/">Bio-Formats</a>. Bio-Formats runs on Java. Java is
+<strong>not</strong> part of the installer. Tether needs it for no other file. The Bio-Formats stack is a
+separate environment, kept apart from the application like the tMAVEN copy
+(<a href="../adr/0147-cellsens-vsi-movies-are-read-by-bio-formats-in-an-isolated-fourth-stack/">ADR-0147</a>).
+Install it only if you open <code>.vsi</code> files.</p>
+<ol>
+<li>Get <code>bioformats/conda-lock.yml</code> from the Tether repository, at the version of your Tether.
+   The <a href="https://github.com/bioedca/tether/tree/main/bioformats">source on GitHub</a> has it. The
+   lock names each package by version and checksum, for Linux, macOS and Windows.</li>
+<li>
+<p>Make the environment in a folder of your choice with
+   <a href="https://mamba.readthedocs.io/en/latest/installation/micromamba-installation.html">micromamba</a>:</p>
+<div class="highlight"><pre><span></span><code>micromamba<span class="w"> </span>create<span class="w"> </span>-p<span class="w"> </span>~/tether-bioformats<span class="w"> </span>-f<span class="w"> </span>bioformats/conda-lock.yml
+</code></pre></div>
+<p>The command <code>conda-lock install -p &lt;folder&gt; bioformats/conda-lock.yml</code> does the same. The
+stack takes about 750 MB of disk on Linux. It holds Python 3.12, an OpenJDK 21 Java runtime,
+JPype and Bio-Formats 8.0. Bio-Formats comes from the bioconda channel as <code>bftools</code>.</p>
+</li>
+<li>
+<p>Tell Tether where the environment's Python is. Set the <code>TETHER_BIOFORMATS_PYTHON</code>
+   environment variable in the terminal (or the user environment) that starts Tether:</p>
+<div class="highlight"><pre><span></span><code><span class="c1"># Linux and macOS</span>
+<span class="nb">export</span><span class="w"> </span><span class="nv">TETHER_BIOFORMATS_PYTHON</span><span class="o">=</span>~/tether-bioformats/bin/python
+</code></pre></div>
+<div class="highlight"><pre><span></span><code><span class="c"># Windows (PowerShell)</span>
+<span class="nv">$env:TETHER_BIOFORMATS_PYTHON</span> <span class="p">=</span> <span class="s2">"$HOME\tether-bioformats\python.exe"</span>
+</code></pre></div>
+</li>
+</ol>
+<p>Tether then opens a <code>.vsi</code> file through its reader. Keep the <code>_&lt;name&gt;_</code> folder that cellSens
+writes beside the <code>.vsi</code> file. The frames are in the <code>.ets</code> files inside it. Extraction reads a
+<code>.vsi</code> movie too. It gives the same traces as a TIFF of the same frames
+(<a href="../reference/movie-containers/">Movie containers</a>).</p>
+<p>Without the stack, Tether refuses
+a <code>.vsi</code> with a message that gives these steps. Tether also refuses frames stored with JPEG or
+JPEG 2000, which can be lossy. Export such an acquisition again without compression.
+<a href="../troubleshooting/">Troubleshooting</a> lists the messages.</p>
+<p>To remove the stack, delete its folder and unset the variable.</p>
+
+
+
+
+
+
+
+
+
+  
+  
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+    <div class="md-copyright__highlight">
+      Copyright &copy; 2026 The Tether Authors — GPL-3.0-or-later
+    </div>
+  
+  <div class="md-copyright__highlight">
+    AI tools draft this documentation.
+    <a href="../ai-use/">How AI tools are used in Tether</a>
+  </div>
+  
+    Made with
+    <a href="https://zensical.org/" target="_blank" rel="noopener">
+      Zensical
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog" role="status" aria-atomic="true">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      
+      
+        
+        
+      <script id="__config" type="application/json">{"annotate":null,"base":"..","features":["navigation.top","content.code.copy","search.suggest"],"redirect":null,"search":"../assets/javascripts/workers/search.719e0d91.min.js","tags":null,"translations":{"clipboard.copied":"Copied to clipboard","clipboard.copy":"Copy to clipboard","clipboard.error":"Could not copy to clipboard","search.result.more.one":"1 more on this page","search.result.more.other":"# more on this page","search.result.none":"No matching documents","search.result.one":"1 matching document","search.result.other":"# matching documents","search.result.placeholder":"Type to start searching","search.result.term.missing":"Missing","select.version":"Select version"},"version":{"provider":"mike"}}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.ef37db6d.min.js"></script>
+      
+      
+    
+  </body>
+</html>

@@ -1,0 +1,25 @@
+{
+  "schema": "tether-oracle-a-record/1",
+  "mode": "scheduled",
+  "commit": "19796a95a364c09888405f66ac45bd75d2e39e77",
+  "on_main": true,
+  "finished": "2026-11-14T15:48:38Z",
+  "result_file": "20261114T150022Z-19796a95a364.json",
+  "check": {
+    "check": "tests/test_oracle.py::test_extraction_meets_m1_acceptance_on_uckopsb",
+    "outcome": "passed",
+    "duration_s": 37.28,
+    "datasets": {
+      "lab-01": {
+        "matched_fraction": 0.984,
+        "position_rms_px": 0.38163772926621825,
+        "donor_pearson_median": 0.9822636462331209,
+        "acceptor_pearson_median": 0.853916315325352,
+        "precision": 0.36123348017621143,
+        "n_ground_truth": 250,
+        "n_extracted": 681,
+        "n_matched": 246
+      }
+    }
+  }
+}
