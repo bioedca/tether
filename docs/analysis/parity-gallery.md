@@ -430,9 +430,9 @@ matplotlib/PyQt5 → pyqtgraph):
 
 **Deliberate MVP divergences.** The FRET panel plots apparent E instead of tMAVEN's
 `calc_relative`; marginals use a fixed 40-bin count instead of `int(√(pbtime−pretime))`;
-tMAVEN's alpha-graded pre/analysis-window/post segments are a gray shade here, and the
-Relative/Normalized/ND-Raw switch changes only the intensity panel. Tether adds a total-intensity
-curve, a seconds/frames x-axis toggle and the cross-correlation panel.
+tMAVEN's three alpha-graded pre/analysis-window/post segments and its Relative/Normalized/ND-Raw mode
+switch are **not yet** in the M2 dock (photobleach segmentation lands at M3). Tether adds a
+total-intensity curve, a seconds/frames x-axis toggle and the cross-correlation panel.
 
 **Parity evidence.** [`tests/test_trace_dock.py`](https://github.com/bioedca/tether/blob/main/tests/test_trace_dock.py) — the D1 display **contract** that mirrors
 `multi_plot` conventions (not a numeric oracle): the 2×2 block of intensity + FRET time-series
