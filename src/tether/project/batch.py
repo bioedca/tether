@@ -2017,22 +2017,26 @@ def refuse_replaced_project(project: Path, movie_id: str) -> None:
         If ``project`` is not there, or holds no movie ``movie_id``. The message names
         the path.
     """
-    import h5py  # noqa: PLC0415
-
-    from tether.io.schema import TABLE  # noqa: PLC0415
-
     if not os.path.lexists(project):
         raise ProjectReplacedError(
             f"{project} is no longer there; this run wrote movie {movie_id!r} into it, "
             "so nothing more is appended"
         )
-    with h5py.File(project, "r") as f:
-        ids = {_as_text(v) for v in f["movies"][TABLE]["movie_id"]}
-    if movie_id not in ids:
+    if not _holds_movie(project, movie_id):
         raise ProjectReplacedError(
             f"{project} was replaced by another project since this run wrote movie "
             f"{movie_id!r} into it; nothing is appended to the replacement"
         )
+
+
+def _holds_movie(project: Path, movie_id: str) -> bool:
+    """Whether ``project``'s ``/movies`` table holds a movie with the id ``movie_id``."""
+    import h5py  # noqa: PLC0415
+
+    from tether.io.schema import TABLE  # noqa: PLC0415
+
+    with h5py.File(project, "r") as f:
+        return movie_id in {_as_text(v) for v in f["movies"][TABLE]["movie_id"]}
 
 
 def run_batch_into(
@@ -2214,6 +2218,7 @@ def run_batch_into(
             run_idealize=_idealize,
             stamp_provenance=stamp_provenance,
             stamp_safe=stamp_safe,
+            anchor=anchor,
         )
         results = [
             MovieResult(job=rec.job, stages=dict(rec.stages), donor_side=donor_side)
@@ -2239,6 +2244,7 @@ def _finish_project(
     run_idealize: Callable[..., Any],
     stamp_provenance: bool,
     stamp_safe: bool,
+    anchor: str | None = None,
 ) -> None:
     """Run the project's correct and idealize stages and stamp it, under its writer lock.
 
@@ -2277,6 +2283,7 @@ def _finish_project(
                 correct=correct,
                 run_idealize=run_idealize,
                 ownership_guard=guard,
+                anchor=anchor,
             )
             if outcome is not None and stamp_safe and guard is not None:
                 project_stages, covered = outcome
@@ -2334,8 +2341,8 @@ def _do_append(
 
     ``None`` means the movie is not in the project (its extract stage failed). ``anchor``
     is the first movie the run put into the project or found there; once it is set the
-    project is never created again, and the append under the writer lock refuses a
-    project that no longer holds it ([`refuse_replaced_project`][], #1777).
+    project is never created again, and a skip, or the append under the writer lock,
+    refuses a project that no longer holds it ([`refuse_replaced_project`][], #1777).
     """
     refused = _refused_reader(job)  # before the project is read, as in _do_extract
     if refused is not None:
@@ -2350,6 +2357,13 @@ def _do_append(
     # does not wait on an open app session; the append reads it again under the lock.
     existing = _read_movie_match(project, job.movie_path, job.acceptor_path)
     if existing is not None:
+        if anchor is not None:
+            # A replacement may hold this movie too; it is not the run's project (#1777).
+            try:
+                refuse_replaced_project(project, anchor)
+            except Exception as exc:
+                rec.record(STAGE_EXTRACT, STATUS_FAILED, error=str(exc))
+                return None
         return _skip_present(rec, project, existing)
     refuse = policy == POLICY_FAIL
     creating = anchor is None and not os.path.lexists(project)
@@ -2514,6 +2528,7 @@ def _project_stages(
     correct: Callable[..., str],
     run_idealize: Callable[..., Any],
     ownership_guard: Callable[[], None] | None = None,
+    anchor: str | None = None,
 ) -> tuple[dict[str, StageResult], dict[str, str]] | None:
     """Correct and idealize ``project`` once, and give each movie's recorder the outcome.
 
@@ -2523,7 +2538,10 @@ def _project_stages(
     keeps the plain checkpoint, so a curated project that gains no movie is not
     recomputed. A correction that ran makes the stored model stale too. A movie of the
     run that the locked project no longer holds (another writer replaced the file) has
-    both stages ``blocked`` rather than the project's results (#1243).
+    both stages ``blocked`` rather than the project's results (#1243). So does every
+    movie of the run when the locked project no longer holds ``anchor``, the first movie
+    the run put into it or found there: the whole project was replaced, so a movie it
+    holds by content belongs to another project (#1777).
 
     ``ownership_guard`` checks the project's writer lock, which the caller holds for
     the whole call; both runners carry it to their writes.
@@ -2550,6 +2568,8 @@ def _project_stages(
             for r in extracted
             if r.movie_sha256 is not None and r.movie_sha256 not in contents
         }
+        if anchor is not None and not _holds_movie(project, anchor):
+            gone = {id(r) for r in extracted}
     in_project = [r for r in extracted if id(r) not in gone]
     members = {id(r) for r in in_project}
     for rec in recorders:
