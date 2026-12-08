@@ -496,3 +496,41 @@ def test_an_open_reads_no_factors_for_the_previous_projects_traces(
     assert shell.load_project(second.path) is not None
     assert shell.trace_dock.efficiency_checkbox.isEnabled()
     assert reads and not any(reads), reads
+
+
+def _apparent_warning_shows(page) -> bool:
+    from pyqtgraph.Qt import QtWidgets
+
+    box = page.widget.findChild(QtWidgets.QWidget, "analysis-apparent-e-warning")
+    assert box is not None
+    return box.isVisibleTo(page.widget)
+
+
+def test_a_histogram_drawn_in_corrected_e_shows_no_apparent_e_warning(shell, tmp_path) -> None:
+    from tether.services.plots import ALL_MOLECULES, APPARENT_E_PLOTS, EFFICIENCY_PLOTS, PlotSeries
+
+    project = _store(tmp_path, methods=_stamped())
+    assert shell.load_project(project.path) is not None
+    page = shell.analysis_section
+    page.add_series(PlotSeries(ALL_MOLECULES, None))
+    page.set_efficiency("corrected")  # chosen, but not allowed before the approval
+    assert page.efficiency == "apparent"
+    assert page.apparent_e_warning_text is not None and _apparent_warning_shows(page)
+
+    _approve(shell)
+    assert page.efficiency == "corrected"
+    assert page.figure.axes[0].get_xlabel() == "Corrected FRET efficiency $E$"
+    assert page.apparent_e_warning_text is None
+    assert not _apparent_warning_shows(page)
+
+    page.efficiency_box.click()  # back on apparent E
+    assert page.efficiency == "apparent"
+    assert page.apparent_e_warning_text is not None and _apparent_warning_shows(page)
+
+    page.efficiency_box.click()
+    for plot_id in sorted(APPARENT_E_PLOTS):
+        page.set_plot(plot_id)
+        corrected = plot_id in EFFICIENCY_PLOTS
+        assert page.efficiency == ("corrected" if corrected else "apparent"), plot_id
+        assert _apparent_warning_shows(page) is not corrected, plot_id
+        assert (page.apparent_e_warning_text is None) is corrected, plot_id

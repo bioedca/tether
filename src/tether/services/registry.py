@@ -19,6 +19,7 @@ from tether.services import (
     approve,
     batch,
     compositions,
+    curation,
     deeplasi,
     extract,
     handoff,
@@ -165,6 +166,13 @@ COMMANDS: tuple[ServiceCommand, ...] = (
         result_type=deeplasi.DeepLasiImportResult,
         run=deeplasi.run_import,
         summary="import the Deep-LASI acquisitions of a folder into a .tether project",
+    ),
+    ServiceCommand(
+        name="label reject",
+        request_type=curation.LabelRejectRequest,
+        result_type=curation.LabelRejectResult,
+        run=curation.run,
+        summary="reject a molecule of a .tether project with a reason, or give its reject another",
     ),
 )
 

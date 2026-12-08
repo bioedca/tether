@@ -55,13 +55,14 @@ is left out and counted on the plot, never pooled as apparent E. The choice writ
 **Apparent E** (#933, PRD §7.2). Apart from the corrected side of the FRET-efficiency
 histograms (above), no plot applies the leakage factor α or γ, and each plot that draws a
 value of E ([`APPARENT_E_PLOTS`][tether.services.plots.APPARENT_E_PLOTS]) shows
-the apparent-E warning above the figure while a project is open, after the corrections too.
-It says the sentence of
+the apparent-E warning above the figure while a project is open, after the corrections too,
+except while a FRET-efficiency histogram is drawn in corrected E (#1784). It says the
+sentence of
 [`apparent_e_warning`][tether.services.notices.apparent_e_warning] that the command line
 prints, with a link to the corrections guide where the command line names its file, and has
 **Go to corrections**, which opens Curate and correct in the shell. The warning has no close
-button and keeps no setting: it shows again on every draw of such a plot. It does not yet
-tell a histogram drawn in corrected E from one in apparent E, and shows above both (#1784).
+button and keeps no setting: it shows again on every draw of such a plot that draws
+apparent E.
 
 **Disabled controls** (#1505, FR-WORKFLOW-4). In the shell, *Add selection* and *Remove*
 are gated by [`TetherShell.require`][tether.gui.shell.TetherShell.require] through
@@ -467,7 +468,8 @@ class AnalysisSection:
 
         It shows while a project is open and the plot draws values of E
         ([`APPARENT_E_PLOTS`][tether.services.plots.APPARENT_E_PLOTS]), whether or not a
-        figure could be drawn.
+        figure could be drawn, except while the plot is drawn in corrected E
+        ([`efficiency`][]; #1784).
         """
         return self._apparent_text() if self._shows_apparent_e() else None
 
@@ -899,8 +901,15 @@ class AnalysisSection:
     # --- the apparent-E warning (#933) ----------------------------------------
 
     def _shows_apparent_e(self) -> bool:
-        """Whether the apparent-E warning shows: a project is open, the plot draws E."""
-        return self._project is not None and self.plot_id in APPARENT_E_PLOTS
+        """Whether the apparent-E warning shows: a project is open, the plot draws apparent E.
+
+        A FRET-efficiency histogram drawn on the corrected side draws corrected E (#1784).
+        """
+        return (
+            self._project is not None
+            and self.plot_id in APPARENT_E_PLOTS
+            and self.efficiency != "corrected"
+        )
 
     @staticmethod
     def _apparent_text() -> str:
