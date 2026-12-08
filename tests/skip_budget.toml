@@ -157,7 +157,7 @@ test = "tests/test_docs_citation_head.py::test_the_built_heads_carry_the_descrip
 reason = "TETHER_BUILT_SITE is not set; the docs-build job sets it after the build"
 jobs = ["test (ubuntu-latest)", "test (macos-latest)", "test (windows-latest)"]
 why = """The test reads the built site, and the test legs build no site. The docs-build job sets \
-TETHER_BUILT_SITE after `mkdocs build` and runs it there (#599). It is one test for all pages, so \
+TETHER_BUILT_SITE after `zensical build` and runs it there (#599). It is one test for all pages, so \
 it costs each leg one skip; max_skipped of the three legs is one higher for it."""
 
 [[skip]]
@@ -165,7 +165,7 @@ test = "tests/test_docs_published_data.py::test_built_site_serves_the_three_file
 reason = "TETHER_BUILT_SITE is not set; the docs-build job sets it after the build"
 jobs = ["test (ubuntu-latest)", "test (macos-latest)", "test (windows-latest)"]
 why = """The test reads the built site, and the test legs build no site. The docs-build job sets \
-TETHER_BUILT_SITE after `mkdocs build` and runs it there (#612). It is one test for the three \
+TETHER_BUILT_SITE after `zensical build` and runs it there (#612). It is one test for the three \
 served files, so it costs each leg one skip; max_skipped of the three legs is one higher for it."""
 
 [[skip]]

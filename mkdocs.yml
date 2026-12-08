@@ -3,11 +3,11 @@
 site_name: Tether
 site_description: A cross-platform single-molecule FRET desktop suite (Mondragón Lab, Northwestern).
 # KEEP THIS AT THE PAGES ROOT — do not "fix" it to a versioned or /latest/ URL.
-# `mike deploy` injects its own mkdocs plugin and rewrites site_url to
-# urljoin(site_url, <version>) at build time (mike/mkdocs_plugin.py::on_config), so the
+# `mike deploy` sets MIKE_DOCS_VERSION, and Zensical then rewrites site_url to
+# urljoin(site_url, <version>) at build time (zensical/config.py, _apply_mike_plugin), so the
 # published 1.0 tree already gets canonicals and a sitemap under /tether/1.0/. Pointing
 # this at /tether/latest/ would produce /tether/latest/1.0/... — a URL that does not
-# exist. A plain `mkdocs build` (the required docs-build gate) sets no MIKE_DOCS_VERSION
+# exist. A plain `zensical build` (the required docs-build gate) sets no MIKE_DOCS_VERSION
 # and so renders the un-versioned root; that is the gate's output, not the site's.
 site_url: https://bioedca.github.io/tether/
 repo_url: https://github.com/bioedca/tether
@@ -16,6 +16,10 @@ copyright: Copyright &copy; 2026 The Tether Authors — GPL-3.0-or-later
 
 theme:
   name: material
+  # The `classic` variant of Zensical keeps the look of the Material for MkDocs site: the ink
+  # header, on which the chalk mark shows. The default, `modern`, makes the header light in the
+  # light scheme, and the mark does not show (ADR-0161, contract item 9). A change needs a new ADR.
+  variant: classic
   # Two templates are overridden: the footer partial, which links the AI-use statement from
   # every page (#649, overrides/partials/copyright.html), and main.html, which adds the
   # citation metadata to the HTML head (#599) from the partial that scripts/docs_prebuild.py
@@ -36,7 +40,7 @@ theme:
     - content.code.copy
     - search.suggest
   # The brand is monochrome and has no accent colour (#674, Q3 and Q10). `custom` makes
-  # Material take the header, link and accent colours from docs/assets/brand/brand.css
+  # the theme take the header, link and accent colours from docs/assets/brand/brand.css
   # (extra_css below).
   palette:
     - scheme: default
@@ -86,9 +90,9 @@ plugins:
             heading_level: 2
             members_order: source
 
-# The Markdown extensions of every page, as #186 sets them. MkDocs adds toc and tables by
-# itself, but the list names them, because another generator can need the full list
-# (#1544). Do not set a custom slugify: it changes the id of each heading. Add no other
+# The Markdown extensions of every page, as #186 sets them. Zensical adds toc and tables by
+# itself, but the list names them, so the list is the full list (#1544). Without this key,
+# Zensical turns on a default list of its own (ADR-0161, contract item 2). Do not set a custom slugify: it changes the id of each heading. Add no other
 # extension. tests/test_docs_links.py models this exact list, in this order, and fails when
 # the two differ: check the model against a real render before you change the list. The
 # pymdownx ones come from pymdown-extensions, pinned in requirements-docs.txt. Pages use
@@ -182,7 +186,7 @@ nav:
 # out of the rendered site. The MADR log under adr/ IS wired in: the index page
 # (adr/README.md) is in the nav, and the individual records build and get their
 # links validated, but are kept out of the nav tree via `not_in_nav` — so
-# `mkdocs build --strict` stays green without ~50 nav leaves and without silencing
+# `zensical build --strict` stays green without ~50 nav leaves and without silencing
 # genuine link warnings. The workflow design under design/ (#891) is the PRD's companion: its
 # README, DOT sources and SVG drawings are read on GitHub beside the PRD, not on the site.
 exclude_docs: |
@@ -193,13 +197,16 @@ not_in_nav: |
   adr/0*.md
   agents/**/*.md
 
-# Material's version selector reads mike's versions.json at deploy time; this is a
-# theme setting only — the required docs-build job needs no `mike` install to pass
+# The theme's version selector reads mike's versions.json at deploy time; this is a
+# theme setting only — the required docs-build job does not run `mike` to pass
 # `--strict`. Versioned publishing itself runs in .github/workflows/docs.yml.
 extra:
   version:
     provider: mike
 
+# Zensical 0.1.4 ignores `omitted_files` and `unrecognized_links`, and reads `absolute_links` only
+# as `relative_to_docs` (ADR-0161, "Settings that Zensical does not read"). The switch (#1547)
+# changes only the settings that Zensical needs, so the keys stay as they were.
 validation:
   omitted_files: warn
   absolute_links: warn

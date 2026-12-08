@@ -236,7 +236,7 @@ capability-sequenced, with no schedule commitment anywhere).
   **HDF5** file; an optional cached Zarr movie pyramid in local scratch (never synced).
 - **Packaging:** conda-forge + **constructor** installers that bundle the trimmed, pinned sidecar environment
   (ADR-0049, ADR-0059); a source checkout builds the sidecar with the guided `scripts/setup_sidecar.py`.
-- **Repo/CI:** public from M0, GitHub Actions (pytest + ruff + 3-OS build), mkdocs documentation; full source-code governance (GitHub Flow + SemVer, signed commits, branch protection, CI-as-merge-gate, supply-chain scanning) is specified in §12.
+- **Repo/CI:** public from M0, GitHub Actions (pytest + ruff + 3-OS build), Zensical documentation; full source-code governance (GitHub Flow + SemVer, signed commits, branch protection, CI-as-merge-gate, supply-chain scanning) is specified in §12.
 
 ### 4.2 Module breakdown
 
@@ -1307,7 +1307,7 @@ boundary is explicit: a retry keeps a draft and never publishes it. N5 (§2.2) s
   tier.
 - **NFR-PKG — Packaging/CI.** 3-OS GitHub Actions build + test; constructor installers that bundle the trimmed,
   pinned sidecar, **unsigned**, with the SHA-256 manifests and the build-provenance attestation as the
-  integrity anchor (ADR-0059); mkdocs documentation. CI design (small committed fixtures in default CI; the large LFS/gated tier in a manual/gated workflow — NFR-FIXTURES) and the release pipeline are governed by §12.
+  integrity anchor (ADR-0059); Zensical documentation (ADR-0161). CI design (small committed fixtures in default CI; the large LFS/gated tier in a manual/gated workflow — NFR-FIXTURES) and the release pipeline are governed by §12.
 - **NFR-HEADLESS — Headless-first.** The GUI is a thin layer over a fully scriptable core (FR-BATCH).
 - **NFR-GOVERNANCE — Version control & supply chain.** Solo-developer GitHub Flow with CI-as-merge-gate: `main` is
   always releasable and branch-protected (green required CI + a self-review checklist on every PR; squash-merge,
@@ -1806,7 +1806,7 @@ though **tMAVEN is never vendored** — reference clones are algorithm-reference
 | `SECURITY.md` | Supported version(s); private disclosure via GitHub **private vulnerability reporting** (not public issues); notes that the scheduled dependency audit backstops the gap that Dependabot does **not** re-solve conda **lock files** (§12.8). |
 | `CITATION.cff` | Machine-readable academic citation (the "Cite this repository" button): authors, title, GPL-3.0, repo URL, and `references:` linking the PRD's `[BracketKey]` upstream tools ([Verma2024], [Wanninger2023], [Börner2018], [Greenfeld2015]). Version + DOI filled at release tags (optionally Zenodo-archived at M9). |
 | `.gitattributes` | Git-LFS patterns for the large-fixture tier (§8 NFR-FIXTURES) — the ≈0.9 GB movie + kinSoftChallenge assets + large `*.hdf5` benchmarks — while the **small committed fixtures stay in plain git**; `* text=auto` line-ending normalization for the 3-OS matrix on Windows-primary development. |
-| `.gitignore` | Python/build artifacts, the local-only Zarr scratch pyramid (never synced/committed — §4.1/§5.1), `*.lock` experiment markers (§5.1), local working `.tether` files, env dirs, mkdocs `site/`. |
+| `.gitignore` | Python/build artifacts, the local-only Zarr scratch pyramid (never synced/committed — §4.1/§5.1), `*.lock` experiment markers (§5.1), local working `.tether` files, env dirs, the docs build's `site/`. |
 | `.github/` | PR template (§12.4), issue forms (§12.5), `dependabot.yml` (§12.8), `CODEOWNERS` placeholder (§12.3), workflow YAMLs (§12.6). |
 
 ### 12.2 Branching & merge model (GitHub Flow)
@@ -1999,7 +1999,7 @@ tags, signing changes, and any new scientific claim or citation; everything else
       hardcoded inline.
 - [ ] **No secrets** committed (`secret-scan` green; mirrors push protection — §12.8/§12.9).
 - [ ] **SPDX header present** on every new source file (`GPL-3.0-or-later`); `reuse lint` green (§12.1/§12.9).
-- [ ] **Docs updated** (mkdocs / docstrings); if a resolved decision changed, the PRD and/or an ADR is updated in
+- [ ] **Docs updated** (docs pages / docstrings); if a resolved decision changed, the PRD and/or an ADR is updated in
       the same PR (§12.7).
 - [ ] **Conventional-Commits** PR title; breaking changes carry `!` / `BREAKING CHANGE:` (§12.2).
 - [ ] CodeQL clean; the risk level is recorded and the review lane complete for the final head SHA (§12.3).
@@ -2174,7 +2174,7 @@ CPU `deep.yml` leg, exercising the `device="cuda"` path.
 | `conda-lock-verify` (locks ↔ sources, base + sidecar + deep) | M0 | pin-and-hold integrity §4.1/§4.3 (deep stack from M8) |
 | `schema-guard` | M0 | additive-only HDF5 freeze §5/§9 M0 |
 | *(CodeQL — **not** a required status check; enforced by the ruleset's separate `code_scanning` rule, §12.8)* | M0 | static analysis §12.8 |
-| `docs-build` (mkdocs `--strict`) | M0 | §4.1 / §8 NFR-PKG |
+| `docs-build` (`zensical build --strict`) | M0 | §4.1 / §8 NFR-PKG |
 | `sidecar / parity` | M0.5 | §11.2 idealization-parity tolerance (advisory before M0.5) |
 
 `large-fixtures.yml`, `deps-audit.yml`, and `scorecard.yml` (§12.8) are **scheduled/manual, not required**.
@@ -2238,8 +2238,8 @@ namespaces; pin-and-hold means the lock rarely changes, so hit-rate is high and 
      diffed against the previous stable tag for a stable release, with its own section list.*
   5. **publish** — create the GitHub Release; upload installers + checksums + SBOM + all three lock files. (A
      conda-forge feedstock is an optional later follow-on, not required at first 1.0.0.)
-- **Docs deploy.** mkdocs (Material) is built in CI on every PR (`docs-build`, required) and **deployed on
-  release** to GitHub Pages (versioned via `mike`), satisfying §4.1 / §8 NFR-PKG.
+- **Docs deploy.** Zensical builds the site in CI on every PR (`docs-build`, required), and it is **deployed on
+  release** to GitHub Pages (versioned via the Zensical fork of `mike`, ADR-0161), satisfying §4.1 / §8 NFR-PKG.
 - **ADRs.** Architecture Decision Records under `docs/adr/` (MADR, `NNNN-title.md`) home the ~50 resolved PRD
   decisions (the v1.1/v1.2 audit resolutions) so rationale survives prose harmonization; any **schema-structure
   change** (which `schema-guard` blocks without one — §12.6) **requires an ADR**. The PRD lives in-repo under
@@ -2265,7 +2265,7 @@ repos, which does not apply).
   is to **remediate** (remove + rotate), bypassing **only** for a verified false positive (e.g. a fixture string
   that merely matches a pattern), with the reason recorded; every bypass is logged and reviewed.
 - **Dependabot — what actually applies (`.github/dependabot.yml`):** watches **`pip`** (any pip-installable deps —
-  `pyproject.toml`/`requirements*`, mkdocs deps, CI test extras) and **`github-actions`** (keeps SHA-pinned actions
+  `pyproject.toml`/`requirements*`, docs toolchain deps except the Git pin of `mike`, CI test extras) and **`github-actions`** (keeps SHA-pinned actions
   current via grouped weekly PRs). All three Dependabot capabilities are enabled: **alerts** (GHSA/CVE vs the
   dependency graph), **security updates** (auto-PR a vulnerable dep to a fix), and **version updates** (grouped,
   weekly, Conventional-Commit prefixes so squash titles stay compliant).

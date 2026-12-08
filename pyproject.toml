@@ -42,7 +42,7 @@ dynamic = ["version"]
 # base lock as a transitive dependency, so it is declared here and in the CI pip
 # lines rather than added to `environment.yml`.
 # There is deliberately no `docs` extra: `requirements-docs.txt` is the single pinned
-# source of truth for the docs toolchain (mkdocs, mkdocs-material, mike), shared by the
+# source of truth for the docs toolchain (zensical, mike, mkdocstrings), shared by the
 # required `docs-build` gate and the `docs.yml` publish. An unpinned extra here was a
 # second, wrong copy of it — it lacked `mike` (#183).
 [project.optional-dependencies]

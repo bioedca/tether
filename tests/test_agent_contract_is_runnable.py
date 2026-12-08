@@ -145,7 +145,7 @@ ABSOLUTE = ("C:\\", "c:\\", "/mnt/", "%APPDATA%", "Program Files", "$env:", "~/"
 # A line inside a fence is a command; outside one, a backtick span is a command only if it looks
 # like an invocation rather than a filename or a label. Naming the tools this repository actually
 # tells a worker to run keeps prose like `agent/issue-<N>` out of the sample.
-_TOOLS = ("python", "python3", "gh", "git", "pytest", "mkdocs", "reuse", "pre-commit", "ssh")
+_TOOLS = ("python", "python3", "gh", "git", "pytest", "zensical", "reuse", "pre-commit", "ssh")
 
 # A resolver standing in for the interpreter: `<py>` for a reader to substitute as it goes,
 # `{{PYTHON}}`/`{{GH}}` for the launcher to render into a task template. Both are matched with a
