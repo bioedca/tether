@@ -759,6 +759,15 @@ def rekey_condition(
     again ([`tether.project.leakage_factors`][]). A new id has no factor record, so it reads
     as missing already.
 
+    **The correction state follows the re-key as it follows a factor write (#1786).** Every
+    re-key leaves its destination's factor missing. It is refused in CALIBRATION_APPROVED. In
+    CORRECTED_REVIEW and ANALYSIS_READY the evidence-change event goes first, by
+    ``labeler``, so the state is CALIBRATION_STALE before any molecule moves; the project's
+    writer lock must be present for it. In GAMMA_REVIEW and CALIBRATION_BLOCKED the new
+    version waits unconfirmed, and the approval refuses until it is confirmed (#1761). A
+    re-key with no molecule to move, or a merge not confirmed, is refused before the state is
+    read, so it sends no event.
+
     Parameters
     ----------
     path:
@@ -795,15 +804,20 @@ def rekey_condition(
         If ``from_condition_id`` is empty, ``to_key`` hashes back to it (a no-op
         re-key), ``timestamp`` is not an offset-aware ISO-8601 string, ``labeler``,
         ``reason`` or ``timestamp`` contains a NUL character, or the destination's factor
-        needs a new version and ``labeler`` is blank or not valid text. Nothing is written.
+        needs a new version, or the correction state an event, and ``labeler`` is blank or
+        not valid text. Nothing is written.
     KeyError
         If no ``/molecules`` row carries ``from_condition_id`` (never a silent no-op).
     ConfirmationRequired
         If the operation is a merge and ``confirm`` is not ``True``.
+    tether.project.correction_states.CorrectionTransitionError
+        In CALIBRATION_APPROVED, where the bleedthrough factors are frozen. Nothing is
+        written.
     tether.project.lock.LockedError
         If ``held`` is given and the sidecar no longer carries its nonce, or ``held`` is
-        ``None`` and another writer holds the project's lock when the write starts. Nothing
-        is written.
+        ``None`` and another writer holds the project's lock when the write starts, or no
+        writer lock is present in a state where the re-key sends an event. Nothing is
+        written.
     """
     from tether.project.labels import default_labeler  # noqa: PLC0415
 
@@ -825,7 +839,10 @@ def rekey_condition(
         # The writer check runs after the wait for the transition lock, inside the lock's guard.
         guard = lock.writing(path) if held is None else lock.holding(path, held)
         with guard:
-            return _rekey(path, from_condition_id, to_key, confirm, labeler, timestamp, reason)
+            locked = held is not None or lock.read_lock(path) is not None
+            return _rekey(
+                path, from_condition_id, to_key, confirm, labeler, timestamp, reason, locked=locked
+            )
 
 
 def _rekey(
@@ -836,45 +853,62 @@ def _rekey(
     labeler: str,
     timestamp: str,
     reason: str,
+    *,
+    locked: bool,
 ) -> RekeyResult:
-    """Write the re-key that ``rekey_condition`` checked, under its locks."""
+    """Write the re-key that ``rekey_condition`` checked, under its locks.
+
+    ``locked`` says that the project's writer lock is present, which the evidence-change
+    event of a re-key needs (#1786).
+    """
     import h5py  # noqa: PLC0415
     import numpy as np  # noqa: PLC0415
 
+    from tether.project.leakage_factors import (  # noqa: PLC0415
+        _before_rekey,
+        _reconfirm_after_rekey,
+    )
+
     to_id = to_key.condition_id()
+    with h5py.File(path, "r") as f:
+        cids = np.array([_to_str(c) for c in f[_MOLECULES][TABLE]["condition_id"]], dtype=object)
+    n_affected = int(np.count_nonzero(cids == from_condition_id))
+    if n_affected == 0:
+        raise KeyError(f"no molecule with condition_id {from_condition_id!r} in {path.name}")
+    n_dest = int(np.count_nonzero(cids == to_id))  # disjoint (to_id != from_id)
+    is_merge = n_dest > 0
+    if is_merge and not confirm:
+        raise ConfirmationRequired(
+            f"re-keying {from_condition_id!r} into {to_id!r} would merge "
+            f"{n_affected} molecule(s) into a condition already holding {n_dest}; "
+            f"pass confirm=True to merge (PRD §5.1)"
+        )
+    event = _MERGE_EVENT if is_merge else _REKEY_EVENT
+
+    # 0) The correction state takes the re-key, or refuses it, before anything is written:
+    #    an evidence-change event goes first where an approval is applied (#1786).
+    _before_rekey(path, from_condition_id, to_id, is_merge=is_merge, labeler=labeler, locked=locked)
+
     with h5py.File(path, "r+") as f:
         mol_table = f[_MOLECULES][TABLE]
         data = mol_table[:]  # full structured copy (single read → single write-back)
-        cids = np.array([_to_str(c) for c in data["condition_id"]], dtype=object)
-        affected_mask = cids == from_condition_id
-        n_affected = int(np.count_nonzero(affected_mask))
-        if n_affected == 0:
-            raise KeyError(f"no molecule with condition_id {from_condition_id!r} in {path.name}")
-        n_dest = int(np.count_nonzero(cids == to_id))  # disjoint (to_id != from_id)
-        is_merge = n_dest > 0
-        if is_merge and not confirm:
-            raise ConfirmationRequired(
-                f"re-keying {from_condition_id!r} into {to_id!r} would merge "
-                f"{n_affected} molecule(s) into a condition already holding {n_dest}; "
-                f"pass confirm=True to merge (PRD §5.1)"
-            )
-        event = _MERGE_EVENT if is_merge else _REKEY_EVENT
+        affected_mask = (
+            np.array([_to_str(c) for c in data["condition_id"]], dtype=object) == from_condition_id
+        )
 
-        # 0) A confirmed bleedthrough factor of the destination is asked to be confirmed
+        # 1) A confirmed bleedthrough factor of the destination is asked to be confirmed
         #    again, before any molecule moves (#1770).
-        from tether.project.leakage_factors import _reconfirm_after_rekey  # noqa: PLC0415
-
         _reconfirm_after_rekey(f, to_id, labeler=labeler, timestamp=timestamp)
 
-        # 1) Destination /conditions row exists (from the corrected key) before any
+        # 2) Destination /conditions row exists (from the corrected key) before any
         #    molecule references it — so the re-key never leaves a dangling reference.
         _ensure_condition_row(f[_CONDITIONS][TABLE], to_key)
 
-        # 2) The re-key itself: one full-table write, all affected rows together.
+        # 3) The re-key itself: one full-table write, all affected rows together.
         data["condition_id"][affected_mask] = to_id
         mol_table[:] = data
 
-        # 3) Append the audit event (append-only history).
+        # 4) Append the audit event (append-only history).
         audit_index = _append_condition_audit(
             f,
             event=event,

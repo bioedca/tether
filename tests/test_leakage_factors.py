@@ -1187,6 +1187,158 @@ def test_a_rekey_that_needs_a_new_version_refuses_a_blank_labeler(
     assert merging.read_condition_audit().shape[0] == 0
 
 
+# --- a re-key follows the correction state as a factor write does (#1786) -----------------------
+
+
+def _transitions(path: Path) -> int:
+    return len(cs.read_correction_transitions(path))
+
+
+def _approved(project: Project, report: Path) -> None:
+    """Drive ``project`` (molecules on A and C) to CALIBRATION_APPROVED, every factor confirmed."""
+    _drive(project, E.FINISH_INITIAL_CURATION)
+    _confirmed(project, report, A)
+    _confirmed(project, report, C)
+    cs.send_event(project, E.APPROVE, ME, gamma=1.1, factor_version="fv1")
+
+
+@pytest.mark.parametrize(
+    ("events", "edge"),
+    [
+        ((E.APPLY_CORRECTION,), E.CALIBRATION_EVIDENCE_CHANGES),
+        ((E.APPLY_CORRECTION, E.FINISH_REVIEW), E.FACTOR_EVIDENCE_CHANGES),
+    ],
+    ids=["corrected-review", "analysis-ready"],
+)
+@pytest.mark.parametrize("merge", [False, True], ids=["rekey", "merge"])
+def test_a_rekey_after_the_correction_is_applied_makes_the_calibration_stale_first(
+    merging: Project,
+    report: Path,
+    events: tuple[cs.CorrectionEvent, ...],
+    edge: cs.CorrectionEvent,
+    merge: bool,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tether.project import conditions
+
+    _approved(merging, report)
+    for event in events:
+        cs.send_event(merging, event, ME, correction_version="cv1")
+    seen: list[cs.CorrectionState] = []
+    real = conditions._ensure_condition_row
+
+    def ensure(*args: object, **kwargs: object) -> object:
+        seen.append(_state(merging))  # the state when the re-key writes the conditions
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(conditions, "_ensure_condition_row", ensure)
+    target, dest = (_KEY_C, C) if merge else (_KEY_D, D)
+    merging.rekey_condition(A, target, confirm=merge, labeler="rekeyer")
+    assert seen == [S.CALIBRATION_STALE]  # the event went before the re-key wrote
+    status = cs.read_correction_state(merging.path)
+    assert status.state is S.CALIBRATION_STALE
+    assert status.last is not None and status.last.event is edge
+    assert status.last.actor == cs.Actor.person("rekeyer")
+    word = "merge" if merge else "re-key"
+    assert status.last.detail["note"] == (
+        f"requested: {word} of {A} into {dest}, whose bleedthrough factor is then missing"
+    )
+    assert lf.missing_leakage_factors(merging.path) == [dest]
+    # Corrected analysis is refused, and a missing factor leads back to BLEEDTHROUGH_REQUIRED.
+    with pytest.raises(cs.CorrectedAnalysisRefused):
+        cs.require_analysis_mode(merging.path, cs.AnalysisMode.CORRECTED)
+    assert lf.calculate_again(merging, ME).state is S.BLEEDTHROUGH_REQUIRED
+
+
+def test_a_rekey_is_refused_while_the_factors_are_frozen(merging: Project, report: Path) -> None:
+    _approved(merging, report)
+    rows, moves = _n_rows(merging.path), _transitions(merging.path)
+    for target, merge in ((_KEY_C, True), (_KEY_D, False)):
+        with pytest.raises(cs.CorrectionTransitionError, match="frozen in CALIBRATION_APPROVED"):
+            merging.rekey_condition(A, target, confirm=merge)
+    assert _state(merging) is S.CALIBRATION_APPROVED
+    assert _condition_ids(merging.path) == [A, A, C]
+    assert (_n_rows(merging.path), _transitions(merging.path)) == (rows, moves)
+    assert merging.read_condition_audit().shape[0] == 0
+    assert lf.missing_leakage_factors(merging.path) == []
+
+
+@pytest.mark.parametrize("blocked", [False, True], ids=["gamma-review", "calibration-blocked"])
+def test_in_gamma_review_a_rekey_leaves_its_version_to_confirm_and_approval_waits(
+    merging: Project, report: Path, blocked: bool
+) -> None:
+    from tether.project import correction_versions as cv
+
+    _drive(merging, E.FINISH_INITIAL_CURATION)
+    _confirmed(merging, report, A)
+    _confirmed(merging, report, C)
+    if blocked:
+        cs.send_event(merging, E.INSUFFICIENT_EVIDENCE, ME)
+    state, moves = _state(merging), _transitions(merging.path)
+    merging.rekey_condition(A, _KEY_C, confirm=True)
+    assert (_state(merging), _transitions(merging.path)) == (state, moves)  # no event
+    assert lf.missing_leakage_factors(merging.path) == [C]
+    if not blocked:
+        with pytest.raises(cs.CorrectionGuardError, match=C):
+            cv.approve_correction_version(merging, ME)
+    lf.confirm_leakage_factor(merging, C, version=2, actor=ME, report=report)
+    assert lf.missing_leakage_factors(merging.path) == []
+    assert _state(merging) is state
+
+
+def test_a_refused_rekey_after_the_correction_is_applied_sends_no_event(
+    merging: Project, report: Path
+) -> None:
+    from tether.project.conditions import ConfirmationRequired
+
+    _approved(merging, report)
+    cs.send_event(merging, E.APPLY_CORRECTION, ME, correction_version="cv1")
+    moves = _transitions(merging.path)
+    with pytest.raises(ConfirmationRequired):
+        merging.rekey_condition(A, _KEY_C)  # a merge, not confirmed
+    with pytest.raises(KeyError):
+        merging.rekey_condition(B, _KEY_D)  # no molecule on B
+    with pytest.raises(ValueError, match="the actor of a bleedthrough factor cannot be stored"):
+        merging.rekey_condition(A, _KEY_D, labeler="Ana \udcff")
+    assert (_state(merging), _transitions(merging.path)) == (S.CORRECTED_REVIEW, moves)
+    assert _condition_ids(merging.path) == [A, A, C]
+
+
+def test_a_rekey_that_fails_after_the_event_leaves_the_calibration_stale(
+    merging: Project, report: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tether.project import conditions
+
+    _approved(merging, report)
+    cs.send_event(merging, E.APPLY_CORRECTION, ME, correction_version="cv1")
+
+    def fail(*args: object, **kwargs: object) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(conditions, "_ensure_condition_row", fail)
+    with pytest.raises(OSError, match="disk full"):
+        merging.rekey_condition(A, _KEY_D)
+    monkeypatch.undo()
+    # Never re-keyed molecules under a corrected state: stale, and nothing moved.
+    assert _state(merging) is S.CALIBRATION_STALE
+    assert _condition_ids(merging.path) == [A, A, C]
+
+
+def test_a_rekey_that_sends_an_event_needs_the_writer_lock(tmp_path: Path, report: Path) -> None:
+    path = tmp_path / "u.tether"
+    _store(path, [A, A, C])
+    proj = Project.open(path)
+    proj.acquire_lock()
+    _approved(proj, report)
+    cs.send_event(proj, E.APPLY_CORRECTION, ME, correction_version="cv1")
+    proj.release_lock()
+    moves = _transitions(path)
+    with pytest.raises(LockedError):
+        Project.open(path).rekey_condition(A, _KEY_D)
+    assert (_state(proj), _transitions(path)) == (S.CORRECTED_REVIEW, moves)
+    assert _condition_ids(path) == [A, A, C]
+
+
 # --- a copy for sharing -------------------------------------------------------------------------
 
 

@@ -18,11 +18,26 @@ This module guards three things:
   which ``docs/reproducibility.md`` owns, so the two pages cannot drift apart again;
 * the ``#reporting-a-tether-analysis`` anchor that ``docs/reproducibility.md`` links to still
   exists, and the sample paragraph there still says the fit ran on apparent efficiency.
+
+Since #362 the application can draw corrected E, so it also guards what #619 wrote about the
+two modes:
+
+* ``docs/citing.md`` and ``docs/reproducibility.md`` give the same two forms of the histogram
+  sentence, one for apparent E and one for corrected E, and both pages warn the reader to
+  match the word to the mode before reporting;
+* the reproducibility page lists every plot that can draw corrected E
+  (``tether.services.plots.EFFICIENCY_PLOTS``) and the axis labels that name the mode, as the
+  code draws them;
+* the provenance keys the page names, ``efficiency`` and ``n_uncorrected`` in each record of
+  ``parameters.series`` (one level down, under ``histogram``, for the bootstrap band), are the
+  keys ``export_figure`` writes.
 """
 
 from __future__ import annotations
 
+import json
 import re
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -110,3 +125,132 @@ def test_sample_paragraph_names_apparent_efficiency() -> None:
     section = _flat(_section(REPRODUCIBILITY.read_text("utf-8"), "A sample Methods paragraph"))
     assert "idealized on the apparent FRET efficiency" in section
     assert "without the α and γ corrections" in section
+
+
+# The two forms of the histogram sentence (#619). The maintainer signs off this wording, so a
+# change to either page must change both and this test.
+APPARENT_FORM = (
+    "FRET efficiency histograms show the apparent FRET efficiency, `A / (D + A)`, of the "
+    "background-subtracted donor (D) and acceptor (A) intensities, without the α and γ "
+    "corrections."
+)
+CORRECTED_FORM = (
+    "FRET efficiency histograms show the corrected FRET efficiency, "
+    "`E = (A − αD) / ((A − αD) + γD)`, of the background-subtracted donor (D) and acceptor (A) "
+    "intensities. It was computed frame by frame with the α and γ of each molecule. The "
+    "histograms pool `<N>` molecules, and a further `<n>` molecules without a valid α and γ "
+    "were left out."
+)
+
+_WHERE = "### Which E a view or a figure shows"
+
+
+def _subsection(text: str, heading: str) -> str:
+    """The body under the heading ``heading``, up to the next heading of any level."""
+    start = text.index(heading + "\n") + len(heading) + 1
+    following = re.search(r"^#{2,3} ", text[start:], re.M)
+    return text[start : start + following.start()] if following else text[start:]
+
+
+@pytest.mark.parametrize("page", [CITING, REPRODUCIBILITY], ids=lambda p: p.name)
+@pytest.mark.parametrize("form", [APPARENT_FORM, CORRECTED_FORM], ids=["apparent", "corrected"])
+def test_both_pages_give_both_forms_of_the_histogram_sentence(page: Path, form: str) -> None:
+    assert form in _flat(page.read_text("utf-8")), (
+        f"{page.relative_to(ROOT)} lost or changed a form of the histogram sentence. "
+        "Change it on citing.md and reproducibility.md together."
+    )
+
+
+def test_both_forms_keep_the_wording_the_pattern_allows() -> None:
+    for form in (APPARENT_FORM, CORRECTED_FORM):
+        assert not _CORRECTED_CLAIM.search(form)
+
+
+@pytest.mark.parametrize(
+    ("page", "section"),
+    [(CITING, "Reporting a Tether analysis"), (REPRODUCIBILITY, "A sample Methods paragraph")],
+    ids=["citing", "reproducibility"],
+)
+def test_a_warning_before_the_report_matches_the_word_to_the_mode(page: Path, section: str) -> None:
+    body = _section(page.read_text("utf-8"), section)
+    first_warning = next(line for line in body.splitlines() if line.startswith("> **"))
+    assert "*corrected*" in first_warning and "*apparent*" in first_warning
+    sample = body.find("FRET efficiency histograms show")
+    assert body.find(first_warning) < sample, "the warning must come before the sentences"
+    assert "reproducibility.md#which-e-a-figure-used" in body or "(#which-e-a-figure-used)" in body
+
+
+def test_the_page_lists_every_plot_that_can_draw_corrected_e() -> None:
+    from tether.services.plots import EFFICIENCY_PLOTS, plot_spec
+
+    table = _flat(_subsection(REPRODUCIBILITY.read_text("utf-8"), _WHERE))
+    for plot_id in sorted(EFFICIENCY_PLOTS):
+        title = plot_spec(plot_id).title
+        assert title in table, f"{title!r} can draw corrected E but is not listed under {_WHERE}"
+
+
+def _hist(efficiency: str):
+    np = pytest.importorskip("numpy")
+    from tether.analysis.histogram import apparent_e_histogram
+
+    base = apparent_e_histogram(np.random.default_rng(3).uniform(0.0, 1.0, 200))
+    return replace(base, n_molecules=4, efficiency=efficiency, n_uncorrected=1)
+
+
+@pytest.mark.parametrize("efficiency", ["apparent", "corrected"])
+def test_the_page_names_the_histogram_axis_as_drawn(efficiency: str) -> None:
+    pytest.importorskip("matplotlib")
+    from tether.analysis.plot_export import render_histogram1d
+
+    label = render_histogram1d(_hist(efficiency)).axes[0].get_xlabel().replace("$", "")
+    assert f"*{label}*" in _subsection(REPRODUCIBILITY.read_text("utf-8"), _WHERE)
+
+
+def test_the_page_names_the_trace_panel_axis_as_drawn() -> None:
+    pytest.importorskip("PySide6")
+    from tether.gui import trace_dock
+
+    table = _subsection(REPRODUCIBILITY.read_text("utf-8"), _WHERE)
+    for label in (trace_dock._FRET_LABEL, trace_dock._CORRECTED_LABEL):
+        assert f"`{label}`" in table
+
+
+def test_the_provenance_keys_on_the_page_are_the_ones_export_figure_writes(tmp_path) -> None:
+    pytest.importorskip("matplotlib")
+    from tether.analysis.histogram import HistogramBootstrapCI
+    from tether.analysis.plot_export import export_figure, render_histogram1d
+
+    hist = _hist("corrected")
+    band = HistogramBootstrapCI(
+        histogram=hist,
+        ci_low=hist.counts * 0.9,
+        ci_high=hist.counts * 1.1,
+        std=hist.counts * 0.05,
+        n_resamples=10,
+        ci_level=0.95,
+        seed=1,
+    )
+    records = []
+    for name, result in (("plain", hist), ("band", band)):
+        export = export_figure(
+            render_histogram1d([("all", result)]),  # a list of series, as Analyze draws it
+            tmp_path / name,
+            tether_export="plot:a1",
+            source="s",
+            parameters={},
+            created_utc="2026-12-08T00:00:00Z",
+        )
+        sidecar = json.loads(export.provenance_path.read_text(encoding="utf-8"))
+        (record,) = sidecar["parameters"]["series"]
+        records.append(record["parameters"])
+    plain, nested = records
+    assert (plain["efficiency"], plain["n_uncorrected"]) == ("corrected", 1)
+    assert (nested["histogram"]["efficiency"], nested["histogram"]["n_uncorrected"]) == (
+        "corrected",
+        1,
+    )
+
+    page = _flat(REPRODUCIBILITY.read_text("utf-8"))
+    for key in ("`efficiency`", "`n_uncorrected`", "`parameters.series`"):
+        assert key in page
+    assert "`parameters.series[i].parameters.histogram`" in page

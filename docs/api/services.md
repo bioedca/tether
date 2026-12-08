@@ -23,6 +23,8 @@ It needs no write access to `bioedca/tether`.
 
 ::: tether.services.compositions
 
+::: tether.services.correction_evidence
+
 ::: tether.services.correction_factors
 
 ::: tether.services.corrections

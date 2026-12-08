@@ -844,6 +844,12 @@ color and line style, or the panel. A one-series figure is the figure of the bar
 record says `{"as_bare_result": true}`. The layout goes to `parameters.display` (`series_layout`,
 and `series_cycle` or `series_color_scale`).
 
+The record of a FRET-efficiency histogram says which E it pooled. Its `efficiency` is `apparent` or
+`corrected`, and `n_uncorrected` counts the molecules that a corrected histogram left out. For the
+histogram with the bootstrap band, both keys are under `parameters.histogram` in the record. A
+figure drawn from one bare histogram has no record. Only its axis and its data table then name the
+E ([Which E a figure shows](../reproducibility.md#which-e-a-view-or-a-figure-shows)).
+
 A model drawn with a series keeps its own parameters in the record. Examples are the Gaussian means,
 variances and weights, or the fitted rates. Its sampled curve is data and is left out. A series drawn
 without its model overlay or cloud records `null` for it.

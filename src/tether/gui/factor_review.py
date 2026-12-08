@@ -1,0 +1,869 @@
+# SPDX-FileCopyrightText: 2026 The Tether Authors <bioedca@u.northwestern.edu>
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""The Factor review dock: the bleedthrough, γ and blocked pages (#930, PRD §7.2).
+
+The correction states BLEEDTHROUGH_REQUIRED, GAMMA_REVIEW and CALIBRATION_BLOCKED of G03 each
+need a page on which a person sees the evidence and decides. This dock of Curate and correct
+holds one page for each, so the correction can be made as soon as a set of curated traces is
+open. It is a tab beside the Browser, and **Corrections → Review factors** brings it to the
+front:
+
+* **Bleedthrough** — the factor α of each condition with its source and version (#926), and
+  the α its leakage pass estimated. **Confirm factor** is enabled only for a value that the
+  confirm rule admits with a source and a reference text, and says what is missing otherwise.
+* **Gamma** — the γ evidence table (#927): each contributor with its step window, and its trace
+  with the two level windows drawn on it. **Exclude** needs a reason; **Include** takes an
+  exclusion back. The estimate of each condition updates after each decision. **Approve** is
+  enabled only while the estimate is valid, and otherwise says what is missing (#898).
+* **Blocked** — the reason, and the two ways out of G03: new evidence (a donor-only sample),
+  or an override that is valid and has a source (the manual α and γ of #361, whose banner is
+  the same view in the Browser).
+
+Each action is a service command and an event of the correction states (#925):
+[`set_bleedthrough_factor_held`][tether.services.correction_factors.set_bleedthrough_factor_held],
+[`set_gamma_contributor_held`][tether.services.correction_evidence.set_gamma_contributor_held]
+and [`approve_corrections`][tether.services.correction_versions.approve_corrections], run by
+the window on the project handle that holds the session lock. A confirmation and an approval
+first write the page's report with
+[`write_report`][tether.services.correction_evidence.write_report], beside the project, and
+record it as their evidence; **Save report…** writes the same report where the person chooses.
+Every read is [`tether.services.correction_evidence`][], so the page shows what ``tether
+correct`` (#656) reports.
+
+Like the other ``tether.gui`` pages, the dock imports Qt in ``__init__``.
+"""
+
+from __future__ import annotations
+
+import math
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from tether.project.core import Project
+    from tether.services.correction_evidence import (
+        BleedthroughEvidence,
+        BlockedEvidence,
+        GammaEvidence,
+    )
+
+    #: ``run_write(label, work, done, background=...)``: run ``work(project, guard)`` on the
+    #: held project and call ``done(result)`` after it; return whether it started.
+    RunWrite = Callable[..., bool]
+
+__all__ = ["FactorReviewDock", "STATE_TABS", "format_value"]
+
+#: The page shown for each correction state that has one.
+STATE_TABS: dict[str, str] = {
+    "BLEEDTHROUGH_REQUIRED": "bleedthrough",
+    "GAMMA_REVIEW": "gamma",
+    "CALIBRATION_BLOCKED": "blocked",
+}
+
+_NO_PROJECT = "Open a project to review its correction factors."
+
+
+def format_value(value: float | None, digits: int = 3) -> str:
+    """Return ``value`` for a cell: ``—`` when it is missing or not finite."""
+    if value is None or not math.isfinite(value):
+        return "—"
+    return f"{value:.{digits}g}"
+
+
+def _table(headers: tuple[str, ...]) -> Any:
+    from pyqtgraph.Qt import QtWidgets
+
+    table = QtWidgets.QTableWidget(0, len(headers))
+    table.setHorizontalHeaderLabels(list(headers))
+    table.setEditTriggers(QtWidgets.QAbstractItemView.EditTrigger.NoEditTriggers)
+    table.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectionBehavior.SelectRows)
+    table.setSelectionMode(QtWidgets.QAbstractItemView.SelectionMode.SingleSelection)
+    table.verticalHeader().setVisible(False)
+    return table
+
+
+def _fill(table: Any, rows: list[tuple[str, ...]]) -> None:
+    from pyqtgraph.Qt import QtWidgets
+
+    table.setRowCount(len(rows))
+    for r, row in enumerate(rows):
+        for c, text in enumerate(row):
+            table.setItem(r, c, QtWidgets.QTableWidgetItem(text))
+    table.resizeColumnsToContents()
+
+
+def _ask(parent: Any, title: str, text: str) -> bool:  # pragma: no cover - modal dialog
+    """Ask a yes/no question in a modal message box; ``True`` for Yes."""
+    from pyqtgraph.Qt import QtWidgets
+
+    buttons = QtWidgets.QMessageBox.StandardButton
+    answer = QtWidgets.QMessageBox.question(
+        parent, title, text, buttons.Yes | buttons.No, buttons.No
+    )
+    return answer == buttons.Yes
+
+
+class FactorReviewDock:
+    """The Factor review dock of Curate and correct: three pages, one shown at a time.
+
+    ``project_path`` returns the open project, ``write_unavailable`` why no correction write
+    can start now (``None`` when one can), and ``run_write`` runs a write on the held project.
+    ``load_donor_only`` and ``enter_override`` are the two recovery actions of #361, and
+    ``override_unavailable`` why the second is off. ``confirm`` asks a yes/no question
+    (title, text) before a γ decision that also applies to other contributors with the same
+    molecule key; the default is a message box, and a test passes its own. Nothing is read
+    until [`refresh`][].
+    """
+
+    def __init__(
+        self,
+        *,
+        project_path: Callable[[], Path | None],
+        write_unavailable: Callable[[], str | None],
+        run_write: RunWrite,
+        status: Callable[[str], None],
+        load_donor_only: Callable[[], object],
+        enter_override: Callable[[], object],
+        override_unavailable: Callable[[], str | None],
+        confirm: Callable[[str, str], bool] | None = None,
+    ) -> None:
+        from pyqtgraph.Qt import QtWidgets
+
+        self._project_path = project_path
+        self._write_unavailable = write_unavailable
+        self._run_write = run_write
+        self._status = status
+        self._load_donor_only = load_donor_only
+        self._enter_override = enter_override
+        self._override_unavailable = override_unavailable
+        self._confirm = confirm or (lambda title, text: _ask(self.widget, title, text))
+        self._form_path: Path | None = None
+        self._state: str | None = None
+        self._bleedthrough: BleedthroughEvidence | None = None
+        self._gamma: GammaEvidence | None = None
+        self._blocked: BlockedEvidence | None = None
+        # A page list over a stack, rather than a tab widget: its scroll buttons would be
+        # disabled controls that name no missing step (#898), and it keeps the dock narrow.
+        self.widget = QtWidgets.QWidget()
+        self.widget.setObjectName("factor-review")
+        outer = QtWidgets.QVBoxLayout(self.widget)
+        outer.setContentsMargins(0, 0, 0, 0)
+        self._switch = QtWidgets.QComboBox()
+        self._switch.setAccessibleName("Factor review page")
+        outer.addWidget(self._switch)
+        self._stack = QtWidgets.QStackedWidget()
+        outer.addWidget(self._stack, 1)
+        self._tabs: dict[str, Any] = {}
+        self._gates: dict[int, Any] = {}
+        self._build_bleedthrough()
+        self._build_gamma()
+        self._build_blocked()
+        self._switch.currentIndexChanged.connect(
+            lambda index: self.show_page(self._switch.itemData(index))
+        )
+        self.show_page("bleedthrough")
+
+    # --- the pages ----------------------------------------------------------------------------
+
+    def _page(self, kind: str, title: str) -> tuple[Any, Any, Any]:
+        """Add a page with a state line and a **Save report…** button; return the layout."""
+        from pyqtgraph.Qt import QtWidgets
+
+        page = QtWidgets.QWidget()
+        page.setObjectName(f"factor-review-{kind}")
+        column = QtWidgets.QVBoxLayout(page)
+        state = QtWidgets.QLabel()
+        state.setWordWrap(True)
+        column.addWidget(state)
+        save = QtWidgets.QPushButton("Save report…")
+        save.setAccessibleName(f"Save the {title.lower()} report")
+        save.clicked.connect(lambda: self._ask_save_report(kind))
+        # Each page scrolls, so the dock asks for little room beside the trace view.
+        scroll = QtWidgets.QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
+        scroll.setWidget(page)
+        ignored = QtWidgets.QSizePolicy.Policy.Ignored
+        scroll.setSizePolicy(ignored, ignored)
+        self._tabs[kind] = scroll
+        self._stack.addWidget(scroll)
+        self._switch.addItem(title, kind)
+        return column, state, save
+
+    def _build_bleedthrough(self) -> None:
+        from pyqtgraph.Qt import QtWidgets
+
+        from tether.services.correction_evidence import factor_sources
+
+        column, self._bt_state, self._bt_save = self._page("bleedthrough", "Bleedthrough")
+        self._bt_table = _table(
+            ("Condition", "Molecules", "Estimated α", "Factor α", "Source", "Reference", "Status")
+        )
+        self._bt_table.itemSelectionChanged.connect(self._bt_selected)
+        column.addWidget(self._bt_table)
+        form = QtWidgets.QFormLayout()
+        self._bt_condition = QtWidgets.QComboBox()
+        self._bt_alpha = QtWidgets.QLineEdit()
+        self._bt_alpha.setPlaceholderText("leakage factor α, for example 0.08")
+        self._bt_source = QtWidgets.QComboBox()
+        self._bt_source.addItems(list(factor_sources()))
+        self._bt_reference = QtWidgets.QLineEdit()
+        self._bt_reference.setPlaceholderText("where the value comes from: a file, a paper")
+        form.addRow("Condition", self._bt_condition)
+        form.addRow("α", self._bt_alpha)
+        form.addRow("Source", self._bt_source)
+        form.addRow("Reference", self._bt_reference)
+        column.addLayout(form)
+        self._bt_confirm = QtWidgets.QPushButton("Confirm factor")
+        self._bt_confirm.setAccessibleName("Confirm the bleedthrough factor")
+        self._bt_confirm.clicked.connect(lambda: self.confirm_factor())
+        self._bt_hint = QtWidgets.QLabel()
+        self._bt_hint.setWordWrap(True)
+        for field in (self._bt_alpha, self._bt_reference):
+            field.textChanged.connect(lambda _text: self._sync_bleedthrough_controls())
+        for box in (self._bt_condition, self._bt_source):
+            box.currentIndexChanged.connect(lambda _index: self._sync_bleedthrough_controls())
+        actions = QtWidgets.QHBoxLayout()
+        actions.addWidget(self._bt_confirm)
+        actions.addWidget(self._bt_save)
+        actions.addStretch(1)
+        column.addLayout(actions)
+        column.addWidget(self._bt_hint)
+
+    def _build_gamma(self) -> None:
+        import pyqtgraph as pg
+        from pyqtgraph.Qt import QtWidgets
+
+        column, self._gm_state, self._gm_save = self._page("gamma", "Gamma")
+        self._gm_estimate = QtWidgets.QLabel()
+        self._gm_estimate.setWordWrap(True)
+        column.addWidget(self._gm_estimate)
+        self._gm_table = _table(
+            (
+                "Molecule",
+                "Condition",
+                "Step",
+                "Before",
+                "After",
+                "ΔI_A/ΔI_D",
+                "Trace γ",
+                "Included",
+                "Reason",
+            )
+        )
+        self._gm_table.itemSelectionChanged.connect(self._gm_selected)
+        column.addWidget(self._gm_table)
+        self._gm_graphics = pg.GraphicsLayoutWidget()
+        self._gm_graphics.setObjectName("factor-review-gamma-trace")
+        self._gm_graphics.setMinimumHeight(140)
+        self._gm_plot = self._gm_graphics.addPlot()
+        self._gm_plot.setLabel("bottom", "frame")
+        self._gm_plot.setLabel("left", "intensity")
+        self._gm_donor = self._gm_plot.plot(name="donor")
+        self._gm_acceptor = self._gm_plot.plot(name="acceptor")
+        self._gm_windows = (
+            pg.LinearRegionItem(movable=False),
+            pg.LinearRegionItem(movable=False),
+        )
+        self._gm_step = pg.InfiniteLine(angle=90, movable=False)
+        self._apply_theme()
+        for item in (*self._gm_windows, self._gm_step):
+            item.hide()
+            self._gm_plot.addItem(item)
+        column.addWidget(self._gm_graphics)
+        self._gm_reason = QtWidgets.QLineEdit()
+        self._gm_reason.setPlaceholderText("why this step is not evidence, for example: blinks")
+        self._gm_reason.setAccessibleName("Reason for the exclusion")
+        self._gm_reason.textChanged.connect(lambda _text: self._sync_gamma_controls())
+        self._gm_exclude = QtWidgets.QPushButton("Exclude")
+        self._gm_exclude.setAccessibleName("Exclude the contributor, with the reason")
+        self._gm_exclude.clicked.connect(lambda: self.set_contributor(include=False))
+        self._gm_include = QtWidgets.QPushButton("Include")
+        self._gm_include.setAccessibleName("Include the contributor again")
+        self._gm_include.clicked.connect(lambda: self.set_contributor(include=True))
+        decide = QtWidgets.QHBoxLayout()
+        decide.addWidget(self._gm_reason, 1)
+        decide.addWidget(self._gm_exclude)
+        decide.addWidget(self._gm_include)
+        column.addLayout(decide)
+        self._gm_decide_hint = QtWidgets.QLabel()
+        self._gm_decide_hint.setWordWrap(True)
+        column.addWidget(self._gm_decide_hint)
+        self._gm_approve = QtWidgets.QPushButton("Approve")
+        self._gm_approve.setAccessibleName("Approve the correction factors")
+        self._gm_approve.clicked.connect(lambda: self.approve())
+        actions = QtWidgets.QHBoxLayout()
+        actions.addWidget(self._gm_approve)
+        actions.addWidget(self._gm_save)
+        actions.addStretch(1)
+        column.addLayout(actions)
+        self._gm_hint = QtWidgets.QLabel()
+        self._gm_hint.setWordWrap(True)
+        column.addWidget(self._gm_hint)
+
+    def _apply_theme(self) -> None:
+        """Colour the trace plot from the active theme (its trace tokens, no fixed colour)."""
+        import pyqtgraph as pg
+
+        from tether.gui import theme
+
+        active = theme.current()
+        theme.style_graphics(self._gm_graphics, active)
+        self._gm_donor.setPen(pg.mkPen(active.trace("donor"), width=1.0))
+        self._gm_acceptor.setPen(pg.mkPen(active.trace("acceptor"), width=1.0))
+        for item, token in zip(self._gm_windows, ("donor", "acceptor"), strict=True):
+            band = pg.mkColor(active.trace(token))
+            band.setAlpha(40)
+            item.setBrush(pg.mkBrush(band))
+        self._gm_step.setPen(pg.mkPen(active.trace("idealized"), width=1.0))
+
+    def _build_blocked(self) -> None:
+        from pyqtgraph.Qt import QtWidgets
+
+        column, self._bl_state, self._bl_save = self._page("blocked", "Blocked")
+        self._bl_reason = QtWidgets.QLabel()
+        self._bl_reason.setWordWrap(True)
+        self._bl_reason.setProperty("tetherRole", "caution")
+        column.addWidget(self._bl_reason)
+        self._bl_donor_only = QtWidgets.QPushButton("Load a donor-only sample…")
+        self._bl_donor_only.setAccessibleName("New evidence: load a donor-only sample")
+        self._bl_donor_only.clicked.connect(lambda: self._load_donor_only())
+        self._bl_override = QtWidgets.QPushButton("Enter α and γ…")
+        self._bl_override.setAccessibleName("Override: enter a manual α and γ with their source")
+        self._bl_override.clicked.connect(lambda: self._enter_override())
+        actions = QtWidgets.QHBoxLayout()
+        actions.addWidget(self._bl_donor_only)
+        actions.addWidget(self._bl_override)
+        actions.addWidget(self._bl_save)
+        actions.addStretch(1)
+        column.addLayout(actions)
+        self._bl_hint = QtWidgets.QLabel()
+        self._bl_hint.setWordWrap(True)
+        column.addWidget(self._bl_hint)
+        column.addStretch(1)
+
+    # --- reading ------------------------------------------------------------------------------
+
+    def refresh(self) -> None:
+        """Read the evidence of the open project again and show it on the three pages.
+
+        A store that cannot be read shows why on each page. The tab of the state's page is
+        selected when the state changes.
+        """
+        from tether.services import correction_evidence as ce
+
+        self._apply_theme()
+        path = self._project_path()
+        errors: list[str] = []
+
+        def read(reader: Callable[[Path], Any]) -> Any:
+            try:
+                return reader(path)  # type: ignore[arg-type]
+            except Exception as exc:  # noqa: BLE001 - a page shows a store it cannot read
+                errors.append(str(exc))
+                return None
+
+        self._bleedthrough = None if path is None else read(ce.bleedthrough_evidence)
+        self._gamma = None if path is None else read(ce.gamma_evidence)
+        self._blocked = None if path is None else read(ce.blocked_evidence)
+        state = None if self._blocked is None else self._blocked.state
+        if path is None:
+            line = _NO_PROJECT
+        else:
+            line = f"Correction state: {state or 'could not be read'}"
+            if errors:
+                line += f". Some evidence could not be read: {'; '.join(errors)}"
+        for label in (self._bt_state, self._gm_state, self._bl_state):
+            label.setText(line)
+        if path != self._form_path:  # another project: no value of the last one stays
+            self._clear_factor_form()
+            self._form_path = path
+        self._show_bleedthrough()
+        self._show_gamma()
+        self._show_blocked()
+        if state is not None and state != self._state and state in STATE_TABS:
+            self.show_page(STATE_TABS[state])
+        self._state = state
+
+    def _show_bleedthrough(self) -> None:
+        from tether.gui.corrections import condition_label
+
+        evidence = self._bleedthrough
+        conditions = () if evidence is None else evidence.conditions
+        rows = []
+        for c in conditions:
+            f = c.factor
+            status = "missing" if f is None else ("confirmed" if f.confirmed else "not confirmed")
+            rows.append(
+                (
+                    condition_label(c.condition_id),
+                    str(c.n_molecules),
+                    format_value(c.estimate),
+                    "—" if f is None else f"{format_value(f.alpha)} (v{f.version})",
+                    "—" if f is None else f.source,
+                    "" if f is None else f.reference,
+                    status,
+                )
+            )
+        _fill(self._bt_table, rows)
+        current = self._bt_condition.currentData()
+        self._bt_condition.blockSignals(True)
+        self._bt_condition.clear()
+        for c in conditions:
+            self._bt_condition.addItem(condition_label(c.condition_id), c.condition_id)
+        index = self._bt_condition.findData(current)
+        self._bt_condition.setCurrentIndex(max(index, 0) if conditions else -1)
+        self._bt_condition.blockSignals(False)
+        self._sync_bleedthrough_controls()
+
+    def _show_gamma(self) -> None:
+        from tether.gui.corrections import condition_label
+
+        evidence = self._gamma
+        contributors = () if evidence is None else evidence.contributors
+        _fill(
+            self._gm_table,
+            [
+                (
+                    c.molecule_key,
+                    condition_label(c.condition_id),
+                    str(c.step),
+                    f"{c.pre_window[0]}–{c.pre_window[1]}",
+                    f"{c.post_window[0]}–{c.post_window[1]}",
+                    format_value(c.ratio),
+                    format_value(c.gamma),
+                    "yes" if c.included else f"no ({c.decided_by})",
+                    c.reason,
+                )
+                for c in contributors
+            ],
+        )
+        if evidence is None:
+            self._gm_estimate.setText("")
+        elif not evidence.conditions:
+            self._gm_estimate.setText("No γ pass yet: no estimate.")
+        else:
+            parts = []
+            for c in evidence.conditions:
+                gamma = "withheld" if c.gamma is None else f"γ = {format_value(c.gamma)}"
+                extra = ", rests on few clean bleach steps" if c.few_clean_steps else ""
+                parts.append(
+                    f"{condition_label(c.condition_id)}: {gamma} from {c.n_qualifying} "
+                    f"contributors, {c.n_excluded} excluded{extra}"
+                )
+            need = "" if evidence.minimum is None else f" Each needs {evidence.minimum}."
+            self._gm_estimate.setText("Estimate: " + "; ".join(parts) + "." + need)
+        # The table can keep its selection through a refresh: redraw that contributor.
+        self._draw_trace(self._selected_index())
+        self._sync_gamma_controls()
+
+    def _show_blocked(self) -> None:
+        from tether.gui.corrections import failure_banner_text
+
+        evidence = self._blocked
+        if evidence is None:
+            self._bl_reason.setText("")
+        elif not evidence.blocked:
+            self._bl_reason.setText(
+                f"The project is not blocked: the correction state is {evidence.state}."
+            )
+        else:
+            text = (
+                failure_banner_text(evidence.failure)
+                if evidence.failure is not None
+                else f"The correction state is {evidence.state}, so corrected analysis waits."
+            )
+            if evidence.reason:
+                text += f" Last step: {evidence.reason}."
+            ways = " ".join(f"({i}) {w}." for i, w in enumerate(evidence.ways_out, start=1))
+            self._bl_reason.setText(f"{text} The two ways out: {ways}")
+        self._sync_blocked_controls()
+
+    # --- controls -----------------------------------------------------------------------------
+    #
+    # Each control has a rule: the reason it is off, or ``None``. Once the window hands the
+    # controls to its requirement gates (gate_controls), a gate owns the enabled state, the
+    # tooltip and the accessible description (#898); until then the rule sets them here.
+
+    def _rules(self) -> tuple[tuple[Any, Callable[[], str | None]], ...]:
+        return (
+            (self._bt_confirm, self._confirm_rule),
+            (self._bt_save, lambda: self._save_rule(self._bleedthrough)),
+            (self._gm_exclude, self._exclude_rule),
+            (self._gm_include, self._include_rule),
+            (self._gm_approve, self._approve_rule),
+            (self._gm_save, lambda: self._save_rule(self._gamma)),
+            (self._bl_donor_only, self._donor_only_rule),
+            (self._bl_override, self._override_rule),
+            (self._bl_save, lambda: self._save_rule(self._blocked)),
+        )
+
+    def gate_controls(self, require: Callable[..., Any]) -> None:
+        """Hand every control of the dock to the window's requirement gates (#898).
+
+        ``require`` is [`TetherShell.require`][tether.gui.shell.TetherShell.require]. Each
+        control needs an open project, then its own rule. From then on the gates own the
+        enabled state, the tooltip and the accessible description of each.
+        """
+        from tether.gui.requirements import PROJECT_OPEN
+
+        for control, rule in self._rules():
+            self._gates[id(control)] = require(control, PROJECT_OPEN, rule=rule)
+
+    def _apply(self, control: Any, rule: Callable[[], str | None]) -> str | None:
+        """Apply ``rule`` to ``control`` through its gate, or directly; return the reason."""
+        reason = rule()
+        gate = self._gates.get(id(control))
+        if gate is not None:
+            gate.recheck()
+        else:
+            control.setEnabled(reason is None)
+            control.setToolTip("" if reason is None else f"Unavailable: {reason}")
+        return reason
+
+    @staticmethod
+    def _say(label: Any, reason: str | None) -> None:
+        label.setText("" if reason is None else f"Unavailable: {reason}")
+
+    def _save_rule(self, evidence: object | None) -> str | None:
+        return _NO_PROJECT if evidence is None else None
+
+    def _confirm_rule(self) -> str | None:
+        from tether.services.correction_evidence import confirm_refusal
+
+        if self._bleedthrough is None:
+            return _NO_PROJECT
+        reason = self._write_unavailable()
+        if reason is None and self._bt_condition.currentIndex() < 0:
+            reason = "the project has no condition"
+        if reason is None:
+            reason = confirm_refusal(
+                self._bt_alpha.text(), self._bt_source.currentText(), self._bt_reference.text()
+            )
+        return reason
+
+    def _decide_rule(self, *, include: bool) -> str | None:
+        if self._gamma is None:
+            return _NO_PROJECT
+        chosen = self._selected_contributor()
+        reason = self._write_unavailable()
+        if reason is None and chosen is None:
+            reason = "choose a contributor"
+        if reason is not None or chosen is None:
+            return reason
+        if not chosen.included and chosen.decided_by == "estimator":
+            return f"the estimator's gate excludes it ({chosen.reason})"
+        if include:
+            return "the contributor is included" if chosen.included else None
+        if not chosen.included:
+            return "the contributor is excluded"
+        return None if self._gm_reason.text().strip() else "an exclusion needs a reason"
+
+    def _exclude_rule(self) -> str | None:
+        return self._decide_rule(include=False)
+
+    def _include_rule(self) -> str | None:
+        return self._decide_rule(include=True)
+
+    def _approve_rule(self) -> str | None:
+        if self._gamma is None:
+            return _NO_PROJECT
+        return self._write_unavailable() or self._gamma.refusal
+
+    def _donor_only_rule(self) -> str | None:
+        if self._blocked is None:
+            return _NO_PROJECT
+        if not self._blocked.blocked:
+            return "the project is not blocked"
+        return self._write_unavailable()
+
+    def _override_rule(self) -> str | None:
+        if self._blocked is None:
+            return _NO_PROJECT
+        if not self._blocked.blocked:
+            return "the project is not blocked"
+        return self._override_unavailable()
+
+    def _sync_bleedthrough_controls(self) -> None:
+        self._apply(self._bt_save, lambda: self._save_rule(self._bleedthrough))
+        self._say(self._bt_hint, self._apply(self._bt_confirm, self._confirm_rule))
+
+    def _selected_index(self) -> int | None:
+        """Return the row of the selected contributor in the γ evidence table, or ``None``."""
+        rows = self._gm_table.selectionModel().selectedRows() if self._gamma else []
+        if not rows or self._gamma is None or rows[0].row() >= len(self._gamma.contributors):
+            return None
+        return rows[0].row()
+
+    def _selected_contributor(self) -> Any | None:
+        index = self._selected_index()
+        return None if index is None or self._gamma is None else self._gamma.contributors[index]
+
+    def _sync_gamma_controls(self) -> None:
+        self._apply(self._gm_save, lambda: self._save_rule(self._gamma))
+        exclude = self._apply(self._gm_exclude, self._exclude_rule)
+        include = self._apply(self._gm_include, self._include_rule)
+        chosen = self._selected_contributor()
+        rule = exclude if chosen is None or chosen.included else include
+        shared = self._sharing_key(chosen)
+        if rule is None and len(shared) > 1:
+            self._gm_decide_hint.setText(
+                f"This decision applies to all {len(shared)} contributors with the molecule "
+                f"key {chosen.molecule_key} (rows {', '.join(str(i + 1) for i in shared)})."
+            )
+        else:
+            self._say(self._gm_decide_hint, rule)
+        self._say(self._gm_hint, self._apply(self._gm_approve, self._approve_rule))
+
+    def _sync_blocked_controls(self) -> None:
+        self._apply(self._bl_save, lambda: self._save_rule(self._blocked))
+        donor = self._apply(self._bl_donor_only, self._donor_only_rule)
+        override = self._apply(self._bl_override, self._override_rule)
+        self._say(self._bl_hint, override or donor)
+
+    def _bt_selected(self) -> None:
+        """Fill the form with the selected condition's latest version, or its estimate."""
+        rows = self._bt_table.selectionModel().selectedRows()
+        if not rows or self._bleedthrough is None:
+            return
+        chosen = self._bleedthrough.conditions[rows[0].row()]
+        self._bt_condition.setCurrentIndex(self._bt_condition.findData(chosen.condition_id))
+        # No value of the condition chosen before stays: a field this one has no value for
+        # is left empty, so Confirm factor waits for it.
+        self._clear_factor_form()
+        if chosen.factor is not None:
+            self._bt_alpha.setText(repr(chosen.factor.alpha))
+            self._bt_source.setCurrentIndex(self._bt_source.findText(chosen.factor.source))
+            self._bt_reference.setText(chosen.factor.reference)
+        elif chosen.estimate is not None:
+            self._bt_alpha.setText(repr(chosen.estimate))
+            self._bt_source.setCurrentIndex(self._bt_source.findText("estimated"))
+        self._sync_bleedthrough_controls()
+
+    def _clear_factor_form(self) -> None:
+        """Empty the α, source and reference of the bleedthrough form."""
+        self._bt_alpha.clear()
+        self._bt_source.setCurrentIndex(-1)
+        self._bt_reference.clear()
+
+    def _sharing_key(self, chosen: Any | None) -> list[int]:
+        """Return the table rows of every contributor with ``chosen``'s molecule key."""
+        if chosen is None or self._gamma is None:
+            return []
+        return [
+            i
+            for i, c in enumerate(self._gamma.contributors)
+            if c.molecule_key == chosen.molecule_key
+        ]
+
+    def _gm_selected(self) -> None:
+        self._draw_trace(self._selected_index())
+        self._sync_gamma_controls()
+
+    def _draw_trace(self, index: int | None) -> None:
+        """Draw the trace of contributor ``index`` with its two level windows, or clear it."""
+        from tether.services.correction_evidence import contributor_trace
+
+        path = self._project_path()
+        trace = None
+        if index is not None and path is not None and self._gamma is not None:
+            try:
+                trace = contributor_trace(path, index)
+            except (KeyError, OSError, ValueError) as exc:
+                key = self._gamma.contributors[index].molecule_key
+                self._status(f"The trace of {key} could not be read: {exc}")
+        if trace is None:
+            self._gm_donor.setData([], [])
+            self._gm_acceptor.setData([], [])
+            for item in (*self._gm_windows, self._gm_step):
+                item.hide()
+            return
+        self._gm_donor.setData(trace.donor)
+        self._gm_acceptor.setData(trace.acceptor)
+        for item, window in zip(
+            self._gm_windows, (trace.pre_window, trace.post_window), strict=True
+        ):
+            item.setRegion(window)
+            item.show()
+        self._gm_step.setValue(trace.step)
+        self._gm_step.show()
+
+    # --- the actions --------------------------------------------------------------------------
+
+    def show_page(self, kind: str) -> None:
+        """Show the page ``kind``: ``"bleedthrough"``, ``"gamma"`` or ``"blocked"``."""
+        self._stack.setCurrentWidget(self._tabs[kind])
+        index = self._switch.findData(kind)
+        if self._switch.currentIndex() != index:
+            self._switch.setCurrentIndex(index)
+
+    @property
+    def current_page(self) -> Any:
+        """The page that shows."""
+        return self._stack.currentWidget()
+
+    @property
+    def page_titles(self) -> tuple[str, ...]:
+        """The title of each page, in order."""
+        return tuple(self._switch.itemText(i) for i in range(self._switch.count()))
+
+    @property
+    def bleedthrough_page(self) -> Any:
+        """The Bleedthrough page."""
+        return self._tabs["bleedthrough"]
+
+    @property
+    def gamma_page(self) -> Any:
+        """The Gamma page."""
+        return self._tabs["gamma"]
+
+    @property
+    def blocked_page(self) -> Any:
+        """The Blocked page."""
+        return self._tabs["blocked"]
+
+    def _new_report(self, kind: str) -> Path | None:
+        """Write a new report of ``kind`` beside the project; return its JSON, or ``None``."""
+        from tether.services.correction_evidence import report_path, write_report
+
+        path = self._project_path()
+        if path is None:
+            return None
+        target = report_path(path, kind)
+        try:
+            write_report(path, kind, target)
+        except (OSError, ValueError) as exc:
+            self._status(f"The {kind} report could not be written: {exc}")
+            return None
+        return target
+
+    def save_report(self, kind: str, target: str | Path) -> list[Path]:
+        """Write the report of the page ``kind`` to ``target`` (JSON) and its PNG beside it.
+
+        It is [`write_report`][tether.services.correction_evidence.write_report] for the open
+        project. Returns the paths written, or ``[]`` with the reason in the status bar.
+        """
+        from tether.services.correction_evidence import write_report
+
+        path = self._project_path()
+        if path is None:
+            self._status(f"Save report unavailable: {_NO_PROJECT}")
+            return []
+        try:
+            written = write_report(path, kind, target)
+        except (OSError, ValueError) as exc:
+            self._status(f"The {kind} report could not be written: {exc}")
+            return []
+        self._status(f"Saved the {kind} report: {written[0]} and {written[1].name}")
+        return written
+
+    def _ask_save_report(self, kind: str) -> None:  # pragma: no cover - interactive dialog
+        from pyqtgraph.Qt import QtWidgets
+
+        target, _ = QtWidgets.QFileDialog.getSaveFileName(
+            self.widget, "Save report", f"{kind}.json", "JSON report (*.json)"
+        )
+        if target:
+            self.save_report(kind, target)
+
+    def confirm_factor(self) -> bool:
+        """Confirm the factor the form holds, with its report; return whether it was written.
+
+        The report of the page is written beside the project first and recorded as the
+        confirmation's evidence.
+        """
+        from tether.services.correction_evidence import BLEEDTHROUGH
+        from tether.services.correction_factors import set_bleedthrough_factor_held
+
+        self._sync_bleedthrough_controls()
+        refusal = self._confirm_rule()
+        if refusal is not None:
+            self._status(f"Confirm factor unavailable: {refusal}")
+            return False
+        condition = self._bt_condition.currentData()
+        alpha = float(self._bt_alpha.text())
+        source = self._bt_source.currentText()
+        reference = self._bt_reference.text()
+        report = self._new_report(BLEEDTHROUGH)
+        if report is None:
+            return False
+
+        def work(project: Project, _guard: Callable[[], None]) -> object:
+            return set_bleedthrough_factor_held(
+                project, condition, alpha=alpha, source=source, reference=reference, report=report
+            )
+
+        def done(result: Any) -> None:
+            from tether.gui.corrections import condition_label
+
+            missing = ", ".join(condition_label(c) for c in result.missing) or "none"
+            self._status(
+                f"Confirmed the bleedthrough factor of {condition_label(condition)}, version "
+                f"{result.factor.version} (state {result.state}; still missing: {missing})"
+            )
+
+        # A small write in place: it runs now, so no read meets the file open for writing.
+        return self._run_write("Confirm factor", work, done, background=False)
+
+    def set_contributor(self, *, include: bool) -> bool:
+        """Exclude the selected contributor with the reason, or include it; return if started."""
+        from tether.services.correction_evidence import set_gamma_contributor_held
+
+        self._sync_gamma_controls()
+        chosen = self._selected_contributor()
+        refusal = self._decide_rule(include=include)
+        if refusal is not None or chosen is None:
+            verb = "Include" if include else "Exclude"
+            self._status(f"{verb} unavailable: {refusal}")
+            return False
+        key, reason = chosen.molecule_key, self._gm_reason.text()
+        verb = "Include" if include else "Exclude"
+        shared = self._sharing_key(chosen)
+        # A decision is stored by molecule key (#927), so it holds for every contributor
+        # with this key: name them, and write only once the person agrees.
+        if len(shared) > 1 and not self._confirm(
+            f"{verb} {len(shared)} contributors",
+            f"{len(shared)} contributors share the molecule key {key} (rows "
+            f"{', '.join(str(i + 1) for i in shared)}). A decision is stored by molecule key, "
+            f"so it applies to all of them. {verb} all {len(shared)}?",
+        ):
+            self._status(f"{verb} cancelled: nothing was written")
+            return False
+
+        def work(project: Project, _guard: Callable[[], None]) -> object:
+            return set_gamma_contributor_held(project, key, include=include, reason=reason)
+
+        def done(_result: object) -> None:
+            self._gm_reason.clear()
+            word = "Included" if include else "Excluded"
+            self._status(f"{word} the γ contributor {key}; the estimate is computed again")
+
+        label = "Include contributor" if include else "Exclude contributor"
+        return self._run_write(label, work, done)
+
+    def approve(self) -> bool:
+        """Approve the factors with the page's report as the evidence; return if started."""
+        from tether.services.correction_evidence import GAMMA
+        from tether.services.correction_versions import approve_corrections
+
+        self._sync_gamma_controls()
+        refusal = self._approve_rule()
+        if refusal is not None:
+            self._status(f"Approve unavailable: {refusal}")
+            return False
+        report = self._new_report(GAMMA)
+        if report is None:
+            return False
+
+        def work(project: Project, guard: Callable[[], None]) -> object:
+            return approve_corrections(project, report=report, write_guard=guard)
+
+        def done(result: Any) -> None:
+            self._status(
+                f"Approved the correction factors as version {result.version} "
+                "(state CALIBRATION_APPROVED)"
+            )
+
+        return self._run_write("Approve", work, done)
