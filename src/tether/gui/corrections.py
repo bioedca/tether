@@ -21,7 +21,8 @@ window itself, in a banner of the Browser that never blocks it, with two recover
 load a donor-only sample, or enter a manual α and γ for one condition with their source:
 
 * [`failure_banner_text`][] — the banner's text for a failure;
-* [`ManualFactorDialog`][] — where the manual α and γ are entered.
+* [`ManualFactorDialog`][] — where the manual α and γ are entered, for a condition that
+  failed (#1769).
 
 Like the other ``tether.gui`` dialogs, the dialogs *hold* a ``QDialog`` and import Qt in
 ``__init__``, so the functions above need no Qt.
@@ -233,15 +234,15 @@ def parse_factor(text: str, name: str, *, required: bool) -> float | None:
 class ManualFactorDialog:
     """Enter a manual α and γ for one condition with their source (#361).
 
-    ``conditions`` are the conditions of the project, and ``failed`` those whose molecules
-    all stay in apparent E for want of a factor; the first failed one is chosen at the
-    start. ``submit`` takes the [`ManualFactors`][] read on **Apply** and returns why it
-    refused them, or ``None`` once it accepted them: the dialog then closes. The shell
-    accepts them when their application starts in the background; a failure of that
-    application shows in the status bar, and the banner offers the entry again. A reason,
-    or a number that does not parse, shows in the dialog and keeps it open. The dialog is
-    modal to its window, so the project cannot close under it, and opening it never blocks
-    the caller.
+    ``conditions`` are the conditions offered, and ``failed`` those whose molecules all stay
+    in apparent E for want of a factor; the first failed one is chosen at the start. The
+    shell offers the failed conditions only, and the service refuses any other (#1769).
+    ``submit`` takes the [`ManualFactors`][] read on **Apply** and returns why it refused
+    them, or ``None`` once it accepted them: the dialog then closes. The shell accepts them
+    when their application starts in the background; a failure of that application shows in
+    the status bar, and the banner offers the entry again. A reason, or a number that does
+    not parse, shows in the dialog and keeps it open. The dialog is modal to its window, so
+    the project cannot close under it, and opening it never blocks the caller.
     """
 
     def __init__(
