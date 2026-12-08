@@ -1945,9 +1945,9 @@ class TetherShell:
 
         page = CorrectedReviewPage(finish=self.finish_review)
         self._review_page = page
-        gate = self.require(page.finish_button, "traces", rule=self._finish_review_unavailable)
-        page.add_beside_button(gate.make_go_button(page.widget))
-        self._finish_review_gate = gate
+        self._finish_review_gate = self.require(
+            page.finish_button, "traces", rule=self._finish_review_unavailable
+        )
         self._sync_review_page()
         return page.widget
 

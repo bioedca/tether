@@ -102,7 +102,6 @@ class CorrectedReviewPage:
         row.addStretch(1)
         layout.addLayout(row)
         layout.addStretch(1)
-        self._row = row
 
     @property
     def widget(self) -> QtWidgets.QWidget:
@@ -118,10 +117,6 @@ class CorrectedReviewPage:
     def status_label(self) -> QtWidgets.QLabel:
         """The label that holds [`review_text`][]."""
         return self._label
-
-    def add_beside_button(self, widget: QtWidgets.QWidget) -> None:
-        """Put ``widget`` (the gate's **Go to this step** button) after **Finish review**."""
-        self._row.insertWidget(1, widget)
 
     def show_status(self, status: ReviewStatus | None) -> None:
         """Show [`review_text`][] for ``status``."""
