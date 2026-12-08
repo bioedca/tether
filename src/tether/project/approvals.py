@@ -170,19 +170,25 @@ def _new_approval(
     )
 
 
-def _append_approval(settings: object, approval: Approval) -> None:
+def _approval_row(approval: Approval) -> dict[str, str]:
+    """Return the text of each field of the row that stores ``approval``, as written."""
+    return {
+        **{k: str(getattr(approval, k)) for k in _FIELDS},
+        "report": json.dumps(dict(approval.report), sort_keys=True),
+    }
+
+
+def _append_approval(settings: object, approval: Approval) -> int:
     """Append ``approval`` to ``approvals`` in the open ``/settings`` group, created on first use.
 
     The row is built before the dataset grows, and a failed write shrinks it back, so a
-    failed append leaves no empty row (the ``/settings/jobs`` idiom).
+    failed append leaves no empty row (the ``/settings/jobs`` idiom). Returns the number of
+    rows before the append, which ``_shrink_approvals`` takes to remove it again.
     """
     import h5py  # noqa: PLC0415
     import numpy as np  # noqa: PLC0415
 
-    row = {
-        **{k: str(getattr(approval, k)) for k in _FIELDS},
-        "report": json.dumps(dict(approval.report), sort_keys=True),
-    }
+    row = _approval_row(approval)
     string = h5py.string_dtype(encoding="utf-8")
     dtype = np.dtype([(name, string) for name in _FIELDS])
     block = np.zeros(1, dtype=dtype)
@@ -198,6 +204,19 @@ def _append_approval(settings: object, approval: Approval) -> None:
     except BaseException:
         ds.resize((n0,))
         raise
+    return int(n0)
+
+
+def _shrink_approvals(settings: object, rows: int) -> None:
+    """Remove the rows after the first ``rows`` of ``approvals`` in the open ``/settings`` group.
+
+    A writer that stores another record in the same write as an approval calls it when that
+    record fails after the approval was appended (the bleedthrough factor of #926), with the
+    count that [`_append_approval`][] returned.
+    """
+    ds = settings[_DATASET]  # type: ignore[index]
+    if ds.shape[0] > rows:
+        ds.resize((rows,))
 
 
 def record_approval(

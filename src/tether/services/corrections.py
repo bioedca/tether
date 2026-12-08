@@ -73,6 +73,11 @@ event that fails changes nothing, no row claims a factor that no molecule carrie
 banner offers the entry again. Loading a donor-only sample sends nothing: the sample is new
 evidence only once a pass reads it.
 
+**The corrected view** (#362). The corrected side of the apparent/corrected toggle of the
+trace dock and the population histogram is a view, not a pass, and it writes nothing.
+[`corrected_view_refusal`][] says whether a correction state allows it: from CALIBRATION_APPROVED
+on, while the approval holds (PRD §7.2, ADR-0136), and in no other state.
+
 Like [`tether.services.sources`][], this is not a registered service command: it has no
 command-line subcommand (``tether batch`` runs the same pass as its correct stage). The
 command-line route of the manual factors is ``tether correct`` (#656), still to come. It
@@ -104,6 +109,7 @@ __all__ = [
     "correction_failure",
     "correction_pass_refusal",
     "correction_state_name",
+    "corrected_view_refusal",
     "donor_only_dye",
     "manual_factor_refusal",
     "override_refusal",
@@ -166,6 +172,27 @@ def correction_pass_refusal(state: str) -> str | None:
         return None
     why = _REFUSALS.get(state, "the pass is not defined for this state")
     return f"the correction state is {state}, and {why}"
+
+
+def corrected_view_refusal(state: str) -> str | None:
+    """Return why corrected E may not be shown in the correction state ``state``, else ``None``.
+
+    The corrected view is available in each state of
+    [`APPROVAL_IN_FORCE`][tether.project.correction_states.APPROVAL_IN_FORCE]:
+    CALIBRATION_APPROVED, CORRECTED_REVIEW and ANALYSIS_READY (PRD §7.2, #362). In every other
+    state, CALIBRATION_STALE among them, the reason names the state; apparent E stays
+    available in all of them. A corrected *analysis set* is a stricter matter, frozen only in
+    ANALYSIS_READY
+    ([`require_analysis_mode`][tether.project.correction_states.require_analysis_mode]).
+    """
+    from tether.project.correction_states import APPROVAL_IN_FORCE  # noqa: PLC0415
+
+    if state in {approved.value for approved in APPROVAL_IN_FORCE}:
+        return None
+    return (
+        f"corrected E needs an approved correction, and the correction state is {state}; "
+        "apparent E stays available"
+    )
 
 
 def manual_factor_refusal(path: str | PathLike[str]) -> str | None:

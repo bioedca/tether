@@ -15,8 +15,11 @@ from __future__ import annotations
 __all__ = ["INTENSITY_QUANTITY_LAYERS"]
 
 #: ``(donor_layer, acceptor_layer)`` ``/traces`` dataset names by ``intensity_quantity``
-#: key. ``"corrected"`` = background-subtracted disk intensity (the apparent-E input at
-#: M2; photophysical α/γ corrections are M3). ``"raw"`` = pre-background-subtraction.
+#: key. ``"corrected"`` = background-subtracted disk intensity, the input of both apparent
+#: and corrected E: it is *background*-corrected only, and no α or γ is applied to it. The
+#: photophysical correction (α, γ; PRD §6.1) is applied on top of this layer, from the
+#: factors in ``/molecules``, only where corrected E is computed (#362).
+#: ``"raw"`` = pre-background-subtraction.
 INTENSITY_QUANTITY_LAYERS: dict[str, tuple[str, str]] = {
     "corrected": ("donor_corrected", "acceptor_corrected"),
     "raw": ("donor_raw", "acceptor_raw"),

@@ -22,6 +22,7 @@ import ast
 import json
 import subprocess
 import sys
+import threading
 from pathlib import Path
 
 import pytest
@@ -34,6 +35,7 @@ import numpy as np  # noqa: E402
 
 from test_project_gamma import _build_store  # noqa: E402, PLC2701
 from tether.fret.leakage import LEAKAGE_CEILING  # noqa: E402
+from tether.io.filename import parse_filename  # noqa: E402
 from tether.io.schema import SCHEMA_VERSION, TABLE  # noqa: E402
 from tether.project import approvals  # noqa: E402
 from tether.project import correction_states as cs  # noqa: E402
@@ -504,7 +506,10 @@ def test_a_change_after_approval_makes_the_calibration_stale(
     status = cs.read_correction_state(project.path)
     assert status.state is S.CALIBRATION_STALE
     assert status.last is not None and status.last.event is edge
-    assert status.last.detail["note"] == f"bleedthrough factor of {A} version 2 set"
+    # The event goes before the write, so its note names the change asked for, not a version.
+    assert (
+        status.last.detail["note"] == f"requested: set a new bleedthrough factor of {A}, alpha 0.1"
+    )
     # A missing factor now leads back to BLEEDTHROUGH_REQUIRED.
     assert lf.calculate_again(project, ME).state is S.BLEEDTHROUGH_REQUIRED
 
@@ -596,6 +601,407 @@ def test_a_failed_approval_append_leaves_no_factor_row(
     with pytest.raises(OSError, match="disk full"):
         _confirmed(project, report)
     assert _n_rows(project.path) == 0
+
+
+# --- a failed write after the evidence-change event (#1770) -------------------------------------
+
+
+def _to_analysis_ready(project: Project, report: Path) -> None:
+    _drive(project, E.FINISH_INITIAL_CURATION)
+    _confirmed(project, report, A)
+    _confirmed(project, report, B)
+    cs.send_event(project, E.APPROVE, ME, gamma=1.1, factor_version="fv1")
+    cs.send_event(project, E.APPLY_CORRECTION, ME, correction_version="cv1")
+    cs.send_event(project, E.FINISH_REVIEW, ME, correction_version="cv1")
+    assert _state(project) is S.ANALYSIS_READY
+
+
+@pytest.mark.parametrize(
+    ("change", "field"),
+    [
+        ({"reference": "donly \ud800 sample"}, "reference"),
+        ({"reference": "donly\x00sample"}, "reference"),
+        ({"actor": cs.Actor.person("Ana \udcff")}, "actor"),
+        ({"actor": cs.Actor.person("Ana\x00")}, "actor"),
+    ],
+)
+def test_a_text_the_store_cannot_hold_is_refused_before_the_calibration_goes_stale(
+    project: Project, report: Path, change: dict[str, object], field: str
+) -> None:
+    _to_analysis_ready(project, report)
+    rows, approved = _n_rows(project.path), len(approvals.read_approvals(project.path))
+    with pytest.raises(ValueError, match=f"the {field} of a bleedthrough factor cannot be stored"):
+        _confirmed(project, report, alpha=0.1, **change)
+    assert _state(project) is S.ANALYSIS_READY  # no evidence-change event was sent
+    assert _n_rows(project.path) == rows
+    assert len(approvals.read_approvals(project.path)) == approved
+
+
+def _to_corrected_review_with_an_unconfirmed_factor(project: Project) -> None:
+    # Another caller confirms the bleedthrough step, and approval does not read the record
+    # (#1761), so CORRECTED_REVIEW can hold a version that is not confirmed.
+    _set(project, A)
+    _drive(project, E.FINISH_INITIAL_CURATION)
+    cs.send_event(project, E.CONFIRM_BLEEDTHROUGH, ME, alpha=0.08, source="donor-only")
+    cs.send_event(project, E.APPROVE, ME, gamma=1.1, factor_version="fv1")
+    cs.send_event(project, E.APPLY_CORRECTION, ME, correction_version="cv1")
+    assert _state(project) is S.CORRECTED_REVIEW
+
+
+def test_a_confirmation_of_a_stored_version_checks_its_actor_before_the_event(
+    project: Project, report: Path
+) -> None:
+    _to_corrected_review_with_an_unconfirmed_factor(project)
+    with pytest.raises(ValueError, match="the actor of a bleedthrough factor cannot be stored"):
+        lf.confirm_leakage_factor(
+            project, A, version=1, actor=cs.Actor.person("\ud800"), report=report
+        )
+    assert _state(project) is S.CORRECTED_REVIEW
+    assert not lf.leakage_factor(project.path, A).confirmed  # type: ignore[union-attr]
+
+
+def test_the_note_of_a_confirmation_of_a_stored_version_names_that_version(
+    project: Project, report: Path
+) -> None:
+    _to_corrected_review_with_an_unconfirmed_factor(project)
+    lf.confirm_leakage_factor(project, A, version=1, actor=ME, report=report)
+    status = cs.read_correction_state(project.path)
+    assert status.state is S.CALIBRATION_STALE
+    assert status.last is not None
+    assert status.last.detail["note"] == (
+        f"requested: confirm version 1 of the bleedthrough factor of {A}"
+    )
+    assert lf.leakage_factor(project.path, A).confirmed  # type: ignore[union-attr]
+
+
+def test_a_write_that_fails_after_the_event_leaves_a_note_of_the_change_requested(
+    project: Project, report: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _to_analysis_ready(project, report)
+
+    def fail(settings: object, approval: object) -> int:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(approvals, "_append_approval", fail)
+    with pytest.raises(OSError, match="disk full"):
+        _confirmed(project, report, alpha=0.1)
+    status = cs.read_correction_state(project.path)
+    assert status.state is S.CALIBRATION_STALE
+    assert status.last is not None and status.last.event is E.FACTOR_EVIDENCE_CHANGES
+    note = status.last.detail["note"]
+    assert note == f"requested: set and confirm a new bleedthrough factor of {A}, alpha 0.1"
+    assert "version" not in note  # names no version, since none was stored
+    assert lf.leakage_factor(project.path, A).version == 1  # type: ignore[union-attr]
+
+
+# --- the order of a confirmation's two rows (#1770) ---------------------------------------------
+
+
+def test_the_approval_is_appended_before_the_confirm_row(
+    project: Project, report: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: list[int] = []
+    real = approvals._append_approval
+
+    def spy(settings: object, approval: object) -> int:
+        seen.append(_n_rows_open(settings))
+        return real(settings, approval)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(approvals, "_append_approval", spy)
+    _confirmed(project, report)  # a set row and a confirm row
+    assert seen == [0]  # neither factor row was written when the approval was appended
+    assert _n_rows(project.path) == 2
+
+
+def _n_rows_open(settings: object) -> int:
+    return settings["leakage_factors"].shape[0] if "leakage_factors" in settings else 0  # type: ignore[index,operator]
+
+
+def test_a_failed_factor_write_removes_the_approval_again(
+    project: Project, report: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _confirmed(project, report, B)
+    real = h5py.Dataset.__setitem__
+
+    def fail(ds: h5py.Dataset, key: object, value: object) -> None:
+        if ds.name == "/settings/leakage_factors":
+            raise OSError("disk full")
+        real(ds, key, value)
+
+    monkeypatch.setattr(h5py.Dataset, "__setitem__", fail)
+    with pytest.raises(OSError, match="disk full"):
+        _confirmed(project, report, A)
+    monkeypatch.undo()
+    assert [a.subject for a in approvals.read_approvals(project.path)] == [B]
+    assert _n_rows(project.path) == 2  # B's two rows, and none of A's
+    assert lf.leakage_factor(project.path, A) is None
+
+
+def test_factor_rows_that_cannot_be_removed_keep_their_approval(
+    project: Project, report: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _confirmed(project, report, B)
+    real_set, real_resize = h5py.Dataset.__setitem__, h5py.Dataset.resize
+    rows = {"before": _n_rows(project.path)}
+
+    def fail_write(ds: h5py.Dataset, key: object, value: object) -> None:
+        if ds.name == "/settings/leakage_factors":
+            raise OSError("disk full")
+        real_set(ds, key, value)
+
+    def fail_shrink(ds: h5py.Dataset, size: object, axis: int | None = None) -> None:
+        if ds.name == "/settings/leakage_factors" and size == (rows["before"],):
+            raise OSError("disk full")
+        real_resize(ds, size, axis)
+
+    monkeypatch.setattr(h5py.Dataset, "__setitem__", fail_write)
+    monkeypatch.setattr(h5py.Dataset, "resize", fail_shrink)
+    with pytest.raises(OSError, match="disk full"):
+        _confirmed(project, report, A)
+    monkeypatch.undo()
+    # The factor dataset kept its two new rows, so A's approval stays with them.
+    assert _n_rows(project.path) == rows["before"] + 2
+    assert [a.subject for a in approvals.read_approvals(project.path)] == [B, A]
+
+
+_CRASH_CHILD = """
+import os
+import h5py
+from tether.project import approvals, leakage_factors as lf
+from tether.project.core import Project
+from tether.project.correction_states import Actor
+
+POINT, PATH, REPORT, CONDITION = {point!r}, {path!r}, {report!r}, {condition!r}
+
+if POINT == "before the approval":
+    # Flush whatever the write holds by then, and die before the approval is appended.
+    def crash(settings, approval):
+        settings.file.flush()
+        os._exit(17)
+
+    approvals._append_approval = crash
+else:
+    # Die as the factor rows begin, with no flush of our own: what is on disk is what the
+    # writer itself flushed after the approval.
+    real = h5py.Group.create_dataset
+
+    def crash(group, name, *args, **kwargs):
+        if name == "leakage_factors":
+            os._exit(17)
+        return real(group, name, *args, **kwargs)
+
+    h5py.Group.create_dataset = crash
+
+project = Project.open(PATH)
+project.acquire_lock()
+lf.set_leakage_factor(
+    project, CONDITION, alpha=0.08, source="manual", reference="by hand",
+    actor=Actor.person("Ana"), confirm=True, report=REPORT,
+)
+"""
+
+
+@pytest.mark.parametrize("point", ["before the approval", "at the factor rows"])
+def test_a_process_that_dies_between_the_two_rows_never_leaves_a_confirmation_without_approval(
+    tmp_path: Path, report: Path, point: str
+) -> None:
+    # The process dies at either side of the approval append. A confirmed version must
+    # always have its approval, and once the approval is appended it is on disk.
+    path = tmp_path / "crash.tether"
+    _store(path, [A])
+    code = _CRASH_CHILD.format(point=point, path=str(path), report=str(report), condition=A)
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=False)
+    assert out.returncode == 17, out.stderr
+    approved = {a.subject for a in approvals.read_approvals(path) if a.step == "alpha.confirm"}
+    for version in lf.read_leakage_factors(path):
+        assert not version.confirmed or lf.approval_subject(version.condition_id) in approved
+    assert lf.missing_leakage_factors(path) == [A]  # nothing confirms A
+    assert approved == ({A} if point == "at the factor rows" else set())
+
+
+# --- a re-key in another thread (#1770) ---------------------------------------------------------
+
+_KEY_C = parse_filename("Bla_UCKOPSB_T-box_35pM_tRNA_600nM_010.tif").key
+C = _KEY_C.condition_id()
+
+
+def _condition_ids(path: Path) -> list[str]:
+    with h5py.File(path, "r") as f:
+        return [v.decode() for v in f["molecules"][TABLE]["condition_id"]]
+
+
+def test_a_rekey_in_another_thread_waits_for_a_confirmation(
+    project: Project, report: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _drive(project, E.FINISH_INITIAL_CURATION)
+    _confirmed(project, report, A)
+    started, done = threading.Event(), threading.Event()
+    errors: list[BaseException] = []
+    during: list[list[str]] = []
+
+    def rekey() -> None:
+        started.set()
+        try:
+            project.rekey_condition(B, _KEY_C, reason="mis-parse")
+        except BaseException as exc:  # noqa: BLE001 - reported below
+            errors.append(exc)
+        finally:
+            done.set()
+
+    worker = threading.Thread(target=rekey)
+    real = lf._conditions
+
+    def conditions(path: str | Path) -> list[str]:
+        read = real(path)
+        if not worker.is_alive() and not started.is_set():
+            # The confirmation of B has read the conditions under its transition lock.
+            worker.start()
+            assert started.wait(5)
+            assert not done.wait(0.5)  # the re-key waits for the confirmation to finish
+            during.append(_condition_ids(Path(path)))
+        return read
+
+    monkeypatch.setattr(lf, "_conditions", conditions)
+    _confirmed(project, report, B)
+    worker.join(10)
+    assert not worker.is_alive() and errors == []
+    assert during == [[A, A, B]]  # B was not re-keyed while the confirmation ran
+    # The serial order confirm-then-re-key: GAMMA_REVIEW, and the new id has no factor.
+    status = cs.read_correction_state(project.path)
+    assert status.state is S.GAMMA_REVIEW
+    assert status.last is not None and status.last.event is E.CONFIRM_BLEEDTHROUGH
+    assert _condition_ids(project.path) == [A, A, C]
+    assert lf.missing_leakage_factors(project.path) == [C]
+    assert lf.leakage_factor(project.path, B).confirmed  # type: ignore[union-attr]
+
+
+def test_a_confirmation_in_another_thread_waits_for_a_rekey(
+    project: Project, report: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tether.project import conditions
+
+    _drive(project, E.FINISH_INITIAL_CURATION)
+    _confirmed(project, report, A)
+    started, done = threading.Event(), threading.Event()
+    errors: list[BaseException] = []
+
+    def confirm() -> None:
+        started.set()
+        try:
+            _confirmed(project, report, B)
+        except BaseException as exc:  # noqa: BLE001 - reported below
+            errors.append(exc)
+        finally:
+            done.set()
+
+    worker = threading.Thread(target=confirm)
+    real = conditions._append_condition_audit
+
+    def audit(*args: object, **kwargs: object) -> object:
+        # The re-key has rewritten /molecules; the confirmation must not read it half-way.
+        worker.start()
+        assert started.wait(5)
+        assert not done.wait(0.5)  # the confirmation waits for the re-key to finish
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(conditions, "_append_condition_audit", audit)
+    project.rekey_condition(B, _KEY_C)
+    worker.join(10)
+    assert not worker.is_alive()
+    # The confirmation ran after the re-key, so B no longer names a molecule.
+    assert len(errors) == 1 and isinstance(errors[0], KeyError)
+    assert _state(project) is S.BLEEDTHROUGH_REQUIRED
+    assert lf.missing_leakage_factors(project.path) == [C]
+
+
+# --- a re-key is an evidence change for its destination (#1770) ---------------------------------
+
+_KEY_D = parse_filename("Bla_UCKOPSB_T-box_35pM_tRNA_900nM_010.tif").key
+D = _KEY_D.condition_id()
+
+
+@pytest.fixture
+def merging(tmp_path: Path) -> Project:
+    """A project whose molecules are on A and on C, a condition that a key names."""
+    path = tmp_path / "m.tether"
+    _store(path, [A, A, C])
+    proj = Project.open(path)
+    proj.acquire_lock()
+    yield proj
+    proj.release_lock()
+
+
+def test_a_merge_into_a_confirmed_condition_asks_to_confirm_its_factor_again(
+    merging: Project, report: Path
+) -> None:
+    _confirmed(merging, report, A)
+    first = _confirmed(merging, report, C, alpha=0.06)
+    assert lf.missing_leakage_factors(merging.path) == []
+    merging.rekey_condition(A, _KEY_C, confirm=True, labeler="merger")
+    assert lf.missing_leakage_factors(merging.path) == [C]
+    again = lf.leakage_factor(merging.path, C)
+    assert again is not None and not again.confirmed
+    assert again.version == first.version + 1
+    assert (again.alpha, again.source, again.reference) == (first.alpha, first.source, REF)
+    assert again.set_by == cs.Actor.person("merger")
+    # The old id keeps its record, and nothing is carried over from it.
+    assert lf.leakage_factor(merging.path, A).confirmed  # type: ignore[union-attr]
+    assert [v.version for v in lf.read_leakage_factors(merging.path, C)] == [1, 2]
+    lf.confirm_leakage_factor(merging, C, version=again.version, actor=ME, report=report)
+    assert lf.missing_leakage_factors(merging.path) == []
+
+
+def test_a_rekey_back_into_an_id_with_a_confirmed_factor_asks_to_confirm_it_again(
+    merging: Project, report: Path
+) -> None:
+    _confirmed(merging, report, A)
+    _confirmed(merging, report, C)
+    merging.rekey_condition(C, _KEY_D)  # C now holds no molecule, and D has no record
+    assert lf.missing_leakage_factors(merging.path) == [D]
+    assert lf.read_leakage_factors(merging.path, D) == []
+    merging.rekey_condition(D, _KEY_C)  # back into C: not a merge, and C's factor is old
+    assert lf.missing_leakage_factors(merging.path) == [C]
+    assert [v.confirmed for v in lf.read_leakage_factors(merging.path, C)] == [True, False]
+    assert lf.read_leakage_factors(merging.path, D) == []
+
+
+def test_a_rekey_into_a_condition_whose_factor_is_not_confirmed_adds_no_version(
+    merging: Project,
+) -> None:
+    _set(merging, C)
+    merging.rekey_condition(A, _KEY_C, confirm=True)
+    assert [v.version for v in lf.read_leakage_factors(merging.path, C)] == [1]
+    assert lf.missing_leakage_factors(merging.path) == [C]
+
+
+def test_the_new_version_is_written_before_the_molecules_move(
+    merging: Project, report: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tether.project import conditions
+
+    _confirmed(merging, report, C)
+
+    def fail(*args: object, **kwargs: object) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(conditions, "_ensure_condition_row", fail)
+    with pytest.raises(OSError, match="disk full"):
+        merging.rekey_condition(A, _KEY_C, confirm=True)
+    monkeypatch.undo()
+    # The molecules did not move, and C's factor is to be confirmed again: never the reverse.
+    assert _condition_ids(merging.path) == [A, A, C]
+    assert lf.missing_leakage_factors(merging.path) == [A, C]
+
+
+def test_a_rekey_that_needs_a_new_version_refuses_a_blank_labeler(
+    merging: Project, report: Path
+) -> None:
+    _confirmed(merging, report, C)
+    with pytest.raises(ValueError, match="needs a name"):
+        merging.rekey_condition(A, _KEY_C, confirm=True, labeler="  ")
+    assert _condition_ids(merging.path) == [A, A, C]
+    assert [v.version for v in lf.read_leakage_factors(merging.path, C)] == [1]
+    assert merging.read_condition_audit().shape[0] == 0
 
 
 # --- a copy for sharing -------------------------------------------------------------------------
