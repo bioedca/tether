@@ -502,31 +502,36 @@ def _copy_to_new(written: Path, out: Path) -> None:
     """Create ``out`` exclusively and copy ``written`` into it (no hard links here).
 
     The exclusive create does not open a file that was there. If the name stops holding
-    the created file during the copy, the copy is refused; on a failure the name is
-    removed only while it still holds the created file, so another writer's file put
-    there is left alone (#1774).
+    the created file during the copy, the copy is refused. A failed copy empties the
+    created file through its own handle and leaves the name alone, since a name checked
+    before an unlink may hold another writer's file by the time of the unlink (#1774).
     """
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
     try:
         fd = os.open(out, flags, 0o666)
     except FileExistsError as exc:
         raise _appeared(out) from exc
-    dst = os.fdopen(fd, "wb")
-    created: os.stat_result | None = None
+    dst = os.fdopen(fd, "wb", buffering=0)  # unbuffered, so emptying it leaves nothing
     try:
-        created = os.fstat(dst.fileno())
+        created = os.fstat(fd)
         with written.open("rb") as src:
             shutil.copyfileobj(src, dst)
-        dst.flush()
         if _names(out, created) is False:
             raise _changed(out)
-    except BaseException:
-        if os.name == "nt":
-            dst.close()  # Windows deletes no open file; nothing could rename it meanwhile
-            out.unlink(missing_ok=True)
-        elif _names(out, created):
-            out.unlink()
+    except FileExistsError:
+        os.ftruncate(fd, 0)
         raise
+    except Exception as exc:
+        try:
+            os.ftruncate(fd, 0)
+        except OSError:
+            emptied = "could not be emptied"
+        else:
+            emptied = "was emptied"
+        raise OSError(
+            f"{out} could not be written: {exc}. The file this hand-off created there "
+            f"{emptied}, and no other file was removed"
+        ) from exc
     finally:
         dst.close()
 

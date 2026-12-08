@@ -540,13 +540,47 @@ def test_hand_off_without_hard_links_leaves_a_file_put_at_the_output_during_the_
     elif copy_fails:
         with pytest.raises(OSError, match="disk full"):
             hand_off_to_tmaven(proj, out_path=out)
-        assert not out.exists()  # the fallback's own partial file, removed
+        assert out.stat().st_size == 0  # the fallback's own file, emptied
     else:
         hand_off_to_tmaven(proj, out_path=out)
         assert read_smd(out).molecule_keys == keys
     assert replaced == [replaced_expected]
     if not replaced_expected:
         assert other.read_bytes() == held
+
+
+def test_hand_off_without_hard_links_never_unlinks_the_output_on_a_failed_copy(
+    tmp_path, monkeypatch
+):
+    """#1774: a failed fallback copy empties its own file and removes no name.
+
+    A name checked and then unlinked can hold another writer's file by the unlink, so the
+    cleanup goes through the created file's own handle instead.
+    """
+    import tether.project.handoff as core
+
+    proj, _ = _build_store(tmp_path / "p.tether", _step_trace(2, 10), _step_trace(2, 10))
+    out = tmp_path / "out.hdf5"
+    _no_hard_links(monkeypatch)
+    real_copy = core.shutil.copyfileobj
+    real_unlink = os.unlink
+    unlinked: list[Path] = []
+
+    def copy_then_fail(src, dst, *args, **kwargs):
+        real_copy(src, dst, *args, **kwargs)
+        raise OSError("disk full")
+
+    def recording_unlink(path, *args, **kwargs):
+        unlinked.append(Path(path))
+        return real_unlink(path, *args, **kwargs)
+
+    monkeypatch.setattr(core.shutil, "copyfileobj", copy_then_fail)
+    monkeypatch.setattr(os, "unlink", recording_unlink)
+
+    with pytest.raises(OSError, match="was emptied, and no other file was removed"):
+        hand_off_to_tmaven(proj, out_path=out)
+    assert out not in unlinked
+    assert out.stat().st_size == 0
 
 
 def test_hand_off_over_an_earlier_export_keeps_its_other_groups(tmp_path):
