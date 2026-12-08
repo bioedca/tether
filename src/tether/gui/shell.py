@@ -1891,7 +1891,9 @@ class TetherShell:
                         DockSpec(
                             id="corrected-review",
                             title="Corrected review",
-                            area=DockArea.RIGHT,
+                            # Below the Browser, in the width it already takes: a dock of
+                            # its own on the right widened the smallest window (#931).
+                            area=DockArea.LEFT,
                             factory=lambda _host: self._build_corrected_review_page(),
                         ),
                     ),

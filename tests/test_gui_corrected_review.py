@@ -152,3 +152,23 @@ def test_finish_review_before_the_review_is_refused(shell, tmp_path) -> None:
     assert not button.isEnabled()
     assert "GAMMA_REVIEW" in button.toolTip()
     assert "GAMMA_REVIEW" in shell.review_page.status_label.text()
+
+
+def test_the_corrected_review_dock_does_not_widen_the_smallest_window(shell) -> None:
+    """It sits below the Browser: a dock of its own beside the traces widened the window
+    past what a small screen holds, and a restored layout was cut to the screen (#931)."""
+    from pyqtgraph.Qt import QtCore, QtWidgets
+
+    shell.window.show()
+    page = shell.review_page
+    assert page is not None
+    dock = page.widget.parentWidget()
+    while dock is not None and not isinstance(dock, QtWidgets.QDockWidget):
+        dock = dock.parentWidget()
+    assert dock is not None and dock.isVisible()
+    left = QtCore.Qt.DockWidgetArea.LeftDockWidgetArea
+    assert shell.window.dockWidgetArea(dock) == left
+    with_dock = shell.window.minimumSizeHint().width()
+    dock.hide()
+    without_dock = shell.window.minimumSizeHint().width()
+    assert with_dock <= without_dock
