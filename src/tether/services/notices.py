@@ -79,12 +79,13 @@ def conflict_copy_warning(project_path: str | Path) -> str | None:
 def apparent_e_warning(guide: str = APPARENT_E_GUIDE) -> str:
     """Return the one-line warning for an analysis of apparent E (#933, PRD §7.2).
 
-    Every plot of E in the Analyze section and every ``tether`` command that summarizes or
-    fits E reads apparent E today: none applies the leakage factor α or γ, before or after
-    the corrections. The application shows this warning above each plot of apparent E,
-    where a person cannot hide it for good. The command line prints it on stderr from
-    ``tether idealize``, ``tether batch`` when it idealizes, ``tether export table`` and
-    ``tether run`` when a step idealizes.
+    Every plot of E in the Analyze section, apart from a FRET-efficiency histogram drawn on
+    the corrected side (#362), and every ``tether`` command that summarizes or fits E reads
+    apparent E: none applies the leakage factor α or γ, before or after the corrections.
+    The application shows this warning above each plot of E, for now above a corrected
+    histogram too (#1784), where a person cannot hide it for good. The command line prints it on
+    stderr from ``tether idealize``, ``tether batch`` when it idealizes, ``tether export
+    table`` and ``tether run`` when a step idealizes.
 
     The warning ends by naming ``guide``, the guide whose procedure leads to corrected E.
     The command line names its file, [`APPARENT_E_GUIDE`][], the default. The application

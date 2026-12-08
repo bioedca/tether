@@ -669,8 +669,8 @@ Tether **shall** present a multi-movie round-trip browser:
   movie switcher for multi-movie experiments.
 - A **trace dock** (pyqtgraph) as the primary, keyboard-driven surface (≈1–2 s/trace, hundreds per sitting):
   donor/acceptor/total + FRET + idealization step overlay; cross-correlation; histogram. This is tMAVEN's per-trace
-  viewer (Appendix C, D1) reimagined as Tether's curation surface. At the MVP the FRET axis reads "apparent E"
-  (the corrections followed at M3; as a surface of the application they are a §9.6 row).
+  viewer (Appendix C, D1) reimagined as Tether's curation surface. The FRET axis names the E it shows: apparent
+  E, or corrected E from CALIBRATION_APPROVED on (§7.2), with apparent E for a molecule that has no valid correction.
 - **Round-trip navigation:** select a trace → the camera jumps to its spot (resolving each molecule to its own
   movie), with synchronized scrubbing and a neighbor/overlap view (static patch + nearest-neighbour distance; movie
   scrub optional); click a spot → its trace.
