@@ -468,25 +468,67 @@ def _publish_new(written: Path, out: Path) -> None:
     """Give ``written`` the name ``out``, refusing if anything is at ``out`` by then.
 
     A hard link is created only where the name is free, and never follows a link at
-    ``out``. Where the file system has no hard links, ``out`` is created exclusively and
-    the bytes are copied into it, which equally never opens a file that was there.
+    ``out``. Where the file system has no hard links, ``_copy_to_new`` creates ``out``
+    exclusively instead.
     """
     try:
         os.link(written, out)
     except FileExistsError as exc:
         raise _appeared(out) from exc
     except OSError:
-        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
-        try:
-            fd = os.open(out, flags, 0o666)
-        except FileExistsError as exc:
-            raise _appeared(out) from exc
-        try:
-            with os.fdopen(fd, "wb") as dst, written.open("rb") as src:
-                shutil.copyfileobj(src, dst)
-        except BaseException:
+        _copy_to_new(written, out)
+
+
+def _names(out: Path, created: os.stat_result | None) -> bool | None:
+    """Tell whether ``out`` still names the file ``created``; ``None`` when it cannot be told.
+
+    Windows reports the file id of an open file differently from lstat's, and does not
+    let another process rename or delete a file this one holds open, so there the answer
+    is ``None``.
+    """
+    if created is None or os.name == "nt":
+        return None
+    try:
+        now = os.lstat(out)
+    except FileNotFoundError:
+        return False
+    mine, there = _identity(created)[0], _identity(now)[0]
+    if mine is None or there is None:
+        return None
+    return mine == there
+
+
+def _copy_to_new(written: Path, out: Path) -> None:
+    """Create ``out`` exclusively and copy ``written`` into it (no hard links here).
+
+    The exclusive create does not open a file that was there. If the name stops holding
+    the created file during the copy, the copy is refused; on a failure the name is
+    removed only while it still holds the created file, so another writer's file put
+    there is left alone (#1774).
+    """
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
+    try:
+        fd = os.open(out, flags, 0o666)
+    except FileExistsError as exc:
+        raise _appeared(out) from exc
+    dst = os.fdopen(fd, "wb")
+    created: os.stat_result | None = None
+    try:
+        created = os.fstat(dst.fileno())
+        with written.open("rb") as src:
+            shutil.copyfileobj(src, dst)
+        dst.flush()
+        if _names(out, created) is False:
+            raise _changed(out)
+    except BaseException:
+        if os.name == "nt":
+            dst.close()  # Windows deletes no open file; nothing could rename it meanwhile
             out.unlink(missing_ok=True)
-            raise
+        elif _names(out, created):
+            out.unlink()
+        raise
+    finally:
+        dst.close()
 
 
 def _appeared(out: Path) -> FileExistsError:
