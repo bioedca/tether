@@ -1,0 +1,182 @@
+# SPDX-FileCopyrightText: 2026 The Tether Authors <bioedca@u.northwestern.edu>
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""A saved composition keeps the apparent/corrected E choice of the Analyze page (#1765).
+
+Headless ``pytest-qt`` tests on a real store, in the shell, so the trace dock's toggle is
+on the page as well (#362). They check that:
+
+* *Save composition…* of a histogram drawn in corrected E opens again in corrected E, with
+  apparent E chosen in between, and the trace dock follows the page;
+* a composition saved in corrected E is refused, with the correction state named, while the
+  state does not allow corrected E, and the page is left as it was;
+* a file saved before the choice was kept (version 1) opens in apparent E;
+* a plot that pools apparent E only leaves the choice as it is when opened.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+
+import numpy as np
+import pytest
+
+pytest.importorskip("h5py")
+
+_HAS_QT = all(importlib.util.find_spec(m) is not None for m in ("pyqtgraph", "PySide6"))
+pytestmark = [
+    pytest.mark.gui,
+    pytest.mark.skipif(not _HAS_QT, reason="pyqtgraph/PySide6 not installed"),
+]
+
+HISTOGRAM = "population_apparent_e_histogram"
+CORRECTED_LABEL = "Corrected FRET efficiency $E$"
+APPARENT_LABEL = "Apparent FRET efficiency $E$"
+
+
+def _store(tmp_path):
+    """Four molecules with applied α and γ, in GAMMA_REVIEW (ADR-0131 §6), not approved."""
+    import h5py
+
+    from _analysis_store import build_store_with_channels
+    from tether.project.correct import METHOD_APPARENT_UNAVAILABLE, METHOD_CORRECTED
+
+    rng = np.random.default_rng(7)
+    donor = rng.normal(600.0, 15.0, size=(4, 40))
+    acceptor = rng.normal(400.0, 15.0, size=(4, 40))
+    project, _keys = build_store_with_channels(tmp_path, donor, acceptor, name="view.tether")
+    with h5py.File(project.path, "r+") as f:
+        table = f["molecules"]["table"][:]
+        table["alpha"] = [0.1, 0.1, 0.1, float("nan")]
+        table["gamma"] = [1.2, 0.9, float("nan"), 1.1]
+        table["correction_method"] = [METHOD_CORRECTED] * 2 + [METHOD_APPARENT_UNAVAILABLE] * 2
+        f["molecules"]["table"][:] = table
+        f["settings"].create_group("leakage").attrs["alpha"] = 0.1
+        f["settings"].create_group("gamma").attrs["gamma"] = 1.1
+    return project
+
+
+@pytest.fixture
+def shell(qapp, qtbot, tmp_path):
+    from tether.gui.shell import TetherShell
+
+    s = TetherShell(preferences_file=tmp_path / "user" / "preferences.json")
+    qtbot.addWidget(s.window)
+    yield s
+    s.close()
+
+
+def _approve(shell) -> None:
+    from tether.project import correction_states as cs
+
+    cs.send_event(
+        shell.curation_project,
+        "approve",
+        cs.Actor.person("curator"),
+        gamma=1.1,
+        factor_version="f1",
+    )
+    shell.refresh_readiness()
+
+
+def _write_composition(path, project, *, efficiency: str, plot: str = HISTOGRAM) -> None:
+    from tether.services.compositions import PlotComposition
+    from tether.services.plots import ALL_MOLECULES, PlotSeries
+
+    composition = PlotComposition(
+        plot=plot,
+        project_path=str(project),
+        series=(PlotSeries(ALL_MOLECULES, None),),
+        efficiency=efficiency,
+    )
+    path.write_text(composition.to_text(), encoding="utf-8")
+
+
+def test_a_composition_saved_in_corrected_e_opens_in_corrected_e(
+    shell, qtbot, tmp_path, monkeypatch
+) -> None:
+    from pyqtgraph.Qt import QtCore, QtWidgets
+
+    from tether.services.plots import ALL_MOLECULES, PlotSeries
+
+    project = _store(tmp_path)
+    assert shell.load_project(project.path) is not None
+    _approve(shell)
+    page, dock = shell.analysis_section, shell.trace_dock
+    page.set_plot(HISTOGRAM)
+    page.add_series(PlotSeries(ALL_MOLECULES, None))
+    page.efficiency_box.click()
+    assert page.efficiency == "corrected"
+    out = tmp_path / "corrected.json"
+    monkeypatch.setattr(QtWidgets.QFileDialog, "getSaveFileName", lambda *a, **k: (str(out), ""))
+    qtbot.mouseClick(page.save_button, QtCore.Qt.MouseButton.LeftButton)
+    assert json.loads(out.read_text(encoding="utf-8"))["parameters"]["efficiency"] == "corrected"
+
+    page.efficiency_box.click()  # back on apparent E, on both views
+    assert page.efficiency == "apparent"
+    assert dock.efficiency_preference == "apparent"
+    monkeypatch.setattr(QtWidgets.QFileDialog, "getOpenFileName", lambda *a, **k: (str(out), ""))
+    qtbot.mouseClick(page.open_button, QtCore.Qt.MouseButton.LeftButton)
+
+    assert page.notice_text.startswith("Opened corrected.json"), page.notice_text
+    assert page.efficiency == "corrected"
+    assert page.efficiency_box.isChecked()
+    assert page.figure.axes[0].get_xlabel() == CORRECTED_LABEL
+    assert dock.efficiency_preference == "corrected"  # one choice drives both views
+
+
+def test_corrected_e_is_refused_while_the_state_does_not_allow_it(shell, tmp_path) -> None:
+    from tether.services.plots import ALL_MOLECULES, PlotSeries
+
+    project = _store(tmp_path)
+    assert shell.load_project(project.path) is not None  # GAMMA_REVIEW, not approved
+    page = shell.analysis_section
+    page.set_plot("population_raw_fret_cloud")
+    page.add_series(PlotSeries("kept", None))
+    out = tmp_path / "corrected.json"
+    _write_composition(out, project.path, efficiency="corrected")
+
+    assert page.open_composition(out) is None
+    assert page.notice_text.startswith("corrected.json was not opened: "), page.notice_text
+    assert "cannot be drawn in corrected E" in page.notice_text
+    assert "GAMMA_REVIEW" in page.notice_text
+    # Nothing of the file was taken: the plot, the layer list and the choice stay.
+    assert page.plot_id == "population_raw_fret_cloud"
+    assert page.series_labels == ["kept"]
+    assert page.efficiency_preference == "apparent"
+    assert ALL_MOLECULES not in page.series_labels
+
+
+def test_a_file_without_the_choice_opens_in_apparent_e(shell, tmp_path) -> None:
+    project = _store(tmp_path)
+    assert shell.load_project(project.path) is not None
+    _approve(shell)
+    page, dock = shell.analysis_section, shell.trace_dock
+    page.set_efficiency("corrected")
+    dock.set_efficiency("corrected")
+    out = tmp_path / "old.json"
+    _write_composition(out, project.path, efficiency="apparent")
+    data = json.loads(out.read_text(encoding="utf-8"))
+    assert data["version"] == 1 and "efficiency" not in data["parameters"]
+
+    assert page.open_composition(out) is not None, page.notice_text
+    assert page.efficiency == "apparent"
+    assert not page.efficiency_box.isChecked()
+    assert page.figure.axes[0].get_xlabel() == APPARENT_LABEL
+    assert dock.efficiency_preference == "apparent"
+
+
+def test_a_plot_that_pools_apparent_e_only_leaves_the_choice(shell, tmp_path) -> None:
+    project = _store(tmp_path)
+    assert shell.load_project(project.path) is not None
+    _approve(shell)
+    page, dock = shell.analysis_section, shell.trace_dock
+    page.set_efficiency("corrected")
+    dock.set_efficiency("corrected")
+    out = tmp_path / "cloud.json"
+    _write_composition(out, project.path, efficiency="apparent", plot="population_raw_fret_cloud")
+
+    assert page.open_composition(out) is not None, page.notice_text
+    assert page.plot_id == "population_raw_fret_cloud"
+    assert page.efficiency_preference == "corrected"
+    assert dock.efficiency_preference == "corrected"

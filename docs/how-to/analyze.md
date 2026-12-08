@@ -110,6 +110,10 @@ come back to the same plot later.
   selection keeps the molecules it held when you saved it. **All molecules** has no fixed
   list. It is every molecule of the project when you open the file, also one added later.
 
+A FRET-efficiency histogram saved with **Corrected E** checked opens in corrected E, on the
+trace dock too. When the correction state does not allow corrected E, the file is not opened
+and the section says why.
+
 Open the project of the composition first. When the file reads another project, the section
 says so and changes nothing. A series can name molecules that are no longer in the project.
 The section then names the series and what is missing under the buttons. It leaves that

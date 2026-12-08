@@ -58,7 +58,7 @@ _EXPECTED_OPTION_COUNTS = {
     "map check": 3,
     "map show": 1,
     "approve": 3,
-    "save-composition": 6,
+    "save-composition": 7,
     "open-composition": 0,
     "hand-off": 3,
     "return-leg": 6,
