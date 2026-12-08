@@ -52,7 +52,8 @@ valid correction and says how many on the plot: it never mixes the two (PRD §7.
 **Apparent E** (#933). Apart from the corrected side of the FRET-efficiency histograms
 (above), no population function applies the leakage factor α or γ, so every plot that draws
 a value of E draws apparent E ([`APPARENT_E_PLOTS`][]), and the Analyze section shows the
-apparent-E warning above it. Each axis of E says which E it shows.
+apparent-E warning above it, but not above a histogram drawn in corrected E (#1784). Each
+axis of E says which E it shows.
 
 A plot whose prerequisites are missing — no series, no idealization model, a state the
 model does not have — is not drawn: [`compose_plot`][] returns a [`PlotOutcome`][] whose
@@ -586,10 +587,10 @@ EFFICIENCY_PLOTS: frozenset[str] = frozenset(spec.id for spec in PLOTS if spec.e
 #: The plots that draw values of the FRET efficiency E: on an axis, or (the dwell times) as
 #: the level in the note of each state's dwells. Each reads **apparent E**, except a
 #: FRET-efficiency histogram drawn on the corrected side ([`EFFICIENCY_PLOTS`][], #362),
-#: and the Analyze section shows the apparent-E warning above each (#933,
-#: [`tether.services.notices.apparent_e_warning`][]). The intensity cross-correlation, the
-#: anticorrelation events, the transition probabilities and the state number draw no value
-#: of E, and carry no warning.
+#: and the Analyze section shows the apparent-E warning above each while it draws apparent E
+#: (#933, #1784, [`tether.services.notices.apparent_e_warning`][]). The intensity
+#: cross-correlation, the anticorrelation events, the transition probabilities and the state
+#: number draw no value of E, and carry no warning.
 APPARENT_E_PLOTS: frozenset[str] = frozenset(
     {
         "population_apparent_e_histogram",

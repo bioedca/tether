@@ -102,6 +102,32 @@ def test_a_condition_without_a_gamma_is_named(tmp_path: Path, report: Path) -> N
     assert cv.read_correction_versions(proj.path) == []
 
 
+def test_a_missing_bleedthrough_factor_is_named_and_nothing_is_written(
+    tmp_path: Path, report: Path
+) -> None:
+    """A project that opens in GAMMA_REVIEW can have a factor missing (#1761)."""
+    path = tmp_path / "s.tether"
+    _gamma_store(path, n_mol=24, gamma_true=1.2, alpha=0.1)
+    _conditions(path, [A] * 12 + [B] * 12)
+    compute_gamma(path)
+    proj = Project.open(path)
+    proj.acquire_lock()
+    try:
+        _confirm_factors(proj, report, A)
+        assert approval_refusal(path) == (
+            "each condition needs a confirmed bleedthrough factor "
+            "(missing or not confirmed: cond-b)"
+        )
+        with pytest.raises(RequestRefused, match=r"cannot be approved: .*confirmed: cond-b\)"):
+            approve_corrections(proj, by="tester")
+        assert cv.read_correction_versions(path) == []
+        assert cs.read_correction_transitions(path) == []
+        _confirm_factors(proj, report, B)
+        assert approve_corrections(proj, by="tester").version == 1
+    finally:
+        proj.release_lock()
+
+
 def test_an_approval_with_no_frozen_version_cannot_be_applied(project: Project) -> None:
     # An approve event sent by hand names a version that the project does not hold.
     cs.send_event(project, cs.CorrectionEvent.APPROVE, ME, gamma=1.2, factor_version="7")
