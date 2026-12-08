@@ -113,8 +113,10 @@ Two columns need care when you read the file:
 
 - A blank cell means *not set*, not zero. Read blanks as missing values.
 - `mean_apparent_e` and `median_apparent_e` are **apparent** efficiencies. The `alpha` and
-  `gamma` columns carry the correction factors, so you can compute a corrected value
-  yourself.
+  `gamma` columns carry the correction factors. Corrected E is not linear in apparent E. So
+  the factors applied to these two columns do not give a corrected mean. Compute corrected E
+  frame by frame from the background-subtracted D and A. Use each molecule's own α and γ, and
+  summarize after that.
   [Reading the exports elsewhere](../reference/exports.md#reading-the-exports-elsewhere) shows
   how.
 
