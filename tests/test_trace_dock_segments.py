@@ -307,3 +307,26 @@ def test_the_grid_toggles_on_all_three_plots(dock) -> None:
     assert not any(shown(p) for p in plots)
     dock.set_grid(True)
     assert dock.grid_visible and all(shown(p) for p in plots)
+
+
+@_needs_qt
+def test_a_window_edit_rescales_the_normalized_channels(dock) -> None:
+    # A window key, a reset, P or an undo moves the window through set_analysis_window. The
+    # Normalized curves and their marginal must then scale over the new window, not the one
+    # the trace was shown with (Codex on PR 1808).
+    dock.set_trace(_trace())
+    dock.set_intensity_mode("normalized")
+    dock.set_analysis_window((0, 6))
+    # Inside [0, 6) the donor spans 100..500 and the acceptor 0..350.
+    np.testing.assert_allclose(_y(dock.donor_curve), (DONOR - 100.0) / 400.0)
+    np.testing.assert_allclose(_y(dock.acceptor_curve), ACCEPTOR / 350.0)
+    assert dock.trace.analysis_window == (0, 6)
+    # A later switch of mode reads the same, edited window.
+    dock.set_intensity_mode("raw")
+    dock.set_intensity_mode("normalized")
+    np.testing.assert_allclose(_y(dock.donor_curve), (DONOR - 100.0) / 400.0)
+    want_d = (DONOR - 100.0) / 400.0
+    want_a = ACCEPTOR / 350.0
+    lo, hi = min(want_d.min(), want_a.min()), max(want_d.max(), want_a.max())
+    d_counts, _ = np.histogram(want_d, bins=40, range=(lo, hi))
+    np.testing.assert_array_equal(_bar_counts(dock.intensity_histogram_bars), d_counts)

@@ -1293,15 +1293,16 @@ class TraceDock:
 
         ``window`` is trace-relative ``(start, stop)``, as
         [`TraceView.analysis_window`][tether.gui.trace_dock.TraceView]; ``None`` shows
-        the whole trace. The bound lines move and the idealization overlay is redrawn
-        inside the new bounds, so the window on screen is the stored one. Raises if no
-        trace is shown or the window does not fit it.
+        the whole trace. The bound lines and the shade move, the idealization overlay is
+        redrawn inside the new bounds, and the shown trace takes the new window, so the
+        **Normalized** intensities scale over it (#364): the window on screen is the stored
+        one. Raises if no trace is shown or the window does not fit it.
         """
         if self._trace is None:
             raise RuntimeError("set_trace before its analysis window")
         self._window = None if window is None else _checked_window(window, self._trace.n_frames)
-        self._render_window()
-        self._render_idealization()
+        self._trace = replace(self._trace, analysis_window=self._window)
+        self._render()
 
     def clear(self) -> None:
         """Remove the current trace and blank every curve/histogram."""
