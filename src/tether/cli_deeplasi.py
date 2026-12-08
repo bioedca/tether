@@ -75,6 +75,8 @@ def _line(entry: ImportedAcquisition) -> str:
         return f"{entry.key}: skipped: {entry.reason}"
     if not entry.ok:
         return f"{entry.key}: failed: {entry.error}"
+    if entry.kept:
+        return f"{entry.key}: already in {entry.output}, kept"
     if entry.mode == RECONSTRUCT:
         done = "appended to" if entry.appended else "reconstructed into"
         return (

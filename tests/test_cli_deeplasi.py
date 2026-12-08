@@ -29,6 +29,7 @@ from tether.gui.deeplasi_wizard import DeepLasiWizard, ProjectLayout, plan_disco
 from tether.imaging.extract import read_molecules  # noqa: E402
 from tether.io.deeplasi import read_deeplasi_mat  # noqa: E402
 from tether.services import deeplasi  # noqa: E402
+from tether.services.base import RequestRefused  # noqa: E402
 
 _STEM = "Bla_UCKOPSB_T-box_35pM_tRNA_600nM"
 
@@ -332,3 +333,111 @@ def test_a_conflict_copy_of_a_written_project_is_named_escaped(
     assert "\x1b" not in err
     assert err.count("conflict copy beside run.tether") == 1  # once for the one project
     assert "r-\\x1b[2J.tether" in err
+
+
+def _recipe(tmp_path: Path, **fields: object) -> Path:
+    """A recipe of one ``deeplasi-import`` step from ``deeplasi`` into ``run.tether``."""
+    step = {
+        "command": "deeplasi-import",
+        "version": 1,
+        "fields": {"folder": "deeplasi", "output": "run.tether", **fields},
+    }
+    recipe = tmp_path / "recipe.json"
+    recipe.write_text(
+        json.dumps({"format": "tether-recipe", "version": 1, "steps": [step]}), encoding="utf-8"
+    )
+    return recipe
+
+
+def _movie_ids(project: Path) -> dict[str, str]:
+    """Each movie of ``project`` by content hash: its id, drawn at random when written."""
+    import h5py  # noqa: PLC0415
+
+    with h5py.File(project, "r") as store:
+        return {
+            row["sha256"].decode(): row["movie_id"].decode() for row in store["movies/table"][()]
+        }
+
+
+@pytest.mark.parametrize("overwrite", [False, True])
+def test_a_resumed_recipe_imports_only_the_failed_acquisition(
+    tmp_path: Path, capsys, overwrite: bool
+) -> None:
+    # #1778: the step failed on one acquisition and kept the others; --resume imports the
+    # missing one and keeps what was imported, rather than refusing or replacing it.
+    folder = _folder(tmp_path, blocked=False)
+    mat = folder / f"DeepLASI_MAT_export_{_STEM}_010.mat"
+    mat.write_bytes(b"not a mat file")
+    recipe = _recipe(tmp_path, overwrite=overwrite)
+    out = tmp_path / "run.tether"
+    analysis_only = tmp_path / f"{_STEM}_012.tether"
+
+    assert main(["run", str(recipe)]) != 0
+    first = _movie_ids(out)
+    assert len(first) == 1  # 011 went in, 010 failed
+    kept = analysis_only.read_bytes()
+    capsys.readouterr()
+
+    shutil.copy(_MAT, mat)
+    assert main(["run", str(recipe), "--resume"]) == 0
+
+    captured = capsys.readouterr()
+    assert "exists; pass overwrite" not in captured.out + captured.err
+    resumed = _movie_ids(out)
+    assert len(resumed) == 2
+    assert first.items() <= resumed.items()  # 011 is the movie the first attempt wrote
+    assert len(_keys(out)) == 2 * read_deeplasi_mat(_MAT).n_molecules
+    assert analysis_only.read_bytes() == kept
+
+
+@pytest.mark.parametrize("overwrite", [False, True])
+def test_a_step_whose_progress_was_not_recorded_resumes_without_a_write(
+    tmp_path: Path, capsys, monkeypatch, overwrite: bool
+) -> None:
+    # #1778: every acquisition was published, but the checkpoint did not record the step.
+    from tether.services import recipe as recipe_module  # noqa: PLC0415
+
+    folder = _folder(tmp_path, blocked=False)
+    recipe = _recipe(tmp_path, overwrite=overwrite)
+    out = tmp_path / "run.tether"
+    real_save = recipe_module._save_checkpoint
+
+    def lose_progress(path, state):
+        if state.completed:
+            raise OSError("disk full")
+        real_save(path, state)
+
+    monkeypatch.setattr(recipe_module, "_save_checkpoint", lose_progress)
+    assert main(["run", str(recipe)]) != 0
+    assert "cannot record recipe progress" in capsys.readouterr().out
+    monkeypatch.setattr(recipe_module, "_save_checkpoint", real_save)
+    written = {p: p.read_bytes() for p in tmp_path.glob("*.tether")}
+    assert out in written and len(written) == 2
+
+    assert main(["run", str(recipe), "--resume"]) == 0
+
+    captured = capsys.readouterr()
+    assert "exists; pass overwrite" not in captured.out + captured.err
+    assert {p: p.read_bytes() for p in tmp_path.glob("*.tether")} == written
+    request = deeplasi.DeepLasiImportRequest(folder=str(folder), output=str(out))
+    result = deeplasi.run_import(request, resume=True)
+    assert [(a.ok, a.kept) for a in result.acquisitions] == [(True, True)] * 3
+    assert {p: p.read_bytes() for p in tmp_path.glob("*.tether")} == written
+
+
+def test_a_resumed_step_still_refuses_a_project_it_did_not_write(tmp_path: Path, capsys) -> None:
+    # The project at the output holds none of the folder's movies, so it is not this step's.
+    folder = _folder(tmp_path, blocked=False, analysis_only=False)
+    other = tmp_path / "other"
+    other.mkdir()
+    _write_movie(other / f"{_STEM}_020.tif", read_deeplasi_mat(_MAT).n_frames, value=7)
+    shutil.copy(_MAT, other / f"DeepLASI_MAT_export_{_STEM}_020.mat")
+    out = tmp_path / "run.tether"
+    (only,) = deeplasi.discover_acquisitions(other).acquisitions
+    deeplasi.reconstruct_acquisition(only, out, coordinate_source="mat")
+    held = out.read_bytes()
+
+    request = deeplasi.DeepLasiImportRequest(folder=str(folder), output=str(out))
+    with pytest.raises(RequestRefused, match="exists; pass overwrite"):
+        deeplasi.run_import(request, resume=True)
+    assert out.read_bytes() == held
