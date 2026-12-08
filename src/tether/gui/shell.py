@@ -5824,9 +5824,20 @@ class TetherShell:
             CurationAction.UNREJECT: project.unreject,
         }
         before = _read_or_none(lambda: curation_snapshot(project.path, key))
+        kwargs: dict[str, object] = dict(self._labeler_kwargs())
+        again = (
+            action is CurationAction.REJECT
+            and before is not None
+            and curation_state(before.label) == REJECTED
+        )
+        if again:
+            # A reject of a rejected molecule keeps its reason, so the new reject row does
+            # not replace a reason the curator chose with "unspecified" (#1757).
+            assert before is not None
+            kwargs.update(reason=before.reason, note=before.note, value=before.value)
         try:
             self._guard_session_write(project, nonce)
-            result = writers[action](key, **self._labeler_kwargs())
+            result = writers[action](key, **kwargs)
         except Exception as exc:  # noqa: BLE001 - keep the GUI alive and surface the write failure
             self._keep_history_if_unchanged(
                 key, before, lambda: curation_snapshot(project.path, key)
@@ -5838,7 +5849,18 @@ class TetherShell:
             return
 
         target = trace.name or trace.molecule_key
-        self._record_undo(CURATION, key, row, f"{verb.lower()} {target}", before, project=project)
+        # The press stays one undo step even when it changed nothing, so an undo after it
+        # leaves the molecule as it was before the press rather than taking back the
+        # reason chosen before it (#1757).
+        self._record_undo(
+            CURATION,
+            key,
+            row,
+            f"{verb.lower()} {target}",
+            before,
+            project=project,
+            keep_unchanged=again,
+        )
         self._queue_analysis_refresh()
         self._queue_readiness_refresh()
         # The rows of this key show their new state now, with no read of the store (#630);
@@ -6152,8 +6174,12 @@ class TetherShell:
         *,
         after: object = None,
         project: Project | None = None,
+        keep_unchanged: bool = False,
     ) -> None:
         """Put a stored curation action on the undo list; an action that changed nothing is not.
+
+        ``keep_unchanged`` puts it on the list even then: a reject key press on a rejected
+        molecule is a step of its own (#1757).
 
         ``before`` (or the state after) is ``None`` when it could not be read: the action
         is then stored but cannot be undone, and the molecule's entries leave both lists.
@@ -6175,7 +6201,7 @@ class TetherShell:
             self._undo.clear_redo()
             self._sync_undo_actions()
             return
-        if after == before:
+        if after == before and not keep_unchanged:
             return
         self._undo.push(UndoEntry(kind, key, row, description, before, after))  # type: ignore[arg-type]
         self._sync_undo_actions()
