@@ -849,6 +849,65 @@ def test_the_correction_versions_are_listed_and_the_applied_one_named(
     ]
 
 
+def _two_versions_the_second_applied(path: Path) -> None:
+    from tether.project import correction_versions as cv  # noqa: PLC0415
+
+    _approve_a_version(path)
+    project = Project(path)
+    curator = cs.Actor.person("A. Curator")
+    with project.write_lock():
+        cv.apply_correction_version(project, curator)
+        cs.send_event(project, cs.CorrectionEvent.CALIBRATION_EVIDENCE_CHANGES, curator)
+        cs.send_event(project, cs.CorrectionEvent.RECALCULATE, curator, alpha=0.1)
+        cv.approve_correction_version(project, curator)
+        cv.apply_correction_version(project, curator)
+
+
+def test_the_versions_and_the_applied_one_are_read_in_one_open(tmp_path: Path, monkeypatch) -> None:
+    """A writer that approves and applies between two reads cannot split them (#1791)."""
+    from tether.project import correction_versions as cv  # noqa: PLC0415
+
+    path = _store(tmp_path)
+    _two_versions_the_second_applied(path)
+    for name in ("read_correction_versions", "applied_correction_version"):
+        monkeypatch.setattr(cv, name, lambda *a, **k: pytest.fail("a second open"))
+    opened: list[str] = []
+    real = h5py.File
+
+    def counting(name, *args, **kwargs):  # noqa: ANN001, ANN002, ANN003, ANN202
+        opened.append(str(name))
+        return real(name, *args, **kwargs)
+
+    monkeypatch.setattr(h5py, "File", counting)
+    listing, applied = cv._versions_and_applied(path)
+    assert len(opened) == 1
+    assert [number for number, _, _ in listing] == [1, 2] and applied == 2
+    monkeypatch.setattr(h5py, "File", real)
+    r = rd.read_project_readiness(path)
+    assert r.applied_correction_version == 2
+    assert [(v.version, v.applied) for v in r.correction_versions] == [(1, False), (2, True)]
+
+
+def test_a_changed_row_of_a_superseded_version_leaves_status_readable(
+    tmp_path: Path, capsys
+) -> None:
+    from tether.project import correction_versions as cv  # noqa: PLC0415
+
+    path = _store(tmp_path)
+    _two_versions_the_second_applied(path)
+    with h5py.File(path, "r+") as f:  # version 1 is changed by hand
+        rows = f["settings"]["correction_versions"][:]
+        rows["factors_sha256"][0] = "0" * 64
+        f["settings"]["correction_versions"][:] = rows
+    with pytest.raises(ValueError, match="correction version 1 do not match"):
+        cv.read_correction_versions(path)
+    r = rd.read_project_readiness(path)
+    assert r.applied_correction_version == 2
+    assert [(v.version, v.applied) for v in r.correction_versions] == [(1, False), (2, True)]
+    assert main(["status", str(path)]) == 0
+    assert "  correction versions: 2 (version 2 applied)\n" in capsys.readouterr().out
+
+
 def test_json_output_has_a_version_and_the_documented_keys(tmp_path: Path, capsys) -> None:
     path = _store(tmp_path, stale=True)
     _approve_a_version(path)

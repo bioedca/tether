@@ -71,7 +71,7 @@ import numpy as np
 from tether.project.correction_states import Actor
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping
+    from collections.abc import Callable, Iterable, Mapping
 
     from tether.project.core import Project
 
@@ -255,12 +255,24 @@ def read_correction_versions(path: str | Path) -> list[CorrectionVersion]:
     return [_version(r) for r in rows]
 
 
-def _versions_held(path: str | Path) -> set[int]:
-    """Return the version numbers the project holds, with no check of their SHA-256."""
-    import h5py  # noqa: PLC0415
+def _row_of(f: object, version: int) -> np.void | None:
+    """Return the row of ``version`` in the open file, or ``None``, reading only that row."""
+    settings = f.get(_SETTINGS)  # type: ignore[attr-defined]
+    if settings is None or _DATASET not in settings:
+        return None
+    ds = settings[_DATASET]
+    for i, number in enumerate(ds.fields("version")[()]):
+        if int(number) == int(version):
+            return ds[i]
+    return None
 
-    with h5py.File(path, "r") as f:
-        return {int(v) for v in _rows(f)["version"]}
+
+def _version_in(f: object, version: int) -> CorrectionVersion:
+    """Return correction version ``version`` read from the open file (as the path reader)."""
+    row = _row_of(f, version)
+    if row is None:
+        raise KeyError(f"the project has no correction version {version}")
+    return _version(row)
 
 
 def read_correction_version(path: str | Path, version: int) -> CorrectionVersion:
@@ -272,11 +284,7 @@ def read_correction_version(path: str | Path, version: int) -> CorrectionVersion
     import h5py  # noqa: PLC0415
 
     with h5py.File(path, "r") as f:
-        rows = _rows(f)
-    for row in rows:
-        if int(row["version"]) == int(version):
-            return _version(row)
-    raise KeyError(f"the project has no correction version {version}")
+        return _version_in(f, version)
 
 
 def approved_correction_version(path: str | Path) -> int | None:
@@ -304,44 +312,89 @@ def applied_correction_version(path: str | Path) -> int | None:
     carries other factors or another method, or a molecule with frames it does not hold is
     not on apparent E. A store with no row for a movie the version froze (a subset export)
     cannot tell a molecule added since from one of a later generation, so there a molecule
-    with frames of that movie that the version does not hold un-names it too.
+    with frames of that movie that the version does not hold un-names it too. The stamp, the
+    version and the molecules are read in one open of the file.
     """
     import h5py  # noqa: PLC0415
 
+    with h5py.File(path, "r") as f:
+        return _applied_in(f)
+
+
+def _stamp(f: object) -> int | None:
+    """Return the ``correction_version`` that ``/settings/correction`` names, or ``None``."""
+    settings = f.get(_SETTINGS)  # type: ignore[attr-defined]
+    stamp = None if settings is None else settings.get("correction")
+    value = None if stamp is None else stamp.attrs.get(STAMP_ATTR)
+    return None if value is None else int(value)
+
+
+def _applied_in(f: object) -> int | None:
+    """Return ``applied_correction_version`` read from the open file."""
     from tether.io.generations import generations_in  # noqa: PLC0415
     from tether.io.schema import TABLE  # noqa: PLC0415
 
-    with h5py.File(path, "r") as f:
-        settings = f.get(_SETTINGS)
-        stamp = None if settings is None else settings.get("correction")
-        value = None if stamp is None else stamp.attrs.get(STAMP_ATTR)
-        if value is None:
-            return None
-        table = f[_MOLECULES][TABLE][()]
-        active = {g.movie_id: g.generation_id for g in generations_in(f) if g.active}
-    try:
-        frozen = read_correction_version(path, int(value))
-    except KeyError:
+    value = _stamp(f)
+    if value is None:
         return None
+    row = _row_of(f, value)
+    if row is None:
+        return None
+    frozen = _version(row)
+    table = f[_MOLECULES][TABLE][()]  # type: ignore[index]
+    active = {g.movie_id: g.generation_id for g in generations_in(f) if g.active}
     for movie, generation in frozen.trace_generations.items():
         if active.get(movie, generation) != generation:  # a movie-less store keeps none
             return None
+    unconfirmed = {m for m in frozen.trace_generations if m not in active}
+    return value if _carries(table, frozen, unconfirmed) else None
+
+
+def _carries(table: np.ndarray, frozen: CorrectionVersion, unconfirmed: set[str]) -> bool:
+    """Return whether the molecules of ``table`` carry ``frozen``.
+
+    Each molecule the version froze carries its frozen factors and method, and each molecule
+    with frames that it does not hold is on apparent E and of no movie in ``unconfirmed``
+    (the frozen movies whose generation the store cannot confirm).
+    """
     for i, molecule_id in enumerate(table["molecule_id"]):
         molecule = frozen.molecules.get(_text(molecule_id))
         method = _text(table["correction_method"][i])
         if molecule is None:
             first, last = (int(v) for v in table["frame_range"][i])
             movie = _text(table["movie_id"][i])
-            unconfirmed = movie in frozen.trace_generations and movie not in active
-            if last > first and (unconfirmed or not _apparent(method)):
-                return None
+            if last > first and (movie in unconfirmed or not _apparent(method)):
+                return False
         elif (
             _number(table["alpha"][i]) != molecule.alpha
             or _number(table["gamma"][i]) != molecule.gamma
             or method != molecule.method
         ):
-            return None
-    return int(value)
+            return False
+    return True
+
+
+def _versions_and_applied(path: str | Path) -> tuple[list[tuple[int, Actor, str]], int | None]:
+    """Return each version's number, approver and time, and the applied version (a read).
+
+    One open of the file reads both, so a writer that approves and applies in between
+    cannot make the applied version one the list lacks (#1791). The list reads only the
+    plain columns of each row and checks no SHA-256, so a changed row of a superseded
+    version leaves it readable; the applied version is checked as
+    ``applied_correction_version`` checks it.
+    """
+    import h5py  # noqa: PLC0415
+
+    with h5py.File(path, "r") as f:
+        settings = f.get(_SETTINGS)
+        listing: list[tuple[int, Actor, str]] = []
+        if settings is not None and _DATASET in settings:
+            plain = settings[_DATASET].fields(["version", "by", "actor", "timestamp"])[()]
+            listing = [
+                (int(r["version"]), Actor(_text(r["by"]), _text(r["actor"])), _text(r["timestamp"]))
+                for r in plain
+            ]
+        return listing, _applied_in(f)
 
 
 def _version_number(value: object) -> int | None:
@@ -379,31 +432,35 @@ def version_efficiency(
     exist, and ``ValueError`` when the active trace generation of the molecule's movie is not
     the one the version froze: its traces are other data. A store with no row for the movie
     (a subset export, an analysis-only import) holds no generation to compare, and its
-    traces cannot be extracted again, so they are read as they are.
+    traces cannot be extracted again, so they are read as they are. The version, the
+    generation and the traces are read in one open of the file, so a re-extraction that
+    publishes meanwhile is either all read or not read at all (#1791).
     """
     import h5py  # noqa: PLC0415
 
     from tether.fret import apparent_fret, corrected_fret  # noqa: PLC0415
-    from tether.io.generations import active_generation  # noqa: PLC0415
+    from tether.io.generations import generations_in  # noqa: PLC0415
     from tether.io.schema import TABLE  # noqa: PLC0415
     from tether.project.trace_layers import INTENSITY_QUANTITY_LAYERS  # noqa: PLC0415
 
-    frozen = read_correction_version(path, version)
-    if molecule_id not in frozen.molecules:
-        raise KeyError(f"correction version {version} holds no molecule {molecule_id!r}")
-    molecule = frozen.molecules[molecule_id]
-    held = frozen.trace_generations.get(molecule.movie_id)
-    try:
-        generation = active_generation(path, molecule.movie_id).generation_id
-    except KeyError:  # a movie-less store (a subset export, an analysis-only import)
-        generation = held
-    if held is not None and generation != held:
-        raise ValueError(
-            f"the traces of the movie {molecule.movie_id!r} are a later generation than the "
-            f"one correction version {version} froze; they are other data"
-        )
     donor_layer, acceptor_layer = INTENSITY_QUANTITY_LAYERS[quantity]
     with h5py.File(path, "r") as f:
+        frozen = _version_in(f, version)
+        if molecule_id not in frozen.molecules:
+            raise KeyError(f"correction version {version} holds no molecule {molecule_id!r}")
+        molecule = frozen.molecules[molecule_id]
+        held = frozen.trace_generations.get(molecule.movie_id)
+        try:
+            generation = next(
+                g.generation_id for g in generations_in(f, molecule.movie_id) if g.active
+            )
+        except KeyError:  # a movie-less store (a subset export, an analysis-only import)
+            generation = held
+        if held is not None and generation != held:
+            raise ValueError(
+                f"the traces of the movie {molecule.movie_id!r} are a later generation than "
+                f"the one correction version {version} froze; they are other data"
+            )
         table = f[_MOLECULES][TABLE]
         ids = [_text(k) for k in table["molecule_id"]]
         if molecule_id not in ids:
@@ -462,20 +519,30 @@ def _record(factor: object | None) -> dict[str, object] | None:
     return doc
 
 
-def _freeze(f: object) -> tuple[dict[str, object], dict[str, object]]:
-    """Return the factors and the evidence documents of a version, read from the open file.
+@dataclass(frozen=True)
+class _Applied:
+    """The factors the molecules of an open file carry, as a version would freeze them.
 
-    The factors are each molecule with frames (by ``molecule_id``), each condition and the
-    active generation of each movie; the evidence is the γ evidence table and the
-    contributor decisions. The method of each molecule follows the rule of the module
-    docstring, which keeps a held manual factor. Neither document names a person (see
-    ``_unnamed``).
+    ``table`` is ``/molecules``, ``conditions`` the condition of each of its rows,
+    ``methods`` the method of each molecule with frames (by row, in order), and
+    ``per_condition`` the per-condition record of a correction pass, with its γ.
     """
-    from tether.io.generations import generations_in  # noqa: PLC0415
+
+    table: np.ndarray
+    conditions: list[str]
+    methods: dict[int, str]
+    per_condition: list[object]
+
+
+def _applied(f: object) -> _Applied:
+    """Return the factors the molecules of the open file carry, with their methods.
+
+    The method of each molecule follows the rule of the module docstring, which keeps a held
+    manual factor. The approval preview reads the γ guard from it, and the approval freezes
+    it (``_freeze``), so the two read the same γ.
+    """
     from tether.io.schema import TABLE  # noqa: PLC0415
     from tether.project import correct  # noqa: PLC0415
-    from tether.project import gamma_contributors as gc  # noqa: PLC0415
-    from tether.project import leakage_factors as lf  # noqa: PLC0415
     from tether.project._condition_scope import condition_ids, group_by_condition  # noqa: PLC0415
 
     table = f[_MOLECULES][TABLE][()]  # type: ignore[index]
@@ -485,7 +552,7 @@ def _freeze(f: object) -> tuple[dict[str, object], dict[str, object]]:
     previous = correct._previous_conditions(f)
     held = {c: correct._held_manual(table, rows, previous.get(c)) for c, rows in groups.items()}
     counts = {c: [0, 0, 0] for c in groups}  # corrected, manual, apparent
-    molecules: dict[str, dict[str, object]] = {}
+    methods: dict[int, str] = {}
     for i in examined:
         cond = ids[i]
         alpha, gamma = _number(table["alpha"][i]), _number(table["gamma"][i])
@@ -498,17 +565,53 @@ def _freeze(f: object) -> tuple[dict[str, object], dict[str, object]]:
         else:
             method, slot = correct.METHOD_CORRECTED, 0
         counts[cond][slot] += 1
-        molecules[_text(table["molecule_id"][i])] = {
-            "molecule_key": _text(table["molecule_key"][i]),
-            "condition_id": cond,
-            "movie_id": _text(table["movie_id"][i]),
-            "alpha": alpha,
-            "gamma": gamma,
-            "method": method,
-        }
+        methods[i] = method
     per_condition = correct._condition_corrections(
         f, table, held, groups, counts, applied=None, alpha_override=None, gamma_override=None
     )
+    return _Applied(table, ids, methods, per_condition)
+
+
+def _gamma_inputs(
+    applied: _Applied,
+) -> tuple[list[dict[str, object]], list[tuple[str, float | None]]]:
+    """Return what the γ guard reads: each condition's γ, and each molecule's with frames."""
+    conditions = [
+        {
+            "condition_id": c.condition_id,  # type: ignore[attr-defined]
+            "gamma": c.gamma,  # type: ignore[attr-defined]
+            "gamma_manual": list(c.gamma_manual),  # type: ignore[attr-defined]
+        }
+        for c in applied.per_condition
+    ]
+    carried = [(applied.conditions[i], _number(applied.table["gamma"][i])) for i in applied.methods]
+    return conditions, carried
+
+
+def _freeze(f: object, applied: _Applied) -> tuple[dict[str, object], dict[str, object]]:
+    """Return the factors and the evidence documents of a version, read from the open file.
+
+    The factors are each molecule with frames (by ``molecule_id``) with the factors and the
+    method of ``applied``, each condition and the active generation of each movie; the
+    evidence is the γ evidence table and the contributor decisions. Neither document names
+    a person (see ``_unnamed``).
+    """
+    from tether.io.generations import generations_in  # noqa: PLC0415
+    from tether.project import gamma_contributors as gc  # noqa: PLC0415
+    from tether.project import leakage_factors as lf  # noqa: PLC0415
+
+    table = applied.table
+    molecules: dict[str, dict[str, object]] = {}
+    for i, method in applied.methods.items():
+        molecules[_text(table["molecule_id"][i])] = {
+            "molecule_key": _text(table["molecule_key"][i]),
+            "condition_id": applied.conditions[i],
+            "movie_id": _text(table["movie_id"][i]),
+            "alpha": _number(table["alpha"][i]),
+            "gamma": _number(table["gamma"][i]),
+            "method": method,
+        }
+    per_condition = applied.per_condition
     latest: dict[str, object] = {}
     for factor in lf._versions(lf._rows(f)):
         if (
@@ -559,7 +662,7 @@ def _guard_alpha(f: object) -> str | None:
 
 
 def _guard_gamma(
-    conditions: list[Mapping[str, object]], molecules: Mapping[str, Mapping[str, object]]
+    conditions: list[Mapping[str, object]], carried: Iterable[tuple[str, float | None]]
 ) -> tuple[float | None, str]:
     """Return the γ that the *approve* guard reads, and the note that names each γ.
 
@@ -569,17 +672,16 @@ def _guard_gamma(
     whose movies carry different manual γ (#624) has no one γ: it holds when each of them is
     finite and above 0. A γ pass that applies a condition's γ gives each of its molecules
     with frames a γ above 0, so a molecule with none came after the pass (a re-extraction,
-    an import): the γ was not measured on it, and the guard waits for a γ pass.
+    an import): the γ was not measured on it, and the guard waits for a γ pass. ``carried``
+    holds the condition and the γ of each molecule with frames (``_gamma_inputs``).
     """
     from tether.project.leakage_factors import approval_subject  # noqa: PLC0415
 
     if not conditions:
         return None, "the project has no molecule with frames, so no γ"
     without: dict[str, int] = {}
-    for molecule in molecules.values():
-        gamma = molecule["gamma"]
-        if gamma is None or float(gamma) <= 0.0:  # type: ignore[arg-type]
-            cond = str(molecule["condition_id"])
+    for cond, gamma in carried:
+        if gamma is None or gamma <= 0.0:
             without[cond] = without.get(cond, 0) + 1
     values: list[tuple[float | None, ...]] = []
     for c in conditions:
@@ -665,6 +767,26 @@ def _record_inputs(
     jobs.record_inputs_in(path, node, instance, inputs, write_guard=guard)
 
 
+def _next_number(f: object) -> int:
+    """Return the number of the next version: above every stored one and every approval's.
+
+    An *approve* sent by hand (``send_event``) names a ``factor_version`` and stores no
+    version row, and a re-extraction marks that number stale while it is in force. A frozen
+    version that took the same number would match those marks at *finish review*, so the
+    next number is above both the stored rows and each numeric ``factor_version`` of an
+    *approve* transition (#1791). A project with neither starts at 1.
+    """
+    from tether.project import correction_states as cs  # noqa: PLC0415
+
+    numbers = [int(v) for v in _rows(f)["version"]]
+    for row in cs._rows(f):
+        if row["event"] == cs.CorrectionEvent.APPROVE.value and row["detail"]:
+            number = _version_number(json.loads(row["detail"]).get("factor_version"))
+            if number is not None:
+                numbers.append(number)
+    return max(numbers, default=0) + 1
+
+
 def approve_correction_version(
     project: Project,
     actor: Actor,
@@ -716,8 +838,11 @@ def approve_correction_version(
         if status.state is not cs.CorrectionState.GAMMA_REVIEW:
             if status.last is not None and status.last.event is cs.CorrectionEvent.APPROVE:
                 frozen = approved_correction_version(project.path)
-                if frozen is not None and frozen in _versions_held(project.path):
-                    return read_correction_version(project.path, frozen)
+                if frozen is not None:
+                    try:
+                        return read_correction_version(project.path, frozen)
+                    except KeyError:  # an approval sent by hand froze no version here
+                        pass
             raise cs.CorrectionTransitionError(
                 f"the event {cs.CorrectionEvent.APPROVE.value!r} is not possible in the "
                 f"state {status.state}"
@@ -728,12 +853,12 @@ def approve_correction_version(
 
             with h5py.File(staged, "r") as f:
                 missing = _guard_alpha(f)
-                factors, evidence = _freeze(f)
-                numbers = [int(v) for v in _rows(f)["version"]]
+                applied = _applied(f)
+                factors, evidence = _freeze(f, applied)
+                number = _next_number(f)
             if missing is not None:
                 raise cs.CorrectionGuardError(missing)
-            number = max(numbers, default=0) + 1
-            gamma, named = _guard_gamma(factors["conditions"], factors["molecules"])  # type: ignore[arg-type]
+            gamma, named = _guard_gamma(*_gamma_inputs(applied))
             text = f"correction version {number} frozen; {named}"
             try:
                 cs.send_event(
@@ -878,7 +1003,10 @@ def apply_correction_version(
     ``actor``, with the version. A molecule with frames that the version does not hold takes
     ``apparent-E (corrections unavailable)``. The molecules, the stamp and the transition are
     published in one staged copy of the project, or not at all. Sent again right after it
-    succeeded, it changes nothing and returns the counts of the molecules as they are.
+    succeeded, it changes nothing and returns the counts of the molecules as they are, while
+    ``/settings/correction`` still names the version and the molecules still carry it (a
+    new trace generation is not checked, since a stale version may be applied); once a pass
+    has rewritten either, the retry is refused.
 
     Only the version that the last approval froze is applied: ``version``, when given, must be
     that one, so a caller that read an older approval is refused rather than given a newer
@@ -889,7 +1017,8 @@ def apply_correction_version(
     Raises
     ------
     tether.project.correction_states.CorrectionTransitionError
-        Outside CALIBRATION_APPROVED, before anything is written.
+        Outside CALIBRATION_APPROVED, before anything is written; also for a retry once the
+        version is no longer applied.
     ValueError
         When ``version`` is not the approved version, or the approval froze no version
         stored here: nothing is written.
@@ -913,19 +1042,26 @@ def apply_correction_version(
             applied = (
                 None if last is None else _version_number(last.detail.get("correction_version"))
             )
+            refused = f"the event {event.value!r} is not possible in the state {status.state}"
             if (
                 last is not None
                 and last.event is event
                 and applied is not None
                 and version in (None, applied)
-                and applied in _versions_held(project.path)
             ):
                 with h5py.File(project.path, "r") as f:
+                    row = _row_of(f, applied)
+                    frozen = None if row is None else _version(row)
                     table = f[_MOLECULES][TABLE][()]
-                return _counts(table, read_correction_version(project.path, applied))
-            raise cs.CorrectionTransitionError(
-                f"the event {event.value!r} is not possible in the state {status.state}"
-            )
+                    stamped = _stamp(f)
+                if frozen is not None and stamped == applied and _carries(table, frozen, set()):
+                    return _counts(table, frozen)
+                if frozen is not None:
+                    refused += (
+                        f": correction version {applied} is no longer applied, since a pass "
+                        "after it rewrote the factors of the molecules or the stamp"
+                    )
+            raise cs.CorrectionTransitionError(refused)
         if approved is None:
             raise ValueError("the approval froze no correction version, so none can be applied")
         if version is not None and int(version) != approved:
