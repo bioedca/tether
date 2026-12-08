@@ -271,7 +271,10 @@ _UNREAD_FACTORS_CORRECTED_TEXT = (
 )
 #: What **Go to corrections** reports when the corrections stage is done (#933). The plots of
 #: the Analyze section read apparent E all the same.
-_CORRECTIONS_DONE_TEXT = "The corrections are done. The Analyze plots still read apparent E."
+_CORRECTIONS_DONE_TEXT = (
+    "The corrections are done. With Corrected E checked, the FRET-efficiency histograms draw "
+    "corrected E; the other Analyze plots of E still read apparent E."
+)
 
 # Initial acquisition treats the same host/user/PID as one identity. Separate shells
 # in one QApplication therefore need an additional process-local ownership boundary
@@ -1265,6 +1268,10 @@ class TetherShell:
         self._unreject_button.clicked.connect(
             lambda: self._controller.dispatch(Command(CurationAction.UNREJECT))
         )
+        # The trace dock's Set reason (#1496) writes through the label reject command. Its
+        # controls need an open project, and a gate says what else they are waiting for.
+        self._trace_dock.reject_reason.connect_apply(self._on_reject_reason_chosen)
+        self._trace_dock.reject_reason.gate(self.require)
         # The saved keymap (#635): tether-gui passes default_keymap_path(); a bare or test
         # shell passes nothing and starts with the defaults. A file that cannot be used
         # gives the defaults and one message, and stays as it is on disk.
@@ -2432,9 +2439,10 @@ class TetherShell:
             self._after_states_changed()
 
     def _after_states_changed(self) -> None:
-        """Count again and move the selection off a row that the filter now hides."""
+        """Count again, move the selection off a row that the filter now hides, show its reason."""
         self._ensure_current_shown()
         self._molecule_view.sync_header(self._molecule_list.currentRow())
+        self._show_reject_reason()
 
     def _on_molecule_filter_changed(self) -> None:
         """After a new filter: keep a shown selection, and say how many rows it shows."""
@@ -2500,6 +2508,7 @@ class TetherShell:
             self._current_index = row
             trace = self._traces[row]
             self._trace_dock.set_trace(trace)
+            self._show_reject_reason()
             # Navigation (via the ←/→/↑/↓ keys or a click) shows which molecule is
             # active — so the live smoke sees NEXT/PREV firing, not just accept.
             self._status(f"Molecule {self._row_name(row, trace)} ({row + 1}/{len(self._traces)})")
@@ -3677,6 +3686,11 @@ class TetherShell:
         """
         enabled = self._curation_read_only_reason is None and self._idealize_future is None
         self._unreject_button.setEnabled(enabled)
+        if self._idealize_future is not None:
+            off = "Not available: Idealize in progress; wait for it to finish."
+        else:
+            off = f"Not available: the project is read-only: {self._curation_read_only_reason}"
+        self._trace_dock.reject_reason.set_editable(enabled, "" if enabled else off)
         self._act_import.setEnabled(enabled)
         self._act_validate_conditions.setEnabled(enabled)
         self._act_import_deeplasi.setEnabled(self._idealize_future is None)
@@ -5986,6 +6000,105 @@ class TetherShell:
             # Advance on, or the filter now hides the row: show the next shown one.
             self._advance_from(row, f"{completed} {target}")
         self._after_states_changed()
+
+    # --- the reason of a reject (#1496, PRD §7.2) ------------------------------------
+
+    def set_reject_reason(self, reason: str, note: str = "") -> bool:
+        """Give the selected molecule's reject the reason ``reason``, with ``note`` (#1496).
+
+        The trace dock's **Set reason**. It runs the ``label reject`` service command under
+        the session lock, as ``tether label reject`` runs it, so the two write the same
+        rows: a new reject with the reason, appended to the label log and the reject log.
+        Refused with a status message, with nothing written: in a read-only project, while
+        idealization runs, when the selected molecule is not rejected, for a code a curator
+        may not choose (``threshold``) and for ``other`` with no note. The same reason and
+        note again writes nothing. The change goes on the undo list. Returns whether a
+        reason was written.
+        """
+        from tether.services import RequestRefused
+        from tether.services.curation import LabelRejectRequest, run_held
+
+        verb = "Reject reason"
+        selection = self._writable_selection(verb)
+        if selection is None:
+            return False
+        project, row, trace, nonce = selection
+        key = trace.molecule_key
+        assert key is not None  # _writable_selection requires a project molecule
+        target = trace.name or key
+        before = _read_or_none(lambda: curation_snapshot(project.path, key))
+        if before is None:
+            self._status(f"{verb} failed: the curation of {target} cannot be read")
+            return False
+        if curation_state(before.label) != REJECTED:
+            self._status(f"{verb} unavailable: {target} is not rejected")
+            return False
+        request = LabelRejectRequest(
+            project=str(project.path),
+            molecule=key,
+            reason=reason,
+            note=note,
+            by=self._curator_name,
+        )
+        try:
+            self._guard_session_write(project, nonce)
+            result = run_held(request, project)
+        except RequestRefused as exc:
+            self._status(f"{verb} refused: {exc}")
+            return False
+        except Exception as exc:  # noqa: BLE001 - keep the GUI alive and surface the write failure
+            self._keep_history_if_unchanged(
+                key, before, lambda: curation_snapshot(project.path, key)
+            )
+            self._show_reject_reason()
+            self._status(f"{verb} failed: {exc}")
+            return False
+        if not result.written:
+            self._status(f"{verb} of {target} is {reason} already; nothing written")
+            return False
+        self._record_undo(CURATION, key, row, f"reject reason of {target}", before, project=project)
+        self._show_reject_reason()
+        self._status(f"Reject reason of {target}: {reason}")
+        return True
+
+    def _on_reject_reason_chosen(self, reason: str, note: str) -> None:
+        """Write the reason chosen in the trace dock, then give the keys back to the list.
+
+        Focus left on **Set reason** would keep ``Space`` and ``Enter`` (#832), so the next
+        accept key would press the button instead. The focus moves once the key that set
+        the reason is handled: ``Enter`` in the note field is still on its way up the
+        widgets, and with the list focused the curation keymap would read it as a jump.
+        """
+        from pyqtgraph.Qt import QtCore
+
+        self.set_reject_reason(reason, note)
+        QtCore.QTimer.singleShot(0, self._molecule_list, self._molecule_list.setFocus)
+
+    def _show_reject_reason(self) -> None:
+        """Show the reason of the selected molecule's reject in the trace dock (#1496).
+
+        The project is read only when the list marks the molecule rejected, or has no mark
+        for it, so a step through the list reads nothing more (the per-trace budget, #631).
+        """
+        panel = self._trace_dock.reject_reason
+        row = self._molecule_list.currentRow()
+        trace = self._traces[row] if 0 <= row < len(self._traces) else None
+        path = self._project_path
+        if trace is None or trace.molecule_key is None or path is None:
+            panel.clear()
+            return
+        state = self._molecule_view.state(row)
+        if state is not None and state.curation != REJECTED:
+            panel.show_reason(None)
+            return
+        key = trace.molecule_key
+        snap = _read_or_none(lambda: curation_snapshot(path, key))
+        if snap is None:
+            panel.clear()
+        elif curation_state(snap.label) != REJECTED:
+            panel.show_reason(None)
+        else:
+            panel.show_reason(snap.reason, snap.note, snap.value)
 
     def _advance_from(self, row: int, done: str) -> None:
         """Select the next listed molecule after ``row`` once a decision is stored.

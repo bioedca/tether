@@ -202,7 +202,9 @@ had an estimate of their own. A condition whose α was withheld is not examined,
 withheld with it. The counts below are the sums over the conditions.
 
 > **Do not report the stored γ as applied to a value.** Storing γ is all that the pass does.
-> Nothing in Tether applies γ to a value that it shows or exports (see the warning under
+> Tether applies γ only where you select **Corrected E** under an approved correction: the
+> trace panel, the FRET-efficiency histogram and that histogram's plot export. Every other E
+> value stays apparent E (see the warning under
 > [A sample Methods paragraph](#a-sample-methods-paragraph)).
 
 > **Check a γ whose `few_clean_steps` is `True`, report it with that caveat, or enter a factor
@@ -769,8 +771,13 @@ values, and remove what you did not run. The citations are the ones that
 > is approved. That is the trace panel and the FRET-efficiency histogram, whose axis and figure
 > then read *corrected E*. The other analysis functions, the E summary of the molecule-table CSV
 > and the hidden Markov model all use apparent E. To report corrected E from them, compute it
-> yourself from the stored factors, and say so. The
+> yourself, and say so. The
 > [exports reference](reference/exports.md#at-a-glance) gives the formula.
+>
+> Compute corrected E frame by frame from the background-subtracted D and A, with each
+> molecule's own α and γ, and only then summarize it. Corrected E is not linear in apparent E.
+> So the factors applied to a mean or median apparent E, or to a state mean, do not give the
+> corrected mean.
 
 Here is the sample, for the project made above:
 

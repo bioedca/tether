@@ -39,9 +39,10 @@ __all__ = ["apply_correction", "apply_refusal", "approval_refusal", "approve_cor
 def approval_refusal(path: str | PathLike[str]) -> str | None:
     """Return why the factors may not be approved now, else ``None`` (a read, no lock).
 
-    An approval needs the correction state GAMMA_REVIEW and a finite γ above 0 for each
-    condition of the molecules with frames, carried by each of its molecules with frames.
-    The text completes "… because …".
+    An approval needs the correction state GAMMA_REVIEW, a confirmed bleedthrough factor
+    for each condition of the molecules (#1761), and a finite γ above 0 for each condition
+    of the molecules with frames, carried by each of its molecules with frames. The text
+    completes "… because …".
     """
     import h5py  # noqa: PLC0415
 
@@ -52,6 +53,9 @@ def approval_refusal(path: str | PathLike[str]) -> str | None:
     if state != "GAMMA_REVIEW":
         return f"the correction state is {state}, and the factors are approved in GAMMA_REVIEW"
     with h5py.File(path, "r") as f:
+        missing = cv._guard_alpha(f)
+        if missing is not None:
+            return missing
         factors, _ = cv._freeze(f)
     gamma, named = cv._guard_gamma(factors["conditions"], factors["molecules"])  # type: ignore[arg-type]
     if gamma is None:
