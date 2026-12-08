@@ -506,8 +506,10 @@ def _credits(
     safe direction. Each TREX run asked on demand in the cycle adds ``TREX_CREDITS`` on top.
 
     With ``budget``, ``[start, end)`` is the maintainer's budget, and a summary comment created
-    before ``start`` reads one credit, not its counter: the counter holds the reviews before the
-    budget's start too, and a budget reset mid-cycle would otherwise start already spent.
+    before ``start`` reads its counter less the review objects submitted before ``start``, and at
+    least one. A clean review before the start leaves no object, so it still reads in - high, the
+    safe direction, since a clean review after it leaves none either and cannot be told apart
+    (Codex P1 on #1802: reading one there under-counted).
 
     Raises :class:`Unreadable` if anything cannot be read. Never returns zero to mean "could not
     tell".
@@ -527,6 +529,7 @@ def _credits(
             if _by_bot(review) and start <= (review.get("submitted_at") or "") < end
         ]
         comments = _listed(repo, f"repos/{repo}/issues/{number}/comments", f"#{number} comments")
+        before = sum(1 for r in reviews if _by_bot(r) and (r.get("submitted_at") or "") < start)
         summary, summary_at = 0, ""
         for comment in comments:
             body = comment.get("body") or ""
@@ -535,7 +538,7 @@ def _credits(
                 counter = REVIEWS_SO_FAR.search(body)
                 reading = int(counter.group(1)) if counter else 1
                 if budget and (comment.get("created_at") or "") < start:
-                    reading = 1
+                    reading = max(1, reading - before)
                 summary = max(summary, reading)
                 summary_at = max(summary_at, when)
         asked_trex = sum(

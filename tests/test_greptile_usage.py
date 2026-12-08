@@ -1104,20 +1104,28 @@ def test_resetting_the_budget_starts_a_new_count(monkeypatch: pytest.MonkeyPatch
     assert usage.main() == 0
 
 
-def test_a_summary_from_before_the_budget_counts_once_not_by_its_counter(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+@pytest.mark.parametrize(("before", "used", "code"), [(2, 1, 0), (1, 2, 1), (0, 3, 1)])
+def test_a_summary_from_before_the_budget_reads_its_counter_less_the_reviews_before(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    before: int,
+    used: int,
+    code: int,
 ) -> None:
-    """A lifetime "Reviews (3)" holds two reviews from before the start."""
+    """A lifetime "Reviews (3)": the review objects before the start come off, and nothing else.
+
+    With one object before the start, the other two may both be clean reviews after it, which
+    leave no object; counting them as one would let a budget of 2 be overspent (Codex P1 on #1802).
+    """
     _budget(monkeypatch, "2", "2026-12-07T23:07Z")
     edited = _summary(reviews=3, when="2026-12-08T01:00:00Z")
     edited["created_at"] = "2026-11-20T00:00:00Z"
-    fresh = _summary(reviews=2, when="2026-12-08T02:00:00Z")
-    fresh["created_at"] = "2026-12-08T00:00:00Z"
-    prs = {"bioedca/tether": [_pr(n, updated=f"2026-12-08T0{n}:00:00Z") for n in (1, 2)]}
-    monkeypatch.setattr(usage, "_gh", _fake_gh(prs, {}, comments={1: [edited], 2: [fresh]}))
+    prs = {"bioedca/tether": [_pr(1, updated="2026-12-08T01:00:00Z")]}
+    earlier = {1: [_review(when=f"2026-11-2{n}T00:00:00Z") for n in range(before)]}
+    monkeypatch.setattr(usage, "_gh", _fake_gh(prs, earlier, comments={1: [edited]}))
     monkeypatch.setattr("sys.argv", _TETHER_SHARE)
-    assert usage.main() == usage.EXIT_OVER_BUDGET
-    assert "used 3 over 2 PR(s)" in capsys.readouterr().out
+    assert usage.main() == code
+    assert f"used {used} over 1 PR(s)" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize(
