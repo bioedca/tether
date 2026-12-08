@@ -656,3 +656,45 @@ def test_a_failed_write_holds_the_group_for_the_interval(monkeypatch: pytest.Mon
     monkeypatch.setattr(dash, "publish", lambda issue, text: "rewrote #4")
     assert dash.main([]) == 0
     assert slept == [], "a write that landed holds nothing"
+
+
+# The maintainer's Greptile budget (#1800): copied into the body for sessions that cannot read it.
+
+
+@pytest.mark.parametrize(
+    ("environ", "line"),
+    [
+        ({}, None),
+        ({"TETHER_GREPTILE_BUDGET": "", "TETHER_GREPTILE_BUDGET_SINCE": ""}, "none"),
+        (
+            {"TETHER_GREPTILE_BUDGET": "35", "TETHER_GREPTILE_BUDGET_SINCE": "2026-12-07T23:07Z"},
+            "35 since 2026-12-07T23:07:00Z",
+        ),
+        ({"TETHER_GREPTILE_BUDGET": "35", "TETHER_GREPTILE_BUDGET_SINCE": ""}, "invalid"),
+    ],
+)
+def test_the_budget_is_copied_from_the_variables_the_workflow_passes(
+    environ: dict[str, str], line: str | None
+) -> None:
+    copy = dash.read_budget_copy(environ)
+    assert copy == (None if line is None else f"<!-- greptile-budget {line} -->")
+    body = dash.render(_inputs(budget_copy=copy))
+    assert (copy in body.splitlines()[:4]) if copy else "greptile-budget" not in body
+
+
+def test_the_workflow_passes_both_repository_variables_to_the_dashboard() -> None:
+    workflow = yaml.safe_load((_REPO / ".github/workflows/review-dashboard.yml").read_text())
+    env = next(
+        step["env"]
+        for job in workflow["jobs"].values()
+        for step in job["steps"]
+        if "review_dashboard.py" in step.get("run", "") and "--queue-moved" not in step["run"]
+    )
+    assert env["TETHER_GREPTILE_BUDGET"] == "${{ vars.GREPTILE_BUDGET }}"
+    assert env["TETHER_GREPTILE_BUDGET_SINCE"] == "${{ vars.GREPTILE_BUDGET_SINCE }}"
+
+
+def test_the_budgets_dashboard_lookup_is_not_narrowed() -> None:
+    gh_call = dash.narrowed(lambda *args: ["passed through"])
+    query = 'q=repo:bioedca/tether is:issue is:open in:title "Review dashboard"'
+    assert gh_call("api", "-X", "GET", "search/issues", "-f", query) == ["passed through"]

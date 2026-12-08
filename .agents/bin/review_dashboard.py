@@ -222,6 +222,8 @@ def narrowed(original):
         if "search/issues" not in args:
             return original(*args)
         fields = dict(args[i + 1].split("=", 1) for i, arg in enumerate(args) if arg == "-f")
+        if "is:pr" not in fields.get("q", "").split():
+            return original(*args)  # not the seat's search: the budget's dashboard lookup (#1800)
         if fields.get("page", "1") != "1":
             return {"total_count": 0, "incomplete_results": False, "items": []}
         merged: dict[int, dict] = {}
@@ -269,6 +271,24 @@ def read_greptile(previous: str | None, now: datetime) -> dict:
         errors = [line for line in err.getvalue().splitlines() if line.startswith("error:")]
         why = errors[0] if errors else why
     return {"unreadable": why}
+
+
+def read_budget_copy(environ) -> str | None:
+    """The copy line of the maintainer's Greptile budget, for sessions that cannot read it (#1800).
+
+    `review-dashboard.yml` passes the repository variables as the environment variables, defined
+    even when empty, so their absence means a run outside the workflow and no line is written: a
+    copy of nothing would read as "no budget". A value that does not parse is copied as invalid,
+    which every reader treats as unknown.
+    """
+    usage = _sibling("greptile_usage")
+    if not any(name in environ for name in usage.BUDGET_ENV):
+        return None
+    try:
+        budget = usage.parse_budget(*(environ.get(name) for name in usage.BUDGET_ENV), "")
+    except ValueError:
+        return usage.budget_copy_line("invalid")
+    return usage.budget_copy_line(budget)
 
 
 def greptile_summary(output: str) -> list[str]:
@@ -355,6 +375,7 @@ def render(inputs: dict) -> str:
         MARKER,
         f"<!-- rewritten {now:%Y-%m-%dT%H:%M:%SZ} -->",
         *([f"<!-- merge-queue {inputs['queue_state']} -->"] if inputs.get("queue_state") else []),
+        *([inputs["budget_copy"]] if inputs.get("budget_copy") else []),
         f"Rewritten by `review-dashboard.yml`{run} after a pull request comment or a merge-queue "
         f"run that changed the queue (at most once every {MIN_INTERVAL.seconds // 60} minutes) "
         "and on a 30-minute schedule that GitHub often starts late; last at "
@@ -532,6 +553,7 @@ def main(argv: list[str] | None = None) -> int:
         "charters": read_charters(),
         "greptile": read_greptile(previous.group(1) if previous else None, now),
         "credits": read_credits(os.environ.get("CODERABBIT_API_KEY")),
+        "budget_copy": read_budget_copy(os.environ),
     }
     # Stamped when the reads are done, so the interval runs from the rewrite and not from the start
     # of a slow run (CodeRabbit on #1696).

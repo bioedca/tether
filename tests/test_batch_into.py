@@ -1021,6 +1021,66 @@ def test_project_replacement_at_extract_completion_drops_the_missing_movie(
     assert result.stages[STAGE_IDEALIZE].status == STATUS_BLOCKED
 
 
+@pytest.mark.parametrize(
+    ("existing", "change"),
+    [
+        ("absent", "replace"),
+        ("append", "replace"),
+        ("resume", "replace"),
+        ("absent", "replace-sharing"),
+        ("absent", "remove"),
+    ],
+)
+def test_a_project_replaced_between_two_movies_takes_no_later_movie(
+    tmp_path: Path, existing: str, change: str
+) -> None:
+    # #1777: each append takes the writer lock again, so another writer may replace the
+    # project between two movies; the run refuses every later append, naming the path,
+    # and never creates a new project where its own was removed. A replacement that holds
+    # the next movie too ("replace-sharing") neither skips it nor gets corrected (Greptile).
+    first, second, third = (_movie(tmp_path, f"m{i}.tif", 300.0 + 40.0 * i) for i in range(3))
+    project = tmp_path / "P.tether"
+    replacement = tmp_path / "replacement.tether"
+    source = second if change == "replace-sharing" else _movie(tmp_path / "o", "other.tif", 420.0)
+    extract_movie(source, replacement)
+    expected = replacement.read_bytes()
+    if existing != "absent":
+        extract_movie(_movie(tmp_path / "old", "old.tif", 460.0), project)
+    if existing == "resume":
+        with lock.publish_lock(project) as guard:
+            add_movie_to_project(project, first, publish_guard=guard)
+    changed: list[str] = []
+
+    def change_project(event):
+        if event["stage"] == STAGE_EXTRACT and not changed:
+            changed.append(event["movie"])
+            with lock.publish_lock(project) as guard:
+                guard()
+                if change == "remove":
+                    project.unlink()
+                else:
+                    replacement.replace(project)
+
+    with BatchLog(on_event=change_project) as log:
+        summary = run_batch_into(
+            _into_jobs(project, first, second, third), project, idealize=False, log=log
+        )
+
+    assert changed == ["m0"]
+    stages = {r.job.label: r.stages[STAGE_EXTRACT] for r in summary.results}
+    assert stages["m0"].status == (STATUS_SKIPPED if existing == "resume" else STATUS_DONE)
+    for label in ("m1", "m2"):
+        assert stages[label].status == STATUS_FAILED
+        assert str(project) in str(stages[label].error)
+        assert ("no longer there" if change == "remove" else "replaced") in str(stages[label].error)
+    if change != "remove":
+        assert project.read_bytes() == expected  # the replacement took no movie or write
+        correct = summary.results[0].stages[STAGE_CORRECT]
+        assert (correct.status, correct.detail) == (STATUS_BLOCKED, "no longer in P.tether")
+    else:
+        assert not project.exists()  # no new project where the run's own was removed
+
+
 def test_a_run_without_the_provenance_stamp_still_records_what_its_stages_cover(
     tmp_path: Path,
 ) -> None:

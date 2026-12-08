@@ -385,6 +385,7 @@ def append_acquisition(
     coordinate_source: str,
     categories: tuple[str, ...] = (),
     detect_photobleach: bool = True,
+    expected_movie_id: str | None = None,
 ) -> Reconstruction:
     """Append the acquisition ``fileset`` to the existing project ``project`` (#1668).
 
@@ -401,12 +402,22 @@ def append_acquisition(
     The append is all or nothing: a failure, in the decoding or in the write, leaves the
     project byte for byte as it was. A movie the project already holds, by id or by
     content, is refused with `ValueError`.
+
+    ``expected_movie_id`` is a movie that a run writing several acquisitions into one
+    project put there first. Under the lock, a project that no longer holds it, because
+    another writer replaced or removed the file since, is refused with
+    [`ProjectReplacedError`][tether.project.batch.ProjectReplacedError], whose message
+    names the path, and nothing is written (#1777).
     """
+    from tether.project.batch import refuse_replaced_project  # noqa: PLC0415
     from tether.project.lock import publish_lock  # noqa: PLC0415
     from tether.project.reconstruct import add_reconstruction_to_project  # noqa: PLC0415
 
     decoded = _decode(fileset, coordinate_source)
     with publish_lock(project) as guard:
+        if expected_movie_id is not None:
+            guard()
+            refuse_replaced_project(project, expected_movie_id)
         summary = add_reconstruction_to_project(
             project,
             export=decoded.export,
@@ -628,7 +639,10 @@ def run_import(request: DeepLasiImportRequest) -> DeepLasiImportResult:
     that either import can take, and an output that exists without ``overwrite``. Each
     import then runs on its own: a failed one is recorded with its reason and the next one
     runs, as the wizard's executor does. Each write is atomic, so a failed acquisition
-    leaves no partial project and leaves ``output`` as it was.
+    leaves no partial project and leaves ``output`` as it was. Once a reconstruction has
+    created ``output``, a later one is appended only while the project there still holds
+    the first one's movie; a project another writer put at that path since fails it,
+    naming the path (#1777).
     """
     folder = Path(request.folder)
     output = Path(request.output)
@@ -648,7 +662,9 @@ def run_import(request: DeepLasiImportRequest) -> DeepLasiImportResult:
     except OSError as exc:
         raise CommandFailed(f"cannot make the folder of {request.output}: {exc}") from exc
     done: list[ImportedAcquisition] = []
-    created = False  # whether a reconstruction of this run has written output yet
+    # The movie of this run's first reconstruction, once one has written output: each
+    # later one is appended only to a project that still holds it (#1777).
+    anchor: str | None = None
     for fileset, mode in plan:
         if mode == SKIP:
             reason = _skip_reason(fileset)
@@ -664,17 +680,19 @@ def run_import(request: DeepLasiImportRequest) -> DeepLasiImportResult:
             )
             continue
         target = targets[fileset.key]
-        append = mode == RECONSTRUCT and created
+        append = mode == RECONSTRUCT and anchor is not None
         try:
             if mode == RECONSTRUCT:
                 source = "tdat" if fileset.tdat is not None else "mat"
                 if append:
-                    rebuilt = append_acquisition(fileset, target, coordinate_source=source)
+                    rebuilt = append_acquisition(
+                        fileset, target, coordinate_source=source, expected_movie_id=anchor
+                    )
                 else:
                     rebuilt = reconstruct_acquisition(
                         fileset, target, coordinate_source=source, overwrite=request.overwrite
                     )
-                    created = True
+                    anchor = rebuilt.summary.movie_id
                 entry = ImportedAcquisition(
                     key=fileset.key,
                     mode=mode,

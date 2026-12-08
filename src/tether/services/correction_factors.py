@@ -117,7 +117,8 @@ def set_bleedthrough_factor(
                 "(set_bleedthrough_factor_held), or release a lock left behind first"
             ) from exc
         raise CommandFailed(f"cannot take the lock of {project}: {exc}") from exc
-    except lock.LockError as exc:
+    except (lock.LockError, OSError) as exc:
+        # OSError: the lock's lifecycle guard gives up with TimeoutError (#1787).
         raise CommandFailed(f"cannot take the lock of {project}: {exc}") from exc
     opened._held_lock = held  # the handle releases it, nonce-checked, below
     try:
@@ -225,7 +226,13 @@ def _write(
     confirm: bool,
     name: str,
 ) -> BleedthroughFactorResult:
-    """Write the factor on ``project``, whose handle holds the lock, and read the outcome."""
+    """Write the factor on ``project``, whose handle holds the lock, and read the outcome.
+
+    The write and both reads run under one hold of the project's transition lock, which is
+    reentrant, so two threads that share one held handle each get a state and a list of
+    missing factors that the project held together, right after their own write (#1787).
+    """
+    from tether.project import correction_states  # noqa: PLC0415
     from tether.project.correction_states import Actor, read_correction_state  # noqa: PLC0415
     from tether.project.leakage_factors import (  # noqa: PLC0415
         missing_leakage_factors,
@@ -234,18 +241,19 @@ def _write(
     from tether.project.lock import LockError  # noqa: PLC0415
 
     try:
-        factor = set_leakage_factor(
-            project,
-            condition_id,
-            alpha=alpha,
-            source=source,
-            reference=reference,
-            actor=Actor.person(name),
-            confirm=confirm,
-            report=report,
-        )
-        state = read_correction_state(project.path).state.value
-        missing = tuple(missing_leakage_factors(project.path))
+        with correction_states._transition_lock(project.path):
+            factor = set_leakage_factor(
+                project,
+                condition_id,
+                alpha=alpha,
+                source=source,
+                reference=reference,
+                actor=Actor.person(name),
+                confirm=confirm,
+                report=report,
+            )
+            state = read_correction_state(project.path).state.value
+            missing = tuple(missing_leakage_factors(project.path))
     except KeyError as exc:
         raise CommandFailed(str(exc.args[0]) if exc.args else str(exc)) from exc
     except (LockError, OSError, ValueError) as exc:

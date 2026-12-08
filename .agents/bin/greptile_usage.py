@@ -29,6 +29,17 @@ run counts the earlier cycles of the grant too. ``--fail-over-share`` exits 1 at
 worker then takes the CodeRabbit fallback. ``--kind PR`` prints whether a pull request is ``code``,
 which takes a Greptile review, or ``docs/test-only``, which a clean Codex review closes alone.
 
+**The maintainer's budget governs once it is set** (#1800). His Greptile budget allows different
+numbers at different times, so the limit above is only the default. He sets two repository
+variables (Settings -> Secrets and variables -> Actions -> Variables): ``GREPTILE_BUDGET``, credits,
+and ``GREPTILE_BUDGET_SINCE``, the start (``2026-12-07T23:07Z``, or a date for 00:00 UTC). Then
+``--fail-over-share`` exits 1 once the Greptile credits on Tether since the start reach the budget,
+and the share, grant and cycle do not decide it. Setting them again starts a new count. A cloud
+session cannot read repository variables, so it reads the copy ``review_dashboard.py`` writes into
+the ``Review dashboard`` issue. ``TETHER_GREPTILE_BUDGET`` and ``TETHER_GREPTILE_BUDGET_SINCE``,
+once either is in the environment, win over both, and empty is no budget. What cannot be read or
+parsed is UNKNOWN (exit 2), never "no budget".
+
 **This is a proxy, not an invoice**, and it is written to fail toward over-counting rather than
 under-counting, because the expensive mistake is believing there is budget left when there is not:
 
@@ -51,11 +62,13 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
 from collections import Counter
 from datetime import UTC, datetime
+from typing import NamedTuple
 
 #: The account whose seat the credits are billed to.
 SEAT = "bioedca"
@@ -202,6 +215,113 @@ TREX_ASK = re.compile(r"@greptileai\s+trex\b", re.IGNORECASE)
 
 #: What a TREX run costs on top of its review (Greptile, docs/account/billing-seats).
 TREX_CREDITS = 3
+
+#: The maintainer's budget (#1800): credits, then the start. Environment variables first, then the
+#: repository variables, then the copy `review_dashboard.py` writes into the dashboard issue.
+BUDGET_ENV = ("TETHER_GREPTILE_BUDGET", "TETHER_GREPTILE_BUDGET_SINCE")
+BUDGET_VARS = ("GREPTILE_BUDGET", "GREPTILE_BUDGET_SINCE")
+DASHBOARD = ("Review dashboard", "github-actions[bot]", "<!-- tether-review-dashboard -->")
+DASHBOARD_REWRITTEN = re.compile(r"<!-- rewritten (\S+) -->")
+BUDGET_COPY = re.compile(r"^<!-- greptile-budget (.*?) -->[ \t]*\r?$", re.M)
+BUDGET_COPY_VALUE = re.compile(r"(\d+) since (\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ)")
+#: Later than any timestamp GitHub writes: the open end of a budget's count.
+END_OF_TIME = "9999-12-31T23:59:59Z"
+
+
+class Budget(NamedTuple):
+    credits: int
+    since: str  # YYYY-MM-DDTHH:MM:SSZ, the form GitHub writes, as every comparison here is on text
+    source: str
+
+
+def parse_budget(credits: str | None, since: str | None, source: str) -> Budget | None:
+    """The budget two raw values give, ``None`` when both are empty, or :class:`ValueError`.
+
+    The start needs its zone (a date means 00:00 UTC): read as local time it would move by hours.
+    """
+    credits, since = (credits or "").strip(), (since or "").strip()
+    if not credits and not since:
+        return None
+    if not re.fullmatch(r"\d{1,6}", credits) or not since:
+        raise ValueError(f"set {BUDGET_VARS[0]} to a whole number and {BUDGET_VARS[1]}, or neither")
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", since):
+        since += "T00:00:00Z"
+    shape = r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?(Z|[+-]\d{2}:\d{2})"
+    if not re.fullmatch(shape, since):
+        raise ValueError(f"{since!r} is not a time like 2026-12-07T23:07Z, with its zone")
+    when = datetime.fromisoformat(since.replace("Z", "+00:00"))  # raises on a day that is not one
+    return Budget(int(credits), when.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"), source)
+
+
+def budget_copy_line(budget: Budget | None | str) -> str:
+    """The line `review_dashboard.py` writes: the budget, ``None`` for none, else invalid."""
+    value = "none" if budget is None else "invalid"
+    if isinstance(budget, Budget):
+        value = f"{budget.credits} since {budget.since}"
+    return f"<!-- greptile-budget {value} -->"
+
+
+def _variable(name: str) -> str | None:
+    """A repository variable, ``None`` when unset (404); ``PermissionError`` on 403, as a cloud
+    session's proxy answers every ``actions/variables`` path."""
+    try:
+        found = _gh("api", f"repos/{TETHER}/actions/variables/{name}")
+    except subprocess.CalledProcessError as exc:
+        stderr = exc.stderr.decode("utf-8", "replace") if exc.stderr else ""
+        if "(HTTP 404)" in stderr:
+            return None
+        if "(HTTP 403)" in stderr:
+            raise PermissionError(name) from exc
+        raise Unreadable(f"the repository variable {name}: {_why(exc)}") from exc
+    if not isinstance(found, dict) or not isinstance(found.get("value"), str):
+        raise Unreadable(f"the repository variable {name} did not answer a value")
+    return found["value"]
+
+
+def _budget_from_dashboard() -> Budget | None:
+    """The budget as the dashboard last copied it, from the issue `review_dashboard.py` writes."""
+    title, bot, marker = DASHBOARD
+    query = f'repo:{TETHER} is:issue is:open in:title "{title}" author:app/github-actions'
+    try:
+        found = _gh("api", "-X", "GET", "search/issues", "-f", f"q={query}", "-f", "per_page=100")
+        items = found.get("items") if isinstance(found, dict) else None
+        numbers = [
+            item["number"]
+            for item in items or []
+            if isinstance(item, dict)
+            and item.get("title") == title
+            and (item.get("user") or {}).get("login") == bot
+            and isinstance(item.get("number"), int)
+        ]
+        if not numbers:
+            raise Unreadable("no open Review dashboard issue was found")
+        issue = _gh("api", f"repos/{TETHER}/issues/{min(numbers)}")  # a search body can lag
+    except subprocess.CalledProcessError as exc:
+        raise Unreadable(f"the Review dashboard: {_why(exc)}") from exc
+    body = issue.get("body") if isinstance(issue, dict) else None
+    copy = BUDGET_COPY.search(body) if isinstance(body, str) and body.startswith(marker) else None
+    if not copy:
+        raise Unreadable(f"the Review dashboard #{min(numbers)} holds no copy of the budget yet")
+    rewritten = DASHBOARD_REWRITTEN.search(body)
+    source = f"the Review dashboard's copy (#{min(numbers)}, written "
+    source += f"{rewritten.group(1) if rewritten else 'at an unknown time'})"
+    value = BUDGET_COPY_VALUE.fullmatch(copy.group(1).strip())
+    if copy.group(1).strip() == "none":
+        return None
+    if not value:
+        raise ValueError(f"the repository variables do not parse, as {source} read them")
+    return Budget(int(value.group(1)), value.group(2), source)
+
+
+def read_budget(environ: os._Environ[str] | dict[str, str]) -> Budget | None:
+    """The maintainer's budget, ``None`` for none, or :class:`Unreadable` / :class:`ValueError`."""
+    if any(name in environ for name in BUDGET_ENV):
+        return parse_budget(*(environ.get(name) for name in BUDGET_ENV), "the environment")
+    try:
+        values = [_variable(name) for name in BUDGET_VARS]
+    except PermissionError:
+        return _budget_from_dashboard()
+    return parse_budget(*values, "the repository variables")
 
 
 def _cycle(start_month: str) -> tuple[str, str]:
@@ -373,7 +493,9 @@ def _by_bot(entry: dict) -> bool:
     return BOT in (entry.get("user") or {}).get("login", "").lower()
 
 
-def _credits(repo: str, start: str, end: str) -> tuple[int, int, list[tuple[int, int, str]]]:
+def _credits(
+    repo: str, start: str, end: str, *, budget: bool = False
+) -> tuple[int, int, list[tuple[int, int, str]]]:
     """Credits, PRs and per-PR detail for one repository in the cycle ``[start, end)``.
 
     A pull request's review credits are the larger of two readings, never their sum, because one
@@ -382,6 +504,11 @@ def _credits(repo: str, start: str, end: str) -> tuple[int, int, list[tuple[int,
     only trace a clean review leaves. Its counter covers the pull request's whole life, so a pull
     request reviewed in two cycles reads its earlier reviews into the later one - an over-count, the
     safe direction. Each TREX run asked on demand in the cycle adds ``TREX_CREDITS`` on top.
+
+    With ``budget``, ``[start, end)`` is the maintainer's budget, and a summary comment created
+    before ``start`` reads its counter less the review objects submitted before ``start``, and at
+    least one: a clean review leaves no object, before or after, so it reads high, the safe way
+    (Codex P1 on #1802: reading one there under-counted).
 
     Raises :class:`Unreadable` if anything cannot be read. Never returns zero to mean "could not
     tell".
@@ -401,13 +528,17 @@ def _credits(repo: str, start: str, end: str) -> tuple[int, int, list[tuple[int,
             if _by_bot(review) and start <= (review.get("submitted_at") or "") < end
         ]
         comments = _listed(repo, f"repos/{repo}/issues/{number}/comments", f"#{number} comments")
+        before = sum(1 for r in reviews if _by_bot(r) and (r.get("submitted_at") or "") < start)
         summary, summary_at = 0, ""
         for comment in comments:
             body = comment.get("body") or ""
             when = comment.get("updated_at") or ""
             if _by_bot(comment) and SUMMARY.search(body) and start <= when < end:
                 counter = REVIEWS_SO_FAR.search(body)
-                summary = max(summary, int(counter.group(1)) if counter else 1)
+                reading = int(counter.group(1)) if counter else 1
+                if budget and (comment.get("created_at") or "") < start:
+                    reading = max(1, reading - before)
+                summary = max(summary, reading)
                 summary_at = max(summary_at, when)
         asked_trex = sum(
             1
@@ -422,6 +553,29 @@ def _credits(repo: str, start: str, end: str) -> tuple[int, int, list[tuple[int,
             when = hits[0]["submitted_at"] if hits else summary_at
             detail.append((number, spent, when[:10]))
     return credits, prs_seen, detail
+
+
+def report_budget(budget: Budget, fail_over_share: bool) -> int:
+    """Tether's credits since the budget's start, against it; the exit code `main` returns."""
+    try:
+        used, seen, rows = _credits(TETHER, budget.since, END_OF_TIME, budget=True)
+    except Unreadable as exc:
+        print(f"error: cannot count the budget - {exc}", file=sys.stderr)
+        print("What is left of it is UNKNOWN. Re-run before spending a credit.", file=sys.stderr)
+        return EXIT_UNKNOWN
+    print(f"Greptile credits — {TETHER}, under the maintainer's budget")
+    print(f"  budget: {budget.credits} credit(s) since {budget.since}, read from {budget.source}")
+    print(f"  used {used} over {seen} PR(s) since then; {max(budget.credits - used, 0)} left")
+    print("  the budget decides --fail-over-share; the cycle's share and grant do not")
+    if rows:
+        print("\n  spent on:")
+        for number, count, when in sorted(rows, key=lambda row: row[2], reverse=True):
+            plural = "s" if count != 1 else ""
+            print(f"    {when}  {TETHER}#{number}  {count} credit{plural}")
+    if fail_over_share and used >= budget.credits:
+        print(f"\nerror: Tether has used its budget of {budget.credits}", file=sys.stderr)
+        return EXIT_OVER_BUDGET
+    return 0
 
 
 def main() -> int:
@@ -483,6 +637,17 @@ def main() -> int:
     if args.fail_over_share and TETHER not in selected:
         print(f"error: --fail-over-share needs {TETHER} among the repositories", file=sys.stderr)
         return EXIT_UNKNOWN
+    # The maintainer's budget governs Tether's verdict once set (#1800). `--cycle` asks for a count
+    # of a cycle and `--fail-over-budget` for the whole seat's, so neither reads it.
+    if TETHER in selected and not args.cycle and not args.fail_over_budget:
+        try:
+            budget = read_budget(os.environ)
+        except (Unreadable, ValueError) as exc:
+            print(f"error: cannot read the Greptile budget - {exc}", file=sys.stderr)
+            print("It is UNKNOWN, not unset. Fix it before spending a credit.", file=sys.stderr)
+            return EXIT_UNKNOWN
+        if budget is not None:
+            return report_budget(budget, args.fail_over_share)
     month = args.cycle or _current_cycle(datetime.now(UTC))
     # Validated, because every comparison here is lexicographic on ISO-8601 text. A plausible typo
     # like `2026-8` sorts BELOW every real `2026-08-..` timestamp, so it would skip every PR and

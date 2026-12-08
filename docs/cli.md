@@ -1001,6 +1001,8 @@ tether batch data --recursive --into experiment.tether
   project as it was, and the run goes on with the next movie. Every movie must use the aperture
   window, the radii and the background window of the first movie of the project. A movie
   extracted with other values fails.
+  If another writer replaces or removes the project during the run, each later movie fails. Tether
+  appends nothing to the replacement and makes no new project in its place.
 - **A movie already in the project is skipped.** Tether knows a movie by its content, not by its
   name. So the same command run again appends no movie twice. Two copies of one file go in once.
   Tether hashes a movie to check this only when the project holds a movie of the same file size.
@@ -1649,14 +1651,15 @@ tether run [-h] [--dry-run] [--resume] recipe
 as a job stored in the project that the step writes:
 
 - the `output` of `extract`,
-- the `project` of `reextract`, of `idealize`, of `map` and of `return-leg`,
+- the `project` of `reextract`, of `idealize` and of `map`, and of `return-leg` with `apply`,
 - the `into` of `batch`.
 
 The one part of the job names the recipe by the SHA-256 of its text, and the step by its number.
 Tether also records progress in its per-user state, for the path and the contents of the recipe.
 This includes the successful steps that write no single project, such as `map` without
 `project`, `batch` without `into`, `hand-off` and `deeplasi-import`. The run stops at the first failed step. A count-only extraction records progress
-in the recipe checkpoint, and does not change the named project.
+in the recipe checkpoint, and does not change the named project. Nor does a `return-leg`
+without `apply`, which only reads the project.
 
 **How `--resume` continues.** A run without `--resume` starts a new checkpoint. `--resume` tries
 the first unfinished step again. It then runs every later step again, because those steps can
@@ -1984,6 +1987,9 @@ acquisition in one of two ways:
 An acquisition that neither way can take is skipped, and the output names what it lacks. If one
 acquisition fails, Tether goes on with the next one. A failed acquisition leaves the project as it
 was before it.
+If another writer replaces or removes the project between two acquisitions, each later
+reconstruction fails. Its message names the project, and Tether appends nothing to the
+replacement.
 
 **Exit codes:**
 

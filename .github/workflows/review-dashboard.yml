@@ -94,6 +94,10 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           CODERABBIT_API_KEY: ${{ secrets.CODERABBIT_API_KEY }}
+          # The maintainer's Greptile budget (#1800). Mapped even when unset, as empty, so the
+          # dashboard copies "none" and greptile_usage.py never asks the variables API from here.
+          TETHER_GREPTILE_BUDGET: ${{ vars.GREPTILE_BUDGET }}
+          TETHER_GREPTILE_BUDGET_SINCE: ${{ vars.GREPTILE_BUDGET_SINCE }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: python .agents/bin/review_dashboard.py
 

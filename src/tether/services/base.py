@@ -72,6 +72,14 @@ class Request:
     PATH_FIELDS: ClassVar[tuple[str, ...]] = ()
     PROJECT_FIELD: ClassVar[str | None] = None
 
+    def writes_project(self) -> bool:
+        """Whether this request writes its ``PROJECT_FIELD`` project; ``True`` unless overridden.
+
+        A request that only reads the project, such as a count-only ``extract``, returns
+        ``False``, so a recipe run stores no job for the step and takes no writer lock (#1755).
+        """
+        return True
+
 
 _SCALARS: tuple[type, ...] = (str, int, float, bool)
 
