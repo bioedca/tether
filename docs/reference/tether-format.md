@@ -1388,6 +1388,13 @@ Its `by`, `actor` and `timestamp` say who confirmed the version and when.
   write is not transactional. The approval row is written and flushed first, then the
   `confirm` row. A crash between them leaves at worst an approval with no `confirm` row,
   which confirms nothing. It never leaves a confirmed factor with no approval.
+- **How the two rows pair.** The `confirm` row carries the `by`, `actor` and `timestamp` of
+  its approval. An `alpha.confirm` approval that no `confirm` row pairs with is not the
+  approval of a confirmed factor, so `find_approval` does not return it. That covers an
+  approval left by a crash and one recorded on its own. A retry may reuse such an approval
+  when the same person retries on the same report. The approval must also be newer than every
+  factor row of the condition. The retry then writes only the factor rows, with that
+  approval's `timestamp`.
 - **The correction state.** The factor of a condition is missing while its latest version is
   absent or not confirmed. In `BLEEDTHROUGH_REQUIRED`, a confirmation moves the state to
   `GAMMA_REVIEW` only once no condition of the molecules has a missing factor. From
@@ -1502,6 +1509,9 @@ The rows are append-only, and every field is a UTF-8 string:
 | `report` | `str:utf-8` | scalar | — | — | A JSON object from each evidence file name to its SHA-256: the report's JSON and its PNG images. |
 | `timestamp` | `str:utf-8` | scalar | — | — | An ISO-8601 UTC time. |
 | `app_version` | `str:utf-8` | scalar | — | — | The writing Tether version. |
+
+An `alpha.confirm` approval counts only with the `confirm` row that pairs with it, as the
+bleedthrough factor record above says.
 
 A recipe run (`tether run`) stores a job in `/settings/jobs` for each step that writes a project.
 For a step that writes no project, it records progress in the checkpoint of each user. The job's

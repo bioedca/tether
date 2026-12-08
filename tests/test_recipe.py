@@ -321,6 +321,80 @@ def test_count_only_recipe_step_leaves_an_existing_project_untouched(tmp_path, c
     assert "job stored in: (no project; not stored)" in plan
 
 
+def _held_by_another_writer(project: Path) -> Project:
+    from tether.project import lock  # noqa: PLC0415
+
+    other = Project(project, identity=lock.LockIdentity("other-host", "someone", 4242))
+    other.acquire_lock()
+    return other
+
+
+def test_a_return_leg_preview_step_stores_no_job_and_takes_no_lock(tmp_path, capsys) -> None:
+    # A return-leg step without apply only reads, like a count-only extract (#1755).
+    pytest.importorskip("scipy")
+    from test_cli_return_leg import _return_leg, _store  # noqa: PLC0415, PLC2701
+
+    project = _store(tmp_path)
+    ret = _return_leg(tmp_path, project, post=[10, 12, 20])
+    original = project.read_bytes()
+    step = _step("return-leg", project=project.name, smd=ret.name)
+    path = _write(tmp_path, _recipe(step))
+
+    other = _held_by_another_writer(project)  # a step that took the lock would be refused
+    try:
+        assert main(["run", str(path)]) == 0
+    finally:
+        other.release_lock()
+    assert "step 1/1 return-leg: done" in capsys.readouterr().out
+    assert project.read_bytes() == original
+    assert read_jobs(project) == []
+
+    assert main(["run", str(path), "--dry-run"]) == 0
+    assert "job stored in: (no project; not stored)" in capsys.readouterr().out
+
+
+def test_the_recipe_asks_each_request_whether_it_writes_its_project() -> None:
+    # The read-only rule lives in one place: the request says whether it writes (#1755).
+    @dataclasses.dataclass(frozen=True, kw_only=True)
+    class _Reads(Request):
+        COMMAND: ClassVar[str] = "reads"
+        PROJECT_FIELD: ClassVar[str | None] = "project"
+        project: str
+        write: bool = False
+
+        def writes_project(self) -> bool:
+            return self.write
+
+    assert rc._project_of(_Reads(project="p.tether")) is None
+    assert rc._project_of(_Reads(project="p.tether", write=True)) == "p.tether"
+    assert rc._project_of(ExtractRequest(movie="m.tif", output="m.tether")) == "m.tether"
+    assert rc._project_of(ExtractRequest(movie="m.tif", output="m.tether", count_only=True)) is None
+
+
+def test_a_return_leg_step_that_applies_stores_its_job_under_the_lock(tmp_path, capsys) -> None:
+    pytest.importorskip("scipy")
+    from test_cli_return_leg import _return_leg, _store  # noqa: PLC0415, PLC2701
+
+    project = _store(tmp_path)
+    ret = _return_leg(tmp_path, project, post=[10, 12, 20])
+    step = _step("return-leg", project=project.name, smd=ret.name, apply=True, windows=["all"])
+    path = _write(tmp_path, _recipe(step))
+
+    other = _held_by_another_writer(project)
+    try:
+        assert main(["run", str(path)]) == 1
+    finally:
+        other.release_lock()
+    assert "cannot store the job of the step" in capsys.readouterr().out
+    assert read_jobs(project) == []
+
+    assert main(["run", str(path)]) == 0
+    assert "step 1/1 return-leg: done" in capsys.readouterr().out
+    [job] = read_jobs(project)
+    assert job.stored_state is JobState.DONE
+    assert json.loads(job.parts[0])["step"] == 1
+
+
 def test_resume_with_no_completed_step_runs_from_the_first_step(tmp_path, capsys) -> None:
     # A changed recipe is a new recipe, and a first step that stores no job leaves nothing
     # to find: --resume then starts again from the first step.

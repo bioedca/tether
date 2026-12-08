@@ -264,6 +264,10 @@ class ReturnLegRequest(Request):
     classes: tuple[str, ...] = ()
     idealization: bool = False
 
+    def writes_project(self) -> bool:
+        """Whether the request writes ``project``: only with ``apply`` (#1755)."""
+        return self.apply
+
 
 @dataclasses.dataclass(frozen=True)
 class ReturnLegResult:
