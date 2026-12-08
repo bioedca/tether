@@ -191,7 +191,7 @@ The builder's save and open (#1438) need a file form of a whole composition, whi
 above does not fix. It is this:
 
 - A composition file is one JSON object with exactly six keys: `format`
-  (`"tether-plot-composition"`), `version` (an integer, `1` or `2`), `plot` (the `id` of a registry
+  (`"tether-plot-composition"`), `version` (an integer, `1`, `2` or `3`), `plot` (the `id` of a registry
   entry), `project_path` (the resolved project the plot reads), `series` and `parameters`. It
   holds no trace data. `series` is the layer list in drawing order; each entry is `label` and
   `selection`: the `SavedSelection` form above, or `null` for every molecule of the project.
@@ -210,6 +210,17 @@ above does not fix. It is this:
   version-1 entry with `include_stale`, or a version-2 entry without it or with another key. On
   the command line a preset series takes the prefix `stale:` (`stale:all`) to include its stale
   fits.
+- **Version 3 (amended 2026-12-08, #1765)** keeps #362's apparent/corrected E choice:
+  `parameters` gains `efficiency`, `"apparent"` or `"corrected"`, and only a plot that can pool
+  either efficiency (the FRET-efficiency histograms) takes `"corrected"`. Its series entries are
+  those of version 2. A save still writes the lowest version that holds the composition: version
+  3 only for a composition drawn in corrected E, and version 1 or 2 as above otherwise. A file of
+  version 1 or 2 reads as apparent E, the efficiency it was drawn in. Each version refuses a
+  parameter it does not have: `efficiency` in version 1 or 2, or a version-3 file without it.
+  Opening a composition saved in corrected E reads the project's correction state; while that
+  state does not allow the corrected view, `open-composition` says why and the builder refuses
+  to open it, never drawing apparent E in its place. On the command line the option is
+  `--efficiency`.
 - Opening checks each series against the project: a series whose project cannot be found, or
   that names a molecule the project does not have, is named with what is missing and is left
   out of the layer list. It is never drawn from a guess. The builder reads one project, so a
