@@ -194,11 +194,11 @@ _APP_NAME = "Tether"
 
 #: The curation commands the shell does not implement yet (#345). Their keys stay
 #: bound, so a press reports ``… unavailable: …`` instead of a success it did not
-#: earn, and the cheat sheet marks them ``(unavailable)``. The grid becomes real in
-#: #364, which removes its entry here. Jump is real since #357 (the trace↔movie
-#: round-trip), and the category, analysis-window and photobleach keys write the
-#: project (#359).
-DEFERRED_ACTIONS: frozenset[CurationAction] = frozenset({CurationAction.GRID})
+#: earn, and the cheat sheet marks them ``(unavailable)``. None is left: jump is real
+#: since #357 (the trace↔movie round-trip), the category, analysis-window and
+#: photobleach keys write the project (#359), and the grid toggles since #364. A command
+#: added before its handler goes here.
+DEFERRED_ACTIONS: frozenset[CurationAction] = frozenset()
 
 #: How often (ms) the main thread polls the background idealize fit for completion.
 _IDEALIZE_POLL_MS = 25
@@ -5781,7 +5781,7 @@ class TetherShell:
             window_end=lambda delta: self._nudge_window(1, delta),
             reset_window=self._reset_window,
             photobleach=self._photobleach,
-            grid=lambda: self._unavailable("Grid toggle", "the grid display is not implemented"),
+            grid=self._toggle_grid,
         )
 
     def _curate_current(self, action: CurationAction) -> None:
@@ -6840,6 +6840,11 @@ class TetherShell:
                 self._trace_dock.set_analysis_window(window)
         return by_row
 
+    def _toggle_grid(self) -> None:
+        """Show or hide the trace panel's grid (``G``, #364): a view, it writes nothing."""
+        shown = self._trace_dock.toggle_grid()
+        self._status("Grid shown" if shown else "Grid hidden")
+
     def _unavailable(self, feature: str, reason: str) -> None:
         """Report a deferred GUI command without claiming it changed project data."""
         self._status(f"{feature} unavailable: {reason}")
@@ -7339,7 +7344,9 @@ def traces_from_store(
     ``"corrected"`` (the background-subtracted layer present in both round-trip and
     analysis-only stores; no α or γ is applied to it) or ``"raw"``. Each view of the
     ``"corrected"`` layer also carries its molecule's applied α and γ (``correction``) for
-    the corrected side of the trace panel (#362); a ``"raw"`` view carries none.
+    the corrected side of the trace panel (#362); a ``"raw"`` view carries none. Each view also
+    carries its row's stored first-bleach frames, relative to the trace, for the panel's
+    bleach marks (#364).
 
     Raises
     ------
@@ -7371,6 +7378,11 @@ def traces_from_store(
                 frame_offset=lo,
                 calibration_window=_relative_window(lo, n_frames, trace.calibration_window),
                 correction=trace.correction,
+                bleach_frames=(
+                    None
+                    if trace.bleach_frames is None
+                    else (trace.bleach_frames[0] - lo, trace.bleach_frames[1] - lo)
+                ),
             )
         )
     return views

@@ -424,14 +424,15 @@ matplotlib/PyQt5 → pyqtgraph):
 - `TraceView(donor, acceptor, frame_time=None, name=None, molecule_key=None, …, correction=None)` — a Qt-free immutable value object that derives `.total` (`D+A`), `.apparent_e` (`A/(D+A)` via `tether.fret.efficiency.apparent_fret`, NaN where `total == 0`), `.corrected_e` (with the molecule's applied `(α, γ)` via `tether.fret.efficiency.corrected_fret`, `None` without a valid correction) and `.time_axis(mode)` (frames or seconds).
 - `TraceDock(*, seconds_by_default=True, crosscorr_max_lag=50)` — the pyqtgraph viewer widget: intensity time-series (top-left) over apparent-E FRET (middle-left, x-linked), each with its marginal histogram in the y-linked right column, plus the idealization step overlay; driven by `set_trace` / `set_idealization` / `set_time_mode` / `clear`.
 - The third row (#363) shows the trace's donor–acceptor cross-correlation from `tether.analysis.crosscorr.cross_correlation`. It spans ±`crosscorr_max_lag` frames in the dock's seconds or frames. It is not x-linked to the time series. A trace too short for that axis shows a note instead. This panel is Tether's own: tMAVEN's 2×2 `multi_canvas` has no counterpart.
+- Segmentation and the **Intensity** switch (#364): a gray shade outside the analysis window, dotted first-bleach marks, and tMAVEN's Relative, Normalized and ND-Raw intensity modes. `TraceView.intensity` defines each mode against tMAVEN's `calc_relative` and `normalize_minmax_ind`.
 - `set_idealization(idealized)` draws the per-frame Viterbi level as a `stepMode="center"` overlay (the analog of tMAVEN `draw_model`), reset to `None` on every `set_trace` so a stale path never bleeds to the next molecule.
 - [`trace_from_smd(raw, index, …) -> TraceView`](../api/gui.md#tether.gui.trace_dock.trace_from_smd) — the project file/hand-off → dock bridge.
 
 **Deliberate MVP divergences.** The FRET panel plots apparent E instead of tMAVEN's
 `calc_relative`; marginals use a fixed 40-bin count instead of `int(√(pbtime−pretime))`;
-tMAVEN's three alpha-graded pre/analysis-window/post segments and its Relative/Normalized/ND-Raw mode
-switch are **not yet** in the M2 dock (photobleach segmentation lands at M3). Tether adds a
-total-intensity curve, a seconds/frames x-axis toggle and the cross-correlation panel.
+tMAVEN's alpha-graded pre/analysis-window/post segments are a gray shade here, and the
+Relative/Normalized/ND-Raw switch changes only the intensity panel. Tether adds a total-intensity
+curve, a seconds/frames x-axis toggle and the cross-correlation panel.
 
 **Parity evidence.** [`tests/test_trace_dock.py`](https://github.com/bioedca/tether/blob/main/tests/test_trace_dock.py) — the D1 display **contract** that mirrors
 `multi_plot` conventions (not a numeric oracle): the 2×2 block of intensity + FRET time-series
