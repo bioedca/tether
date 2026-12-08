@@ -325,3 +325,54 @@ def test_a_conflict_copy_is_named_escaped(tmp_path: Path, capsys, monkeypatch) -
     err = capsys.readouterr().err
     assert "\x1b" not in err
     assert "conflict copy beside" in err and "c-\\x1b[2J.tether" in err
+
+
+def _rewritten_after_the_check(monkeypatch, rewrite) -> None:
+    """Run ``rewrite`` right after the preview the named ids are checked against."""
+    real = handoff.preview_return_leg
+
+    def preview_then_rewrite(*args, **kwargs):
+        report = real(*args, **kwargs)
+        rewrite()
+        return report
+
+    monkeypatch.setattr(handoff, "preview_return_leg", preview_then_rewrite)
+
+
+def test_a_return_leg_rewritten_after_the_check_is_refused(
+    tmp_path: Path, capsys, monkeypatch
+) -> None:
+    """#1775: an SMD saved again between the check and the write is refused, not applied."""
+    project = _store(tmp_path)
+    ids = _ids(project)
+    ret = _return_leg(tmp_path, project, post=[_T, 12, _T])
+    _rewritten_after_the_check(
+        monkeypatch, lambda: _return_leg(tmp_path, project, post=[_T, 7, _T])
+    )
+    before = project.read_bytes()
+
+    assert main(["return-leg", str(project), str(ret), "--apply", "--windows", ids[1]]) == 2
+    assert "the return leg ret.hdf5 changed after the preview" in capsys.readouterr().err
+    assert project.read_bytes() == before
+    assert lock.read_lock(project) is None
+
+
+def test_a_model_rewritten_after_the_check_is_refused(tmp_path: Path, capsys, monkeypatch) -> None:
+    """#1775: the model imported is the model read under the lock, or none is."""
+    project = _store(tmp_path)
+    ret = _return_leg(tmp_path, project)
+    model = _model(tmp_path)
+
+    def rewrite_model() -> None:
+        means = np.array([0.1, 0.5, 0.9])
+        _write_tmaven_model(
+            model, idealized=np.full((_N, _T), means[0]), means=means, model_type="vbFRET"
+        )
+
+    _rewritten_after_the_check(monkeypatch, rewrite_model)
+    argv = ["return-leg", str(project), str(ret), "--model", str(model), "--apply"]
+
+    assert main([*argv, "--idealization"]) == 2
+    assert "the model model.hdf5 changed after the preview" in capsys.readouterr().err
+    assert list_idealizations(project) == []
+    assert lock.read_lock(project) is None

@@ -1587,7 +1587,7 @@ def test_return_leg_revalidates_writer_ownership_after_modal_dialog(
         def preview(self, _smd_path, *, model_path=None):
             return report
 
-        def apply(self, smd_path, decision, *, model_path=None):
+        def apply(self, smd_path, decision, *, model_path=None, previewed=None):
             apply_calls.append((smd_path, decision, model_path))
             return AppliedReconcile()
 

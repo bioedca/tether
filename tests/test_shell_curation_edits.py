@@ -491,6 +491,47 @@ def test_a_return_leg_import_redraws_the_imported_windows(shell, tmp_path, monke
     assert shell.trace_dock.analysis_window == (12, 44)
 
 
+def test_a_return_leg_saved_again_while_the_prompt_is_open_is_refused(
+    shell, tmp_path, monkeypatch
+) -> None:
+    """#1775: the prompt writes the values it showed, or nothing, never a later save's."""
+    from tether.gui.reconcile import ReconcileDialog
+    from tether.idealize.smd import read_smd, write_smd
+
+    project, keys = _loaded(shell, tmp_path, windows=[(10, 50)] * 3)
+    outbound, returned = tmp_path / "outbound.hdf5", tmp_path / "return.hdf5"
+    assert shell.hand_off_to_tmaven(outbound) is not None, shell.status_message
+    smd = read_smd(outbound)
+
+    def save(post_list) -> None:
+        write_smd(
+            returned,
+            smd.raw,
+            source_names=smd.source_names,
+            source_index=smd.source_index,
+            classes=smd.classes,
+            pre_list=[5, 12, 10],
+            post_list=post_list,
+            overwrite=True,
+        )
+
+    save([30, 44, 50])
+    shown = []
+
+    def accept_then_save_again(dialog):
+        shown.extend(t.window_change.new for t in dialog._report.window_changes)
+        dialog.select_all()
+        save([20, 40, 50])  # tMAVEN saves the file again while the prompt is open
+        return dialog.decision()
+
+    monkeypatch.setattr(ReconcileDialog, "exec", accept_then_save_again)
+
+    assert shell.import_return_leg(returned) is None
+    assert shown == [(5, 30), (12, 44)]
+    assert "return.hdf5 changed after the preview" in shell.status_message
+    assert [_window(project, key) for key in keys] == [(10, 50)] * 3
+
+
 def test_a_saved_window_whose_reread_fails_is_reported_as_saved(
     shell, qtbot, tmp_path, monkeypatch
 ) -> None:

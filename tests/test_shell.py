@@ -412,8 +412,9 @@ class _FakeHandoff:
             raise self._fail["preview"]
         return self.report
 
-    def apply(self, smd_path, decision, *, model_path=None):
+    def apply(self, smd_path, decision, *, model_path=None, previewed=None):
         self.apply_calls.append((smd_path, decision, model_path))
+        self.previewed = previewed
         if "apply" in self._fail:
             raise self._fail["apply"]
         return self.applied
@@ -649,6 +650,7 @@ def test_import_return_leg_applies_decision(make_shell, monkeypatch) -> None:
     assert smd == "ret.hdf5"
     assert got_decision == decision  # the dialog's decision is passed straight through
     assert model_path is None
+    assert fake.previewed is fake.report  # bound to the report the prompt showed (#1775)
     assert "1 window" in shell.status_message
 
 
@@ -702,6 +704,7 @@ def test_make_store_handoff_delegates_to_project_handoff(monkeypatch) -> None:
         accept_classes,
         import_idealization,
         overwrite,
+        previewed,
     ):
         calls["apply"] = {
             "project": project,
@@ -713,6 +716,7 @@ def test_make_store_handoff_delegates_to_project_handoff(monkeypatch) -> None:
             "intensity_quantity": intensity_quantity,
             "model_name": model_name,
             "overwrite": overwrite,
+            "previewed": previewed,
         }
         return "applied"
 
@@ -740,6 +744,9 @@ def test_make_store_handoff_delegates_to_project_handoff(monkeypatch) -> None:
     assert applied_call["intensity_quantity"] == "raw"
     assert applied_call["model_name"] == "mymodel"
     assert applied_call["overwrite"] is False  # non-destructive by default
+    assert applied_call["previewed"] is None
+    seam.apply("ret.hdf5", decision, previewed="report")
+    assert calls["apply"]["previewed"] == "report"  # the preview binds the apply (#1775)
 
 
 def test_store_handoff_apply_opts_into_the_retained_session_guard(tmp_path, monkeypatch) -> None:
