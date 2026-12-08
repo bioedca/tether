@@ -181,6 +181,35 @@ def test_traces_from_store_reads_positive_frame_time(qapp, tmp_path) -> None:
     assert all(v.frame_time == pytest.approx(0.05) for v in views)
 
 
+def test_traces_from_store_carries_the_stored_bleach_frames(qapp, tmp_path) -> None:
+    # #364: the trace panel marks each channel's first-bleach frame as the project's
+    # photobleach pass stores it. Before a pass the -1 sentinel reads as none; after it,
+    # each view carries the stored frames relative to its own frame_range start.
+    import h5py
+
+    from tether.gui.shell import traces_from_store
+
+    project, keys, *_ = _round_trip_store(tmp_path, n=3, t=12)
+    with h5py.File(project.path, "r+") as handle:
+        table = handle["molecules"]["table"][:]
+        table["bleach_frames"][:] = (-1, -1)
+        table["frame_range"][1] = (2, 12)
+        handle["molecules"]["table"][:] = table
+    assert all(view.bleach_frames is None for view in traces_from_store(project))
+
+    with h5py.File(project.path, "r+") as handle:
+        table = handle["molecules"]["table"][:]
+        table["bleach_frames"][0] = (7, 12)  # the acceptor never bleaches: the trace end
+        table["bleach_frames"][1] = (5, 9)  # absolute frames of a trace that starts at 2
+        table["bleach_frames"][2] = (13, 4)  # off the trace: not a stored pass, so none
+        handle["molecules"]["table"][:] = table
+    views = traces_from_store(project)
+
+    assert views[0].bleach_frames == (7, 12)
+    assert views[1].bleach_frames == (3, 7)
+    assert views[2].bleach_frames is None
+
+
 def test_traces_from_store_slices_each_molecule_to_its_frame_range(qapp, tmp_path) -> None:
     # In a project with movies of different length, /traces rows are zero-padded to
     # the longest movie and frame_range marks each molecule's own native extent. A
@@ -1186,23 +1215,10 @@ def test_real_curation_keys_persist_selected_label_and_survive_reopen(
     assert reopened.curation_label(keys[1]) == expected_label
 
 
-#: Every curation key whose command is deferred (#345): the key, and the feature its
-#: status line names. The grid becomes real in #364, which removes its row here. Jump is
-#: real since #357 (tests/test_shell_movie_panel.py), and the category and
-#: analysis-window keys write since #359 (tests/test_shell_curation_edits.py).
-_DEFERRED_KEYS = [
-    ("Key_G", "Grid toggle"),
-]
-
-
-@pytest.mark.parametrize(("key_name", "feature"), _DEFERRED_KEYS)
-def test_deferred_curation_keys_report_unavailable_and_write_nothing(
-    shell, qtbot, tmp_path, key_name, feature
-) -> None:
-    # #345: on a writable project with a molecule selected, a deferred command must
-    # say it is unavailable and must leave the .tether bytes exactly as they were.
-    # Before the fix Enter reported "Jump to movie spot" and G "Grid toggled",
-    # which read as done.
+def test_grid_key_toggles_the_trace_panel_grid_and_writes_nothing(shell, qtbot, tmp_path) -> None:
+    # #345 deferred G, and #364 makes it real: on a writable project with a molecule
+    # selected it shows or hides the trace panel's grid, says which, and leaves the
+    # .tether bytes exactly as they were (a view, never a write).
     import hashlib
 
     from pyqtgraph.Qt import QtCore
@@ -1212,16 +1228,26 @@ def test_deferred_curation_keys_report_unavailable_and_write_nothing(
     def digest() -> str:
         return hashlib.sha256(project.path.read_bytes()).hexdigest()
 
+    def grid_shown(plot) -> bool:
+        return bool(plot.ctrl.xGridCheck.isChecked() and plot.ctrl.yGridCheck.isChecked())
+
     project, keys, *_ = _round_trip_store(tmp_path, n=3, t=12)
     assert shell.load_project(project.path) is not None
     assert shell.curation_project is not None  # writable: the honest path is not read-only
     shell.molecule_list.setCurrentRow(1)
+    dock = shell.trace_dock
+    plots = (dock.intensity_plot, dock.fret_plot, dock.crosscorr_plot)
+    assert dock.grid_visible and all(grid_shown(plot) for plot in plots)
     before = digest()
 
-    qtbot.keyClick(shell.molecule_list, getattr(QtCore.Qt.Key, key_name))
+    qtbot.keyClick(shell.molecule_list, QtCore.Qt.Key.Key_G)
 
-    assert feature in shell.status_message
-    assert "unavailable" in shell.status_message
+    assert shell.status_message == "Grid hidden"
+    assert not dock.grid_visible and not any(grid_shown(plot) for plot in plots)
+    qtbot.keyClick(shell.molecule_list, QtCore.Qt.Key.Key_G)
+    assert shell.status_message == "Grid shown"
+    assert dock.grid_visible and all(grid_shown(plot) for plot in plots)
+    assert "unavailable" not in shell.status_message
     assert digest() == before
     assert read_labels(project.path).shape == (0,)
     assert project.curation_label(keys[1]) == 0

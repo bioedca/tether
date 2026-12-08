@@ -39,6 +39,22 @@ Under the plots, the [`reject_reason`][tether.gui.trace_dock.TraceDock.reject_re
 shows the reason of the shown molecule's reject and lets the curator choose another (#1496,
 [`tether.gui.reject_reason`][]).
 
+**Segmentation** (#364). The dock shades the frames outside the stored analysis window on both
+time-series panels, in a neutral grey ([`OUTSIDE_WINDOW_TEXT`][]), so the frames the analysis
+reads stand out from the pre-window and post-bleach frames, as tMAVEN's three alpha-graded
+segments do. A dotted line in each channel's colour marks that channel's first-bleach frame, as
+the project's photobleach pass stores it in ``/molecules.bleach_frames``
+([`TraceView.bleach_frames`][tether.gui.trace_dock.TraceView]). The calibration window keeps its
+own mark, a band in the acceptor colour.
+
+**Intensity display** (#364). A **Relative / Normalized / ND-Raw** switch above the plots chooses
+what the intensity panel draws ([`TraceView.intensity`][tether.gui.trace_dock.TraceView]):
+**ND-Raw**, the default, the trace's intensities in a.u. with their total; **Relative**, each
+channel's share of the frame's total, ``D / (D + A)`` and ``A / (D + A)``; **Normalized**, each
+channel min–max scaled over the analysis window, as tMAVEN's ``normalize_minmax_ind`` scales it.
+The FRET panel does not change with it. The **G** key shows or hides the grid
+([`TraceDock.toggle_grid`][]). Both are views: they write nothing to the project.
+
 **Lazy Qt import.** As in [`tether.gui.movie_panel`][], pyqtgraph and its Qt
 binding are imported lazily inside [`TraceDock.__init__`][], so importing this
 module (and using the Qt-free [`TraceView`][] value object) costs no Qt — the
@@ -74,9 +90,12 @@ __all__ = [
     "CALIBRATION_WINDOW_TEXT",
     "DEFAULT_CROSSCORR_MAX_LAG",
     "IDEALIZATION_HIDDEN_TEXT",
+    "INTENSITY_MODE_LABELS",
     "NO_CORRECTION_TEXT",
+    "OUTSIDE_WINDOW_TEXT",
     "UNREAD_STATE_TEXT",
     "Efficiency",
+    "IntensityMode",
     "TimeMode",
     "TraceDock",
     "TraceView",
@@ -86,6 +105,16 @@ __all__ = [
 TimeMode = Literal["seconds", "frames"]
 #: The FRET efficiency the FRET panel shows (#362): the two analysis modes of PRD §7.2.
 Efficiency = Literal["apparent", "corrected"]
+#: What the intensity panel draws (#364): the stored intensities, each channel's share of the
+#: total, or each channel min-max scaled over the analysis window.
+IntensityMode = Literal["relative", "normalized", "raw"]
+#: The switch's label for each intensity mode, in the order the switch lists them (#364). The
+#: names are tMAVEN's trace-plot modes (``tmaven/tmaven/trace_plot/multi_plot.py``).
+INTENSITY_MODE_LABELS: dict[IntensityMode, str] = {
+    "relative": "Relative",
+    "normalized": "Normalized",
+    "raw": "ND-Raw",
+}
 
 # --- familiar smFRET display conventions (PRD §7.3) --------------------------
 # The colours are named tokens of tether.gui.theme (donor green, acceptor red, FRET
@@ -116,6 +145,17 @@ NO_CORRECTION_TEXT = "No valid correction for this molecule: showing apparent E"
 IDEALIZATION_HIDDEN_TEXT = "Idealized path hidden: its states were fitted on apparent E"
 #: Why the corrected side is off before the dock is told a correction state (#362).
 UNREAD_STATE_TEXT = "corrected E needs an approved correction, and no correction state is known"
+
+#: What the grey shade on the time-series panels marks (#364).
+OUTSIDE_WINDOW_TEXT = "Outside the analysis window: frames the analysis does not read (grey shade)"
+_BLEACH_TEXT = "{channel} first-bleach frame, as the project's photobleach pass stored it"
+_INTENSITY_LABELS: dict[IntensityMode, tuple[str, str]] = {
+    "raw": ("Intensity", "a.u."),
+    "relative": ("Relative intensity", ""),
+    "normalized": ("Normalized intensity", ""),
+}
+_SHADE_ALPHA = 40  # opacity of the out-of-window shade (0-255)
+_GRID_ALPHA = 0.2
 
 _CROSSCORR_LABEL = "cross-correlation"
 _CROSSCORR_RANGE = (-1.0, 1.0)  # a Pearson-normalized curve lies in [-1, 1]
@@ -171,6 +211,12 @@ class TraceView:
         or when the trace holds the raw layer, on which corrected E is not defined.
         α must be finite and γ finite and above 0: a withheld factor is ``None`` here,
         never a NaN.
+    bleach_frames
+        Optional ``(donor, acceptor)`` first-bleach frames **into this trace** (#364), as the
+        project's photobleach pass stores them in ``/molecules.bleach_frames``
+        ([`compute_photobleach`][tether.project.photobleach.compute_photobleach]). Each is in
+        ``[0, n_frames]``; ``n_frames`` means the channel does not bleach within the trace.
+        ``None`` (the default) when no pass has run, which draws no bleach mark.
     """
 
     donor: np.ndarray
@@ -183,6 +229,7 @@ class TraceView:
     calibration_window: tuple[int, int] | None = None
     movie_id: str | None = None
     correction: tuple[float, float] | None = None
+    bleach_frames: tuple[int, int] | None = None
 
     def __post_init__(self) -> None:
         # Defensive copies (``np.array`` always copies), so the stored arrays never
@@ -224,6 +271,9 @@ class TraceView:
             object.__setattr__(self, "calibration_window", window)
         if self.correction is not None:
             object.__setattr__(self, "correction", _checked_correction(self.correction))
+        if self.bleach_frames is not None:
+            frames = _checked_bleach_frames(self.bleach_frames, int(donor.size))
+            object.__setattr__(self, "bleach_frames", frames)
 
     @property
     def n_frames(self) -> int:
@@ -251,6 +301,44 @@ class TraceView:
             return None
         alpha, gamma = self.correction
         return corrected_fret(self.donor, self.acceptor, alpha=alpha, gamma=gamma)
+
+    def intensity(self, mode: IntensityMode) -> tuple[np.ndarray, np.ndarray, np.ndarray | None]:
+        """Return ``(donor, acceptor, total)`` as the intensity panel draws them in ``mode``.
+
+        - ``"raw"`` (the switch's **ND-Raw**): the stored intensities and their total, in a.u.
+        - ``"relative"``: each channel's share of the frame's total, ``D / (D + A)`` and
+          ``A / (D + A)``, as tMAVEN's ``calc_relative`` forms them
+          (``tmaven/tmaven/maven.py``). ``NaN`` where the total is 0 or not finite, where
+          tMAVEN's ``+ 1e-300`` gives 0. ``total`` is ``None``: it would be 1 wherever it is
+          defined.
+        - ``"normalized"``: each channel min–max scaled over the analysis window,
+          ``(x − min) / (max − min)`` with ``min`` and ``max`` of its finite frames inside
+          [`analysis_window`][] (the whole trace without one), as tMAVEN's
+          ``normalize_minmax_ind`` scales a trace between its pre-truncation and photobleach
+          frames (``tmaven/tmaven/controllers/normalize.py``). Frames outside the window are
+          scaled the same way, so they can leave ``[0, 1]``. A channel that is flat or has no
+          finite frame in the window is ``NaN``, where tMAVEN's ``+ 1e-300`` divides by almost
+          nothing. ``total`` is ``None``: the scaled channels do not add up to one.
+
+        Raises `ValueError` for any other ``mode``.
+        """
+        if mode == "raw":
+            return self.donor, self.acceptor, self.total
+        if mode == "relative":
+            total = self.total
+            valid = np.isfinite(total) & (total != 0.0)
+            safe = np.where(valid, total, 1.0)
+            donor = np.where(valid, self.donor / safe, np.nan)
+            acceptor = np.where(valid, self.acceptor / safe, np.nan)
+            return donor, acceptor, None
+        if mode == "normalized":
+            start, stop = self.analysis_window or (0, self.n_frames)
+            return (
+                _minmax_scaled(self.donor, start, stop),
+                _minmax_scaled(self.acceptor, start, stop),
+                None,
+            )
+        raise ValueError(f"mode must be one of {sorted(INTENSITY_MODE_LABELS)}, got {mode!r}")
 
     def time_axis(self, mode: TimeMode) -> np.ndarray:
         """Return the x-axis for ``mode``: frame index, or seconds if available.
@@ -284,6 +372,41 @@ def _checked_window(
             f"{name} must satisfy 0 <= start < stop <= {n_frames}, got ({start}, {stop})"
         )
     return start, stop
+
+
+def _checked_bleach_frames(frames: object, n_frames: int) -> tuple[int, int]:
+    """Return ``frames`` as a ``(donor, acceptor)`` int pair inside ``[0, n_frames]``.
+
+    Raises [`ValueError`][] unless it is two integers in ``[0, n_frames]``; ``n_frames``
+    is a channel that does not bleach within the trace.
+    """
+    try:
+        donor, acceptor = frames  # type: ignore[misc]
+    except (TypeError, ValueError):
+        raise ValueError(
+            f"bleach_frames must be a (donor, acceptor) pair, got {frames!r}"
+        ) from None
+    for value in (donor, acceptor):
+        if isinstance(value, bool) or not isinstance(value, int | np.integer):
+            raise ValueError(f"bleach_frames must be integers, got {frames!r}")
+        if not 0 <= int(value) <= n_frames:
+            raise ValueError(f"bleach_frames must lie in [0, {n_frames}], got {frames!r}")
+    return int(donor), int(acceptor)
+
+
+def _minmax_scaled(values: np.ndarray, start: int, stop: int) -> np.ndarray:
+    """``values`` scaled so their finite frames in ``[start, stop)`` span ``[0, 1]``.
+
+    ``NaN`` everywhere when that span has no finite frame or is flat (#364).
+    """
+    inside = values[start:stop]
+    finite = inside[np.isfinite(inside)]
+    if finite.size == 0:
+        return np.full(values.shape, np.nan)
+    lo, hi = float(finite.min()), float(finite.max())
+    if not hi > lo:
+        return np.full(values.shape, np.nan)
+    return (values - lo) / (hi - lo)
 
 
 def _checked_correction(correction: object) -> tuple[float, float]:
@@ -326,6 +449,18 @@ def _marginal_histogram(
     return counts, centers, width
 
 
+def _shared_range(*arrays: np.ndarray) -> tuple[float | None, float | None]:
+    """The finite ``(min, max)`` over ``arrays``, for marginals on shared bins (#364).
+
+    ``(None, None)`` when no value is finite or all are equal, which lets
+    [`_marginal_histogram`][] choose its own range.
+    """
+    finite = np.concatenate([a[np.isfinite(a)] for a in arrays])
+    if finite.size == 0 or not float(finite.max()) > float(finite.min()):
+        return None, None
+    return float(finite.min()), float(finite.max())
+
+
 def _step_edges(centers: np.ndarray, step: float) -> np.ndarray:
     """``n`` frame x-positions → ``n + 1`` edges centred on each (for ``stepMode="center"``).
 
@@ -357,7 +492,8 @@ class TraceDock:
     Above the plots sit two checkboxes: **Time axis in seconds** and **Corrected E**, the
     apparent/corrected toggle (#362). The second is off until [`set_corrected_refusal`][]
     says the corrected view is available; [`gate_efficiency`][] hands it to the shell's
-    requirement gate instead.
+    requirement gate instead. Beside them, the **Intensity** switch chooses the intensity
+    panel's display, **Relative**, **Normalized** or **ND-Raw** ([`set_intensity_mode`][], #364).
 
     Layout is a three-row pyqtgraph grid. The intensity time-series (top-left) sits
     over the FRET time-series (middle-left, x-linked), each with its marginal
@@ -424,6 +560,9 @@ class TraceDock:
         self._corrected_refusal: str | None = UNREAD_STATE_TEXT
         self._efficiency_callbacks: list[Callable[[Efficiency], object]] = []
         self._efficiency_gate: Any | None = None
+        # What the intensity panel draws, and whether the plots show their grid (#364).
+        self._intensity_mode: IntensityMode = "raw"
+        self._grid = True
 
         # Container = the checkbox toggles above the plot grid.
         self._widget = QtWidgets.QWidget()
@@ -446,6 +585,24 @@ class TraceDock:
         self._efficiency_checkbox.setFocusPolicy(QtCore.Qt.FocusPolicy.NoFocus)
         self._efficiency_checkbox.toggled.connect(self._on_efficiency_checkbox_toggled)
         toggles.addWidget(self._efficiency_checkbox)
+        # The intensity display switch (#364). Like the Corrected E box it takes no keyboard
+        # focus, so Space and the arrow keys stay curation keys; a click opens its list.
+        mode_label = QtWidgets.QLabel("Intensity:")
+        self._intensity_combo = QtWidgets.QComboBox()
+        self._intensity_combo.setObjectName("trace-intensity-mode")
+        for mode, label in INTENSITY_MODE_LABELS.items():
+            self._intensity_combo.addItem(label, mode)
+        self._intensity_combo.setCurrentIndex(self._intensity_combo.findData(self._intensity_mode))
+        self._intensity_combo.setFocusPolicy(QtCore.Qt.FocusPolicy.NoFocus)
+        self._intensity_combo.setToolTip(
+            "What the intensity panel draws: each channel's share of the total (Relative), "
+            "each channel scaled to 0-1 over the analysis window (Normalized), or the "
+            "intensities (ND-Raw)"
+        )
+        mode_label.setBuddy(self._intensity_combo)
+        self._intensity_combo.currentIndexChanged.connect(self._on_intensity_combo_changed)
+        toggles.addWidget(mode_label)
+        toggles.addWidget(self._intensity_combo)
         toggles.addStretch(1)
         vbox.addLayout(toggles)
 
@@ -466,7 +623,6 @@ class TraceDock:
         # would relabel the axis "k a.u." and silently rescale the shown values.
         self._intensity_plot.getAxis("left").enableAutoSIPrefix(False)
         self._intensity_plot.addLegend(offset=(-10, 10))
-        self._intensity_plot.showGrid(x=True, y=True, alpha=0.2)
         self._intensity_plot.getAxis("bottom").setStyle(showValues=False)  # shared axis below
 
         self._intensity_hist = self._graphics.addPlot(row=0, col=1)
@@ -478,7 +634,6 @@ class TraceDock:
         self._fret_plot = self._graphics.addPlot(row=1, col=0)
         self._fret_plot.setLabel("left", _FRET_LABEL)
         self._fret_plot.setLabel("bottom", "Time", units="s")
-        self._fret_plot.showGrid(x=True, y=True, alpha=0.2)
         self._fret_plot.setXLink(self._intensity_plot)
         # Default view is exactly 0-1 (PRD §7.3), with no stray pyqtgraph margin.
         self._fret_plot.setYRange(*_FRET_RANGE, padding=0)
@@ -504,7 +659,6 @@ class TraceDock:
         # Deliberately not x-linked: the axis is a lag centred on 0, not a time.
         self._crosscorr_plot = self._graphics.addPlot(row=2, col=0)
         self._crosscorr_plot.setLabel("left", _CROSSCORR_LABEL)
-        self._crosscorr_plot.showGrid(x=True, y=True, alpha=0.2)
         self._crosscorr_plot.setYRange(*_CROSSCORR_RANGE, padding=0)
         self._crosscorr_plot.enableAutoRange(axis="y", enable=False)
         self._crosscorr_zero = pg.InfiniteLine(pos=0.0, angle=0, movable=False)
@@ -554,6 +708,29 @@ class TraceDock:
         self._intensity_plot.addItem(self._calibration_band, ignoreBounds=True)
         self._calibration_band.setVisible(False)
         self._calibration: tuple[int, int] | None = None
+        # The segmentation (#364): a grey shade before and after the analysis window on both
+        # time-series panels, under the calibration band, and a dotted line at each
+        # channel's stored first-bleach frame on the intensity panel.
+        self._outside_shades: tuple[tuple[Any, Any], ...] = tuple(
+            (pg.LinearRegionItem(movable=False), pg.LinearRegionItem(movable=False))
+            for _ in range(2)
+        )
+        for plot, pair in zip(
+            (self._intensity_plot, self._fret_plot), self._outside_shades, strict=True
+        ):
+            for shade in pair:
+                shade.setZValue(-20)
+                shade.setToolTip(OUTSIDE_WINDOW_TEXT)
+                plot.addItem(shade, ignoreBounds=True)
+                shade.setVisible(False)
+        self._bleach_lines = (
+            pg.InfiniteLine(pos=0.0, angle=90, movable=False),
+            pg.InfiniteLine(pos=0.0, angle=90, movable=False),
+        )
+        for line, channel in zip(self._bleach_lines, ("Donor", "Acceptor"), strict=True):
+            self._intensity_plot.addItem(line, ignoreBounds=True)
+            line.setVisible(False)
+            line.setToolTip(_BLEACH_TEXT.format(channel=channel))
         # The frame cursor (#366): one draggable line on each time-series panel, both
         # at the centre of the cursor frame. Dragging either moves both, snaps to a
         # whole frame, and tells the frame-cursor callbacks (the movie panel follows).
@@ -574,9 +751,14 @@ class TraceDock:
         self._crosscorr_curve = self._crosscorr_plot.plot([], [])
         self._set_crosscorr_axis_label()
 
-        # Marginal-histogram bar items (created lazily; replaced on each update).
+        # Marginal-histogram bar items (created lazily; replaced on each update). The
+        # intensity marginal is the total in ND-Raw, and the donor beside the acceptor
+        # (_acceptor_bars) in the Relative and Normalized modes (#364).
         self._intensity_bars: Any | None = None
+        self._acceptor_bars: Any | None = None
         self._fret_bars: Any | None = None
+        self._apply_grid()
+        self._apply_intensity_labels()
 
         self._theme = theme.current()
         self.apply_theme(self._theme)
@@ -605,22 +787,43 @@ class TraceDock:
         band = pg.mkColor(active.trace("acceptor"))
         band.setAlpha(40)
         self._calibration_band.setBrush(pg.mkBrush(band))
+        shade = pg.mkBrush(theme.rgba(active.color("plot-axis"), _SHADE_ALPHA))
+        for pair in self._outside_shades:
+            for item in pair:
+                item.setBrush(shade)
+        dotted = self._dot_line()
+        for line, token in zip(self._bleach_lines, ("donor", "acceptor"), strict=True):
+            line.setPen(pg.mkPen(active.trace(token), width=1.5, style=dotted))
         cursor = pg.mkPen(active.color("text"), width=1.5)
         for line in self._cursor_lines:
             line.setPen(cursor)
         self._crosscorr_text.setColor(active.color("text"))
         self._set_fret_note(self._fret_note_text)
-        for bars in (self._intensity_bars, self._fret_bars):
-            if bars is not None:
-                bars.setOpts(brush=self._bar_brush())
+        if self._fret_bars is not None:
+            self._fret_bars.setOpts(brush=self._bar_brush())
+        if self._intensity_bars is not None:
+            self._intensity_bars.setOpts(brush=self._intensity_bar_brush())
+        if self._acceptor_bars is not None:
+            self._acceptor_bars.setOpts(brush=self._bar_brush("acceptor"))
 
     def _dash_line(self) -> Any:
         from pyqtgraph.Qt import QtCore
 
         return QtCore.Qt.PenStyle.DashLine
 
-    def _bar_brush(self) -> tuple[int, int, int, int]:
-        return theme.rgba(self._theme.color("plot-axis"), _MARGINAL_ALPHA)
+    def _dot_line(self) -> Any:
+        from pyqtgraph.Qt import QtCore
+
+        return QtCore.Qt.PenStyle.DotLine
+
+    def _bar_brush(self, token: str | None = None) -> tuple[int, int, int, int]:
+        """The marginal bars' brush: neutral, or a channel's trace colour (``token``)."""
+        colour = self._theme.color("plot-axis") if token is None else self._theme.trace(token)
+        return theme.rgba(colour, _MARGINAL_ALPHA)
+
+    def _intensity_bar_brush(self) -> tuple[int, int, int, int]:
+        """The total's neutral brush in ND-Raw, the donor colour in the other modes (#364)."""
+        return self._bar_brush(None if self._intensity_mode == "raw" else "donor")
 
     # --- accessors -----------------------------------------------------------
 
@@ -652,6 +855,66 @@ class TraceDock:
         view is not available ([`corrected_refusal`][]).
         """
         return self._efficiency_checkbox
+
+    @property
+    def intensity_mode_combo(self) -> QtWidgets.QComboBox:
+        """The **Intensity** switch: Relative, Normalized or ND-Raw (#364)."""
+        return self._intensity_combo
+
+    @property
+    def intensity_mode(self) -> IntensityMode:
+        """What the intensity panel draws: ``"relative"``, ``"normalized"`` or ``"raw"`` (#364)."""
+        return self._intensity_mode
+
+    @property
+    def grid_visible(self) -> bool:
+        """Whether the three plots show their grid (the **G** key toggles it, #364)."""
+        return self._grid
+
+    @property
+    def outside_window(self) -> tuple[tuple[int, int], ...]:
+        """The shaded frame ranges outside the analysis window, as trace-relative ``[start, stop)``.
+
+        ``()`` with no trace, no known window, or a window over the whole trace (#364). Each
+        range is shaded on the intensity and the FRET panel.
+        """
+        trace, window = self._trace, self._window
+        if trace is None or window is None:
+            return ()
+        ranges = ((0, window[0]), (window[1], trace.n_frames))
+        return tuple((start, stop) for start, stop in ranges if start < stop)
+
+    @property
+    def outside_window_shades(self) -> tuple[tuple[pg.LinearRegionItem, pg.LinearRegionItem], ...]:
+        """The shades before and after the window, on the intensity then the FRET panel."""
+        return self._outside_shades
+
+    @property
+    def bleach_marks(self) -> tuple[int | None, int | None]:
+        """The marked ``(donor, acceptor)`` first-bleach frames, trace-relative (#364).
+
+        A channel is ``None`` with no trace, with no stored bleach frames, or when it does not
+        bleach within the trace (its stored frame is the trace end).
+        """
+        trace = self._trace
+        if trace is None or trace.bleach_frames is None:
+            return (None, None)
+        donor, acceptor = (f if f < trace.n_frames else None for f in trace.bleach_frames)
+        return donor, acceptor
+
+    @property
+    def bleach_lines(self) -> tuple[pg.InfiniteLine, pg.InfiniteLine]:
+        """The intensity panel's dotted donor and acceptor first-bleach lines."""
+        return self._bleach_lines
+
+    @property
+    def displayed_intensity(self) -> tuple[np.ndarray, np.ndarray, np.ndarray | None] | None:
+        """``(donor, acceptor, total)`` as the intensity panel draws them, or ``None`` (#364).
+
+        [`TraceView.intensity`][tether.gui.trace_dock.TraceView] in [`intensity_mode`][];
+        ``total`` is ``None`` outside ND-Raw, where no total curve is drawn.
+        """
+        return None if self._trace is None else self._trace.intensity(self._intensity_mode)
 
     @property
     def intensity_plot(self) -> pg.PlotItem:
@@ -729,8 +992,18 @@ class TraceDock:
 
     @property
     def total_curve(self) -> pg.PlotDataItem:
-        """The grey total-intensity (donor + acceptor) curve (a.u.) in the intensity panel."""
+        """The grey total-intensity (donor + acceptor) curve (a.u.), hidden outside ND-Raw."""
         return self._total_curve
+
+    @property
+    def acceptor_histogram_bars(self) -> pg.BarGraphItem | None:
+        """The acceptor's marginal bars, drawn beside the donor's outside ND-Raw (#364)."""
+        return self._acceptor_bars
+
+    @property
+    def intensity_histogram_bars(self) -> pg.BarGraphItem | None:
+        """The intensity marginal's bars: the total in ND-Raw, else the donor (#364)."""
+        return self._intensity_bars
 
     @property
     def fret_curve(self) -> pg.PlotDataItem:
@@ -929,6 +1202,35 @@ class TraceDock:
         if self._trace is not None:
             self._render()
 
+    def set_intensity_mode(self, mode: IntensityMode) -> None:
+        """Choose what the intensity panel draws and re-render (#364).
+
+        ``"relative"``, ``"normalized"`` or ``"raw"``, as
+        [`TraceView.intensity`][tether.gui.trace_dock.TraceView] computes them. The switch
+        follows. The y-axis label and unit say which, and the axis ranges itself again on the
+        new values. Raises `ValueError` for any other value.
+        """
+        if mode not in INTENSITY_MODE_LABELS:
+            raise ValueError(f"mode must be one of {sorted(INTENSITY_MODE_LABELS)}, got {mode!r}")
+        self._intensity_mode = mode
+        blocker = self._intensity_combo.blockSignals(True)
+        self._intensity_combo.setCurrentIndex(self._intensity_combo.findData(mode))
+        self._intensity_combo.blockSignals(blocker)
+        self._apply_intensity_labels()
+        self._intensity_plot.enableAutoRange(axis="y", enable=True)
+        if self._trace is not None:
+            self._render()
+
+    def set_grid(self, visible: bool) -> None:
+        """Show or hide the grid of the intensity, FRET and cross-correlation plots (#364)."""
+        self._grid = bool(visible)
+        self._apply_grid()
+
+    def toggle_grid(self) -> bool:
+        """Flip the grid (the **G** key, #364) and return whether it now shows."""
+        self.set_grid(not self._grid)
+        return self._grid
+
     def set_efficiency(self, efficiency: Efficiency) -> None:
         """Choose the side of the apparent/corrected toggle and re-render (#362).
 
@@ -1009,15 +1311,16 @@ class TraceDock:
 
         ``window`` is trace-relative ``(start, stop)``, as
         [`TraceView.analysis_window`][tether.gui.trace_dock.TraceView]; ``None`` shows
-        the whole trace. The bound lines move and the idealization overlay is redrawn
-        inside the new bounds, so the window on screen is the stored one. Raises if no
-        trace is shown or the window does not fit it.
+        the whole trace. The bound lines and the shade move, the idealization overlay is
+        redrawn inside the new bounds, and the shown trace takes the new window, so the
+        **Normalized** intensities scale over it (#364): the window on screen is the stored
+        one. Raises if no trace is shown or the window does not fit it.
         """
         if self._trace is None:
             raise RuntimeError("set_trace before its analysis window")
         self._window = None if window is None else _checked_window(window, self._trace.n_frames)
-        self._render_window()
-        self._render_idealization()
+        self._trace = replace(self._trace, analysis_window=self._window)
+        self._render()
 
     def clear(self) -> None:
         """Remove the current trace and blank every curve/histogram and the reason row."""
@@ -1027,8 +1330,11 @@ class TraceDock:
         self._window = None
         self._calibration = None
         self._cursor_frame = None
-        for line in (*self._window_lines, *self._cursor_lines):
+        for line in (*self._window_lines, *self._cursor_lines, *self._bleach_lines):
             line.setVisible(False)
+        for pair in self._outside_shades:
+            for shade in pair:
+                shade.setVisible(False)
         self._calibration_band.setVisible(False)
         for curve in (self._donor_curve, self._acceptor_curve, self._total_curve, self._fret_curve):
             curve.setData([], [])
@@ -1078,6 +1384,19 @@ class TraceDock:
     def _on_time_checkbox_toggled(self, checked: bool) -> None:
         self.set_time_mode("seconds" if checked else "frames")
 
+    def _on_intensity_combo_changed(self, index: int) -> None:
+        mode = self._intensity_combo.itemData(index)
+        if mode in INTENSITY_MODE_LABELS and mode != self._intensity_mode:
+            self.set_intensity_mode(mode)
+
+    def _apply_grid(self) -> None:
+        for plot in (self._intensity_plot, self._fret_plot, self._crosscorr_plot):
+            plot.showGrid(x=self._grid, y=self._grid, alpha=_GRID_ALPHA)
+
+    def _apply_intensity_labels(self) -> None:
+        label, units = _INTENSITY_LABELS[self._intensity_mode]
+        self._intensity_plot.setLabel("left", label, units=units)
+
     def _on_efficiency_checkbox_toggled(self, checked: bool) -> None:
         efficiency: Efficiency = "corrected" if checked else "apparent"
         if efficiency == self._efficiency:
@@ -1124,9 +1443,16 @@ class TraceDock:
         mode = self.time_mode
         x = trace.time_axis(mode)
 
-        self._donor_curve.setData(x, trace.donor)
-        self._acceptor_curve.setData(x, trace.acceptor)
-        self._total_curve.setData(x, trace.total)
+        # The intensity panel in the chosen mode (#364): one set of arrays for the curves
+        # and the marginal, so the two never disagree.
+        donor, acceptor, total = trace.intensity(self._intensity_mode)
+        self._donor_curve.setData(x, donor, connect="finite")
+        self._acceptor_curve.setData(x, acceptor, connect="finite")
+        if total is None:
+            self._total_curve.setData([], [])
+        else:
+            self._total_curve.setData(x, total, connect="finite")
+        self._total_curve.setVisible(total is not None)
         # One array for the curve and its marginal, so the two never disagree (#362).
         efficiency = self._displayed(trace)
         self._fret_curve.setData(x, efficiency, connect="finite")
@@ -1142,19 +1468,54 @@ class TraceDock:
         f_counts, f_centers, f_width = _marginal_histogram(
             efficiency, _FRET_RANGE[0], _FRET_RANGE[1], _N_HIST_BINS
         )
-        i_counts, i_centers, i_width = _marginal_histogram(trace.total, None, None, _N_HIST_BINS)
         self._fret_bars = self._draw_bars(
-            self._fret_hist, self._fret_bars, f_counts, f_centers, f_width
+            self._fret_hist, self._fret_bars, f_counts, f_centers, f_width, self._bar_brush()
         )
-        self._intensity_bars = self._draw_bars(
-            self._intensity_hist, self._intensity_bars, i_counts, i_centers, i_width
-        )
+        self._render_intensity_marginal(donor, acceptor, total)
         # Re-lay the idealization overlay and the window bounds on the (possibly new)
         # x-axis so a seconds/frame-index toggle moves them with the FRET curve.
         self._render_window()
         self._render_cursor()
         self._render_idealization()
         self._render_crosscorr()
+
+    def _render_intensity_marginal(
+        self, donor: np.ndarray, acceptor: np.ndarray, total: np.ndarray | None
+    ) -> None:
+        """Histogram the total in ND-Raw, or the donor and acceptor on shared bins (#364)."""
+        if total is not None:
+            counts, centers, width = _marginal_histogram(total, None, None, _N_HIST_BINS)
+            self._intensity_bars = self._draw_bars(
+                self._intensity_hist,
+                self._intensity_bars,
+                counts,
+                centers,
+                width,
+                self._intensity_bar_brush(),
+            )
+            if self._acceptor_bars is not None:
+                self._intensity_hist.removeItem(self._acceptor_bars)
+                self._acceptor_bars = None
+            return
+        lo, hi = _shared_range(donor, acceptor)
+        d_counts, d_centers, d_width = _marginal_histogram(donor, lo, hi, _N_HIST_BINS)
+        a_counts, a_centers, a_width = _marginal_histogram(acceptor, lo, hi, _N_HIST_BINS)
+        self._intensity_bars = self._draw_bars(
+            self._intensity_hist,
+            self._intensity_bars,
+            d_counts,
+            d_centers,
+            d_width,
+            self._intensity_bar_brush(),
+        )
+        self._acceptor_bars = self._draw_bars(
+            self._intensity_hist,
+            self._acceptor_bars,
+            a_counts,
+            a_centers,
+            a_width,
+            self._bar_brush("acceptor"),
+        )
 
     def _render_cursor(self) -> None:
         """Place both cursor lines at the centre of the cursor frame, or hide them."""
@@ -1201,11 +1562,34 @@ class TraceDock:
                 ((calibration[0] - 0.5) * step, (calibration[1] - 0.5) * step)
             )
             self._calibration_band.setVisible(True)
+        self._render_segments(step)
         if window is None or self._trace is None:
             for line in self._window_lines:
                 line.setVisible(False)
             return
         for line, frame in zip(self._window_lines, window, strict=True):
+            line.setPos((frame - 0.5) * step)
+            line.setVisible(True)
+
+    def _render_segments(self, step: float) -> None:
+        """Shade the frames outside the window and mark the stored bleach frames (#364).
+
+        Each shade spans whole frames, from the edge before its first frame to the edge
+        after its last, the edges the window's bound lines sit on.
+        """
+        before_after = {start == 0: (start, stop) for start, stop in self.outside_window}
+        for pair in self._outside_shades:
+            for shade, is_before in zip(pair, (True, False), strict=True):
+                frames = before_after.get(is_before)
+                if frames is None:
+                    shade.setVisible(False)
+                    continue
+                shade.setRegion(((frames[0] - 0.5) * step, (frames[1] - 0.5) * step))
+                shade.setVisible(True)
+        for line, frame in zip(self._bleach_lines, self.bleach_marks, strict=True):
+            if frame is None:
+                line.setVisible(False)
+                continue
             line.setPos((frame - 0.5) * step)
             line.setVisible(True)
 
@@ -1305,7 +1689,13 @@ class TraceDock:
         self._idealization_curve.setVisible(True)
 
     def _draw_bars(
-        self, plot: Any, existing: Any, counts: np.ndarray, centers: np.ndarray, width: float
+        self,
+        plot: Any,
+        existing: Any,
+        counts: np.ndarray,
+        centers: np.ndarray,
+        width: float,
+        brush: tuple[int, int, int, int],
     ) -> Any:
         """Update ``existing`` horizontal bars on ``plot`` in place, or create them.
 
@@ -1314,10 +1704,10 @@ class TraceDock:
         the dock is stepped through many molecules quickly.
         """
         if existing is not None:
-            existing.setOpts(x0=0.0, width=counts, y=centers, height=width * 0.9)
+            existing.setOpts(x0=0.0, width=counts, y=centers, height=width * 0.9, brush=brush)
             return existing
         bars = self._pg.BarGraphItem(
-            x0=0.0, width=counts, y=centers, height=width * 0.9, brush=self._bar_brush()
+            x0=0.0, width=counts, y=centers, height=width * 0.9, brush=brush
         )
         plot.addItem(bars)
         return bars
@@ -1326,6 +1716,7 @@ class TraceDock:
         for plot, attr in (
             (self._fret_hist, "_fret_bars"),
             (self._intensity_hist, "_intensity_bars"),
+            (self._intensity_hist, "_acceptor_bars"),
         ):
             bars = getattr(self, attr)
             if bars is not None:
