@@ -169,10 +169,7 @@ def run(request: FinishReviewRequest) -> FinishReviewResult:
         project = Project.open(request.project)
     except (OSError, ValueError) as exc:
         raise RequestRefused(f"cannot open {request.project}: {exc}") from exc
-    try:
-        refusal = finish_review_refusal(project.path)
-    except (OSError, ValueError, KeyError) as exc:
-        raise RequestRefused(f"cannot read {request.project}: {exc}") from exc
+    refusal = finish_review_refusal(project.path)
     if refusal is not None:
         raise RequestRefused(f"the review cannot be finished: {refusal}")
     try:

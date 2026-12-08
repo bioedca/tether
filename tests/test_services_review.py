@@ -125,3 +125,43 @@ def test_a_recipe_step_finishes_the_review_with_its_policy(tmp_path: Path) -> No
     assert not result.failed, result
     snapshot = rs.review_snapshot_in_force(path)
     assert snapshot is not None and snapshot.finished_by == cs.Actor.policy(policy)
+
+
+def test_a_blank_person_is_refused(tmp_path: Path) -> None:
+    path = _unlocked(tmp_path)
+    with pytest.raises(RequestRefused, match="who finished it"):
+        run(FinishReviewRequest(project=str(path), by="  "))
+    assert rs.read_review_snapshots(path) == []
+
+
+def test_a_project_another_writer_holds_fails_with_nothing_written(tmp_path: Path) -> None:
+    from tether.project.core import Project
+    from tether.project.lock import LockIdentity
+    from tether.services import CommandFailed
+
+    path = _unlocked(tmp_path)
+    other = Project(path, identity=LockIdentity("other-host", "someone", 4242))
+    other.acquire_lock()
+    try:
+        with pytest.raises(CommandFailed, match="cannot take the lock"):
+            run(FinishReviewRequest(project=str(path)))
+    finally:
+        other.release_lock()
+    assert rs.read_review_snapshots(path) == []
+
+
+def test_the_application_call_refuses_and_fails_before_any_write(tmp_path: Path) -> None:
+    from tether.services import CommandFailed
+
+    project = corrected_review_project(tmp_path)
+    try:
+        project.release_lock()
+        with pytest.raises(CommandFailed):  # the lock is not this writer's
+            service.finish_corrected_review(project)
+        project.acquire_lock()
+        service.finish_corrected_review(project)
+        with pytest.raises(RequestRefused, match="ANALYSIS_READY"):
+            service.finish_corrected_review(project)
+        assert len(rs.read_review_snapshots(project.path)) == 1
+    finally:
+        project.release_lock()
