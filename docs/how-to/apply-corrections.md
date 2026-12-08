@@ -279,6 +279,8 @@ start of the application shows apparent E.
 - A molecule with no valid α and γ is never drawn in corrected E. The trace panel shows its
   apparent E, with a note on the FRET plot. The histogram leaves it out and says how many.
 - In corrected E the trace panel hides the idealized path. Its states were fitted on apparent E.
+- A histogram figure exported with `export_figure` names its E on its axis and as `efficiency`
+  in its provenance file.
 - Before the approval, and in CALIBRATION_STALE, the checkbox is off. Its tooltip gives the
   correction state.
 - If Tether cannot read the stored α and γ again, the trace panel's checkbox stays off. Its
@@ -292,6 +294,9 @@ that. Corrected E is not linear in apparent E. So the factors applied to `mean_a
 `median_apparent_e` or a state mean do not give the corrected mean.
 [Reading the exports elsewhere](../reference/exports.md#reading-the-exports-elsewhere) gives the
 formula.
+
+Before you report a figure, check which E it shows, and use the same word in your Methods.
+[Which E a figure used](../reproducibility.md#which-e-a-figure-used) says how to check.
 
 The Analyze section of the application shows a warning above each plot of apparent E. You
 cannot hide the warning for good. Its **Go to corrections** button opens Curate and correct.

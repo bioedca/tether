@@ -204,8 +204,8 @@ withheld with it. The counts below are the sums over the conditions.
 > **Do not report the stored γ as applied to a value.** Storing γ is all that the pass does.
 > Tether applies γ only where you select **Corrected E** under an approved correction: the
 > trace panel, the FRET-efficiency histogram and that histogram's plot export. Every other E
-> value stays apparent E (see the warning under
-> [A sample Methods paragraph](#a-sample-methods-paragraph)).
+> value stays apparent E. [Which E a view or a figure shows](#which-e-a-view-or-a-figure-shows)
+> lists each place and how its mode is recorded.
 
 > **Check a γ whose `few_clean_steps` is `True`, report it with that caveat, or enter a factor
 > measured another way.** The flag does not change the stored γ. It is not proof that the γ is
@@ -390,6 +390,8 @@ Some steps leave no version or parameter stamp in the project, and one leaves on
 - In a project written before ADR-0117, extraction is stamped once, for the first movie. Such a
   project has no `/settings/extraction/movies`, so the settings and the release that extracted a
   later movie are not recorded.
+- The **Corrected E** choice in the application. Only the axis of the trace panel or of the
+  histogram says which E it shows, so a screenshot keeps only that axis.
 
 For those, keep your own note of the version and settings. See
 [Citing Tether](citing.md#reporting-a-tether-analysis) for what to quote.
@@ -432,6 +434,35 @@ it in the PDF, SVG and PNG metadata. The printed footer is there only with the d
 still writes the provenance file and the embedded metadata. A figure that is rendered and exported
 again at the same pinned time gives byte-identical files in all three formats. The
 [exports reference](reference/exports.md#provenance-file) lists the parameters of each export.
+
+### Which E a view or a figure shows
+
+Tether stores α and γ on each molecule. It applies them in three places only, and only when you
+choose corrected E there. In the application you choose it with the **Corrected E** box, which is
+off until the correction is approved. In Python you pass `efficiency="corrected"`. Everything
+else holds apparent E.
+
+| Where | What it shows when you choose corrected E | How the E is recorded |
+|---|---|---|
+| The trace panel, on Curate and correct | Corrected E of each molecule with a valid α and γ. A molecule without them stays on apparent E, with a note on the FRET plot. | The FRET axis reads `corrected E` or `apparent E`. Nothing is written to the project or to a file. |
+| FRET-efficiency histogram (A1), and FRET-efficiency histogram with bootstrap band (A1), on Analyze | Corrected E of each molecule with a valid α and γ. The other molecules are left out, and the plot says how many. | The x-axis reads *Corrected FRET efficiency E* or *Apparent FRET efficiency E*. Nothing is written. |
+| A figure of one of those two histograms, exported with `export_figure` | The E of the histogram that it draws. | The axis, as on Analyze. In the provenance file, `efficiency` (`apparent` or `corrected`) and `n_uncorrected` in each record of `parameters.series` (note 1). With `data_csv=True`, the unit of the E columns names the E. |
+| Every other plot on Analyze | Apparent E, where the plot draws E at all. | Each axis of E says apparent E, and a warning above each such plot says the same. |
+| The idealization and its state means | Apparent E, the E that the model was fitted on. | The sample paragraph below says so. |
+| The molecule-table CSV | Apparent E in `mean_apparent_e` and `median_apparent_e`. α and γ are in their own columns, `alpha` and `gamma`. | The column names. |
+| The Deep-LASI `.txt` and the subset `.tether` | Intensities, not E. The subset also carries the idealization models, fitted on apparent E. | — |
+| The commands of `tether` | Apparent E. | The [apparent-E warning](cli.md#the-apparent-e-warning) on stderr. |
+
+**Notes**
+
+1. For the histogram with the bootstrap band, the two keys are one level down, under
+   `parameters.series[i].parameters.histogram`. A record exists for each series of a figure
+   drawn from a list of series, as the Analyze page draws it. A figure drawn from one bare
+   histogram has no `parameters.series`. Its axis and its data table are then the only record.
+
+In Python, `population_apparent_e_histogram(efficiency="corrected")` and
+`tether.fret.efficiency.corrected_fret` compute corrected E without a check of the correction
+state. Only the application checks that the correction is approved.
 
 ## How to read it back
 
@@ -766,12 +797,15 @@ the `gamma` column of the molecule-table CSV exported from the same project. Put
 values, and remove what you did not run. The citations are the ones that
 [Citing Tether](citing.md) gives for each step.
 
-> **Report every E value from Tether as apparent E, unless its axis says corrected E.**
-> Tether applies the stored α and γ only where you select **Corrected E** after the correction
-> is approved. That is the trace panel and the FRET-efficiency histogram, whose axis and figure
-> then read *corrected E*. The other analysis functions, the E summary of the molecule-table CSV
-> and the hidden Markov model all use apparent E. To report corrected E from them, compute it
-> yourself, and say so. The
+> **Write *corrected* in your Methods only for a figure made in corrected E, and *apparent* only
+> for one made in apparent E.** Read the mode of each figure before you describe it
+> ([Which E a figure used](#which-e-a-figure-used)).
+>
+> Report every other E value from Tether as apparent E. Tether applies the stored α and γ only
+> where you choose corrected E: the trace panel, the FRET-efficiency histogram and that
+> histogram's plot export. The other analysis
+> functions, the E summary of the molecule-table CSV and the hidden Markov model all use
+> apparent E. To report corrected E from them, compute it yourself, and say so. The
 > [exports reference](reference/exports.md#at-a-glance) gives the formula.
 >
 > Compute corrected E frame by frame from the background-subtracted D and A, with each
@@ -796,6 +830,34 @@ Here is the sample, for the project made above:
 > (Bronson et al., 2009) run through tMAVEN (Verma et al., 2024), with the number of states
 > (two) chosen by the maximum evidence lower bound over one to four states; the state
 > means are therefore apparent efficiencies.
+
+### The histogram sentence in two forms
+
+The sample paragraph says nothing about how a histogram was drawn. Add the sentence that matches
+the mode of your figure. In apparent E:
+
+> FRET efficiency histograms show the apparent FRET efficiency, `A / (D + A)`, of the
+> background-subtracted donor (D) and acceptor (A) intensities, without the α and γ corrections.
+
+In corrected E, with the plot's two counts: `N`, the molecules it pooled, and the molecules it left out:
+
+> FRET efficiency histograms show the corrected FRET efficiency,
+> `E = (A − αD) / ((A − αD) + γD)`, of the background-subtracted donor (D) and acceptor (A)
+> intensities. It was computed frame by frame with the α and γ of each molecule. The histograms
+> pool `<N>` molecules, and a further `<n>` molecules without a valid α and γ were left out.
+
+Keep the sentence on the idealization in both forms. The model was fitted on apparent E, so its
+state means are apparent efficiencies whichever mode the histograms used.
+
+### Which E a figure used
+
+- **On screen**, read the axis. A histogram reads *Apparent FRET efficiency E* or *Corrected FRET
+  efficiency E*. The trace panel reads `apparent E` or `corrected E`. Tether does not save the
+  choice, so read it before you take a screenshot.
+- **In an exported figure**, read the axis, or `efficiency` in its provenance file. Note 1 under
+  [Which E a view or a figure shows](#which-e-a-view-or-a-figure-shows) gives where the key is.
+- **Any other figure**, such as one from the molecule-table CSV, shows apparent E, unless you
+  computed corrected E yourself.
 
 Report the version that actually produced the results, also when it is a development build. Never
 put in a release that did not run. For a paper, run the final analysis again on a release if you
