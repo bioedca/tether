@@ -297,7 +297,11 @@ def set_curation_label(
     path = Path(path)
     source_file = source_file if source_file is not None else path.name
 
-    with h5py.File(path, "r+") as f:
+    from tether.project import correction_states as cs  # noqa: PLC0415
+
+    # The transition lock of the file: a finished review (#931) reads the labels and stores
+    # its transition under it, so no label of this process lands between the two.
+    with cs._transition_lock(path), h5py.File(path, "r+") as f:
         mol_table = f[_MOLECULES][TABLE]
         mol_keys = mol_table["molecule_key"][:]
         idx = _match_indices(mol_keys, molecule_key)
@@ -316,6 +320,18 @@ def set_curation_label(
                 f"{sorted(condition_ids)}; cannot log an unambiguously-scoped label"
             )
         condition_id = condition_ids.pop()
+
+        # 0) A human label that changes the curation state in ANALYSIS_READY first takes
+        #    G03's "edit analysis windows or curation" back to CORRECTED_REVIEW (#931), so a
+        #    label is never changed under a finished review.
+        if source == LABEL_SOURCE_HUMAN and any(
+            int(mol_table[i]["curation_label"]) != int(label) for i in idx
+        ):
+            cs.curation_edited_in(
+                f,
+                actor=cs.Actor.person(labeler or None),
+                note=f"curation label of {molecule_key} changed to {label.name}",
+            )
 
         # 1) Append the audit row FIRST (ordered for recovery, not atomicity): a
         #    crash before step 2 leaves a re-derivable orphan row, never unaudited

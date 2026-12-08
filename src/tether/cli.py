@@ -89,6 +89,8 @@ from tether.services import (
     CommandFailed,
     ExtractRequest,
     ExtractResult,
+    FinishReviewRequest,
+    FinishReviewResult,
     IdealizeRequest,
     IdealizeResult,
     ImportRequest,
@@ -1692,6 +1694,55 @@ def _run_approve(args: argparse.Namespace) -> int:
     return 0
 
 
+def _add_finish_review_parser(subparsers: argparse._SubParsersAction, summary: str) -> None:
+    """Register the ``finish-review`` subcommand (G03 *finish review*, #931)."""
+    finish = subparsers.add_parser(
+        "finish-review",
+        help=summary,
+        description=(
+            "Finish the review of a project in corrected E: store a review snapshot (the "
+            "applied correction version, the versions of the labels, the analysis windows and "
+            "the bleach boundaries, who finished and when) and move the correction state from "
+            "CORRECTED_REVIEW to ANALYSIS_READY. Exit codes: 0 finished, 1 failed, 2 refused "
+            "(nothing written)."
+        ),
+    )
+    finish.add_argument("project", help="the .tether project whose review is finished")
+    finish.add_argument(
+        "--by",
+        default=None,
+        metavar="NAME",
+        help=(
+            "the name of the person who finished (default: your operating-system login name, "
+            "as for the labeler of a label written from the command line)"
+        ),
+    )
+
+
+def _finish_review_request(args: argparse.Namespace) -> FinishReviewRequest:
+    """Build the ``finish-review`` request from the parsed options."""
+    return FinishReviewRequest(project=args.project, by=args.by)
+
+
+def _run_finish_review(args: argparse.Namespace) -> int:
+    """Handle ``tether finish-review``; exit 2 on a refused request, 1 on a failed write."""
+    try:
+        result: FinishReviewResult = run_service(_finish_review_request(args))
+    except RequestRefused as exc:
+        print(f"tether finish-review: {exc}", file=sys.stderr)
+        return 2
+    except CommandFailed as exc:
+        print(f"tether finish-review: {exc}", file=sys.stderr)
+        return 1
+    snapshot = result.snapshot
+    print(
+        f"{result.project}: review snapshot {snapshot.snapshot} of correction version "
+        f"{snapshot.correction_version} finished by {snapshot.finished_by.name}; "
+        "the correction state is ANALYSIS_READY"
+    )
+    return 0
+
+
 def _add_save_composition_parser(subparsers: argparse._SubParsersAction, summary: str) -> None:
     """Register the ``save-composition`` subcommand (a plot composition to a file, #1438)."""
     save = subparsers.add_parser(
@@ -1994,6 +2045,7 @@ _ROUTES: dict[str, _Route] = {
     "map check": _Route(add_map_check_parser, map_check_request, run_map_check),
     "map show": _Route(add_map_show_parser, map_show_request, run_map_show),
     "approve": _Route(_add_approve_parser, _approve_request, _run_approve),
+    "finish-review": _Route(_add_finish_review_parser, _finish_review_request, _run_finish_review),
     "save-composition": _Route(
         _add_save_composition_parser, _save_composition_request, _run_save_composition
     ),

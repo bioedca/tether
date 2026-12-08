@@ -223,6 +223,7 @@ def _write_category(
     """
     import h5py  # noqa: PLC0415
 
+    from tether.project import correction_states as cs  # noqa: PLC0415
     from tether.project.conditions import (  # noqa: PLC0415
         _read_category_names,
         _refuse_nul_audit_text,
@@ -236,7 +237,9 @@ def _write_category(
     path = Path(path)
     # The window writers' guard (#1484): each writer rewrites a whole row, so a category
     # write must not interleave with a window write's read-modify-write of the same row.
-    with WINDOW_WRITE_GUARD, h5py.File(path, "r+") as f:
+    # The transition lock is taken first, as Project._window_edit takes it before this
+    # guard: a finished review (#931) reads the categories under it.
+    with cs._transition_lock(path), WINDOW_WRITE_GUARD, h5py.File(path, "r+") as f:
         mol_table = f[_MOLECULES][TABLE]
         table = mol_table[:]
         idx = _matched_rows(table, molecule_key, path)
@@ -281,6 +284,14 @@ def _write_category(
             }
             for i in changed
         ]
+        # 0) A change in ANALYSIS_READY first returns the project to CORRECTED_REVIEW
+        #    (#931): the category is part of the label set a review snapshot froze.
+        if changed:
+            cs.curation_edited_in(
+                f,
+                actor=cs.Actor.person(labeler or None),
+                note=f"category of {len(changed)} row(s) of {molecule_key} changed",
+            )
         # 1) the audit rows FIRST, 2) then the field (ordered for recovery).
         written = _append_audit(f, audit)
         for i in changed:

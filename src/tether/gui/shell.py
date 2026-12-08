@@ -1012,6 +1012,10 @@ class TetherShell:
         self._readiness: Any | None = None
         # The controls that declare a stage as their requirement (#898), in the order made.
         self._requirement_gates: list[RequirementGate] = []
+        # The corrected review page of Curate and correct and the gate of its Finish review
+        # (#931), made when the section's docks are built.
+        self._review_page: Any | None = None
+        self._finish_review_gate: RequirementGate | None = None
         # The intensity_quantity that open used, so a lock recovery reopens the same
         # trace layer rather than load_project's default (#1097).
         self._intensity_quantity = "corrected"
@@ -1684,6 +1688,7 @@ class TetherShell:
         total correction failure (#361).
         """
         self.sync_correction_failure_banner()
+        self._sync_review_page()
         for gate in self._requirement_gates:
             gate.update(self._readiness)
         step = guided_step(self._readiness, self._sections)
@@ -1875,6 +1880,12 @@ class TetherShell:
                             area=DockArea.LEFT,
                             factory=lambda _host: browser_panel,
                         ),
+                        DockSpec(
+                            id="corrected-review",
+                            title="Corrected review",
+                            area=DockArea.RIGHT,
+                            factory=lambda _host: self._build_corrected_review_page(),
+                        ),
                     ),
                     menus=(
                         MenuSpec(
@@ -1922,6 +1933,104 @@ class TetherShell:
                 ),
             ]
         )
+
+    def _build_corrected_review_page(self) -> Any:
+        """Curate and correct's corrected review page and its **Finish review** (#931).
+
+        The button needs extracted traces and then the rule [`_finish_review_unavailable`][]:
+        a busy or read-only session, or [`finish_review_refusal`][
+        tether.services.review.finish_review_refusal] of the open project.
+        """
+        from tether.gui.corrected_review import CorrectedReviewPage
+
+        page = CorrectedReviewPage(finish=self.finish_review)
+        self._review_page = page
+        gate = self.require(page.finish_button, "traces", rule=self._finish_review_unavailable)
+        page.add_beside_button(gate.make_go_button(page.widget))
+        self._finish_review_gate = gate
+        self._sync_review_page()
+        return page.widget
+
+    @property
+    def review_page(self) -> Any | None:
+        """The [`CorrectedReviewPage`][tether.gui.corrected_review.CorrectedReviewPage] (#931)."""
+        return self._review_page
+
+    def _sync_review_page(self) -> None:
+        """Show where the review of the open project stands on its page (a read, no lock)."""
+        from tether.services.review import review_status
+
+        page = self._review_page
+        if page is None:
+            return
+        status = None
+        if self._project_path is not None:
+            try:
+                status = review_status(self._project_path)
+            except Exception:  # noqa: BLE001 - a store that cannot be read shows no status
+                status = None
+        page.show_status(status)
+
+    def _finish_review_unavailable(self) -> str | None:
+        """Why **Finish review** is off: the session, or what the review still needs (#898)."""
+        from tether.services.review import finish_review_refusal
+
+        reason = self._correction_write_unavailable()
+        if reason is not None:
+            return f"Not available: {reason}."
+        project = self._curation_project
+        if project is None:  # pragma: no cover - the write check above names it
+            return "Not available: load a writable project first."
+        try:
+            refusal = finish_review_refusal(project.path)
+        except Exception as exc:  # noqa: BLE001 - a store that cannot be read refuses
+            refusal = f"the project could not be read: {exc}"
+        return None if refusal is None else f"Not available: {refusal}."
+
+    def finish_review(self) -> bool:
+        """Finish the review of the open project; return whether the snapshot was stored.
+
+        It is [`finish_corrected_review`][tether.services.review.finish_corrected_review] by
+        the curator ([`curator_name`][]), under the session lock: a review snapshot is
+        stored and the project goes to ANALYSIS_READY (G03 *finish review*, #931). The write
+        is two small rows in the project file, so it runs here and not on the background
+        service. A refusal is a status message and writes nothing.
+        """
+        from tether.gui.messages import Level
+        from tether.services.base import ServiceError
+        from tether.services.review import finish_corrected_review
+
+        if self._curation_project is not None:
+            self._refresh_project_lock()
+        reason = self._finish_review_unavailable()
+        project = self._curation_project
+        nonce = None
+        if reason is None and project is not None:
+            try:
+                nonce = project._assert_held_lock()
+            except Exception:  # noqa: BLE001 - fail closed: any doubt about ownership refuses
+                self._refresh_project_lock()
+                reason = self._curation_read_only_reason or "the session lock is not held"
+        if reason is not None or project is None:
+            self._status(f"Finish review unavailable: {reason}")
+            return False
+
+        def guard() -> None:
+            project._assert_held_lock(expected_nonce=nonce)
+
+        try:
+            snapshot = finish_corrected_review(project, by=self.curator_name, write_guard=guard)
+        except ServiceError as exc:
+            self._refresh_project_lock()
+            self._status(f"Finish review failed: {exc}", Level.ERROR)
+            self.refresh_readiness()
+            return False
+        self.refresh_readiness()
+        self._status(
+            f"Review finished: snapshot {snapshot.snapshot} of correction version "
+            f"{snapshot.correction_version}; the project is ANALYSIS_READY"
+        )
+        return True
 
     def _build_extraction_page(self) -> Any:
         """Prepare's page: one movie, its options, the stage preview and a run (#350)."""
@@ -3660,6 +3769,8 @@ class TetherShell:
         self._act_validate_conditions.setEnabled(enabled)
         self._act_import_deeplasi.setEnabled(self._idealize_future is None)
         self._manual_factor_gate.recheck()
+        if self._finish_review_gate is not None:
+            self._finish_review_gate.recheck()
 
     def _idealization_blocks_write(self, feature: str) -> bool:
         """Report and reject a source-project mutation while another writer owns HDF5.

@@ -67,6 +67,8 @@ It needs no write access to `bioedca/tether`.
 
 ::: tether.services.registry
 
+::: tether.services.review
+
 ::: tether.services.sources
 
 ::: tether.services.status

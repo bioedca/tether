@@ -69,6 +69,7 @@ from tether.services.registry import (
     request_from_text,
     run,
 )
+from tether.services.review import FinishReviewRequest, FinishReviewResult
 
 __all__ = [
     "COMMANDS",
@@ -81,6 +82,8 @@ __all__ = [
     "DeepLasiImportResult",
     "ExtractRequest",
     "ExtractResult",
+    "FinishReviewRequest",
+    "FinishReviewResult",
     "HandOffRequest",
     "HandOffResult",
     "IdealizeRequest",

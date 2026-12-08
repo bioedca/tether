@@ -26,6 +26,7 @@ from tether.services import (
     import_movies,
     maps,
     reextract,
+    review,
 )
 from tether.services.base import Request, RequestError, request_from_mapping
 
@@ -130,6 +131,13 @@ COMMANDS: tuple[ServiceCommand, ...] = (
         result_type=approve.ApproveResult,
         run=approve.run,
         summary="record that a person approved a step that needs a person",
+    ),
+    ServiceCommand(
+        name="finish-review",
+        request_type=review.FinishReviewRequest,
+        result_type=review.FinishReviewResult,
+        run=review.run,
+        summary="finish the corrected review: store a review snapshot (ANALYSIS_READY)",
     ),
     ServiceCommand(
         name="save-composition",

@@ -60,6 +60,7 @@ _SAMPLE_ARGV: dict[str, list[str]] = {
     "map check": ["map", "check", "beads.npz", "movie.tif"],
     "map show": ["map", "show", "beads.npz"],
     "approve": ["approve", "p.tether", "gamma.approve", "--subject", "c1", "--report", "r.json"],
+    "finish-review": ["finish-review", "p.tether"],
     "save-composition": [
         "save-composition",
         "c.json",
@@ -90,6 +91,7 @@ _SAMPLE_REQUIRED: dict[str, dict[str, Any]] = {
         "subject": "c1",
         "report": "r.json",
     },
+    "finish-review": {"project": "p.tether"},
     "save-composition": {
         "path": "c.json",
         "project": "p.tether",
@@ -118,6 +120,7 @@ def test_the_registry_names_each_command_once_with_its_types() -> None:
         "map check",
         "map show",
         "approve",
+        "finish-review",
         "save-composition",
         "open-composition",
         "hand-off",
