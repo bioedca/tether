@@ -165,6 +165,100 @@ def test_a_molecule_the_gamma_pass_skipped_takes_no_contributor(tmp_path: Path) 
     assert np.array_equal(ce.contributor_trace(path, 2).donor, donor[3])
 
 
+def _scan_rows(
+    keys: list[str],
+    steps: list[int],
+    examined: list[bool],
+    with_alpha: list[bool],
+    entries: list[tuple[str, int]],
+) -> list[int]:
+    """The match as #930 wrote it: a scan of the molecules after the floor for each entry."""
+    rows: list[int] = []
+    after = 0
+    for key, step in entries:
+        same = [i for i in range(after, len(keys)) if keys[i] == key and examined[i]]
+        ranked = sorted(same, key=lambda i: (steps[i] != step, not with_alpha[i], i))
+        row = ranked[0] if ranked else -1
+        rows.append(row)
+        if row >= 0:
+            after = row + 1
+    return rows
+
+
+@pytest.mark.parametrize("seed", range(40))
+def test_the_one_pass_match_gives_what_the_scan_gave(seed: int) -> None:
+    """#1822: the indexed match agrees with the scan it replaces, shared keys and gaps included."""
+    import random
+
+    rng = random.Random(seed)
+    n = rng.randint(0, 60)
+    keys = [f"k{rng.randint(0, max(1, n // 4))}" for _ in range(n)]
+    steps = [rng.choice((30, 40, 50)) for _ in range(n)]
+    examined = [rng.random() > 0.15 for _ in range(n)]
+    with_alpha = [rng.random() > 0.2 for _ in range(n)]
+    # Mostly a subsequence of the molecules, as the γ pass writes; some entries name a key or a
+    # step that no molecule after the floor has, as after an edit since the pass.
+    entries = [(keys[i], steps[i]) for i in range(n) if rng.random() > 0.3]
+    for _ in range(rng.randint(0, 4)):
+        entries.insert(
+            rng.randint(0, len(entries)), (f"k{rng.randint(0, n + 2)}", rng.choice((30, 40)))
+        )
+    args = {
+        "keys": keys,
+        "steps": steps,
+        "examined": examined,
+        "with_alpha": with_alpha,
+        "entries": entries,
+    }
+    assert ce._match_rows(**args) == _scan_rows(**args)
+
+
+def test_matching_twenty_thousand_molecules_is_linear(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#1822: the match tests keys a fixed number of times per molecule, not once per pair.
+
+    Every key the match reads is counted on each hash and equality test, so the bound holds
+    whatever the runner's speed. The match makes 16 per molecule; the scan of #930 made about
+    n²/2 = 2·10⁸ here.
+    """
+    import h5py
+    import numpy as np
+
+    from test_project_gamma import _build_store  # noqa: PLC2701
+    from tether.io.schema import TABLE
+
+    n = 20_000
+    path = tmp_path / "big.tether"
+    _build_store(path, np.zeros((n, 4)), np.zeros((n, 4)))
+    with h5py.File(path, "r+") as f:
+        table = f["molecules"][TABLE][:]
+        table["bleach_frames"] = (4, 2)
+        table["alpha"] = 0.1
+        table["molecule_key"][1] = table["molecule_key"][0]  # two molecules share a key
+        f["molecules"][TABLE][...] = table
+    evidence = [{"molecule_key": k, "step": 2} for k in table["molecule_key"]]
+
+    tests = [0]
+
+    class Counted(str):
+        __slots__ = ()
+
+        def __eq__(self, other: object) -> bool:
+            tests[0] += 1
+            return str.__eq__(self, other)
+
+        def __hash__(self) -> int:
+            tests[0] += 1
+            return str.__hash__(self)
+
+    text = ce._text
+    monkeypatch.setattr(ce, "_text", lambda value: Counted(text(value)))
+
+    assert ce._contributor_rows(path, evidence) == list(range(n))
+    assert tests[0] <= 32 * n
+
+
 def test_an_exclusion_needs_a_reason_and_moves_the_estimate(gamma_project: Project) -> None:
     path = gamma_project.path
     key = next(c.molecule_key for c in ce.gamma_evidence(path).contributors if c.condition_id == A)
