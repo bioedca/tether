@@ -772,18 +772,40 @@ def _documented_json_keys() -> set[str]:
 
 
 def _approve_a_version(path: Path) -> None:
-    """Give the molecules factors and a γ pass record, and approve them as a version (#929)."""
+    """Give the molecules factors and a γ pass record, and approve them as a version (#929).
+
+    Each condition's bleedthrough factor is set and confirmed first, since an approval is
+    refused while one is missing (#1761).
+    """
     from tether.io.schema import TABLE  # noqa: PLC0415
     from tether.project import correction_versions as cv  # noqa: PLC0415
+    from tether.project import leakage_factors as lf  # noqa: PLC0415
 
     with h5py.File(path, "r+") as f:
         table = f["molecules"][TABLE][:]
         table["alpha"], table["gamma"] = 0.1, 1.2
         f["molecules"][TABLE][:] = table
         f["settings"].create_group("gamma").attrs["gamma"] = 1.2  # starts in GAMMA_REVIEW
+    report = path.with_name("alpha.json")
+    report.write_text(json.dumps({"alpha": 0.1}), encoding="utf-8")
     project = Project(path)
-    with project.write_lock():
-        cv.approve_correction_version(project, cs.Actor.person("A. Curator"))
+    curator = cs.Actor.person("A. Curator")
+    project.acquire_lock()  # a factor write needs the retained lock
+    try:
+        for condition in lf.missing_leakage_factors(path):
+            lf.set_leakage_factor(
+                project,
+                condition,
+                alpha=0.1,
+                source=lf.SOURCE_DONOR_ONLY,
+                reference="donor-only sample",
+                actor=curator,
+                confirm=True,
+                report=report,
+            )
+        cv.approve_correction_version(project, curator)
+    finally:
+        project.release_lock()
 
 
 def test_the_correction_versions_are_listed_and_the_applied_one_named(

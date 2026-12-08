@@ -1411,9 +1411,10 @@ Its `by`, `actor` and `timestamp` say who confirmed the version and when.
   start-state rule above can have a missing factor. Any leakage, γ or correction pass before
   the first transition gives that start. No edge leads from there to
   `BLEEDTHROUGH_REQUIRED`. The guards of the state machine read the values that the caller
-  passes, not this record, and approval does not read it yet
-  ([#1761](https://github.com/bioedca/tether/issues/1761)). An approval freezes the latest
-  record of each condition in its [correction version](#correction-versions).
+  passes, not this record. An approval reads it: it is refused while a factor is missing, and
+  the refusal names each condition ([#1761](https://github.com/bioedca/tether/issues/1761)).
+  An approval freezes the latest record of each condition in its
+  [correction version](#correction-versions).
 - **After approval.** A write is refused in `CALIBRATION_APPROVED`. In `CORRECTED_REVIEW` and
   `ANALYSIS_READY` it is the evidence-change event, and the state becomes `CALIBRATION_STALE`.
   The event is sent before the write. A text that the file cannot store is refused before
@@ -1534,7 +1535,8 @@ requested step and subject, so that a later approval can identify its recipe.
 
 `/settings/correction_versions` holds one row for each approval of the correction factors
 ([#929](https://github.com/bioedca/tether/issues/929)). An approval in `GAMMA_REVIEW` freezes
-what the corrected E of the project is made from. The same write sends `approve` with the
+what the corrected E of the project is made from. It is refused while a condition of the
+molecules has no confirmed bleedthrough factor. The same write sends `approve` with the
 version as its `factor_version`. Each approval makes a new version, and the rows are
 append-only, so no version is changed or deleted. Every field except `version` is a UTF-8
 string:
@@ -1558,7 +1560,7 @@ string:
    `condition_id`, `movie_id`, `alpha`, `gamma` and `method`. `conditions` lists the entry of
    each condition in the form `/settings/correction` records it, for the molecules as the
    version freezes them. Each entry adds `alpha_record`, the latest
-   [bleedthrough factor record](#bleedthrough-factor-records) of the condition, or `null`.
+   [bleedthrough factor record](#bleedthrough-factor-records) of the condition.
    `trace_generations` maps each movie to its active generation.
 2. `contributors` holds the rows of `/settings/gamma_contributors`, and `decisions` the rows
    of `/settings/gamma_contributor_decisions`.

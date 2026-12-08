@@ -20,6 +20,7 @@ from __future__ import annotations
 import ast
 import dataclasses
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -338,6 +339,86 @@ def test_an_unlocked_project_is_refused_and_nothing_is_written(project: Project)
         cv.approve_correction_version(project, ME)
     assert len(_raw_rows(project.path)) == 0
     project.acquire_lock()
+
+
+# --- a missing bleedthrough factor refuses the approval (#1761) ---------------------------------
+
+_MISSING = "each condition needs a confirmed bleedthrough factor (missing or not confirmed: {})"
+
+
+def _two_conditions(path: Path) -> None:
+    _gamma_store(path, n_mol=24, gamma_true=1.2, alpha=0.1)
+    _conditions(path, [A] * 12 + [B] * 12)
+
+
+def _refused_and_nothing_written(project: Project, missing: str, n_transitions: int) -> None:
+    """The approval is refused naming ``missing``, and no version or transition is written."""
+    from tether.services.correction_versions import approval_refusal
+
+    path = project.path
+    assert approval_refusal(path) == _MISSING.format(missing)
+    with pytest.raises(cs.CorrectionGuardError, match=re.escape(_MISSING.format(missing))):
+        cv.approve_correction_version(project, ME)
+    assert len(_raw_rows(path)) == 0
+    assert len(_transitions(path)) == n_transitions
+    assert cs.read_correction_state(path).state is S.GAMMA_REVIEW
+
+
+def test_a_missing_bleedthrough_factor_refuses_the_approval_from_the_start_state(
+    tmp_path: Path, report: Path
+) -> None:
+    """A γ pass before the first transition opens the project in GAMMA_REVIEW (ADR-0131 §6).
+
+    It never passed through BLEEDTHROUGH_REQUIRED, so its factors can be missing there; the
+    approval names them and writes nothing until each one is set and confirmed.
+    """
+    path = tmp_path / "start.tether"
+    _two_conditions(path)
+    compute_gamma(path)
+    assert _transitions(path) == []
+    assert cs.read_correction_state(path).state is S.GAMMA_REVIEW
+    assert lf.missing_leakage_factors(path) == [A, B]
+    proj = Project.open(path)
+    proj.acquire_lock()
+    try:
+        _refused_and_nothing_written(proj, "cond-a, cond-b", 0)
+        _confirm_factors(proj, report, A)
+        _refused_and_nothing_written(proj, "cond-b", 0)
+        _confirm_factors(proj, report, B)
+        version = cv.approve_correction_version(proj, ME)
+    finally:
+        proj.release_lock()
+    assert version.version == 1
+    assert cs.read_correction_state(path).state is S.CALIBRATION_APPROVED
+    assert [c["alpha_record"]["confirmed_by"] is not None for c in version.conditions] == [
+        True,
+        True,
+    ]
+
+
+def test_a_hand_sent_bleedthrough_confirmation_does_not_open_the_approval(
+    tmp_path: Path, report: Path
+) -> None:
+    """*confirm bleedthrough factor* sent with any α and source leaves the factors missing."""
+    path = tmp_path / "hand.tether"
+    _two_conditions(path)
+    proj = Project.open(path)
+    proj.acquire_lock()
+    try:
+        cs.send_event(proj, E.FINISH_INITIAL_CURATION, ME)
+        cs.send_event(proj, E.CONFIRM_BLEEDTHROUGH, ME, alpha=0.07, source="typed by hand")
+        assert cs.read_correction_state(path).state is S.GAMMA_REVIEW
+        assert lf.missing_leakage_factors(path) == [A, B]
+        proj.release_lock()
+        compute_gamma(path)
+        proj.acquire_lock()
+        _refused_and_nothing_written(proj, "cond-a, cond-b", 2)
+        _confirm_factors(proj, report, A, B)
+        version = cv.approve_correction_version(proj, ME)
+    finally:
+        proj.release_lock()
+    assert version.version == 1
+    assert cs.read_correction_state(path).state is S.CALIBRATION_APPROVED
 
 
 # --- apply correction version and the stamp -----------------------------------------------------
