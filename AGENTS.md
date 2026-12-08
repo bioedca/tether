@@ -131,7 +131,7 @@ final and may not be declared so.
   written once for both shells. Run the line for your lane:
   - WSL bash: `QT_QPA_PLATFORM=offscreen pytest -m "not large and not sidecar and not deep"`
   - native PowerShell: `$env:QT_QPA_PLATFORM='offscreen'; pytest -m "not large and not sidecar and not deep"`
-- Docs changes: `mkdocs build --strict`
+- Docs changes: `<py> scripts/docs_prebuild.py --build`
 - Schema changes: `<py> scripts/dump_schema.py --check`
 
 A bare `pytest` includes the optional large, sidecar and deep tiers; invoke those only when relevant.
@@ -349,7 +349,7 @@ validity turns on it being the right test — must satisfy both.
 
 - Tooling is split across native Windows and WSL and the split is not obvious: `claude` and the
   CodeRabbit CLI live in WSL, `codex` and `gh` are native. Check with `which`/`where` before
-  scripting one rather than assuming. The two lanes also resolve **different `gh` versions** — WSL
+  scripting one. The two lanes also resolve **different `gh` versions** — WSL
   2.45.0, native 2.95.0 — so prefer spellings both accept.
 - This machine sits behind a TLS-inspecting proxy whose CA has a non-critical Basic Constraints
   extension, which CPython 3.13+ rejects under `ssl.VERIFY_X509_STRICT` — so the native interpreter
