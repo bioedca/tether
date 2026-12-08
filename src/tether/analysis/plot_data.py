@@ -74,6 +74,8 @@ __all__ = [
 MAIN_TABLE = "data"
 
 _E = "dimensionless (apparent FRET efficiency E)"
+#: The unit of a corrected population histogram's bins (#362).
+_CORRECTED_E = "dimensionless (corrected FRET efficiency E)"
 _DIMENSIONLESS = "dimensionless"
 
 
@@ -187,7 +189,8 @@ def _curve(curve: str, x: np.ndarray, y: np.ndarray) -> list[dict[str, object]]:
 def _histogram1d(hist: Histogram1D | HistogramBootstrapCI) -> dict[str, _Spec]:
     base = hist.histogram if isinstance(hist, HistogramBootstrapCI) else hist
     unit = _value_unit(base.density)
-    units = {"bin_left": _E, "bin_right": _E, "value": unit}
+    e_unit = _CORRECTED_E if base.efficiency == "corrected" else _E
+    units = {"bin_left": e_unit, "bin_right": e_unit, "value": unit}
     rows = _bins(base.bin_edges, base.counts)
     if isinstance(hist, HistogramBootstrapCI):
         units.update(ci_low=unit, ci_high=unit)
