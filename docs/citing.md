@@ -152,6 +152,11 @@ holds all of them. See [What `CITATION.cff` also holds](#what-citationcff-also-h
 
 ## Reporting a Tether analysis
 
+> **Write *corrected* only for a figure made in corrected E, and *apparent* only for one made in
+> apparent E.** The application shows corrected E only while you select **Corrected E**, and it
+> does not save the choice. [Which E a figure used](reproducibility.md#which-e-a-figure-used)
+> says how to read the mode of each figure.
+
 Quote the version that produced the results that you report. Do not quote the version that you
 have installed today. When you run an analysis that you will publish, write down the output of
 `tether --version` (see the [command-line reference](cli.md)). Not every step records a version
@@ -169,6 +174,20 @@ The same page gives [a script that reads the stamps back](reproducibility.md#how
 [a sample Methods paragraph](reproducibility.md#a-sample-methods-paragraph). Start from that
 paragraph. It says which correction factors were estimated. It also says that the trajectories
 were idealized on the apparent FRET efficiency.
+
+Then add the sentence on the histograms that matches the mode of your figure. In apparent E:
+
+> FRET efficiency histograms show the apparent FRET efficiency, `A / (D + A)`, of the
+> background-subtracted donor (D) and acceptor (A) intensities, without the α and γ corrections.
+
+In corrected E, with the plot's two counts: `N`, the molecules it pooled, and the molecules it left out:
+
+> FRET efficiency histograms show the corrected FRET efficiency,
+> `E = (A − αD) / ((A − αD) + γD)`, of the background-subtracted donor (D) and acceptor (A)
+> intensities. It was computed frame by frame with the α and γ of each molecule. The histograms
+> pool `<N>` molecules, and a further `<n>` molecules without a valid α and γ were left out.
+
+Keep the sentence on the idealization in both forms: its state means are apparent efficiencies.
 
 ## Background
 

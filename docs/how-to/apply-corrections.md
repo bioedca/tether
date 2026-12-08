@@ -266,6 +266,44 @@ it, and entering values for another condition leaves it at apparent E. A correct
 not offered either. To replace the factors of a condition that did not fail, use step 3. When
 no condition failed, **Enter α and γ…** is off. Hold the pointer over it to see the reason.
 
+## 6. Review the factors in the desktop application
+
+The **Factor review** dock of **Curate and correct** is a tab beside the Browser. Choose
+**Corrections → Review factors** to bring it to the front. It has three pages, and each shows
+the evidence for one decision. The list at its top picks the page. The page of the project's
+correction state opens by itself.
+
+**Bleedthrough** lists each condition with the α its leakage step estimated. It also shows the
+latest version of the factor, with its source. To confirm a factor:
+
+1. Select the condition in the table. The form takes its latest value, or its estimate.
+2. Type α, choose its source and type the reference, for example the donor-only project.
+3. Select **Confirm factor**.
+
+The button stays off until α is in range and the source has a reference. The text below it
+says what is missing. Once every condition has a confirmed factor, the state is GAMMA_REVIEW.
+
+**Gamma** lists each molecule that γ was measured on. A row shows its bleach step and the
+frames before and after it. It also shows the molecule's own γ. Select a row to see its
+trace, with the two windows marked.
+
+To leave a step out of γ, type the reason and select **Exclude**. **Include** takes it back.
+The estimate of each condition above the table is computed again after each choice.
+
+Two molecules can share a molecule key. A choice is stored by that key, so it holds for both.
+Tether names the rows and asks before it writes.
+
+**Approve** freezes the factors as a correction version. It is off until each condition has a
+valid γ. The text below it names what is missing. Too many exclusions withhold γ. The
+project then moves to CALIBRATION_BLOCKED.
+
+**Blocked** gives the reason and the two ways out. One is new evidence: a donor-only sample, or
+a step included again. The other is a value of your own with its source, as in step 5.
+
+Confirm factor and Approve each write the page's report first. It is a JSON file and a PNG
+image, in the folder `movie-reports` beside the project. The project records both files as
+the evidence of your choice. **Save report…** writes the same report where you choose.
+
 ## Where the corrected efficiency appears
 
 Tether stores α and γ on each molecule. It does not rewrite your traces.
@@ -279,6 +317,8 @@ start of the application shows apparent E.
 - A molecule with no valid α and γ is never drawn in corrected E. The trace panel shows its
   apparent E, with a note on the FRET plot. The histogram leaves it out and says how many.
 - In corrected E the trace panel hides the idealized path. Its states were fitted on apparent E.
+- A histogram figure exported with `export_figure` names its E on its axis and as `efficiency`
+  in its provenance file.
 - Before the approval, and in CALIBRATION_STALE, the checkbox is off. Its tooltip gives the
   correction state.
 - If Tether cannot read the stored α and γ again, the trace panel's checkbox stays off. Its
@@ -292,6 +332,9 @@ that. Corrected E is not linear in apparent E. So the factors applied to `mean_a
 `median_apparent_e` or a state mean do not give the corrected mean.
 [Reading the exports elsewhere](../reference/exports.md#reading-the-exports-elsewhere) gives the
 formula.
+
+Before you report a figure, check which E it shows, and use the same word in your Methods.
+[Which E a figure used](../reproducibility.md#which-e-a-figure-used) says how to check.
 
 The Analyze section of the application shows a warning above each plot of apparent E. You
 cannot hide the warning for good. Its **Go to corrections** button opens Curate and correct.
