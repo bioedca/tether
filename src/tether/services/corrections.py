@@ -51,11 +51,15 @@ acquisition, carries the other conditions' records as an earlier pass wrote them
 molecule kept in apparent E by choice (``apparent-E (user toggle)``) is no failure.
 
 [`apply_override`][] is the manual recovery. It refuses, and writes nothing, unless
-[`override_refusal`][] passes: a recorded failure, a condition of the project, a finite
+[`override_refusal`][] passes: a recorded failure, a condition that failed, a finite
 γ above 0, a finite α (required in BLEEDTHROUGH_REQUIRED and wherever a molecule of the
-condition has none) and a source text. Then it runs the pass with the override for that
-condition, which stamps its molecules ``manual``, and stores the values and the source in
-the transition row of the event that leaves the state:
+condition has none) and a source text. A condition that did not fail is refused, a
+corrected one or one kept in apparent E by choice among them (#1769): the recovery is for
+the failure, and a manual factor for any condition stays the pass with an override of the
+how-to *Apply corrections*, step 3. Then it runs the pass with the override for that
+condition, which stamps its molecules ``manual`` and leaves a molecule of another condition
+kept in apparent E by choice as it is, and stores the values and the source in the
+transition row of the event that leaves the state:
 
 * CALIBRATION_BLOCKED sends *sourced override* (to GAMMA_REVIEW).
 * GAMMA_REVIEW has no override edge, so it first sends *insufficient evidence*, the move a
@@ -63,8 +67,8 @@ the transition row of the event that leaves the state:
 * BLEEDTHROUGH_REQUIRED sends *confirm bleedthrough factor*, whose guard is the same α
   valid and sourced (to GAMMA_REVIEW).
 
-The project has one correction state, so while another condition is still in apparent E
-the override is followed by *insufficient evidence*, and the project stays
+The project has one correction state, so while another condition has still failed the
+override is followed by *insufficient evidence*, and the project stays
 CALIBRATION_BLOCKED until that condition gets its values too. Otherwise it ends in
 GAMMA_REVIEW with the manual factor as its proposal. The pass and its transitions are
 written to one staged copy of the project and published together, or not at all
@@ -422,11 +426,11 @@ def override_refusal(
 ) -> str | None:
     """Return why the manual α and γ may not be applied now, else ``None`` (a read).
 
-    They need a recorded failure ([`correction_failure`][]), a ``condition_id`` of the
-    project ([`correction_conditions`][]), a finite ``gamma`` above 0, a finite ``alpha``
-    when one is given, and a ``source`` that is not blank. ``alpha`` may be left out only
-    where every molecule of the condition already carries a finite α, and not in
-    BLEEDTHROUGH_REQUIRED, whose way out is a sourced α. The text completes "… because …".
+    They need a recorded failure ([`correction_failure`][]), a ``condition_id`` among its
+    failed ``conditions``, a finite ``gamma`` above 0, a finite ``alpha`` when one is given,
+    and a ``source`` that is not blank. ``alpha`` may be left out only where every molecule
+    of the condition already carries a finite α, and not in BLEEDTHROUGH_REQUIRED, whose way
+    out is a sourced α. The text completes "… because …".
     """
     if not _finite(gamma) or float(gamma) <= 0.0:
         return f"γ must be a finite number above 0, and {gamma!r} is not (a non-physical γ)"
@@ -440,10 +444,22 @@ def override_refusal(
             f"the correction state is {state}, and a manual α and γ recover only from a "
             f"failure, in {', '.join(sorted(FAILURE_STATES))}"
         )
-    if correction_failure(path) is None:
+    failure = correction_failure(path)
+    if failure is None:
         return "the project records no correction failure, so there is nothing to recover from"
-    if condition_id not in correction_conditions(path):
-        return f"no molecule with frames has the condition {condition_id!r}"
+    if condition_id not in failure.conditions:
+        if not failure.conditions:
+            return (
+                "no condition failed, so this recovery has no condition to take the values; "
+                "a manual α and γ for a condition is the pass with an override (how-to Apply "
+                "corrections, step 3)"
+            )
+        failed = ", ".join(repr(c) for c in failure.conditions)
+        return (
+            f"the condition {condition_id!r} did not fail, and this recovery takes values "
+            f"only for a condition that failed ({failed}); a manual α and γ for another "
+            "condition is the pass with an override (how-to Apply corrections, step 3)"
+        )
     if alpha is None and state == _BLEEDTHROUGH:
         return f"the correction state is {state}, so give the leakage factor α with its source"
     if alpha is None and _condition_lacks_alpha(path, condition_id):
@@ -473,10 +489,10 @@ def apply_override(
     The check, the publish and the read of the state after it run under one hold of the lock
     that serializes the project's transitions in this process. A second call that shares
     ``project`` waits, then checks the state the first one left, so it is refused when the
-    first left no failure to recover from. While another condition still fails, the check
-    passes, and a second call for the same condition replaces the first one's values, as two
-    calls in a row do. A read of the state that fails after the publish (an ``OSError``) does
-    not undo it: the result then gives the state that the published transitions end in.
+    first left no failure to recover from, or left the condition it names recovered while
+    another condition still fails (#1769). A read of the state that fails after the publish
+    (an ``OSError``) does not undo it: the result then gives the state that the published
+    transitions end in.
     """
     from tether.project import correction_states as cs  # noqa: PLC0415
     from tether.project.correct import apply_sourced_override  # noqa: PLC0415
@@ -511,10 +527,9 @@ def _state_after_override(summary: CorrectionSummary) -> str:
 
     [`apply_sourced_override`][tether.project.correct.apply_sourced_override] leaves the
     project in GAMMA_REVIEW, or in CALIBRATION_BLOCKED when *insufficient evidence* follows
-    because a condition of the pass still has no corrected molecule.
+    because a condition of the pass has still failed.
     """
-    blocked = any(c.total_failure for c in summary.conditions)
-    return _BLOCKED if blocked else "GAMMA_REVIEW"
+    return _BLOCKED if summary.failed_conditions else "GAMMA_REVIEW"
 
 
 #: The donor of Tether's FRET pair: a donor-only sample is a Cy3-only one (PRD Appendix B).
