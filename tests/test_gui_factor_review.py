@@ -1,0 +1,287 @@
+# SPDX-FileCopyrightText: 2026 The Tether Authors <bioedca@u.northwestern.edu>
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""The Factor review dock: the bleedthrough, γ and blocked pages (#930), headless.
+
+Each test opens a real ``.tether`` in the window and drives the dock as a person would: the
+page of the correction state shows, a control is off with the reason until its action is
+valid, and each action is a service command whose event moves the correction state (#925).
+The report a page writes is the one ``tether.services.correction_evidence.write_report``
+writes for the same project.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+from pathlib import Path
+
+import pytest
+
+pytest.importorskip("h5py")
+
+_HAS_QT = all(importlib.util.find_spec(m) is not None for m in ("pyqtgraph", "PySide6"))
+pytestmark = [
+    pytest.mark.gui,
+    pytest.mark.skipif(not _HAS_QT, reason="pyqtgraph/PySide6 not installed"),
+]
+
+A, B = "cond-a", "cond-b"
+REF = "donly-2026-10.tether, 41 donor-only molecules"
+
+
+@pytest.fixture
+def shell(qapp, qtbot, tmp_path):
+    from tether.gui.shell import TetherShell
+
+    s = TetherShell(preferences_file=tmp_path / "user" / "preferences.json")
+    qtbot.addWidget(s.window)
+    yield s
+    s.close()
+
+
+def _text(value) -> str:
+    return value.decode() if isinstance(value, bytes) else str(value)
+
+
+def _state(path: Path) -> str:
+    from tether.project.correction_states import read_correction_state
+
+    return read_correction_state(path).state.value
+
+
+def _wait(shell, qtbot) -> None:
+    qtbot.waitUntil(lambda: not shell.is_idealizing, timeout=20_000)
+
+
+def _locked(path: Path, act) -> None:
+    from tether.project.core import Project
+
+    project = Project.open(path)
+    project.acquire_lock()
+    try:
+        act(project)
+    finally:
+        project.release_lock()
+
+
+def _confirm(path: Path, tmp_path: Path, *conditions: str) -> None:
+    from test_correction_versions import _confirm_factors
+
+    report = tmp_path / "given.json"
+    report.write_text(json.dumps({"alpha": 0.1}), encoding="utf-8")
+    _locked(path, lambda p: _confirm_factors(p, report, *conditions))
+
+
+def _gamma_project(tmp_path: Path, conditions: list[str]) -> Path:
+    """A γ pass over 12 bleach-step molecules per condition list, α confirmed: GAMMA_REVIEW."""
+    from test_correction_versions import _conditions
+    from test_project_gamma import _gamma_store
+    from tether.project.gamma import compute_gamma
+
+    path = tmp_path / "g.tether"
+    _gamma_store(path, n_mol=len(conditions), gamma_true=1.2, alpha=0.1)
+    _conditions(path, conditions)
+    compute_gamma(path)
+    _confirm(path, tmp_path, *sorted(set(conditions)))
+    return path
+
+
+def _open(shell, path: Path):
+    assert shell.load_project(path) is not None
+    assert shell.curation_project is not None
+    review = shell.factor_review
+    assert review is not None
+    return review
+
+
+# --- the dock ----------------------------------------------------------------------------------
+
+
+def test_the_dock_belongs_to_curate_and_correct_and_reads_nothing_without_a_project(shell) -> None:
+    from pyqtgraph.Qt import QtWidgets
+
+    review = shell.factor_review
+    assert [review.widget.tabText(i) for i in range(review.widget.count())] == [
+        "Bleedthrough",
+        "Gamma",
+        "Blocked",
+    ]
+    dock = review.widget.parentWidget()
+    while dock is not None and not isinstance(dock, QtWidgets.QDockWidget):
+        dock = dock.parentWidget()
+    assert dock is not None and dock.windowTitle() == "Factor review"
+    page = review.bleedthrough_page
+    assert "Open a project" in page.findChildren(QtWidgets.QLabel)[0].text()
+
+
+# --- the bleedthrough page ---------------------------------------------------------------------
+
+
+def test_a_factor_is_confirmed_only_with_a_source_and_its_report_is_the_evidence(
+    shell, qtbot, tmp_path
+) -> None:
+    from test_leakage_factors import _store
+    from tether.project import approvals
+    from tether.project import correction_states as cs
+    from tether.project.leakage_factors import SOURCE_LITERATURE, current_leakage_factors
+
+    path = tmp_path / "b.tether"
+    _store(path, [A, B])
+    _locked(
+        path,
+        lambda p: cs.send_event(p, cs.CorrectionEvent.FINISH_INITIAL_CURATION, cs.Actor.person()),
+    )
+    review = _open(shell, path)
+    assert review.widget.currentWidget() is review.bleedthrough_page
+    assert review._bt_table.rowCount() == 2
+
+    review._bt_alpha.setText("0.08")
+    review._bt_source.setCurrentText(SOURCE_LITERATURE)
+    assert not review._bt_confirm.isEnabled()  # no reference text: no source
+    assert "no reference text" in review._bt_hint.text()
+    assert not review.confirm_factor()
+    assert current_leakage_factors(path) == {}
+
+    review._bt_reference.setText("Lee 2005")
+    assert review._bt_confirm.isEnabled()
+    assert review.confirm_factor(), shell.messages.latest.text
+    factor = current_leakage_factors(path)[A]
+    assert factor.confirmed and factor.alpha == pytest.approx(0.08)
+    (approval,) = approvals.read_approvals(path)
+    (report,) = sorted((tmp_path / "b-reports").glob("bleedthrough-*.json"))
+    assert set(approval.report) == {report.name, report.with_suffix(".png").name}
+    assert _state(path) == "BLEEDTHROUGH_REQUIRED"  # cond-b still has no factor
+    assert "Lee 2005" in [review._bt_table.item(0, c).text() for c in range(7)]
+
+    review._bt_condition.setCurrentIndex(review._bt_condition.findData(B))
+    review._bt_alpha.setText("0.07")
+    assert review.confirm_factor(), shell.messages.latest.text
+    assert _state(path) == "GAMMA_REVIEW"
+    shell.refresh_readiness()
+    assert review.widget.currentWidget() is review.gamma_page
+
+
+# --- the gamma page ----------------------------------------------------------------------------
+
+
+def test_approve_waits_for_a_valid_estimate_and_says_what_is_missing(shell, tmp_path) -> None:
+    review = _open(shell, _gamma_project(tmp_path, [A] * 12 + [B] * 3))
+    assert review.widget.currentWidget() is review.gamma_page
+    assert review._gm_table.rowCount() == 15
+    assert not review._gm_approve.isEnabled()
+    assert "cond-b" in review._gm_hint.text() and "γ" in review._gm_hint.text()
+    assert "cond-b: withheld" in review._gm_estimate.text()
+    assert not review.approve()
+
+
+def test_a_contributor_shows_its_trace_and_an_exclusion_asks_for_a_reason(
+    shell, qtbot, tmp_path
+) -> None:
+    from tether.project.gamma_contributors import read_gamma_contributors
+
+    path = _gamma_project(tmp_path, [A] * 12)
+    review = _open(shell, path)
+    assert review._gm_approve.isEnabled()
+    before = review._gm_estimate.text()
+
+    review._gm_table.selectRow(0)
+    pre, post = review._gm_windows
+    assert pre.isVisible() and post.isVisible() and review._gm_step.isVisible()
+    assert len(review._gm_donor.getData()[0]) > 0
+    assert not review._gm_exclude.isEnabled()
+    assert "needs a reason" in review._gm_decide_hint.text()
+    assert not review._gm_include.isEnabled()
+
+    review._gm_reason.setText("acceptor blinks before the step")
+    assert review._gm_exclude.isEnabled()
+    assert review.set_contributor(include=False), shell.messages.latest.text
+    _wait(shell, qtbot)
+    key = review._gm_table.item(0, 0).text()
+    row = next(r for r in read_gamma_contributors(path) if _text(r["molecule_key"]) == key)
+    assert not row["included"]
+    assert review._gm_table.item(0, 7).text() == "no (person)"
+    assert review._gm_estimate.text() != before and "1 excluded" in review._gm_estimate.text()
+
+    review._gm_table.selectRow(0)
+    assert review._gm_include.isEnabled() and not review._gm_exclude.isEnabled()
+    assert review.set_contributor(include=True), shell.messages.latest.text
+    _wait(shell, qtbot)
+    assert review._gm_table.item(0, 7).text() == "yes"
+
+
+def test_approve_freezes_the_factors_with_the_page_report(shell, qtbot, tmp_path) -> None:
+    from tether.project import approvals
+    from tether.project import correction_versions as cv
+
+    path = _gamma_project(tmp_path, [A] * 12)
+    review = _open(shell, path)
+    assert review.approve(), shell.messages.latest.text
+    _wait(shell, qtbot)
+    assert _state(path) == "CALIBRATION_APPROVED"
+    (version,) = cv.read_correction_versions(path)
+    (report,) = sorted((tmp_path / "g-reports").glob("gamma-*.json"))
+    (approval,) = [a for a in approvals.read_approvals(path) if a.step == "gamma.approve"]
+    assert set(approval.report) == {report.name, report.with_suffix(".png").name}
+    assert version.version == 1
+    assert not review._gm_approve.isEnabled()
+    assert "CALIBRATION_APPROVED" in review._gm_hint.text()
+
+
+# --- the blocked view --------------------------------------------------------------------------
+
+
+def test_too_many_exclusions_block_the_project_and_the_view_gives_the_ways_out(
+    shell, qtbot, tmp_path
+) -> None:
+    path = _gamma_project(tmp_path, [A] * 12)
+    review = _open(shell, path)
+    for row in range(3):  # twelve contributors and a minimum of ten: the third blocks
+        review._gm_table.selectRow(row)
+        review._gm_reason.setText("noisy step")
+        assert review.set_contributor(include=False), shell.messages.latest.text
+        _wait(shell, qtbot)
+    assert _state(path) == "CALIBRATION_BLOCKED"
+    shell.refresh_readiness()
+    assert review.widget.currentWidget() is review.blocked_page
+    text = review._bl_reason.text()
+    assert "CALIBRATION_BLOCKED" in text and "insufficient" in text
+    assert "(1) new evidence" in text and "(2) an override that is valid and has a source" in text
+    assert review._bl_donor_only.isEnabled()
+    assert not review._bl_override.isEnabled()  # no condition failed: nothing to override
+    assert "no condition failed" in review._bl_hint.text()
+
+    # New evidence: include a contributor again, and the project leaves the blocked state.
+    review._gm_table.selectRow(0)
+    assert review.set_contributor(include=True), shell.messages.latest.text
+    _wait(shell, qtbot)
+    assert _state(path) == "GAMMA_REVIEW"
+
+
+def test_a_total_failure_offers_the_override_with_a_value_and_a_source(shell, qtbot, tmp_path):
+    from test_shell_correction_failure import _store
+
+    project = _store(tmp_path, passed=True)
+    review = _open(shell, project.path)
+    assert review._bl_override.isEnabled(), review._bl_hint.text()
+    assert review._bl_reason.text().startswith("Corrections unavailable")
+    review._bl_override.click()
+    dialog = shell.manual_factor_dialog
+    assert dialog is not None
+    dialog.close()
+
+
+# --- the reports -------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("kind", ["bleedthrough", "gamma", "blocked"])
+def test_the_page_report_equals_the_report_of_the_qt_free_function(shell, tmp_path, kind) -> None:
+    from tether.services.correction_evidence import write_report
+
+    path = _gamma_project(tmp_path, [A] * 12 + [B] * 3)
+    review = _open(shell, path)
+    page = review.save_report(kind, tmp_path / "page" / f"{kind}.json")
+    direct = write_report(path, kind, tmp_path / "direct" / f"{kind}.json")
+    assert [p.name for p in page] == [p.name for p in direct]
+    for mine, theirs in zip(page, direct, strict=True):
+        assert mine.read_bytes() == theirs.read_bytes()
+    assert "Saved the" in shell.messages.latest.text
