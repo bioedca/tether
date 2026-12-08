@@ -223,7 +223,9 @@ def finish_review_refusal(path: str | Path) -> str | None:
     """Return why the review cannot be finished now, else ``None`` (a read, no lock).
 
     *finish review* needs the correction state CORRECTED_REVIEW, a correction version applied
-    by *apply correction version*, and no stale mark on the factor version that the last
+    by *apply correction version* that still made the corrected E
+    ([`applied_correction_version`][tether.project.correction_versions.applied_correction_version]),
+    and no stale mark on the factor version that the last
     approval froze or on the correction version applied since (G03 "all dependencies
     current", ADR-0103). The text completes "… because …".
     """
@@ -235,8 +237,19 @@ def finish_review_refusal(path: str | Path) -> str | None:
             f"the correction state is {status.state.value}, and a review is finished in "
             f"{cs.CorrectionState.CORRECTED_REVIEW.value}"
         )
-    if not _applied_version(rows):
+    recorded = _applied_version(rows)
+    if not recorded:
         return "no correction version is applied"
+    # The transition log records the last *apply correction version*; a correction pass run
+    # since, or a γ or leakage pass that rewrote the molecules, leaves the log as it was. The
+    # snapshot names the version that made the corrected E, so it must still make it.
+    from tether.project.correction_versions import applied_correction_version  # noqa: PLC0415
+
+    if str(applied_correction_version(path)) != recorded:
+        return (
+            f"correction version {recorded} no longer makes the corrected E (a correction "
+            "pass ran since it was applied); apply a correction version again"
+        )
     ok, why = cs._dependencies_current(Path(path), rows)
     if not ok:
         return f"a dependency of the review is stale: {why}"

@@ -192,6 +192,23 @@ def test_a_stale_correction_version_refuses_and_says_what_is_stale(project: Proj
     assert _snapshot_rows(path) == 0
 
 
+def test_a_correction_pass_since_the_application_refuses(project: Project) -> None:
+    """The log still names the applied version, but a correction pass replaced its stamp."""
+    from tether.project.correct import compute_corrected_fret  # noqa: PLC0415
+
+    path = project.path
+    compute_corrected_fret(path)
+    assert cv.applied_correction_version(path) is None
+    assert cs.read_correction_state(path).state is S.CORRECTED_REVIEW
+    refusal = rs.finish_review_refusal(path)
+    assert refusal is not None
+    assert "no longer makes the corrected E" in refusal
+    with pytest.raises(cs.CorrectionGuardError, match="no longer makes"):
+        rs.finish_review(project, ME)
+    assert cs.read_correction_state(path).state is S.CORRECTED_REVIEW
+    assert _snapshot_rows(path) == 0
+
+
 def test_an_unlocked_project_is_refused_and_nothing_is_written(project: Project) -> None:
     project.release_lock()
     try:

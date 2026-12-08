@@ -1809,7 +1809,7 @@ A later edit of a label, a category or an analysis window returns the project to
 - `1`: the write failed, for example because the project is locked.
 - `2`: Tether refused before any write. The message says what is missing. The state is not
   `CORRECTED_REVIEW`, no correction version is applied, or a version the review depends on is
-  stale.
+  stale. A correction pass run after the version was applied also refuses: apply a version again.
 
 ### Example — finish the review
 
