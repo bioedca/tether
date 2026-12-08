@@ -421,6 +421,104 @@ def test_a_hand_sent_bleedthrough_confirmation_does_not_open_the_approval(
     assert cs.read_correction_state(path).state is S.CALIBRATION_APPROVED
 
 
+# --- a confirmed record's α that a molecule does not carry refuses the approval (#1795) ---------
+
+_WAYS_OUT = (
+    "apply the record's α as a manual α override and run the γ pass again, "
+    "or set and confirm a record with the applied α"
+)
+
+
+def _off(named: str) -> str:
+    return (
+        "each molecule needs the α of its condition's confirmed bleedthrough factor "
+        f"({named}): {_WAYS_OUT}"
+    )
+
+
+def _refused_off(project: Project, named: str) -> None:
+    """The approval is refused naming ``named``, and no version or transition is written."""
+    from tether.services.correction_versions import approval_refusal
+
+    path = project.path
+    n_transitions = len(_transitions(path))
+    assert approval_refusal(path) == _off(named)
+    with pytest.raises(cs.CorrectionGuardError, match=re.escape(_off(named))):
+        cv.approve_correction_version(project, ME)
+    assert len(_raw_rows(path)) == 0
+    assert len(_transitions(path)) == n_transitions
+    assert cs.read_correction_state(path).state is S.GAMMA_REVIEW
+
+
+def test_a_record_alpha_the_molecules_do_not_carry_refuses_the_approval(
+    tmp_path: Path, report: Path
+) -> None:
+    """The reproduction of #1795: a record of α 0.2 beside molecules that carry α 0.1.
+
+    The second way out, a record with the applied α, opens the approval, and the version
+    freezes that record.
+    """
+    path = tmp_path / "off.tether"
+    _gamma_store(path, n_mol=12, gamma_true=1.2, alpha=0.1)
+    _conditions(path, [A] * 12)
+    compute_gamma(path)
+    proj = Project.open(path)
+    proj.acquire_lock()
+    try:
+        _confirm_factors(proj, report, A, alpha=0.2)
+        _refused_off(
+            proj,
+            "cond-a: its record version 1 has α 0.2, and 12 of its molecules "
+            "with frames carry another α (0.1)",
+        )
+        _confirm_factors(proj, report, A, alpha=0.1)
+        version = cv.approve_correction_version(proj, ME)
+    finally:
+        proj.release_lock()
+    assert version.conditions[0]["alpha_record"]["alpha"] == 0.1
+    assert version.conditions[0]["alpha_record"]["version"] == 2
+    assert {m.alpha for m in version.molecules.values()} == {0.1}
+
+
+def test_the_record_alpha_applied_as_an_override_then_a_gamma_pass_opens_the_approval(
+    tmp_path: Path, report: Path
+) -> None:
+    """The first way out: the record's α as a manual α override, then the γ pass again."""
+    path = tmp_path / "override.tether"
+    _gamma_store(path, n_mol=12, gamma_true=1.2, alpha=0.1)
+    _conditions(path, [A] * 12)
+    compute_gamma(path)
+    proj = Project.open(path)
+    proj.acquire_lock()
+    try:
+        _confirm_factors(proj, report, A, alpha=0.2)
+        proj.release_lock()
+        compute_corrected_fret(path, alpha_override=0.2, condition_id=A)
+        compute_gamma(path)  # γ is measured on α-corrected intensities
+        proj.acquire_lock()
+        version = cv.approve_correction_version(proj, ME)
+    finally:
+        proj.release_lock()
+    assert {m.alpha for m in version.molecules.values()} == {0.2}
+    assert version.conditions[0]["alpha_record"]["alpha"] == 0.2
+
+
+def test_one_molecule_off_the_record_alpha_by_the_last_bit_refuses_the_approval(
+    project: Project,
+) -> None:
+    """Equality is exact, molecule by molecule, and adds no tolerance (decide-1795-alpha)."""
+    near = float(np.nextafter(0.1, 1.0))
+    with h5py.File(project.path, "r+") as f:
+        table = f["molecules"][TABLE][:]
+        table["alpha"][3] = near
+        f["molecules"][TABLE][:] = table
+    _refused_off(
+        project,
+        f"cond-a: its record version 1 has α 0.1, and 1 of its molecules with frames carries "
+        f"another α ({near!r})",
+    )
+
+
 # --- apply correction version and the stamp -----------------------------------------------------
 
 

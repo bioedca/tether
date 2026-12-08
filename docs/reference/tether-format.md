@@ -1413,6 +1413,11 @@ Its `by`, `actor` and `timestamp` say who confirmed the version and when.
   `BLEEDTHROUGH_REQUIRED`. The guards of the state machine read the values that the caller
   passes, not this record. An approval reads it: it is refused while a factor is missing, and
   the refusal names each condition ([#1761](https://github.com/bioedca/tether/issues/1761)).
+  It is also refused while a molecule with frames carries an α other than the confirmed α of
+  its condition ([#1795](https://github.com/bioedca/tether/issues/1795)). The comparison is
+  exact, molecule by molecule, with no tolerance. The refusal names two ways out. One is the
+  record's α as a manual α override, then the γ pass again. The other is a confirmed record
+  of the applied α.
   An approval freezes the latest record of each condition in its
   [correction version](#correction-versions).
 - **After approval.** A write is refused in `CALIBRATION_APPROVED`. In `CORRECTED_REVIEW` and
