@@ -42,6 +42,17 @@ process that dies between them leaves at worst an approval with no ``confirm`` r
 confirms nothing, never a confirmed factor with no approval. An error in the write removes
 both rows again; when the factor rows cannot be removed, the approval stays with them.
 
+**A confirmation's two rows pair by who and when (#1788).** The ``confirm`` row carries the
+``by``, ``actor`` and ``timestamp`` of its approval, so no field is added to either dataset.
+[`find_approval`][tether.project.approvals.find_approval] returns an ``alpha.confirm``
+approval only when it pairs with the ``confirm`` row of a confirmed version, so an approval
+that a crash left alone is never read as the approval of the condition's factor. A retry of
+that confirmation by the same person on the same evidence writes no second approval: when the
+latest ``alpha.confirm`` approval of the condition is newer than every factor row of it and
+repeats the retry's ``by``, ``actor`` and report, the retry writes only the factor rows,
+stamped with that approval's ``timestamp``, so the two pair. A retry on other evidence or by
+another person appends its own approval, and the first stays unpaired.
+
 **The correction state (#925).** The factor of a condition is *missing* while its latest
 version is absent or not confirmed ([`missing_leakage_factors`][]). When this module sends
 *confirm bleedthrough factor* or *calculate again*, their guard reads the record: a missing
@@ -329,6 +340,60 @@ def missing_leakage_factors(path: str | Path) -> list[str]:
     return [c for c in _conditions(path) if c not in latest or not latest[c].confirmed]
 
 
+def _confirmations(path: str | Path) -> set[tuple[str, str, str, str]]:
+    """Return ``(subject, by, actor, timestamp)`` of the approval of each confirmed version.
+
+    Each item names the ``alpha.confirm`` approval that the counted ``confirm`` row of a
+    confirmed version pairs with (module docstring, #1788). ``approvals.find_approval`` reads
+    it; it is a read.
+    """
+    return {
+        (approval_subject(v.condition_id), v.confirmed_by.by, v.confirmed_by.name, v.confirmed_at)
+        for v in read_leakage_factors(path)
+        if v.confirmed_by is not None
+    }
+
+
+def _interrupted_approval(
+    path: Path, condition_id: str, attempt: Approval, rows: np.ndarray
+) -> Approval | None:
+    """Return the approval a write left without its factor rows, when ``attempt`` repeats it.
+
+    That is the latest ``alpha.confirm`` approval of the condition, when its ``by``, ``actor``
+    and report are those of ``attempt`` and it is newer than every factor row of the condition
+    in ``rows``, so no ``confirm`` row pairs with it (module docstring, #1788). Otherwise
+    ``None``, and the retry appends ``attempt``.
+    """
+    from tether.project import approvals  # noqa: PLC0415
+
+    subject = approval_subject(condition_id)
+    last = next(
+        (
+            a
+            for a in reversed(approvals.read_approvals(path))
+            if (a.step, a.subject) == (_STEP, subject)
+        ),
+        None,
+    )
+    if last is None or (last.by, last.actor, dict(last.report)) != (
+        attempt.by,
+        attempt.actor,
+        dict(attempt.report),
+    ):
+        return None
+    try:
+        when = datetime.fromisoformat(last.timestamp)
+        stamps = [
+            datetime.fromisoformat(_text(row["timestamp"]))
+            for row in rows
+            if _text(row["condition_id"]) == condition_id
+        ]
+        newer = all(stamp < when for stamp in stamps)
+    except (TypeError, ValueError):  # a time this module did not write: append a new approval
+        return None
+    return last if newer else None
+
+
 # --- the correction state ---------------------------------------------------------------------
 
 
@@ -570,6 +635,12 @@ def _record(
         if confirm
         else None
     )
+    interrupted = None
+    if approval is not None:
+        with h5py.File(path, "r") as f:
+            rows = _rows(f)
+        interrupted = _interrupted_approval(path, condition_id, approval, rows)
+        approval = interrupted or approval
     # Every text the write stores is checked before the evidence-change event, so a text that
     # the store cannot encode never leaves the project stale over a write that cannot happen.
     _refuse_unstorable(
@@ -593,7 +664,12 @@ def _record(
         note=_request_note(condition_id, target, alpha=alpha, confirm=confirm),
     )
 
-    stamp = datetime.now(UTC).isoformat(timespec="microseconds")
+    # A confirmation's rows carry its approval's time, so the two pair (#1788).
+    stamp = (
+        approval.timestamp
+        if approval is not None
+        else datetime.now(UTC).isoformat(timespec="microseconds")
+    )
     actions = ([_SET] if target is None else []) + ([_CONFIRM] if confirm else [])
     block = np.zeros(len(actions), dtype=FACTORS_DTYPE)
     for i, action in enumerate(actions):
@@ -612,7 +688,7 @@ def _record(
         project._assert_writable()
         with h5py.File(path, "r+") as f:
             project._assert_held_lock(expected_nonce=nonce)
-            _append_rows(f, block, approval)
+            _append_rows(f, block, None if interrupted is not None else approval)
     factor = leakage_factor(path, condition_id)
     assert factor is not None  # written above
     if confirm:

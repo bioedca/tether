@@ -302,7 +302,7 @@ with the correction factors set to do nothing. So the two can never be defined d
 ([apparent E](glossary.md#apparent-e)).
 
 Two things follow for the plot in front of you. First, every population plot that shows E is
-apparent E, even after the corrections succeeded. So is the E summary in the molecule-table
+apparent E by default, even after the corrections succeeded. So is the E summary in the molecule-table
 export ([apparent E](glossary.md#apparent-e); [Exports](reference/exports.md)). Second, α or γ
 can fail to be estimated, for example because too few molecules qualify. Then Tether does not
 let the missing factor reach any number.
@@ -317,10 +317,10 @@ same either way, so the plot cannot tell you whether a correction was applied. T
 
 Tether does not clip apparent E to `[0, 1]`. A corrected value slightly outside that range on a
 noisy frame is a real fluctuation. Hiding it would be a silent distortion. The histogram and
-cloud analyses call `apparent_fret` unconditionally (`tether.analysis.histogram`,
-`tether.analysis.cloud`). The axis label of the trace dock is the literal string
-`"apparent E"` (`tether.gui.trace_dock`). The plots of the Analyze section are the export
-figures of `tether.analysis.plot_export`.
+cloud analyses call `apparent_fret` by default (`tether.analysis.histogram`, `tether.analysis.cloud`),
+and the axis label of the trace dock reads `"apparent E"` by default (`tether.gui.trace_dock`).
+From CALIBRATION_APPROVED on, while the approval holds, **Corrected E** switches the trace dock and
+the A1 histogram to corrected E, and the axis says so. The plots of the Analyze section are the export figures of `tether.analysis.plot_export`.
 
 ### What per-molecule γ changes about a published number
 

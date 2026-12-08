@@ -17,6 +17,7 @@ import pytest
 
 from tether.project import correction_states as cs
 from tether.project.correct import (
+    METHOD_APPARENT_TOGGLE,
     METHOD_APPARENT_UNAVAILABLE,
     METHOD_CORRECTED,
     METHOD_MANUAL,
@@ -291,7 +292,7 @@ def test_the_key_changes_with_each_pass_and_each_transition(failed) -> None:
         ({"gamma": None}, "above 0"),
         ({"alpha": float("inf")}, "α must be a finite number"),
         ({"source": "   "}, "source"),
-        ({"condition_id": "cond-nowhere"}, "no molecule with frames"),
+        ({"condition_id": "cond-nowhere"}, "did not fail"),
         ({"alpha": None}, "has no leakage factor α"),
     ],
 )
@@ -525,8 +526,8 @@ def test_the_core_refuses_a_state_with_no_failure_to_recover_from(tmp_path) -> N
 
 
 def test_a_failed_pass_in_calibration_blocked_leaves_it_blocked(tmp_path, monkeypatch) -> None:
-    # Blocked after a pass that corrected every molecule, so no failure is recorded.
-    project = _store(tmp_path, alpha=[0.1] * 4, gamma=[1.2] * 4)
+    # Blocked after a pass that left the condition failed (no γ), the one it can recover.
+    project = _store(tmp_path, alpha=[0.1] * 4, gamma=[NAN] * 4)
     compute_corrected_fret(project.path)
     cs.send_event(project, cs.CorrectionEvent.INSUFFICIENT_EVIDENCE, ME)
     events = _events(project.path)
@@ -539,7 +540,7 @@ def test_a_failed_pass_in_calibration_blocked_leaves_it_blocked(tmp_path, monkey
 
     assert _events(project.path) == events
     assert svc.correction_failure(project.path).state == "CALIBRATION_BLOCKED"
-    assert set(_methods(project.path)) == {METHOD_CORRECTED}
+    assert set(_methods(project.path)) == {METHOD_APPARENT_UNAVAILABLE}
 
 
 def test_a_failed_pass_in_bleedthrough_required_confirms_nothing(tmp_path, monkeypatch) -> None:
@@ -796,6 +797,134 @@ def test_a_confirmed_alpha_for_one_condition_leaves_the_other_blocked(tmp_path) 
     assert "leakage factor" in svc.override_refusal(
         project.path, condition_id="b", alpha=None, gamma=1.3, source=SOURCE
     )
+
+
+# --- the recovery takes only a failed condition, and keeps apparent E by choice (#1769) ------
+
+
+def test_a_condition_that_did_not_fail_is_refused_and_nothing_is_written(tmp_path) -> None:
+    # Decision 2 of #1769: the banner's recovery accepts only a condition that failed.
+    project = _store(
+        tmp_path,
+        alpha=[0.1, 0.1, NAN, NAN],
+        gamma=[1.2, 1.2, NAN, NAN],
+        conditions=["cond-a", "cond-a", "cond-b", "cond-b"],
+    )
+    compute_corrected_fret(project.path)
+    args = {"alpha": 0.09, "gamma": 1.4, "source": SOURCE}
+    before = project.path.read_bytes()
+
+    why = svc.override_refusal(project.path, condition_id="cond-a", **args)
+    assert "'cond-a' did not fail" in why
+    assert "('cond-b')" in why
+    assert "step 3" in why
+    with pytest.raises(RequestRefused, match="did not fail"):
+        svc.apply_override(project, condition_id="cond-a", **args)
+
+    assert project.path.read_bytes() == before
+    assert svc.override_refusal(project.path, condition_id="cond-b", **args) is None
+
+
+def test_a_recovered_condition_is_refused_while_another_still_fails(tmp_path) -> None:
+    project = _store(tmp_path, alpha=[NAN] * 4, gamma=[NAN] * 4, conditions=["a", "a", "b", "b"])
+    compute_corrected_fret(project.path)
+    svc.apply_override(project, condition_id="a", alpha=0.1, gamma=1.2, source=SOURCE)
+    assert svc.correction_failure(project.path).conditions == ("b",)
+    before = project.path.read_bytes()
+
+    with pytest.raises(RequestRefused, match="'a' did not fail"):
+        svc.apply_override(project, condition_id="a", alpha=0.3, gamma=2.0, source="another")
+
+    assert project.path.read_bytes() == before
+
+
+def test_calibration_blocked_with_no_failed_condition_offers_no_condition(tmp_path) -> None:
+    project = _store(tmp_path, alpha=[0.1] * 4, gamma=[1.2] * 4)
+    compute_corrected_fret(project.path)
+    cs.send_event(project, cs.CorrectionEvent.INSUFFICIENT_EVIDENCE, ME)
+    assert svc.correction_failure(project.path).conditions == ()
+
+    why = svc.override_refusal(
+        project.path, condition_id=_condition(project.path), alpha=0.1, gamma=1.2, source=SOURCE
+    )
+
+    assert why.startswith("no condition failed")
+
+
+def _kept_by_choice(tmp_path, *, alpha_a: float, gamma_a: float):
+    """cond-a (movie 1) kept in apparent E by choice; cond-b (movie m2) failed after a scoped pass.
+
+    The path #1769 names: an apparent-E-by-choice pass, then a pass scoped to an appended
+    acquisition, then the recovery for the condition that failed.
+    """
+    project = _store(
+        tmp_path,
+        alpha=[alpha_a, alpha_a, NAN, NAN],
+        gamma=[gamma_a, gamma_a, NAN, NAN],
+        conditions=["cond-a", "cond-a", "cond-b", "cond-b"],
+    )
+    with h5py.File(project.path, "r+") as f:
+        table = f["molecules"]["table"][:]
+        table["movie_id"][2:] = "m2"
+        f["molecules"]["table"][:] = table
+    compute_corrected_fret(project.path, apparent_e_only=True)
+    compute_corrected_fret(project.path, movie_id="m2")
+    assert svc.correction_failure(project.path).conditions == ("cond-b",)
+    return project
+
+
+@pytest.mark.parametrize(
+    ("alpha_a", "gamma_a"),
+    [(0.1, 1.2), (NAN, NAN)],
+    ids=["usable-factors", "no-factors"],
+)
+def test_the_recovery_keeps_apparent_e_by_choice_on_another_condition(
+    tmp_path, alpha_a, gamma_a
+) -> None:
+    # Decision 1 of #1769: before it, cond-a became corrected with usable factors, or
+    # "corrections unavailable" without them, which the banner then counted as a failure.
+    project = _kept_by_choice(tmp_path, alpha_a=alpha_a, gamma_a=gamma_a)
+    assert "cond-a" not in svc.correction_failure(project.path).conditions
+    with pytest.raises(RequestRefused, match="did not fail"):
+        svc.apply_override(project, condition_id="cond-a", alpha=0.1, gamma=1.2, source=SOURCE)
+
+    result = svc.apply_override(
+        project, condition_id="cond-b", alpha=0.09, gamma=1.4, source=SOURCE
+    )
+
+    assert _methods(project.path) == [METHOD_APPARENT_TOGGLE] * 2 + [METHOD_MANUAL] * 2
+    # The choice blocks nothing: the project leaves the block with the manual proposal.
+    assert result.summary.failed_conditions == ()
+    assert result.state == "GAMMA_REVIEW"
+    assert _events(project.path)[-1] == ("CALIBRATION_BLOCKED", "sourced override", "GAMMA_REVIEW")
+    assert svc.correction_failure(project.path) is None
+
+
+def test_a_failed_condition_still_blocks_beside_one_kept_by_choice(tmp_path) -> None:
+    project = _store(
+        tmp_path,
+        alpha=[0.1, 0.1, NAN, NAN, NAN, NAN],
+        gamma=[1.2, 1.2, NAN, NAN, NAN, NAN],
+        conditions=["cond-a", "cond-a", "cond-b", "cond-b", "cond-c", "cond-c"],
+    )
+    with h5py.File(project.path, "r+") as f:
+        table = f["molecules"]["table"][:]
+        table["movie_id"][2:] = "m2"
+        f["molecules"]["table"][:] = table
+    compute_corrected_fret(project.path, apparent_e_only=True)
+    compute_corrected_fret(project.path, movie_id="m2")
+    assert svc.correction_failure(project.path).conditions == ("cond-b", "cond-c")
+
+    result = svc.apply_override(
+        project, condition_id="cond-b", alpha=0.09, gamma=1.4, source=SOURCE
+    )
+
+    assert result.summary.failed_conditions == ("cond-c",)
+    assert result.state == "CALIBRATION_BLOCKED"
+    note = cs.read_correction_transitions(project.path)[-1].detail["note"]
+    assert "'cond-c'" in note and "'cond-a'" not in note
+    assert _methods(project.path)[:2] == [METHOD_APPARENT_TOGGLE] * 2
+    assert svc.correction_failure(project.path).conditions == ("cond-c",)
 
 
 # --- the donor-only marker -----------------------------------------------------------------
