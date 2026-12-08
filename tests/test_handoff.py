@@ -500,32 +500,53 @@ def test_hand_off_without_hard_links_creates_the_output_exclusively(tmp_path, mo
     assert sorted(p.name for p in tmp_path.iterdir()) == ["out.hdf5", "p.tether"]
 
 
-@pytest.mark.skipif(os.name == "nt", reason="Windows does not replace a file another holds open")
 @pytest.mark.parametrize("copy_fails", [True, False])
 def test_hand_off_without_hard_links_leaves_a_file_put_at_the_output_during_the_copy(
     tmp_path, monkeypatch, copy_fails
 ):
-    """#1774: the fallback removes, or reports as written, only the file it created."""
+    """#1774: the fallback removes, or reports as written, only the file it created.
+
+    Windows refuses to replace a file another handle holds open, so there the file is
+    never put at the output during the copy, and the fallback's own file is removed or
+    kept; elsewhere the replacement happens and must be left as it is.
+    """
     import tether.project.handoff as core
 
-    proj, _ = _build_store(tmp_path / "p.tether", _step_trace(2, 10), _step_trace(2, 10))
+    proj, keys = _build_store(tmp_path / "p.tether", _step_trace(2, 10), _step_trace(2, 10))
     out = tmp_path / "out.hdf5"
     other = create_project(tmp_path / "other.tether")
     held = other.read_bytes()
     _no_hard_links(monkeypatch)
     real_copy = core.shutil.copyfileobj
+    replaced: list[bool] = []
 
     def copy_then_replace(src, dst, *args, **kwargs):
         real_copy(src, dst, *args, **kwargs)
-        os.replace(other, out)
+        try:
+            os.replace(other, out)
+            replaced.append(True)
+        except PermissionError:
+            assert os.name == "nt"
+            replaced.append(False)
         if copy_fails:
             raise OSError("disk full")
 
     monkeypatch.setattr(core.shutil, "copyfileobj", copy_then_replace)
 
-    with pytest.raises(OSError, match="disk full" if copy_fails else "changed while"):
+    if replaced_expected := os.name != "nt":
+        with pytest.raises(OSError, match="disk full" if copy_fails else "changed while"):
+            hand_off_to_tmaven(proj, out_path=out)
+        assert out.read_bytes() == held  # the other writer's file, left as it was
+    elif copy_fails:
+        with pytest.raises(OSError, match="disk full"):
+            hand_off_to_tmaven(proj, out_path=out)
+        assert not out.exists()  # the fallback's own partial file, removed
+    else:
         hand_off_to_tmaven(proj, out_path=out)
-    assert out.read_bytes() == held
+        assert read_smd(out).molecule_keys == keys
+    assert replaced == [replaced_expected]
+    if not replaced_expected:
+        assert other.read_bytes() == held
 
 
 def test_hand_off_over_an_earlier_export_keeps_its_other_groups(tmp_path):
