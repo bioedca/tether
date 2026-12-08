@@ -290,6 +290,9 @@ trace, with the two windows marked.
 To leave a step out of γ, type the reason and select **Exclude**. **Include** takes it back.
 The estimate of each condition above the table is computed again after each choice.
 
+Two molecules can share a molecule key. A choice is stored by that key, so it holds for both.
+Tether names the rows and asks before it writes.
+
 **Approve** freezes the factors as a correction version. It is off until each condition has a
 valid γ. The text below it names what is missing. Too many exclusions withhold γ. The
 project then moves to CALIBRATION_BLOCKED.

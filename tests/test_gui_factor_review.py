@@ -157,6 +157,40 @@ def test_a_factor_is_confirmed_only_with_a_source_and_its_report_is_the_evidence
     assert review.current_page is review.gamma_page
 
 
+def test_a_condition_with_no_value_leaves_the_form_empty(shell, tmp_path) -> None:
+    from test_leakage_factors import _store
+    from tether.project import correction_states as cs
+    from tether.project.leakage_factors import SOURCE_LITERATURE
+
+    path = tmp_path / "b.tether"
+    _store(path, [A, B])
+    _locked(
+        path,
+        lambda p: cs.send_event(p, cs.CorrectionEvent.FINISH_INITIAL_CURATION, cs.Actor.person()),
+    )
+    review = _open(shell, path)
+    review._bt_alpha.setText("0.08")
+    review._bt_source.setCurrentText(SOURCE_LITERATURE)
+    review._bt_reference.setText("Lee 2005")
+    assert review.confirm_factor(), shell.messages.latest.text
+
+    review._bt_table.selectRow(0)  # cond-a: its confirmed factor fills the form
+    assert review._bt_alpha.text() == "0.08" and review._bt_reference.text() == "Lee 2005"
+    assert review._bleedthrough.conditions[1].factor is None
+    assert review._bleedthrough.conditions[1].estimate is None
+    review._bt_table.selectRow(1)  # cond-b: no factor and no estimate
+    assert review._bt_condition.currentData() == B
+    assert review._bt_alpha.text() == "" and review._bt_reference.text() == ""
+    assert review._bt_source.currentText() == ""
+    assert not review._bt_confirm.isEnabled()
+
+    review._bt_table.selectRow(0)
+    other = tmp_path / "c.tether"
+    _store(other, [A, B])
+    _open(shell, other)  # another project: nothing of the last one stays in the form
+    assert review._bt_alpha.text() == "" and review._bt_reference.text() == ""
+
+
 # --- the gamma page ----------------------------------------------------------------------------
 
 
@@ -206,6 +240,51 @@ def test_a_contributor_shows_its_trace_and_an_exclusion_asks_for_a_reason(
     assert review.set_contributor(include=True), shell.messages.latest.text
     _wait(shell, qtbot)
     assert review._gm_table.item(0, 7).text() == "yes"
+
+
+def test_a_decision_on_a_shared_molecule_key_names_every_row_and_asks_first(
+    shell, qtbot, tmp_path
+) -> None:
+    import h5py
+
+    from test_correction_versions import _conditions
+    from test_project_gamma import _gamma_store
+    from tether.io.schema import TABLE
+    from tether.project.gamma import compute_gamma
+    from tether.project.gamma_contributors import (
+        read_gamma_contributor_decisions,
+        read_gamma_contributors,
+    )
+
+    path = tmp_path / "dup.tether"
+    _gamma_store(path, n_mol=12, gamma_true=1.2, alpha=0.1)
+    _conditions(path, [A] * 12)
+    with h5py.File(path, "r+") as f:
+        table = f["molecules"][TABLE][:]
+        table["molecule_key"][5] = table["molecule_key"][2]  # a quantized-coordinate collision
+        f["molecules"][TABLE][...] = table
+    compute_gamma(path)
+    _confirm(path, tmp_path, A)
+    review = _open(shell, path)
+
+    review._gm_table.selectRow(5)
+    review._gm_reason.setText("acceptor blinks before the step")
+    assert review._gm_exclude.isEnabled()
+    assert "all 2 contributors" in review._gm_decide_hint.text()
+    assert "rows 3, 6" in review._gm_decide_hint.text()
+
+    asked: list[str] = []
+    review._confirm = lambda title, text: asked.append(text) or False
+    assert not review.set_contributor(include=False)
+    assert asked and "rows 3, 6" in asked[0]
+    assert len(read_gamma_contributor_decisions(path)) == 0
+
+    review._confirm = lambda title, text: True
+    assert review.set_contributor(include=False), shell.messages.latest.text
+    _wait(shell, qtbot)
+    rows = read_gamma_contributors(path)
+    assert [bool(rows[i]["included"]) for i in (2, 5)] == [False, False]
+    assert sum(not r["included"] for r in rows) == 2
 
 
 def test_approve_freezes_the_factors_with_the_page_report(shell, qtbot, tmp_path) -> None:

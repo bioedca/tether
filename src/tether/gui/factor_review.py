@@ -94,13 +94,27 @@ def _fill(table: Any, rows: list[tuple[str, ...]]) -> None:
     table.resizeColumnsToContents()
 
 
+def _ask(parent: Any, title: str, text: str) -> bool:  # pragma: no cover - modal dialog
+    """Ask a yes/no question in a modal message box; ``True`` for Yes."""
+    from pyqtgraph.Qt import QtWidgets
+
+    buttons = QtWidgets.QMessageBox.StandardButton
+    answer = QtWidgets.QMessageBox.question(
+        parent, title, text, buttons.Yes | buttons.No, buttons.No
+    )
+    return answer == buttons.Yes
+
+
 class FactorReviewDock:
     """The Factor review dock of Curate and correct: three pages, one shown at a time.
 
     ``project_path`` returns the open project, ``write_unavailable`` why no correction write
     can start now (``None`` when one can), and ``run_write`` runs a write on the held project.
     ``load_donor_only`` and ``enter_override`` are the two recovery actions of #361, and
-    ``override_unavailable`` why the second is off. Nothing is read until [`refresh`][].
+    ``override_unavailable`` why the second is off. ``confirm`` asks a yes/no question
+    (title, text) before a γ decision that also applies to other contributors with the same
+    molecule key; the default is a message box, and a test passes its own. Nothing is read
+    until [`refresh`][].
     """
 
     def __init__(
@@ -113,6 +127,7 @@ class FactorReviewDock:
         load_donor_only: Callable[[], object],
         enter_override: Callable[[], object],
         override_unavailable: Callable[[], str | None],
+        confirm: Callable[[str, str], bool] | None = None,
     ) -> None:
         from pyqtgraph.Qt import QtWidgets
 
@@ -123,6 +138,8 @@ class FactorReviewDock:
         self._load_donor_only = load_donor_only
         self._enter_override = enter_override
         self._override_unavailable = override_unavailable
+        self._confirm = confirm or (lambda title, text: _ask(self.widget, title, text))
+        self._form_path: Path | None = None
         self._state: str | None = None
         self._bleedthrough: BleedthroughEvidence | None = None
         self._gamma: GammaEvidence | None = None
@@ -360,6 +377,9 @@ class FactorReviewDock:
                 line += f". Some evidence could not be read: {'; '.join(errors)}"
         for label in (self._bt_state, self._gm_state, self._bl_state):
             label.setText(line)
+        if path != self._form_path:  # another project: no value of the last one stays
+            self._clear_factor_form()
+            self._form_path = path
         self._show_bleedthrough()
         self._show_gamma()
         self._show_blocked()
@@ -586,7 +606,15 @@ class FactorReviewDock:
         exclude = self._apply(self._gm_exclude, self._exclude_rule)
         include = self._apply(self._gm_include, self._include_rule)
         chosen = self._selected_contributor()
-        self._say(self._gm_decide_hint, exclude if chosen is None or chosen.included else include)
+        rule = exclude if chosen is None or chosen.included else include
+        shared = self._sharing_key(chosen)
+        if rule is None and len(shared) > 1:
+            self._gm_decide_hint.setText(
+                f"This decision applies to all {len(shared)} contributors with the molecule "
+                f"key {chosen.molecule_key} (rows {', '.join(str(i + 1) for i in shared)})."
+            )
+        else:
+            self._say(self._gm_decide_hint, rule)
         self._say(self._gm_hint, self._apply(self._gm_approve, self._approve_rule))
 
     def _sync_blocked_controls(self) -> None:
@@ -602,15 +630,33 @@ class FactorReviewDock:
             return
         chosen = self._bleedthrough.conditions[rows[0].row()]
         self._bt_condition.setCurrentIndex(self._bt_condition.findData(chosen.condition_id))
+        # No value of the condition chosen before stays: a field this one has no value for
+        # is left empty, so Confirm factor waits for it.
+        self._clear_factor_form()
         if chosen.factor is not None:
             self._bt_alpha.setText(repr(chosen.factor.alpha))
-            index = self._bt_source.findText(chosen.factor.source)
-            if index >= 0:
-                self._bt_source.setCurrentIndex(index)
+            self._bt_source.setCurrentIndex(self._bt_source.findText(chosen.factor.source))
             self._bt_reference.setText(chosen.factor.reference)
         elif chosen.estimate is not None:
             self._bt_alpha.setText(repr(chosen.estimate))
             self._bt_source.setCurrentIndex(self._bt_source.findText("estimated"))
+        self._sync_bleedthrough_controls()
+
+    def _clear_factor_form(self) -> None:
+        """Empty the α, source and reference of the bleedthrough form."""
+        self._bt_alpha.clear()
+        self._bt_source.setCurrentIndex(-1)
+        self._bt_reference.clear()
+
+    def _sharing_key(self, chosen: Any | None) -> list[int]:
+        """Return the table rows of every contributor with ``chosen``'s molecule key."""
+        if chosen is None or self._gamma is None:
+            return []
+        return [
+            i
+            for i, c in enumerate(self._gamma.contributors)
+            if c.molecule_key == chosen.molecule_key
+        ]
 
     def _gm_selected(self) -> None:
         self._draw_trace(self._selected_index())
@@ -773,6 +819,18 @@ class FactorReviewDock:
             self._status(f"{verb} unavailable: {refusal}")
             return False
         key, reason = chosen.molecule_key, self._gm_reason.text()
+        verb = "Include" if include else "Exclude"
+        shared = self._sharing_key(chosen)
+        # A decision is stored by molecule key (#927), so it holds for every contributor
+        # with this key: name them, and write only once the person agrees.
+        if len(shared) > 1 and not self._confirm(
+            f"{verb} {len(shared)} contributors",
+            f"{len(shared)} contributors share the molecule key {key} (rows "
+            f"{', '.join(str(i + 1) for i in shared)}). A decision is stored by molecule key, "
+            f"so it applies to all of them. {verb} all {len(shared)}?",
+        ):
+            self._status(f"{verb} cancelled: nothing was written")
+            return False
 
         def work(project: Project, _guard: Callable[[], None]) -> object:
             return set_gamma_contributor_held(project, key, include=include, reason=reason)
