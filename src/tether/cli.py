@@ -15,7 +15,8 @@ molecules of one project, or refits its stale models — see [`tether.services.i
 for ``tether extract --map`` — see [`tether.cli_maps`][]; ``tether hand-off`` and
 ``tether return-leg`` run the standalone-tMAVEN round trip — see [`tether.services.handoff`][];
 ``tether deeplasi-import`` makes a project from a folder of Deep-LASI files — see
-[`tether.services.deeplasi`][]. Their subcommands are made
+[`tether.services.deeplasi`][]; ``tether label reject`` rejects a molecule with a reason, or
+gives its reject another — see [`tether.services.curation`][]. Their subcommands are made
 from [`tether.services.registry.COMMANDS`][], and [`unrouted_commands`][] names any
 registered command that has no route here. ``tether info`` prints a read-only summary of
 what a project holds — see [`tether.project.summary`][]. ``tether metadata`` shows and
@@ -95,6 +96,8 @@ from tether.services import (
     IdealizeResult,
     ImportRequest,
     ImportResult,
+    LabelRejectRequest,
+    LabelRejectResult,
     OpenCompositionRequest,
     OpenCompositionResult,
     ReextractRequest,
@@ -1694,6 +1697,119 @@ def _run_approve(args: argparse.Namespace) -> int:
     return 0
 
 
+#: The namespace attribute that names the registered command of a ``label`` action, as
+#: ``MAP_ROUTE`` does for ``map`` (#1496).
+LABEL_ROUTE = "label_service_command"
+
+#: The reject reason codes a curator may choose, as
+#: [`choosable_reject_reasons`][tether.services.curation.choosable_reject_reasons] gives
+#: them; kept here so that the parser imports no HDF5 code, and a test checks that the two
+#: agree.
+_REJECT_REASON_CODES = (
+    "unspecified",
+    "no-anticorrelation",
+    "multiple-molecules",
+    "artifact",
+    "low-signal",
+    "other",
+)
+
+
+def _label_actions(subparsers: argparse._SubParsersAction) -> argparse._SubParsersAction:
+    """Return the actions of the ``label`` subcommand, adding the subcommand the first time."""
+    existing = subparsers.choices.get("label")
+    if existing is not None:
+        return next(
+            a
+            for a in existing._actions  # noqa: SLF001 - argparse has no public accessor
+            if isinstance(a, argparse._SubParsersAction)  # noqa: SLF001
+        )
+    label = subparsers.add_parser(
+        "label",
+        help="write the curation label of a molecule",
+        description="The curation labels of the molecules of a .tether project.",
+    )
+    return label.add_subparsers(dest="label_action", metavar="<action>", required=True)
+
+
+def _add_label_reject_parser(subparsers: argparse._SubParsersAction, summary: str) -> None:
+    """Register ``tether label reject`` (a reject with a reason, #1496, PRD §7.2)."""
+    reject = _label_actions(subparsers).add_parser(
+        "reject",
+        help=summary,
+        description=(
+            "Reject a molecule with a reason, as the trace dock of the application does. "
+            "A molecule that is rejected already gets the new reason by a new reject: the "
+            "label log and the reject log only gain rows. Exit codes: 0 "
+            "written, or the reject already has this reason and note; 1 failed; 2 refused "
+            "(nothing written)."
+        ),
+    )
+    reject.add_argument("project", help="the .tether project of the molecule")
+    reject.add_argument(
+        "--molecule", required=True, metavar="KEY", help="the molecule_key of the molecule"
+    )
+    reject.add_argument(
+        "--reason",
+        required=True,
+        metavar="CODE",
+        help=(
+            f"the reason: {', '.join(_REJECT_REASON_CODES)}. 'threshold' is refused: a "
+            "score threshold writes it, with its value"
+        ),
+    )
+    reject.add_argument(
+        "--note",
+        default=None,
+        metavar="TEXT",
+        help="more about the reason; the reason 'other' needs one",
+    )
+    reject.add_argument(
+        "--by",
+        default=None,
+        metavar="NAME",
+        help=(
+            "the name of the curator (default: your login name; the command line does not "
+            "read the curator name set in the application)"
+        ),
+    )
+    reject.set_defaults(**{LABEL_ROUTE: "label reject"})
+
+
+def _label_reject_request(args: argparse.Namespace) -> LabelRejectRequest:
+    """Build the ``label reject`` request from the parsed options."""
+    return LabelRejectRequest(
+        project=args.project,
+        molecule=args.molecule,
+        reason=args.reason,
+        note="" if args.note is None else args.note,
+        by=args.by,
+    )
+
+
+def _run_label_reject(args: argparse.Namespace) -> int:
+    """Handle ``tether label reject``; exit 2 on a refused request, 1 on a failed write."""
+    try:
+        result: LabelRejectResult = run_service(_label_reject_request(args))
+    except RequestRefused as exc:
+        print(f"tether label reject: {exc}", file=sys.stderr)
+        return 2
+    except CommandFailed as exc:
+        print(f"tether label reject: {exc}", file=sys.stderr)
+        return 1
+    reason = result.reason + (f" ({result.note})" if result.note else "")
+    if not result.written:
+        print(
+            f"{result.project}: {result.molecule} is rejected already with the reason "
+            f"{reason}; nothing written"
+        )
+    elif result.was_rejected:
+        print(f"{result.project}: the reject of {result.molecule} now has the reason {reason}")
+    else:
+        print(f"{result.project}: rejected {result.molecule} with the reason {reason}")
+    return 0
+
+
 def _add_finish_review_parser(subparsers: argparse._SubParsersAction, summary: str) -> None:
     """Register the ``finish-review`` subcommand (G03 *finish review*, #931)."""
     finish = subparsers.add_parser(
@@ -2057,6 +2173,7 @@ _ROUTES: dict[str, _Route] = {
     "deeplasi-import": _Route(
         add_deeplasi_import_parser, deeplasi_import_request, run_deeplasi_import
     ),
+    "label reject": _Route(_add_label_reject_parser, _label_reject_request, _run_label_reject),
 }
 
 
@@ -2420,7 +2537,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     if command is None:
         parser.print_help()
         return 0
-    route = _ROUTES.get(getattr(args, MAP_ROUTE, None) or command)
+    route = _ROUTES.get(
+        getattr(args, MAP_ROUTE, None) or getattr(args, LABEL_ROUTE, None) or command
+    )
     if route is not None:
         return route.invoke(args)
     if command == "run":

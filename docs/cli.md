@@ -27,6 +27,7 @@ The command line has these subcommands:
 | [`tether hand-off`](#tether-hand-off) | Writes the molecules of a project to an SMD file for the standalone tMAVEN window. |
 | [`tether return-leg`](#tether-return-leg) | Reads what the SMD file that tMAVEN saved changes, and writes the changes that you name. |
 | [`tether deeplasi-import`](#tether-deeplasi-import) | Makes a project from a folder of Deep-LASI files, without re-extraction. |
+| [`tether label reject`](#tether-label-reject) | Rejects a molecule with a reason, or gives its reject another reason. |
 | [`tether info`](#tether-info) | Reads projects and prints a summary. It changes nothing. |
 | [`tether status`](#tether-status) | Reads a project and prints which steps are complete, which are stale and what to do next. |
 | [`tether idealize`](#tether-idealize) | Fits the traces of a project that exists. |
@@ -1925,10 +1926,14 @@ not on that list goes out as class `0`, and Tether counts these molecules in its
 
 - `0`: Tether wrote the file.
 - `1`: the write failed.
-- `2`: Tether refused before any write. The project cannot be found or does not open as a
-  project, or the file exists and `--overwrite` is not given. Or the file is a `.tether` project,
-  even with `--overwrite`. Or a `molecule_key` is not in the project, or the project has no
-  molecules.
+- `2`: Tether refused, and the file you named is as it was. The project cannot be found or does not open as a
+  project, or the file exists and `--overwrite` is not given. Or the file is a `.tether` project
+  or a symbolic link, even with `--overwrite`. Or a `molecule_key` is not in the project, or the
+  project has no molecules. Or a file appeared at the name, or the file there changed, while
+  Tether wrote. Tether leaves that file as it is.
+
+Tether writes the SMD file in the same folder under a temporary name, then gives it the name you
+chose. Just before that, it checks that the name still holds what it held at the start.
 
 ### Example — hand off a project
 
@@ -2048,6 +2053,63 @@ deeplasi-run: 2 acquisition(s) imported, 0 failed, 0 skipped
   Bla_UCKOPSB_T-box_35pM_tRNA_600nM_010: reconstructed into run.tether, 18 molecule(s), .mat coordinates
   Bla_UCKOPSB_T-box_35pM_tRNA_600nM_011: appended to run.tether, 18 molecule(s), .mat coordinates
 ```
+
+## `tether label reject`
+
+Reject a molecule with a reason, or give the reject of a rejected molecule another reason.
+The trace dock of the application runs the same command, so both write the same rows. The
+command line does not read the curator name set in the application. To record that name, give
+it with `--by`.
+
+```text
+tether label reject [-h] --molecule KEY --reason CODE [--note TEXT] [--by NAME]
+                    project
+```
+
+| Argument | Default | Meaning |
+|---|---|---|
+| `project` | required | The `.tether` project of the molecule. |
+| `--molecule KEY` | required | The `molecule_key` of the molecule. |
+| `--reason CODE` | required | The reason code. The next table gives each code. |
+| `--note TEXT` | none | More about the reason. The code `other` needs a note. |
+| `--by NAME` | your login name | The name of the curator. |
+
+| Code | Meaning |
+|---|---|
+| `unspecified` | No reason was given. |
+| `no-anticorrelation` | Donor and acceptor do not anti-correlate. |
+| `multiple-molecules` | More than one donor or acceptor in the spot. |
+| `artifact` | A blink, spike, drift or other artifact makes the trace unusable. |
+| `low-signal` | The signal is too low or too noisy to use. |
+| `other` | Another reason. The note says which. |
+
+The code `threshold` is refused. A score threshold writes that code, with the threshold value.
+
+The reject is one row of `/labels` and one row of `/labels/reject_log`. Each row names the
+curator and the time. A molecule that is rejected already gets a new reject with the new reason.
+So both logs only gain rows, and the earlier reason stays on record. The same code and note
+again write nothing.
+
+A reason never changes which molecules an analysis uses. Only the reject does that.
+
+**Exit codes:**
+
+- `0`: Tether wrote the reject, or the reject already had this code and note.
+- `1`: the write failed, for example because the project is locked.
+- `2`: Tether refused the reject before any write. It refuses an unknown code, the code
+  `threshold` and the code `other` with no note. It also refuses a project that cannot be
+  opened and a molecule that the project does not hold. For an unknown code and for
+  `threshold`, the message names the codes that Tether accepts.
+
+### Example — reject a molecule for drift
+
+```console
+$ tether label reject exp.tether --molecule 9f3c2a71 --reason artifact --note "drift at 40 s"
+exp.tether: rejected 9f3c2a71 with the reason artifact (drift at 40 s)
+```
+
+On a molecule that is rejected already with another reason, the line reads
+`exp.tether: the reject of 9f3c2a71 now has the reason artifact (drift at 40 s)` instead.
 
 ## `tether info`
 
@@ -2866,6 +2928,7 @@ The table comes from the registry in `tether.services.registry`. A test fails if
 | `tether hand-off` | `tether.services.handoff.HandOffRequest` (version 1) | `tether.services.handoff.HandOffResult` | write the molecules of a .tether project to an SMD file for standalone tMAVEN |
 | `tether return-leg` | `tether.services.handoff.ReturnLegRequest` (version 1) | `tether.services.handoff.ReturnLegResult` | read what a tMAVEN return leg changes, and write the changes a person names |
 | `tether deeplasi-import` | `tether.services.deeplasi.DeepLasiImportRequest` (version 1) | `tether.services.deeplasi.DeepLasiImportResult` | import the Deep-LASI acquisitions of a folder into a .tether project |
+| `tether label reject` | `tether.services.curation.LabelRejectRequest` (version 1) | `tether.services.curation.LabelRejectResult` | reject a molecule of a .tether project with a reason, or give its reject another |
 <!-- service-commands:end -->
 
 A request is plain data with one text form. The text form is a JSON object with the command

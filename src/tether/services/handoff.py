@@ -75,7 +75,9 @@ def hand_off(
 
     ``None`` hands off every molecule. This is
     [`hand_off_to_tmaven`][tether.project.handoff.hand_off_to_tmaven], with its errors; it
-    replaces the ``dataset`` group of an SMD that already holds one.
+    replaces the ``dataset`` group of an SMD that already holds one. It refuses a
+    ``.tether`` project or a symbolic link at ``out_path``, and an output that appears or
+    changes while the SMD is written, which it leaves as it was (#1774).
     """
     from tether.project.handoff import hand_off_to_tmaven  # noqa: PLC0415
 
@@ -183,31 +185,18 @@ class HandOffResult:
     manifest: HandoffManifest
 
 
-def _is_project(path: Path) -> bool:
-    """Tell whether ``path`` is an HDF5 file that carries the ``.tether`` format marker."""
-    import h5py  # noqa: PLC0415
-
-    from tether.io.schema import FORMAT_TAG  # noqa: PLC0415
-
-    try:
-        with h5py.File(path, "r") as store:
-            marker = store.attrs.get("format")
-    except OSError:
-        return False
-    if isinstance(marker, bytes):
-        marker = marker.decode("utf-8", "replace")
-    return marker == FORMAT_TAG
-
-
 def run_hand_off(request: HandOffRequest) -> HandOffResult:
     """Write the SMD of ``request``; refuse a missing project or an output that exists.
 
     The project must open as a compatible ``.tether`` project, as the application opens
     it. The errors of [`hand_off`][] that come before its write (an unknown
-    ``molecule_key``, a project with no molecules, the project itself as the output) are
-    refusals; an error of the file system is a failed command.
+    ``molecule_key``, a project with no molecules, the project itself or another
+    ``.tether`` project as the output, a symbolic link as the output) are refusals, and so
+    is an output that appears or changes while the SMD is written; another error of the
+    file system is a failed command.
     """
     from tether.io.schema import assert_is_compatible_project  # noqa: PLC0415
+    from tether.project.handoff import _is_project  # noqa: PLC0415, PLC2701
 
     project = Path(request.project)
     output = Path(request.output)
@@ -227,7 +216,7 @@ def run_hand_off(request: HandOffRequest) -> HandOffResult:
         raise RequestRefused(f"{request.output} is a .tether project; name an SMD file to write")
     try:
         manifest = hand_off(project, list(request.molecules) or None, out_path=output)
-    except (KeyError, ValueError) as exc:
+    except (FileExistsError, KeyError, ValueError) as exc:
         raise RequestRefused(_reason(exc)) from exc
     except OSError as exc:
         raise CommandFailed(f"cannot write {request.output}: {exc}") from exc

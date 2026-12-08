@@ -75,6 +75,7 @@ _SAMPLE_ARGV: dict[str, list[str]] = {
     "hand-off": ["hand-off", "p.tether", "-o", "out.hdf5"],
     "return-leg": ["return-leg", "p.tether", "ret.hdf5"],
     "deeplasi-import": ["deeplasi-import", "folder", "-o", "out.tether"],
+    "label reject": ["label", "reject", "p.tether", "--molecule", "m1", "--reason", "artifact"],
 }
 _SAMPLE_REQUIRED: dict[str, dict[str, Any]] = {
     "extract": {"movie": "movie.tif", "output": "out.tether"},
@@ -102,6 +103,7 @@ _SAMPLE_REQUIRED: dict[str, dict[str, Any]] = {
     "hand-off": {"project": "p.tether", "output": "out.hdf5"},
     "return-leg": {"project": "p.tether", "smd": "ret.hdf5"},
     "deeplasi-import": {"folder": "folder", "output": "out.tether"},
+    "label reject": {"project": "p.tether", "molecule": "m1", "reason": "artifact"},
 }
 
 
@@ -126,6 +128,7 @@ def test_the_registry_names_each_command_once_with_its_types() -> None:
         "hand-off",
         "return-leg",
         "deeplasi-import",
+        "label reject",
     ]
     assert len(set(names)) == len(names)
     for entry in services.COMMANDS:
@@ -167,7 +170,8 @@ def test_every_registered_command_has_a_command_line_route() -> None:
     subparsers = next(
         a for a in cli.build_parser()._actions if isinstance(a, argparse._SubParsersAction)
     )
-    # The map commands are actions of one ``map`` subcommand (#918).
+    # The map commands are actions of one ``map`` subcommand (#918), as ``label reject`` is
+    # an action of ``label`` (#1496).
     names = list(dict.fromkeys(entry.name.split()[0] for entry in services.COMMANDS))
     assert list(subparsers.choices)[: len(names)] == names
     # Recipe execution and project inspection use plain subcommands.

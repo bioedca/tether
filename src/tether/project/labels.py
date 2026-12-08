@@ -93,6 +93,7 @@ __all__ = [
     "RESTORE_EVENT",
     "CurationLabel",
     "accept",
+    "check_note",
     "curation_filter_mask",
     "curation_label_of",
     "curation_labels",
@@ -410,7 +411,7 @@ def _reject_log_dtype() -> np.dtype:
     )
 
 
-def _check_note(note: object) -> None:
+def check_note(note: object) -> None:
     """Refuse a note that ``/labels/reject_log`` cannot store, before any write.
 
     An HDF5 variable-length string holds UTF-8 text without an embedded NUL, so a note
@@ -431,7 +432,7 @@ def _check_reject_reason(reason: str, note: str, value: float | None) -> None:
     """Refuse a reason outside [`REJECT_REASONS`][] or a reason missing its detail."""
     if reason not in REJECT_REASONS:
         raise ValueError(f"reason must be one of {sorted(REJECT_REASONS)}, got {reason!r}")
-    _check_note(note)
+    check_note(note)
     if reason == REJECT_REASON_THRESHOLD:
         if value is None or not math.isfinite(float(value)):
             raise ValueError("a 'threshold' reject must carry its finite threshold value")
@@ -468,6 +469,45 @@ def _append_reject_log(
         log[n0:] = row
 
 
+def _reject_timestamp(path: Path, molecule_key: str, labeler: str) -> str:
+    """The time of a new reject: now, or just after ``labeler``'s latest reject of the molecule.
+
+    Two human rejects of one molecule by one labeler that share a timestamp leave
+    [`reject_record_of`][] unable to tell their reason rows apart. A clock that ticks
+    coarsely (about 16 ms on Windows) can give a reject and the reason change after it one
+    time, so the new reject is written one microsecond after the stored one instead.
+    """
+    from datetime import timedelta  # noqa: PLC0415
+
+    now = datetime.now(UTC)
+    events = read_labels(path)
+    latest: datetime | None = None
+    for key, source, label, who, when in zip(
+        events["molecule_key"],
+        events["source"],
+        events["label_value"],
+        events["labeler"],
+        events["timestamp"],
+        strict=True,
+    ):
+        if (
+            int(label) != CurationLabel.REJECT
+            or _to_str(key) != molecule_key
+            or _to_str(source) != LABEL_SOURCE_HUMAN
+            or _to_str(who) != labeler
+        ):
+            continue
+        try:
+            stamp = datetime.fromisoformat(_to_str(when))
+        except ValueError:
+            continue  # a stamp this writer did not write cannot share the new one
+        if stamp.tzinfo is not None and (latest is None or stamp > latest):
+            latest = stamp
+    if latest is not None and now <= latest:
+        now = (latest + timedelta(microseconds=1)).astimezone(UTC)
+    return now.isoformat()
+
+
 def reject(
     path: str | Path,
     molecule_key: str,
@@ -488,8 +528,17 @@ def reject(
     leaves a reject with no reason row ([`reject_record_of`][] then returns ``None``),
     never a reason for a trace that was not rejected (ADR-0104). A provisional-source reject is a
     ``/labels``-only prior and writes no reason row.
+
+    With no ``timestamp`` given, the reject takes the current time, or one microsecond
+    after the latest reject of the molecule by the same ``labeler`` when the clock has not
+    passed it ([`reject_record_of`][] joins a reason row to its reject by labeler and
+    timestamp, and a reason change rejects the molecule again, #1496).
     """
     _check_reject_reason(reason, note, value)
+    if provenance.get("timestamp") is None:
+        labeler = provenance.get("labeler")
+        who = default_labeler() if labeler is None else str(labeler)
+        provenance["timestamp"] = _reject_timestamp(Path(path), molecule_key, who)
     row = set_curation_label(path, molecule_key, CurationLabel.REJECT, **provenance)  # type: ignore[arg-type]
     if _to_str(row["source"]) == LABEL_SOURCE_HUMAN:
         _append_reject_log(
@@ -512,7 +561,7 @@ def unreject(
     accept (§7.5 "never silently drop") and never pollutes the append-only ML log
     with spurious clear rows. Raises `KeyError` if ``molecule_key`` is absent.
     """
-    _check_note(note)
+    check_note(note)
     if curation_label_of(path, molecule_key) != CurationLabel.REJECT:
         return None
     row = set_curation_label(path, molecule_key, CurationLabel.UNCURATED, **provenance)  # type: ignore[arg-type]

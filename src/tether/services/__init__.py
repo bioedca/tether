@@ -35,6 +35,7 @@ from tether.services.compositions import (
     SaveCompositionRequest,
     SaveCompositionResult,
 )
+from tether.services.curation import LabelRejectRequest, LabelRejectResult
 from tether.services.deeplasi import DeepLasiImportRequest, DeepLasiImportResult
 from tether.services.extract import ExtractRequest, ExtractResult
 from tether.services.handoff import (
@@ -92,6 +93,8 @@ __all__ = [
     "ImportResult",
     "ExtractionFields",
     "ExtractionProfile",
+    "LabelRejectRequest",
+    "LabelRejectResult",
     "MapCheckRequest",
     "MapCheckResult",
     "MapCreateRequest",
