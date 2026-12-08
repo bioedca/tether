@@ -389,6 +389,7 @@ on macOS). To do it again, choose **Edit → Redo** or press **Ctrl+Shift+Z**. O
 - Accept, reject and un-reject.
 - A category key (**1**–**9**, the overflow list) and **0**.
 - The analysis-window keys **-**, **=**, **[**, **]** and **R**, and the photobleach key **P**.
+- A reason you set in the **Reject reason** row.
 
 The menu names the action, for example **Undo reject mol-0412**. You can undo several
 actions, one at a time, newest first. After an undo, the list selects the molecule again, so
@@ -416,7 +417,7 @@ the lists. So an undo never takes back a change that is not on the list.
 Nothing you do here deletes a molecule or a decision. An undo adds the rows that restore the
 earlier state. It removes no row, so the history survives a reversal.
 
-Each accept, reject and un-reject goes to the project's
+Each accept, reject, un-reject and reason change goes to the project's
 [curation log](../reference/tether-format.md#labels-the-append-only-curation-log). So does its
 undo or redo. A category or window edit, and its undo or redo, goes to the molecule edit log
 `/settings/molecule_audit`.
