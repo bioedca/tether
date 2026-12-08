@@ -192,6 +192,9 @@ def test_a_contributor_shows_its_trace_and_an_exclusion_asks_for_a_reason(
     assert review._gm_exclude.isEnabled()
     assert review.set_contributor(include=False), shell.messages.latest.text
     _wait(shell, qtbot)
+    # The refresh keeps the row selected, so it keeps its trace.
+    assert [r.row() for r in review._gm_table.selectionModel().selectedRows()] == [0]
+    assert len(review._gm_donor.getData()[0]) > 0 and pre.isVisible()
     key = review._gm_table.item(0, 0).text()
     row = next(r for r in read_gamma_contributors(path) if _text(r["molecule_key"]) == key)
     assert not row["included"]

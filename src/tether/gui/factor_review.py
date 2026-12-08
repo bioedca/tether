@@ -435,7 +435,8 @@ class FactorReviewDock:
                 )
             need = "" if evidence.minimum is None else f" Each needs {evidence.minimum}."
             self._gm_estimate.setText("Estimate: " + "; ".join(parts) + "." + need)
-        self._draw_trace(None)
+        # The table can keep its selection through a refresh: redraw that contributor.
+        self._draw_trace(self._selected_index())
         self._sync_gamma_controls()
 
     def _show_blocked(self) -> None:
@@ -569,11 +570,16 @@ class FactorReviewDock:
         self._apply(self._bt_save, lambda: self._save_rule(self._bleedthrough))
         self._say(self._bt_hint, self._apply(self._bt_confirm, self._confirm_rule))
 
-    def _selected_contributor(self) -> Any | None:
+    def _selected_index(self) -> int | None:
+        """Return the row of the selected contributor in the γ evidence table, or ``None``."""
         rows = self._gm_table.selectionModel().selectedRows() if self._gamma else []
-        if not rows or self._gamma is None:
+        if not rows or self._gamma is None or rows[0].row() >= len(self._gamma.contributors):
             return None
-        return self._gamma.contributors[rows[0].row()]
+        return rows[0].row()
+
+    def _selected_contributor(self) -> Any | None:
+        index = self._selected_index()
+        return None if index is None or self._gamma is None else self._gamma.contributors[index]
 
     def _sync_gamma_controls(self) -> None:
         self._apply(self._gm_save, lambda: self._save_rule(self._gamma))
@@ -607,20 +613,21 @@ class FactorReviewDock:
             self._bt_source.setCurrentIndex(self._bt_source.findText("estimated"))
 
     def _gm_selected(self) -> None:
-        self._draw_trace(self._selected_contributor())
+        self._draw_trace(self._selected_index())
         self._sync_gamma_controls()
 
-    def _draw_trace(self, chosen: Any | None) -> None:
-        """Draw the trace of ``chosen`` with its two level windows, or clear the plot."""
+    def _draw_trace(self, index: int | None) -> None:
+        """Draw the trace of contributor ``index`` with its two level windows, or clear it."""
         from tether.services.correction_evidence import contributor_trace
 
         path = self._project_path()
         trace = None
-        if chosen is not None and path is not None:
+        if index is not None and path is not None and self._gamma is not None:
             try:
-                trace = contributor_trace(path, chosen.molecule_key)
+                trace = contributor_trace(path, index)
             except (KeyError, OSError, ValueError) as exc:
-                self._status(f"The trace of {chosen.molecule_key} could not be read: {exc}")
+                key = self._gamma.contributors[index].molecule_key
+                self._status(f"The trace of {key} could not be read: {exc}")
         if trace is None:
             self._gm_donor.setData([], [])
             self._gm_acceptor.setData([], [])

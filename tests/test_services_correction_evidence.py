@@ -111,11 +111,36 @@ def test_the_gamma_page_shows_each_contributor_and_why_approval_waits(
 
 def test_a_contributor_trace_holds_its_intensities_and_windows(gamma_project: Project) -> None:
     key = ce.gamma_evidence(gamma_project.path).contributors[0].molecule_key
-    trace = ce.contributor_trace(gamma_project.path, key)
+    trace = ce.contributor_trace(gamma_project.path, 0)
     assert trace.molecule_key == key and trace.layer == "corrected"
     assert trace.donor.shape == trace.acceptor.shape and trace.donor.size > trace.post_window[1] - 1
     with pytest.raises(KeyError, match="not a row of the γ evidence table"):
-        ce.contributor_trace(gamma_project.path, "no-such-key")
+        ce.contributor_trace(gamma_project.path, 99)
+
+
+def test_two_molecules_that_share_a_key_keep_their_own_trace(tmp_path: Path) -> None:
+    import h5py
+    import numpy as np
+
+    from tether.io.schema import TABLE
+
+    path = tmp_path / "dup.tether"
+    _gamma_store(path, n_mol=12, gamma_true=1.2, alpha=0.1)
+    with h5py.File(path, "r+") as f:
+        table = f["molecules"][TABLE][:]
+        table["molecule_key"][5] = table["molecule_key"][2]  # a quantized-coordinate collision
+        f["molecules"][TABLE][...] = table
+    compute_gamma(path)
+
+    evidence = ce.gamma_evidence(path)
+    assert [c.molecule_row for c in evidence.contributors] == list(range(12))
+    first, second = evidence.contributors[2], evidence.contributors[5]
+    assert first.molecule_key == second.molecule_key
+    with h5py.File(path, "r") as f:
+        donor = f["traces"]["donor_corrected"][()]
+    assert np.array_equal(ce.contributor_trace(path, 2).donor, donor[2])
+    assert np.array_equal(ce.contributor_trace(path, 5).donor, donor[5])
+    assert not np.array_equal(donor[2], donor[5])
 
 
 def test_an_exclusion_needs_a_reason_and_moves_the_estimate(gamma_project: Project) -> None:

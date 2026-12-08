@@ -41,7 +41,7 @@ import json
 import math
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from tether.services.base import CommandFailed, RequestRefused
 
@@ -232,6 +232,8 @@ class Contributor:
     ``pre_window`` and ``post_window`` are the absolute frames ``[start, end)`` of the levels
     before and after the acceptor-bleach ``step``. ``decided_by`` is who made an exclusion:
     ``"person"``, ``"policy"`` or ``"estimator"`` (its gates), and ``""`` for an included row.
+    ``molecule_row`` is the ``/molecules`` row the γ pass read, or ``-1`` when no row matches:
+    two molecules can share a ``molecule_key``, so the row, not the key, names the molecule.
     """
 
     molecule_key: str
@@ -245,6 +247,35 @@ class Contributor:
     included: bool
     reason: str
     decided_by: str
+    molecule_row: int
+
+
+def _contributor_rows(path: str | PathLike[str], table: Any) -> list[int]:
+    """Return the ``/molecules`` row of each γ evidence row, or ``-1`` where none matches.
+
+    The γ pass writes one evidence row for each molecule it read, in ``/molecules`` order, so
+    the evidence rows are a subsequence of ``/molecules``. Each evidence row takes the next
+    molecule with its ``molecule_key``, and of those the first whose acceptor-bleach frame is
+    the row's ``step``. Two molecules that share a key so keep their own rows.
+    """
+    import h5py  # noqa: PLC0415
+
+    from tether.io.schema import TABLE  # noqa: PLC0415
+
+    with h5py.File(path, "r") as f:
+        molecules = f["molecules"][TABLE][()]
+    keys = [_text(v) for v in molecules["molecule_key"]]
+    steps = [int(v[1]) for v in molecules["bleach_frames"]]
+    rows: list[int] = []
+    after = 0
+    for entry in table:
+        key, step = _text(entry["molecule_key"]), int(entry["step"])
+        same = [i for i in range(after, len(keys)) if keys[i] == key]
+        row = next((i for i in same if steps[i] == step), same[0] if same else -1)
+        rows.append(row)
+        if row >= 0:
+            after = row + 1
+    return rows
 
 
 @dataclasses.dataclass(frozen=True)
@@ -290,13 +321,15 @@ def gamma_evidence(path: str | PathLike[str]) -> GammaEvidence:
     condition_of = dict(zip(keys, conditions, strict=True))
     table = read_gamma_contributors(path)
     contributors = []
-    for row in table:
+    for row, molecule_row in zip(table, _contributor_rows(path, table), strict=True):
         key = _text(row["molecule_key"])
         included = bool(row["included"])
         contributors.append(
             Contributor(
                 molecule_key=key,
-                condition_id=condition_of.get(key, ""),
+                condition_id=(
+                    conditions[molecule_row] if molecule_row >= 0 else condition_of.get(key, "")
+                ),
                 step=int(row["step"]),
                 pre_window=(int(row["pre_window"][0]), int(row["pre_window"][1])),
                 post_window=(int(row["post_window"][0]), int(row["post_window"][1])),
@@ -306,6 +339,7 @@ def gamma_evidence(path: str | PathLike[str]) -> GammaEvidence:
                 included=included,
                 reason=_text(row["reason"]),
                 decided_by="" if included else (_text(row["by"]) or "estimator"),
+                molecule_row=molecule_row,
             )
         )
     estimates = tuple(
@@ -348,34 +382,33 @@ class ContributorTrace:
     post_window: tuple[int, int]
 
 
-def contributor_trace(path: str | PathLike[str], molecule_key: str) -> ContributorTrace:
-    """Return the trace of the contributor ``molecule_key`` (a read, no lock).
+def contributor_trace(path: str | PathLike[str], index: int) -> ContributorTrace:
+    """Return the trace of the γ contributor at ``index`` (a read, no lock).
 
-    The intensities are those of the layer the stored γ pass read (``intensity_quantity``).
-    Raises ``KeyError`` when ``molecule_key`` is not a row of the γ evidence table or of
-    ``/molecules``.
+    ``index`` is the contributor's position in [`gamma_evidence`][]'s ``contributors``: the
+    row of the γ evidence table, which names one molecule even when two share a key. The
+    intensities are those of the layer the stored γ pass read (``intensity_quantity``).
+    Raises ``KeyError`` when ``index`` is not a row of the γ evidence table, or when its
+    molecule is no longer a row of ``/molecules``.
     """
     import h5py  # noqa: PLC0415
     import numpy as np  # noqa: PLC0415
 
     from tether.project.trace_layers import INTENSITY_QUANTITY_LAYERS  # noqa: PLC0415
 
-    row = next(
-        (c for c in gamma_evidence(path).contributors if c.molecule_key == molecule_key), None
-    )
-    if row is None:
-        raise KeyError(f"{molecule_key!r} is not a row of the γ evidence table")
-    keys, _conditions, _methods = _molecule_conditions(path)
-    if molecule_key not in keys:
-        raise KeyError(f"{molecule_key!r} is not a molecule of the project")
-    index = keys.index(molecule_key)
+    contributors = gamma_evidence(path).contributors
+    if not 0 <= index < len(contributors):
+        raise KeyError(f"{index!r} is not a row of the γ evidence table")
+    row = contributors[index]
+    if row.molecule_row < 0:
+        raise KeyError(f"{row.molecule_key!r} is not a molecule of the project")
     with h5py.File(path, "r") as f:
         quantity = _text(f["settings"]["gamma"].attrs["intensity_quantity"])
         donor_layer, acceptor_layer = INTENSITY_QUANTITY_LAYERS[quantity]
-        donor = np.asarray(f["traces"][donor_layer][index], dtype=np.float64)
-        acceptor = np.asarray(f["traces"][acceptor_layer][index], dtype=np.float64)
+        donor = np.asarray(f["traces"][donor_layer][row.molecule_row], dtype=np.float64)
+        acceptor = np.asarray(f["traces"][acceptor_layer][row.molecule_row], dtype=np.float64)
     return ContributorTrace(
-        molecule_key=molecule_key,
+        molecule_key=row.molecule_key,
         layer=quantity,
         donor=donor,
         acceptor=acceptor,
