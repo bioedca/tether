@@ -24,8 +24,8 @@ that record:
   its destination (#1770). When the latest version of the destination is confirmed, the
   re-key adds a new version with the same value, source and reference, set by the person who
   re-keyed, so the factor of the destination is missing until that version is confirmed. The
-  records of the old id stay under it, and nothing is carried over. The re-key sends no event
-  of the correction state and no state refuses it (#1786).
+  records of the old id stay under it, and nothing is carried over. The correction state
+  follows the re-key as it follows a factor write (below, #1786).
 
 **The confirm rule** ([`confirm_problem`][]). A version can be confirmed only when its α is
 finite and in ``[0, LEAKAGE_CEILING]``, and it has a source: one of [`SOURCES`][] and a
@@ -73,6 +73,12 @@ factor holds the project in BLEEDTHROUGH_REQUIRED and leads CALIBRATION_STALE ba
 * G03 has no edge from GAMMA_REVIEW or CALIBRATION_BLOCKED back to BLEEDTHROUGH_REQUIRED. A
   new version there must be confirmed in the same write, and a version set without its
   confirmation is refused.
+* Every re-key leaves the factor of its destination missing, so it takes the rules of a write
+  that leaves a version unconfirmed, as the maintainer decided on #1786: it is refused in
+  CALIBRATION_APPROVED, and in CORRECTED_REVIEW and ANALYSIS_READY the evidence-change event,
+  by the person who re-keys, goes before the re-key writes, with a note that names the
+  re-key requested. In GAMMA_REVIEW and CALIBRATION_BLOCKED its unconfirmed version may wait:
+  the approval refuses while a factor is missing (#1761).
 
 The record does not decide every state. A scope with no transition starts in GAMMA_REVIEW when
 the project holds ``/settings/leakage``, ``/settings/gamma`` or ``/settings/correction``
@@ -104,6 +110,7 @@ no lock.
 from __future__ import annotations
 
 import dataclasses
+import json
 import math
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -802,6 +809,83 @@ def _reconfirm_after_rekey(f: object, condition_id: str, *, labeler: str, timest
     row["app_version"] = _app_version()
     _append_rows(f, block, None)
     f.flush()  # type: ignore[attr-defined]
+
+
+def _before_rekey(
+    path: Path,
+    from_condition_id: str,
+    to_condition_id: str,
+    *,
+    is_merge: bool,
+    labeler: str,
+    locked: bool,
+) -> None:
+    """Refuse a re-key that the correction state does not take, or send its event first (#1786).
+
+    Every re-key leaves the factor of its destination ``to_condition_id`` missing: a new id
+    has no record, a confirmed version is followed by the one that
+    [`_reconfirm_after_rekey`][] adds, and an unconfirmed one stays unconfirmed. So the state
+    follows it as it follows a factor write that leaves a version unconfirmed
+    ([`_before_write`][]): it is refused in CALIBRATION_APPROVED, and in CORRECTED_REVIEW and
+    ANALYSIS_READY the evidence-change event goes before the re-key writes, by the person who
+    re-keys (``labeler``), so the state is CALIBRATION_STALE. In GAMMA_REVIEW and
+    CALIBRATION_BLOCKED the unconfirmed version may wait, since the approval refuses while a
+    factor is missing (#1761). In every other state nothing is sent.
+
+    It runs under the transition lock and the writer guard of the re-key, after the re-key's
+    own checks and before it writes. The event's note names the re-key requested, so a re-key
+    that fails after the event (a full disk) leaves CALIBRATION_STALE, never re-keyed
+    molecules under a corrected state. ``locked`` says that the project's writer lock is
+    present: a transition needs it, as [`send_event`][tether.project.correction_states.send_event]
+    does, so an unlocked project is refused before the event.
+    """
+    from tether.project import correction_states as cs  # noqa: PLC0415
+    from tether.project import lock  # noqa: PLC0415
+
+    status, rows = cs._snapshot(path, cs.PROJECT_SCOPE)
+    state = status.state
+    if state is cs.CorrectionState.CALIBRATION_APPROVED:
+        raise cs.CorrectionTransitionError(
+            "the bleedthrough factors are frozen in CALIBRATION_APPROVED, and a re-key changes "
+            "the evidence of its destination's factor; apply the correction version first, "
+            "and a re-key then makes the calibration stale"
+        )
+    event = {
+        cs.CorrectionState.CORRECTED_REVIEW: cs.CorrectionEvent.CALIBRATION_EVIDENCE_CHANGES,
+        cs.CorrectionState.ANALYSIS_READY: cs.CorrectionEvent.FACTOR_EVIDENCE_CHANGES,
+    }.get(state)
+    if event is None:
+        return
+    if not locked:
+        raise lock.LockedError(None, path=lock.lock_path(path))
+    actor = Actor.person(labeler)  # a blank name would make the record unreadable
+    _refuse_unstorable({"actor": actor.name, "app_version": _app_version()})
+    word = "merge" if is_merge else "re-key"
+    note = (
+        f"requested: {word} of {approval_subject(from_condition_id)} into "
+        f"{approval_subject(to_condition_id)}, whose bleedthrough factor is then missing"
+    )
+    (edge,) = (t for t in cs.TRANSITIONS if t.source is state and t.event is event)
+    row = {
+        "scope": cs.PROJECT_SCOPE,
+        "from_state": state.value,
+        "event": event.value,
+        "to_state": edge.target.value,
+        "by": actor.by,
+        "actor": actor.name,
+        "detail": json.dumps({"note": note}, sort_keys=True),
+        "timestamp": datetime.now(UTC).isoformat(timespec="microseconds"),
+        "app_version": _app_version(),
+    }
+    seen = len(rows)
+
+    def check(f: object) -> None:
+        if len([r for r in cs._rows(f) if r["scope"] == cs.PROJECT_SCOPE]) != seen:
+            raise cs.CorrectionTransitionError(
+                "the correction state of the project changed while the re-key was checked"
+            )
+
+    cs._append(path, row, check)
 
 
 def _refuse_unstorable(*fields: dict[str, str]) -> None:
