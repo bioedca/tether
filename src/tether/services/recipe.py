@@ -47,7 +47,7 @@ from tether.services.base import (
     request_from_mapping,
     request_to_mapping,
 )
-from tether.services.batch import BatchRequest
+from tether.services.batch import BatchRequest, BatchResult
 from tether.services.extract import ExtractRequest
 
 __all__ = [
@@ -839,6 +839,12 @@ class StepOutcome:
 
     ``deferred`` is true when the command finished with a stage deferred (a ``batch``
     whose sidecar was not available).
+
+    ``fitted`` is true when the step fitted and saved an idealization model in this run,
+    as read off the command's result (#1773). It follows the fit, not ``state``: it stays
+    true when storing the step's job or advancing the checkpoint fails afterwards and makes
+    the step ``failed``. It is false for a step skipped as done before, and for a step
+    whose command failed, since that leaves no result to read.
     """
 
     number: int
@@ -846,6 +852,7 @@ class StepOutcome:
     state: str
     message: str = ""
     deferred: bool = False
+    fitted: bool = False
 
 
 @dataclasses.dataclass(frozen=True)
@@ -883,6 +890,29 @@ def _result_outcome(result: Any) -> tuple[str, bool]:
     return (f"{failed} movie(s) had a failed stage" if failed else ""), deferred
 
 
+def _result_fitted(result: Any) -> bool:
+    """Whether a command's result fitted and saved an idealization model in this run (#1773).
+
+    An ``idealize`` result did when it holds the model of an ordinary run or a refit of a
+    ``stale_only`` run, the rule by which ``tether idealize`` warns; a ``stale_only`` run
+    that refit nothing did not. A ``batch`` result did when the idealize stage of a movie
+    completed in this pass: a stage skipped at its checkpoint, deferred, blocked or failed
+    fitted nothing in it. No other command fits a model.
+    """
+    from tether.services.idealize import IdealizeResult  # noqa: PLC0415
+
+    if isinstance(result, IdealizeResult):
+        return result.fitted is not None or any(r.refit is not None for r in result.refits)
+    if isinstance(result, BatchResult):
+        from tether.project.batch import STAGE_IDEALIZE, STATUS_DONE  # noqa: PLC0415
+
+        return any(
+            (stage := movie.stages.get(STAGE_IDEALIZE)) is not None and stage.status == STATUS_DONE
+            for movie in result.summary.results
+        )
+    return False
+
+
 def _run_step(
     recipe: Recipe, step: RecipeStep, state: _Checkpoint
 ) -> tuple[StepOutcome, ApprovalStop | None]:
@@ -903,7 +933,7 @@ def _run_step(
     gate = ApprovalGate(recipe, step, part=part, stopped=stopped)
     observers = {"approvals": gate} if entry.approval_steps else {}
     stop: ApprovalStop | None = None
-    deferred = False
+    deferred = fitted = False
     try:
         if isinstance(request, BatchRequest) and step.batch_movies is not None:
             batch_request = dataclasses.replace(request, movies=step.batch_movies)
@@ -916,6 +946,7 @@ def _run_step(
         state, message = "failed", str(exc)
     else:
         message, deferred = _result_outcome(result)
+        fitted = _result_fitted(result)
         state = "failed" if message else "done"
         if deferred and not message:
             message = _DEFERRED
@@ -929,7 +960,7 @@ def _run_step(
             # The command ran; without its job a later --resume would run it again.
             state, stop = "failed", None
             message = f"the step ran, but its job could not be stored in {project}: {exc}"
-    return StepOutcome(step.number, request.COMMAND, state, message, deferred), stop
+    return StepOutcome(step.number, request.COMMAND, state, message, deferred, fitted), stop
 
 
 #: What opening, locking or writing a project's job table can raise (``LockError`` and
