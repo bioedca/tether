@@ -102,3 +102,26 @@ def test_the_refusal_is_the_one_of_the_core(tmp_path: Path) -> None:
         assert service.finish_review_refusal(project.path) == rs.finish_review_refusal(project.path)
     finally:
         project.release_lock()
+
+
+def test_a_recipe_step_finishes_the_review_with_its_policy(tmp_path: Path) -> None:
+    import json
+
+    from tether.services import recipe as rc
+
+    path = _unlocked(tmp_path)
+    policy = "finish the review when every dependency is current"
+    recipe = tmp_path / "recipe.json"
+    step = {
+        "command": "finish-review",
+        "version": 1,
+        "fields": {"project": path.name, "by": None, "policy": policy},
+    }
+    recipe.write_text(
+        json.dumps({"format": rc.RECIPE_FORMAT, "version": rc.RECIPE_VERSION, "steps": [step]}),
+        encoding="utf-8",
+    )
+    result = rc.run_recipe(rc.read_recipe(recipe))
+    assert not result.failed, result
+    snapshot = rs.review_snapshot_in_force(path)
+    assert snapshot is not None and snapshot.finished_by == cs.Actor.policy(policy)

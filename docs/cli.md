@@ -1680,6 +1680,7 @@ make a recipe not valid:
 - a policy with a missing value,
 - a **publish step**. A recipe can make and upload a deposit draft, but it can never publish.
 - an `approve` step. A recipe approves only with a policy.
+- a `finish-review` step with no `policy` field. The field holds the text of the rule.
 - a field that names an account secret.
 
 **A recipe from a later version of Tether.** A request holds every field, even a field that holds
@@ -1795,8 +1796,8 @@ tether finish-review [-h] [--by NAME] project
 
 The snapshot is one row of `/settings/review_snapshots`. It holds the applied correction
 version, and who finished and when. It also holds one SHA-256 for each of three sets: the labels,
-the analysis windows and the bleach boundaries. A recipe step can give
-`policy` in place of `by`. The snapshot then records that rule, not a person.
+the analysis windows and the bleach boundaries. A recipe step must give the field `policy` in
+place of `by`. The snapshot then records that rule, not a person.
 
 A later edit of a label, a category or an analysis window returns the project to
 `CORRECTED_REVIEW`. The snapshot stays stored, and you finish the review again.
