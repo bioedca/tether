@@ -1886,10 +1886,14 @@ not on that list goes out as class `0`, and Tether counts these molecules in its
 
 - `0`: Tether wrote the file.
 - `1`: the write failed.
-- `2`: Tether refused before any write. The project cannot be found or does not open as a
-  project, or the file exists and `--overwrite` is not given. Or the file is a `.tether` project,
-  even with `--overwrite`. Or a `molecule_key` is not in the project, or the project has no
-  molecules.
+- `2`: Tether refused, and the file you named is as it was. The project cannot be found or does not open as a
+  project, or the file exists and `--overwrite` is not given. Or the file is a `.tether` project
+  or a symbolic link, even with `--overwrite`. Or a `molecule_key` is not in the project, or the
+  project has no molecules. Or a file appeared at the name, or the file there changed, while
+  Tether wrote. Tether leaves that file as it is.
+
+Tether writes the SMD file in the same folder under a temporary name, then gives it the name you
+chose. Just before that, it checks that the name still holds what it held at the start.
 
 ### Example — hand off a project
 
