@@ -1425,9 +1425,15 @@ Its `by`, `actor` and `timestamp` say who confirmed the version and when.
   When the latest version of the destination is confirmed, the re-key first adds a `set` row.
   It is a new version with the same `alpha`, `source` and `reference`, set by the person who
   re-keyed. The destination's factor is then missing until that version is confirmed. The
-  rows of the old id stay under it, and nothing is carried over. The state rules above are
-  those of a factor write: a re-key sends no event and no state refuses it
-  ([#1786](https://github.com/bioedca/tether/issues/1786)).
+  rows of the old id stay under it, and nothing is carried over.
+- **A re-key and the correction state.** Every re-key leaves its destination's factor
+  missing. The state follows it as it follows a write that leaves a version unconfirmed
+  ([#1786](https://github.com/bioedca/tether/issues/1786)). A re-key is refused in
+  `CALIBRATION_APPROVED`. In `CORRECTED_REVIEW` and `ANALYSIS_READY` the evidence-change event
+  goes first, and the state becomes `CALIBRATION_STALE` before any molecule moves. Its note
+  names the re-key requested, and its actor is the person who re-keyed. In `GAMMA_REVIEW` and
+  `CALIBRATION_BLOCKED` the unconfirmed version may wait. An approval is refused until it is
+  confirmed.
 
 The record does not change `/molecules.alpha` or `/settings/leakage`, and no formula changes.
 
