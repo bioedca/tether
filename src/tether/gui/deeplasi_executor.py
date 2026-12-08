@@ -160,7 +160,9 @@ def execute_plan(
     [`layout`][tether.gui.deeplasi_wizard.WizardPlan.layout] decides the files: with
     ``one_project`` every reconstruction goes into ``output_dir / plan.project_name``,
     the first that succeeds creating it and each later one appended under its writer
-    lock (#1668); otherwise, and for an analysis-only acquisition in either layout,
+    lock (#1668), and only while the project there still holds the movie that created it,
+    so a project another writer replaced in between takes no append (#1777); otherwise,
+    and for an analysis-only acquisition in either layout,
     each writes ``output_dir / output_name``. Each write is atomic (temp →
     ``os.replace``), so a failed acquisition leaves no partial output and leaves the
     one project as it was before that acquisition.
@@ -213,11 +215,13 @@ def execute_plan(
     out_dir.mkdir(parents=True, exist_ok=True)
 
     results: list[ExecutedAcquisition] = []
-    created = False  # whether this run has created the one project yet
+    # The movie that created the one project, once one has: each later acquisition is
+    # appended only to a project that still holds it (#1777).
+    anchor: str | None = None
     for acq in plan.acquisitions:
         into = plan.writes_into_project(acq)
         out = out_dir / (plan.project_name if into else acq.output_name)
-        append = into and created
+        append = into and anchor is not None
         try:
             if acq.mode is WizardMode.RECONSTRUCT:
                 if append:
@@ -227,6 +231,7 @@ def execute_plan(
                         coordinate_source=acq.coordinate_source,
                         categories=acq.categories,
                         detect_photobleach=detect_photobleach,
+                        expected_movie_id=anchor,
                     )
                 else:
                     done = deeplasi.reconstruct_acquisition(
@@ -237,7 +242,8 @@ def execute_plan(
                         overwrite=overwrite,
                         detect_photobleach=detect_photobleach,
                     )
-                    created = created or into
+                    if into and anchor is None:
+                        anchor = done.summary.movie_id
                 results.append(
                     ExecutedAcquisition(
                         key=acq.key,

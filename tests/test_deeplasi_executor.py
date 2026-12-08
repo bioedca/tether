@@ -769,6 +769,47 @@ def test_a_failed_acquisition_leaves_the_one_project_byte_for_byte(
     assert not list((tmp_path / "out").glob("*.tmp"))
 
 
+@pytest.mark.parametrize("change", ["replace", "remove"])
+def test_a_one_project_replaced_between_acquisitions_takes_no_append(
+    tmp_path: Path, monkeypatch, change: str
+) -> None:
+    # #1777: each append takes the writer lock again, so another writer may replace the
+    # one project between two acquisitions; no later acquisition is appended to it.
+    a, b, c = (_recon(tmp_path, f"acq_01{i}", i) for i in range(3))
+    project = tmp_path / "out" / "pooled.tether"
+    replacement = tmp_path / "replacement.tether"
+    assert execute_plan(_plan(_recon(tmp_path, "other", 7)), tmp_path / "other").ok
+    (tmp_path / "other" / "other.tether").replace(replacement)
+    expected = replacement.read_bytes()
+    real_append = deeplasi_service.append_acquisition
+    changed: list[str] = []
+
+    def change_then_append(fileset, target, **kwargs):
+        if not changed:
+            changed.append(fileset.key)
+            with lock.publish_lock(target) as guard:
+                guard()
+                if change == "replace":
+                    replacement.replace(target)
+                else:
+                    target.unlink()
+        return real_append(fileset, target, **kwargs)
+
+    monkeypatch.setattr(deeplasi_service, "append_acquisition", change_then_append)
+
+    report = execute_plan(_one(a, b, c), tmp_path / "out")
+
+    assert changed == ["acq_011"]
+    assert [e.ok for e in report.executed] == [True, False, False]
+    reason = "was replaced" if change == "replace" else "is no longer there"
+    for failed in report.failed:
+        assert failed.error.startswith(f"ProjectReplacedError: {project} {reason}")
+    if change == "replace":
+        assert project.read_bytes() == expected  # the replacement took no acquisition
+    else:
+        assert not project.exists()
+
+
 def test_when_the_first_reconstruction_fails_the_next_one_creates_the_project(
     tmp_path: Path,
 ) -> None:
