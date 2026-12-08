@@ -254,9 +254,12 @@ def _contributor_rows(path: str | PathLike[str], table: Any) -> list[int]:
     """Return the ``/molecules`` row of each γ evidence row, or ``-1`` where none matches.
 
     The γ pass writes one evidence row for each molecule it read, in ``/molecules`` order, so
-    the evidence rows are a subsequence of ``/molecules``. Each evidence row takes the next
-    molecule with its ``molecule_key``, and of those the first whose acceptor-bleach frame is
-    the row's ``step``. Two molecules that share a key so keep their own rows.
+    the evidence rows are a subsequence of the molecules it read. It skips a molecule with an
+    empty ``frame_range``, and one whose condition's α was withheld (``alpha`` is NaN), so
+    those are skipped here too: the first never, the second unless no other molecule fits,
+    since α can change after the pass. Each evidence row then takes the next molecule with
+    its ``molecule_key``, preferring the one whose acceptor-bleach frame is the row's
+    ``step``. Two molecules that share a key so keep their own rows.
     """
     import h5py  # noqa: PLC0415
 
@@ -266,12 +269,16 @@ def _contributor_rows(path: str | PathLike[str], table: Any) -> list[int]:
         molecules = f["molecules"][TABLE][()]
     keys = [_text(v) for v in molecules["molecule_key"]]
     steps = [int(v[1]) for v in molecules["bleach_frames"]]
+    examined = [int(v[1]) > int(v[0]) for v in molecules["frame_range"]]
+    with_alpha = [not math.isnan(float(v)) for v in molecules["alpha"]]
     rows: list[int] = []
     after = 0
     for entry in table:
         key, step = _text(entry["molecule_key"]), int(entry["step"])
-        same = [i for i in range(after, len(keys)) if keys[i] == key]
-        row = next((i for i in same if steps[i] == step), same[0] if same else -1)
+        same = [i for i in range(after, len(keys)) if keys[i] == key and examined[i]]
+        # The first of: the step and an α, the step, an α, any; earliest within each.
+        ranked = sorted(same, key=lambda i: (steps[i] != step, not with_alpha[i], i))
+        row = ranked[0] if ranked else -1
         rows.append(row)
         if row >= 0:
             after = row + 1

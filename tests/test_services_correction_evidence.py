@@ -143,6 +143,28 @@ def test_two_molecules_that_share_a_key_keep_their_own_trace(tmp_path: Path) -> 
     assert not np.array_equal(donor[2], donor[5])
 
 
+def test_a_molecule_the_gamma_pass_skipped_takes_no_contributor(tmp_path: Path) -> None:
+    import h5py
+    import numpy as np
+
+    from tether.io.schema import TABLE
+
+    path = tmp_path / "skip.tether"
+    _gamma_store(path, n_mol=12, gamma_true=1.2, alpha=0.1)
+    with h5py.File(path, "r+") as f:
+        table = f["molecules"][TABLE][:]
+        table["molecule_key"][3] = table["molecule_key"][2]  # same key, same step
+        table["frame_range"][2] = (0, 0)  # the γ pass skips an empty frame range
+        f["molecules"][TABLE][...] = table
+    compute_gamma(path)
+
+    evidence = ce.gamma_evidence(path)
+    assert [c.molecule_row for c in evidence.contributors] == [0, 1, *range(3, 12)]
+    with h5py.File(path, "r") as f:
+        donor = f["traces"]["donor_corrected"][()]
+    assert np.array_equal(ce.contributor_trace(path, 2).donor, donor[3])
+
+
 def test_an_exclusion_needs_a_reason_and_moves_the_estimate(gamma_project: Project) -> None:
     path = gamma_project.path
     key = next(c.molecule_key for c in ce.gamma_evidence(path).contributors if c.condition_id == A)
