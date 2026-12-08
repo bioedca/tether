@@ -217,9 +217,13 @@ molecule, and your efficiencies are not corrected.
 **Why.** `compute_leakage_alpha` withholds α when fewer than
 `DEFAULT_MIN_QUALIFYING_TRACES = 10` donor-only tails qualify, and γ cannot run without α. The
 overrides `alpha_override` and
-`gamma_override` record a factor in the provenance, but plots and exports still show apparent
-E, as [Apply the corrections](how-to/apply-corrections.md#3-if-a-factor-was-withheld-or-you-measured-it-elsewhere)
-explains. A molecule that fails the gates of γ takes the **dataset median** γ without a
+`gamma_override` record a factor in the provenance, as
+[Apply the corrections](how-to/apply-corrections.md#3-if-a-factor-was-withheld-or-you-measured-it-elsewhere)
+explains. Once approved, manual factors are drawn by **Corrected E** in the trace panel, the
+FRET-efficiency histogram and that histogram's plot export. The other plots, the idealization and
+the molecule-table CSV stay on apparent E
+([Where the corrected efficiency appears](how-to/apply-corrections.md#where-the-corrected-efficiency-appears)).
+A molecule that fails the gates of γ takes the **dataset median** γ without a
 message, as [How Tether estimates gamma](reference/parameters.md#how-tether-estimates-gamma)
 says.
 
