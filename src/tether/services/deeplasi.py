@@ -41,7 +41,8 @@ line and from a recipe (the parity rule, #1704): ``tether deeplasi-import``
 ([`DeepLasiImportRequest`][], [`run_import`][]) discovers the acquisitions of a folder and
 imports each that can be imported, with the plan the wizard proposes before a person edits
 it ([`default_mode`][]) and its one-project layout. The core is imported only when a
-function runs.
+function runs. A resumed recipe runs the step with ``resume``, so an acquisition that an
+earlier attempt imported is kept and only the missing ones are imported (#1778).
 """
 
 from __future__ import annotations
@@ -536,8 +537,9 @@ class ImportedAcquisition:
     (``None`` for a skipped one). ``ok`` says whether the import succeeded; ``error`` is
     the ``"Type: message"`` reason of a failed import and ``reason`` why a set was
     skipped. ``coordinate_source`` is the source a reconstruction used, ``appended``
-    whether it was appended to ``output`` rather than creating it, and ``warnings`` the
-    advisories of discovery and of the import.
+    whether it was appended to ``output`` rather than creating it, ``kept`` whether a
+    resumed run found it imported already and left it as it was (#1778), and ``warnings``
+    the advisories of discovery and of the import.
     """
 
     key: str
@@ -547,6 +549,7 @@ class ImportedAcquisition:
     n_molecules: int = 0
     coordinate_source: str = ""
     appended: bool = False
+    kept: bool = False
     error: str = ""
     reason: str = ""
     warnings: tuple[str, ...] = ()
@@ -597,9 +600,15 @@ def _skip_reason(fileset: AcquisitionFileSet) -> str:
 
 
 def _destinations(
-    request: DeepLasiImportRequest, plan: list[tuple[AcquisitionFileSet, str]]
+    request: DeepLasiImportRequest,
+    plan: list[tuple[AcquisitionFileSet, str]],
+    kept: frozenset[str] = frozenset(),
 ) -> dict[str, Path]:
-    """Map each runnable acquisition to its project; refuse a clash or a file that exists."""
+    """Map each runnable acquisition to its project; refuse a clash or a file that exists.
+
+    ``kept`` are the acquisitions that a resumed run keeps; their projects are not refused
+    for existing.
+    """
     output = Path(request.output)
     if output.is_dir():
         raise RequestRefused(f"{request.output} is a folder; give the project file to write")
@@ -624,7 +633,8 @@ def _destinations(
                 "that differs only in case; import them from separate folders"
             )
     if not request.overwrite:
-        exist = sorted({str(t) for t in targets.values() if t.exists()})
+        keep = {targets[key] for key in kept}
+        exist = sorted({str(t) for t in targets.values() if t.exists() and t not in keep})
         if exist:
             raise RequestRefused(
                 f"{', '.join(exist)} exists; pass overwrite to replace it or name another output"
@@ -632,7 +642,85 @@ def _destinations(
     return targets
 
 
-def run_import(request: DeepLasiImportRequest) -> DeepLasiImportResult:
+def _movies_held(project: Path) -> dict[str, str]:
+    """Each movie of the project ``project`` by content hash, with its id; empty if unread."""
+    import h5py  # noqa: PLC0415
+
+    from tether.io.schema import TABLE  # noqa: PLC0415
+
+    def text(value: object) -> str:
+        return value.decode("utf-8") if isinstance(value, bytes) else str(value)
+
+    try:
+        with h5py.File(project, "r") as f:
+            rows = f["movies"][TABLE][()]
+        return {text(row["sha256"]).lower(): text(row["movie_id"]) for row in rows}
+    except (OSError, KeyError, ValueError, IndexError, UnicodeError):
+        return {}
+
+
+def _analysis_only_held(fileset: AcquisitionFileSet, target: Path) -> bool:
+    """Whether ``target`` is the analysis-only project of ``fileset``'s own source file."""
+    from tether.project.analysis_import import read_analysis_only_marker  # noqa: PLC0415
+
+    source = fileset.smd if fileset.smd is not None else fileset.txt
+    if source is None or not target.is_file():
+        return False
+    try:
+        marker = read_analysis_only_marker(target)
+    except (OSError, KeyError, ValueError):
+        return False
+    return marker is not None and marker.source == source.name
+
+
+def _already_imported(plan: list[tuple[AcquisitionFileSet, str]], output: Path) -> dict[str, str]:
+    """Return the acquisitions that an earlier attempt imported, for a resumed run (#1778).
+
+    A reconstruction is imported when ``output`` holds its movie, by content hash; the
+    value is that movie's id. An analysis-only acquisition is imported when its project
+    was written from its own SMD or ``.txt``; the value is empty.
+    """
+    held = _movies_held(output) if output.is_file() else {}
+    found: dict[str, str] = {}
+    for fileset, mode in plan:
+        if mode == RECONSTRUCT and held and fileset.movie is not None:
+            try:
+                movie_id = held.get(_hash_file(fileset.movie)[0].lower())
+            except OSError:
+                continue  # unread, so imported again: the import reports why it fails
+            if movie_id is not None:
+                found[fileset.key] = movie_id
+        elif mode == ANALYSIS_ONLY and _analysis_only_held(
+            fileset, output.parent / f"{fileset.key}.tether"
+        ):
+            found[fileset.key] = ""
+    return found
+
+
+def _refuse_lost(fileset: AcquisitionFileSet, mode: str, target: Path, movie_id: str) -> None:
+    """Refuse a kept acquisition that ``target`` no longer holds (#1778, #1777).
+
+    Hashing the movies of a resumed run takes time, and another writer may replace a
+    project meanwhile, so each kept acquisition is read again when its turn comes: a
+    reconstruction's movie must still be in ``target`` by its id, and an analysis-only
+    project must still be the one written from the acquisition's source. Raises
+    [`ProjectReplacedError`][tether.project.batch.ProjectReplacedError], naming the path.
+    """
+    from tether.project.batch import (  # noqa: PLC0415
+        ProjectReplacedError,
+        refuse_replaced_project,
+    )
+
+    if mode == RECONSTRUCT:
+        refuse_replaced_project(target, movie_id)
+    elif not _analysis_only_held(fileset, target):
+        raise ProjectReplacedError(
+            f"{target} was replaced or removed since this run found {fileset.key} in it; "
+            "run the step again to import it"
+        )
+
+
+def run_import(request: DeepLasiImportRequest, *, resume: bool = False) -> DeepLasiImportResult:
     """Discover and import the acquisitions of ``request.folder`` (fail-soft).
 
     Refuses, before any write, a folder that does not exist, a folder with no acquisition
@@ -643,6 +731,15 @@ def run_import(request: DeepLasiImportRequest) -> DeepLasiImportResult:
     created ``output``, a later one is appended only while the project there still holds
     the first one's movie; a project another writer put at that path since fails it,
     naming the path (#1777).
+
+    With ``resume``, as a resumed recipe runs the step (#1778), an acquisition that an
+    earlier attempt imported is kept: a reconstruction whose movie ``output`` holds, by
+    content, and an analysis-only acquisition whose project was written from its own
+    source file. Neither is written again, ``overwrite`` or not, and every other
+    acquisition is imported, a reconstruction appended to ``output`` once ``output``
+    holds one of them. A project that holds none of them is refused or replaced as
+    without ``resume``. A kept acquisition is read again when its turn comes, and one
+    that a project replaced since no longer holds fails, naming the path.
     """
     folder = Path(request.folder)
     output = Path(request.output)
@@ -656,7 +753,8 @@ def run_import(request: DeepLasiImportRequest) -> DeepLasiImportResult:
             f"{request.folder} has no Deep-LASI acquisition with a movie and a .mat, "
             "or with an SMD or a .txt"
         )
-    targets = _destinations(request, plan)
+    imported = _already_imported(plan, output) if resume else {}
+    targets = _destinations(request, plan, frozenset(imported))
     try:
         output.parent.mkdir(parents=True, exist_ok=True)
     except OSError as exc:
@@ -664,7 +762,7 @@ def run_import(request: DeepLasiImportRequest) -> DeepLasiImportResult:
     done: list[ImportedAcquisition] = []
     # The movie of this run's first reconstruction, once one has written output: each
     # later one is appended only to a project that still holds it (#1777).
-    anchor: str | None = None
+    anchor: str | None = next((m for m in imported.values() if m), None)
     for fileset, mode in plan:
         if mode == SKIP:
             reason = _skip_reason(fileset)
@@ -680,6 +778,29 @@ def run_import(request: DeepLasiImportRequest) -> DeepLasiImportResult:
             )
             continue
         target = targets[fileset.key]
+        if fileset.key in imported:
+            try:
+                _refuse_lost(fileset, mode, target, imported[fileset.key])
+            except Exception as exc:  # noqa: BLE001 - fail-soft, as each import is
+                entry = ImportedAcquisition(
+                    key=fileset.key,
+                    mode=mode,
+                    output=target,
+                    ok=False,
+                    error=f"{type(exc).__name__}: {exc}",
+                    warnings=fileset.warnings,
+                )
+            else:
+                entry = ImportedAcquisition(
+                    key=fileset.key,
+                    mode=mode,
+                    output=target,
+                    ok=True,
+                    kept=True,
+                    warnings=fileset.warnings,
+                )
+            done.append(entry)
+            continue
         append = mode == RECONSTRUCT and anchor is not None
         try:
             if mode == RECONSTRUCT:

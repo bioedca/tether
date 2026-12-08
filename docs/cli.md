@@ -1667,6 +1667,11 @@ the first unfinished step again. It then runs every later step again, because th
 depend on its results. When no step is complete, as for a changed recipe, `--resume` starts from
 the first step.
 
+A `deeplasi-import` step that is the first unfinished step keeps what its earlier attempt
+imported. Tether keeps each reconstruction whose movie the project holds, and each analysis-only
+project written from its own SMD or `.txt`. It imports only the other acquisitions, even with
+`overwrite`. A project that holds none of the movies is refused or replaced as in a new run.
+
 The run stops when a step defers a stage. If the step has a job, Tether stores the job as
 `failed`. `--resume` runs that step again. So the checkpoint of the command can finish the
 deferred stage before the next recipe step starts. Tether reads relative paths from the folder of
@@ -1997,6 +2002,8 @@ was before it.
 If another writer replaces or removes the project between two acquisitions, each later
 reconstruction fails. Its message names the project, and Tether appends nothing to the
 replacement.
+A recipe run with `--resume` imports only the acquisitions that the failed attempt missed
+([`tether run`](#tether-run)).
 
 **Exit codes:**
 

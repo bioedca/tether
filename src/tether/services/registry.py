@@ -188,8 +188,9 @@ def command(name: str) -> ServiceCommand:
 def run(request: Request, **observers: Any) -> Any:
     """Run *request* through its registered command and return the command's result.
 
-    Keyword arguments go to the command unchanged. They watch the run, such as the
-    ``progress`` of the ``batch`` command, and are not part of the request.
+    Keyword arguments go to the command unchanged and are not part of the request. Most
+    watch the run, such as the ``progress`` of the ``batch`` command; the ``resume`` of
+    ``deeplasi-import`` is how a resumed recipe continues the step (#1778).
     """
     entry = command(request.COMMAND)
     if type(request) is not entry.request_type:
