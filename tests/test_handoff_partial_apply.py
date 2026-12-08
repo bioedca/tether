@@ -25,6 +25,7 @@ from _synth import step_traces as _step_trace  # noqa: E402
 from test_handoff import (  # noqa: E402
     _build_store,  # noqa: PLC2701
     _model_idealized,  # noqa: PLC2701
+    _returning_smd,  # noqa: PLC2701
     _window_edit_return_leg,  # noqa: PLC2701
     _write_tmaven_model,  # noqa: PLC2701
 )
@@ -191,3 +192,53 @@ def test_a_different_model_under_the_same_name_is_still_refused(tmp_path):
     assert _created(proj, "dup") == created
     np.testing.assert_array_equal(read_idealization(proj, "dup").means, [0.3, 0.7])
     np.testing.assert_array_equal(read_molecules(proj.path)["analysis_window"], before)
+
+
+def test_the_edits_are_one_write_so_a_failed_write_leaves_no_row_changed(tmp_path, monkeypatch):
+    """Codex on PR 1824: a row-by-row write that fails partway keeps the earlier rows."""
+    donor, acceptor = _step_trace(3, 40), _step_trace(3, 40) * 0.5
+    proj, _keys = _build_store(tmp_path / "p.tether", donor, acceptor)
+    pre = np.zeros(3, dtype="int64")
+    post = np.array([20, 25, 40], dtype="int64")  # two window changes
+    ret = _returning_smd(tmp_path / "ret.hdf5", donor, acceptor, pre=pre, post=post)
+    means = np.array([0.3, 0.7])
+    model = _write_tmaven_model(
+        tmp_path / "model.hdf5",
+        idealized=_model_idealized(40, 3, means),
+        means=means,
+        model_type="vb Consensus HMM",
+    )
+    before = read_molecules(proj.path)["analysis_window"].copy()
+    real_setitem = h5py.Dataset.__setitem__
+    writes = []
+    fail = [True]
+
+    def counting(self, key, value):
+        if self.name.startswith("/molecules/"):
+            writes.append(key)
+            if fail[0]:
+                raise OSError("disk full")
+        return real_setitem(self, key, value)
+
+    monkeypatch.setattr(h5py.Dataset, "__setitem__", counting)
+    with pytest.raises(ReturnLegIncomplete, match="disk full"):
+        apply_reconcile(
+            proj,
+            ret,
+            model_path=model,
+            model_name="imp",
+            accept_windows=True,
+            import_idealization=True,
+        )
+    np.testing.assert_array_equal(read_molecules(proj.path)["analysis_window"], before)
+
+    fail[0] = False
+    writes.clear()
+    retried = apply_reconcile(
+        proj, ret, model_path=model, model_name="imp", accept_windows=True, import_idealization=True
+    )
+    assert len(retried.windows_applied) == 2
+    assert len(writes) == 1  # both rows in one write, not one write per row
+    np.testing.assert_array_equal(
+        read_molecules(proj.path)["analysis_window"], [[0, 20], [0, 25], [0, 40]]
+    )

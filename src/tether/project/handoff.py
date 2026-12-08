@@ -1383,7 +1383,7 @@ def _commit_store_edits(
     accept_cls_ids: set[str],
     writer_guard: Callable[[], object] | None = None,
 ) -> tuple[list[str], list[str], list[str]]:
-    """Write accepted window / class edits to ``/molecules`` (one r+ pass).
+    """Write accepted window / class edits to ``/molecules`` (one write of the changed rows).
 
     An accepted window edit that changes a row ``/features/table`` holds deletes that
     table first (``tether.project.features.invalidate_features``), under
@@ -1420,9 +1420,14 @@ def _commit_store_edits(
                 and tuple(int(x) for x in stored[by_id[mid].store_row]) != tuple(change.new)
             },
         )
+        # The changed rows are built in memory and written in one dataset write, not
+        # row by row, so a write that raises leaves no row half the set (#1776).
+        changed: dict[int, np.void] = {}
         for mid in sorted(accept_win_ids | accept_cls_ids):
             trace = by_id[mid]
-            rec = table[trace.store_row]  # a mutable np.void copy of the row
+            rec = changed.get(trace.store_row)
+            if rec is None:
+                rec = table[trace.store_row]  # a mutable np.void copy of the row
             if mid in accept_win_ids and trace.window_change is not None:
                 rec["analysis_window"] = list(trace.window_change.new)
                 windows_applied.append(mid)
@@ -1435,7 +1440,10 @@ def _commit_store_edits(
                     raise AssertionError("an unmapped class change reached the writer")
                 rec["category"] = proposed
                 classes_applied.append(mid)
-            table[trace.store_row] = rec
+            changed[trace.store_row] = rec
+        if changed:
+            rows = sorted(changed)
+            table[rows] = np.array([changed[row] for row in rows], dtype=table.dtype)
     return windows_applied, classes_applied, stale_after
 
 
