@@ -272,7 +272,10 @@ _UNREAD_FACTORS_CORRECTED_TEXT = (
 )
 #: What **Go to corrections** reports when the corrections stage is done (#933). The plots of
 #: the Analyze section read apparent E all the same.
-_CORRECTIONS_DONE_TEXT = "The corrections are done. The Analyze plots still read apparent E."
+_CORRECTIONS_DONE_TEXT = (
+    "The corrections are done. With Corrected E checked, the FRET-efficiency histograms draw "
+    "corrected E; the other Analyze plots of E still read apparent E."
+)
 
 # Initial acquisition treats the same host/user/PID as one identity. Separate shells
 # in one QApplication therefore need an additional process-local ownership boundary
