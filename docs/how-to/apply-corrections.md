@@ -268,8 +268,10 @@ no condition failed, **Enter α and γ…** is off. Hold the pointer over it to 
 
 ## 6. Review the factors in the desktop application
 
-The **Factor review** dock of **Curate and correct** has three pages. Each page shows the
-evidence for one decision. The page of the project's correction state opens by itself.
+The **Factor review** dock of **Curate and correct** is a tab beside the Browser. Choose
+**Corrections → Review factors** to bring it to the front. It has three pages, and each shows
+the evidence for one decision. The list at its top picks the page. The page of the project's
+correction state opens by itself.
 
 **Bleedthrough** lists each condition with the α its leakage step estimated. It also shows the
 latest version of the factor, with its source. To confirm a factor:

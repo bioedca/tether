@@ -1232,6 +1232,11 @@ class TetherShell:
         # The bar is the way to the sections, so the window's dock menu cannot hide it.
         self._section_bar.toggleViewAction().setVisible(False)
         self._browser_dock = dock_widgets[_DEFAULT_SECTION, "browser"]
+        # The Factor review dock (#930) shares the Browser's place as a tab: it takes no room
+        # of its own beside the trace view, and the Browser shows first.
+        self._factor_review_dock = dock_widgets[CURATE_SECTION, "factor-review"]
+        self._window.tabifyDockWidget(self._browser_dock, self._factor_review_dock)
+        self._browser_dock.raise_()
         self._show_section(_DEFAULT_SECTION)
         # Build the window-wide Messages dock before saving the default layout (#627).
         from tether.gui.messages import Level, MessageCenter, MessagesPanel
@@ -1885,7 +1890,7 @@ class TetherShell:
                         DockSpec(
                             id="factor-review",
                             title="Factor review",
-                            area=DockArea.RIGHT,
+                            area=DockArea.LEFT,
                             factory=lambda _host: self._build_factor_review(),
                         ),
                     ),
@@ -1935,21 +1940,6 @@ class TetherShell:
                 ),
             ]
         )
-
-    def _build_factor_review(self) -> Any:
-        """Curate and correct's Factor review dock (#930): the three correction review pages."""
-        from tether.gui.factor_review import FactorReviewDock
-
-        self._factor_review = FactorReviewDock(
-            project_path=lambda: self._project_path,
-            write_unavailable=self._correction_write_unavailable,
-            run_write=self.run_correction_write,
-            status=self._status,
-            load_donor_only=lambda: self.load_donor_only_sample(),
-            enter_override=lambda: self.show_manual_factor_dialog(),
-            override_unavailable=self._manual_factors_unavailable,
-        )
-        return self._factor_review.widget
 
     def _build_extraction_page(self) -> Any:
         """Prepare's page: one movie, its options, the stage preview and a run (#350)."""
@@ -2126,6 +2116,9 @@ class TetherShell:
         self._corrections_menu = menu
         self._act_correction_pass = menu.addAction("Run &correction pass…")
         self._act_correction_pass.triggered.connect(self._correction_pass_dialog)
+        # The review pages of the correction states (#930), a tab beside the Browser.
+        self._act_factor_review = menu.addAction("Review &factors")
+        self._act_factor_review.triggered.connect(lambda: self.show_factor_review())
         menu.aboutToShow.connect(self.sync_correction_controls)
 
     def _populate_idealize_menu(self, menu: Any) -> None:
@@ -5696,6 +5689,33 @@ class TetherShell:
             f"Enter α and γ: {counts.n_manual} of {counts.n_molecules} molecules of "
             f"{condition_label(target)} corrected with the manual values (state {result.state})"
         )
+
+    def _build_factor_review(self) -> Any:
+        """Curate and correct's Factor review dock (#930): the three correction review pages."""
+        from tether.gui.factor_review import FactorReviewDock
+
+        self._factor_review = FactorReviewDock(
+            project_path=lambda: self._project_path,
+            write_unavailable=self._correction_write_unavailable,
+            run_write=self.run_correction_write,
+            status=self._status,
+            load_donor_only=lambda: self.load_donor_only_sample(),
+            enter_override=lambda: self.show_manual_factor_dialog(),
+            override_unavailable=self._manual_factors_unavailable,
+        )
+        # Off with no project open, then by each control's own rule (#898).
+        self._factor_review.gate_controls(self.require)
+        return self._factor_review.widget
+
+    def show_factor_review(self) -> None:
+        """Bring the Factor review dock to the front (Corrections → Review factors, #930)."""
+        self._factor_review_dock.show()
+        self._factor_review_dock.raise_()
+
+    @property
+    def factor_review_dock(self) -> Any:
+        """The dock that holds the [`factor_review`][] pages, a tab beside the Browser."""
+        return self._factor_review_dock
 
     @property
     def factor_review(self) -> Any:

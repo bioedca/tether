@@ -69,7 +69,9 @@ __all__ = [
     "GammaEvidence",
     "bleedthrough_evidence",
     "blocked_evidence",
+    "confirm_refusal",
     "contributor_trace",
+    "factor_sources",
     "gamma_evidence",
     "report_dict",
     "report_path",
@@ -166,6 +168,32 @@ class BleedthroughEvidence:
     def missing(self) -> tuple[str, ...]:
         """The conditions whose factor is missing, in ``/molecules`` order."""
         return tuple(c.condition_id for c in self.conditions if c.missing)
+
+
+def factor_sources() -> tuple[str, ...]:
+    """Return the sources a bleedthrough factor can have.
+
+    They are [`SOURCES`][tether.project.leakage_factors.SOURCES], in that order; the source of
+    an estimate is ``"estimated"``.
+    """
+    from tether.project.leakage_factors import SOURCES  # noqa: PLC0415
+
+    return tuple(SOURCES)
+
+
+def confirm_refusal(alpha: str, source: str, reference: str) -> str | None:
+    """Return why a factor typed as text cannot be confirmed, or ``None`` when it can.
+
+    ``alpha`` is the text of the value; the rest is the confirm rule
+    ([`confirm_problem`][tether.project.leakage_factors.confirm_problem]).
+    """
+    from tether.project.leakage_factors import confirm_problem  # noqa: PLC0415
+
+    try:
+        value = float(alpha)
+    except ValueError:
+        return "enter α as a number"
+    return confirm_problem(value, source, reference)
 
 
 def bleedthrough_evidence(path: str | PathLike[str]) -> BleedthroughEvidence:

@@ -101,11 +101,7 @@ def test_the_dock_belongs_to_curate_and_correct_and_reads_nothing_without_a_proj
     from pyqtgraph.Qt import QtWidgets
 
     review = shell.factor_review
-    assert [review.widget.tabText(i) for i in range(review.widget.count())] == [
-        "Bleedthrough",
-        "Gamma",
-        "Blocked",
-    ]
+    assert review.page_titles == ("Bleedthrough", "Gamma", "Blocked")
     dock = review.widget.parentWidget()
     while dock is not None and not isinstance(dock, QtWidgets.QDockWidget):
         dock = dock.parentWidget()
@@ -132,7 +128,7 @@ def test_a_factor_is_confirmed_only_with_a_source_and_its_report_is_the_evidence
         lambda p: cs.send_event(p, cs.CorrectionEvent.FINISH_INITIAL_CURATION, cs.Actor.person()),
     )
     review = _open(shell, path)
-    assert review.widget.currentWidget() is review.bleedthrough_page
+    assert review.current_page is review.bleedthrough_page
     assert review._bt_table.rowCount() == 2
 
     review._bt_alpha.setText("0.08")
@@ -158,7 +154,7 @@ def test_a_factor_is_confirmed_only_with_a_source_and_its_report_is_the_evidence
     assert review.confirm_factor(), shell.messages.latest.text
     assert _state(path) == "GAMMA_REVIEW"
     shell.refresh_readiness()
-    assert review.widget.currentWidget() is review.gamma_page
+    assert review.current_page is review.gamma_page
 
 
 # --- the gamma page ----------------------------------------------------------------------------
@@ -166,7 +162,7 @@ def test_a_factor_is_confirmed_only_with_a_source_and_its_report_is_the_evidence
 
 def test_approve_waits_for_a_valid_estimate_and_says_what_is_missing(shell, tmp_path) -> None:
     review = _open(shell, _gamma_project(tmp_path, [A] * 12 + [B] * 3))
-    assert review.widget.currentWidget() is review.gamma_page
+    assert review.current_page is review.gamma_page
     assert review._gm_table.rowCount() == 15
     assert not review._gm_approve.isEnabled()
     assert "cond-b" in review._gm_hint.text() and "γ" in review._gm_hint.text()
@@ -242,7 +238,7 @@ def test_too_many_exclusions_block_the_project_and_the_view_gives_the_ways_out(
         _wait(shell, qtbot)
     assert _state(path) == "CALIBRATION_BLOCKED"
     shell.refresh_readiness()
-    assert review.widget.currentWidget() is review.blocked_page
+    assert review.current_page is review.blocked_page
     text = review._bl_reason.text()
     assert "CALIBRATION_BLOCKED" in text and "insufficient" in text
     assert "(1) new evidence" in text and "(2) an override that is valid and has a source" in text
