@@ -1787,7 +1787,7 @@ plot builder.
 
 ```text
 tether save-composition [-h] --project PROJECT --plot PLOT --series SPEC [--model MODEL]
-                        [--state NAME=K] [--force]
+                        [--state NAME=K] [--efficiency {apparent,corrected}] [--force]
                         path
 ```
 
@@ -1799,6 +1799,7 @@ tether save-composition [-h] --project PROJECT --plot PLOT --series SPEC [--mode
 | `--series SPEC` | required | A series. Give it once for each series, in drawing order (note 1). |
 | `--model MODEL` | none | The idealization model that a model-derived plot reads. |
 | `--state NAME=K` | none | A state option of the plot: `state`, `init_state` or `final_state`. Give it once for each option. |
+| `--efficiency {apparent,corrected}` | `apparent` | The FRET efficiency that a FRET-efficiency histogram is drawn in (note 3). |
 | `--force` | off | Replace a file that exists (note 2). |
 
 1. A `SPEC` is `all`, for every molecule of the project, or a preset: `condition=VALUE`,
@@ -1810,6 +1811,9 @@ tether save-composition [-h] --project PROJECT --plot PLOT --series SPEC [--mode
    It never replaces an empty file that another save is still writing: that save holds a lock on
    it, and the forced save is refused. On Windows, and on a file system with no file locks,
    there is no such lock to check.
+3. Only `population_apparent_e_histogram` and `population_apparent_e_histogram_ci` can be
+   drawn in corrected E. Any other plot given `corrected` is refused. The file keeps the
+   choice, and *Corrected E* in the Analyze section sets it.
 
 The saved file has the mode of any new file under your umask, such as 0644 under umask 022 and
 0600 under umask 077.
@@ -1848,6 +1852,11 @@ tether open-composition [-h] path
 Tether prints `stale fits included` beside each series that includes its stale fits. A file of
 format version 1 keeps no such choice, so each of its series leaves its stale fits out.
 
+Tether prints `efficiency: corrected E` for a histogram saved in corrected E. A file of format
+version 1 or 2 keeps no such choice, so it opens in apparent E. Tether reads the correction state
+of the project for a file saved in corrected E. When that state does not allow corrected E,
+stderr says why, and the application refuses to open the file.
+
 Tether checks each series against the project. A series is missing when its project cannot be
 found or when a molecule that it names is not in the project. The application leaves a missing
 series out of the layer list and never draws it.
@@ -1856,7 +1865,8 @@ series out of the layer list and never draws it.
 
 - `0`: Tether read the file, and every series can be drawn.
 - `1`: Tether read the file, and at least one series cannot be drawn. stderr names each one and
-  what is missing.
+  what is missing. Or the file is saved in corrected E, and the correction state does not allow
+  it now.
 - `2`: Tether refused the file. It cannot be read, it is not a plot composition, or it is of a
   format version that this Tether does not read.
 

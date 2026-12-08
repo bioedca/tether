@@ -25,6 +25,11 @@ Version 2 (#1482) keeps each series' choice to include its stale fits, ``include
 a version-1 file still opens, every series leaving its stale fits out. A save writes the
 lowest version that holds the composition (#1649): version 1 when no series includes its
 stale fits, so a Tether that reads only version 1 still opens it, and version 2 otherwise.
+Version 3 (#1765) keeps the FRET efficiency a FRET-efficiency histogram is drawn in,
+``efficiency`` (apparent or corrected E, #362), among the parameters; a save writes it only
+for a composition drawn in corrected E, and a file of version 1 or 2 reads as apparent E.
+``open-composition`` says why a composition drawn in corrected E cannot be drawn so now
+([`OpenCompositionResult.efficiency_refusal`][]), and the application refuses to open it.
 A file of any other format version is refused. This module imports no Qt module, and the
 core loads only when a command runs.
 """
@@ -42,7 +47,7 @@ from pathlib import Path
 from typing import Any, ClassVar
 
 from tether.services.base import CommandFailed, Request, RequestRefused
-from tether.services.plots import ALL_MOLECULES, PlotSeries, plot_spec
+from tether.services.plots import ALL_MOLECULES, EFFICIENCIES, PlotSeries, plot_spec
 
 try:
     import fcntl
@@ -65,19 +70,26 @@ __all__ = [
 #: The ``format`` key of a composition file: what kind of file it is.
 COMPOSITION_FORMAT = "tether-plot-composition"
 #: The newest format version of a composition file this Tether writes. Version 2 (#1482)
-#: adds each series' ``include_stale``; [`PlotComposition.from_dict`][] reads 1 and 2. A save
-#: writes version 1 when no series includes its stale fits (#1649).
-COMPOSITION_VERSION = 2
+#: adds each series' ``include_stale``, and version 3 (#1765) the parameter ``efficiency``;
+#: [`PlotComposition.from_dict`][] reads 1, 2 and 3. A save writes the lowest version that
+#: holds the composition (#1649).
+COMPOSITION_VERSION = 3
 #: The format versions this Tether reads.
-_READ_VERSIONS = (1, 2)
+_READ_VERSIONS = (1, 2, 3)
 #: The keys of one series entry, by format version.
 _SERIES_KEYS = {
     1: frozenset({"label", "selection"}),
     2: frozenset({"label", "selection", "include_stale"}),
+    3: frozenset({"label", "selection", "include_stale"}),
 }
 
 _TOP_KEYS = frozenset({"format", "version", "plot", "project_path", "series", "parameters"})
-_PARAMETER_KEYS = frozenset({"model_name", "states"})
+#: The keys of ``parameters``, by format version.
+_PARAMETER_KEYS = {
+    1: frozenset({"model_name", "states"}),
+    2: frozenset({"model_name", "states"}),
+    3: frozenset({"model_name", "states", "efficiency"}),
+}
 _PRESET_BYS = ("condition", "movie", "source_file")
 #: The prefix of a preset series that includes its stale fits (``stale:all``, #1482).
 _STALE_PREFIX = "stale:"
@@ -96,7 +108,10 @@ class PlotComposition:
     ``plot`` is the ``id`` of a registry entry, ``project_path`` the project it reads,
     ``series`` the layer list in drawing order, ``model_name`` the idealization model a
     model-derived plot reads (or ``None``) and ``states`` the state options of the plot as
-    sorted ``(name, value)`` pairs. Series labels are distinct, as the section keeps them.
+    sorted ``(name, value)`` pairs. ``efficiency`` is the FRET efficiency the plot is drawn
+    in, ``"apparent"`` or ``"corrected"`` (#362, #1765); only a plot of
+    [`EFFICIENCY_PLOTS`][tether.services.plots.EFFICIENCY_PLOTS] is drawn in corrected E.
+    Series labels are distinct, as the section keeps them.
     """
 
     plot: str
@@ -104,10 +119,20 @@ class PlotComposition:
     series: tuple[PlotSeries, ...]
     model_name: str | None = None
     states: tuple[tuple[str, int], ...] = ()
+    efficiency: str = "apparent"
 
     def __post_init__(self) -> None:
-        """Refuse an unknown plot or a repeated label; resolve the path; sort the states."""
+        """Refuse an unknown plot, a repeated label or an efficiency the plot cannot draw.
+
+        Resolves the path and sorts the states.
+        """
         spec = plot_spec(self.plot)  # KeyError for a plot that is not in the registry
+        if self.efficiency not in EFFICIENCIES:
+            raise ValueError(
+                f"the efficiency is one of {', '.join(EFFICIENCIES)}, not {self.efficiency!r}"
+            )
+        if self.efficiency == "corrected" and not spec.efficiency_choice:
+            raise ValueError(f"{spec.title} pools apparent E only; it is not drawn in corrected E")
         labels = [s.label for s in self.series]
         repeated = sorted({label for label in labels if labels.count(label) > 1})
         if repeated:
@@ -129,18 +154,27 @@ class PlotComposition:
     def to_dict(self) -> dict[str, Any]:
         """Return the JSON-ready form; [`from_dict`][] reads it back to an equal record.
 
-        The form is of the lowest format version that holds the record (#1649): version 1,
-        with no ``include_stale`` in any series entry, unless a series includes its stale
-        fits, and then version 2.
+        The form is of the lowest format version that holds the record (#1649): version 3,
+        with the parameter ``efficiency``, for a plot drawn in corrected E (#1765); otherwise
+        version 2 when a series includes its stale fits, and version 1, with no
+        ``include_stale`` in any series entry, when none does.
         """
-        version = 2 if any(s.include_stale for s in self.series) else 1
+        if self.efficiency != "apparent":
+            version = 3
+        elif any(s.include_stale for s in self.series):
+            version = 2
+        else:
+            version = 1
+        parameters: dict[str, Any] = {"model_name": self.model_name, "states": dict(self.states)}
+        if version >= 3:
+            parameters["efficiency"] = self.efficiency
         return {
             "format": COMPOSITION_FORMAT,
             "version": version,
             "plot": self.plot,
             "project_path": self.project_path,
             "series": [_series_dict(s, version) for s in self.series],
-            "parameters": {"model_name": self.model_name, "states": dict(self.states)},
+            "parameters": parameters,
         }
 
     def to_text(self) -> str:
@@ -173,9 +207,12 @@ class PlotComposition:
             series = data["series"]
             if not isinstance(parameters, Mapping) or not isinstance(series, list):
                 raise ValueError("'parameters' must be an object and 'series' a list")
-            extra = sorted(set(parameters) - _PARAMETER_KEYS)
+            extra = sorted(set(parameters) - _PARAMETER_KEYS[version])
             if extra:
                 raise ValueError(f"a version {version} composition has no parameter {extra}")
+            efficiency = parameters["efficiency"] if version >= 3 else "apparent"
+            if not isinstance(efficiency, str):
+                raise ValueError("the parameter 'efficiency' must be a string")
             states = parameters.get("states") or {}
             if not isinstance(states, Mapping) or not all(type(v) is int for v in states.values()):
                 raise ValueError("the parameter 'states' must map each option to an integer")
@@ -193,6 +230,7 @@ class PlotComposition:
                 series=tuple(_series_from(entry, version) for entry in series),
                 model_name=model,
                 states=tuple(states.items()),
+                efficiency=efficiency,
             )
         except KeyError as exc:  # an unknown plot id
             raise ValueError(exc.args[0]) from None
@@ -261,8 +299,10 @@ class SaveCompositionRequest(Request):
     ``all`` (every molecule) or ``condition=VALUE``, ``movie=VALUE`` or
     ``source_file=VALUE``, frozen against ``project`` when the command runs; a preset with
     the prefix ``stale:``, such as ``stale:all``, includes its stale fits (#1482). ``states``
-    holds ``NAME=VALUE`` items. An existing ``path`` is replaced only with ``overwrite``,
-    including one that appears while the command runs (#1470).
+    holds ``NAME=VALUE`` items. ``efficiency`` is the FRET efficiency the plot is drawn in,
+    ``"apparent"`` (the default, as a request without it reads) or ``"corrected"`` (#1765).
+    An existing ``path`` is replaced only with ``overwrite``, including one that appears
+    while the command runs (#1470).
     """
 
     COMMAND: ClassVar[str] = "save-composition"
@@ -276,6 +316,7 @@ class SaveCompositionRequest(Request):
     model: str | None = None
     states: tuple[str, ...] = ()
     overwrite: bool = False
+    efficiency: str = "apparent"
 
 
 @dataclasses.dataclass(frozen=True)
@@ -640,6 +681,7 @@ def run_save(request: SaveCompositionRequest) -> SaveCompositionResult:
             series=tuple(series),
             model_name=request.model,
             states=_states(request.states),
+            efficiency=request.efficiency,
         )
     except RequestRefused:
         raise
@@ -685,11 +727,15 @@ class OpenCompositionResult:
 
     ``missing`` holds ``(label, reason)`` for each series whose project or molecules cannot
     be found, in layer-list order; [`found`][] is the rest, the series that can be drawn.
+    ``efficiency_refusal`` says why a composition drawn in corrected E cannot be drawn in
+    corrected E now, such as a correction state that no longer allows it (#1765), and is
+    ``None`` for one drawn in apparent E or one that can be drawn as it was saved.
     """
 
     path: Path
     composition: PlotComposition
     missing: tuple[tuple[str, str], ...] = ()
+    efficiency_refusal: str | None = None
 
     @property
     def found(self) -> tuple[PlotSeries, ...]:
@@ -746,6 +792,20 @@ def _check(composition: PlotComposition) -> tuple[tuple[str, str], ...]:
     return tuple(missing)
 
 
+def _efficiency_refusal(composition: PlotComposition) -> str | None:
+    """Say why ``composition`` cannot be drawn in the efficiency it was saved in, or ``None``.
+
+    Apparent E needs nothing. Corrected E needs a correction state of its project that
+    allows the corrected view, read now; a project that cannot be found is already named in
+    ``missing``, and its correction state is not read.
+    """
+    if composition.efficiency != "corrected" or not Path(composition.project_path).exists():
+        return None
+    from tether.services.plots import _corrected_refusal  # noqa: PLC0415
+
+    return _corrected_refusal(plot_spec(composition.plot), composition.project_path)
+
+
 def run_open(request: OpenCompositionRequest) -> OpenCompositionResult:
     """Read the file and name each series that cannot be drawn; refuse a file it cannot read."""
     path = Path(request.path)
@@ -757,4 +817,9 @@ def run_open(request: OpenCompositionRequest) -> OpenCompositionResult:
         composition = PlotComposition.from_text(text)
     except (ValueError, TypeError) as exc:
         raise RequestRefused(f"{request.path}: {exc}") from exc
-    return OpenCompositionResult(path=path, composition=composition, missing=_check(composition))
+    return OpenCompositionResult(
+        path=path,
+        composition=composition,
+        missing=_check(composition),
+        efficiency_refusal=_efficiency_refusal(composition),
+    )

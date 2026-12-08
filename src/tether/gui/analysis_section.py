@@ -50,7 +50,10 @@ page shows the **Corrected E** checkbox: the same apparent/corrected toggle as t
 dock's, and the shell keeps the two on one side. It is off until the correction state allows
 the corrected view, from CALIBRATION_APPROVED on ([`AnalysisSection.set_corrected_refusal`][]);
 the figure then pools corrected E, its axis says so, and a molecule with no valid correction
-is left out and counted on the plot, never pooled as apparent E. The choice writes nothing.
+is left out and counted on the plot, never pooled as apparent E. The choice writes nothing
+to the project. A composition file keeps it (version 3, #1765): *Open composition…* draws
+the histogram in the efficiency it was saved in, on both views, and refuses a composition
+saved in corrected E while the correction state does not allow it, naming the reason.
 
 **Apparent E** (#933, PRD §7.2). Apart from the corrected side of the FRET-efficiency
 histograms (above), no plot applies the leakage factor α or γ, and each plot that draws a
@@ -731,6 +734,7 @@ class AnalysisSection:
             model=self.model_name if spec.needs_model else None,
             states=tuple(f"{n}={self._state_boxes[n].value()}" for n in spec.states),
             overwrite=True,
+            efficiency=self.efficiency,
         )
         try:
             result: SaveCompositionResult = run(request)
@@ -746,6 +750,11 @@ class AnalysisSection:
         The layer list is replaced by the series of the file, in their order and with their
         names. A series whose project or molecules cannot be found is left out and named
         in the notice; a composition of a project other than the open one changes nothing.
+        A FRET-efficiency histogram is drawn in the efficiency the file keeps (#1765), and
+        the efficiency callbacks are told, so the trace dock follows; a composition saved in
+        corrected E is refused, with the reason, while corrected E is not available
+        ([`corrected_refusal`][], or the correction state the command read). A plot that
+        pools apparent E only leaves the choice as it is.
         Returns the result, or ``None`` when the file was refused.
         """
         from tether.services import run  # noqa: PLC0415
@@ -776,6 +785,17 @@ class AnalysisSection:
                 f"{Path(path).name} was not opened: the section cannot show {', '.join(too_large)}."
             )
             return None
+        # Drawing a corrected composition in apparent E would show another figure than the
+        # one saved, so it is refused: by the state the command read, or the section's own.
+        if result.efficiency_refusal is not None:
+            self._notice.setText(f"{Path(path).name} was not opened: {result.efficiency_refusal}")
+            return None
+        if composition.efficiency == "corrected" and self._corrected_refusal is not None:
+            self._notice.setText(
+                f"{Path(path).name} was not opened: it is drawn in corrected E, and corrected "
+                f"E is not available: {self._corrected_refusal}."
+            )
+            return None
         lines = [f"Opened {Path(path).name}."]
         lines.extend(f"Left out {label}: {reason}" for label, reason in result.missing)
         spec = plot_spec(composition.plot)
@@ -804,7 +824,15 @@ class AnalysisSection:
         self._series = list(result.found)
         self._layers.clear()
         self._layers.addItems([s.label for s in self._series])
+        # Only a plot that can pool either efficiency keeps the choice; any other leaves it.
+        changed = spec.efficiency_choice and composition.efficiency != self._efficiency
+        if changed:
+            self._efficiency = composition.efficiency
+            self._sync_efficiency_box()
         self.refresh()
+        if changed:
+            for callback in list(self._efficiency_callbacks):
+                callback(composition.efficiency)
         self._notice.setText("\n".join(lines))
         return result
 

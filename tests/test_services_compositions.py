@@ -179,7 +179,7 @@ def test_a_missing_project_is_named_for_every_series(modelled, tmp_path) -> None
     assert opened.found == ()
 
 
-@pytest.mark.parametrize("version", [0, 3, "1", "2", None, True])
+@pytest.mark.parametrize("version", [0, 4, "1", "2", "3", None, True])
 def test_an_unknown_format_version_is_refused(modelled, tmp_path, version) -> None:
     project, keys = modelled
     out = tmp_path / "c.json"
@@ -1377,7 +1377,7 @@ def test_a_series_that_includes_its_stale_fits_opens_still_including_them(
     out = tmp_path / "stale.json"
     saved = _save(out, project, [replace(late, include_stale=True), early], model=MODEL)
     data = json.loads(out.read_text(encoding="utf-8"))
-    assert data["version"] == COMPOSITION_VERSION == 2
+    assert data["version"] == 2
     assert [s["include_stale"] for s in data["series"]] == [True, False]
     opened = run(OpenCompositionRequest(path=str(out)))
     assert opened.composition == saved.composition
@@ -1469,5 +1469,200 @@ def test_one_stale_series_makes_the_whole_file_version_2(modelled, tmp_path) -> 
     out = tmp_path / "v2.json"
     _save(out, project, [late, replace(early, include_stale=True)], model=MODEL)
     data = json.loads(out.read_text(encoding="utf-8"))
-    assert data["version"] == COMPOSITION_VERSION == 2
+    assert data["version"] == 2
     assert [entry["include_stale"] for entry in data["series"]] == [False, True]
+
+
+# --- the apparent/corrected E choice of the plot (#1765, format version 3) ---------------
+
+HISTOGRAM = "population_apparent_e_histogram"
+
+
+def _corrected_store(tmp_path, *, approve: bool):
+    """Four molecules with applied α and γ, in GAMMA_REVIEW, approved when ``approve``.
+
+    The approval moves the correction state to CALIBRATION_APPROVED, which allows the
+    corrected view (#362).
+    """
+    import h5py
+
+    from _analysis_store import build_store_with_channels
+    from tether.project import correction_states as cs
+    from tether.project.correct import METHOD_APPARENT_UNAVAILABLE, METHOD_CORRECTED
+
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    rng = np.random.default_rng(7)
+    donor = rng.normal(600.0, 15.0, size=(4, 40))
+    acceptor = rng.normal(400.0, 15.0, size=(4, 40))
+    project, _keys = build_store_with_channels(tmp_path, donor, acceptor, name="e.tether")
+    with h5py.File(project.path, "r+") as f:
+        table = f["molecules"]["table"][:]
+        table["alpha"] = [0.1, 0.1, 0.1, float("nan")]
+        table["gamma"] = [1.2, 0.9, float("nan"), 1.1]
+        table["correction_method"] = [METHOD_CORRECTED] * 2 + [METHOD_APPARENT_UNAVAILABLE] * 2
+        f["molecules"]["table"][:] = table
+        f["settings"].create_group("leakage").attrs["alpha"] = 0.1
+        f["settings"].create_group("gamma").attrs["gamma"] = 1.1
+    if approve:
+        project.acquire_lock()
+        try:
+            cs.send_event(
+                project, "approve", cs.Actor.person("curator"), gamma=1.1, factor_version="f1"
+            )
+        finally:
+            project.release_lock()
+    return project
+
+
+def test_a_corrected_histogram_saves_as_version_3_and_opens_in_corrected_e(tmp_path) -> None:
+    project = _corrected_store(tmp_path, approve=True)
+    out = tmp_path / "corrected.json"
+    saved = _save(out, project.path, ["all"], plot=HISTOGRAM, efficiency="corrected")
+    assert saved.composition.efficiency == "corrected"
+    data = json.loads(out.read_text(encoding="utf-8"))
+    assert data["version"] == COMPOSITION_VERSION == 3
+    assert data["parameters"]["efficiency"] == "corrected"
+    opened = run(OpenCompositionRequest(path=str(out)))
+    assert opened.composition == saved.composition
+    assert opened.composition.efficiency == "corrected"
+    assert opened.missing == ()
+    assert opened.efficiency_refusal is None
+    # Saving what was opened writes the same file again.
+    assert opened.composition.to_text() == out.read_text(encoding="utf-8")
+
+
+def test_an_apparent_histogram_is_still_written_as_version_1(tmp_path) -> None:
+    project = _corrected_store(tmp_path, approve=True)
+    out = tmp_path / "apparent.json"
+    saved = _save(out, project.path, ["all"], plot=HISTOGRAM)
+    assert saved.composition.efficiency == "apparent"
+    data = json.loads(out.read_text(encoding="utf-8"))
+    assert data["version"] == 1
+    assert set(data["parameters"]) == {"model_name", "states"}
+
+
+def test_a_file_without_the_field_opens_in_apparent_e(tmp_path) -> None:
+    """A version-1 or version-2 file was saved before the choice was kept: apparent E."""
+    project = _corrected_store(tmp_path, approve=True)
+    out = tmp_path / "old.json"
+    _save(out, project.path, ["all"], plot=HISTOGRAM)
+    data = json.loads(out.read_text(encoding="utf-8"))
+    for version in (1, 2):
+        data["version"] = version
+        for entry in data["series"]:
+            entry.pop("include_stale", None)
+            if version == 2:
+                entry["include_stale"] = False
+        out.write_text(json.dumps(data), encoding="utf-8")
+        opened = run(OpenCompositionRequest(path=str(out)))
+        assert opened.composition.efficiency == "apparent", version
+        assert opened.efficiency_refusal is None
+
+
+def test_each_version_refuses_an_efficiency_key_it_does_not_have(tmp_path) -> None:
+    import copy
+
+    project = _corrected_store(tmp_path, approve=True)
+    out = tmp_path / "bad.json"
+    _save(out, project.path, ["all"], plot=HISTOGRAM, efficiency="corrected")
+    base = json.loads(out.read_text(encoding="utf-8"))
+    # Versions 1 and 2 have no 'efficiency': refused, never read past.
+    for version, include in ((1, None), (2, False)):
+        data = copy.deepcopy(base)
+        data["version"] = version
+        for entry in data["series"]:
+            entry.pop("include_stale")
+            if include is not None:
+                entry["include_stale"] = include
+        out.write_text(json.dumps(data), encoding="utf-8")
+        with pytest.raises(RequestRefused, match=f"version {version} composition has no param"):
+            run(OpenCompositionRequest(path=str(out)))
+    # Version 3 always has it, as one of the two efficiencies.
+    data = copy.deepcopy(base)
+    del data["parameters"]["efficiency"]
+    out.write_text(json.dumps(data), encoding="utf-8")
+    with pytest.raises(RequestRefused, match="missing 'efficiency'"):
+        run(OpenCompositionRequest(path=str(out)))
+    for value, message in ((None, "must be a string"), ("raw", "efficiency is one of")):
+        data = copy.deepcopy(base)
+        data["parameters"]["efficiency"] = value
+        out.write_text(json.dumps(data), encoding="utf-8")
+        with pytest.raises(RequestRefused, match=message):
+            run(OpenCompositionRequest(path=str(out)))
+
+
+def test_a_plot_that_pools_apparent_e_only_is_never_saved_in_corrected_e(tmp_path) -> None:
+    project = _corrected_store(tmp_path, approve=True)
+    out = tmp_path / "cloud.json"
+    with pytest.raises(RequestRefused, match="pools apparent E only"):
+        _save(out, project.path, ["all"], plot="population_raw_fret_cloud", efficiency="corrected")
+    assert not out.exists()
+    with pytest.raises(ValueError, match="efficiency is one of"):
+        PlotComposition(plot=HISTOGRAM, project_path=str(project.path), series=(), efficiency="x")
+
+
+def test_opening_corrected_e_names_the_state_that_no_longer_allows_it(tmp_path) -> None:
+    """The file keeps corrected E; a project whose state does not allow it says why."""
+    approved = _corrected_store(tmp_path / "a", approve=True)
+    out = tmp_path / "corrected.json"
+    _save(out, approved.path, ["all"], plot=HISTOGRAM, efficiency="corrected")
+    data = json.loads(out.read_text(encoding="utf-8"))
+    pending = _corrected_store(tmp_path / "b", approve=False)
+    data["project_path"] = str(pending.path)
+    out.write_text(json.dumps(data), encoding="utf-8")
+    opened = run(OpenCompositionRequest(path=str(out)))
+    assert opened.composition.efficiency == "corrected"
+    assert opened.efficiency_refusal is not None
+    assert "cannot be drawn in corrected E" in opened.efficiency_refusal
+    assert "GAMMA_REVIEW" in opened.efficiency_refusal
+
+
+def test_the_command_line_carries_the_efficiency(tmp_path, capsys) -> None:
+    from tether.cli import main
+
+    project = _corrected_store(tmp_path, approve=True)
+    out = tmp_path / "cli.json"
+    argv = ["save-composition", str(out), "--project", str(project.path), "--plot", HISTOGRAM]
+    assert main([*argv, "--series", "all", "--efficiency", "corrected"]) == 0
+    data = json.loads(out.read_text(encoding="utf-8"))
+    assert data["parameters"]["efficiency"] == "corrected"
+    capsys.readouterr()
+    assert main(["open-composition", str(out)]) == 0
+    assert "  efficiency: corrected E" in capsys.readouterr().out
+    # Without the option the plot is saved in apparent E, and the file says nothing of it.
+    assert main([*argv, "--series", "all", "--force"]) == 0
+    capsys.readouterr()
+    assert main(["open-composition", str(out)]) == 0
+    assert "efficiency" not in capsys.readouterr().out
+
+
+def test_the_command_line_exits_1_when_corrected_e_is_not_allowed(tmp_path, capsys) -> None:
+    from tether.cli import main
+
+    approved = _corrected_store(tmp_path / "a", approve=True)
+    out = tmp_path / "corrected.json"
+    _save(out, approved.path, ["all"], plot=HISTOGRAM, efficiency="corrected")
+    data = json.loads(out.read_text(encoding="utf-8"))
+    data["project_path"] = str(_corrected_store(tmp_path / "b", approve=False).path)
+    out.write_text(json.dumps(data), encoding="utf-8")
+    capsys.readouterr()
+    assert main(["open-composition", str(out)]) == 1
+    assert "cannot be drawn in corrected E" in capsys.readouterr().err
+
+
+def test_a_recipe_step_without_the_efficiency_still_reads() -> None:
+    """A recipe written before #1765 holds a save request with no 'efficiency' field."""
+    from tether.services.base import request_from_mapping, request_to_mapping
+
+    old = {
+        "command": "save-composition",
+        "version": 1,
+        "fields": {"path": "c.json", "project": "p.tether", "plot": PLOT, "series": ["all"]},
+    }
+    request = request_from_mapping(old, SaveCompositionRequest)
+    assert request.efficiency == "apparent"
+    corrected = SaveCompositionRequest(
+        path="c.json", project="p.tether", plot=HISTOGRAM, series=("all",), efficiency="corrected"
+    )
+    again = request_from_mapping(request_to_mapping(corrected), SaveCompositionRequest)
+    assert again == corrected
