@@ -85,7 +85,7 @@ def run(request: ApproveRequest) -> ApproveResult:
         raise RequestRefused(f"cannot open {request.project}: {exc}") from exc
     try:
         project.acquire_lock()
-    except LockError as exc:
+    except (LockError, OSError) as exc:  # OSError: a folder that refuses the guard (#1809)
         raise CommandFailed(f"cannot take the lock of {request.project}: {exc}") from exc
     try:
         recipe = stopped_recipe(project.path, step=request.step, subject=request.subject)

@@ -533,3 +533,47 @@ def test_approve_by_help_and_page_name_the_login_name_it_records(tmp_path, monke
     for text in (by.help, row):
         assert "login name" in text, text
         assert "curator name of new labels" not in text, text
+
+
+# --- a project folder that refuses the lock guard (#1809) --------------------
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        ["label", "reject", "{project}", "--molecule", "k1", "--reason", "artifact", "--by", "ana"],
+        ["approve", "{project}", "gamma.approve", "--subject", "c1", "--report", "{report}"],
+    ],
+    ids=["label-reject", "approve"],
+)
+def test_a_folder_that_refuses_the_lock_guard_exits_one_with_one_line(
+    tmp_path, monkeypatch, capsys, command
+) -> None:
+    """Taking the lock creates its guard file beside the project, which may raise ``OSError``.
+
+    A folder the user may read and not write refuses that file with ``PermissionError``. It is
+    not a ``LockError``, and ``tether label reject`` and ``tether approve`` once let it out as a
+    traceback. Each now says ``cannot take the lock of …`` and exits 1, writing nothing (#1809).
+    """
+    pytest.importorskip("h5py")
+    import hashlib  # noqa: PLC0415
+
+    from tether.project.core import Project  # noqa: PLC0415 - keep HDF5 lazy
+
+    project = tmp_path / "exp.tether"
+    Project.create(project)
+    report = tmp_path / "gamma.json"
+    report.write_text('{"gamma": 1.1}', encoding="utf-8")
+    before = hashlib.sha256(project.read_bytes()).hexdigest()
+
+    def refuse(self, *args, **kwargs):
+        raise PermissionError(13, "Permission denied", f"{self.path}.lock.guard")
+
+    monkeypatch.setattr(Project, "acquire_lock", refuse)
+    argv = [arg.format(project=project, report=report) for arg in command]
+    assert main(argv) == 1
+    err = capsys.readouterr().err
+    assert f"cannot take the lock of {project}: " in err
+    assert "Permission denied" in err
+    assert "Traceback" not in err
+    assert hashlib.sha256(project.read_bytes()).hexdigest() == before

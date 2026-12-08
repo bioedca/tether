@@ -965,7 +965,7 @@ def run(request: LabelRejectRequest) -> LabelRejectResult:
         raise RequestRefused(f"cannot open {request.project}: {exc}") from exc
     try:
         project.acquire_lock()
-    except LockError as exc:
+    except (LockError, OSError) as exc:  # OSError: a folder that refuses the guard (#1809)
         raise CommandFailed(f"cannot take the lock of {request.project}: {exc}") from exc
     try:
         return run_held(request, project)
