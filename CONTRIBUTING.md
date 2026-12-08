@@ -450,7 +450,7 @@ Before you ask for a review or merge, confirm each item:
 - [ ] Each new analysis stamps its provenance, its parameters and the app version into the
       `.tether` (NFR-REPRO).
 - [ ] Each new source file has the SPDX `GPL-3.0-or-later` header. `reuse lint` is green.
-- [ ] **The docs are updated.** This covers the `mkdocs` pages under `docs/` *and* the public
+- [ ] **The docs are updated.** This covers the site pages under `docs/` *and* the public
       docstrings, for each user-facing thing that this PR changes. `docs-build` is green.
 - [ ] **The data policy is respected.** No raw, private, unlicensed or large data is in ordinary
       Git. A redistributable fixture that the issue authorizes is in a named small or LFS/gated
