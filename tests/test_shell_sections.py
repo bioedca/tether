@@ -130,7 +130,7 @@ def test_an_unknown_or_hidden_section_raises_and_changes_nothing(shell) -> None:
 
 
 def test_the_browser_dock_belongs_to_curate_and_shows_only_there(shell) -> None:
-    assert shell.section_docks("curate") == [shell.browser_dock]
+    assert shell.section_docks("curate") == [shell.browser_dock, shell.factor_review_dock]
     assert not shell.browser_dock.isHidden()
     shell.set_section("analyze")
     assert shell.browser_dock.isHidden()
@@ -166,7 +166,7 @@ def test_the_dock_menu_offers_only_the_current_sections_docks(shell, tmp_path) -
     assert _dock_menu_titles(shell) == []
     assert not shell.browser_dock.toggleViewAction().isVisible()
     shell.set_section("curate")
-    assert sorted(_dock_menu_titles(shell)) == ["Browser", "Overlap"]
+    assert sorted(_dock_menu_titles(shell)) == ["Browser", "Factor review", "Overlap"]
     shell.set_section("prepare")
     # Prepare holds only its own Import dock (#913).
     assert _dock_menu_titles(shell) == ["Import"]
@@ -208,7 +208,7 @@ def test_lazy_docks_attach_to_their_section(shell, tmp_path) -> None:
     assert shell.section == "curate"
     assert shell.start_page_visible
     assert shell.section_docks("analyze") == []
-    assert shell.section_docks("curate") == [shell.browser_dock]
+    assert shell.section_docks("curate") == [shell.browser_dock, shell.factor_review_dock]
 
 
 def test_a_lazy_dock_built_while_its_section_is_hidden_stays_hidden(shell, tmp_path) -> None:

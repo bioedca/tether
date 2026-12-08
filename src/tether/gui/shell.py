@@ -959,6 +959,8 @@ class TetherShell:
         # The total correction failure the open project records (#361), as last read, the
         # (project, failure) the user declined, and the open manual α and γ dialog.
         self._correction_failure: Any | None = None
+        # The Factor review dock of Curate and correct (#930), built with the sections.
+        self._factor_review: Any | None = None
         self._failure_declined: tuple[Path, str] | None = None
         self._manual_factor_dialog: Any | None = None
         # A fit abandoned by shell close remains a writer until its Future settles.
@@ -1234,6 +1236,11 @@ class TetherShell:
         # The bar is the way to the sections, so the window's dock menu cannot hide it.
         self._section_bar.toggleViewAction().setVisible(False)
         self._browser_dock = dock_widgets[_DEFAULT_SECTION, "browser"]
+        # The Factor review dock (#930) shares the Browser's place as a tab: it takes no room
+        # of its own beside the trace view, and the Browser shows first.
+        self._factor_review_dock = dock_widgets[CURATE_SECTION, "factor-review"]
+        self._window.tabifyDockWidget(self._browser_dock, self._factor_review_dock)
+        self._browser_dock.raise_()
         self._show_section(_DEFAULT_SECTION)
         # Build the window-wide Messages dock before saving the default layout (#627).
         from tether.gui.messages import Level, MessageCenter, MessagesPanel
@@ -1692,6 +1699,11 @@ class TetherShell:
         total correction failure (#361).
         """
         self.sync_correction_failure_banner()
+        # A background write may hold the file open in this process: the dock reads it
+        # again when that task settles (run_correction_write) or at the next readiness read.
+        tasks = getattr(self, "_tasks", None)
+        if self._factor_review is not None and (tasks is None or not tasks.busy):
+            self._factor_review.refresh()
         for gate in self._requirement_gates:
             gate.update(self._readiness)
         step = guided_step(self._readiness, self._sections)
@@ -1882,6 +1894,12 @@ class TetherShell:
                             title="Browser",
                             area=DockArea.LEFT,
                             factory=lambda _host: browser_panel,
+                        ),
+                        DockSpec(
+                            id="factor-review",
+                            title="Factor review",
+                            area=DockArea.LEFT,
+                            factory=lambda _host: self._build_factor_review(),
                         ),
                     ),
                     menus=(
@@ -2106,6 +2124,9 @@ class TetherShell:
         self._corrections_menu = menu
         self._act_correction_pass = menu.addAction("Run &correction pass…")
         self._act_correction_pass.triggered.connect(self._correction_pass_dialog)
+        # The review pages of the correction states (#930), a tab beside the Browser.
+        self._act_factor_review = menu.addAction("Review &factors")
+        self._act_factor_review.triggered.connect(lambda: self.show_factor_review())
         menu.aboutToShow.connect(self.sync_correction_controls)
 
     def _populate_idealize_menu(self, menu: Any) -> None:
@@ -5690,6 +5711,127 @@ class TetherShell:
             f"Enter α and γ: {counts.n_manual} of {counts.n_molecules} molecules of "
             f"{condition_label(target)} corrected with the manual values (state {result.state})"
         )
+
+    def _build_factor_review(self) -> Any:
+        """Curate and correct's Factor review dock (#930): the three correction review pages."""
+        from tether.gui.factor_review import FactorReviewDock
+
+        self._factor_review = FactorReviewDock(
+            project_path=lambda: self._project_path,
+            write_unavailable=self._correction_write_unavailable,
+            run_write=self.run_correction_write,
+            status=self._status,
+            load_donor_only=lambda: self.load_donor_only_sample(),
+            enter_override=lambda: self.show_manual_factor_dialog(),
+            override_unavailable=self._manual_factors_unavailable,
+        )
+        # Off with no project open, then by each control's own rule (#898).
+        self._factor_review.gate_controls(self.require)
+        return self._factor_review.widget
+
+    def show_factor_review(self) -> None:
+        """Bring the Factor review dock to the front (Corrections → Review factors, #930)."""
+        self._factor_review_dock.show()
+        self._factor_review_dock.raise_()
+
+    @property
+    def factor_review_dock(self) -> Any:
+        """The dock that holds the [`factor_review`][] pages, a tab beside the Browser."""
+        return self._factor_review_dock
+
+    @property
+    def factor_review(self) -> Any:
+        """The [`FactorReviewDock`][tether.gui.factor_review.FactorReviewDock] (#930)."""
+        return self._factor_review
+
+    def run_correction_write(
+        self,
+        label: str,
+        work: Callable[[Project, Callable[[], None]], Any],
+        done: Callable[[Any], None] | None = None,
+        *,
+        background: bool = True,
+    ) -> bool:
+        """Run one correction write of the Factor review dock; return whether it started.
+
+        ``work(project, guard)`` gets the project handle that holds the session lock and a
+        guard that asserts the exact lock nonce held now, as the correction pass's does. In
+        the background (the default) it runs on the background-task service and holds the
+        path while a publish replaces the file, as [`run_correction_pass`][] does; with
+        ``background=False`` it runs now, for a small write in place. ``done(result)`` runs
+        after a write that succeeded. A refusal before the write, or a failed write, is a
+        status message; the dock and the banner read the project again either way (#930).
+        """
+        from tether.gui.messages import Level
+        from tether.gui.tasks import TaskState
+
+        if self._curation_project is not None:
+            self._refresh_project_lock()
+        reason = self._correction_write_unavailable()
+        project = self._curation_project
+        if reason is None and project is not None:
+            try:
+                nonce = project._assert_held_lock()
+            except Exception:  # noqa: BLE001 - fail closed: any doubt about ownership refuses
+                self._refresh_project_lock()
+                reason = self._curation_read_only_reason or "the session lock is not held"
+        if reason is not None or project is None:
+            self._status(f"{label} unavailable: {reason}")
+            return False
+
+        def guard() -> None:
+            project._assert_held_lock(expected_nonce=nonce)
+
+        def settle(error: object | None, result: Any = None) -> None:
+            if error is not None:
+                self._refresh_project_lock()
+                self._status(f"{label} failed: {error}", Level.ERROR)
+            self._queue_readiness_refresh()
+            self._queue_states_refresh()  # a changed factor makes a fit stale (#1423)
+            self._refresh_corrections()
+            self.sync_correction_failure_banner()
+            if self._factor_review is not None:
+                self._factor_review.refresh()
+            if error is None and done is not None:
+                done(result)
+
+        if not background:
+            try:
+                result = work(project, guard)
+            except Exception as exc:  # noqa: BLE001 - a refused or failed write is a status
+                settle(exc)
+                return False
+            settle(None, result)
+            return True
+
+        claimed = self._claimed_project_key
+        token = self._project_owner_token
+        publishing = _hold_publishing_path(project.path, token)
+
+        def task() -> Any:
+            try:
+                return work(project, guard)
+            finally:
+                rebound = _rebind_gui_project(claimed, project.path, token)
+                if rebound != claimed:
+                    self._claimed_project_key = rebound
+                _drop_publishing_path(publishing, token)
+
+        def finished(outcome: TaskOutcome) -> None:
+            self._sync_project_write_controls()
+            if self._curation_project is None:
+                self._retry_session_release()
+            if outcome.state is not TaskState.DONE:
+                settle(outcome.error)
+            else:
+                settle(None, outcome.value)
+
+        self._status(f"{label}…")
+        started = self._tasks.start(task, context=project.path, label=label, on_finished=finished)
+        if started is None:
+            _drop_publishing_path(publishing, token)
+        self._sync_project_write_controls()
+        return started is not None
 
     # --- legacy (M7 Deep-LASI re-analysis bundle import, §7.8) ---------------
 
