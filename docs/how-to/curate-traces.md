@@ -266,7 +266,8 @@ accept the molecule or jump to it. Click the molecule list to curate with the ke
 ### Give a reject its reason
 
 Each reject keeps a reason, so a later reader knows why the molecule is out. The reject key
-stays one key. A reject with no choice records the reason `unspecified`.
+stays one key. A reject with no choice records the reason `unspecified`. The reject key on a
+molecule that is rejected already keeps the reason it has.
 
 The **Reject reason** row under the plots shows the reason of the selected molecule's reject.
 To choose another reason:

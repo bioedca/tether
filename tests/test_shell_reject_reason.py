@@ -11,6 +11,9 @@ meets, on real ``.tether`` stores and headless under ``pytest-qt``:
 * an undo after a reason change gives back the earlier reason row;
 * ``tether label reject`` writes the same row as the window for the same molecule and code.
 
+A second reject key press on a rejected molecule keeps the reason it has, and an undo of
+that press leaves the molecule as it was before it (#1757).
+
 The dock row itself (what it shows, when its controls are on) is tested here too. The
 command line alone is tested in ``tests/test_cli_label_reject.py``.
 """
@@ -225,6 +228,42 @@ def test_the_command_line_writes_the_same_row_as_the_window(shell, qtbot, tmp_pa
     for name in window_rows.dtype.names or ():
         if name != "timestamp":
             assert [_text(v) for v in window_rows[name]] == [_text(v) for v in cli_rows[name]]
+
+
+# --- a second reject key press (#1757) ---------------------------------------------
+
+
+def test_a_second_reject_key_press_keeps_the_chosen_reason(shell, qtbot, tmp_path) -> None:
+    project, keys = _loaded(shell, tmp_path)
+    _reject(qtbot, shell)
+    _choose(shell, "artifact", "drift at 40 s")
+    shell.molecule_list.setFocus()
+
+    _reject(qtbot, shell)
+
+    assert _reason(project.path, keys[0]) == ("artifact", "drift at 40 s")
+    assert labels.curation_label_of(project.path, keys[0]) == labels.CurationLabel.REJECT
+    assert shell.trace_dock.reject_reason.reason == "artifact"
+
+
+def test_an_undo_after_a_second_reject_key_press_leaves_the_molecule_as_before_it(
+    shell, qtbot, tmp_path
+) -> None:
+    project, keys = _loaded(shell, tmp_path)
+    _reject(qtbot, shell)
+    _choose(shell, "low-signal")
+    shell.molecule_list.setFocus()
+    _reject(qtbot, shell)
+    assert shell.undo_action.text() == f"&Undo reject {keys[0]}"
+
+    assert shell.undo(), shell.status_message
+
+    assert labels.curation_label_of(project.path, keys[0]) == labels.CurationLabel.REJECT
+    assert _reason(project.path, keys[0]) == ("low-signal", "")
+    assert shell.trace_dock.reject_reason.reason == "low-signal"
+    # The next undo takes back the reason change, as before the second press.
+    assert shell.undo(), shell.status_message
+    assert _reason(project.path, keys[0]) == ("unspecified", "")
 
 
 # --- the dock row --------------------------------------------------------------------
