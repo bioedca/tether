@@ -180,12 +180,12 @@ Then add the sentence on the histograms that matches the mode of your figure. In
 > FRET efficiency histograms show the apparent FRET efficiency, `A / (D + A)`, of the
 > background-subtracted donor (D) and acceptor (A) intensities, without the α and γ corrections.
 
-In corrected E, with the number of molecules that the plot says it left out:
+In corrected E, with the plot's two counts: `N`, the molecules it pooled, and the molecules it left out:
 
 > FRET efficiency histograms show the corrected FRET efficiency,
 > `E = (A − αD) / ((A − αD) + γD)`, of the background-subtracted donor (D) and acceptor (A)
-> intensities. It was computed frame by frame with the α and γ of each molecule. Molecules without
-> a valid α and γ (`<n>` of `<N>`) were left out of these histograms.
+> intensities. It was computed frame by frame with the α and γ of each molecule. The histograms
+> pool `<N>` molecules, and a further `<n>` molecules without a valid α and γ were left out.
 
 Keep the sentence on the idealization in both forms: its state means are apparent efficiencies.
 

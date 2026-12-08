@@ -137,8 +137,9 @@ APPARENT_FORM = (
 CORRECTED_FORM = (
     "FRET efficiency histograms show the corrected FRET efficiency, "
     "`E = (A − αD) / ((A − αD) + γD)`, of the background-subtracted donor (D) and acceptor (A) "
-    "intensities. It was computed frame by frame with the α and γ of each molecule. Molecules "
-    "without a valid α and γ (`<n>` of `<N>`) were left out of these histograms."
+    "intensities. It was computed frame by frame with the α and γ of each molecule. The "
+    "histograms pool `<N>` molecules, and a further `<n>` molecules without a valid α and γ "
+    "were left out."
 )
 
 _WHERE = "### Which E a view or a figure shows"
