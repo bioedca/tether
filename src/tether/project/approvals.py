@@ -287,8 +287,25 @@ def read_approvals(path: str | Path) -> list[Approval]:
 
 
 def find_approval(path: str | Path, step: str, subject: str) -> Approval | None:
-    """Return the latest approval of ``step`` for ``subject``, or ``None``."""
+    """Return the latest approval of ``step`` for ``subject``, or ``None``.
+
+    An ``alpha.confirm`` approval counts only when it pairs with the ``confirm`` row of a
+    confirmed bleedthrough factor version of the condition (#1788): the row's ``by``,
+    ``actor`` and ``timestamp`` are the approval's, as the factor writer stores them in one
+    write ([`tether.project.leakage_factors`][]). An ``alpha.confirm`` approval with no such
+    row confirms no factor and is not returned: one that a process left when it died
+    between the two rows, and one recorded on its own, which names no α. So the result is
+    the approval of the condition's latest confirmed factor version, or ``None``.
+    [`read_approvals`][] still returns every row.
+    """
+    paired = None
+    if step == "alpha.confirm":
+        from tether.project.leakage_factors import _confirmations  # noqa: PLC0415
+
+        paired = _confirmations(path)
     for approval in reversed(read_approvals(path)):
-        if approval.step == step and approval.subject == subject:
+        if approval.step != step or approval.subject != subject:
+            continue
+        if paired is None or (subject, approval.by, approval.actor, approval.timestamp) in paired:
             return approval
     return None
