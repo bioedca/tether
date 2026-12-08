@@ -172,8 +172,9 @@ the first result from a guide. A guide is a how-to guide, the tutorial or the in
 | export | 2 of 409 | 2 of 399 | 2 of 286 | 1 of 32 |
 
 No setting puts the guides first and keeps each page in the search. The site keeps the default
-settings. The maintainer chooses the next step on
-[issue #1561](https://github.com/bioedca/tether/issues/1561).
+settings. On 2026-12-08 the maintainer chose to tag the guides with "Guide", so that a reader can
+filter the search to them. [Issue #1831](https://github.com/bioedca/tether/issues/1831) adds the
+tags.
 
 ## Videos
 
