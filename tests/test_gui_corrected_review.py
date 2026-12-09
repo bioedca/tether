@@ -172,3 +172,21 @@ def test_the_corrected_review_dock_does_not_widen_the_smallest_window(shell) -> 
     dock.hide()
     without_dock = shell.window.minimumSizeHint().width()
     assert with_dock <= without_dock
+
+
+def test_the_page_does_not_read_the_store_while_a_task_runs(shell, tmp_path, monkeypatch) -> None:
+    """A project fit or correction pass may hold the file open: the page waits (#931)."""
+    from tether.gui.task_service import TaskService
+    from tether.services import review
+
+    path = _corrected_review(tmp_path)
+    assert shell.load_project(path) is not None
+    page = shell.review_page
+    assert page is not None
+    shown = page.status_label.text()
+    reads: list[object] = []
+    monkeypatch.setattr(review, "review_status", lambda p: reads.append(p))
+    monkeypatch.setattr(TaskService, "busy", property(lambda _self: True))
+    shell._sync_review_page()
+    assert reads == []
+    assert page.status_label.text() == shown

@@ -1991,6 +1991,12 @@ class TetherShell:
         page = self._review_page
         if page is None:
             return
+        # A background task (a project fit, a correction pass) may hold the file open, here
+        # or in the sidecar: the page keeps what it shows and reads again at the next
+        # readiness read, as the Factor review dock does.
+        tasks = getattr(self, "_tasks", None)
+        if tasks is not None and tasks.busy:
+            return
         status = None
         if self._project_path is not None:
             try:
