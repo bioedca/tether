@@ -7,7 +7,7 @@ person events of G03 that freeze and apply the factors: *approve* (GAMMA_REVIEW 
 CALIBRATION_APPROVED) and *apply correction version* (to CORRECTED_REVIEW). The versions, what
 they freeze and what applying one writes are those of [`tether.project.correction_versions`][].
 [`approval_refusal`][] and [`apply_refusal`][] say, with no lock, why a control is disabled
-(#898).
+(#898), and [`approved_version_stale_marks`][] why an apply that is allowed is wasted (#1796).
 
 Each command takes the caller's [`Project`][tether.project.core.Project], which holds the
 single-writer lock, and neither takes nor releases it, so a caller that keeps its lock (the
@@ -32,8 +32,15 @@ if TYPE_CHECKING:
 
     from tether.project.core import Project
     from tether.project.correction_versions import AppliedVersion, CorrectionVersion
+    from tether.project.jobs import StaleMark
 
-__all__ = ["apply_correction", "apply_refusal", "approval_refusal", "approve_corrections"]
+__all__ = [
+    "apply_correction",
+    "apply_refusal",
+    "approval_refusal",
+    "approve_corrections",
+    "approved_version_stale_marks",
+]
 
 
 def approval_refusal(path: str | PathLike[str]) -> str | None:
@@ -91,6 +98,37 @@ def apply_refusal(path: str | PathLike[str]) -> str | None:
     except ValueError as exc:
         return str(exc)
     return None
+
+
+def approved_version_stale_marks(path: str | PathLike[str]) -> tuple[StaleMark, ...]:
+    """Return the stale marks of the approved correction version, else ``()`` (a read, no lock).
+
+    The approved version is the ``factor_version`` of the last *approve*. A re-extraction
+    while that approval is in force marks it stale (ADR-0103 edges 7 and 8) and leaves the
+    state where it is. In CALIBRATION_APPROVED [`apply_refusal`][] still allows the apply,
+    and *finish review* then refuses the version for these same marks (#1796). Each mark
+    says why: its ``event``, and the record it came from. The transitions and the marks are
+    read in one open of the file.
+    """
+    import dataclasses  # noqa: PLC0415
+
+    import h5py  # noqa: PLC0415
+
+    from tether.project import correction_states as cs  # noqa: PLC0415
+    from tether.project.jobs import StaleMark  # noqa: PLC0415
+
+    with h5py.File(path, "r") as f:
+        rows = [r for r in cs._rows(f) if r["scope"] == cs.PROJECT_SCOPE]
+        marks = cs._stale_mark_rows(f)
+    approved = cs._approved_versions(rows).get("factor_version", "")
+    if not approved:
+        return ()
+    names = [field.name for field in dataclasses.fields(StaleMark)]
+    return tuple(
+        StaleMark(**{**{n: m[n] for n in names}, "edge": int(m["edge"])})
+        for m in marks
+        if m["node"] == "factor_version" and m["instance"] == approved
+    )
 
 
 def approve_corrections(

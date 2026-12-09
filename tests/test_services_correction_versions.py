@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """The service commands that approve and apply a correction version (#929).
 
-The refusals say why a control is disabled, with no lock, and a command maps a refusal to
+The refusals say why a control is disabled, with no lock, and the stale marks of the approved
+version why an allowed apply is wasted (#1796). A command maps a refusal to
 ``RequestRefused`` and a failed write to ``CommandFailed``. What a version holds is locked in
 ``tests/test_correction_versions.py``. Headless; runs in the base CI matrix.
 """
@@ -29,7 +30,9 @@ from tether.services.correction_versions import (  # noqa: E402
     apply_refusal,
     approval_refusal,
     approve_corrections,
+    approved_version_stale_marks,
 )
+from tether.services.review import finish_review_refusal  # noqa: E402
 
 S = cs.CorrectionState
 
@@ -246,3 +249,52 @@ def test_the_approval_preview_passes_without_a_frozen_version(
 
     monkeypatch.setattr(cv, "_freeze", no_freeze)
     assert approval_refusal(project.path) is None
+
+
+def test_a_re_extraction_after_the_approval_marks_the_approved_version_stale(
+    project: Project, report: Path
+) -> None:
+    """The apply stays allowed, and the read names the marks *finish review* refuses (#1796)."""
+    from tether.project import jobs
+
+    path = project.path
+    assert approved_version_stale_marks(path) == ()  # no approval yet
+    version = approve_corrections(project, report=report, by="tester")
+    assert approved_version_stale_marks(path) == ()
+    (movie,) = version.trace_generations
+
+    # What a re-extraction of the movie writes (#1284), without extracting it again.
+    jobs.mark_stale_in(path, "trace_generation", movie, "gen-new", guards_hold=(7,))
+    cs.mark_traces_replaced_in(path, movie_id=movie, generation_id="gen-new")
+    assert cs.read_correction_state(path).state is S.CALIBRATION_APPROVED
+
+    marks = approved_version_stale_marks(path)
+    assert marks
+    assert {(m.node, m.instance) for m in marks} == {("factor_version", "1")}
+    assert all(m.upstream_node == "trace_generation" for m in marks)
+    assert apply_refusal(path) is None  # G03 and the refusal are unchanged
+
+    apply_correction(project, version=1, by="tester")
+    assert approved_version_stale_marks(path) == marks
+    refusal = finish_review_refusal(path)
+    assert refusal is not None and "factor_version '1' is stale" in refusal
+
+
+def test_a_new_approval_leaves_the_old_versions_marks_behind(
+    project: Project, report: Path
+) -> None:
+    """The marks of version 1 are not the marks of version 2 (#1796)."""
+    from tether.project import jobs
+    from tether.project import leakage_factors as lf
+
+    path = project.path
+    (movie,) = approve_corrections(project, report=report, by="tester").trace_generations
+    jobs.mark_stale_in(path, "trace_generation", movie, "gen-new", guards_hold=(7,))
+    cs.mark_traces_replaced_in(path, movie_id=movie, generation_id="gen-new")
+    apply_correction(project, by="tester")
+    cs.send_event(project, cs.CorrectionEvent.CALIBRATION_EVIDENCE_CHANGES, ME)
+    assert lf.calculate_again(project, ME).state is S.GAMMA_REVIEW
+    assert approved_version_stale_marks(path)  # still the last approval's: version 1
+
+    assert approve_corrections(project, report=report, by="tester").version == 2
+    assert approved_version_stale_marks(path) == ()

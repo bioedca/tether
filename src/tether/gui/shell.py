@@ -1022,6 +1022,7 @@ class TetherShell:
         # (#931), made when the section's docks are built.
         self._review_page: Any | None = None
         self._finish_review_gate: RequirementGate | None = None
+        self._apply_version_gate: RequirementGate | None = None
         # The intensity_quantity that open used, so a lock recovery reopens the same
         # trace layer rather than load_project's default (#1097).
         self._intensity_quantity = "corrected"
@@ -1963,16 +1964,19 @@ class TetherShell:
         )
 
     def _build_corrected_review_page(self) -> Any:
-        """Curate and correct's corrected review page and its **Finish review** (#931).
+        """Curate and correct's corrected review page: **Apply version**, **Finish review**.
 
-        The button needs extracted traces and then the rule [`_finish_review_unavailable`][]:
-        a busy or read-only session, or [`finish_review_refusal`][
-        tether.services.review.finish_review_refusal] of the open project.
+        Each button needs extracted traces and then its rule: [`_apply_version_unavailable`][]
+        or [`_finish_review_unavailable`][], a busy or read-only session, or the refusal of
+        the open project (#1796, #931).
         """
         from tether.gui.corrected_review import CorrectedReviewPage
 
-        page = CorrectedReviewPage(finish=self.finish_review)
+        page = CorrectedReviewPage(apply=self.apply_correction_version, finish=self.finish_review)
         self._review_page = page
+        self._apply_version_gate = self.require(
+            page.apply_button, "traces", rule=self._apply_version_unavailable
+        )
         self._finish_review_gate = self.require(
             page.finish_button, "traces", rule=self._finish_review_unavailable
         )
@@ -1985,7 +1989,13 @@ class TetherShell:
         return self._review_page
 
     def _sync_review_page(self) -> None:
-        """Show where the review of the open project stands on its page (a read, no lock)."""
+        """Show where the review of the open project stands on its page (a read, no lock).
+
+        In CALIBRATION_APPROVED it also shows the warning of a stale approved version beside
+        **Apply version** ([`stale_warning`][tether.gui.corrected_review.stale_warning], #1796).
+        """
+        from tether.gui.corrected_review import stale_warning
+        from tether.services.correction_versions import approved_version_stale_marks
         from tether.services.review import review_status
 
         page = self._review_page
@@ -1998,12 +2008,16 @@ class TetherShell:
         if tasks is not None and tasks.busy:
             return
         status = None
+        warning = None
         if self._project_path is not None:
             try:
                 status = review_status(self._project_path)
+                if status.state == "CALIBRATION_APPROVED":
+                    warning = stale_warning(approved_version_stale_marks(self._project_path))
             except Exception:  # noqa: BLE001 - a store that cannot be read shows no status
                 status = None
         page.show_status(status)
+        page.show_stale(warning)
 
     def _finish_review_unavailable(self) -> str | None:
         """Why **Finish review** is off: the session, or what the review still needs (#898)."""
@@ -2020,6 +2034,80 @@ class TetherShell:
         except Exception as exc:  # noqa: BLE001 - a store that cannot be read refuses
             refusal = f"the project could not be read: {exc}"
         return None if refusal is None else f"Not available: {refusal}."
+
+    def _apply_version_unavailable(self) -> str | None:
+        """Why **Apply version** is off: the session, or the refusal (#898).
+
+        A stale approved version is not a refusal: the page warns beside the button (#1796).
+        """
+        from tether.services.correction_versions import apply_refusal
+
+        reason = self._correction_write_unavailable()
+        if reason is not None:
+            return f"Not available: {reason}."
+        project = self._curation_project
+        if project is None:  # pragma: no cover - the write check above names it
+            return "Not available: load a writable project first."
+        try:
+            refusal = apply_refusal(project.path)
+        except Exception as exc:  # noqa: BLE001 - a store that cannot be read refuses
+            refusal = f"the project could not be read: {exc}"
+        return None if refusal is None else f"Not available: {refusal}."
+
+    def apply_correction_version(self) -> bool:
+        """Apply the approved correction version; return whether it was applied.
+
+        It is [`apply_correction`][tether.services.correction_versions.apply_correction] by
+        the curator ([`curator_name`][]), under the session lock: each molecule takes the
+        α and γ the version froze and the project goes to CORRECTED_REVIEW (G03 *apply
+        correction version*, #929). It runs here, as **Finish review** does. A refusal is
+        a status message and writes nothing. A stale approved version is applied all the
+        same, as G03 allows; the status says that *finish review* will refuse it (#1796).
+        """
+        from tether.gui.messages import Level
+        from tether.services.base import ServiceError
+        from tether.services.correction_versions import (
+            apply_correction,
+            approved_version_stale_marks,
+        )
+
+        if self._curation_project is not None:
+            self._refresh_project_lock()
+        reason = self._apply_version_unavailable()
+        project = self._curation_project
+        nonce = None
+        if reason is None and project is not None:
+            try:
+                nonce = project._assert_held_lock()
+            except Exception:  # noqa: BLE001 - fail closed: any doubt about ownership refuses
+                self._refresh_project_lock()
+                reason = self._curation_read_only_reason or "the session lock is not held"
+        if reason is not None or project is None:
+            self._status(f"Apply correction version unavailable: {reason}")
+            return False
+
+        def guard() -> None:
+            project._assert_held_lock(expected_nonce=nonce)
+
+        try:
+            applied = apply_correction(project, by=self.curator_name, write_guard=guard)
+        except ServiceError as exc:
+            self._refresh_project_lock()
+            self._status(f"Apply correction version failed: {exc}", Level.ERROR)
+            self.refresh_readiness()
+            return False
+        try:
+            stale = approved_version_stale_marks(project.path)
+        except Exception:  # noqa: BLE001 - the apply is done; an unread mark adds no note
+            stale = ()
+        self.refresh_readiness()
+        note = "; its evidence is stale, so Finish review will refuse it" if stale else ""
+        self._status(
+            f"Correction version {applied.version} applied to {applied.n_corrected} "
+            f"molecules; the project is CORRECTED_REVIEW{note}",
+            Level.WARNING if stale else Level.INFO,
+        )
+        return True
 
     def finish_review(self) -> bool:
         """Finish the review of the open project; return whether the snapshot was stored.
@@ -3815,6 +3903,8 @@ class TetherShell:
         self._manual_factor_gate.recheck()
         if self._finish_review_gate is not None:
             self._finish_review_gate.recheck()
+        if self._apply_version_gate is not None:
+            self._apply_version_gate.recheck()
 
     def _idealization_blocks_write(self, feature: str) -> bool:
         """Report and reject a source-project mutation while another writer owns HDF5.
