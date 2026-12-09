@@ -99,7 +99,13 @@ def _analysis_only_store(tmp_path, *, name="ao.tether"):
 
 
 def _blocking_idealization_runner(project, started, gate, seen_nonces):
-    """Return a real store runner held behind ``gate`` after recording its lock epoch."""
+    """Return a real store runner held behind ``gate`` after recording its lock epoch.
+
+    The 5 s wait guards against a test that never sets ``gate``. When it runs out, the
+    fit fails for that reason instead of for the one the test arranged, and the shell
+    reports it. So a test must not spin the Qt event loop while the fit is held: the
+    first loop of a test can spend seconds deleting earlier tests' windows (#1828).
+    """
     from tether.idealize import IdealizationResult, StateModel, read_smd
 
     def runner(smd_path, *, nstates, model_type="vbconhmm", **_kwargs):
@@ -107,7 +113,7 @@ def _blocking_idealization_runner(project, started, gate, seen_nonces):
         assert current is not None
         seen_nonces.append(current.nonce)
         started.set()
-        assert gate.wait(timeout=5.0)
+        assert gate.wait(timeout=5.0), "the test never released the fit"
 
         smd = read_smd(smd_path)
         n, t = smd.n_molecules, smd.n_frames
@@ -697,87 +703,12 @@ def _sidecar_found(monkeypatch) -> None:
     monkeypatch.setattr(service, "_probe", lambda _supervision: ProbeResult(True, "fake"))
 
 
-@pytest.fixture(autouse=True)
-def _diag_1828(request):
-    """TEMPORARY diagnostic for #1828: where the main thread and the GC spend time.
-
-    Active for the lost-epoch test only. It reports through ``warnings`` (the leg's
-    warnings summary) and asserts nothing. Removed before the PR leaves draft.
-    """
-    if "lost_epoch_without_session_reacquire" not in request.node.name:
-        yield
-        return
-    import collections
-    import gc
-    import sys
-    import threading
-    import time
-    import traceback
-    import warnings
-
-    main_id = threading.main_thread().ident
-    t0 = time.monotonic()
-    pauses = []
-    gc_start = {}
-
-    def on_gc(phase, info):
-        if phase == "start":
-            gc_start["t"] = time.monotonic()
-        elif "t" in gc_start:
-            took = time.monotonic() - gc_start.pop("t")
-            if took > 0.05:
-                pauses.append(
-                    (
-                        round(gc_start.get("x", 0) or (time.monotonic() - t0 - took), 3),
-                        round(took, 3),
-                        info.get("generation"),
-                        info.get("collected"),
-                    )
-                )
-
-    samples = []
-    stop = threading.Event()
-
-    def sampler():
-        while not stop.is_set():
-            frame = sys._current_frames().get(main_id)
-            if frame is not None:
-                frames = [
-                    f"{Path(fs.filename).name}:{fs.lineno}:{fs.name}"
-                    for fs in traceback.extract_stack(frame)
-                    if "pluggy" not in fs.filename and "_pytest" not in fs.filename
-                ]
-                ours = [f for f in frames[:-4] if "tether" in f or "test_" in f][-5:]
-                keep = ours + frames[-4:]
-                samples.append((round(time.monotonic() - t0, 2), " < ".join(reversed(keep))))
-            time.sleep(0.05)
-
-    gc.callbacks.append(on_gc)
-    th = threading.Thread(target=sampler, daemon=True)
-    th.start()
-    try:
-        yield
-    finally:
-        stop.set()
-        th.join()
-        gc.callbacks.remove(on_gc)
-        total = time.monotonic() - t0
-        common = collections.Counter(stack for _t, stack in samples).most_common(8)
-        lines = [f"total {total:.2f}s, {len(samples)} samples, gc objects {len(gc.get_objects())}"]
-        lines += [
-            f"gc pause at {at}s took {took}s gen {gen} collected {n}" for at, took, gen, n in pauses
-        ]
-        for stack, n in common:
-            first = min(t for t, st in samples if st == stack)
-            lines.append(f"{n:4d}x from {first:6.2f}s {stack}")
-        text = "\n".join(lines)
-        warnings.warn(f"DIAG1828 {request.node.name}\n{text}", stacklevel=1)
-
-
 def test_idealization_rejects_lost_epoch_without_session_reacquire(
     shell, qtbot, tmp_path, monkeypatch
 ) -> None:
     import threading
+
+    from pyqtgraph.Qt import QtCore
 
     from tether.gui.shell import make_store_idealizer
     from tether.project import lock
@@ -803,8 +734,15 @@ def test_idealization_rejects_lost_epoch_without_session_reacquire(
         ),
     )
     assert shell.idealize_project(_project_fit(nstates=2))
+    # No Qt event runs until the gate opens (#1828). The first event loop of a test
+    # also deletes the windows earlier tests left for deferred deletion, and on macOS
+    # CI that could outlast the fit's 5 s gate: the held fit then failed on the gate,
+    # its failure posted first, and the read-only status below came after it. The
+    # sentinel timer shows that no loop ran before the lock loss.
+    loop_ran = []
+    QtCore.QTimer.singleShot(0, lambda: loop_ran.append(True))
     try:
-        qtbot.waitUntil(started.is_set, timeout=2000)
+        assert started.wait(timeout=2.0)
         assert len(seen_nonces) == 1
         start_nonce = seen_nonces[0]
         retained = project.lock_owner()
@@ -824,12 +762,14 @@ def test_idealization_rejects_lost_epoch_without_session_reacquire(
         assert project.lock_owner() is None
         assert shell.curation_project is None
         assert shell.read_only_reason is not None
+        assert not loop_ran
     finally:
         gate.set()
         qtbot.waitUntil(lambda: not shell.is_idealizing, timeout=5000)
 
     assert list_idealizations(project) == []
     assert "Idealize project failed" in shell.status_message
+    assert "is locked" in shell.status_message  # the lost epoch, not the gate, failed it
     assert project.lock_owner() is None
     assert shell.curation_project is None
     assert project.curation_label(keys[0]) == 0
@@ -864,7 +804,7 @@ def test_idealization_survives_legitimate_same_epoch_session_refresh(
 
     assert shell.idealize_project(_project_fit(nstates=2))
     try:
-        qtbot.waitUntil(started.is_set, timeout=2000)
+        assert started.wait(timeout=2.0)  # no Qt event loop while the fit is held (#1828)
         assert len(seen_nonces) == 1
         shell._refresh_project_lock()
         refreshed = session_project.lock_owner()
