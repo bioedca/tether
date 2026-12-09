@@ -758,6 +758,115 @@ def test_idealization_rejects_lost_epoch_without_session_reacquire(
     assert project.curation_label(keys[0]) == 0
 
 
+def test_zz_diag_1828_timeline(qapp, qtbot, tmp_path, monkeypatch) -> None:
+    """TEMPORARY diagnostic for #1828: records where the main thread spends its time.
+
+    Never asserts on the race; it reports a timeline through ``warnings`` so the macOS
+    leg's warnings summary shows it. Removed before the pull request leaves draft.
+    """
+    import collections
+    import sys
+    import threading
+    import time
+    import traceback
+    import warnings
+
+    from tether.gui.shell import TetherShell, make_store_idealizer
+    from tether.project import lock
+    from tether.project.lock import LockIdentity
+
+    _sidecar_found(monkeypatch)
+    main_id = threading.main_thread().ident
+    for it in range(4):
+        t0 = time.monotonic()
+        events = []
+
+        def mark(label, _events=events, _t0=t0):
+            _events.append((time.monotonic() - _t0, threading.current_thread().name, label))
+
+        samples = []
+        stop = threading.Event()
+
+        def sampler(_samples=samples, _stop=stop, _t0=t0):
+            while not _stop.is_set():
+                frame = sys._current_frames().get(main_id)
+                if frame is not None:
+                    stack = traceback.extract_stack(frame)
+                    keep = [
+                        f"{Path(fs.filename).name}:{fs.lineno}:{fs.name}"
+                        for fs in stack
+                        if "test_shell_load_project" not in fs.filename
+                        and "pytest" not in fs.filename
+                        and "pluggy" not in fs.filename
+                    ][-7:]
+                    _samples.append((time.monotonic() - _t0, " < ".join(reversed(keep))))
+                time.sleep(0.02)
+
+        sub = tmp_path / f"it{it}"
+        sub.mkdir()
+        project, keys, *_ = _round_trip_store(sub, n=3, t=12)
+        project.accept(keys[1])
+        shell = TetherShell()
+        qtbot.addWidget(shell.window)
+        shell.messages.subscribe(lambda m, _mark=mark: _mark(f"POST {m.text[:70]!r}"))
+        th = threading.Thread(target=sampler, daemon=True)
+        th.start()
+        try:
+            mark("load_project")
+            session_project = shell.load_project(project.path)
+            mark("loaded")
+            started = threading.Event()
+            gate = threading.Event()
+            seen = []
+            inner = _blocking_idealization_runner(session_project, started, gate, seen)
+
+            def runner(*a, _inner=inner, **k):
+                mark("runner entered")
+                try:
+                    out = _inner(*a, **k)
+                except BaseException as exc:
+                    mark(f"runner raised {type(exc).__name__}: {str(exc)[:40]}")
+                    raise
+                mark("runner returned")
+                return out
+
+            shell._idealizer = make_store_idealizer(session_project, _runner=runner)
+            mark("idealize_project")
+            shell.idealize_project(_project_fit(nstates=2))
+            mark("waitUntil(started)")
+            qtbot.waitUntil(started.is_set, timeout=20000)
+            mark("started seen")
+            foreign = lock.acquire(
+                project.path,
+                identity=LockIdentity(host="OTHER-HOST", user="other", pid=999),
+                steal=True,
+            )
+            mark("stolen")
+            lock.release(project.path, foreign)
+            mark("released")
+            shell._refresh_project_lock()
+            mark("refreshed")
+            gate.set()
+            qtbot.waitUntil(lambda _s=shell: not _s.is_idealizing, timeout=20000)
+            mark(f"idle; status={shell.status_message[:60]!r}")
+        finally:
+            gate.set()
+            stop.set()
+            th.join()
+            shell.close()
+        lines = [f"{t:7.3f} {who[:14]:14} {label}" for t, who, label in events]
+        prev = 0.0
+        for t, _who, label in events:
+            if t - prev > 0.3:
+                window = [s for ts, s in samples if prev <= ts <= t]
+                common = collections.Counter(window).most_common(3)
+                lines.append(f"  gap {prev:.3f}-{t:.3f} before {label[:30]!r}:")
+                lines.extend(f"    {n}x {stack}" for stack, n in common)
+            prev = t
+        text = "\n".join(lines)
+        warnings.warn(f"DIAG1828 iter {it}\n{text}", stacklevel=1)
+
+
 def test_idealization_survives_legitimate_same_epoch_session_refresh(
     shell, qtbot, tmp_path, monkeypatch
 ) -> None:
