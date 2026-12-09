@@ -184,11 +184,71 @@ def test_apply_imports_the_model_as_a_new_idealization(tmp_path: Path, capsys) -
         capsys.readouterr().out
     )
 
-    # A name the project holds is refused before any write, as the application refuses it.
+    # The same model under the name is kept, never written twice (#1776).
     before = project.read_bytes()
-    assert main([*argv, "--model-name", "from-tmaven"]) == 2
-    assert "already has the model 'from-tmaven'" in capsys.readouterr().err
+    assert main([*argv, "--model-name", "from-tmaven"]) == 0
+    out = capsys.readouterr().out
+    assert "written: 0 window(s), 0 class(es)\n" in out
+    assert "kept: the idealization 'from-tmaven'" in out
     assert project.read_bytes() == before
+
+    # Another model under that name is refused before any write.
+    means = np.array([0.2, 0.8])
+    other = _write_tmaven_model(
+        tmp_path / "other.hdf5",
+        idealized=np.full((_N, _T), means[0]),
+        means=means,
+        model_type="vb Consensus HMM",
+    )
+    argv[4] = str(other)
+    assert main([*argv, "--model-name", "from-tmaven"]) == 2
+    assert "already has the model 'from-tmaven', and it differs" in capsys.readouterr().err
+    assert project.read_bytes() == before
+
+
+def test_a_refused_edit_write_names_the_model_and_the_same_request_completes(
+    tmp_path: Path, capsys, monkeypatch
+) -> None:
+    """#1776: a lock taken over between the model write and the window write."""
+    from tether.project import handoff as core
+
+    project = _store(tmp_path)
+    ret = _return_leg(tmp_path, project, post=[10, _T, _T])
+    model = str(_model(tmp_path))
+    real_import = core._import_model
+    other = lock.LockIdentity(host="OTHER-HOST", user="other", pid=999)
+
+    def import_then_steal(*args, **kwargs):
+        result = real_import(*args, **kwargs)
+        assert lock.release(project, lock.acquire(project, identity=other, steal=True))
+        return result
+
+    monkeypatch.setattr(core, "_import_model", import_then_steal)
+    argv = [
+        "return-leg",
+        str(project),
+        str(ret),
+        "--model",
+        model,
+        "--apply",
+        "--idealization",
+        "--windows",
+        "all",
+    ]
+    assert main(argv) == 1
+    err = capsys.readouterr().err
+    assert "the idealization 'tmaven-import' is in the project" in err
+    assert "apply the same return leg again" in err
+    assert list_idealizations(project) == ["tmaven-import"]
+    np.testing.assert_array_equal(read_molecules(project)["analysis_window"][0], [0, _T])
+    assert lock.read_lock(project) is None
+
+    monkeypatch.undo()
+    assert main(argv) == 0
+    out = capsys.readouterr().out
+    assert "written: 1 window(s), 0 class(es)\n" in out
+    assert "kept: the idealization 'tmaven-import'" in out
+    np.testing.assert_array_equal(read_molecules(project)["analysis_window"][0], [0, 10])
 
 
 @pytest.mark.parametrize(
@@ -376,3 +436,38 @@ def test_a_model_rewritten_after_the_check_is_refused(tmp_path: Path, capsys, mo
     assert "the model model.hdf5 changed after the preview" in capsys.readouterr().err
     assert list_idealizations(project) == []
     assert lock.read_lock(project) is None
+
+
+def test_a_retry_naming_ids_completes_a_write_that_partly_landed(
+    tmp_path: Path, capsys, monkeypatch
+) -> None:
+    """#1776: a change that landed before the write failed is named again on the retry."""
+    import h5py
+
+    project = _store(tmp_path)
+    ret = _return_leg(tmp_path, project, post=[10, 12, _T])
+    ids = _ids(project)
+    model = str(_model(tmp_path))
+    real_setitem = h5py.Dataset.__setitem__
+
+    def write_then_fail(self, key, value):
+        real_setitem(self, key, value)
+        if self.name.startswith("/molecules/"):
+            raise OSError("closing failed")
+
+    monkeypatch.setattr(h5py.Dataset, "__setitem__", write_then_fail)
+    argv = ["return-leg", str(project), str(ret), "--model", model, "--apply", "--idealization"]
+    argv += ["--windows", ids[0], "--windows", ids[1]]
+    assert main(argv) == 1
+    assert "2 window(s) and 0 class(es) of the accepted changes read as written" in (
+        capsys.readouterr().err
+    )
+
+    monkeypatch.undo()
+    assert main(argv) == 0
+    out = capsys.readouterr().out
+    assert "written: 0 window(s), 0 class(es)\n" in out
+    assert "kept: the idealization 'tmaven-import'" in out
+    np.testing.assert_array_equal(
+        read_molecules(project)["analysis_window"][:2], [[0, 10], [0, 12]]
+    )

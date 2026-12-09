@@ -236,3 +236,30 @@ def test_question_form_is_explicitly_not_worker_intake() -> None:
 def test_blank_issues_remain_disabled() -> None:
     config = _load(ISSUE_TEMPLATE_DIR / "config.yml")
     assert config.get("blank_issues_enabled") is False
+
+
+def _docs_build_command() -> str:
+    """The command of the required ``docs-build`` job, which is also the one local full build."""
+    ci_path = ISSUE_TEMPLATE_DIR.parent / "workflows" / "ci.yml"
+    steps = yaml.safe_load(ci_path.read_text(encoding="utf-8"))["jobs"]["docs-build"]["steps"]
+    (step,) = [s for s in steps if s.get("name") == "Build docs (strict)"]
+    return step["run"].strip()
+
+
+def test_the_docs_form_names_the_build_that_the_site_uses() -> None:
+    """The local-build option and the example criterion give the command of ``docs-build`` (#1548).
+
+    The site moved from MkDocs to Zensical (#1547, ADR-0161). A form that still offers
+    ``mkdocs build`` sends a reporter to a command that no longer builds the site.
+    """
+    command = _docs_build_command()
+    assert command == "python scripts/docs_prebuild.py --build"
+    form = _load(ISSUE_TEMPLATE_DIR / "docs.yml")
+    controls = _controls(form)
+    (local,) = [o for o in _option_labels(controls["version"]) if o.startswith("built locally")]
+    assert command in local and "zensical serve" in local
+    attributes = controls["acceptance"]["attributes"]
+    assert isinstance(attributes, dict)
+    assert f"`{command}` passes." in attributes["placeholder"]
+    text = (ISSUE_TEMPLATE_DIR / "docs.yml").read_text(encoding="utf-8").lower()
+    assert "mkdocs" not in text and "material" not in text

@@ -1258,12 +1258,24 @@ def test_import_model_non_destructive_refuses_clobber(tmp_path):
         tmp_path / "m.hdf5", idealized=_model_idealized(20, 2, means), means=means, model_type="vb"
     )
     apply_reconcile(proj, ret, model_path=model, model_name="dup", import_idealization=True)
+    # The same model again is kept, never written twice (#1776)...
+    again = apply_reconcile(proj, ret, model_path=model, model_name="dup", import_idealization=True)
+    assert (again.idealization_written, again.idealization_kept) == (None, "dup")
+    # ...and another model under the name is refused.
+    other_means = np.array([0.4])
+    other = _write_tmaven_model(
+        tmp_path / "o.hdf5",
+        idealized=_model_idealized(20, 2, other_means),
+        means=other_means,
+        model_type="vb",
+    )
     with pytest.raises(FileExistsError, match="dup"):
-        apply_reconcile(proj, ret, model_path=model, model_name="dup", import_idealization=True)
+        apply_reconcile(proj, ret, model_path=other, model_name="dup", import_idealization=True)
     # overwrite=True replaces it
     apply_reconcile(
-        proj, ret, model_path=model, model_name="dup", import_idealization=True, overwrite=True
+        proj, ret, model_path=other, model_name="dup", import_idealization=True, overwrite=True
     )
+    np.testing.assert_array_equal(read_idealization(proj, "dup").means, other_means)
     assert list_idealizations(proj) == ["dup"]
 
 

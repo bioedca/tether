@@ -46,7 +46,7 @@ _SOURCE_LINK = re.compile(r"github\.com/bioedca/tether/(?:blob|tree)/([^/\s)#?\"
 
 
 def _site_pages() -> list[Path]:
-    """Every Markdown page MkDocs builds: ``docs/**/*.md`` minus ``exclude_docs``.
+    """Every Markdown page the site builds: ``docs/**/*.md`` minus ``exclude_docs``.
 
     ``exclude_docs`` is gitignore-style. This reads the two shapes it holds, a file path and a
     directory ending in ``/``, and fails on any other shape rather than guess at it.

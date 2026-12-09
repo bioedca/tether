@@ -246,6 +246,11 @@ def _format_applied(applied: AppliedReconcile) -> list[str]:
     if applied.idealization_written is not None:
         parts.append(f"the idealization {applied.idealization_written!r}")
     lines = ["written: " + ", ".join(parts)]
+    if applied.idealization_kept is not None:
+        lines.append(
+            f"  kept: the idealization {applied.idealization_kept!r}, which the project "
+            "already held as this same model"
+        )
     if applied.classes_deferred:
         lines.append(
             f"  not written: {len(applied.classes_deferred)} class(es) not on the list of "

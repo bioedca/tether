@@ -54,7 +54,7 @@ import tempfile
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
@@ -65,8 +65,10 @@ from tether.imaging.extract import read_molecules, read_traces
 from tether.io.schema import TABLE
 from tether.project.conditions import UNCATEGORIZED_CLASS, ClassLookup, read_class_lookups
 from tether.project.idealize import (
+    IDEALIZATION_GROUP,
     MODEL_TYPE_DEFAULT,
     input_provenance_hash,
+    read_idealization,
     write_idealization_model,
 )
 from tether.project.trace_layers import INTENSITY_QUANTITY_LAYERS
@@ -87,8 +89,10 @@ __all__ = [
     "AppliedReconcile",
     "ClassChange",
     "HandoffManifest",
+    "IdealizationExists",
     "ReconcileReport",
     "ReturnLegChanged",
+    "ReturnLegIncomplete",
     "TraceReconcile",
     "WindowChange",
     "apply_reconcile",
@@ -256,6 +260,11 @@ class AppliedReconcile:
     values that matched by intensity but were **excluded from the tMAVEN fit** (outside
     the model's ``ran`` mask), so they were reported and left out of the imported model
     rather than written as an all-NaN idealization.
+
+    ``idealization_kept`` names a model that the project already held under the name,
+    identical to the one this call would import, so it was kept and not written again;
+    ``idealization_written`` is then ``None``. A retry of an apply whose edit write
+    failed after its model landed reads so ([`ReturnLegIncomplete`][], #1776).
     """
 
     windows_applied: list[str] = field(default_factory=list)
@@ -265,6 +274,7 @@ class AppliedReconcile:
     idealization_written: str | None = None
     stale_after: list[str] = field(default_factory=list)
     import_unfit_dropped: list[str] = field(default_factory=list)
+    idealization_kept: str | None = None
 
 
 class ReturnLegChanged(ValueError):
@@ -274,6 +284,53 @@ class ReturnLegChanged(ValueError):
     file was rewritten after that preview, or when an accepted window change now reads
     otherwise. Nothing is written; preview the return leg again (#1775).
     """
+
+
+class IdealizationExists(FileExistsError):
+    """The project holds another model under the name that an import would write.
+
+    Raised by [`apply_reconcile`][] without ``overwrite``, before anything is written.
+    A model identical to the one the import would write is kept instead (#1776).
+    """
+
+
+class ReturnLegIncomplete(RuntimeError):
+    """The model is in the project, but the window and class edits were not written.
+
+    Raised by [`apply_reconcile`][] when the edit write after the model import is refused
+    (another writer took the lock over) or fails. ``applied`` is what the project holds
+    from this apply: its ``idealization_written`` (or ``idealization_kept``) names the
+    model, and its window and class lists name the accepted changes that the project
+    reads as written after the failure (HDF5 has no transaction, so a write that fails
+    can still have changed rows). ``edits_read`` is ``False`` when the project could not
+    be read back, and those lists are then empty. The refusal or failure is chained as
+    ``__cause__``. Running the same apply again keeps that model, since it is identical,
+    and writes the changes that are still to write (#1776).
+    """
+
+    def __init__(
+        self, applied: AppliedReconcile, cause: BaseException, *, edits_read: bool = True
+    ) -> None:
+        name = applied.idealization_written or applied.idealization_kept
+        n_windows, n_classes = len(applied.windows_applied), len(applied.classes_applied)
+        if not edits_read:
+            landed = (
+                "but the accepted window and class changes failed, and the project could "
+                "not be read back to see which were written"
+            )
+        elif n_windows or n_classes:
+            landed = (
+                f"and {n_windows} window(s) and {n_classes} class(es) of the accepted "
+                "changes read as written, but not the rest"
+            )
+        else:
+            landed = "but the accepted window and class changes were not written"
+        super().__init__(
+            f"the idealization {name!r} is in the project, {landed}: {cause}; apply the "
+            "same return leg again to write the rest (the model is kept, not imported twice)"
+        )
+        self.applied = applied
+        self.edits_read = edits_read
 
 
 # --------------------------------------------------------------------------- #
@@ -915,7 +972,9 @@ def apply_reconcile(
     1. If ``import_idealization`` and ``model_path`` is given, write the tMAVEN model
        as a **new** ``/idealization/{model_name}`` (matched rows remapped to store
        molecules; unmatched dropped and reported). Refuses to clobber an existing
-       model unless ``overwrite=True``.
+       model unless ``overwrite=True``; a model the project already holds under the
+       name, identical to the one this call would write, is kept and reported in
+       ``AppliedReconcile.idealization_kept`` (#1776).
     2. Apply accepted analysis-window edits to ``/molecules.analysis_window`` — which
        re-stales those molecules' dependent idealizations (§5.1).
     3. Apply accepted class changes through each molecule's condition lookup:
@@ -926,6 +985,12 @@ def apply_reconcile(
 
     ``accept_windows`` / ``accept_classes`` are ``True`` (accept every applicable
     change) or an iterable of ``molecule_id`` to accept.
+
+    The model and the edits are two writes. When the edit write is refused or fails
+    after the model is in the project, [`ReturnLegIncomplete`][] is raised: it names the
+    model, and the refusal or failure is its ``__cause__``. The same call again then
+    keeps the model, since it is identical, and writes the edits (#1776). When no model
+    is in the project, the refusal or failure is raised as it is.
 
     ``writer_guard`` is re-invoked at each point of persistence, immediately before
     `_import_model` and again before `_commit_store_edits`. A caller's
@@ -966,11 +1031,12 @@ def apply_reconcile(
     deferred_ids = _deferred_class_ids(report, accept_classes)
 
     written = None
+    kept = None
     unfit_dropped: list[str] = []
     if writer_guard is not None:
         writer_guard()
     if import_idealization and model_path is not None:
-        written, unfit_dropped = _import_model(
+        name, unfit_dropped, already = _import_model(
             path,
             state=state,
             model_path=Path(model_path),
@@ -979,18 +1045,41 @@ def apply_reconcile(
             overwrite=overwrite,
             write_guard=writer_guard,
         )
+        if already:
+            kept = name
+        else:
+            written = name
 
-    if writer_guard is not None:
-        # Re-checked separately from the pre-import guard: `_import_model` reads and
-        # remaps the returned model, so ownership can lapse between the two writes.
-        writer_guard()
-    windows_applied, classes_applied, stale_after = _commit_store_edits(
-        path,
-        report=report,
-        accept_win_ids=accept_win_ids,
-        accept_cls_ids=accept_cls_ids,
-        writer_guard=writer_guard,
-    )
+    try:
+        if writer_guard is not None:
+            # Re-checked separately from the pre-import guard: `_import_model` reads and
+            # remaps the returned model, so ownership can lapse between the two writes.
+            writer_guard()
+        windows_applied, classes_applied, stale_after = _commit_store_edits(
+            path,
+            report=report,
+            accept_win_ids=accept_win_ids,
+            accept_cls_ids=accept_cls_ids,
+            writer_guard=writer_guard,
+        )
+    except Exception as exc:
+        if written is None and kept is None:
+            raise
+        # The model stays in the project: say so, and what of the edits now reads as
+        # written, rather than leave a retry to be refused for the name it took (#1776).
+        edits = _landed_edits(path, report, accept_win_ids, accept_cls_ids)
+        windows_landed, classes_landed, stale_landed = edits or ([], [], [])
+        landed = AppliedReconcile(
+            windows_applied=windows_landed,
+            classes_applied=classes_landed,
+            classes_deferred=deferred_ids,
+            classes_stale=sorted(stale_ids),
+            idealization_written=written,
+            stale_after=stale_landed,
+            import_unfit_dropped=unfit_dropped,
+            idealization_kept=kept,
+        )
+        raise ReturnLegIncomplete(landed, exc, edits_read=edits is not None) from exc
     return AppliedReconcile(
         windows_applied=windows_applied,
         classes_applied=classes_applied,
@@ -999,7 +1088,38 @@ def apply_reconcile(
         idealization_written=written,
         stale_after=stale_after,
         import_unfit_dropped=unfit_dropped,
+        idealization_kept=kept,
     )
+
+
+def _landed_edits(
+    path: Path, report: ReconcileReport, accept_win_ids: set[str], accept_cls_ids: set[str]
+) -> tuple[list[str], list[str], list[str]] | None:
+    """The accepted edits that ``/molecules`` reads as written, or ``None`` if unreadable.
+
+    Read after an edit write failed: HDF5 has no transaction, so a write that raised can
+    still have changed rows. Returns ``(windows, classes, stale_after keys)``.
+    """
+    try:
+        molecules = read_molecules(path)
+    except Exception:  # noqa: BLE001 - reported as unreadable, the write's own error stands
+        return None
+    by_id = {t.molecule_id: t for t in report.matched}
+    windows: list[str] = []
+    stale: list[str] = []
+    for mid in sorted(accept_win_ids):
+        trace = by_id[mid]
+        stored = tuple(int(x) for x in molecules["analysis_window"][trace.store_row])
+        if trace.window_change is not None and stored == tuple(trace.window_change.new):
+            windows.append(mid)
+            stale.append(trace.molecule_key)
+    classes = [
+        mid
+        for mid in sorted(accept_cls_ids)
+        if (change := by_id[mid].class_change) is not None
+        and _to_str(molecules["category"][by_id[mid].store_row]) == change.proposed_category
+    ]
+    return windows, classes, stale
 
 
 def _refuse_changed(
@@ -1074,7 +1194,7 @@ def _import_model(
     intensity_quantity: str,
     overwrite: bool,
     write_guard: Callable[[], object] | None = None,
-) -> tuple[str, list[str]]:
+) -> tuple[str, list[str], bool]:
     """Write a matched tMAVEN model as a new non-destructive ``/idealization`` entry.
 
     Only rows the model **actually fit** are imported. tMAVEN's exported ``idealized``
@@ -1087,7 +1207,11 @@ def _import_model(
     authoritative signal: an *absent* and an *explicitly empty* ``ran`` are
     indistinguishable after [`read_model`][], so a model that fit nothing (ran empty,
     all rows NaN) is correctly rejected rather than imported as empty state paths.
-    Returns ``(model_name, unfit_dropped_keys)``.
+    Without ``overwrite``, a model the project already holds under ``model_name`` is
+    compared with the one this call would write: an identical one is kept and nothing
+    is written (a retry after a refused edit write, #1776), and any other is refused
+    with [`IdealizationExists`][] before any write.
+    Returns ``(model_name, unfit_dropped_keys, kept)``.
     """
     model = state.model if state.model is not None else read_model(model_path)
     if model.idealized is None:
@@ -1166,49 +1290,121 @@ def _import_model(
 
     state_paths = states_from_idealized(idealized_rows, means)
     elbo = float(model.elbo) if model.elbo is not None and np.isfinite(model.elbo) else None
+    fields: dict[str, Any] = {
+        "model_type": model.model_type or MODEL_TYPE_DEFAULT,
+        "nstates": int(model.nstates),
+        "dtype": model.dtype,
+        "means": means,
+        "variances": model.variances,
+        "tmatrix": model.tmatrix,
+        "norm_tmatrix": model.norm_tmatrix,
+        "elbo": elbo,
+        "idealized": idealized_rows,
+        "state_paths": state_paths,
+        "molecule_keys": keys,
+        "molecule_ids": ids,
+        "input_hashes": hashes,
+        "intensity_quantity": intensity_quantity,
+        # Carry the Appendix-D.2 population-model members from the returned tMAVEN
+        # model (PRD §10) so an imported model is as complete as an in-app fit.
+        "rates": model.rates,
+        "pi": model.pi,
+        "frac": model.frac,
+        "priors": model.priors,
+    }
+    extra_attrs: dict[str, object] = {
+        "source_smd": state.report.smd_path.name,
+        "source_model": model_path.name,
+        "reconcile_matched": state.match.n_matched,
+        "reconcile_unmatched": state.match.n_unmatched,
+        "reconcile_imported": len(kept),
+        "reconcile_unfit_dropped": len(unfit_dropped),
+    }
+    if not overwrite and _holds_model(path, model_name):
+        if _same_model(path, model_name, fields, extra_attrs):
+            return model_name, unfit_dropped, True
+        raise IdealizationExists(
+            f"/idealization/{model_name} already exists in {path.name}, and the model "
+            f"{model_name!r} differs from the one this return leg imports "
+            "(pass overwrite=True to replace it)"
+        )
 
     write_idealization_model(
         path,
         model_name=model_name,
-        model_type=model.model_type or MODEL_TYPE_DEFAULT,
-        nstates=int(model.nstates),
-        dtype=model.dtype,
-        means=means,
-        variances=model.variances,
-        tmatrix=model.tmatrix,
-        norm_tmatrix=model.norm_tmatrix,
-        elbo=elbo,
-        idealized=idealized_rows,
-        state_paths=state_paths,
-        molecule_keys=keys,
-        molecule_ids=ids,
-        input_hashes=hashes,
-        intensity_quantity=intensity_quantity,
         selected_by="imported",
         elbo_by_nstates=None,
         app_version=_app_version(),
         created_utc=datetime.now(UTC).isoformat(),
         overwrite=overwrite,
-        # Carry the Appendix-D.2 population-model members from the returned tMAVEN
-        # model (PRD §10) so an imported model is as complete as an in-app fit.
-        rates=model.rates,
-        pi=model.pi,
-        frac=model.frac,
-        priors=model.priors,
-        extra_attrs={
-            "source_smd": state.report.smd_path.name,
-            "source_model": model_path.name,
-            "reconcile_matched": state.match.n_matched,
-            "reconcile_unmatched": state.match.n_unmatched,
-            "reconcile_imported": len(kept),
-            "reconcile_unfit_dropped": len(unfit_dropped),
-        },
+        extra_attrs=extra_attrs,
         # Reading and remapping the returned model above is unbounded work, so the
         # caller's pre-import check cannot bind this write. Re-check at the write
         # itself, exactly as `idealize_molecules` does.
         write_guard=write_guard,
+        **fields,
     )
-    return model_name, unfit_dropped
+    return model_name, unfit_dropped, False
+
+
+def _holds_model(path: Path, model_name: str) -> bool:
+    """Whether the project at ``path`` holds ``/idealization/{model_name}``."""
+    import h5py
+
+    with h5py.File(path, "r") as f:
+        return IDEALIZATION_GROUP in f and model_name in f[IDEALIZATION_GROUP]
+
+
+def _same_array(stored: np.ndarray | None, new: object) -> bool:
+    """Whether a stored array equals ``new`` (both absent, or equal with NaN = NaN)."""
+    if stored is None or new is None:
+        return stored is None and new is None
+    new_array = np.asarray(new, dtype="float64")
+    return stored.shape == new_array.shape and bool(
+        np.array_equal(stored, new_array, equal_nan=True)
+    )
+
+
+def _same_model(
+    path: Path, model_name: str, fields: dict[str, Any], extra_attrs: dict[str, object]
+) -> bool:
+    """Whether ``/idealization/{model_name}`` holds what an import of ``fields`` writes.
+
+    Compares every field the import writes, the provenance attributes included, and
+    ignores only the write's own time and application version.
+    """
+    import h5py
+
+    stored = read_idealization(path, model_name)
+    with h5py.File(path, "r") as f:
+        attrs = f[IDEALIZATION_GROUP][model_name].attrs
+        stored_attrs = {name: attrs.get(name) for name in extra_attrs}
+        stored_dtype = attrs.get("dtype")
+    if (
+        _to_str(stored_dtype) != _to_str(fields["dtype"])
+        or stored.nstates_selected_by != "imported"
+        or stored.model_type != fields["model_type"]
+        or stored.nstates != fields["nstates"]
+        or stored.intensity_quantity != fields["intensity_quantity"]
+        or stored.elbo != fields["elbo"]
+        or stored.molecule_keys != fields["molecule_keys"]
+        or stored.molecule_ids != fields["molecule_ids"]
+        or stored.input_hashes != fields["input_hashes"]
+        or not np.array_equal(stored.state_paths, np.asarray(fields["state_paths"]))
+    ):
+        return False
+    arrays = ("means", "variances", "tmatrix", "norm_tmatrix", "idealized", "rates", "pi", "frac")
+    if not all(_same_array(getattr(stored, name), fields[name]) for name in arrays):
+        return False
+    priors = fields["priors"] or None
+    if (stored.priors is None) != (priors is None):
+        return False
+    if priors is not None and (
+        set(stored.priors) != set(priors)
+        or not all(_same_array(stored.priors[k], priors[k]) for k in priors)
+    ):
+        return False
+    return all(_to_str(stored_attrs[name]) == _to_str(value) for name, value in extra_attrs.items())
 
 
 def _align_row(dst: np.ndarray, src: np.ndarray) -> None:
@@ -1242,7 +1438,7 @@ def _commit_store_edits(
     accept_cls_ids: set[str],
     writer_guard: Callable[[], object] | None = None,
 ) -> tuple[list[str], list[str], list[str]]:
-    """Write accepted window / class edits to ``/molecules`` (one r+ pass).
+    """Write accepted window / class edits to ``/molecules`` (one write of the changed rows).
 
     An accepted window edit that changes a row ``/features/table`` holds deletes that
     table first (``tether.project.features.invalidate_features``), under
@@ -1279,9 +1475,14 @@ def _commit_store_edits(
                 and tuple(int(x) for x in stored[by_id[mid].store_row]) != tuple(change.new)
             },
         )
+        # The changed rows are built in memory and written in one dataset write, not
+        # row by row, so a write that raises leaves no row half the set (#1776).
+        changed: dict[int, np.void] = {}
         for mid in sorted(accept_win_ids | accept_cls_ids):
             trace = by_id[mid]
-            rec = table[trace.store_row]  # a mutable np.void copy of the row
+            rec = changed.get(trace.store_row)
+            if rec is None:
+                rec = table[trace.store_row]  # a mutable np.void copy of the row
             if mid in accept_win_ids and trace.window_change is not None:
                 rec["analysis_window"] = list(trace.window_change.new)
                 windows_applied.append(mid)
@@ -1294,7 +1495,10 @@ def _commit_store_edits(
                     raise AssertionError("an unmapped class change reached the writer")
                 rec["category"] = proposed
                 classes_applied.append(mid)
-            table[trace.store_row] = rec
+            changed[trace.store_row] = rec
+        if changed:
+            rows = sorted(changed)
+            table[rows] = np.array([changed[row] for row in rows], dtype=table.dtype)
     return windows_applied, classes_applied, stale_after
 
 
