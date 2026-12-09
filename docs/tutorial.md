@@ -117,9 +117,9 @@ selected set has a check mark.
 
 On some systems, Tether cannot show the movie panel, for example where OpenGL is not
 available. Then the status-bar line above ends with `; movie panel unavailable:` and the
-reason. This tutorial does not use the movie panel.
+reason. Then skip the movie part of step 5.
 
-But the warning stays in the status bar. It hides the lines that the next steps tell you to look
+The warning stays in the status bar. It hides the lines that the next steps tell you to look
 for. If you see it, click **Dismiss** at the right end of the status bar. Then go on to step 5.
 
 ## 5. Look at each trace
@@ -147,6 +147,26 @@ In `mol-1` and `mol-2`, the green and magenta traces mirror each other. When one
 other goes down. That is what a change in FRET looks like. In `mol-0`, they move the same way
 at the same moment. That is a change in brightness, not in FRET. So this is the molecule that
 you will set aside.
+
+### See where a molecule sits in the movie
+
+The **Movie** panel on the right shows the sample movie. A green dot marks each donor spot, and a
+red dot marks each acceptor spot. Tether keeps each trace tied to its spot, both ways.
+
+1. Select `mol-1`.
+2. Press **Enter**.
+
+The panel puts the donor spot of `mol-1` in its center. The status bar reads:
+
+```text
+Jumped to mol-1 in movie tutorial_movie.tif
+```
+
+Now click inside the ring of another green dot. The list selects that molecule, and the large
+panel shows its trace.
+
+[Curate traces](how-to/curate-traces.md#go-from-a-trace-to-its-spot) tells more about the movie
+panel.
 
 ## 6. Reject one molecule and accept two
 

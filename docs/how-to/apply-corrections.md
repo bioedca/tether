@@ -1,33 +1,24 @@
 ---
-description: "Estimate the leakage factor alpha and the gamma factor from your traces and record them on every molecule of a project."
+description: "Take a project from apparent E to corrected E: run the correction pass, review and approve the leakage factor alpha and the gamma factor in the application, and finish the corrected review."
 ---
 
 # Correct a dataset for leakage (α) and gamma (γ)
 
 ## Who this page is for
 
-You have a `.tether` project of extracted traces, curated or not. You want Tether to estimate
-two factors from those traces: the leakage factor α and the detection-correction factor γ. You
-want Tether to record them on every molecule. A project made by `tether extract` has no factors
-yet, and this page adds them.
-
-If you made the project with `tether batch`, this has already run with the default
-settings. Use this page to check the result, or to run it again with settings of your own.
-
-Running photobleach detection a second time updates the bleach frames. It sets the analysis
-window only of a molecule whose analysis window still spans the whole trace. An example is a
-molecule with no bleach found the first time. So an analysis window that the first pass
-shortened stays as it was. New α and γ settings take full effect.
+You have a `.tether` project of extracted traces, curated or not. You want corrected E: the FRET
+efficiency corrected for the leakage factor α and the detection-correction factor γ. This page
+takes the project from apparent E to corrected E. Most of the steps run in the desktop
+application.
 
 ## Before you start
 
-- The project file, here called `movie.tether`, closed in the desktop application.
-- The Python that came with Tether. At the default install locations, it is
-  `~/tether/envs/tether/bin/python` on Linux and `~/Tether/envs/tether/bin/python` on macOS.
-  On Windows, it is `$env:USERPROFILE\Tether\envs\tether\python.exe`. There is no menu
-  item or `tether` command for the first three steps. The last step is also in the desktop
-  application ([step 4](#4-run-the-last-step-in-the-desktop-application)). When the correction
-  fails, so is step 3 ([step 5](#5-if-the-desktop-application-says-corrections-unavailable)).
+- The project file, here called `movie.tether`.
+- The desktop application. After an installer install, it starts with `tether-gui`. Open the
+  project as in [Curate traces](curate-traces.md#1-open-the-project).
+- Estimated factors. A project made with `tether batch` has them, with the default settings. A
+  project made with `tether extract` has none yet. The application does not estimate α or γ, so
+  first run the script in [Estimate the factors with a script](#estimate-the-factors-with-a-script).
 - Molecules whose **acceptor bleaches before their donor**. Each needs a good stretch of
   signal on each side of that moment. Tether measures α on the frames after the acceptor
   bleaches and before the donor does. It measures γ on the step where the acceptor bleaches.
@@ -74,116 +65,47 @@ The new project carries the background-subtracted traces that these steps read
 steps after this page. A project imported for analysis only has no image crops and cannot be exported
 this way.
 
-## 1. Run the four steps in order
+## From apparent E to corrected E
 
-1. Save this script as `correct.py` in the folder that holds the project.
-2. Run it with Tether's Python.
+Tether shows apparent E until a correction is approved. Apparent E is the FRET efficiency with no
+correction for α or γ ([apparent E](../glossary.md#apparent-e)).
 
-```python
-from tether.project.correct import compute_corrected_fret
-from tether.project.gamma import compute_gamma
-from tether.project.leakage import compute_leakage_alpha
-from tether.project.photobleach import compute_photobleach
+### What an apparent-E result can and cannot be used for
 
-project = "movie.tether"
+You can curate, idealize and plot on apparent E. It shows when a molecule changes FRET, and in
+which direction. Apparent E is not corrected for bleedthrough (α) or γ. So its values cannot be
+compared between setups. Only [corrected E](../glossary.md#corrected-e-accurate-fret) is the
+accurate FRET efficiency.
 
-bleach = compute_photobleach(project)
-print(f"{bleach.n_acceptor_bleached} of {bleach.n_molecules} acceptors bleach")
+The Analyze section shows a warning above each plot of apparent E. You cannot hide the warning
+for good. Its **Go to corrections** button opens Curate and correct, and its link opens this page. The commands that read apparent E print the same warning on
+stderr ([The apparent-E warning](../cli.md#the-apparent-e-warning)). What to write about either E
+in a paper is on [Citing Tether](../citing.md#reporting-a-tether-analysis) and
+[Reproducibility](../reproducibility.md#which-e-a-figure-used).
 
-alpha = compute_leakage_alpha(project)
-for c in alpha.conditions:
-    print(f"{c.condition_id}: alpha = {c.alpha} from {c.n_qualifying} molecules")
+### The steps in order
 
-if alpha.applied:
-    gamma = compute_gamma(project)
-    for c in gamma.conditions:
-        print(f"{c.condition_id}: gamma = {c.gamma} from {c.n_qualifying} molecules")
-        print(f"  {c.n_step_clean} of {c.n_step_evaluated} bleach steps clean")
-        if c.few_clean_steps:
-            print("  warning: gamma rests on few clean bleach steps")
+Each step moves the project's correction state on. `tether status` prints the state, and so does
+the **Corrected review** panel of Curate and correct.
 
-result = compute_corrected_fret(project)
-for c in result.conditions:
-    print(f"{c.condition_id}: {c.n_corrected} corrected, {c.n_apparent} left at apparent E")
-```
+1. [Run the correction pass](#1-run-the-correction-pass-in-the-application) in the application,
+   and read its result.
+2. If the pass corrected nothing for a condition, [answer the
+   banner](#2-if-the-desktop-application-says-corrections-unavailable).
+3. If you measured α or γ elsewhere, [give your own
+   values](#3-if-a-factor-was-withheld-or-you-measured-it-elsewhere).
+4. [Confirm α and approve γ](#4-confirm-and-approve-the-factors-in-the-application) on the
+   **Factor review** dock. The state is then CALIBRATION_APPROVED, and **Corrected E** turns on.
+5. [Apply the approved version](#5-apply-the-approved-version). The state is then
+   CORRECTED_REVIEW.
+6. [Review the traces in corrected E and finish the
+   review](#6-review-the-traces-in-corrected-e-and-finish-the-review). The state is then
+   ANALYSIS_READY.
 
-The order matters. Photobleach detection finds the frames that the other steps read. Tether
-measures γ on leakage-corrected traces. So γ runs only when at least one condition has an
-α. A condition whose α was withheld gets no γ either. Each line names its condition.
+## 1. Run the correction pass in the application
 
-The last step decides, molecule by molecule, whether both factors are there. It records the outcome.
-
-## 2. Check that the correction can be trusted
-
-Read the printed lines:
-
-1. `alpha = None` means that α was **withheld** for that condition. Fewer than 10 of its
-   molecules gave a usable estimate. Then its γ is skipped, and its molecules stay at
-   apparent E. Tether does this on purpose. It does not guess a factor from too few traces,
-   and it does not borrow one from another condition.
-2. `gamma = None` means γ was withheld for the same reason.
-3. The molecule counts after `from` are the molecules each factor rests on. A factor built on
-   the bare minimum of 10 is a weaker basis than one built on hundreds.
-4. `warning: gamma rests on few clean bleach steps` is a reason to check γ. On a clean step the
-   donor rises as the acceptor drops. Here fewer than 65 % of the measured steps did. Noise
-   alone can make many steps read clean by chance, so this γ may rest largely on noise. It may
-   also be sound, because a step whose donor did not rise never enters γ. The γ is still
-   stored. Check it, report it with that caveat, or use a γ measured another way (step 3). `tether batch`
-   writes the same warning in its log. The project records it as `few_clean_steps` in
-   `/settings/gamma`
-   ([`min_clean_step_fraction`](../reference/parameters.md#correction-factors),
-   [ADR-0134](../adr/0134-a-gamma-from-few-clean-acceptor-bleach-steps-is-reported-with-a-warning.md)).
-5. `0 corrected` means no molecule of that condition carries a correction.
-
-Then look at the molecules themselves:
-
-1. Export the molecule table, as in
-   [Export results for a figure or another tool](export-results.md).
-2. Read its `alpha`, `gamma` and `correction_method` columns
-   ([molecule-table columns](../reference/exports.md#molecule-table-columns)).
-
-`correction_method` reads `corrected` where both factors were applied. It reads
-`apparent-E (corrections unavailable)` where one was missing.
-
-The molecules of one condition share its α. When a condition's γ was computed, a molecule whose own bleach step qualified
-keeps its own γ. Every other molecule of the condition takes the condition's median. When γ
-was withheld, no molecule of that condition carries one. The project records each
-condition's factors and counts under `conditions` in `/settings/leakage`, `/settings/gamma`
-and `/settings/correction` ([reproducibility](../reproducibility.md#which-molecules-each-factor-was-estimated-on)).
-
-## 3. If a factor was withheld, or you measured it elsewhere
-
-You may have α and γ from your own calibration of the same setup. Then give Tether those
-values instead
-([`alpha_override` / `gamma_override`](../reference/parameters.md#param-alpha-gamma-override)).
-
-A molecule is corrected only when it has both factors. A withheld α means that γ was never
-estimated. So in that case, supply both. A value you supply applies to one condition: name it
-with `condition_id`. The other conditions keep their estimated factors. Replace the two
-numbers, and the condition, with your own:
-
-```python
-from tether.project.correct import compute_corrected_fret
-
-result = compute_corrected_fret(
-    "movie.tether", alpha_override=0.1, gamma_override=1.2, condition_id="my-condition"
-)
-print(f"{result.n_manual} molecules corrected with the values you supplied")
-```
-
-The `condition_id` is the one printed by step 1. A project with one condition may leave it
-out. In a project with several, a value with no `condition_id` is refused. So a factor
-measured on one sample never reaches another. A value you supplied earlier for another
-condition stays as it was.
-
-Molecules corrected this way are marked `manual` in `correction_method`. So a reader of the
-project can tell a supplied factor from an estimated one.
-
-## 4. Run the last step in the desktop application
-
-The last step of step 1 records the correction method of each molecule. It reads the α and γ
-that each molecule already carries. You can run that step again in the desktop application.
-An example is after you change those factors:
+The correction pass records the correction method of each molecule. It reads the α and γ that
+each molecule already carries. Run it after the factors are estimated, or after you change them:
 
 1. Open the project in the desktop application.
 2. Go to the **Curate and correct** section.
@@ -197,12 +119,15 @@ of the project. The window shows the result of this project only. So it closes
 when you close the project or open another one.
 
 This menu item does not estimate α or γ. It does not take a value of your own either. For
-those, use steps 1 and 3, or step 5 when the correction failed.
+those, use [the script](#estimate-the-factors-with-a-script) and step 3, or step 2 when the
+correction failed.
 
 Two results look alike but are different:
 
 - **Corrections unavailable** shows when no molecule has both factors. Every molecule stays
-  at apparent E, and no factor is applied. Step 2 tells you what to check.
+  at apparent E, and no factor is applied.
+  [Check that the correction can be trusted](#check-that-the-correction-can-be-trusted) says what
+  to check.
 - **Apparent E by choice** shows when you selected **Apparent E only**. This is not a
   failure.
 
@@ -211,17 +136,21 @@ The menu item is available only in some correction states. Before Tether stores 
 approval. Those states are CALIBRATION_APPROVED, CORRECTED_REVIEW and ANALYSIS_READY. There,
 a new pass would change the corrected traces behind the approval or the review.
 
-The item is off, too, when the project holds a factor that you supplied in step 3 or step 5.
+The item is off, too, when the project holds a factor that you supplied in step 2 or step 3.
 A pass from the menu would mark those molecules as estimated. Run step 3 again instead.
 
 Hold the pointer over the item to see the reason.
 
-## 5. If the desktop application says corrections unavailable
+## 2. If the desktop application says corrections unavailable
 
-A condition none of whose molecules has both factors stays at apparent E. The desktop
-application then shows a banner in the Browser of **Curate and correct**. It shows after a
-correction pass, and when you open such a project. The banner does not block the window, and
-apparent-E analysis stays possible.
+!!! warning "Corrections unavailable"
+    A condition none of whose molecules has both factors stays at apparent E. The desktop
+    application then shows a banner in the Browser of **Curate and correct**. The banner starts
+    with `Corrections unavailable` and says what stays at apparent E. Those molecules carry
+    `apparent-E (corrections unavailable)` as their `correction_method`.
+
+The banner shows after a correction pass, and when you open such a project. It does not block
+the window, and apparent-E analysis stays possible.
 
 The banner shows in the correction states BLEEDTHROUGH_REQUIRED and GAMMA_REVIEW. It also
 shows in CALIBRATION_BLOCKED. It does not show in CALIBRATION_STALE, where the factors must
@@ -266,7 +195,37 @@ it, and entering values for another condition leaves it at apparent E. A correct
 not offered either. To replace the factors of a condition that did not fail, use step 3. When
 no condition failed, **Enter α and γ…** is off. Hold the pointer over it to see the reason.
 
-## 6. Review the factors in the desktop application
+## 3. If a factor was withheld, or you measured it elsewhere
+
+You may have α and γ from your own calibration of the same setup. Then give Tether those
+values instead
+([`alpha_override` / `gamma_override`](../reference/parameters.md#param-alpha-gamma-override)).
+
+A molecule is corrected only when it has both factors. A withheld α means that γ was never
+estimated. So in that case, supply both. A value you supply applies to one condition: name it
+with `condition_id`. The other conditions keep their estimated factors.
+
+Replace the two numbers, and the condition, with your own. Close the project in the application
+first, and run the script with [Tether's Python](#estimate-the-factors-with-a-script):
+
+```python
+from tether.project.correct import compute_corrected_fret
+
+result = compute_corrected_fret(
+    "movie.tether", alpha_override=0.1, gamma_override=1.2, condition_id="my-condition"
+)
+print(f"{result.n_manual} molecules corrected with the values you supplied")
+```
+
+The `condition_id` is the one that [the script](#run-the-four-steps-in-order) prints. A project
+with one condition may leave it out. In a project with several, a value with no `condition_id` is refused. So a factor
+measured on one sample never reaches another. A value you supplied earlier for another
+condition stays as it was.
+
+Molecules corrected this way are marked `manual` in `correction_method`. So a reader of the
+project can tell a supplied factor from an estimated one.
+
+## 4. Confirm and approve the factors in the application
 
 The **Factor review** dock of **Curate and correct** is a tab beside the Browser. Choose
 **Corrections → Review factors** to bring it to the front. It has three pages, and each shows
@@ -283,6 +242,9 @@ latest version of the factor, with its source. To confirm a factor:
 The button stays off until α is in range and the source has a reference. The text below it
 says what is missing. Once every condition has a confirmed factor, the state is GAMMA_REVIEW.
 
+Confirm the α that the molecules of the condition carry. The form takes that value from the
+estimate. **Approve** stays off while a confirmed α differs from the α of its molecules.
+
 **Gamma** lists each molecule that γ was measured on. A row shows its bleach step and the
 frames before and after it. It also shows the molecule's own γ. Select a row to see its
 trace, with the two windows marked.
@@ -294,15 +256,73 @@ Two molecules can share a molecule key. A choice is stored by that key, so it ho
 Tether names the rows and asks before it writes.
 
 **Approve** freezes the factors as a correction version. It is off until each condition has a
-valid γ. The text below it names what is missing. Too many exclusions withhold γ. The
-project then moves to CALIBRATION_BLOCKED.
+confirmed α and a valid γ. The text below it names what is missing. Too many exclusions
+withhold γ. The project then moves to CALIBRATION_BLOCKED.
 
 **Blocked** gives the reason and the two ways out. One is new evidence: a donor-only sample, or
-a step included again. The other is a value of your own with its source, as in step 5.
+a step included again. The other is a value of your own with its source, as in step 2.
 
 Confirm factor and Approve each write the page's report first. It is a JSON file and a PNG
 image, in the folder `movie-reports` beside the project. The project records both files as
 the evidence of your choice. **Save report…** writes the same report where you choose.
+
+After **Approve**, the status bar reads `Approved the correction factors as version` and the
+version number. The state is then CALIBRATION_APPROVED. The **Corrected E** checkbox turns on
+([Where the corrected efficiency appears](#where-the-corrected-efficiency-appears)).
+
+## 5. Apply the approved version
+
+Applying the version writes its frozen α and γ to the molecules. There is no menu item or `tether`
+command for this step yet.
+
+1. Close the project in the desktop application.
+2. Save this script as `apply.py` in the folder that holds the project.
+3. Run it with [Tether's Python](#estimate-the-factors-with-a-script).
+
+```python
+from tether.project.core import Project
+from tether.services.correction_versions import apply_correction
+
+project = Project.open("movie.tether")
+project.acquire_lock()
+try:
+    applied = apply_correction(project, by="your-name")
+finally:
+    project.release_lock()
+print(f"version {applied.version}: {applied.n_corrected} corrected, {applied.n_apparent} apparent E")
+```
+
+Replace `your-name` with your curator name. The state is then CORRECTED_REVIEW.
+
+The script refuses, and writes nothing, in any other state than CALIBRATION_APPROVED. Its message
+says why. A molecule added after the approval is not in the version. It stays at apparent E, and
+`n_apparent` counts it.
+
+## 6. Review the traces in corrected E and finish the review
+
+1. Open the project in the desktop application, and go to **Curate and correct**.
+2. Select **Corrected E** above the trace plots.
+3. Go through the traces. Check the bleach boundaries and the analysis windows of each one
+   ([Curate traces](curate-traces.md#set-the-analysis-window)).
+4. On the **Corrected review** panel on the left, click **Finish review**.
+
+The status bar then starts with `Review finished: snapshot`. It ends with
+`the project is ANALYSIS_READY`. The panel names the review snapshot, with its correction version
+and who finished it. If the panel is hidden, right-click the menu bar and select
+**Corrected review**.
+
+**Finish review** stays off until the review can be finished. Hold the pointer over it to see why.
+It needs the state CORRECTED_REVIEW and an applied version that still makes the corrected E. So
+a correction pass run after the version was applied refuses it too.
+
+To finish from the command line instead, close the application first:
+
+```console
+tether finish-review movie.tether --by ana
+```
+
+A later edit of a label, a category or an analysis window returns the project to
+CORRECTED_REVIEW. The snapshot stays stored, and you finish the review again.
 
 ## Where the corrected efficiency appears
 
@@ -326,30 +346,121 @@ start of the application shows apparent E.
   not affected.
 
 The other population plots, the idealization and the `mean_apparent_e` column of the molecule
-table all stay on apparent E. To report a corrected efficiency, compute it frame by frame.
-Use the background-subtracted D and A and each molecule's own α and γ, and summarize only after
-that. Corrected E is not linear in apparent E. So the factors applied to `mean_apparent_e`,
+table all stay on apparent E. To compute a corrected efficiency outside these views, work frame
+by frame. Use the background-subtracted D and A and each molecule's own α and γ, and summarize
+only after that. Corrected E is not linear in apparent E. So the factors applied to `mean_apparent_e`,
 `median_apparent_e` or a state mean do not give the corrected mean.
 [Reading the exports elsewhere](../reference/exports.md#reading-the-exports-elsewhere) gives the
 formula.
 
-Before you report a figure, check which E it shows, and use the same word in your Methods.
-[Which E a figure used](../reproducibility.md#which-e-a-figure-used) says how to check.
+[Which E a figure used](../reproducibility.md#which-e-a-figure-used) says how to check which E a
+figure shows.
 
-The Analyze section of the application shows a warning above each plot of apparent E. You
-cannot hide the warning for good. Its **Go to corrections** button opens Curate and correct.
-The commands that read apparent E print the same warning on stderr
-([The apparent-E warning](../cli.md#the-apparent-e-warning)).
+## Estimate the factors with a script
+
+The application does not estimate α or γ. A project made with `tether batch` has them already. For
+a project made with `tether extract`, run the script on this section. Use the same script to run
+the estimates again with settings of your own.
+
+Run it with the Python that came with Tether. At the default install locations, it is
+`~/tether/envs/tether/bin/python` on Linux and `~/Tether/envs/tether/bin/python` on macOS. On
+Windows, it is `$env:USERPROFILE\Tether\envs\tether\python.exe`. Close the project in the
+desktop application first.
+
+Running photobleach detection a second time updates the bleach frames. It sets the analysis
+window only of a molecule whose analysis window still spans the whole trace. An example is a
+molecule with no bleach found the first time. So an analysis window that the first pass
+shortened stays as it was. New α and γ settings take full effect.
+
+### Run the four steps in order
+
+1. Save this script as `correct.py` in the folder that holds the project.
+2. Run it with Tether's Python.
+
+```python
+from tether.project.correct import compute_corrected_fret
+from tether.project.gamma import compute_gamma
+from tether.project.leakage import compute_leakage_alpha
+from tether.project.photobleach import compute_photobleach
+
+project = "movie.tether"
+
+bleach = compute_photobleach(project)
+print(f"{bleach.n_acceptor_bleached} of {bleach.n_molecules} acceptors bleach")
+
+alpha = compute_leakage_alpha(project)
+for c in alpha.conditions:
+    print(f"{c.condition_id}: alpha = {c.alpha} from {c.n_qualifying} molecules")
+
+if alpha.applied:
+    gamma = compute_gamma(project)
+    for c in gamma.conditions:
+        print(f"{c.condition_id}: gamma = {c.gamma} from {c.n_qualifying} molecules")
+        print(f"  {c.n_step_clean} of {c.n_step_evaluated} bleach steps clean")
+        if c.few_clean_steps:
+            print("  warning: gamma rests on few clean bleach steps")
+
+result = compute_corrected_fret(project)
+for c in result.conditions:
+    print(f"{c.condition_id}: {c.n_corrected} corrected, {c.n_apparent} left at apparent E")
+```
+
+The order matters. Photobleach detection finds the frames that the other steps read. Tether
+measures γ on leakage-corrected traces. So γ runs only when at least one condition has an
+α. A condition whose α was withheld gets no γ either. Each line names its condition.
+
+The last step decides, molecule by molecule, whether both factors are there. It records the outcome.
+
+### Check that the correction can be trusted
+
+Read the printed lines:
+
+1. `alpha = None` means that α was **withheld** for that condition. Fewer than 10 of its
+   molecules gave a usable estimate. Then its γ is skipped, and its molecules stay at
+   apparent E. Tether does this on purpose. It does not guess a factor from too few traces,
+   and it does not borrow one from another condition.
+2. `gamma = None` means γ was withheld for the same reason.
+3. The molecule counts after `from` are the molecules each factor rests on. A factor built on
+   the bare minimum of 10 is a weaker basis than one built on hundreds.
+4. `warning: gamma rests on few clean bleach steps` is a reason to check γ. On a clean step the
+   donor rises as the acceptor drops. Here fewer than 65 % of the measured steps did. Noise
+   alone can make many steps read clean by chance, so this γ may rest largely on noise. It may
+   also be sound, because a step whose donor did not rise never enters γ. The γ is still
+   stored. Check it, or use a γ measured another way
+   ([step 3](#3-if-a-factor-was-withheld-or-you-measured-it-elsewhere)). `tether batch`
+   writes the same warning in its log. The project records it as `few_clean_steps` in
+   `/settings/gamma`
+   ([`min_clean_step_fraction`](../reference/parameters.md#correction-factors),
+   [ADR-0134](../adr/0134-a-gamma-from-few-clean-acceptor-bleach-steps-is-reported-with-a-warning.md)).
+5. `0 corrected` means no molecule of that condition carries a correction.
+
+Then look at the molecules themselves:
+
+1. Export the molecule table, as in
+   [Export results for a figure or another tool](export-results.md).
+2. Read its `alpha`, `gamma` and `correction_method` columns
+   ([molecule-table columns](../reference/exports.md#molecule-table-columns)).
+
+`correction_method` reads `corrected` where both factors were applied. It reads
+`apparent-E (corrections unavailable)` where one was missing.
+
+The molecules of one condition share its α. When a condition's γ was computed, a molecule whose own bleach step qualified
+keeps its own γ. Every other molecule of the condition takes the condition's median. When γ
+was withheld, no molecule of that condition carries one. The project records each
+condition's factors and counts under `conditions` in `/settings/leakage`, `/settings/gamma`
+and `/settings/correction` ([reproducibility](../reproducibility.md#which-molecules-each-factor-was-estimated-on)).
 
 The project records the settings that the α, γ and correction steps used. Photobleach
 detection records none of its own.
 
-You may run the steps again, and α may be withheld this
-time, for one condition or for all. Then that condition's γ is cleared. The α step also
-removes the γ settings of the earlier run. They describe a γ that a molecule no longer
-carries. Run the γ step again for the conditions that kept their α.
-[Analysis parameters](../reference/parameters.md#correction-factors) lists the settings, with
-what each one changes.
+You may run the steps again, and α may be withheld this time, for one condition or for all.
+Then that condition's γ is cleared. The α step also removes the γ settings of the earlier run.
+They describe a γ that a molecule no longer carries. Run the γ step again for the conditions
+that kept their α. [Analysis parameters](../reference/parameters.md#correction-factors) lists
+the settings, with what each one changes.
+
+Then [run the correction pass](#1-run-the-correction-pass-in-the-application) in the
+application, or go on to [step 4](#4-confirm-and-approve-the-factors-in-the-application).
 
 ## Next
 
