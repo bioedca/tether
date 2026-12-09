@@ -16,7 +16,9 @@ for ``tether extract --map`` — see [`tether.cli_maps`][]; ``tether hand-off`` 
 ``tether return-leg`` run the standalone-tMAVEN round trip — see [`tether.services.handoff`][];
 ``tether deeplasi-import`` makes a project from a folder of Deep-LASI files — see
 [`tether.services.deeplasi`][]; ``tether label reject`` rejects a molecule with a reason, or
-gives its reject another — see [`tether.services.curation`][]. Their subcommands are made
+gives its reject another — see [`tether.services.curation`][]; ``tether calibration-changed``
+and ``tether calculate-again`` lead back from a stale correction version — see
+[`tether.services.correction_events`][]. Their subcommands are made
 from [`tether.services.registry.COMMANDS`][], and [`unrouted_commands`][] names any
 registered command that has no route here. ``tether info`` prints a read-only summary of
 what a project holds — see [`tether.project.summary`][]. ``tether metadata`` shows and
@@ -87,6 +89,10 @@ from tether.services import (
     ApproveResult,
     BatchRequest,
     BatchResult,
+    CalculateAgainRequest,
+    CalculateAgainResult,
+    CalibrationChangedRequest,
+    CalibrationChangedResult,
     CommandFailed,
     ExtractRequest,
     ExtractResult,
@@ -110,6 +116,7 @@ from tether.services import (
     SidecarUnavailable,
 )
 from tether.services import run as run_service
+from tether.services.correction_events import CALCULATE_AGAIN, CALIBRATION_CHANGED
 from tether.services.profile import read_profile
 
 if TYPE_CHECKING:
@@ -1859,6 +1866,87 @@ def _run_finish_review(args: argparse.Namespace) -> int:
     return 0
 
 
+# --- tether calibration-changed and tether calculate-again: the way back (#1840) ---------
+
+
+_BY_HELP = (
+    "the name of the person who sends the event (default: your operating-system login name, "
+    "as for the labeler of a label written from the command line)"
+)
+
+
+def _add_calibration_changed_parser(subparsers: argparse._SubParsersAction, summary: str) -> None:
+    """Register the ``calibration-changed`` subcommand (G03 *calibration evidence changes*)."""
+    changed = subparsers.add_parser(
+        CALIBRATION_CHANGED,
+        help=summary,
+        description=(
+            "Send calibration evidence changes: move the correction state from "
+            "CORRECTED_REVIEW to CALIBRATION_STALE, after a correction version whose evidence "
+            "is stale was applied. Tether allows it only while a version the review depends "
+            "on is stale. Exit codes: 0 sent, 1 failed, 2 refused (nothing written)."
+        ),
+    )
+    changed.add_argument("project", help="the .tether project whose calibration evidence changed")
+    changed.add_argument("--by", default=None, metavar="NAME", help=_BY_HELP)
+
+
+def _calibration_changed_request(args: argparse.Namespace) -> CalibrationChangedRequest:
+    """Build the ``calibration-changed`` request from the parsed options."""
+    return CalibrationChangedRequest(project=args.project, by=args.by)
+
+
+def _run_calibration_changed(args: argparse.Namespace) -> int:
+    """Handle ``tether calibration-changed``; exit 2 on a refused request, 1 on a failed write."""
+    try:
+        result: CalibrationChangedResult = run_service(_calibration_changed_request(args))
+    except RequestRefused as exc:
+        print(f"tether {CALIBRATION_CHANGED}: {exc}", file=sys.stderr)
+        return 2
+    except CommandFailed as exc:
+        print(f"tether {CALIBRATION_CHANGED}: {exc}", file=sys.stderr)
+        return 1
+    print(
+        f"{result.project}: calibration evidence changes sent ({result.reason}); the correction "
+        f"state is {result.state}. Next: tether {CALCULATE_AGAIN}"
+    )
+    return 0
+
+
+def _add_calculate_again_parser(subparsers: argparse._SubParsersAction, summary: str) -> None:
+    """Register the ``calculate-again`` subcommand (G03 *calculate again*)."""
+    again = subparsers.add_parser(
+        CALCULATE_AGAIN,
+        help=summary,
+        description=(
+            "Send calculate again: move the correction state from CALIBRATION_STALE to "
+            "GAMMA_REVIEW, or to BLEEDTHROUGH_REQUIRED while a bleedthrough factor is missing "
+            "or not confirmed. Exit codes: 0 sent, 1 failed, 2 refused (nothing written)."
+        ),
+    )
+    again.add_argument("project", help="the .tether project whose factors are calculated again")
+    again.add_argument("--by", default=None, metavar="NAME", help=_BY_HELP)
+
+
+def _calculate_again_request(args: argparse.Namespace) -> CalculateAgainRequest:
+    """Build the ``calculate-again`` request from the parsed options."""
+    return CalculateAgainRequest(project=args.project, by=args.by)
+
+
+def _run_calculate_again(args: argparse.Namespace) -> int:
+    """Handle ``tether calculate-again``; exit 2 on a refused request, 1 on a failed write."""
+    try:
+        result: CalculateAgainResult = run_service(_calculate_again_request(args))
+    except RequestRefused as exc:
+        print(f"tether {CALCULATE_AGAIN}: {exc}", file=sys.stderr)
+        return 2
+    except CommandFailed as exc:
+        print(f"tether {CALCULATE_AGAIN}: {exc}", file=sys.stderr)
+        return 1
+    print(f"{result.project}: the correction state is {result.state} ({result.note})")
+    return 0
+
+
 def _add_save_composition_parser(subparsers: argparse._SubParsersAction, summary: str) -> None:
     """Register the ``save-composition`` subcommand (a plot composition to a file, #1438)."""
     save = subparsers.add_parser(
@@ -2176,6 +2264,12 @@ _ROUTES: dict[str, _Route] = {
     "map show": _Route(add_map_show_parser, map_show_request, run_map_show),
     "approve": _Route(_add_approve_parser, _approve_request, _run_approve),
     "finish-review": _Route(_add_finish_review_parser, _finish_review_request, _run_finish_review),
+    "calibration-changed": _Route(
+        _add_calibration_changed_parser, _calibration_changed_request, _run_calibration_changed
+    ),
+    "calculate-again": _Route(
+        _add_calculate_again_parser, _calculate_again_request, _run_calculate_again
+    ),
     "save-composition": _Route(
         _add_save_composition_parser, _save_composition_request, _run_save_composition
     ),

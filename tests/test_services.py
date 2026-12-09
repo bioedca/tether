@@ -61,6 +61,8 @@ _SAMPLE_ARGV: dict[str, list[str]] = {
     "map show": ["map", "show", "beads.npz"],
     "approve": ["approve", "p.tether", "gamma.approve", "--subject", "c1", "--report", "r.json"],
     "finish-review": ["finish-review", "p.tether"],
+    "calibration-changed": ["calibration-changed", "p.tether"],
+    "calculate-again": ["calculate-again", "p.tether"],
     "save-composition": [
         "save-composition",
         "c.json",
@@ -93,6 +95,8 @@ _SAMPLE_REQUIRED: dict[str, dict[str, Any]] = {
         "report": "r.json",
     },
     "finish-review": {"project": "p.tether"},
+    "calibration-changed": {"project": "p.tether"},
+    "calculate-again": {"project": "p.tether"},
     "save-composition": {
         "path": "c.json",
         "project": "p.tether",
@@ -123,6 +127,8 @@ def test_the_registry_names_each_command_once_with_its_types() -> None:
         "map show",
         "approve",
         "finish-review",
+        "calibration-changed",
+        "calculate-again",
         "save-composition",
         "open-composition",
         "hand-off",

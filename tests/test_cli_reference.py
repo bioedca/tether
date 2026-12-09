@@ -59,6 +59,8 @@ _EXPECTED_OPTION_COUNTS = {
     "map show": 1,
     "approve": 3,
     "finish-review": 1,
+    "calibration-changed": 1,
+    "calculate-again": 1,
     "save-composition": 7,
     "open-composition": 0,
     "hand-off": 3,
@@ -238,7 +240,7 @@ def test_the_reference_page_exists() -> None:
 def test_every_subcommand_is_documented() -> None:
     """The documented commands include approve and run (#899), status (#896), reextract
     (#923), the three export forms (#658), hand-off, return-leg and deeplasi-import
-    (#1704), and label reject (#1496).
+    (#1704), label reject (#1496), and calibration-changed and calculate-again (#1840).
 
     They are the entire headless product surface; a further subcommand added later must
     either be documented or this fails.
@@ -255,6 +257,8 @@ def test_every_subcommand_is_documented() -> None:
         "map show",
         "approve",
         "finish-review",
+        "calibration-changed",
+        "calculate-again",
         "save-composition",
         "open-composition",
         "hand-off",

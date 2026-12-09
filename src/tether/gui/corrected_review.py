@@ -4,8 +4,10 @@
 
 In CALIBRATION_APPROVED the user applies the approved correction version (#929, #1796). In
 CORRECTED_REVIEW the user reviews the bleach boundaries, the analysis windows and the
-traces in corrected E (the trace dock, #362), then finishes the review (#931). This module
-holds the page that says where the review stands and holds the two controls:
+traces in corrected E (the trace dock, #362), then finishes the review (#931). When the
+applied version's evidence is stale, **Mark stale** and **Calculate again** lead back
+to a new approval (#1840). This module holds the page that says where the review stands and
+holds its controls:
 
 * [`review_text`][] — the words of the page for a
   [`ReviewStatus`][tether.services.review.ReviewStatus]: the correction state, what to do
@@ -14,11 +16,17 @@ holds the page that says where the review stands and holds the two controls:
   marks ([`approved_version_stale_marks`][
   tether.services.correction_versions.approved_version_stale_marks]): the apply is allowed,
   *finish review* will refuse the version, and the warning names the way back (#1796);
+* [`review_stale_warning`][] — the same label's text in CORRECTED_REVIEW while a version the
+  review depends on is stale: what to click next (#1840);
 * [`CorrectedReviewPage`][] — the page: that text, **Apply version** with its
-  warning, and **Finish review**. The window gates each button with its requirement and
-  the rule of [`apply_refusal`][tether.services.correction_versions.apply_refusal] or
-  [`finish_review_refusal`][tether.services.review.finish_review_refusal] (#898), so a
-  disabled button says what is missing, and a click runs the window's apply or finish.
+  warning, **Finish review**, **Mark stale** and **Calculate again**. The window gates
+  each button with its requirement and the rule of
+  [`apply_refusal`][tether.services.correction_versions.apply_refusal],
+  [`finish_review_refusal`][tether.services.review.finish_review_refusal],
+  [`calibration_changed_refusal`][
+  tether.services.correction_events.calibration_changed_refusal] or
+  [`calculate_again_refusal`][tether.services.correction_events.calculate_again_refusal]
+  (#898), so a disabled button says what is missing, and a click runs the window's command.
 
 The text needs no Qt; the page *holds* a ``QWidget`` and imports Qt in ``__init__``, like the
 other ``tether.gui`` pages.
@@ -37,10 +45,13 @@ if TYPE_CHECKING:
     from tether.services.review import ReviewStatus
 
 __all__ = [
+    "AGAIN_TEXT",
     "APPLY_TEXT",
+    "CHANGED_TEXT",
     "FINISH_TEXT",
     "TITLE",
     "CorrectedReviewPage",
+    "review_stale_warning",
     "review_text",
     "stale_warning",
 ]
@@ -51,6 +62,10 @@ TITLE = "Corrected review"
 APPLY_TEXT = "Apply version"
 #: The text of the control.
 FINISH_TEXT = "Finish review"
+#: The text of the control that sends *calibration evidence changes* (#1840).
+CHANGED_TEXT = "Mark stale"
+#: The text of the control that sends *calculate again* (#1840).
+AGAIN_TEXT = "Calculate again"
 
 _IN_REVIEW = (
     "Review the bleach boundaries, the analysis windows and the traces in corrected E, then "
@@ -58,16 +73,19 @@ _IN_REVIEW = (
 )
 _BEFORE = "The review starts once a correction version is applied (CORRECTED_REVIEW)."
 _APPROVED = "Apply the approved correction version to start the review."
-#: The way back from a stale approved version, in the events of G03 (#1796).
+#: The way back from a stale approved version: the events of G03 and their buttons (#1840).
 _WAY_BACK = (
-    "The way back: apply it, then send calibration evidence changes and calculate again, "
-    "then approve a new version and apply that."
+    f"The way back: apply it, then click {CHANGED_TEXT} and {AGAIN_TEXT} on this page, then "
+    "approve a new version on Factor review and apply that."
 )
 _READY = (
     "The review is finished: corrected analysis is allowed. An edit of a label, a category or "
     "an analysis window returns the project to the review."
 )
-_STALE = "The calibration evidence changed. Calculate the factors again before the review."
+_STALE = (
+    f"The calibration evidence changed. Click {AGAIN_TEXT}, then approve a new version on "
+    "Factor review and apply that before the review."
+)
 
 
 def _snapshot_line(status: ReviewStatus) -> str:
@@ -116,15 +134,41 @@ def stale_warning(marks: Sequence[StaleMark]) -> str | None:
     )
 
 
-class CorrectedReviewPage:
-    """The page: where the review stands, **Apply version** and **Finish review**.
+def review_stale_warning(reason: str | None) -> str | None:
+    """Return the warning for a stale dependency of the review, or ``None`` for none.
 
-    ``apply`` and ``finish`` run when their buttons are clicked; the window passes its
-    [`apply_correction_version`][tether.gui.shell.TetherShell.apply_correction_version] and
-    [`finish_review`][tether.gui.shell.TetherShell.finish_review].
+    ``reason`` is why *finish review* refuses ("factor_version '1' is stale (…)"). The
+    warning says what to click next, the way back of [`stale_warning`][] from its second
+    step (#1840).
+    """
+    if reason is None:
+        return None
+    return (
+        f"A version the review depends on is stale: {reason}. Finish review will refuse it. "
+        f"Click {CHANGED_TEXT}, then {AGAIN_TEXT}, then approve a new version on Factor review "
+        "and apply that."
+    )
+
+
+class CorrectedReviewPage:
+    """The page: where the review stands, and its controls.
+
+    ``apply``, ``finish``, ``changed`` and ``again`` run when their buttons are clicked; the
+    window passes its
+    [`apply_correction_version`][tether.gui.shell.TetherShell.apply_correction_version],
+    [`finish_review`][tether.gui.shell.TetherShell.finish_review],
+    [`calibration_changed`][tether.gui.shell.TetherShell.calibration_changed] and
+    [`calculate_again`][tether.gui.shell.TetherShell.calculate_again].
     """
 
-    def __init__(self, *, apply: Callable[[], object], finish: Callable[[], object]) -> None:
+    def __init__(
+        self,
+        *,
+        apply: Callable[[], object],
+        finish: Callable[[], object],
+        changed: Callable[[], object],
+        again: Callable[[], object],
+    ) -> None:
         from pyqtgraph.Qt import QtWidgets
 
         self._widget = QtWidgets.QWidget()
@@ -156,7 +200,42 @@ class CorrectedReviewPage:
         row.addWidget(self._finish)
         row.addStretch(1)
         layout.addLayout(row)
+        self._changed = self._button(
+            layout,
+            CHANGED_TEXT,
+            "calibration-changed",
+            "Send calibration evidence changes: the review's stale version stops being used",
+            changed,
+        )
+        self._again = self._button(
+            layout,
+            AGAIN_TEXT,
+            "calculate-again",
+            "Send calculate again: return to the factor review for a new version",
+            again,
+        )
         layout.addStretch(1)
+
+    @staticmethod
+    def _button(
+        layout: QtWidgets.QVBoxLayout,
+        text: str,
+        name: str,
+        tip: str,
+        run: Callable[[], object],
+    ) -> QtWidgets.QPushButton:
+        """Add ``text`` on a row of its own, running ``run`` when clicked."""
+        from pyqtgraph.Qt import QtWidgets
+
+        row = QtWidgets.QHBoxLayout()
+        button = QtWidgets.QPushButton(text)
+        button.setObjectName(name)
+        button.setToolTip(tip)
+        button.clicked.connect(lambda _checked=False: run())
+        row.addWidget(button)
+        row.addStretch(1)
+        layout.addLayout(row)
+        return button
 
     @property
     def widget(self) -> QtWidgets.QWidget:
@@ -170,13 +249,23 @@ class CorrectedReviewPage:
 
     @property
     def stale_label(self) -> QtWidgets.QLabel:
-        """The label that holds [`stale_warning`][], hidden while there is none."""
+        """The label that holds the stale warning of `show_stale`, hidden while there is none."""
         return self._warning
 
     @property
     def finish_button(self) -> QtWidgets.QPushButton:
         """**Finish review**; the window's requirement gate owns its enabled state."""
         return self._finish
+
+    @property
+    def changed_button(self) -> QtWidgets.QPushButton:
+        """**Mark stale**; the window's requirement gate owns its enabled state."""
+        return self._changed
+
+    @property
+    def again_button(self) -> QtWidgets.QPushButton:
+        """**Calculate again**; the window's requirement gate owns its enabled state."""
+        return self._again
 
     @property
     def status_label(self) -> QtWidgets.QLabel:
@@ -188,6 +277,10 @@ class CorrectedReviewPage:
         self._label.setText(review_text(status))
 
     def show_stale(self, warning: str | None) -> None:
-        """Show ``warning`` beside **Apply version**, or hide it for ``None``."""
+        """Show ``warning`` below **Apply version**, or hide it for ``None``.
+
+        It is [`stale_warning`][] in CALIBRATION_APPROVED and [`review_stale_warning`][] in
+        CORRECTED_REVIEW.
+        """
         self._warning.setText(warning or "")
         self._warning.setVisible(warning is not None)

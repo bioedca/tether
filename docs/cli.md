@@ -22,6 +22,8 @@ The command line has these subcommands:
 | [`tether run`](#tether-run) | Runs the steps of a recipe file. |
 | [`tether approve`](#tether-approve) | Records that a person approved a step. |
 | [`tether finish-review`](#tether-finish-review) | Finishes the review in corrected E and stores a review snapshot. |
+| [`tether calibration-changed`](#tether-calibration-changed) | Records that the calibration evidence of a stale applied version changed. |
+| [`tether calculate-again`](#tether-calculate-again) | Calculates the correction factors again after the evidence changed. |
 | [`tether save-composition`](#tether-save-composition) | Saves a plot composition of the plot builder to a file. |
 | [`tether open-composition`](#tether-open-composition) | Reads a saved plot composition and names each series that cannot be found. |
 | [`tether hand-off`](#tether-hand-off) | Writes the molecules of a project to an SMD file for the standalone tMAVEN window. |
@@ -1823,6 +1825,71 @@ $ tether finish-review exp.tether --by "A. Curator"
 exp.tether: review snapshot 1 of correction version 1 finished by A. Curator; the correction state is ANALYSIS_READY
 ```
 
+## `tether calibration-changed`
+
+Record that the calibration evidence changed, as **Mark stale** does in the application. The
+command moves the correction state from `CORRECTED_REVIEW` to `CALIBRATION_STALE`. Run it after
+you applied a correction version whose evidence is stale. It is the second step of the way back
+in [Apply corrections](how-to/apply-corrections.md#if-the-panel-warns-that-the-version-has-stale-evidence).
+
+```text
+tether calibration-changed [-h] [--by NAME] project
+```
+
+| Argument | Default | Meaning |
+|---|---|---|
+| `project` | required | The `.tether` project whose calibration evidence changed. |
+| `--by NAME` | your login name | The name of the person who sends the event. The default is the operating-system login name, as for `tether approve`. |
+
+Tether allows the command only while a version that the review depends on is stale. That is
+the case in which `tether finish-review` refuses. Other changes of the evidence send this event by
+themselves. A recipe step cannot name this command, because only a person sends the event.
+
+**Exit codes:**
+
+- `0`: Tether stored the event.
+- `1`: the write failed, for example because the project is locked.
+- `2`: Tether refused before any write. The state is not `CORRECTED_REVIEW`, or no version
+  that the review depends on is stale.
+
+### Example — record the stale evidence
+
+```console
+$ tether calibration-changed exp.tether --by "A. Curator"
+exp.tether: calibration evidence changes sent (factor_version '1' is stale (New trace generation: calibration evidence changes)); the correction state is CALIBRATION_STALE. Next: tether calculate-again
+```
+
+## `tether calculate-again`
+
+Calculate the correction factors again, as **Calculate again** does in the application. The
+command moves the correction state from `CALIBRATION_STALE` to `GAMMA_REVIEW`. Without a confirmed
+bleedthrough factor for each condition, the state becomes `BLEEDTHROUGH_REQUIRED` instead.
+
+```text
+tether calculate-again [-h] [--by NAME] project
+```
+
+| Argument | Default | Meaning |
+|---|---|---|
+| `project` | required | The `.tether` project whose factors are calculated again. |
+| `--by NAME` | your login name | The name of the person who sends the event. The default is the operating-system login name, as for `tether approve`. |
+
+After this command, approve a new correction version and apply it in the application. A recipe
+step cannot name this command, because only a person sends the event.
+
+**Exit codes:**
+
+- `0`: Tether stored the event.
+- `1`: the write failed, for example because the project is locked.
+- `2`: Tether refused before any write. The state is not `CALIBRATION_STALE`.
+
+### Example — calculate the factors again
+
+```console
+$ tether calculate-again exp.tether --by "A. Curator"
+exp.tether: the correction state is GAMMA_REVIEW (confirmed bleedthrough factors: KJG_231027 version 1)
+```
+
 ## `tether save-composition`
 
 Write a plot composition to a file: the plot, the project it reads, the series in drawing order
@@ -2948,6 +3015,8 @@ The table comes from the registry in `tether.services.registry`. A test fails if
 | `tether map show` | `tether.services.maps.MapShowRequest` (version 1) | `tether.services.maps.MapShowResult` | print the record of a map file |
 | `tether approve` | `tether.services.approve.ApproveRequest` (version 1) | `tether.services.approve.ApproveResult` | record that a person approved a step that needs a person |
 | `tether finish-review` | `tether.services.review.FinishReviewRequest` (version 1) | `tether.services.review.FinishReviewResult` | finish the corrected review: store a review snapshot (ANALYSIS_READY) |
+| `tether calibration-changed` | `tether.services.correction_events.CalibrationChangedRequest` (version 1) | `tether.services.correction_events.CalibrationChangedResult` | send calibration evidence changes when the applied correction version is stale |
+| `tether calculate-again` | `tether.services.correction_events.CalculateAgainRequest` (version 1) | `tether.services.correction_events.CalculateAgainResult` | calculate the correction factors again after the evidence changed |
 | `tether save-composition` | `tether.services.compositions.SaveCompositionRequest` (version 1) | `tether.services.compositions.SaveCompositionResult` | save a plot composition of the plot builder to a file (no trace data) |
 | `tether open-composition` | `tether.services.compositions.OpenCompositionRequest` (version 1) | `tether.services.compositions.OpenCompositionResult` | open a saved plot composition and name each series that cannot be found |
 | `tether hand-off` | `tether.services.handoff.HandOffRequest` (version 1) | `tether.services.handoff.HandOffResult` | write the molecules of a .tether project to an SMD file for standalone tMAVEN |
