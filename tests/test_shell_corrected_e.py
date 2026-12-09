@@ -96,7 +96,39 @@ def test_before_the_approval_both_checkboxes_name_the_state(shell, tmp_path) -> 
     for box in (shell.trace_dock.efficiency_checkbox, shell.analysis_section.efficiency_box):
         assert not box.isEnabled()
         assert "GAMMA_REVIEW" in box.toolTip()
+        assert box.toolTip() == box.statusTip() == box.accessibleDescription()
+        assert box.toolTip().startswith("Not available: ")
     assert shell.trace_dock.fret_plot.getAxis("left").labelText == "apparent E"
+
+
+def _assert_says_nothing(box) -> None:
+    """An enabled box keeps no "Not available" text, for the eye or a screen reader (#1771)."""
+    from pyqtgraph.Qt import QtGui
+
+    assert box.isEnabled()
+    assert box.toolTip() == box.statusTip() == box.accessibleDescription() == ""
+    accessible = QtGui.QAccessible.queryAccessibleInterface(box)
+    assert accessible.text(QtGui.QAccessible.Text.Description) == ""
+
+
+def test_once_allowed_both_checkboxes_drop_the_not_available_text(shell, tmp_path) -> None:
+    project = _store(tmp_path, methods=_stamped())
+    assert shell.load_project(project.path) is not None
+    _approve(shell)
+
+    for box in (shell.trace_dock.efficiency_checkbox, shell.analysis_section.efficiency_box):
+        _assert_says_nothing(box)
+
+
+def test_reopening_an_approved_project_keeps_the_checkboxes_silent(shell, tmp_path) -> None:
+    project = _store(tmp_path, methods=_stamped())
+    assert shell.load_project(project.path) is not None
+    _approve(shell)
+    assert shell.close_project()
+
+    assert shell.load_project(project.path) is not None
+    for box in (shell.trace_dock.efficiency_checkbox, shell.analysis_section.efficiency_box):
+        _assert_says_nothing(box)
 
 
 def test_the_approval_allows_corrected_e_and_one_choice_drives_both_views(shell, tmp_path) -> None:

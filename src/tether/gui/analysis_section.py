@@ -574,6 +574,10 @@ class AnalysisSection:
         """
         from tether.gui.requirements import PROJECT_OPEN
 
+        # The gate restores the tooltip the box had when it was installed, so drop the
+        # build-time "Not available" text: an enabled box then says nothing, and the rule
+        # still gives the reason while it is off (#1771).
+        self._efficiency_box.setToolTip("")
         self._efficiency_gate = require(
             self._efficiency_box, PROJECT_OPEN, rule=self._efficiency_rule
         )
