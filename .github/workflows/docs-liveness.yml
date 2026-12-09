@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
 # docs-liveness — checks that the PUBLISHED documentation site is still the mike-versioned
-# MkDocs Material site (issue #325). The required `docs-build` job in ci.yml proves only that
+# site that Zensical builds (issue #325, ADR-0161). The required `docs-build` job in ci.yml proves only that
 # the source builds; for an undetermined window ending 2026-07-30 the Pages source had drifted
 # to the legacy Jekyll builder on main:/docs, every versioned URL 404'd, and every check stayed
 # green. This leg goes red, without a person going looking, when that happens again.

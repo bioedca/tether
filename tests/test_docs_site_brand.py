@@ -18,8 +18,8 @@ heading font and new images, so these tests keep that sentence true:
   image, a stylesheet or a script from another host;
 * the **built** site does the same, page by page. That test reads the folder that
   ``TETHER_BUILT_SITE`` names, and the required ``docs-build`` job sets it after
-  ``mkdocs build --strict``. Without the variable the test skips, because the 3-OS matrix
-  does not install MkDocs. With the variable set, a missing folder fails.
+  ``zensical build --strict``. Without the variable the test skips, because the 3-OS matrix
+  does not install Zensical. With the variable set, a missing folder fails.
 
 The built-site tests read facts, not the exact HTML of one generator (#1546): the icon link
 names the brand favicon, the header logo is the brand logo, each page links the stylesheets of
