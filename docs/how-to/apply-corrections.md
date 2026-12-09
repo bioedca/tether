@@ -289,12 +289,12 @@ it to see why. A molecule added after the approval is not in the version. It sta
 A movie extracted again after the approval changes the evidence that the version froze. The
 panel then shows a warning below **Apply version**. It names the version and what changed.
 
-You can still apply the version, and you must: it is the only way out of CALIBRATION_APPROVED.
+You can still apply the version. Applying is the only way out of CALIBRATION_APPROVED.
 But **Finish review** will refuse it in step 6. The way back has four steps:
 
 1. Apply the stale version.
 2. Send *calibration evidence changes*. The state is then CALIBRATION_STALE.
-3. Send *calculate again*. The state is then GAMMA_REVIEW.
+3. Send *calculate again*. The state is then GAMMA_REVIEW, or BLEEDTHROUGH_REQUIRED without a valid α.
 4. Approve a new version in step 4, and apply it.
 
 Steps 2 and 3 have no button or `tether` command yet.
