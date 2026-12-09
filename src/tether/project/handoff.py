@@ -654,15 +654,34 @@ def _appeared(out: Path) -> FileExistsError:
     )
 
 
+def _keep_mode(written: Path, before: os.stat_result, out: Path) -> None:
+    """Give ``written`` the permission bits of the file at ``out`` that it replaces (#1803).
+
+    The copy is created under the process umask, so without this a replaced ``0660``
+    export would come back ``0644`` under umask ``022``. The bits are set after ``write``,
+    so a read-only file is still edited in its copy. Windows keeps only a read-only flag
+    there, and the copy is left as before. A copy that cannot take the bits is refused.
+    """
+    if os.name == "nt":
+        return
+    try:
+        os.chmod(written, stat.S_IMODE(before.st_mode))
+    except OSError as exc:
+        raise OSError(
+            f"{out} could not keep its permissions in the hand-off ({exc}); it was left as it was"
+        ) from exc
+
+
 def _write_beside(out: Path, before: os.stat_result | None, write: Callable[[Path], None]) -> None:
     """Run ``write`` on a file beside ``out``, then publish it under the name ``out``.
 
     ``before`` is what was at ``out`` when the hand-off started. With nothing there, the
     written file takes the name only while it is still free. With a file there, ``write``
     edits a copy of it, and the name is checked again right before the copy replaces the
-    file: a different or changed file there is refused. The rename swaps the name and does
-    not write into the file that held it, so a file put there in the instant between the
-    check and the rename loses the name but keeps its bytes (#1774).
+    file: a different or changed file there is refused, and the copy takes the file's
+    permission bits (#1803). The rename swaps the name and does not write into the file
+    that held it, so a file put there in the instant between the check and the rename
+    loses the name but keeps its bytes (#1774).
     """
     workdir = Path(tempfile.mkdtemp(prefix=f".{out.name}.", suffix=".tmp", dir=out.parent))
     try:
@@ -674,6 +693,7 @@ def _write_beside(out: Path, before: os.stat_result | None, write: Callable[[Pat
         if before is None:
             _publish_new(written, out)
             return
+        _keep_mode(written, before, out)
         try:
             now = os.lstat(out)
         except FileNotFoundError as exc:

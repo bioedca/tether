@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import os
 import re
+import stat
 from pathlib import Path
 
 import pytest
@@ -596,6 +597,71 @@ def test_hand_off_over_an_earlier_export_keeps_its_other_groups(tmp_path):
     assert read_smd(out).molecule_keys == keys
     with h5py.File(out, "r") as h5:
         assert h5["notes"].attrs["by"] == "tMAVEN"
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["out.hdf5", "p.tether"]
+
+
+@pytest.fixture
+def _umask_022():
+    """Run under umask ``022``, the umask that turned a replaced ``0660`` export ``0644``."""
+    old = os.umask(0o022)
+    try:
+        yield
+    finally:
+        os.umask(old)
+
+
+def test_hand_off_over_an_earlier_export_keeps_its_permissions(tmp_path, _umask_022):
+    """#1803: the replacement takes the replaced file's permission bits, not the umask's."""
+    proj, keys = _build_store(tmp_path / "p.tether", _step_trace(3, 10), _step_trace(3, 10))
+    out = tmp_path / "out.hdf5"
+    hand_off_to_tmaven(proj, [keys[0]], out_path=out)
+    os.chmod(out, 0o660)
+    mode = stat.S_IMODE(os.stat(out).st_mode)  # Windows reports its read-only flag only
+
+    hand_off_to_tmaven(proj, out_path=out)
+    assert read_smd(out).molecule_keys == keys
+    assert stat.S_IMODE(os.stat(out).st_mode) == mode
+    if os.name != "nt":
+        assert mode == 0o660
+
+
+def test_hand_off_to_a_new_file_takes_the_umask(tmp_path, _umask_022):
+    """#1803: a new SMD is created as before, under the process umask."""
+    proj, _ = _build_store(tmp_path / "p.tether", _step_trace(2, 10), _step_trace(2, 10))
+    out = tmp_path / "out.hdf5"
+    hand_off_to_tmaven(proj, out_path=out)
+    expected = 0o666 if os.name == "nt" else 0o644
+    assert stat.S_IMODE(os.stat(out).st_mode) == expected
+
+
+def test_hand_off_refuses_a_replacement_that_cannot_keep_the_permissions(
+    tmp_path, monkeypatch, _umask_022
+):
+    """#1803: where the copy cannot take the bits, the earlier export is left as it was.
+
+    Windows keeps only a read-only flag, which the hand-off leaves alone, so there the
+    replacement goes ahead as before.
+    """
+    import tether.project.handoff as core
+
+    proj, keys = _build_store(tmp_path / "p.tether", _step_trace(3, 10), _step_trace(3, 10))
+    out = tmp_path / "out.hdf5"
+    hand_off_to_tmaven(proj, [keys[0]], out_path=out)
+    os.chmod(out, 0o660)
+    before = out.read_bytes()
+
+    def refuse(*args, **kwargs):
+        raise PermissionError("operation not permitted")
+
+    monkeypatch.setattr(core.os, "chmod", refuse)
+    if os.name == "nt":
+        hand_off_to_tmaven(proj, out_path=out)
+        assert read_smd(out).molecule_keys == keys
+    else:
+        with pytest.raises(OSError, match="could not keep its permissions.*left as it was"):
+            hand_off_to_tmaven(proj, out_path=out)
+        assert out.read_bytes() == before
+        assert stat.S_IMODE(os.stat(out).st_mode) == 0o660
     assert sorted(p.name for p in tmp_path.iterdir()) == ["out.hdf5", "p.tether"]
 
 
