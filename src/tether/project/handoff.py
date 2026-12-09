@@ -672,6 +672,21 @@ def _keep_mode(written: Path, before: os.stat_result, out: Path) -> None:
         ) from exc
 
 
+_WORKDIR_NAME_CHARS = 32
+"""How many characters of the output's name the temporary folder's name keeps (#1804)."""
+
+
+def _workdir_prefix(out: Path) -> str:
+    """The temporary folder's name prefix: a dot and the start of ``out``'s name.
+
+    The prefix keeps at most ``_WORKDIR_NAME_CHARS`` characters of the name, so the
+    folder's name stays within the 255-byte limit of one path component whatever the
+    length of the output's name. With ``mkdtemp``'s 8 random characters and the
+    ``.tmp`` suffix, it is at most 142 bytes in UTF-8 and 78 units in UTF-16.
+    """
+    return f".{out.name[:_WORKDIR_NAME_CHARS]}."
+
+
 def _write_beside(out: Path, before: os.stat_result | None, write: Callable[[Path], None]) -> None:
     """Run ``write`` on a file beside ``out``, then publish it under the name ``out``.
 
@@ -683,7 +698,7 @@ def _write_beside(out: Path, before: os.stat_result | None, write: Callable[[Pat
     that held it, so a file put there in the instant between the check and the rename
     loses the name but keeps its bytes (#1774).
     """
-    workdir = Path(tempfile.mkdtemp(prefix=f".{out.name}.", suffix=".tmp", dir=out.parent))
+    workdir = Path(tempfile.mkdtemp(prefix=_workdir_prefix(out), suffix=".tmp", dir=out.parent))
     try:
         written = workdir / out.name
         if before is not None:

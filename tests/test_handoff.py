@@ -665,6 +665,56 @@ def test_hand_off_refuses_a_replacement_that_cannot_keep_the_permissions(
     assert sorted(p.name for p in tmp_path.iterdir()) == ["out.hdf5", "p.tether"]
 
 
+def _beside_long_names(tmp_path: Path) -> Path:
+    """``tmp_path``, spelled so that Windows takes a path over 260 characters there.
+
+    The extended-length prefix lifts Windows' whole-path limit whatever the registry
+    says; the 255-unit limit of one component, the one under test, still holds.
+    """
+    if os.name == "nt":
+        return Path("\\\\?\\" + str(tmp_path.resolve()))
+    return tmp_path
+
+
+def test_hand_off_to_a_250_byte_name(tmp_path):
+    """#1804: an output name near the component limit hands off, as before #1774."""
+    proj, keys = _build_store(tmp_path / "p.tether", _step_trace(3, 10), _step_trace(3, 10))
+    name = "a" * 245 + ".hdf5"
+    assert len(name.encode()) == 250
+    out = _beside_long_names(tmp_path) / name
+
+    hand_off_to_tmaven(proj, [keys[0]], out_path=out)  # a new file
+    assert read_smd(out).molecule_keys == [keys[0]]
+    hand_off_to_tmaven(proj, out_path=out)  # over the earlier export
+    assert read_smd(out).molecule_keys == keys
+    assert sorted(p.name for p in tmp_path.iterdir()) == sorted([name, "p.tether"])
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["a" * 250, "a" * 245 + ".hdf5", "\U0001d6fc" * 61 + ".hdf5", "x.hdf5"],
+    ids=["ascii-250", "ascii-hdf5-250", "four-byte-249", "short"],
+)
+def test_hand_off_temporary_folder_name_is_bounded(tmp_path, name):
+    """#1804: the temporary folder's name has a bound of its own, under 255 bytes."""
+    from tether.project.handoff import _write_beside
+
+    out = _beside_long_names(tmp_path) / name
+    seen = []
+
+    def write(written: Path) -> None:
+        seen.append(written.parent.name)
+        written.write_bytes(b"smd")
+
+    _write_beside(out, None, write)
+    (folder,) = seen
+    assert len(folder.encode("utf-8")) <= 142
+    assert len(folder.encode("utf-16-le")) // 2 <= 78
+    assert folder.startswith("." + name[:32] + ".") and folder.endswith(".tmp")
+    assert out.read_bytes() == b"smd"
+    assert [p.name for p in tmp_path.iterdir()] == [name]
+
+
 # --------------------------------------------------------------------------- #
 # return leg — matching
 # --------------------------------------------------------------------------- #
