@@ -446,3 +446,12 @@ def test_the_corrections_guide_gives_the_application_first() -> None:
     for action in ("**Load a donor-only sample…**", "**Enter α and γ…**", "**Keep apparent E**"):
         assert action in text, action
     assert "### What an apparent-E result can and cannot be used for" in text
+
+
+def test_the_readme_round_trip_link_still_lands() -> None:
+    """The README links the old round-trip heading; an explicit anchor keeps it (#604)."""
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    old = "go-between-a-trace-and-its-movie-spot"
+    assert f"curate-traces.md#{old}" in readme
+    text = _text("curate-traces.md")
+    assert f'<a id="{old}"></a>\n\n### Go from a trace to its spot' in text

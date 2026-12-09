@@ -155,6 +155,8 @@ When no molecule is undecided, the status bar reads `No undecided molecule is le
 The box and **Next undecided molecule** need extracted traces. Until the project has them,
 both are off and their tooltip names the step to do first.
 
+<a id="go-between-a-trace-and-its-movie-spot"></a>
+
 ### Go from a trace to its spot
 
 The **Movie** panel follows the list. When you select a molecule, the panel shows the
