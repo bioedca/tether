@@ -672,3 +672,173 @@ def test_missing_labels_group_raises(tmp_path) -> None:
 
     with pytest.raises(KeyError, match="no /labels group"):
         merge_labels(owner, split)
+
+
+# --- a merge after the review is finished returns it to review (#1820) --------------------------
+
+
+def _put_in(path: Path, state: str) -> None:
+    """Store one transition into ``state`` (ANALYSIS_READY or CORRECTED_REVIEW) as a pass would."""
+    from datetime import UTC, datetime
+
+    from tether.project import correction_states as cs
+
+    source, event = {
+        "ANALYSIS_READY": ("CORRECTED_REVIEW", "FINISH_REVIEW"),
+        "CORRECTED_REVIEW": ("CALIBRATION_APPROVED", "APPLY_CORRECTION"),
+    }[state]
+    row = {
+        "scope": cs.PROJECT_SCOPE,
+        "from_state": cs.CorrectionState[source].value,
+        "event": cs.CorrectionEvent[event].value,
+        "to_state": cs.CorrectionState[state].value,
+        "by": "person",
+        "actor": "reviewer",
+        "detail": "{}",
+        "timestamp": datetime.now(UTC).isoformat(timespec="microseconds"),
+        "app_version": "test",
+    }
+    with h5py.File(path, "r+") as f:
+        cs._append_open(f, row)
+
+
+def test_an_adopting_merge_in_analysis_ready_returns_to_review(tmp_path, monkeypatch) -> None:
+    from tether.project import correction_states as cs
+    from tether.project import labels
+
+    monkeypatch.setattr(labels, "default_labeler", lambda: "alice")
+    owner = tmp_path / "owner.tether"
+    split = tmp_path / "split.tether"
+    okeys = _store(owner, n=3)
+    _store(split, n=3)
+    accept(split, okeys[1], labeler="bob")
+    _put_in(owner, "ANALYSIS_READY")
+    n = len(cs.read_correction_transitions(owner))
+    seen: dict[str, int] = {}
+    real_edited = cs.curation_edited_in
+
+    def _edited(f, **kwargs):
+        # The transition is stored before the label is adopted or the audit row appended.
+        seen["label"] = int(f["molecules"]["table"]["curation_label"][1])
+        seen["rows"] = int(f["labels"]["table"].shape[0])
+        return real_edited(f, **kwargs)
+
+    monkeypatch.setattr(cs, "curation_edited_in", _edited)
+    report = merge_labels(owner, split)
+
+    assert report.adopted == (okeys[1],)
+    assert curation_labels(owner)[okeys[1]] == _ACCEPT
+    assert seen == {"label": _UNCURATED, "rows": 0}
+    rows = cs.read_correction_transitions(owner)
+    assert len(rows) == n + 1
+    last = rows[-1]
+    assert (last.from_state, last.event, last.to_state) == (
+        cs.CorrectionState.ANALYSIS_READY,
+        cs.CorrectionEvent.EDIT_WINDOWS_OR_CURATION,
+        cs.CorrectionState.CORRECTED_REVIEW,
+    )
+    assert last.actor == cs.Actor.person("alice")
+    assert "split.tether" in str(last.detail["note"])
+    assert cs.read_correction_state(owner).state is cs.CorrectionState.CORRECTED_REVIEW
+
+
+def test_a_merge_that_adopts_nothing_leaves_the_review_finished(tmp_path) -> None:
+    from tether.project import correction_states as cs
+
+    owner = tmp_path / "owner.tether"
+    split = tmp_path / "split.tether"
+    okeys = _store(owner, n=3)
+    _store(split, n=3)
+    accept(owner, okeys[0], labeler="alice")
+    reject(owner, okeys[1], labeler="alice")
+    accept(split, okeys[0], labeler="bob")  # agrees
+    accept(split, okeys[1], labeler="bob")  # conflicts, never adopted
+    _put_in(owner, "ANALYSIS_READY")
+    n = len(cs.read_correction_transitions(owner))
+
+    report = merge_labels(owner, split)
+
+    assert report.appended == 2
+    assert report.adopted == ()
+    assert report.n_conflicts == 1
+    assert len(cs.read_correction_transitions(owner)) == n
+    assert cs.read_correction_state(owner).state is cs.CorrectionState.ANALYSIS_READY
+
+
+@pytest.mark.parametrize("state", [None, "CORRECTED_REVIEW"])
+def test_an_adopting_merge_outside_analysis_ready_appends_no_transition(tmp_path, state) -> None:
+    from tether.project import correction_states as cs
+
+    owner = tmp_path / "owner.tether"
+    split = tmp_path / "split.tether"
+    okeys = _store(owner, n=3)
+    _store(split, n=3)
+    reject(split, okeys[2], labeler="bob")
+    if state is not None:
+        _put_in(owner, state)
+    n = len(cs.read_correction_transitions(owner))
+
+    assert merge_labels(owner, split).adopted == (okeys[2],)
+    assert len(cs.read_correction_transitions(owner)) == n
+
+
+def test_a_failed_transition_adopts_no_label(tmp_path, monkeypatch) -> None:
+    from tether.project import correction_states as cs
+
+    owner = tmp_path / "owner.tether"
+    split = tmp_path / "split.tether"
+    okeys = _store(owner, n=3)
+    _store(split, n=3)
+    accept(split, okeys[1], labeler="bob")
+    _put_in(owner, "ANALYSIS_READY")
+
+    def _fail(f, **kwargs):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(cs, "curation_edited_in", _fail)
+    with pytest.raises(OSError, match="disk full"):
+        merge_labels(owner, split)
+    assert curation_labels(owner)[okeys[1]] == _UNCURATED
+    assert _n_rows(owner) == 0
+    assert cs.read_correction_state(owner).state is cs.CorrectionState.ANALYSIS_READY
+
+
+def test_the_merge_takes_the_transition_lock(tmp_path, monkeypatch) -> None:
+    from tether.project import correction_states as cs
+
+    owner = tmp_path / "owner.tether"
+    split = tmp_path / "split.tether"
+    okeys = _store(owner, n=3)
+    _store(split, n=3)
+    accept(split, okeys[1], labeler="bob")
+    _put_in(owner, "ANALYSIS_READY")
+    taken: list[Path] = []
+    held: list[bool] = []
+    real_lock = cs._transition_lock
+
+    class _Recording:
+        def __init__(self, path):
+            self.path, self.lock, self.inside = Path(path), real_lock(path), False
+
+        def __enter__(self):
+            self.lock.__enter__()
+            taken.append(self.path)
+            self.inside = True
+            _Recording.current = self
+
+        def __exit__(self, *exc):
+            self.inside = False
+            self.lock.__exit__(*exc)
+
+    real_edited = cs.curation_edited_in
+
+    def _edited(f, **kwargs):
+        held.append(_Recording.current.inside)
+        return real_edited(f, **kwargs)
+
+    monkeypatch.setattr(cs, "_transition_lock", _Recording)
+    monkeypatch.setattr(cs, "curation_edited_in", _edited)
+    merge_labels(owner, split, recompute_weights=False)
+
+    assert taken == [owner]
+    assert held == [True]
