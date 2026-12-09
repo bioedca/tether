@@ -21,6 +21,7 @@ The command line has these subcommands:
 | [`tether map show`](#tether-map-show) | Prints the record of a map file. |
 | [`tether run`](#tether-run) | Runs the steps of a recipe file. |
 | [`tether approve`](#tether-approve) | Records that a person approved a step. |
+| [`tether finish-review`](#tether-finish-review) | Finishes the review in corrected E and stores a review snapshot. |
 | [`tether save-composition`](#tether-save-composition) | Saves a plot composition of the plot builder to a file. |
 | [`tether open-composition`](#tether-open-composition) | Reads a saved plot composition and names each series that cannot be found. |
 | [`tether hand-off`](#tether-hand-off) | Writes the molecules of a project to an SMD file for the standalone tMAVEN window. |
@@ -1685,6 +1686,7 @@ make a recipe not valid:
 - a policy with a missing value,
 - a **publish step**. A recipe can make and upload a deposit draft, but it can never publish.
 - an `approve` step. A recipe approves only with a policy.
+- a `finish-review` step with no `policy` field. The field holds the text of the rule.
 - a field that names an account secret.
 
 **A recipe from a later version of Tether.** A request holds every field, even a field that holds
@@ -1782,6 +1784,44 @@ exp.tether: gamma.approve for 'KJG_231027' approved by A. Curator
 
 When `tether run` stopped at this step, a second line follows. It names the first 12 characters
 of the SHA-256 of the recipe and tells you to continue with `--resume`.
+
+## `tether finish-review`
+
+Finish the review of a project in corrected E, as **Finish review** does in the application. The
+command stores a review snapshot and moves the correction state from `CORRECTED_REVIEW` to
+`ANALYSIS_READY`.
+
+```text
+tether finish-review [-h] [--by NAME] project
+```
+
+| Argument | Default | Meaning |
+|---|---|---|
+| `project` | required | The `.tether` project whose review is finished. |
+| `--by NAME` | your login name | The name of the person who finished. The default is the operating-system login name, as for `tether approve`. |
+
+The snapshot is one row of `/settings/review_snapshots`. It holds the applied correction
+version, and who finished and when. It also holds one SHA-256 for each of three sets: the labels,
+the analysis windows and the bleach boundaries. A recipe step must give the field `policy` in
+place of `by`. The snapshot then records that rule, not a person.
+
+A later edit of a label, a category or an analysis window returns the project to
+`CORRECTED_REVIEW`. The snapshot stays stored, and you finish the review again.
+
+**Exit codes:**
+
+- `0`: Tether stored the snapshot.
+- `1`: the write failed, for example because the project is locked.
+- `2`: Tether refused before any write. The message says what is missing. The state is not
+  `CORRECTED_REVIEW`, no correction version is applied, or a version the review depends on is
+  stale. A correction pass run after the version was applied also refuses: apply a version again.
+
+### Example — finish the review
+
+```console
+$ tether finish-review exp.tether --by "A. Curator"
+exp.tether: review snapshot 1 of correction version 1 finished by A. Curator; the correction state is ANALYSIS_READY
+```
 
 ## `tether save-composition`
 
@@ -2887,12 +2927,8 @@ apparent E to corrected E.
 
 ## Service commands
 
-`tether extract`, `tether reextract`, `tether batch`, `tether import`, `tether idealize`,
-`tether map create`, `tether map check` and `tether map show` are each the command-line route
-of one *service command*
-([ADR-0100](adr/0100-service-commands-are-the-one-way-to-run-an-action.md)). So are
-`tether approve`, `tether save-composition`, `tether open-composition`, `tether hand-off`,
-`tether return-leg`, `tether deeplasi-import` and `tether label reject`. A service command
+Each command of the table below is the command-line route of one *service command*
+([ADR-0100](adr/0100-service-commands-are-the-one-way-to-run-an-action.md)). A service command
 is the one implementation of an action ([why](#why-the-command-line-runs-service-commands)). The
 command line only reads your options into the *request* of the command, runs the command and
 prints the result.
@@ -2911,6 +2947,7 @@ The table comes from the registry in `tether.services.registry`. A test fails if
 | `tether map check` | `tether.services.maps.MapCheckRequest` (version 1) | `tether.services.maps.MapCheckResult` | check whether a map file may register a movie (the reuse check) |
 | `tether map show` | `tether.services.maps.MapShowRequest` (version 1) | `tether.services.maps.MapShowResult` | print the record of a map file |
 | `tether approve` | `tether.services.approve.ApproveRequest` (version 1) | `tether.services.approve.ApproveResult` | record that a person approved a step that needs a person |
+| `tether finish-review` | `tether.services.review.FinishReviewRequest` (version 1) | `tether.services.review.FinishReviewResult` | finish the corrected review: store a review snapshot (ANALYSIS_READY) |
 | `tether save-composition` | `tether.services.compositions.SaveCompositionRequest` (version 1) | `tether.services.compositions.SaveCompositionResult` | save a plot composition of the plot builder to a file (no trace data) |
 | `tether open-composition` | `tether.services.compositions.OpenCompositionRequest` (version 1) | `tether.services.compositions.OpenCompositionResult` | open a saved plot composition and name each series that cannot be found |
 | `tether hand-off` | `tether.services.handoff.HandOffRequest` (version 1) | `tether.services.handoff.HandOffResult` | write the molecules of a .tether project to an SMD file for standalone tMAVEN |

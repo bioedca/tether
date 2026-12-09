@@ -213,6 +213,7 @@ Tether rejects a file that is missing one as not a project. Do not assume that a
 | `/settings/approvals` | absent | `record_approval` (`src/tether/project/approvals.py`), which `tether approve` and a recipe policy call |
 | `/settings/leakage_factors` | absent | `set_leakage_factor` / `confirm_leakage_factor` (`src/tether/project/leakage_factors.py`), and `rekey_condition` (`src/tether/project/conditions.py`) for a re-key's destination |
 | `/settings/correction_versions` | absent | `approve_correction_version` (`src/tether/project/correction_versions.py`) |
+| `/settings/review_snapshots` | absent | `finish_review` (`src/tether/project/review_snapshots.py`), which **Finish review** and `tether finish-review` call |
 | `/models/<condition_id>` | no | `record_model_reference` (`src/tether/project/model_artifact.py`) |
 
 **Notes**
@@ -1131,10 +1132,10 @@ have no coordinates.
 ## `/settings` — provenance of each pipeline stage
 
 Empty until a stage runs. Every child is a **group carrying scalar attributes and no datasets**,
-with twelve exceptions. `condition_audit`, `molecule_audit`, `lock_takeovers`, `jobs`,
+with thirteen exceptions. `condition_audit`, `molecule_audit`, `lock_takeovers`, `jobs`,
 `recorded_inputs`, `stale_marks`, `correction_transitions`, `gamma_contributors`,
-`gamma_contributor_decisions`, `approvals`, `leakage_factors` and `correction_versions` are
-datasets.
+`gamma_contributor_decisions`, `approvals`, `leakage_factors`, `correction_versions` and
+`review_snapshots` are datasets.
 
 | Child | Written by | Lifecycle |
 |---|---|---|
@@ -1155,6 +1156,7 @@ datasets.
 | `gamma_contributor_decisions` | `tether.project.gamma_contributors` | A **dataset**: the append-only exclusions and inclusions of γ contributors by a person or a recipe policy, created when it is first needed. |
 | `leakage_factors` | `tether.project.leakage_factors` | A **dataset**: the append-only versions of the bleedthrough factor α of each condition and their confirmations, created when it is first needed. |
 | `correction_versions` | `tether.project.correction_versions` | A **dataset**: the append-only frozen correction versions, one for each approval of the factors, created when it is first needed. |
+| `review_snapshots` | `tether.project.review_snapshots` | A **dataset**: the append-only review snapshots, one for each finished review, created when it is first needed ([review snapshots](#review-snapshots)). |
 
 **Notes**
 
@@ -1345,13 +1347,15 @@ field is a UTF-8 string:
 
 **Notes**
 
-1. The keys are `alpha`, `gamma`, `source`, `factor_version`, `correction_version`, and the
-   `guard` and `action` of the edge. The first row of a project that already held factors also
+1. The keys are `alpha`, `gamma`, `source`, `factor_version`, `correction_version`,
+   `review_snapshot`, `note`, and the `guard` and `action` of the edge. The first row of a project that already held factors also
    has `start_proposal`. When `approve_correction_version` and `apply_correction_version` send
    them, the `factor_version` of `approve` and the `correction_version` of
    `apply correction version` hold the number of a stored
    [correction version](#correction-versions). A transition sent another way, such as one from
-   before that version API, can hold a number that no stored version has.
+   before that version API, can hold a number that no stored version has. The
+   `review_snapshot` of `finish review` names the number of a stored
+   [review snapshot](#review-snapshots).
 
 A scope with no row is in its start state: `APPARENT_REVIEW`, or `GAMMA_REVIEW` when
 `/settings/leakage`, `/settings/gamma` or `/settings/correction` exists. Such a project never
@@ -1612,6 +1616,46 @@ A read checks both SHA-256 values.
   `factor_version` in `/settings/recorded_inputs`. Applying records the generations and the
   factor version as inputs of `correction_version`. So the next version supersedes the stale
   marks of the one it replaces.
+
+### Review snapshots
+
+`/settings/review_snapshots` holds one row for each finished review
+([#931](https://github.com/bioedca/tether/issues/931)). In `CORRECTED_REVIEW` a person reviews
+the bleach boundaries, the analysis windows and the traces in corrected E. *Finish review* then
+stores a snapshot and sends `finish review` to `ANALYSIS_READY`, with the number of the snapshot
+as its `review_snapshot`. The rows are append-only:
+
+| Field | Type | Shape | Unit | Empty value | Meaning |
+|---|---|---|---|---|---|
+| `snapshot` | `i8` | scalar | — | — | The snapshot: 1, 2, … |
+| `scope` | `str:utf-8` | scalar | — | — | The calibration scope, `project`. |
+| `snapshot_sha256` | `str:utf-8` | scalar | — | — | The SHA-256 of the correction version and the three versions below (note 1). |
+| `correction_version` | `i8` | scalar | — | — | The [correction version](#correction-versions) that is applied. |
+| `labels_sha256` | `str:utf-8` | scalar | — | — | The version of the label set: the `curation_label` and `category` of each molecule. |
+| `windows_sha256` | `str:utf-8` | scalar | — | — | The version of the `analysis_window` of each molecule. |
+| `boundaries_sha256` | `str:utf-8` | scalar | — | — | The version of the `bleach_frames` of each molecule. |
+| `n_molecules` | `i8` | scalar | — | — | The number of `/molecules` rows. |
+| `by` | `str:utf-8` | scalar | — | — | `person` or `policy`. |
+| `actor` | `str:utf-8` | scalar | — | — | The person's name, or the policy text of the recipe. |
+| `timestamp` | `str:utf-8` | scalar | — | — | When the review was finished (ISO-8601 UTC). |
+| `app_version` | `str:utf-8` | scalar | — | — | The writing Tether version. |
+
+**Notes**
+
+1. Each version is the SHA-256 of a JSON list with one entry for each `/molecules` row, in the
+   order of `molecule_id`. `snapshot_sha256` is the SHA-256 of a JSON object of the four values.
+   Each JSON text has sorted keys and no spaces.
+
+- **When it is refused.** The review is finished only in `CORRECTED_REVIEW`, after a correction
+  version is applied. It is refused while the approved factor version or the applied correction
+  version has a stale mark. Nothing is written then.
+- **The snapshot in force.** It is the snapshot that the last `finish review` names, while the
+  project is in `ANALYSIS_READY`. A change of a curation label, a category or an analysis window
+  in `ANALYSIS_READY` first sends `edit analysis windows or curation` back to
+  `CORRECTED_REVIEW`. No snapshot is in force then, and the old one stays stored.
+- **The order of the writes.** The snapshot row is written first and the transition second.
+  A failed transition leaves a snapshot that no transition names, and it is never in force.
+- **Names.** A subset export with `curator_alias` aliases the `actor` of a person.
 
 ## `/idealization` — one subgroup per fitted model
 

@@ -10,8 +10,8 @@ Each step is the text form of one service request, and may carry a ``policy`` fo
 approval step that its command reaches (ADR-0102 §3). [`read_recipe`][] checks the whole
 file before anything runs: the format and version, each request, each policy (a policy
 states every value, so it has no hidden default), no publish step (card B3), no step that
-approves for a person, and no field that holds an account secret. A relative path in a
-step is read from the folder of the recipe file.
+approves or finishes a review for a person, and no field that holds an account secret. A
+relative path in a step is read from the folder of the recipe file.
 
 [`run_recipe`][] runs the steps in order, each through its service command and each as a
 stored job (ADR-0126) in the project the step writes. The job's one part names the recipe
@@ -354,6 +354,12 @@ def _check_step(number: int, data: Any, folder: Path, policy_source: str | None)
         request = request_from_mapping(request_data, entry.request_type)
     except RequestError as exc:
         raise RecipeError(f"{where}: {exc}") from exc
+    if name == "finish-review" and getattr(request, "policy", None) is None:
+        # ADR-0102 §4: a recipe records its rule, never a person who did not finish (#931).
+        raise RecipeError(
+            f"{where}: a recipe cannot finish a review for a person; give the step's "
+            "'policy' field the text of the rule it follows"
+        )
     policy = None
     if "policy" in data:
         try:
