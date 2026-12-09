@@ -248,7 +248,13 @@ def test_the_warning_text_needs_no_qt_and_names_the_way_back() -> None:
     assert "approve a new version" in text
 
 
-def test_apply_applies_the_approved_version(shell, tmp_path) -> None:
+def _wait(shell, qtbot) -> None:
+    qtbot.waitUntil(lambda: not shell.is_idealizing, timeout=20_000)
+
+
+def test_apply_applies_the_approved_version(shell, qtbot, tmp_path) -> None:
+    """The apply publishes a new project file, and the window's claim moves to it (#1796)."""
+    from tether.gui import shell as shell_mod
     from tether.gui.corrected_review import APPLY_TEXT
 
     path = _approved(tmp_path, stale=False)
@@ -260,15 +266,24 @@ def test_apply_applies_the_approved_version(shell, tmp_path) -> None:
     assert page.stale_label.isHidden()
     assert "CALIBRATION_APPROVED" in page.status_label.text()
 
+    before = shell_mod._project_owner_key(path)
     assert shell.apply_correction_version(), shell.messages.latest.text
+    _wait(shell, qtbot)
     assert _state(path) == "CORRECTED_REVIEW"
     assert "Correction version 1 applied to 12 molecules" in shell.messages.latest.text
+    after = shell_mod._project_owner_key(path)
+    assert after != before
+    assert shell._claimed_project_key == after
+    # The gates read the project again once the write settles.
+    qtbot.waitUntil(lambda: "CORRECTED_REVIEW" in button.toolTip(), timeout=5_000)
     assert not button.isEnabled()
     assert "CORRECTED_REVIEW" in button.toolTip()
     assert page.finish_button.isEnabled(), page.finish_button.toolTip()
 
 
-def test_a_stale_approved_version_warns_beside_apply_and_stays_applicable(shell, tmp_path) -> None:
+def test_a_stale_approved_version_warns_beside_apply_and_stays_applicable(
+    shell, qtbot, tmp_path
+) -> None:
     path = _approved(tmp_path, stale=True)
     assert shell.load_project(path) is not None
     page = shell.review_page
@@ -279,9 +294,11 @@ def test_a_stale_approved_version_warns_beside_apply_and_stays_applicable(shell,
     assert "The way back: apply it" in warning
 
     assert shell.apply_correction_version(), shell.messages.latest.text
+    _wait(shell, qtbot)
     assert "Finish review will refuse it" in shell.messages.latest.text
     assert _state(path) == "CORRECTED_REVIEW"
-    assert page.stale_label.isHidden()  # the warning belongs to CALIBRATION_APPROVED
+    # The warning belongs to CALIBRATION_APPROVED; the page reads again once the write settles.
+    qtbot.waitUntil(page.stale_label.isHidden, timeout=5_000)
     assert not page.finish_button.isEnabled()
     assert "factor_version" in page.finish_button.toolTip()
 

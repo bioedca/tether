@@ -2055,17 +2055,18 @@ class TetherShell:
         return None if refusal is None else f"Not available: {refusal}."
 
     def apply_correction_version(self) -> bool:
-        """Apply the approved correction version; return whether it was applied.
+        """Apply the approved correction version; return whether the apply started.
 
         It is [`apply_correction`][tether.services.correction_versions.apply_correction] by
         the curator ([`curator_name`][]), under the session lock: each molecule takes the
         α and γ the version froze and the project goes to CORRECTED_REVIEW (G03 *apply
-        correction version*, #929). It runs here, as **Finish review** does. A refusal is
-        a status message and writes nothing. A stale approved version is applied all the
-        same, as G03 allows; the status says that *finish review* will refuse it (#1796).
+        correction version*, #929). The apply publishes a replacement of the project file,
+        so it runs as [`run_correction_write`][] runs a background write: the window's claim
+        of the project moves to the new file. A refusal is a status message and writes
+        nothing. A stale approved version is applied all the same, as G03 allows; the
+        status says that *finish review* will refuse it (#1796).
         """
         from tether.gui.messages import Level
-        from tether.services.base import ServiceError
         from tether.services.correction_versions import (
             apply_correction,
             approved_version_stale_marks,
@@ -2074,40 +2075,29 @@ class TetherShell:
         if self._curation_project is not None:
             self._refresh_project_lock()
         reason = self._apply_version_unavailable()
-        project = self._curation_project
-        nonce = None
-        if reason is None and project is not None:
-            try:
-                nonce = project._assert_held_lock()
-            except Exception:  # noqa: BLE001 - fail closed: any doubt about ownership refuses
-                self._refresh_project_lock()
-                reason = self._curation_read_only_reason or "the session lock is not held"
-        if reason is not None or project is None:
+        if reason is not None:
             self._status(f"Apply correction version unavailable: {reason}")
             return False
+        curator = self.curator_name
 
-        def guard() -> None:
-            project._assert_held_lock(expected_nonce=nonce)
+        def work(project: Project, guard: Callable[[], None]) -> Any:
+            applied = apply_correction(project, by=curator, write_guard=guard)
+            try:
+                stale = bool(approved_version_stale_marks(project.path))
+            except Exception:  # noqa: BLE001 - the apply is done; an unread mark adds no note
+                stale = False
+            return applied, stale
 
-        try:
-            applied = apply_correction(project, by=self.curator_name, write_guard=guard)
-        except ServiceError as exc:
-            self._refresh_project_lock()
-            self._status(f"Apply correction version failed: {exc}", Level.ERROR)
-            self.refresh_readiness()
-            return False
-        try:
-            stale = approved_version_stale_marks(project.path)
-        except Exception:  # noqa: BLE001 - the apply is done; an unread mark adds no note
-            stale = ()
-        self.refresh_readiness()
-        note = "; its evidence is stale, so Finish review will refuse it" if stale else ""
-        self._status(
-            f"Correction version {applied.version} applied to {applied.n_corrected} "
-            f"molecules; the project is CORRECTED_REVIEW{note}",
-            Level.WARNING if stale else Level.INFO,
-        )
-        return True
+        def done(result: Any) -> None:
+            applied, stale = result
+            note = "; its evidence is stale, so Finish review will refuse it" if stale else ""
+            self._status(
+                f"Correction version {applied.version} applied to {applied.n_corrected} "
+                f"molecules; the project is CORRECTED_REVIEW{note}",
+                Level.WARNING if stale else Level.INFO,
+            )
+
+        return self.run_correction_write("Apply correction version", work, done)
 
     def finish_review(self) -> bool:
         """Finish the review of the open project; return whether the snapshot was stored.
