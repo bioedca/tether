@@ -121,6 +121,61 @@ Four sections of the home page of today stay below the citation:
 
 The list "Where to go next" goes away.
 
+## Search panel
+
+The search panel is the search of Zensical. This section records what that search can do in
+Zensical 0.1.4 with zensical-ui 0.0.44, the versions in `requirements-docs.txt`. The search of
+Zensical 0.1.6 with zensical-ui 0.0.45 has the same settings and the same search script.
+
+### How the search sorts the results
+
+Each heading of a page is one result. The API reference gives 6,053 of the 8,303 results of the
+index. The search compares two results in this sequence:
+
+1. The field that has the search word. A title counts most, then the navigation path, then the
+   text.
+2. The number of search words that are near each other in the result.
+3. The position of the word in the field. A field that starts with the word comes first.
+4. The number of matches.
+5. The order of the index. The index has the pages of the top folder first, then each folder in
+   alphabetical order, so `api/` comes before `how-to/`.
+
+The name of an API object often starts with the search word, as `GammaSummary` does. The title of
+a guide often has the word near its end, as "Correct a dataset for leakage (α) and gamma (γ)"
+does. Thus the API objects come first.
+
+### What you can set
+
+| Setting | What it does | Effect on the order |
+|---|---|---|
+| `enabled` of the `search` plugin | Turns the search on or off. | None. |
+| `separator` of the `search` plugin | Sets the characters that split the text into words. | Small. |
+| `search.exclude` in the front matter | Removes the page from the search. | Large, because it removes pages. |
+| `{ data-search-exclude }` after a heading | Removes the section from the search. | Large, because it removes sections. |
+| `tags` in the front matter | Gives the page a tag. The search panel shows a filter for each tag. | None. A reader who selects a tag sees only the pages with that tag. |
+
+The search takes its language from `theme.language`. Zensical ignores the other options of the
+MkDocs search plugin, such as `lang`, `pipeline` and `fields`. Zensical has no setting that gives
+a page more weight in the order.
+
+### Trial of the settings
+
+A trial on 2026-12-08 searched for five words on a build of `main`. The table gives the position of
+the first result from a guide. A guide is a how-to guide, the tutorial or the install page.
+
+| Word | Default settings | `_` removed from `separator` | API reference excluded | Tag "Guide" selected |
+|---|---|---|---|---|
+| gamma | 51 of 218 | 48 of 208 | 6 of 113 | 1 of 17 |
+| leakage | 28 of 199 | 20 of 190 | 11 of 138 | 1 of 14 |
+| extract | 1 of 728 | 1 of 714 | 1 of 453 | 1 of 32 |
+| install | 2 of 356 | 2 of 353 | 2 of 255 | 1 of 30 |
+| export | 2 of 409 | 2 of 399 | 2 of 286 | 1 of 32 |
+
+No setting puts the guides first and keeps each page in the search. The site keeps the default
+settings. On 2026-12-08 the maintainer chose to tag the guides with "Guide", so that a reader can
+filter the search to them. [Issue #1831](https://github.com/bioedca/tether/issues/1831) adds the
+tags.
+
 ## Videos
 
 - **Video block:** the player of the browser is on a tile. Below it are the title, the duration
