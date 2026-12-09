@@ -79,8 +79,8 @@ When you add a term, add it to the term list and to the [glossary](../glossary.m
 - Put a warning before the step that it protects.
 - Start the warning with the instruction. Then give the reason.
 
-For example: "Run `mkdocs build --strict` before you push. The `docs-build` check fails on each
-warning."
+For example: "Run `python scripts/docs_prebuild.py --build` before you push. The `docs-build`
+check fails on each warning."
 
 ## Rule 8. Page shape
 

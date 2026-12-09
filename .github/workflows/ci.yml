@@ -238,7 +238,7 @@ jobs:
         shell: bash -e {0}
         run: sudo apt-get update && sudo apt-get install -y xvfb
       # Test tooling is pip-installed on top of the locked runtime stack — the
-      # same pattern as the lint (ruff) and docs-build (mkdocs) jobs. pytest is
+      # same pattern as the lint (ruff) and docs-build (zensical) jobs. pytest is
       # pinned for a reproducible matrix; pytest-qt drives the `@pytest.mark.gui`
       # napari panel tests (M0 S8) against the locked napari/PySide6 stack, run
       # headless via QT_QPA_PLATFORM=offscreen (+ xvfb on Linux, below).

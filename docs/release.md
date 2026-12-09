@@ -533,9 +533,11 @@ concept DOI. `v1.0.0-rc1` was never archived.
 
 ## Publish the documentation
 
-The documentation site is versioned with [`mike`](https://github.com/jimporter/mike), and the
-`gh-pages` branch serves it. Each build lives under `/tether/<MAJOR.MINOR>/`. The `latest` alias
-and the site default point at the current stable tree.
+Zensical builds the documentation site, and the fork of `mike` that the Zensical team keeps
+([`squidfunk/mike`](https://github.com/squidfunk/mike)) versions it
+([ADR-0161](adr/0161-zensical-builds-the-documentation-site.md)). The `gh-pages` branch serves
+it. Each build lives under `/tether/<MAJOR.MINOR>/`. The `latest` alias and the site default
+point at the current stable tree.
 
 **A stable release publishes the site automatically.** The last step of the `release` job of
 `release.yml` dispatches
@@ -564,19 +566,26 @@ The source links follow the tag too. `docs.yml` sets `TETHER_DOCS_SOURCE_TAG` to
 builds from. The step before the build, `scripts/docs_prebuild.py`, then points each `blob/main`
 and `tree/main` link at that tag. A run from `main`, such as `dev`, keeps the links on `main`.
 
-`mike` handles the canonical URLs of each version, not `mkdocs.yml`. `mike deploy` injects its own
-plugin and rewrites `site_url` to `<site_url>/<version>` at build time. So the published `1.0`
-tree carries canonicals and a sitemap under `/tether/1.0/`. That is why `site_url` in
-`mkdocs.yml` stays at the Pages root. Pointing it at `/tether/latest/` would produce
-`/tether/latest/1.0/…`, which does not exist.
+`mike` handles the canonical URLs of each version, not `mkdocs.yml`. `mike deploy` sets
+`MIKE_DOCS_VERSION` and runs `zensical build`. Zensical then changes `site_url` to
+`<site_url>/<version>` for that build. So the published `1.0` tree carries canonicals and a
+sitemap under `/tether/1.0/`. That is why `site_url` in `mkdocs.yml` stays at the Pages root.
+Pointing it at `/tether/latest/` would produce `/tether/latest/1.0/…`, which does not exist.
 
 ### Manual fallback
 
 If the dispatch fails, or you need to republish, run `docs.yml` yourself. Whatever you publish
-takes over the `latest` alias and the site default. `docs.yml` always runs
-`mike deploy --update-aliases <label> latest`, and then `mike set-default --push latest`. You
-cannot publish a version *without* promoting it. So do not dispatch an older branch to refresh an
-old tree.
+takes over the `latest` alias and the site default. `docs.yml` always runs these three
+commands, in this order:
+
+```bash
+python scripts/docs_prebuild.py
+mike deploy --push --update-aliases <label> latest
+mike set-default --push latest
+```
+
+You cannot publish a version *without* promoting it. So do not dispatch an older branch to
+refresh an old tree.
 
 **Pass `--ref`, and pass the tag**, exactly as the automatic dispatch does. Without it, `gh`
 targets the default branch. You would then publish what `main` holds now under the label of a

@@ -6,7 +6,7 @@ The install guide is a page of copy-paste commands: installer file names, a
 ``gh attestation verify`` line with a ``--source-ref`` and a ``--source-digest``, and the
 ``tether --version`` output to expect. #583 found it still naming ``v1.0.0-rc2`` a month
 after ``v1.0.0-rc3`` was published, so a reader who downloaded rc3 found that no command
-on the page matched their file. Nothing in ``mkdocs build --strict`` can see that: a stale
+on the page matched their file. Nothing in ``zensical build --strict`` can see that: a stale
 file name renders exactly as well as a current one.
 
 The guard has two halves. :data:`INSTALL_RELEASE` and :data:`INSTALL_RELEASE_COMMIT` name

@@ -14,7 +14,7 @@ of the design is in use only after its issue is closed. Until then, the site kee
 it has today.
 
 The design is for Zensical. It uses style tokens and few template
-overrides. Today, MkDocs with the Material theme builds the site.
+overrides. Zensical builds the site since #1547.
 [ADR-0161](../adr/0161-zensical-builds-the-documentation-site.md) records the decision to move
 the site to Zensical.
 

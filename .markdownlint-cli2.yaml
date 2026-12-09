@@ -42,7 +42,7 @@ config:
   MD049:
     style: asterisk
   # The site builds heading ids with Python-Markdown's toc slugs, which differ from the
-  # GitHub slugs this rule computes. `mkdocs build --strict` and tests/test_docs_links.py
+  # GitHub slugs this rule computes. `zensical build --strict` and tests/test_docs_links.py
   # check in-page links against the ids the site really builds.
   MD051: false
   # docs/PRD.md writes adjacent citation tags, for example `[Hellenkamp2018][Lee2005]`, as

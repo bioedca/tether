@@ -67,7 +67,7 @@ packaging/locks/
 packaging/staging/
 
 # --- Docs / tooling generated artifacts ---
-# mkdocs build output
+# Docs build output (zensical build)
 site/
 # Written by scripts/docs_prebuild.py, the step before the docs build (#1545, ADR-0161): the
 # citation head from CITATION.cff and the served copy of schema/schema_frozen.json.
