@@ -27,8 +27,10 @@ import pytest
 # --- A page's YAML front matter ------------------------------------------------------
 
 #: MkDocs' own rule (``mkdocs.utils.meta.YAML_RE``, MkDocs 1.6.1): a block that opens with
-#: ``---`` on the first line and closes with ``---`` or ``...``. A copy, not an import, because
-#: the 3-OS matrix does not install MkDocs.
+#: ``---`` on the first line and closes with ``---`` or ``...``. Zensical 0.1.4, which builds the
+#: site (ADR-0161), parses front matter in compiled code. A probe on 2026-12-08 found it splits
+#: the same pages: a ``---`` or ``...`` close, with or without trailing spaces, and no split for
+#: ``--- x``. A copy, not an import, because the 3-OS matrix installs no generator.
 _FRONT_MATTER_RE = re.compile(r"\A-{3}[ \t]*\n(.*?\n)(?:\.{3}|-{3})[ \t]*\n", re.DOTALL)
 
 

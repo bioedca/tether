@@ -187,6 +187,10 @@ above. A frozen correction version applies that processed α and keeps the recor
 ([#929](https://github.com/bioedca/tether/issues/929)). So cite the source of a confirmed
 factor with an α only when its value is the processed `alpha` of that condition.
 
+An approval holds that rule. It is refused while a molecule with frames carries an α that is
+not exactly the confirmed α of its condition ([#1795](https://github.com/bioedca/tether/issues/1795)). So
+the confirmed record that a correction version freezes is the source of the α it applies.
+
 **`/settings/gamma`**, written by `src/tether/project/gamma.py`. Tether rewrites it on every γ
 pass. A leakage pass that withholds α removes it, because that pass clears the processed `gamma`
 rows. The pass estimates the detection-efficiency and quantum-yield ratio γ **per molecule**, at

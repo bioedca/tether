@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """The generated API reference covers every public module and builds offline (#179, ADR-0111).
 
-``mkdocs build --strict`` checks that each rendered cross-reference resolves, but it cannot see
+``zensical build --strict`` checks that each rendered cross-reference resolves, but it cannot see
 a module that no page renders: such a module is simply absent from the site, with the gate green.
 These tests close that gap and pin the wiring that keeps the gate free of the conda stack:
 
@@ -14,7 +14,9 @@ These tests close that gap and pin the wiring that keeps the gate free of the co
 * ``mkdocs.yml`` lists ``search`` before ``mkdocstrings`` (MkDocs turns ``search`` on by itself
   only while no ``plugins:`` key exists), and the Python handler reads ``src`` statically, with
   the two options ADR-0093 requires;
-* ``requirements-docs.txt`` pins each generator package exactly;
+* ``requirements-docs.txt`` pins each generator package exactly: Zensical, its theme, the
+  mkdocstrings packages and MkDocs, which they import (ADR-0161, contract item 7), and the ``mike``
+  fork at a full commit;
 * ``src/tether/py.typed`` exists and is empty (PEP 561).
 
 Stdlib plus PyYAML (a mkdocs dependency in the base lock); it reads the files as text.
@@ -194,15 +196,48 @@ def test_the_handler_reads_the_source_without_importing_it() -> None:
     assert "inventories" not in python, "ADR-0111: the build fetches nothing from the network"
 
 
-def test_the_generator_packages_are_pinned_exactly() -> None:
-    pins = {}
+#: The packages of the docs build that ``requirements-docs.txt`` pins with ``==`` (ADR-0161).
+_GENERATOR_PACKAGES = (
+    "zensical",
+    "zensical-ui",
+    "mkdocstrings[python]",
+    "mkdocstrings-python",
+    "mkdocs-autorefs",
+    "griffelib",
+    "mkdocs",
+)
+#: The ``mike`` fork is not on PyPI, so its pin is a full commit of its Git repository (ADR-0161).
+_MIKE_PIN = re.compile(r"mike @ git\+https://github\.com/squidfunk/mike\.git@[0-9a-f]{40}")
+
+
+def _pins() -> tuple[dict[str, str], list[str]]:
+    """The ``name==version`` pins of ``requirements-docs.txt``, and its other requirement lines."""
+    pins: dict[str, str] = {}
+    other: list[str] = []
     for line in (_REPO / "requirements-docs.txt").read_text(encoding="utf-8").splitlines():
         line = line.split("#", 1)[0].strip()
-        if line:
-            name, _, version = line.partition("==")
+        if not line:
+            continue
+        name, sep, version = line.partition("==")
+        if sep:
             pins[name] = version
-    for name in ("mkdocstrings[python]", "mkdocstrings-python", "mkdocs-autorefs", "griffelib"):
+        else:
+            other.append(line)
+    return pins, other
+
+
+def test_the_generator_packages_are_pinned_exactly() -> None:
+    pins, other = _pins()
+    for name in _GENERATOR_PACKAGES:
         assert re.fullmatch(r"\d+(\.\d+)+", pins.get(name, "")), f"{name} is not pinned: {pins}"
+    assert [line for line in other if _MIKE_PIN.fullmatch(line)] == other, other
+    assert len(other) == 1, f"mike must be pinned once, at a full commit: {other}"
+
+
+def test_the_material_theme_is_not_installed() -> None:
+    """Zensical brings its own theme, so the pin of Material for MkDocs left at the switch."""
+    pins, _ = _pins()
+    assert "mkdocs-material" not in pins
 
 
 def test_the_package_carries_an_empty_py_typed_marker() -> None:

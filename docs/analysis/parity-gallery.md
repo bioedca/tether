@@ -64,8 +64,13 @@ render without a model. Terms used throughout this page are defined in the
 | **D1** | Per-trace viewer (Tether curation trace dock) | `trace_plot/multi_plot.py` | `tether.gui.trace_dock` | [`tests/test_trace_dock.py`](https://github.com/bioedca/tether/blob/main/tests/test_trace_dock.py); live: [`tests/test_analysis_plots_sidecar.py`](https://github.com/bioedca/tether/blob/main/tests/test_analysis_plots_sidecar.py) |
 
 Every native analysis carries provenance and parameters into the `.tether` project file
-(NFR-REPRO), and every plot exports as vector PDF/SVG **and** PNG via
-`tether.analysis.plot_export` (FR-EXPORT), stamped with those parameters.
+(NFR-REPRO). `tether.analysis.plot_export` draws the six population plots (A1–C1), and its
+`export_figure` writes each one as vector PDF/SVG **and** PNG (FR-EXPORT), stamped with those
+parameters. Today that export is reached from Python, as [Draw a FRET
+histogram](../how-to/analyze.md#2-make-and-save-all-three-plots) shows. The application's
+**Analyze** section previews the same figures but does not export them yet:
+[#377](https://github.com/bioedca/tether/issues/377) adds that. D1, the trace dock, is drawn by
+pyqtgraph rather than `plot_export`, so this export does not cover it.
 
 Two invariants recur on the group-B/C **project-level** entry points and have **no tMAVEN
 analog** — they are Tether additions, toggleable but on by default:
@@ -396,9 +401,10 @@ total-variation distance (0.167) stays inside its frozen limit.
 **What it is.** One molecule's donor/acceptor (and total) intensity plus its per-frame FRET
 efficiency time-series, with right-column marginal probability histograms and the
 idealized/Viterbi state path overlaid on the FRET panel — Tether's per-trace **curation
-surface** (FR-ROUNDTRIP). At the MVP the FRET axis reads *apparent E* (the uncorrected
-proximity ratio `A/(D+A)`), switching to corrected E at M3
-([McCann 2010](#mccann2010); [Hellenkamp 2018](#hellenkamp2018)).
+surface** (FR-ROUNDTRIP). The FRET axis reads *apparent E* (the uncorrected proximity ratio
+`A/(D+A)`) by default. Under an approved correction, the dock's **Corrected E** option plots
+corrected E instead ([#362](https://github.com/bioedca/tether/issues/362); [McCann
+2010](#mccann2010); [Hellenkamp 2018](#hellenkamp2018)).
 
 > **D1 closes the specification's "seven plots" requirement.** Unlike A1–C1, D1 is not a
 > population aggregate — it *is* the curation trace dock, whose tests assert
@@ -406,11 +412,21 @@ proximity ratio `A/(D+A)`), switching to corrected E at M3
 > intensities, apparent E and idealized level) are compared numerically with live tMAVEN for
 > all 281 fixture molecules (see **Parity evidence** below). The **rendered figure** is
 > **structural and conventional** — the shared 2×2 block of time series and marginals, the donor/acceptor/FRET channel
-> and color conventions, and the idealization-path overlay — **not** pixel-identical: the
-> **Deliberate MVP divergences** listed below (apparent-vs-corrected E, marginal binning,
-> the alpha-graded photobleach segments, the signal-mode switch) are tracked and converge in
-> later milestones (photobleach segmentation at M3). Recording both parts **here**, alongside
-> A1/A2/B1/B2/B3/C1, is what closes the acceptance clause for the seventh plot type.
+> and color conventions, and the idealization-path overlay — **not** pixel-identical.
+> Recording both parts **here**, alongside A1/A2/B1/B2/B3/C1, is what closes the acceptance
+> clause for the seventh plot type.
+>
+> Of the four divergences this page first listed, two have since closed, corrected E
+> ([#362](https://github.com/bioedca/tether/issues/362)) and the Relative/Normalized/ND-Raw
+> switch ([#364](https://github.com/bioedca/tether/issues/364)), and the other two are the
+> permanent 1.0 **design differences** listed below.
+>
+> **Convention-level parity is a design decision, not an omission.** The product
+> specification describes the trace dock as tMAVEN's per-trace viewer *reimagined* as
+> Tether's curation surface: a pyqtgraph reimplementation, not a port of tMAVEN's matplotlib
+> canvas. Its acceptance bar for the seven plots states that D1 has no visual oracle and
+> matches by layout and convention. This page recorded that decision when it was first
+> written, so it is not a gap waiting to be filled.
 
 **tMAVEN counterpart.** `multi_canvas` (a 2×2 matplotlib grid, `width_ratios=[6,1]`);
 `calc_trajectory`, `calc_histograms`, `calc_model_traj` / `draw_model`, `draw_traj` (three
@@ -428,10 +444,11 @@ matplotlib/PyQt5 → pyqtgraph):
 - `set_idealization(idealized)` draws the per-frame Viterbi level as a `stepMode="center"` overlay (the analog of tMAVEN `draw_model`), reset to `None` on every `set_trace` so a stale path never bleeds to the next molecule.
 - [`trace_from_smd(raw, index, …) -> TraceView`](../api/gui.md#tether.gui.trace_dock.trace_from_smd) — the project file/hand-off → dock bridge.
 
-**Deliberate MVP divergences.** The FRET panel plots apparent E instead of tMAVEN's
-`calc_relative`; marginals use a fixed 40-bin count instead of `int(√(pbtime−pretime))`;
-tMAVEN's three alpha-graded pre/analysis-window/post segments and its Relative/Normalized/ND-Raw mode
-switch are **not yet** in the M2 dock (photobleach segmentation lands at M3). Tether adds a
+**Permanent 1.0 design differences.** The FRET panel plots apparent E, or corrected E under an
+approved correction, instead of tMAVEN's `calc_relative`. Marginals use a fixed 40-bin count
+instead of `int(√(pbtime−pretime))`. tMAVEN draws three alpha-graded pre/analysis-window/post
+segments; Tether shades the frames outside the analysis window grey and marks each channel's
+first-bleach frame ([#364](https://github.com/bioedca/tether/issues/364)). Tether adds a
 total-intensity curve, a seconds/frames x-axis toggle and the cross-correlation panel.
 
 **Parity evidence.** [`tests/test_trace_dock.py`](https://github.com/bioedca/tether/blob/main/tests/test_trace_dock.py) — the D1 display **contract** that mirrors

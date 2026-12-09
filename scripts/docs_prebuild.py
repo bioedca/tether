@@ -35,9 +35,9 @@ The one command for a full local build is::
 
     python scripts/docs_prebuild.py --build
 
-It runs the step and then ``mkdocs build --strict``. ``--generator zensical`` runs
-``zensical build --strict`` in its place. Arguments after ``--`` go to the generator. The step
-alone, which ``docs.yml`` runs before ``mike deploy``, is::
+It runs the step and then ``zensical build --strict``, the build of the required ``docs-build``
+check (ADR-0161, contract item 6). Arguments after ``--`` go to the generator. The step alone,
+which ``docs.yml`` runs before ``mike deploy``, is::
 
     python scripts/docs_prebuild.py
 
@@ -74,13 +74,13 @@ PUBLISHED_FILES: dict[str, str] = {
 #: The environment variable ``docs.yml`` sets to the release tag it builds from (#600).
 SOURCE_TAG_ENV = "TETHER_DOCS_SOURCE_TAG"
 
-#: The strict build of each generator, run with the interpreter that runs this script. MkDocs
-#: builds the site until the switch to Zensical (#1547, ADR-0161).
+#: The strict build of each generator, run with the interpreter that runs this script. Zensical
+#: builds the site (#1547, ADR-0161). MkDocs left with the switch: ``requirements-docs.txt`` no
+#: longer installs the Material theme that a MkDocs build of ``mkdocs.yml`` needs.
 GENERATORS: dict[str, tuple[str, ...]] = {
-    "mkdocs": ("-m", "mkdocs", "build", "--strict"),
     "zensical": ("-m", "zensical", "build", "--strict"),
 }
-DEFAULT_GENERATOR = "mkdocs"
+DEFAULT_GENERATOR = "zensical"
 
 # A release tag exactly as release.yml's `verify` job accepts one (its TAG_ERE): vMAJOR.MINOR.PATCH
 # with no leading zeros, and an optional pre-release part of letters, digits, dots and hyphens.

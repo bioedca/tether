@@ -3,10 +3,12 @@
 #
 # docs — versioned documentation publishing (PRD §9 M9, NFR-PKG). The required
 # `docs-build` job in ci.yml builds the site with `python scripts/docs_prebuild.py
-# --build` (the step before the build, then `mkdocs build --strict`) on every PR
+# --build` (the step before the build, then `zensical build --strict`) on every PR
 # (the merge gate); THIS workflow only *publishes* the built site, versioned with
-# `mike`, to the `gh-pages` branch that GitHub Pages serves. It runs the same step
-# before `mike deploy`, which runs the build itself.
+# the Zensical fork of `mike` (ADR-0161), to the `gh-pages` branch that GitHub Pages
+# serves. It runs the same step before `mike deploy`, which runs `zensical build`
+# itself and keeps the addresses of today: `/latest/`, one MAJOR.MINOR folder per
+# version, `dev` and `versions.json` (ADR-0161, contract item 4).
 #
 # NON-GATING BY CONSTRUCTION: it triggers ONLY on a published release and on manual
 # `workflow_dispatch` — never on pull_request/push/merge_group — so it never reports
@@ -63,9 +65,9 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
-      - name: Install mkdocs (Material) + mike
+      - name: Install the docs toolchain (Zensical + mike)
         # Pinned toolchain shared with the required docs-build gate (ci.yml) so a
-        # release publishes with the exact mkdocs/material/mike the PR gate tested.
+        # release publishes with the exact zensical/mike the PR gate tested.
         run: python -m pip install -r requirements-docs.txt
       - name: Configure git identity for mike
         run: |

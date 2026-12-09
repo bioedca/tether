@@ -1892,6 +1892,12 @@ def _add_save_composition_parser(subparsers: argparse._SubParsersAction, summary
         metavar="NAME=K",
         help="a state option of the plot: state, init_state or final_state",
     )
+    save.add_argument(
+        "--efficiency",
+        choices=("apparent", "corrected"),
+        default="apparent",
+        help="the FRET efficiency a FRET-efficiency histogram is drawn in (default: apparent)",
+    )
     save.add_argument("--force", action="store_true", help="replace an existing file")
 
 
@@ -1905,6 +1911,7 @@ def _save_composition_request(args: argparse.Namespace) -> SaveCompositionReques
         model=args.model,
         states=tuple(args.state or ()),
         overwrite=args.force,
+        efficiency=args.efficiency,
     )
 
 
@@ -1931,8 +1938,9 @@ def _add_open_composition_parser(subparsers: argparse._SubParsersAction, summary
         description=(
             "Read a plot composition file, print its plot, project, parameters and layer "
             "list, and name each series whose project or molecules cannot be found. "
-            "Exit codes: 0 every series can be drawn, 1 at least one cannot, 2 the file "
-            "was refused (unreadable, not a composition, or of another format version)."
+            "Exit codes: 0 every series can be drawn, 1 at least one cannot or the plot "
+            "cannot be drawn in corrected E as saved, 2 the file was refused (unreadable, "
+            "not a composition, or of another format version)."
         ),
     )
     opened.add_argument("path", help="the composition file to read")
@@ -1956,6 +1964,8 @@ def _run_open_composition(args: argparse.Namespace) -> int:
         print(f"  model: {composition.model_name}")
     for name, value in composition.states:
         print(f"  {name}: {value}")
+    if composition.efficiency != "apparent":
+        print(f"  efficiency: {composition.efficiency} E")
     gone = dict(result.missing)
     for series in composition.series:
         n = (
@@ -1967,10 +1977,14 @@ def _run_open_composition(args: argparse.Namespace) -> int:
             n += ", stale fits included"
         note = f"  (missing: {gone[series.label]})" if series.label in gone else ""
         print(f"  series {series.label}: {n}{note}")
+    failed = False
     if result.missing:
         print(f"tether open-composition: {result.message()}", file=sys.stderr)
-        return 1
-    return 0
+        failed = True
+    if result.efficiency_refusal is not None:
+        print(f"tether open-composition: {result.efficiency_refusal}", file=sys.stderr)
+        failed = True
+    return 1 if failed else 0
 
 
 #: Exit code of every ``tether`` command that stopped because a person must act

@@ -577,10 +577,10 @@ def _site_section_of_privacy() -> str:
 
 
 def _header_asks_the_github_api() -> str | None:
-    """``owner/repo`` when Material's header asks the GitHub API for the repository facts.
+    """``owner/repo`` when the theme's header asks the GitHub API for the repository facts.
 
-    Material 9.8 (``requirements-docs.txt``) renders ``partials/source.html`` with
-    ``data-md-component="source"`` when ``repo_url`` is set, as Zensical 0.1.4 does (ADR-0161),
+    Zensical 0.1.4 (``requirements-docs.txt``) renders ``partials/source.html`` with
+    ``data-md-component="source"`` when ``repo_url`` is set, as Material 9.8 did (ADR-0161),
     and its JavaScript then fetches
     ``https://api.github.com/repos/<owner>/<repo>`` and ``.../releases/latest`` for a
     ``github.com`` URL. An override of that partial, or an ``extra.consent`` block, changes it.

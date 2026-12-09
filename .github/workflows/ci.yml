@@ -157,14 +157,15 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
-      - name: Install mkdocs (Material)
+      - name: Install the docs toolchain (Zensical)
         # Pinned toolchain shared with the release-time docs.yml publish so the
-        # gate and the deploy build with an identical mkdocs/material/mike.
+        # gate and the deploy build with an identical zensical/mike (ADR-0161, contract item 7).
         run: python -m pip install -r requirements-docs.txt
       # The step before the build writes the citation head of CITATION.cff and the served copy of
       # schema/schema_frozen.json, and on a release points the source links at the tag: the three
       # jobs that were MkDocs hooks, which Zensical does not run (ADR-0161, #1545). `--build` then
-      # runs `mkdocs build --strict` into site/. It is the same one command as a local full build.
+      # runs `zensical build --strict` into site/ (ADR-0161, contract item 6). It is the same one
+      # command as a local full build.
       - name: Build docs (strict)
         run: python scripts/docs_prebuild.py --build
       # The docs guards copy Python-Markdown's fence and attr-list rules and model its inline

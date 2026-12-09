@@ -88,17 +88,21 @@ edge from GAMMA_REVIEW to BLEEDTHROUGH_REQUIRED. The guards of
 [`send_event`][tether.project.correction_states.send_event] read the values that the caller
 passes, not this record (ADR-0131 §2): *confirm bleedthrough factor* sent by another caller
 does not read it, and the guard of *approve* reads γ alone. The approval reads it before it
-sends *approve*: it is refused, naming each condition, while a factor is missing (#1761), and
-it freezes the latest record of each condition in its correction version
+sends *approve*: it is refused, naming each condition, while a factor is missing (#1761), or
+while a molecule with frames carries an α that is not exactly its condition's confirmed α
+(#1795), and it freezes the latest record of each condition in its correction version
 ([`tether.project.correction_versions`][], #929).
 
 The record does not apply a factor and changes no formula. ``/molecules.alpha`` keeps the value
 that the leakage pass or a manual override gave it, and the leakage correction of PRD
 Appendix B.2, ``I_A,corr = I_A* − α·I_D*``, is unchanged. A frozen correction version applies
-the α each molecule carries at the approval and freezes the latest record beside it (#929),
-which is not its source and can hold another α. The α that γ was measured with is the
-``alpha`` of each γ contributor row, which an α override after the γ pass does not change. The
-symbol is Tether's α of Appendix B.1: MASH-FRET calls it ``bt`` and Deep-LASI ``β``.
+the α each molecule carries at the approval and freezes the latest record beside it (#929).
+The approval holds only while each such α is exactly the record's, so the record's source is
+the source of the applied α (#1795). The way out of a refusal is the record's α as a manual α
+override and then the γ pass again, or a confirmed record of the applied α. The α that γ was
+measured with is the ``alpha`` of each γ contributor row, which an α override after the γ pass
+does not change. The symbol is Tether's α of Appendix B.1: MASH-FRET calls it ``bt`` and
+Deep-LASI ``β``.
 
 ``/settings/leakage_factors`` is a lazily created, append-only compound dataset under the
 frozen ``/settings`` container, as ``/settings/approvals`` is (ADR-0126), so ``SCHEMA_VERSION``

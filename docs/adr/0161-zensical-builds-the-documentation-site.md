@@ -226,3 +226,35 @@ in `mkdocs.yml` describes. The privacy test passed on the `1.0/` tree of the tri
 - #186 sets the list of Markdown extensions. #1540 records the design of the site. #674 and #761
   record the privacy statement and its one exception. #183 and #325 record the docs pins and the
   guard of the published site.
+
+## Amendment, 2026-12-08 — the move is done (#1547)
+
+Issue #1547 makes the switch that contract item 10 waits for. From its merge, Zensical builds the site,
+for the required check and for the release deploy.
+
+**The pins.** `requirements-docs.txt` pins `zensical` 0.1.4, `zensical-ui` 0.0.44 and the `mike`
+fork at commit `2d4ad799442f4592db8ad53b179bfb33db8c69ac`, the versions of the trial above. It
+keeps `markdown` 3.11.4, `pymdown-extensions` 13.1.2 and the four mkdocstrings packages. It keeps
+`mkdocs` 1.6.1 too, because mkdocstrings and mkdocs-autorefs import it when Zensical makes the API
+reference. It removes `mkdocs-material`, which nothing uses after the switch.
+
+**The check and the deploy.** `docs-build` runs `python scripts/docs_prebuild.py --build`. The step
+before the build runs first, then `zensical build --strict`. `docs.yml` runs the same step, then
+`mike deploy` with the fork, which runs `zensical build`. `mkdocs.yml` sets `theme.variant:
+classic`. The footer names Zensical.
+
+**The checks of the switch**, made on 2026-12-08 with the pins above:
+
+- A clean build gave 226 pages. The MkDocs build of `main` at `ec91b7a` gave the same 226 page
+  addresses, and the two sitemaps list the same addresses.
+- The built-site tests passed on the Zensical build: the site brand, the citation head, the
+  published data and the source links.
+- A trial deploy to a scratch copy of the repository published `0.9`, `1.0 [latest]` and `dev`.
+  The `gh-pages` branch held `latest` as a link to `1.0`, and `versions.json` had the format of the
+  published file. `scripts/check_docs_site.py` passed on a local server of that branch. The
+  canonical address of `1.0/` was `https://bioedca.github.io/tether/1.0/`.
+- The header was the ink band in the light scheme (`rgb(18, 20, 23)`) and in the dark scheme
+  (`rgb(13, 15, 18)`), the same as the MkDocs site, and the chalk mark showed on it.
+
+The first real deploy is the `dev` deploy that the maintainer starts after the merge, as the
+section [Not verified](#not-verified) says.

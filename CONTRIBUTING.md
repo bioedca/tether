@@ -41,12 +41,12 @@ at the top of the repository.
 6. Build the site, with each warning treated as an error.
 
    ```bash
-   mkdocs build --strict
+   python scripts/docs_prebuild.py --build
    ```
 
-   The last line reads `INFO    -  Documentation built in 3.20 seconds`, with your own time. A
-   warning ends the build with `Aborted with 1 warnings in strict mode!`. Correct each warning,
-   and build again.
+   The last line reads `Build finished in 12.04s`, with your own time. A warning ends the build
+   with `1 issue found` and `Aborted because --strict flag is set`. Correct each warning, and
+   build again.
 
 7. Run every hook on every file.
 
@@ -344,9 +344,10 @@ cross-references in the form of mkdocstrings. Ruff checks the shape in the `lint
 
 ### Build the docs locally
 
-The required `docs-build` gate is `mkdocs build --strict`, where **warnings are errors**. Register
-a new page in the `nav` of `mkdocs.yml`, or the build fails. A new page must not link to
-`docs/PRD.md`, because the site deliberately does not serve that file.
+The required `docs-build` gate is `zensical build --strict`, where **warnings are errors**.
+Zensical reads the settings of `mkdocs.yml` (ADR-0161). Register a new page in the `nav` of
+`mkdocs.yml`. Zensical gives no warning for a page that is not in the `nav`. A new page must not
+link to `docs/PRD.md`, because the site deliberately does not serve that file.
 
 **ADR records are the exception.** `mkdocs.yml` matches them with `not_in_nav: adr/0*.md`. That
 keeps each record *in the build*, so `--strict` still validates its links. It also keeps the record
@@ -355,9 +356,13 @@ ADR to the `nav`.
 
 ```bash
 pip install -r requirements-docs.txt
-mkdocs build --strict          # the gate
-mkdocs serve                   # live preview at http://127.0.0.1:8000
+python scripts/docs_prebuild.py --build   # the gate
+zensical serve                            # live preview at http://localhost:8000
 ```
+
+`scripts/docs_prebuild.py` writes the files that the build needs, and then it runs
+`zensical build --strict`. Run the script one time before `zensical serve`. Without these files,
+the build stops.
 
 `requirements-docs.txt` is the **only** pin of the docs toolchain. `pyproject.toml` has no `docs`
 extra, so do not reach for `pip install -e .[docs]`.

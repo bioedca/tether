@@ -39,6 +39,7 @@ from __future__ import annotations
 import dataclasses
 import json
 import math
+from collections import defaultdict
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -260,6 +261,7 @@ def _contributor_rows(path: str | PathLike[str], table: Any) -> list[int]:
     since α can change after the pass. Each evidence row then takes the next molecule with
     its ``molecule_key``, preferring the one whose acceptor-bleach frame is the row's
     ``step``. Two molecules that share a key so keep their own rows.
+    ``_match_rows`` does the match in one pass over the molecules (#1822).
     """
     import h5py  # noqa: PLC0415
 
@@ -267,18 +269,75 @@ def _contributor_rows(path: str | PathLike[str], table: Any) -> list[int]:
 
     with h5py.File(path, "r") as f:
         molecules = f["molecules"][TABLE][()]
-    keys = [_text(v) for v in molecules["molecule_key"]]
-    steps = [int(v[1]) for v in molecules["bleach_frames"]]
-    examined = [int(v[1]) > int(v[0]) for v in molecules["frame_range"]]
-    with_alpha = [not math.isnan(float(v)) for v in molecules["alpha"]]
+    return _match_rows(
+        keys=[_text(v) for v in molecules["molecule_key"]],
+        steps=[int(v[1]) for v in molecules["bleach_frames"]],
+        examined=[int(v[1]) > int(v[0]) for v in molecules["frame_range"]],
+        with_alpha=[not math.isnan(float(v)) for v in molecules["alpha"]],
+        entries=[(_text(entry["molecule_key"]), int(entry["step"])) for entry in table],
+    )
+
+
+class _Queue:
+    """Rows in ascending order, read from the front past a floor that only rises."""
+
+    __slots__ = ("front", "rows")
+
+    def __init__(self) -> None:
+        self.rows: list[int] = []
+        self.front = 0
+
+    def first_from(self, floor: int) -> int:
+        """Return the earliest row at or after ``floor``, or ``-1``; drop the rows before it."""
+        rows, front = self.rows, self.front
+        while front < len(rows) and rows[front] < floor:
+            front += 1
+        self.front = front
+        return rows[front] if front < len(rows) else -1
+
+
+def _match_rows(
+    *,
+    keys: list[str],
+    steps: list[int],
+    examined: list[bool],
+    with_alpha: list[bool],
+    entries: list[tuple[str, int]],
+) -> list[int]:
+    """Match each evidence entry ``(key, step)`` to a molecule row, as ``_contributor_rows`` says.
+
+    An entry takes the earliest examined molecule with its key after the last row matched,
+    ranked: the step and an α, then the step, then an α, then any. Each rank is a queue of rows
+    built in one pass over the molecules, keyed by the molecule key (and the step for the first
+    two). The floor of every read only rises, so each queue is read past each of its rows at
+    most once and the whole match is linear in the molecules and the entries, where scanning
+    the molecules after the floor for each entry was quadratic (#1822).
+    """
+    by_step_alpha: defaultdict[tuple[str, int], _Queue] = defaultdict(_Queue)
+    by_step: defaultdict[tuple[str, int], _Queue] = defaultdict(_Queue)
+    by_alpha: defaultdict[str, _Queue] = defaultdict(_Queue)
+    by_key: defaultdict[str, _Queue] = defaultdict(_Queue)
+    for i, key in enumerate(keys):
+        if not examined[i]:
+            continue
+        by_key[key].rows.append(i)
+        by_step[key, steps[i]].rows.append(i)
+        if with_alpha[i]:
+            by_alpha[key].rows.append(i)
+            by_step_alpha[key, steps[i]].rows.append(i)
     rows: list[int] = []
     after = 0
-    for entry in table:
-        key, step = _text(entry["molecule_key"]), int(entry["step"])
-        same = [i for i in range(after, len(keys)) if keys[i] == key and examined[i]]
-        # The first of: the step and an α, the step, an α, any; earliest within each.
-        ranked = sorted(same, key=lambda i: (steps[i] != step, not with_alpha[i], i))
-        row = ranked[0] if ranked else -1
+    for key, step in entries:
+        row = -1
+        ranked = (
+            by_step_alpha.get((key, step)),
+            by_step.get((key, step)),
+            by_alpha.get(key),
+            by_key.get(key),
+        )
+        for queue in ranked:
+            if queue is not None and (row := queue.first_from(after)) >= 0:
+                break
         rows.append(row)
         if row >= 0:
             after = row + 1

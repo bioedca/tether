@@ -14,7 +14,8 @@ inputs" (G02 note 04). This module keeps each approval as a version that does no
   one row of ``/settings/correction_versions``, and the same write sends *approve* with the
   version as its ``factor_version`` (#925). Each approval makes a new version: 1, 2, …
   It is refused while a condition of the molecules has no confirmed bleedthrough factor
-  (#1761).
+  (#1761), and while a molecule with frames does not carry exactly the α of its condition's
+  confirmed record (#1795).
 * [`apply_correction_version`][] applies the approved version: in one write it gives each
   frozen molecule its frozen factors and method, stamps ``/settings/correction`` with the
   ``correction_version`` (and the per-condition record of the pass), and sends *apply
@@ -36,8 +37,10 @@ carries a manual factor that ``/settings/correction`` records (#361, #624), and 
 [`compute_corrected_fret`][tether.project.correct.compute_corrected_fret] applies to a
 condition it does not override; a pass with no override at all would stamp the manual molecules
 ``corrected``. The apparent-E toggle of a pass is not frozen: a version is the corrected E of
-the project. The latest factor record of each condition is frozen beside the factors; it is
-not their source, can hold another α, and does not replace them.
+the project. The latest factor record of each condition is frozen beside the factors and
+does not replace them. The approval is refused while a molecule with
+frames carries an α other than the confirmed record's, compared exactly (#1795), so the
+record's source is the source of the α each frozen molecule carries.
 
 **Never changed, never deleted.** ``/settings/correction_versions`` is a lazily created,
 append-only compound dataset under the frozen ``/settings`` container, as
@@ -74,6 +77,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Mapping
 
     from tether.project.core import Project
+    from tether.project.leakage_factors import LeakageFactor
 
 __all__ = [
     "VERSIONS_DTYPE",
@@ -598,7 +602,6 @@ def _freeze(f: object, applied: _Applied) -> tuple[dict[str, object], dict[str, 
     """
     from tether.io.generations import generations_in  # noqa: PLC0415
     from tether.project import gamma_contributors as gc  # noqa: PLC0415
-    from tether.project import leakage_factors as lf  # noqa: PLC0415
 
     table = applied.table
     molecules: dict[str, dict[str, object]] = {}
@@ -612,13 +615,7 @@ def _freeze(f: object, applied: _Applied) -> tuple[dict[str, object], dict[str, 
             "method": method,
         }
     per_condition = applied.per_condition
-    latest: dict[str, object] = {}
-    for factor in lf._versions(lf._rows(f)):
-        if (
-            factor.condition_id not in latest
-            or factor.version > latest[factor.condition_id].version
-        ):  # type: ignore[attr-defined]
-            latest[factor.condition_id] = factor
+    latest = _latest_records(f)
     conditions = []
     for c in per_condition:
         doc = dataclasses.asdict(c)
@@ -659,6 +656,67 @@ def _guard_alpha(f: object) -> str | None:
     return (
         f"each condition needs a confirmed bleedthrough factor (missing or not confirmed: {names})"
     )
+
+
+def _latest_records(f: object) -> dict[str, LeakageFactor]:
+    """Return the latest bleedthrough factor record (#926) of each condition that has one."""
+    from tether.project import leakage_factors as lf  # noqa: PLC0415
+
+    latest: dict[str, LeakageFactor] = {}
+    for factor in lf._versions(lf._rows(f)):
+        if (
+            factor.condition_id not in latest
+            or factor.version > latest[factor.condition_id].version
+        ):
+            latest[factor.condition_id] = factor
+    return latest
+
+
+def _guard_record_alpha(f: object, applied: _Applied) -> str | None:
+    """Return why a confirmed record's α that a molecule does not carry refuses, or ``None``.
+
+    A version applies the α each molecule carries and freezes the latest record of its
+    condition beside it, so a confirmed record could cite a source for an α that no molecule
+    carries (#1795). Each molecule with frames, the ones a version freezes, must carry exactly
+    the α of its condition's confirmed latest record: the maintainer chose exact equality and
+    no tolerance (desk card decide-1795-alpha), and a molecule with no α carries another one.
+    A condition can hold several α through manual overrides, so the comparison is molecule by
+    molecule. A condition whose record is missing or not confirmed is ``_guard_alpha``'s. The
+    text names both ways out: the record's α as a manual α override and then the γ pass again
+    (γ is measured on α-corrected intensities), or a confirmed record of the applied α.
+    """
+    from tether.project.leakage_factors import approval_subject  # noqa: PLC0415
+
+    latest = _latest_records(f)
+    off: dict[str, list[float | None]] = {}
+    for i in applied.methods:
+        cond = applied.conditions[i]
+        record = latest.get(cond)
+        if record is None or not record.confirmed:
+            continue
+        carried = _number(applied.table["alpha"][i])
+        if carried != record.alpha:
+            off.setdefault(cond, []).append(carried)
+    if not off:
+        return None
+    named = "; ".join(
+        f"{approval_subject(cond)}: its record version {latest[cond].version} has "
+        f"α {latest[cond].alpha!r}, and {len(values)} of its molecules with frames "
+        f"{'carries' if len(values) == 1 else 'carry'} another α ({_alpha_values(values)})"
+        for cond, values in off.items()
+    )
+    return (
+        "each molecule needs the α of its condition's confirmed bleedthrough factor "
+        f"({named}): apply the record's α as a manual α override and run the γ pass again, "
+        "or set and confirm a record with the applied α"
+    )
+
+
+def _alpha_values(values: list[float | None], most: int = 3) -> str:
+    """Return the distinct α of ``values``, the first ``most`` of them, as text."""
+    distinct = sorted({v for v in values if v is not None})
+    shown = [repr(v) for v in distinct] + (["none"] if None in values else [])
+    return ", ".join(shown[:most]) + (", …" if len(shown) > most else "")
 
 
 def _guard_gamma(
@@ -802,7 +860,8 @@ def approve_correction_version(
     ``factor_version`` and the γ of the first condition (the guard holds only when every
     condition has a finite γ above 0 that each of its molecules with frames carries). Before
     the event, each condition of the molecules must have a confirmed bleedthrough factor
-    record (#926): the guard of *approve* does not read the record, so this does (#1761). With
+    record (#926): the guard of *approve* does not read the record, so this does (#1761).
+    Each molecule with frames must carry exactly the α of that record (#1795). With
     ``report``, one ``gamma.approve`` approval of
     each condition records the evidence (ADR-0102 §4), as ``tether approve`` would. The
     version, its transition and the approvals are published in one staged copy of the
@@ -818,8 +877,10 @@ def approve_correction_version(
         Outside GAMMA_REVIEW, before anything is written.
     tether.project.correction_states.CorrectionGuardError
         When a condition of the molecules has no confirmed bleedthrough factor (the message
-        names each one), when a condition has no finite γ above 0, or when a molecule with
-        frames of it carries none: nothing is published.
+        names each one), when a condition has no finite γ above 0, when a molecule with
+        frames of it carries none, or when a molecule with frames carries an α other than
+        its condition's confirmed record (the message names both ways out): nothing is
+        published.
     ValueError
         When ``report`` is given and is not readable, before anything is written.
     tether.project.lock.LockedError
@@ -854,11 +915,14 @@ def approve_correction_version(
             with h5py.File(staged, "r") as f:
                 missing = _guard_alpha(f)
                 applied = _applied(f)
+                off = _guard_record_alpha(f, applied)
                 factors, evidence = _freeze(f, applied)
                 number = _next_number(f)
             if missing is not None:
                 raise cs.CorrectionGuardError(missing)
             gamma, named = _guard_gamma(*_gamma_inputs(applied))
+            if off is not None and gamma is not None:  # a γ refusal goes first, as *approve*'s
+                raise cs.CorrectionGuardError(off)
             text = f"correction version {number} frozen; {named}"
             try:
                 cs.send_event(
