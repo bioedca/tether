@@ -204,7 +204,6 @@ def test_the_pages_call_tether() -> None:
         "export_deeplasi_txt",
         "export_subset_tether",
         "Project.open",
-        "apply_correction",
     }
 
 
@@ -273,7 +272,6 @@ BOLD_NOT_FROM_THE_PROGRAM = {
 
 #: Code spans that are not the program's text, with the reason.
 CODE_NOT_FROM_THE_PROGRAM = {
-    "apply.py": "a file name the reader gives the page's script",
     "correct.py": "a file name the reader gives the page's script",
     "your-name": "a placeholder for the reader's curator name",
     "alpha = None": "a line the page's own script prints",

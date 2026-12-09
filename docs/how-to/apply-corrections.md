@@ -272,31 +272,32 @@ version number. The state is then CALIBRATION_APPROVED. The **Corrected E** chec
 
 ## 5. Apply the approved version
 
-Applying the version writes its frozen α and γ to the molecules. There is no menu item or `tether`
-command for this step yet.
+Applying the version writes its frozen α and γ to the molecules.
 
-1. Close the project in the desktop application.
-2. Save this script as `apply.py` in the folder that holds the project.
-3. Run it with [Tether's Python](#estimate-the-factors-with-a-script).
+1. In **Curate and correct**, find the **Corrected review** panel on the left.
+2. Click **Apply version**.
 
-```python
-from tether.project.core import Project
-from tether.services.correction_versions import apply_correction
+The status bar then reads `Correction version` with its number, `applied to`, and the number of
+molecules. The state is then CORRECTED_REVIEW. If the panel is hidden, right-click the menu bar and
+select **Corrected review**.
 
-project = Project.open("movie.tether")
-project.acquire_lock()
-try:
-    applied = apply_correction(project, by="your-name")
-finally:
-    project.release_lock()
-print(f"version {applied.version}: {applied.n_corrected} corrected, {applied.n_apparent} apparent E")
-```
+**Apply version** stays off in any state other than CALIBRATION_APPROVED. Hold the pointer over
+it to see why. A molecule added after the approval is not in the version. It stays at apparent E.
 
-Replace `your-name` with your curator name. The state is then CORRECTED_REVIEW.
+### If the panel warns that the version has stale evidence
 
-The script refuses, and writes nothing, in any other state than CALIBRATION_APPROVED. Its message
-says why. A molecule added after the approval is not in the version. It stays at apparent E, and
-`n_apparent` counts it.
+A movie extracted again after the approval changes the evidence that the version froze. The
+panel then shows a warning below **Apply version**. It names the version and what changed.
+
+You can still apply the version. Applying is the only way out of CALIBRATION_APPROVED.
+But **Finish review** will refuse it in step 6. The way back has four steps:
+
+1. Apply the stale version.
+2. Send *calibration evidence changes*. The state is then CALIBRATION_STALE.
+3. Send *calculate again*. The state is then GAMMA_REVIEW, or BLEEDTHROUGH_REQUIRED without a valid α.
+4. Approve a new version in step 4, and apply it.
+
+Steps 2 and 3 have no button or `tether` command yet.
 
 ## 6. Review the traces in corrected E and finish the review
 

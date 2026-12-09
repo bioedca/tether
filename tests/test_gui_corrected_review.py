@@ -1,11 +1,13 @@
 # SPDX-FileCopyrightText: 2026 The Tether Authors <bioedca@u.northwestern.edu>
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The corrected review page and its **Finish review** (#931), headless with ``pytest-qt``.
+"""The corrected review page: **Apply version** (#1796) and **Finish review** (#931), headless.
 
 Locks the window's side of #931: the page shows where the review stands; **Finish review**
 is enabled only when nothing the review depends on is stale and otherwise says what is
 missing (#898); a click stores the review snapshot and the project is ANALYSIS_READY; an
-edit of a label then returns it to CORRECTED_REVIEW.
+edit of a label then returns it to CORRECTED_REVIEW. **Apply version** is gated
+by ``apply_refusal`` and applies the approved version; while that version has stale marks a
+warning beside it names the way back, and the apply stays allowed (#1796).
 """
 
 from __future__ import annotations
@@ -190,3 +192,124 @@ def test_the_page_does_not_read_the_store_while_a_task_runs(shell, tmp_path, mon
     shell._sync_review_page()
     assert reads == []
     assert page.status_label.text() == shown
+
+
+def _approved(tmp_path, *, stale: bool):
+    """Twelve molecules approved and not applied (CALIBRATION_APPROVED), unlocked."""
+    from test_correction_versions import ME, A, _conditions, _confirm_factors  # noqa: PLC2701
+    from test_project_gamma import _gamma_store  # noqa: PLC2701
+    from tether.project import correction_states as cs
+    from tether.project import correction_versions as cv
+    from tether.project import jobs
+    from tether.project.core import Project
+    from tether.project.gamma import compute_gamma
+
+    report = tmp_path / "gamma.json"
+    report.write_text('{"gamma": 1.2}', encoding="utf-8")
+    path = tmp_path / "a.tether"
+    _gamma_store(path, n_mol=12, gamma_true=1.2, alpha=0.1)
+    _conditions(path, [A] * 12)
+    compute_gamma(path)
+    project = Project.open(path)
+    project.acquire_lock()
+    try:
+        _confirm_factors(project, report, A)
+        (movie,) = cv.approve_correction_version(project, ME).trace_generations
+        if stale:  # what a re-extraction of the movie writes (#1284)
+            jobs.mark_stale_in(path, "trace_generation", movie, "gen-new", guards_hold=(7,))
+            cs.mark_traces_replaced_in(path, movie_id=movie, generation_id="gen-new")
+    finally:
+        project.release_lock()
+    return path
+
+
+def test_the_warning_text_needs_no_qt_and_names_the_way_back() -> None:
+    from tether.gui.corrected_review import stale_warning
+    from tether.project.jobs import StaleMark
+
+    assert stale_warning(()) is None
+    mark = StaleMark(
+        "factor_version",
+        "2",
+        7,
+        "trace_generation",
+        "movie-0",
+        "trace_generation",
+        "movie-0",
+        "New trace generation",
+        "2026-12-09T00:00:00+00:00",
+    )
+    text = stale_warning([mark, mark])
+    assert text is not None
+    assert text.startswith("Correction version 2 has stale evidence: New trace generation")
+    assert text.count("New trace generation") == 1
+    assert "Finish review will refuse it" in text
+    assert "calibration evidence changes and calculate again" in text
+    assert "approve a new version" in text
+
+
+def _wait(shell, qtbot) -> None:
+    qtbot.waitUntil(lambda: not shell.is_idealizing, timeout=20_000)
+
+
+def test_apply_applies_the_approved_version(shell, qtbot, tmp_path) -> None:
+    """The apply publishes a new project file, and the window's claim moves to it (#1796)."""
+    from tether.gui import shell as shell_mod
+    from tether.gui.corrected_review import APPLY_TEXT
+
+    path = _approved(tmp_path, stale=False)
+    assert shell.load_project(path) is not None
+    page = shell.review_page
+    button = page.apply_button
+    assert button.text() == APPLY_TEXT
+    assert button.isEnabled(), button.toolTip()
+    assert page.stale_label.isHidden()
+    assert "CALIBRATION_APPROVED" in page.status_label.text()
+
+    before = shell_mod._project_owner_key(path)
+    assert shell.apply_correction_version(), shell.messages.latest.text
+    _wait(shell, qtbot)
+    assert _state(path) == "CORRECTED_REVIEW"
+    assert "Correction version 1 applied to 12 molecules" in shell.messages.latest.text
+    after = shell_mod._project_owner_key(path)
+    assert after != before
+    assert shell._claimed_project_key == after
+    # The gates read the project again once the write settles.
+    qtbot.waitUntil(lambda: "CORRECTED_REVIEW" in button.toolTip(), timeout=5_000)
+    assert not button.isEnabled()
+    assert "CORRECTED_REVIEW" in button.toolTip()
+    assert page.finish_button.isEnabled(), page.finish_button.toolTip()
+
+
+def test_a_stale_approved_version_warns_beside_apply_and_stays_applicable(
+    shell, qtbot, tmp_path
+) -> None:
+    path = _approved(tmp_path, stale=True)
+    assert shell.load_project(path) is not None
+    page = shell.review_page
+    assert page.apply_button.isEnabled(), page.apply_button.toolTip()
+    assert not page.stale_label.isHidden()
+    warning = page.stale_label.text()
+    assert warning.startswith("Correction version 1 has stale evidence")
+    assert "The way back: apply it" in warning
+
+    assert shell.apply_correction_version(), shell.messages.latest.text
+    _wait(shell, qtbot)
+    assert "Finish review will refuse it" in shell.messages.latest.text
+    assert _state(path) == "CORRECTED_REVIEW"
+    # The warning belongs to CALIBRATION_APPROVED; the page reads again once the write settles.
+    qtbot.waitUntil(page.stale_label.isHidden, timeout=5_000)
+    assert not page.finish_button.isEnabled()
+    assert "factor_version" in page.finish_button.toolTip()
+
+
+def test_apply_before_an_approval_is_refused(shell, tmp_path) -> None:
+    from test_shell_corrections import _store  # noqa: PLC2701
+
+    project = _store(tmp_path)
+    assert shell.load_project(project.path) is not None
+    button = shell.review_page.apply_button
+    assert not button.isEnabled()
+    assert "GAMMA_REVIEW" in button.toolTip()
+    assert not shell.apply_correction_version()
+    assert "Apply correction version unavailable" in shell.messages.latest.text
