@@ -1,5 +1,5 @@
 ---
-description: "Take a project from apparent E to corrected E: run the correction pass, review and approve the leakage factor alpha and the gamma factor in the application, and finish the corrected review."
+description: "Take a project from apparent E to corrected E: review and approve the leakage factor alpha and the gamma factor in the application."
 ---
 
 # Correct a dataset for leakage (α) and gamma (γ)
