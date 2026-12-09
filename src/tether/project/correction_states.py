@@ -63,6 +63,7 @@ __all__ = [
     "CorrectionTransitionError",
     "Transition",
     "TransitionRecord",
+    "curation_edited_in",
     "mark_traces_replaced_in",
     "read_correction_state",
     "read_correction_transitions",
@@ -466,6 +467,7 @@ def send_event(
     source: str = "",
     factor_version: str = "",
     correction_version: str = "",
+    review_snapshot: str = "",
     note: str = "",
     into: str | Path | None = None,
 ) -> CorrectionStatus:
@@ -476,7 +478,8 @@ def send_event(
     ``source`` for a *sourced override* (and ``alpha`` when it is given) and ``gamma`` for
     *approve*. *approve* records the ``factor_version`` it freezes and *apply correction
     version* the ``correction_version`` it applies, and *finish review* holds only while
-    neither has a stale mark. Every value given is stored with the transition.
+    neither has a stale mark; it names the ``review_snapshot`` it stores (#931). Every value
+    given is stored with the transition.
 
     Raises [`CorrectionTransitionError`][] when the event has no edge out of the present
     state, unless it is the event that made the present state: then nothing changes and
@@ -503,6 +506,7 @@ def send_event(
             source=source,
             factor_version=factor_version,
             correction_version=correction_version,
+            review_snapshot=review_snapshot,
             note=note,
             target=project.path if into is None else Path(into),
         )
@@ -535,6 +539,7 @@ def _send_event_held(
     source: str,
     factor_version: str,
     correction_version: str,
+    review_snapshot: str,
     note: str,
     target: Path,
 ) -> CorrectionStatus:
@@ -581,6 +586,7 @@ def _send_event_held(
         ("source", source),
         ("factor_version", factor_version),
         ("correction_version", correction_version),
+        ("review_snapshot", review_snapshot),
         ("note", note),
     ):
         if isinstance(value, float) and not math.isfinite(value):
@@ -736,6 +742,48 @@ def mark_traces_replaced_in(
     return read_correction_state(path, scope)
 
 
+def curation_edited_in(
+    f: object, *, actor: Actor, note: str, scope: str = PROJECT_SCOPE
+) -> TransitionRecord | None:
+    """Store, in the open project file ``f``, that a curation edit ends the finished review.
+
+    The store-path form that the curation writers call under the ``r+`` file they write the
+    edit to, before the edit (#931): a change of a molecule's curation label
+    ([`set_curation_label`][tether.project.labels.set_curation_label]) or category
+    ([`tether.project.molecule_edits`][]) in ANALYSIS_READY takes G03's *edit analysis
+    windows or curation* back to CORRECTED_REVIEW, as an analysis-window edit does (#928).
+    The review snapshot then no longer describes the labels, so a person finishes the
+    review again. ``actor`` is who made the edit and ``note`` what changed.
+
+    Returns the stored transition. In any other state nothing is written and ``None`` is
+    returned; a scope with no stored transition is never in ANALYSIS_READY. Like
+    [`mark_traces_replaced_in`][], it does not check the writer lock: the caller's write
+    does. The caller holds ``_transition_lock`` of the file, so no transition of this
+    process lands between the read of the state and the row.
+    """
+    _check_scope(scope)
+    rows = [r for r in _rows(f) if r["scope"] == scope]
+    if not rows or rows[-1]["to_state"] != CorrectionState.ANALYSIS_READY.value:
+        return None
+    event = CorrectionEvent.EDIT_WINDOWS_OR_CURATION
+    (edge,) = (
+        t for t in TRANSITIONS if t.source is CorrectionState.ANALYSIS_READY and t.event is event
+    )
+    row = {
+        "scope": scope,
+        "from_state": edge.source.value,
+        "event": event.value,
+        "to_state": edge.target.value,
+        "by": actor.by,
+        "actor": actor.name,
+        "detail": json.dumps({"note": note} if note else {}, sort_keys=True),
+        "timestamp": datetime.now(UTC).isoformat(timespec="microseconds"),
+        "app_version": _app_version(),
+    }
+    _append_open(f, row)
+    return _record(row)
+
+
 def _choose(
     edges: Sequence[Transition],
     path: Path,
@@ -798,6 +846,18 @@ def _held_nonce(project: Project) -> str:
 def _append(path: Path, row: Mapping[str, str], check: Callable[[object], None]) -> None:
     """Append one row to ``/settings/correction_transitions``, created on first use.
 
+    ``check`` runs under the open file first, and a refusal there writes nothing.
+    """
+    import h5py  # noqa: PLC0415
+
+    with h5py.File(path, "r+") as f:
+        check(f)
+        _append_open(f, row)
+
+
+def _append_open(f: object, row: Mapping[str, str]) -> None:
+    """Append one row to ``/settings/correction_transitions`` of the open file ``f``.
+
     The row is built before the dataset grows, and a failed write shrinks it back, so a
     failed append leaves no empty row (the ``/settings/jobs`` idiom).
     """
@@ -808,16 +868,14 @@ def _append(path: Path, row: Mapping[str, str], check: Callable[[object], None])
     block = np.zeros(1, dtype=dtype)
     for name in _FIELDS:
         block[name][0] = row[name]
-    with h5py.File(path, "r+") as f:
-        check(f)
-        settings = f[_SETTINGS]
-        if _TRANSITIONS not in settings:
-            settings.create_dataset(_TRANSITIONS, shape=(0,), maxshape=(None,), dtype=dtype)
-        ds = settings[_TRANSITIONS]
-        n0 = ds.shape[0]
-        ds.resize((n0 + 1,))
-        try:
-            ds[n0:] = block
-        except BaseException:
-            ds.resize((n0,))
-            raise
+    settings = f[_SETTINGS]  # type: ignore[index]
+    if _TRANSITIONS not in settings:
+        settings.create_dataset(_TRANSITIONS, shape=(0,), maxshape=(None,), dtype=dtype)
+    ds = settings[_TRANSITIONS]
+    n0 = ds.shape[0]
+    ds.resize((n0 + 1,))
+    try:
+        ds[n0:] = block
+    except BaseException:
+        ds.resize((n0,))
+        raise

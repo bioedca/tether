@@ -11,9 +11,9 @@ both on the page and what the program actually produces:
   and stays under the 200 KB budget the page's size line quotes;
 * ``tether extract``, run through :func:`tether.cli.main`, prints the summary line and the
   donor-side check's line;
-* the shell opens the project, browses, rejects, accepts, draws the population
-  histogram and exports the molecule table with the status-bar lines the page quotes
-  (``gui``; headless);
+* the shell opens the project, browses, goes from a trace to its movie spot and back,
+  rejects, accepts, draws the population histogram and exports the molecule table with the
+  status-bar lines the page quotes (``gui``; headless);
 * **File → Export** writes the molecule table with the count the page shows (#621).
 
 Step 7 (idealize) needs the tMAVEN sidecar for the fit itself, so the store-backed
@@ -57,6 +57,8 @@ SIDE_CHECK_LINE = (
 )
 OPEN_LINE = "Opened tutorial.tether — 3 molecule(s)"
 BROWSE_LINE = "Molecule mol-1 (2/3)"
+#: Step 5's movie panel (#604): Enter on ``mol-1`` centres its spot in the sample movie.
+JUMP_LINE = "Jumped to mol-1 in movie tutorial_movie.tif"
 REJECTED_ID = "b4d11875527ee175c9c0e414d154db7a81a9bca669d3573f66cb1184a511a09d"
 ACCEPTED_IDS = (
     "463104a0a9ee0dca67d4eb2981655e11d79ac500d70fbb3cdc5c388de7a77392",
@@ -156,6 +158,15 @@ def test_step_4_tells_what_to_do_with_the_movie_panel_warning() -> None:
     assert "`; movie panel unavailable:`" in step
     assert "**Dismiss**" in step
     assert "step 5" in step
+
+
+def test_step_5_shows_the_movie_panel_and_the_way_back() -> None:
+    """Step 5 takes the learner from a trace to its spot and from a spot to its trace (#604)."""
+    step = _step(_page(), 5)
+    assert "**Movie** panel" in step
+    assert "Press **Enter**." in step
+    assert "click inside the ring of another green dot" in step
+    assert "skip the movie part of step 5" in _step(_page(), 4)
 
 
 @pytest.mark.gui
@@ -276,8 +287,21 @@ def test_shell_steps_print_the_lines_the_page_quotes(qtbot, tmp_path, monkeypatc
             qtbot.keyClick(lst, key)
             return status.currentMessage()
 
-        # Step 5's quoted line, then back to mol-0 as step 6 says.
+        # Step 5's quoted line.
         assert press(QtCore.Qt.Key.Key_Right) == BROWSE_LINE
+        # Step 5's movie part (#604): Enter jumps to mol-1's spot, and a click inside the
+        # ring of another donor spot selects that molecule. Where the shell built no movie
+        # panel, step 4 tells the learner to skip it.
+        if not no_panel:
+            assert press(QtCore.Qt.Key.Key_Return) == JUMP_LINE
+            navigator = shell.roundtrip
+            assert navigator is not None
+            x, y = navigator.index.site(2).donor_xy
+            assert navigator.handle_spot_click((float(y), float(x))) == 2
+            assert lst.currentRow() == 2
+            assert status.currentMessage() == "Molecule mol-2 (3/3)"
+            press(QtCore.Qt.Key.Key_Left)
+        # Then back to mol-0, as step 6 says.
         press(QtCore.Qt.Key.Key_Left)
         assert lst.currentRow() == 0
 
@@ -337,6 +361,7 @@ def test_shell_steps_print_the_lines_the_page_quotes(qtbot, tmp_path, monkeypatc
 
     for line in (OPEN_LINE, BROWSE_LINE, HISTOGRAM_LINE, REJECT_LINE, *ACCEPT_LINES, EXPORT_LINE):
         assert f"```text\n{line}\n```" in page, line
+    assert f"```text\n{JUMP_LINE}\n```" in _step(page, 5)
     for line in (IDEALIZING_LINE, IDEALIZED_LINE):
         assert f"```text\n{line}\n```" in page, line
 
