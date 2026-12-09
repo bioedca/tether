@@ -212,7 +212,7 @@ molecule, and your efficiencies are not corrected.
    molecules.
 3. Or supply α and γ that you measured elsewhere. In the desktop application, the banner
    **Corrections unavailable** offers this as **Enter α and γ…**
-   ([step 5](how-to/apply-corrections.md#5-if-the-desktop-application-says-corrections-unavailable)).
+   ([step 2](how-to/apply-corrections.md#2-if-the-desktop-application-says-corrections-unavailable)).
 
 **Why.** `compute_leakage_alpha` withholds α when fewer than
 `DEFAULT_MIN_QUALIFYING_TRACES = 10` donor-only tails qualify, and γ cannot run without α. The
@@ -503,7 +503,7 @@ message names the step to run first.
 **Why.** `(-1, -1)` means that Tether has not computed photobleaching yet. `alpha` NaN means that
 it has not computed leakage yet. `tether batch` runs the steps in order for you, so you see these
 messages only from the library, as in
-[Run the four steps in order](how-to/apply-corrections.md#1-run-the-four-steps-in-order).
+[Run the four steps in order](how-to/apply-corrections.md#run-the-four-steps-in-order).
 
 ### A condition query or per-condition overlay returns nothing
 

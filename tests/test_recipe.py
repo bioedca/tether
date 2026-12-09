@@ -172,6 +172,16 @@ def test_a_recipe_cannot_approve_for_a_person(tmp_path) -> None:
         rc.read_recipe(_write(tmp_path, _recipe(step)))
 
 
+def test_a_recipe_cannot_finish_a_review_for_a_person(tmp_path) -> None:
+    for fields in ({"project": "p.tether"}, {"project": "p.tether", "by": "A. Curator"}):
+        step = _step("finish-review", **fields)
+        with pytest.raises(rc.RecipeError, match="cannot finish a review for a person"):
+            rc.read_recipe(_write(tmp_path, _recipe(step)))
+    step = _step("finish-review", project="p.tether", policy="finish when every input is current")
+    (read,) = rc.read_recipe(_write(tmp_path, _recipe(step))).steps
+    assert read.request.policy == "finish when every input is current"
+
+
 def test_a_recipe_holds_no_account_secret(tmp_path) -> None:
     step = _step("extract", movie="m.tif", output="o.tether", api_token="x")
     with pytest.raises(rc.RecipeError, match="no account secret; field 'api_token'"):

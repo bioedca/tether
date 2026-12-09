@@ -155,22 +155,39 @@ When no molecule is undecided, the status bar reads `No undecided molecule is le
 The box and **Next undecided molecule** need extracted traces. Until the project has them,
 both are off and their tooltip names the step to do first.
 
-### Go between a trace and its movie spot
+<a id="go-between-a-trace-and-its-movie-spot"></a>
+
+### Go from a trace to its spot
 
 The **Movie** panel follows the list. When you select a molecule, the panel shows the
 molecule's own movie and puts its donor spot in the center. If the molecule is in another
 movie, the panel changes to that movie, and the **Movie** box names it.
 
-- To go back to the spot of the selected molecule, press **Enter**. Use this after you move
-  the view or choose another movie. The status bar then reads, for example,
-  `Jumped to mol-4 in movie movie_011.tif`.
-- To select a molecule from the movie, click its donor or acceptor spot in the panel. The
-  click must be inside the ring of the spot. The list then selects that molecule and the
-  view does not move. A click outside all rings selects nothing, and a drag moves the view.
+After you move the view or choose another movie, go back to the spot of the selected molecule:
+
+1. Select the molecule in the list.
+2. Press **Enter**.
+
+The panel shows the molecule's movie again, with its donor spot in the center. The status bar
+reads, for example, `Jumped to mol-4 in movie movie_011.tif`. A closed **Movie** panel opens
+again.
 
 A molecule whose movie is not shown has no spot to go to. For such a molecule, **Enter**
 gives the reason, for example
 `Jump to movie spot unavailable: mol-4 has no spot in a movie shown here`.
+
+### Go from a spot to its trace
+
+1. In the **Movie** panel, find the spot of the molecule.
+2. Click inside the ring of its donor or acceptor spot.
+
+The list selects that molecule, and the trace panel shows its trace. The status bar names the
+molecule and its place in the list, for example `Molecule mol-4 (5/412)`. The view of the movie
+does not move.
+
+When the box above the list hides that molecule, the list shows all molecules first. The status
+bar line then ends with `the filter now shows all molecules`. A click outside all rings selects
+nothing, and a drag moves the view.
 
 ### Move through the trace and the movie together
 
@@ -326,40 +343,69 @@ tether label reject movie.tether --molecule 9f3c2a71 --reason other --note "two 
 ## 4. Set a category and the analysis window
 
 These keys save to the project at once, like accept and reject. None of them moves the
-selection.
+selection. Each saved change is added to the project's molecule edit log, with your curator
+name.
 
-- **1** to **9** give the selected molecule a category from the list of its condition.
-  **1** is the first name in the list, **2** the second, and so on. The status bar reads, for
-  example, `Category 2 (bound) set for` and the ID. **Curation → Keyboard shortcuts…** shows
-  the name each number key gives, for example `Assign category 2 (bound)`. For a category
-  after the ninth, choose **Curation → Assign category (overflow)…** and pick it from the
-  list. A number past the end of the list changes nothing. The status bar then says how many
+The keys change nothing while a project fit runs or when the project is read-only. The status
+bar then reads `unavailable` and gives the reason.
+
+### Set a category
+
+1. Select the molecule.
+2. Press a number key from **1** to **9**. **1** gives the first name in the list of the
+   molecule's condition, **2** the second, and so on.
+
+The status bar reads, for example, `Category 2 (bound) set for mol-4`. The row of the list
+then shows `category bound`.
+
+- **Curation → Keyboard shortcuts…** shows the name each number key gives, for example
+  `Assign category 2 (bound)`.
+- For a category after the ninth, choose **Curation → Assign category (overflow)…** and pick
+  it from the list.
+- A number past the end of the list changes nothing. The status bar then says how many
   categories the condition has.
 - **0** clears the category. The molecule is then *uncategorized*, which is not the same as
   any named category.
-- **-** and **=** move the start of the
-  [analysis window](../reference/parameters.md) one frame earlier or later. **[** and **]**
-  move its end. The analysis window is the part of the trace that the histograms,
-  idealization and the other analyses read.
-- **R** resets the analysis window to the whole trace.
-- **P** finds where the total intensity photobleaches and ends the analysis window there. The
-  start stays where it is. If the trace does not bleach, the window ends at the last frame.
 
-The trace panel marks the analysis window with two dashed lines on the FRET plot. It shades
-the frames outside the window in gray. An idealization is drawn only inside it.
+### Set the analysis window
 
-After each window key the status bar gives the window
-that is now saved, for example `Analysis window [12, 340) for` and the ID. The first number
-is the first frame inside the window and the second is the first frame after it. A window key
-that would move a bound off the trace or empty the window changes nothing. The status bar
-then says why.
+The [analysis window](../reference/parameters.md) is the part of the trace that the
+histograms, idealization and the other analyses read. The trace panel marks it with two dashed
+lines on the FRET plot. It shades the frames outside the window in gray. An idealization is
+drawn only inside it.
 
-These keys change nothing while a project fit runs or when the project is read-only. The
-status bar then reads `unavailable` and gives the reason. Each saved change is added to the
-project's molecule edit log, with your curator name.
+1. Select the molecule.
+2. Press **-** or **=** to move the start of the window one frame earlier or later.
+3. Press **[** or **]** to move its end one frame earlier or later.
+4. To give the window back the whole trace, press **R**.
+
+After each key the status bar gives the window that is now saved, for example
+`Analysis window [12, 340) for mol-4`. The first number is the first frame inside the window.
+The second is the first frame after it. After **R** the line starts with
+`Analysis window reset to`.
+
+A key that would move a bound off the trace or empty the window changes nothing. The status
+bar then starts with `Analysis window unchanged at` and says why.
 
 A window you set by hand is kept when photobleach detection runs again over the whole project.
 After **R**, that detection may set the window of the molecule automatically again.
+
+### Mark the photobleach point
+
+1. Select the molecule.
+2. Press **P**.
+
+Tether finds where the total intensity photobleaches and ends the analysis window there. The
+start stays where it is. The status bar reads, for example,
+`Photobleach at frame 340: analysis window [12, 340) for mol-4`.
+
+If the trace does not bleach, the window ends at the last frame. The line then starts with
+`No photobleach step found`. A bleach at or before the window start changes nothing, and the
+status bar says so.
+
+**P** sets only the analysis window. The bleach frames that the corrections read come from the
+project's photobleach detection
+([Estimate the factors with a script](apply-corrections.md#estimate-the-factors-with-a-script)).
 
 ### Edit the categories of a condition
 

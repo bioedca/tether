@@ -99,7 +99,13 @@ def _analysis_only_store(tmp_path, *, name="ao.tether"):
 
 
 def _blocking_idealization_runner(project, started, gate, seen_nonces):
-    """Return a real store runner held behind ``gate`` after recording its lock epoch."""
+    """Return a real store runner held behind ``gate`` after recording its lock epoch.
+
+    The 5 s wait guards against a test that never sets ``gate``. When it runs out, the
+    fit fails for that reason instead of for the one the test arranged, and the shell
+    reports it. So a test must not spin the Qt event loop while the fit is held: the
+    first loop of a test can spend seconds deleting earlier tests' windows (#1828).
+    """
     from tether.idealize import IdealizationResult, StateModel, read_smd
 
     def runner(smd_path, *, nstates, model_type="vbconhmm", **_kwargs):
@@ -107,7 +113,7 @@ def _blocking_idealization_runner(project, started, gate, seen_nonces):
         assert current is not None
         seen_nonces.append(current.nonce)
         started.set()
-        assert gate.wait(timeout=5.0)
+        assert gate.wait(timeout=5.0), "the test never released the fit"
 
         smd = read_smd(smd_path)
         n, t = smd.n_molecules, smd.n_frames
@@ -702,6 +708,8 @@ def test_idealization_rejects_lost_epoch_without_session_reacquire(
 ) -> None:
     import threading
 
+    from pyqtgraph.Qt import QtCore
+
     from tether.gui.shell import make_store_idealizer
     from tether.project import lock
     from tether.project.idealize import list_idealizations
@@ -726,8 +734,15 @@ def test_idealization_rejects_lost_epoch_without_session_reacquire(
         ),
     )
     assert shell.idealize_project(_project_fit(nstates=2))
+    # No Qt event runs until the gate opens (#1828). The first event loop of a test
+    # also deletes the windows earlier tests left for deferred deletion, and on macOS
+    # CI that could outlast the fit's 5 s gate: the held fit then failed on the gate,
+    # its failure posted first, and the read-only status below came after it. The
+    # sentinel timer shows that no loop ran before the lock loss.
+    loop_ran = []
+    QtCore.QTimer.singleShot(0, lambda: loop_ran.append(True))
     try:
-        qtbot.waitUntil(started.is_set, timeout=2000)
+        assert started.wait(timeout=2.0)
         assert len(seen_nonces) == 1
         start_nonce = seen_nonces[0]
         retained = project.lock_owner()
@@ -747,12 +762,14 @@ def test_idealization_rejects_lost_epoch_without_session_reacquire(
         assert project.lock_owner() is None
         assert shell.curation_project is None
         assert shell.read_only_reason is not None
+        assert not loop_ran
     finally:
         gate.set()
         qtbot.waitUntil(lambda: not shell.is_idealizing, timeout=5000)
 
     assert list_idealizations(project) == []
     assert "Idealize project failed" in shell.status_message
+    assert "is locked" in shell.status_message  # the lost epoch, not the gate, failed it
     assert project.lock_owner() is None
     assert shell.curation_project is None
     assert project.curation_label(keys[0]) == 0
@@ -787,7 +804,7 @@ def test_idealization_survives_legitimate_same_epoch_session_refresh(
 
     assert shell.idealize_project(_project_fit(nstates=2))
     try:
-        qtbot.waitUntil(started.is_set, timeout=2000)
+        assert started.wait(timeout=2.0)  # no Qt event loop while the fit is held (#1828)
         assert len(seen_nonces) == 1
         shell._refresh_project_lock()
         refreshed = session_project.lock_owner()
