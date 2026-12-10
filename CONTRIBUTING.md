@@ -619,7 +619,7 @@ judgment that `AGENTS.md` names. The model scales to required human reviews and 
 
 Agents may work in **sprint projects**. A sprint has one coordinator agent and as many worker
 threads as its issues allow. It works a charter of approved issues inside a path fence. The maintainer decides on the
-[Decision Desk](https://claude.ai/artifact/YFzeXtajmtyLiBcoeNPdjF).
+[Decision Desk](https://claude.ai/artifact/VGMheabbmZe7Punajoi4SP).
 
 Every push, merge, comment and
 approval on the repository goes through `bioedca`. Each needs the maintainer's authorization, given
