@@ -13,9 +13,11 @@ Sprint 0 follow-ups joined A1, and #919 and #1691 were listed outside the waves.
 2026-12-06 on the maintainer's word in a chat session (#1733): wave 1 was marked done, its eleven
 follow-ups joined A2, B2 and B3, #1502 moved to B6, and #914 and #1501 were listed outside the
 waves. Changed on 2026-12-09 on the maintainer's answer to the desk card `place-b2-followups`
-(#1836): B2 was marked done, and its eight follow-ups joined A3, B3 and B5. Fences are checked
-file by file, so a row is a starting point: each wave's coordinators propose the final charters,
-and A3, A5 and B4 may each split once.
+(#1836): B2 was marked done, and its eight follow-ups joined A3, B3 and B5. Changed on
+2026-12-10 on the maintainer's answer to the desk card `place-a2-followups` (#1846): A2 was marked
+done, and its three follow-ups joined A3 and B3. Fences are checked file by file, so a row is a
+starting point: each wave's coordinators propose the final charters, and A3, A5 and B4 may each
+split once.
 
 ## Hot spots
 
@@ -32,8 +34,8 @@ The two sprints in a wave never share a hot spot, and only one sprint holds each
 |---|---|---|
 | 0 | **S0 Projects kit** (solo), done when #1676 closes | — |
 | 1 | **A1 GUI ready fixes and service routing**, done on 2026-12-06 when charter #1702 closed, all 11 of its issues merged: #1504 first, then #1656 #1463 #1505 #1668 #1669 #1670. Also the Sprint 0 follow-ups, in agent-layer and CI files that no other sprint touches: #1694 first, then #1695 (merged on 2026-12-04) #1697 #1688 #1686 | **B1 Import and geometry** (held H2), done on 2026-12-06 when charter #1703 closed, all six of its issues merged: #1662 #1619 #1609 #1436 #1671 #1667. Not in its charter: #1417, which closed on 2026-12-05 before it, and #1501 #1502 and the umbrella #914, which now have their own places below |
-| 2 | **A2 Corrections in the app** (holds H2 for #1496's CLI route): #361 #362 #364 #365 #930 #931 #933 #926 #929 #1496 #604 #619 (sign-off). Also the wave 1 follow-ups that need H2: #1704 #1730 #1727, then #1729 after #1730 | **B2 Docs site build** (held H3), done on 2026-12-09 when charter #1740 closed, all ten of its issues merged: #1545 #1546 #1547 #1548 #186 #1561. Also the wave 1 follow-ups in files that no other sprint of the wave touches: #1720 #1722 #1723 #1731 |
-| 3 | **A3 Ranker curation**: #634 #637 #639 #640 #641 #642 #643 #644. Also the B2 follow-up in agent-layer files that no other sprint touches: #1767 | **B3 Deposit core** (holds H2): #951 #952 #953 #954 #955 #957 (schema, desk approval) #958 #959 #1516 #1666 #656. Also the wave 1 follow-ups that need H2 or a decision of the maintainer: #1721 #1725 #1726. Also the B2 follow-ups in files that no sprint of wave 3 holds: #1744 first, then #1759 #1762, and #1834 |
+| 2 | **A2 Corrections in the app** (held H2 for #1496's CLI route), done on 2026-12-10 when charter #1739 closed, all 47 of its issues merged: #361 #362 #364 #365 #930 #931 #933 #926 #929 #1496 #604 #619 (sign-off). Also the wave 1 follow-ups that need H2: #1704 #1730 #1727, then #1729 after #1730. Also the 31 follow-ups the charter added in versions 3 to 10: #1755 #1757 #1758 #1761 #1765 #1768 #1769 #1770 #1771 #1772 #1773 #1774 #1775 #1776 #1777 #1778 #1784 #1785 #1786 #1787 #1788 #1791 #1795 #1796 #1803 #1804 #1809 #1820 #1822 #1828 #1840. Not in its charter: #1800, the Greptile budget variables, merged under its own desk cards, and #1807, closed as won't-fix on the desk | **B2 Docs site build** (held H3), done on 2026-12-09 when charter #1740 closed, all ten of its issues merged: #1545 #1546 #1547 #1548 #186 #1561. Also the wave 1 follow-ups in files that no other sprint of the wave touches: #1720 #1722 #1723 #1731 |
+| 3 | **A3 Ranker curation**: #634 #637 #639 #640 #641 #642 #643 #644. Also the B2 follow-up in agent-layer files that no other sprint touches: #1767. Also the A2 follow-ups, macOS test flakes in H1: #1833 #1825 | **B3 Deposit core** (holds H2): #951 #952 #953 #954 #955 #957 (schema, desk approval) #958 #959 #1516 #1666 #656. Also the wave 1 follow-ups that need H2 or a decision of the maintainer: #1721 #1725 #1726. Also the B2 follow-ups in files that no sprint of wave 3 holds: #1744 first, then #1759 #1762, and #1834. Also the A2 follow-up in the published provenance schema: #1763 |
 | 4 | **A4 Extraction section GUI**: #351 #352 #354 #645 #917 #1437 #603 | **B4 Analysis and fits core** (holds H2): #934 #937 #938 #939 #941 #943 #944 #946 #947 #659 |
 | 5 | **A5 Analysis and deposit GUI**: #377 #662 #935 #940 #942 #945 #1313 #956 #605 | **B5 Docs site design** (holds H3): #1553 to #1560, #1567 to #1572, #1602 #591 #608. Also the B2 follow-ups in the docs build, page front matter and H3: #1766 #1831 #1835 |
 | 6 | **A6 Demo videos** (needs the GUI stable): #1576 to #1597 | **B6 tMAVEN modelers parity**: #936 #948 #949 #950 (scientific, sign-off). Also #1502 (holds H2), after #1437 |
@@ -72,6 +74,12 @@ The two sprints in a wave never share a hot spot, and only one sprint holds each
   because no sprint of wave 3 edits `docs/compatibility.md`.
 - #1767 sits in A3 because `greptile_usage.py` and its tests are agent-layer files that no other
   sprint touches, as A1 took the Sprint 0 follow-ups.
+- #1763 sits in B3 because it adds the table export's provenance sidecar in `export.py` and the
+  published provenance schema. B2 held `export.py` in wave 2 and has released it. B3 is the
+  provenance and deposit sprint of wave 3, and no other sprint of the wave edits that schema.
+- #1825 and #1833 sit in A3 because they are macOS test flakes in GUI modules (H1), which lane A
+  holds in wave 3. A3 takes #1833 first, beside #1825, because #1828's fix (PR #1839) found a
+  likely shared cause.
 - #1766 #1831 and #1835 sit in B5 because B5 holds H3 next: #1766 is in the docs build, #1835 in
   `scripts/brand/**`, and #1831 adds front matter to the guide pages, as #1567 does.
 - #1502 sits in B6 because it waits for #1437 (A4) and needs H2, which no sprint holds in wave 6.
