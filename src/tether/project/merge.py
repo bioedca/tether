@@ -303,6 +303,13 @@ def merge_labels(
     ambiguous joins are skipped (#1051). The append-only owner log retains earlier rows even
     when a later pull makes their join ambiguous (#1291).
 
+    In ANALYSIS_READY, a merge that adopts at least one decision first appends G03's *edit
+    analysis windows or curation* transition, back to CORRECTED_REVIEW
+    ([`curation_edited_in`][tether.project.correction_states.curation_edited_in], #1820), with
+    the person running the merge as its actor; one that adopts none appends nothing. The
+    review snapshot no longer describes the adopted labels, so a person finishes the review
+    again. In any other state no transition is written.
+
     Only ``source == "human"`` rows are pulled; the provisional seed sources are the owner's own
     priors (ADR-0038) and are counted, not merged. A source row whose ``molecule_key`` is not in the
     owner's ``/molecules`` is surfaced in [`MergeReport.unmatched`][]; one whose ``molecule_key``
@@ -355,7 +362,11 @@ def merge_labels(
     skipped_non_human = int(np.count_nonzero(~is_human_src))
     human_rows = src_rows[is_human_src]
 
-    with h5py.File(owner_path, "r+") as f:
+    from tether.project import correction_states as cs  # noqa: PLC0415
+
+    # The transition lock of the owner file: a finished review (#931) reads the labels and
+    # stores its transition under it, so no adoption of this process lands between the two.
+    with cs._transition_lock(owner_path), h5py.File(owner_path, "r+") as f:
         try:
             labels_table = f[_LABELS][TABLE]
             mol_table = f[_MOLECULES][TABLE]
@@ -423,6 +434,43 @@ def merge_labels(
             existing_events.add(ev)
             matched_new.append(row)
 
+        # Classify each matched molecule's contributor current decision vs the owner's: an
+        # uncurated owner adopts it, an equal one agrees, any other is a conflict (never touched).
+        adopted: list[str] = []
+        agreements: list[str] = []
+        conflicts: list[MergeConflict] = []
+        for key, (decision, labeler, source_file) in latest_decision.items():
+            if decision == _UNCURATED:
+                continue  # contributor withdrew their decision (un-reject) — nothing to reconcile
+            owner_label = int(mol_labels[owner_indices[key][0]])
+            if owner_label == _UNCURATED:
+                adopted.append(key)
+            elif owner_label == decision:
+                agreements.append(key)
+            else:
+                conflicts.append(
+                    MergeConflict(
+                        molecule_key=key,
+                        owner_label=owner_label,
+                        contributor_label=decision,
+                        contributor_labeler=labeler,
+                        contributor_source_file=source_file,
+                    )
+                )
+
+        # 0) An adoption in ANALYSIS_READY first takes G03's "edit analysis windows or curation"
+        #    back to CORRECTED_REVIEW (#1820), as set_curation_label does, so a label is never
+        #    changed under a finished review. The person running the merge is the actor.
+        if adopted:
+            cs.curation_edited_in(
+                f,
+                actor=cs.Actor.person(),
+                note=(
+                    f"curation merge from {source_path.name} adopted the curation label of "
+                    f"{len(adopted)} molecule(s)"
+                ),
+            )
+
         # 1) Append the new contributor human rows (append-only; resize + slice-assign, the
         #    tether.project.labels.set_curation_label pattern — /labels/table is 1-D resizable).
         appended = len(matched_new)
@@ -436,33 +484,13 @@ def merge_labels(
         # The reasons of the contributor's rejects and restores follow their label rows (#1051).
         reject_log_appended = _append_reject_log_rows(f[_LABELS], src_log, matched_all)
 
-        # 2) Classify each matched molecule's contributor current decision vs the owner's, and adopt
-        #    the non-conflicting new decisions into curation_label (never touch a conflict).
-        adopted: list[str] = []
-        agreements: list[str] = []
-        conflicts: list[MergeConflict] = []
-        for key, (decision, labeler, source_file) in latest_decision.items():
-            if decision == _UNCURATED:
-                continue  # contributor withdrew their decision (un-reject) — nothing to reconcile
-            owner_label = int(mol_labels[owner_indices[key][0]])
-            if owner_label == _UNCURATED:
-                adopted.append(key)
-                for i in owner_indices[key]:
-                    r = mol_table[i]
-                    r["curation_label"] = decision
-                    mol_table[i] = r
-            elif owner_label == decision:
-                agreements.append(key)
-            else:
-                conflicts.append(
-                    MergeConflict(
-                        molecule_key=key,
-                        owner_label=owner_label,
-                        contributor_label=decision,
-                        contributor_labeler=labeler,
-                        contributor_source_file=source_file,
-                    )
-                )
+        # 2) Adopt the non-conflicting new decisions into curation_label (never touch a conflict).
+        for key in adopted:
+            decision = latest_decision[key][0]
+            for i in owner_indices[key]:
+                r = mol_table[i]
+                r["curation_label"] = decision
+                mol_table[i] = r
 
     # 3) Central weight recompute over the merged set (own r+ open — after the append block closes).
     weights_recomputed = 0

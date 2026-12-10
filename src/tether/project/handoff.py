@@ -1480,9 +1480,17 @@ def _commit_store_edits(
     ``WINDOW_WRITE_GUARD``, so the ranker never reads features from the old frames.
     ``writer_guard`` is checked again once that guard is held, because the wait for it
     is time in which the project lock can change owners.
+
+    In ANALYSIS_READY, an edit that changes a row's window or category first appends
+    G03's *edit analysis windows or curation* transition, back to CORRECTED_REVIEW
+    ([`curation_edited_in`][tether.project.correction_states.curation_edited_in], #1820),
+    with the person running the return leg as its actor: the review snapshot no longer
+    describes those windows and classes. The transition lock is taken before
+    ``WINDOW_WRITE_GUARD``, as ``molecule_edits`` takes them.
     """
     import h5py
 
+    from tether.project import correction_states as cs
     from tether.project.features import WINDOW_WRITE_GUARD, invalidate_features
 
     windows_applied: list[str] = []
@@ -1497,19 +1505,38 @@ def _commit_store_edits(
         return h5py.File(path, "r+")
 
     by_id = {t.molecule_id: t for t in report.matched}
-    # The open (and its ownership check) runs only once WINDOW_WRITE_GUARD is held.
-    with WINDOW_WRITE_GUARD, _open_checked() as f:
+    # The open (and its ownership check) runs only once both locks are held. The transition
+    # lock comes first, as molecule_edits takes it: a finished review reads the windows and
+    # categories and stores its transition under it (#931).
+    with cs._transition_lock(path), WINDOW_WRITE_GUARD, _open_checked() as f:
         table = f["molecules"][TABLE]
         stored = table["analysis_window"]
-        invalidate_features(
-            f,
-            {
-                mid
-                for mid in accept_win_ids
-                if (change := by_id[mid].window_change) is not None
-                and tuple(int(x) for x in stored[by_id[mid].store_row]) != tuple(change.new)
-            },
-        )
+        window_moved = {
+            mid
+            for mid in accept_win_ids
+            if (change := by_id[mid].window_change) is not None
+            and tuple(int(x) for x in stored[by_id[mid].store_row]) != tuple(change.new)
+        }
+        stored_categories = table["category"]
+        class_moved = {
+            mid
+            for mid in accept_cls_ids
+            if (change := by_id[mid].class_change) is not None
+            and change.proposed_category is not None
+            and _to_str(stored_categories[by_id[mid].store_row]) != change.proposed_category
+        }
+        # 0) A change in ANALYSIS_READY first returns the project to CORRECTED_REVIEW (#1820),
+        #    before any row or the features table changes.
+        if window_moved or class_moved:
+            cs.curation_edited_in(
+                f,
+                actor=cs.Actor.person(),
+                note=(
+                    f"return leg changed the analysis window of {len(window_moved)} and the "
+                    f"category of {len(class_moved)} row(s)"
+                ),
+            )
+        invalidate_features(f, window_moved)
         # The changed rows are built in memory and written in one dataset write, not
         # row by row, so a write that raises leaves no row half the set (#1776).
         changed: dict[int, np.void] = {}
