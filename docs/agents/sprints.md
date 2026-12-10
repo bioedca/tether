@@ -16,7 +16,7 @@ the decision and its reasons.
 ## Roles
 
 - **The maintainer** decides. He answers on the
-  [Decision Desk](https://claude.ai/artifact/YFzeXtajmtyLiBcoeNPdjF) or in a chat session with an
+  [Decision Desk](https://claude.ai/artifact/VGMheabbmZe7Punajoi4SP) or in a chat session with an
   agent, and nowhere else grants authority.
 - **The coordinator** is the project's own agent. It grooms the charter's issues, posts desk cards,
   reads the answers each time it wakes, records approvals on GitHub, starts worker threads and
@@ -32,8 +32,8 @@ dispatches work; GitHub decides who holds it.
 ## The charter
 
 A sprint works one charter: a goal, a list of issues, a **fence** of path globs, its exit criteria
-and its budget (days, the thread plan, metered reviews). Two sprints may run at once, one per
-Claude account, and their fences must not overlap.
+and its budget (days, the thread plan, metered reviews). Two sprints may run at once, on one
+Claude account or on two, and their fences must not overlap.
 
 A sprint runs as many worker threads at once as its issues allow. An issue waits only while it
 conflicts with a running thread: it depends on an issue that has not merged, or both would edit the
@@ -63,6 +63,9 @@ binds:
 - **Merge.** The pull request, the 40-hex head its clean review read and the squash message. The
   answer is the go-ahead, and the agent then joins by the workflow dispatch, as
   `docs/maintainers/merge-queue.md` describes. The maintainer may still join by comment, by hand.
+
+Two sprints may use the desk at once, from one Claude account or from two. A card carries its
+sprint as its project, and a coordinator changes only the cards of its own sprint.
 
 Changing a question after it is posted gives it a new version, and an answer to the old version
 binds nothing. **No agent writes an answer**, on its own account or on anyone's behalf. An answer

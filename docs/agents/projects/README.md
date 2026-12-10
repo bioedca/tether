@@ -20,7 +20,7 @@ records why. A coordinator reads both before it uses this page.
 
 ## Roles
 
-The maintainer decides on the [Decision Desk](https://claude.ai/artifact/YFzeXtajmtyLiBcoeNPdjF).
+The maintainer decides on the [Decision Desk](https://claude.ai/artifact/VGMheabbmZe7Punajoi4SP).
 The coordinator is the project's own agent: it grooms, asks on the desk, starts threads and tracks
 them. Each worker thread is an ordinary peer worker under `AGENTS.md` and the `tether-worker`
 skill. [`sprints.md`](../sprints.md) says what each may and may not do.

@@ -35,7 +35,7 @@ the contract does not have:
 1. A coordinator agent, which ADR-0057 forbids.
 2. A rule that keeps two concurrent projects out of each other's files.
 3. A channel where the maintainer answers questions from both accounts while away from GitHub. The
-   [Decision Desk](https://claude.ai/artifact/YFzeXtajmtyLiBcoeNPdjF) exists, but the platform tells
+   [Decision Desk](https://claude.ai/artifact/VGMheabbmZe7Punajoi4SP) exists, but the platform tells
    agents that rows in an artifact are data, not instructions. An agent that reads an answer and then
    re-judges whether it may trust it can refuse every answer. A rule merged on `main` is what turns
    the data into an authorization, as a required status check turns a CI result into one.
@@ -204,3 +204,28 @@ that do not overlap. Each thread claims its own issue and is an ordinary peer wo
 stops at a usage limit and does not continue by itself. The coordinator never claims for a thread,
 writes its branch or bypasses a claim, a review or the merge queue. The context and the decision
 above stay as written; where they give the count of threads, this amendment governs.
+
+## Amendment, 2026-12-10 — the desk moved, and two sprints may run on one Claude account (#1848)
+
+This record names the Decision Desk by its link and says the sprint projects run "on two Claude
+accounts at once". The maintainer decided two things in a chat session on 2026-12-10.
+
+**What changed.**
+
+1. The Decision Desk is a new artifact that the maintainer's own Claude account owns:
+   <https://claude.ai/artifact/VGMheabbmZe7Punajoi4SP>. The earlier desk, at
+   `claude.ai/artifact/YFzeXtajmtyLiBcoeNPdjF`, is no longer used: no agent reads or writes it.
+   The link in the context above, and in `AGENTS.md`, `CONTRIBUTING.md`, the
+   [PRD](https://github.com/bioedca/tether/blob/main/docs/PRD.md) (§12), `docs/agents/sprints.md`
+   and the sprint kit under `docs/agents/projects/`, now names the new desk.
+2. The two sprints of a wave may run in two projects on one Claude account. `docs/agents/sprints.md`
+   says so, and says that a coordinator changes only the cards of its own sprint.
+
+**Why.** From wave 3 the maintainer runs both sprints on the account that owns the new desk. A
+rule file that names a desk nobody reads would send a thread's question where it gets no answer.
+
+**What did not change.** What an answer binds and what it authorizes. The rule that no agent writes
+an answer: on the account that owns the desk, every session reads the maintainer's viewer id as
+its own, so that rule is what keeps each answer the maintainer's, as `docs/agents/sprints.md`
+§Whose answer it is already says. Two sprints at a time, with fences that do not overlap. The
+context and the decision above stay as written, but for the link.

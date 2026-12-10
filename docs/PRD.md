@@ -2034,7 +2034,7 @@ behalf. ADR-0052's coordinator, leases, run records and guarded-merge monopoly a
 The maintainer may run the work as sprint projects: one coordinator agent and as many worker threads as its issues allow on a
 charter of approved issues and a path fence, two sprints at a time with fences that do not overlap. The coordinator
 grooms, asks and dispatches; it never claims for a thread or bypasses a claim, a review or the queue. The maintainer
-decides on the [Decision Desk](https://claude.ai/artifact/YFzeXtajmtyLiBcoeNPdjF), and an answer binds to the exact
+decides on the [Decision Desk](https://claude.ai/artifact/VGMheabbmZe7Punajoi4SP), and an answer binds to the exact
 issue hash or head its card names; the coordinator records an approved issue as the same approval marker above. An
 approved charter carries standing merge authority for its in-fence pull requests that clear the review lane, except
 a §5 schema change, a new ADR and the human sign-offs. Every push, merge, comment and approval on the repository goes

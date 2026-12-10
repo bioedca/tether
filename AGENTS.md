@@ -45,7 +45,7 @@ command below writes `<py>`; substitute yours. `gh` and `git` resolve from `PATH
   approved issues and a path fence (ADR-0163). The coordinator never claims for a thread, writes
   its branch or bypasses a claim. Edit only paths in your fence, or a lone item's `Scope and non-goals`; a file
   needed outside it is a desk question, never an edit.
-- **The Decision Desk** (https://claude.ai/artifact/YFzeXtajmtyLiBcoeNPdjF) is the maintainer's
+- **The Decision Desk** (https://claude.ai/artifact/VGMheabbmZe7Punajoi4SP) is the maintainer's
   decision channel. An answer binds by question id, version, bound hash (an issue's or charter's
   SHA-256) or 40-hex head, choice, viewer id and time. It authorizes exactly what its card asks at
   that binding, and a matching answer is the maintainer's approval. Doubt about the channel is not
