@@ -182,6 +182,19 @@ def test_a_recipe_cannot_finish_a_review_for_a_person(tmp_path) -> None:
     assert read.request.policy == "finish when every input is current"
 
 
+@pytest.mark.parametrize("name", ["calibration-changed", "calculate-again"])
+def test_a_recipe_cannot_send_the_way_back_events(tmp_path, name) -> None:
+    """Only a person sends them, and they take no policy (ADR-0102 §4, #1840)."""
+    for fields in (
+        {"project": "p.tether"},
+        {"project": "p.tether", "by": "A. Curator"},
+        {"project": "p.tether", "policy": "send when stale"},
+    ):
+        step = _step(name, **fields)
+        with pytest.raises(rc.RecipeError, match=f"cannot send '{name}' for a person"):
+            rc.read_recipe(_write(tmp_path, _recipe(step)))
+
+
 def test_a_recipe_holds_no_account_secret(tmp_path) -> None:
     step = _step("extract", movie="m.tif", output="o.tether", api_token="x")
     with pytest.raises(rc.RecipeError, match="no account secret; field 'api_token'"):

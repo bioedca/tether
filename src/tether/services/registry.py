@@ -19,6 +19,7 @@ from tether.services import (
     approve,
     batch,
     compositions,
+    correction_events,
     curation,
     deeplasi,
     extract,
@@ -139,6 +140,20 @@ COMMANDS: tuple[ServiceCommand, ...] = (
         result_type=review.FinishReviewResult,
         run=review.run,
         summary="finish the corrected review: store a review snapshot (ANALYSIS_READY)",
+    ),
+    ServiceCommand(
+        name=correction_events.CALIBRATION_CHANGED,
+        request_type=correction_events.CalibrationChangedRequest,
+        result_type=correction_events.CalibrationChangedResult,
+        run=correction_events.run_calibration_changed,
+        summary="send calibration evidence changes when the applied correction version is stale",
+    ),
+    ServiceCommand(
+        name=correction_events.CALCULATE_AGAIN,
+        request_type=correction_events.CalculateAgainRequest,
+        result_type=correction_events.CalculateAgainResult,
+        run=correction_events.run_calculate_again,
+        summary="calculate the correction factors again after the evidence changed",
     ),
     ServiceCommand(
         name="save-composition",

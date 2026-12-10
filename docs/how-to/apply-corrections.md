@@ -292,12 +292,18 @@ panel then shows a warning below **Apply version**. It names the version and wha
 You can still apply the version. Applying is the only way out of CALIBRATION_APPROVED.
 But **Finish review** will refuse it in step 6. The way back has four steps:
 
-1. Apply the stale version.
-2. Send *calibration evidence changes*. The state is then CALIBRATION_STALE.
-3. Send *calculate again*. The state is then GAMMA_REVIEW, or BLEEDTHROUGH_REQUIRED without a valid α.
+1. Click **Apply version** to apply the stale version.
+2. Click **Mark stale** on the same panel. The state is then CALIBRATION_STALE.
+3. Click **Calculate again**. The state is then GAMMA_REVIEW, or BLEEDTHROUGH_REQUIRED without a confirmed α.
 4. Approve a new version in step 4, and apply it.
 
-Steps 2 and 3 have no button or `tether` command yet.
+After step 1, the panel warns again and names the next button. **Mark stale** stays off while
+nothing that the review depends on is stale. **Calculate again** stays off outside
+CALIBRATION_STALE. Hold the pointer over a button to see why it is off. If the approval says a
+condition needs a γ, run the correction pass again first.
+
+The command line sends steps 2 and 3 too: `tether calibration-changed` and
+`tether calculate-again` ([Command line](../cli.md#tether-calibration-changed)).
 
 ## 6. Review the traces in corrected E and finish the review
 

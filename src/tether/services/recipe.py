@@ -82,6 +82,9 @@ RECIPE_VERSION = 1
 #: Words that a field name of an account secret holds. A request has no such field; a
 #: recipe that names one is refused, so a recipe never carries a secret.
 _SECRET_WORDS = ("password", "passwd", "secret", "token", "api_key", "apikey", "credential")
+#: The commands a recipe step may not name: each sends an event of G03 that only a person
+#: sends, and has no policy field (#1840).
+_PERSON_ONLY = frozenset({"calibration-changed", "calculate-again"})
 
 
 class RecipeError(RequestError):
@@ -349,6 +352,12 @@ def _check_step(number: int, data: Any, folder: Path, policy_source: str | None)
     if entry is None:
         known = ", ".join(c.name for c in registry.COMMANDS if c.name != "approve")
         raise RecipeError(f"{where}: unknown command {name!r} (known: {known})")
+    if name in _PERSON_ONLY:
+        # ADR-0102 §4: these events take no policy, and a recipe is never a person (#1840).
+        raise RecipeError(
+            f"{where}: a recipe cannot send {name!r} for a person; run tether {name} "
+            "after the recipe"
+        )
     request_data = {k: v for k, v in data.items() if k != "policy"}
     try:
         request = request_from_mapping(request_data, entry.request_type)

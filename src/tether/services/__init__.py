@@ -35,6 +35,12 @@ from tether.services.compositions import (
     SaveCompositionRequest,
     SaveCompositionResult,
 )
+from tether.services.correction_events import (
+    CalculateAgainRequest,
+    CalculateAgainResult,
+    CalibrationChangedRequest,
+    CalibrationChangedResult,
+)
 from tether.services.curation import LabelRejectRequest, LabelRejectResult
 from tether.services.deeplasi import DeepLasiImportRequest, DeepLasiImportResult
 from tether.services.extract import ExtractRequest, ExtractResult
@@ -78,6 +84,10 @@ __all__ = [
     "ApproveResult",
     "BatchRequest",
     "BatchResult",
+    "CalculateAgainRequest",
+    "CalculateAgainResult",
+    "CalibrationChangedRequest",
+    "CalibrationChangedResult",
     "CommandFailed",
     "DeepLasiImportRequest",
     "DeepLasiImportResult",

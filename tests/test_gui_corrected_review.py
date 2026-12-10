@@ -7,7 +7,8 @@ is enabled only when nothing the review depends on is stale and otherwise says w
 missing (#898); a click stores the review snapshot and the project is ANALYSIS_READY; an
 edit of a label then returns it to CORRECTED_REVIEW. **Apply version** is gated
 by ``apply_refusal`` and applies the approved version; while that version has stale marks a
-warning beside it names the way back, and the apply stays allowed (#1796).
+warning beside it names the way back, and the apply stays allowed (#1796). **Mark stale**
+and **Calculate again** are that way back, each gated by its refusal (#1840).
 """
 
 from __future__ import annotations
@@ -244,7 +245,7 @@ def test_the_warning_text_needs_no_qt_and_names_the_way_back() -> None:
     assert text.startswith("Correction version 2 has stale evidence: New trace generation")
     assert text.count("New trace generation") == 1
     assert "Finish review will refuse it" in text
-    assert "calibration evidence changes and calculate again" in text
+    assert "click Mark stale and Calculate again on this page" in text
     assert "approve a new version" in text
 
 
@@ -297,8 +298,12 @@ def test_a_stale_approved_version_warns_beside_apply_and_stays_applicable(
     _wait(shell, qtbot)
     assert "Finish review will refuse it" in shell.messages.latest.text
     assert _state(path) == "CORRECTED_REVIEW"
-    # The warning belongs to CALIBRATION_APPROVED; the page reads again once the write settles.
-    qtbot.waitUntil(page.stale_label.isHidden, timeout=5_000)
+    # The page reads again once the write settles: in CORRECTED_REVIEW the warning names the
+    # next clicks of the way back (#1840).
+    qtbot.waitUntil(
+        lambda: page.stale_label.text().startswith("A version the review depends on is stale"),
+        timeout=5_000,
+    )
     assert not page.finish_button.isEnabled()
     assert "factor_version" in page.finish_button.toolTip()
 
@@ -313,3 +318,67 @@ def test_apply_before_an_approval_is_refused(shell, tmp_path) -> None:
     assert "GAMMA_REVIEW" in button.toolTip()
     assert not shell.apply_correction_version()
     assert "Apply correction version unavailable" in shell.messages.latest.text
+
+
+def test_the_review_warning_text_needs_no_qt_and_names_the_next_clicks() -> None:
+    from tether.gui.corrected_review import AGAIN_TEXT, CHANGED_TEXT, review_stale_warning
+
+    assert review_stale_warning(None) is None
+    text = review_stale_warning("factor_version '1' is stale (New trace generation)")
+    assert text is not None
+    assert text.startswith("A version the review depends on is stale: factor_version '1'")
+    assert f"Click {CHANGED_TEXT}, then {AGAIN_TEXT}" in text
+
+
+def test_evidence_changed_and_calculate_again_lead_back_from_a_stale_version(
+    shell, tmp_path
+) -> None:
+    """Each button is on only in its state, and the two clicks reach GAMMA_REVIEW (#1840)."""
+    from test_services_correction_events import stale_applied_project  # noqa: PLC2701
+    from tether.gui.corrected_review import AGAIN_TEXT, CHANGED_TEXT
+
+    project = stale_applied_project(tmp_path)
+    project.release_lock()
+    path = project.path
+    assert shell.load_project(path) is not None
+    page = shell.review_page
+    changed, again = page.changed_button, page.again_button
+    assert (changed.text(), again.text()) == (CHANGED_TEXT, AGAIN_TEXT)
+    assert changed.isEnabled(), changed.toolTip()
+    assert not again.isEnabled()
+    assert "CORRECTED_REVIEW" in again.toolTip()
+    assert not page.finish_button.isEnabled()
+    assert not page.stale_label.isHidden()
+    assert page.stale_label.text().startswith("A version the review depends on is stale")
+
+    assert not shell.calculate_again()
+    assert "Calculate again unavailable" in shell.messages.latest.text
+    assert _state(path) == "CORRECTED_REVIEW"
+
+    changed.click()
+    assert _state(path) == "CALIBRATION_STALE"
+    assert "Calibration evidence changes sent" in shell.messages.latest.text
+    assert not changed.isEnabled()
+    assert "CALIBRATION_STALE" in changed.toolTip()
+    assert again.isEnabled(), again.toolTip()
+    assert page.stale_label.isHidden()
+    assert "CALIBRATION_STALE" in page.status_label.text()
+
+    again.click()
+    assert _state(path) == "GAMMA_REVIEW"
+    assert "the project is GAMMA_REVIEW" in shell.messages.latest.text
+    assert not again.isEnabled()
+    assert "GAMMA_REVIEW" in again.toolTip()
+
+
+def test_evidence_changed_is_off_while_the_review_is_current(shell, tmp_path) -> None:
+    path = _corrected_review(tmp_path)
+    assert shell.load_project(path) is not None
+    page = shell.review_page
+    assert page.finish_button.isEnabled(), page.finish_button.toolTip()
+    assert not page.changed_button.isEnabled()
+    assert "no version that the review depends on is stale" in page.changed_button.toolTip()
+    assert page.stale_label.isHidden()
+    assert not shell.calibration_changed()
+    assert "Mark stale unavailable" in shell.messages.latest.text
+    assert _state(path) == "CORRECTED_REVIEW"

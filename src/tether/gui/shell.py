@@ -1023,6 +1023,9 @@ class TetherShell:
         self._review_page: Any | None = None
         self._finish_review_gate: RequirementGate | None = None
         self._apply_version_gate: RequirementGate | None = None
+        # The gates of Mark stale and Calculate again (#1840).
+        self._calibration_changed_gate: RequirementGate | None = None
+        self._calculate_again_gate: RequirementGate | None = None
         # The intensity_quantity that open used, so a lock recovery reopens the same
         # trace layer rather than load_project's default (#1097).
         self._intensity_quantity = "corrected"
@@ -1966,19 +1969,38 @@ class TetherShell:
     def _build_corrected_review_page(self) -> Any:
         """Curate and correct's corrected review page: **Apply version**, **Finish review**.
 
-        Each button needs extracted traces and then its rule: [`_apply_version_unavailable`][]
-        or [`_finish_review_unavailable`][], a busy or read-only session, or the refusal of
-        the open project (#1796, #931).
+        Each button needs extracted traces and then its rule: [`_apply_version_unavailable`][],
+        [`_finish_review_unavailable`][] or [`_correction_event_unavailable`][], a busy or
+        read-only session, or the refusal of the open project (#1796, #931, #1840).
         """
         from tether.gui.corrected_review import CorrectedReviewPage
+        from tether.services.correction_events import (
+            calculate_again_refusal,
+            calibration_changed_refusal,
+        )
 
-        page = CorrectedReviewPage(apply=self.apply_correction_version, finish=self.finish_review)
+        page = CorrectedReviewPage(
+            apply=self.apply_correction_version,
+            finish=self.finish_review,
+            changed=self.calibration_changed,
+            again=self.calculate_again,
+        )
         self._review_page = page
         self._apply_version_gate = self.require(
             page.apply_button, "traces", rule=self._apply_version_unavailable
         )
         self._finish_review_gate = self.require(
             page.finish_button, "traces", rule=self._finish_review_unavailable
+        )
+        self._calibration_changed_gate = self.require(
+            page.changed_button,
+            "traces",
+            rule=lambda: self._correction_event_unavailable(calibration_changed_refusal),
+        )
+        self._calculate_again_gate = self.require(
+            page.again_button,
+            "traces",
+            rule=lambda: self._correction_event_unavailable(calculate_again_refusal),
         )
         self._sync_review_page()
         return page.widget
@@ -1992,9 +2014,12 @@ class TetherShell:
         """Show where the review of the open project stands on its page (a read, no lock).
 
         In CALIBRATION_APPROVED it also shows the warning of a stale approved version beside
-        **Apply version** ([`stale_warning`][tether.gui.corrected_review.stale_warning], #1796).
+        **Apply version** ([`stale_warning`][tether.gui.corrected_review.stale_warning], #1796),
+        and in CORRECTED_REVIEW the warning of a stale dependency of the review
+        ([`review_stale_warning`][tether.gui.corrected_review.review_stale_warning], #1840).
         """
-        from tether.gui.corrected_review import stale_warning
+        from tether.gui.corrected_review import review_stale_warning, stale_warning
+        from tether.services.correction_events import review_stale_dependency
         from tether.services.correction_versions import approved_version_stale_marks
         from tether.services.review import review_status
 
@@ -2014,6 +2039,8 @@ class TetherShell:
                 status = review_status(self._project_path)
                 if status.state == "CALIBRATION_APPROVED":
                     warning = stale_warning(approved_version_stale_marks(self._project_path))
+                elif status.state == "CORRECTED_REVIEW":
+                    warning = review_stale_warning(review_stale_dependency(self._project_path))
             except Exception:  # noqa: BLE001 - a store that cannot be read shows no status
                 status = None
         page.show_status(status)
@@ -2053,6 +2080,103 @@ class TetherShell:
         except Exception as exc:  # noqa: BLE001 - a store that cannot be read refuses
             refusal = f"the project could not be read: {exc}"
         return None if refusal is None else f"Not available: {refusal}."
+
+    def _correction_event_unavailable(self, refusal: Callable[[Path], str | None]) -> str | None:
+        """Why **Mark stale** or **Calculate again** is off: the session, or ``refusal``.
+
+        ``refusal`` is the rule of the button's event (#1840, #898), read with no lock.
+        """
+        reason = self._correction_write_unavailable()
+        if reason is not None:
+            return f"Not available: {reason}."
+        project = self._curation_project
+        if project is None:  # pragma: no cover - the write check above names it
+            return "Not available: load a writable project first."
+        try:
+            why = refusal(project.path)
+        except Exception as exc:  # noqa: BLE001 - a store that cannot be read refuses
+            why = f"the project could not be read: {exc}"
+        return None if why is None else f"Not available: {why}."
+
+    def calibration_changed(self) -> bool:
+        """Send *calibration evidence changes*; return whether the event was stored.
+
+        It is [`send_calibration_changed`][
+        tether.services.correction_events.send_calibration_changed] by the curator
+        ([`curator_name`][]): the project goes from CORRECTED_REVIEW to CALIBRATION_STALE
+        while a version the review depends on is stale (#1840).
+        """
+        from tether.services.correction_events import (
+            calibration_changed_refusal,
+            send_calibration_changed,
+        )
+
+        def send(project: Project, guard: Callable[[], None]) -> str:
+            result = send_calibration_changed(project, by=self.curator_name, write_guard=guard)
+            return (
+                f"Calibration evidence changes sent ({result.reason}); the project is "
+                f"{result.state}. Click Calculate again next"
+            )
+
+        return self._send_correction_event("Mark stale", calibration_changed_refusal, send)
+
+    def calculate_again(self) -> bool:
+        """Send *calculate again*; return whether the event was stored.
+
+        It is [`recalculate`][tether.services.correction_events.recalculate] by the curator
+        ([`curator_name`][]): the project goes from CALIBRATION_STALE to GAMMA_REVIEW, or to
+        BLEEDTHROUGH_REQUIRED while a bleedthrough factor is missing (#1840).
+        """
+        from tether.services.correction_events import calculate_again_refusal, recalculate
+
+        def send(project: Project, guard: Callable[[], None]) -> str:
+            result = recalculate(project, by=self.curator_name, write_guard=guard)
+            return f"Calculated again; the project is {result.state} ({result.note})"
+
+        return self._send_correction_event("Calculate again", calculate_again_refusal, send)
+
+    def _send_correction_event(
+        self,
+        what: str,
+        refusal: Callable[[Path], str | None],
+        send: Callable[[Project, Callable[[], None]], str],
+    ) -> bool:
+        """Run ``send`` under the session lock, as **Finish review** writes (#1840).
+
+        The event is one small row in the project file, so it runs here and not on the
+        background service. A refusal is a status message and writes nothing.
+        """
+        from tether.gui.messages import Level
+        from tether.services.base import ServiceError
+
+        if self._curation_project is not None:
+            self._refresh_project_lock()
+        reason = self._correction_event_unavailable(refusal)
+        project = self._curation_project
+        nonce = None
+        if reason is None and project is not None:
+            try:
+                nonce = project._assert_held_lock()
+            except Exception:  # noqa: BLE001 - fail closed: any doubt about ownership refuses
+                self._refresh_project_lock()
+                reason = self._curation_read_only_reason or "the session lock is not held"
+        if reason is not None or project is None:
+            self._status(f"{what} unavailable: {reason}")
+            return False
+
+        def guard() -> None:
+            project._assert_held_lock(expected_nonce=nonce)
+
+        try:
+            text = send(project, guard)
+        except ServiceError as exc:
+            self._refresh_project_lock()
+            self._status(f"{what} failed: {exc}", Level.ERROR)
+            self.refresh_readiness()
+            return False
+        self.refresh_readiness()
+        self._status(text)
+        return True
 
     def apply_correction_version(self) -> bool:
         """Apply the approved correction version; return whether the apply started.
@@ -3895,6 +4019,9 @@ class TetherShell:
             self._finish_review_gate.recheck()
         if self._apply_version_gate is not None:
             self._apply_version_gate.recheck()
+        for gate in (self._calibration_changed_gate, self._calculate_again_gate):
+            if gate is not None:
+                gate.recheck()
 
     def _idealization_blocks_write(self, feature: str) -> bool:
         """Report and reject a source-project mutation while another writer owns HDF5.
