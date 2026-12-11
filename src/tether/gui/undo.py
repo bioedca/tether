@@ -78,7 +78,8 @@ class UndoEntry:
     molecule_key
         The molecule the action changed.
     row
-        The list row the action was made on. An undo selects it again.
+        The ``/molecules`` row the action was made on. An undo selects its list row
+        again; the list can show the rows in the ranker's order (#639).
     description
         What the action did, for the Edit menu: ``"reject mol-0412"`` gives
         **Undo reject mol-0412**.

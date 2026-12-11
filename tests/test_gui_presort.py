@@ -1,0 +1,332 @@
+# SPDX-FileCopyrightText: 2026 The Tether Authors <bioedca@u.northwestern.edu>
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""The application pre-sorts each movie's traces by the ranker and shows its values (#639).
+
+PRD §7.5 ("Curation order", "Feature values shall be shown next to each trace"). The rules
+under test, one or more tests each:
+
+1. With a model, each movie's rows are in ``ranker_ranking``'s order, the movies in file
+   order, and each row shows its score.
+2. The order does not change during the pass, whatever the curator labels, and no row is
+   removed.
+3. "File order" gives the extraction order back and keeps the scores; clearing it gives the
+   ranker's order again.
+4. With no model, the list is in file order and the status says that no model is loaded.
+5. The fit runs on a worker that holds no file: the list is usable, and a curation write
+   is stored, before the scores arrive; then the list sorts once.
+6. The Ranker dock shows the values ``compute_features`` returned for the selected molecule,
+   with the score and the two flags.
+7. The rows still read their own store rows after the sort: a fresh read of the states,
+   an undo and the stored windows land on the right molecule.
+8. A selection stays inside the §11.2 per-trace budget with the dock open.
+
+All tests run headless over real ``.tether`` stores (``ranked_store`` of
+``tests/test_services_ranking.py``).
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import threading
+
+import numpy as np
+import pytest
+
+pytest.importorskip("h5py")
+pytest.importorskip("sklearn")
+
+from test_services_ranking import ranked_store  # noqa: E402
+
+_HAS_QT = all(importlib.util.find_spec(m) is not None for m in ("pyqtgraph", "PySide6"))
+_needs_qt = pytest.mark.skipif(not _HAS_QT, reason="pyqtgraph/PySide6 not installed")
+pytestmark = [pytest.mark.gui, _needs_qt]
+
+
+def _text(value: object) -> str:
+    return value.decode() if isinstance(value, bytes) else str(value)
+
+
+@pytest.fixture
+def shell(qapp, qtbot):
+    from tether.gui.shell import TetherShell
+
+    s = TetherShell()
+    qtbot.addWidget(s.window)
+    yield s
+    s.close()
+
+
+def _open(qtbot, shell, path) -> None:
+    assert shell.load_project(path) is not None
+    qtbot.waitUntil(lambda: not shell.ranker_busy, timeout=20000)
+
+
+def _keys(shell) -> list[str]:
+    return [t.molecule_key for t in shell._traces]
+
+
+def _ids(path) -> list[str]:
+    from tether.imaging.extract import read_molecules
+
+    return [_text(m) for m in read_molecules(path)["molecule_id"]]
+
+
+def _movies(path) -> list[str]:
+    from tether.imaging.extract import read_molecules
+
+    return [_text(m) for m in read_molecules(path)["movie_id"]]
+
+
+def _expected_rows(path) -> list[int]:
+    """The ``/molecules`` rows in the pre-sort order, from ``ranker_ranking`` alone."""
+    from tether.project.gbranking import ranker_ranking
+
+    ids, movies = _ids(path), _movies(path)
+    ranked = ranker_ranking(path).molecule_ids
+    out: list[int] = []
+    for movie in dict.fromkeys(movies):
+        out += [ids.index(mid) for mid in ranked if movies[ids.index(mid)] == movie]
+    return out
+
+
+# --- 1 and 2. the order -------------------------------------------------------------------
+
+
+def test_each_movie_is_in_the_rankers_order_and_shows_its_score(qtbot, shell, tmp_path) -> None:
+    project, keys = ranked_store(tmp_path, movies=2)
+    _open(qtbot, shell, project.path)
+
+    expected = _expected_rows(project.path)
+    assert list(shell.list_store_rows) == expected
+    assert expected != sorted(expected)  # the ranker did reorder
+    assert _keys(shell) == [keys[r] for r in expected]
+    texts = [shell.molecule_list.item(i).text() for i in range(shell.molecule_list.count())]
+    assert all(" · score " in text for text in texts)
+    scores = shell.molecule_view.scores
+    movies = _movies(project.path)
+    for movie in set(movies):  # best first, inside each movie
+        own = [s for s, r in zip(scores, expected, strict=True) if movies[r] == movie]
+        assert own == sorted(own, reverse=True)
+    assert "Model fitted on the 12 labeled molecules" in shell.ranker_panel.model_text
+    assert shell.file_order_box.isEnabled() and not shell.file_order_box.isChecked()
+
+
+def test_the_order_holds_for_the_pass_whatever_is_labelled(qtbot, shell, tmp_path) -> None:
+    from pyqtgraph.Qt import QtCore
+
+    project, keys = ranked_store(tmp_path)
+    _open(qtbot, shell, project.path)
+    before = shell.list_store_rows
+    for row in range(len(keys)):
+        shell.molecule_list.setCurrentRow(row)
+        key = QtCore.Qt.Key.Key_Space if row % 2 else QtCore.Qt.Key.Key_Backspace
+        qtbot.keyClick(shell.molecule_list, key)
+    # A burst of writes ends with a fresh read of the states; it must not re-sort either.
+    shell._refresh_states_if_due()
+    assert shell.list_store_rows == before
+    assert shell.molecule_list.count() == len(keys)
+    assert sorted(_keys(shell)) == sorted(keys)  # no row removed
+
+
+# --- 3. file order ------------------------------------------------------------------------
+
+
+def test_file_order_restores_extraction_order_and_keeps_the_scores(qtbot, shell, tmp_path) -> None:
+    project, keys = ranked_store(tmp_path)
+    _open(qtbot, shell, project.path)
+    ranked = shell.list_store_rows
+    shell.molecule_list.setCurrentRow(3)
+    selected = shell._traces[3].molecule_key
+    by_key = dict(zip(_keys(shell), shell.molecule_view.scores, strict=True))
+
+    shell.file_order_box.setChecked(True)
+    assert list(shell.list_store_rows) == list(range(len(keys)))
+    assert _keys(shell) == keys
+    assert dict(zip(_keys(shell), shell.molecule_view.scores, strict=True)) == by_key
+    current = shell.molecule_list.currentRow()
+    assert shell._traces[current].molecule_key == selected  # the selection follows
+
+    shell.file_order_box.setChecked(False)
+    assert shell.list_store_rows == ranked
+
+
+# --- 4. no model --------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "words"),
+    [({"features": False}, "no feature values"), ({"one_class": True}, "both")],
+    ids=["no-features", "one-class"],
+)
+def test_with_no_model_the_list_is_in_file_order(qtbot, shell, tmp_path, kwargs, words) -> None:
+    project, keys = ranked_store(tmp_path, **kwargs)
+    _open(qtbot, shell, project.path)
+    assert _keys(shell) == keys
+    assert all(score is None for score in shell.molecule_view.scores)
+    assert not shell.file_order_box.isEnabled()
+    messages = [m.text for m in shell.messages.history]
+    assert any(m.startswith("Ranker: No model loaded") and words in m for m in messages)
+    assert shell.ranker_panel.model_text.startswith("No model loaded")
+
+
+# --- 5. the worker ------------------------------------------------------------------------
+
+
+def test_the_list_is_usable_and_writable_until_the_scores_arrive(
+    qtbot, shell, tmp_path, monkeypatch
+) -> None:
+    from pyqtgraph.Qt import QtCore
+
+    from tether.services import ranking
+    from tether.services.curation import ACCEPTED, molecule_states
+
+    gate = threading.Event()
+    real_fit = ranking.fit_presort
+
+    def held_fit(read):
+        assert gate.wait(20)
+        return real_fit(read)
+
+    monkeypatch.setattr(ranking, "fit_presort", held_fit)
+    project, keys = ranked_store(tmp_path)
+    assert shell.load_project(project.path) is not None
+    assert shell.ranker_busy
+    assert _keys(shell) == keys  # file order meanwhile
+    shell.molecule_list.setCurrentRow(len(keys) - 1)
+    qtbot.keyClick(shell.molecule_list, QtCore.Qt.Key.Key_Space)  # accept, during the fit
+    assert molecule_states(project.path)[len(keys) - 1].curation == ACCEPTED
+
+    gate.set()
+    qtbot.waitUntil(lambda: not shell.ranker_busy, timeout=20000)
+    assert shell.list_store_rows != tuple(range(len(keys)))  # sorted once
+    # The fit read the labels at open, before the accept; the order is the one it gave.
+    assert shell.molecule_view.state(shell._list_row(len(keys) - 1)).curation == ACCEPTED
+
+
+def test_a_closed_project_ignores_its_late_scores(qtbot, shell, tmp_path, monkeypatch) -> None:
+    from tether.services import ranking
+
+    gate = threading.Event()
+    real_fit = ranking.fit_presort
+    monkeypatch.setattr(ranking, "fit_presort", lambda read: (gate.wait(20), real_fit(read))[1])
+    project, _ = ranked_store(tmp_path)
+    assert shell.load_project(project.path) is not None
+    assert shell.close_project()
+    gate.set()
+    qtbot.wait(200)
+    assert shell.molecule_list.count() == 0
+    assert not shell.ranker_busy
+
+
+# --- 6. the Ranker dock -------------------------------------------------------------------
+
+
+def test_the_dock_shows_the_values_compute_features_returned(qtbot, shell, tmp_path) -> None:
+    from tether.project.features import compute_features
+    from tether.services.ranking import FEATURE_DISPLAY, format_value
+
+    project, _ = ranked_store(tmp_path)
+    stored = compute_features(project)  # the same values again; the labels are kept
+    _open(qtbot, shell, project.path)
+    ids = _ids(project.path)
+    shell.molecule_list.setCurrentRow(4)
+    store_row = shell.list_store_rows[4]
+    vector = stored.matrix[stored.molecule_ids.index(ids[store_row])]
+    names = stored.feature_names
+    assert shell.ranker_panel.rows() == [
+        (FEATURE_DISPLAY[n][0], format_value(v, FEATURE_DISPLAY[n][1]), FEATURE_DISPLAY[n][1])
+        for n, v in zip(names, vector, strict=True)
+    ]
+    score = shell.molecule_view.scores[4]
+    assert shell.ranker_panel.score_text == f"Score {score:.3f} (P(good) from the ranker)"
+    flags = shell.ranker_panel.flag_text
+    assert "second molecule in the aperture" in flags
+    assert "acceptor-then-donor bleach: not computed by this version" in flags
+
+
+# --- 7. each row keeps its own store row --------------------------------------------------
+
+
+def test_rows_read_their_own_store_rows_after_the_sort(qtbot, shell, tmp_path) -> None:
+    from pyqtgraph.Qt import QtCore
+
+    from tether.services.curation import stored_molecule
+
+    project, keys = ranked_store(tmp_path)
+    _open(qtbot, shell, project.path)
+    order = shell.list_store_rows
+    row = next(i for i, r in enumerate(order) if r != i)
+
+    # A fresh read of every state still marks each row with its own molecule.
+    shell._states_refresh_due = True
+    shell._refresh_states_if_due()
+    states = shell.molecule_view.states
+    assert [s.molecule_key for s in states] == _keys(shell)
+    assert [s.row for s in states] == list(order)
+
+    # A window nudge, then its undo, act on the selected molecule and select it again.
+    shell.molecule_list.setCurrentRow(row)
+    key = shell._traces[row].molecule_key
+    start = stored_molecule(project.path, key).window[0]
+    qtbot.keyClick(shell.molecule_list, QtCore.Qt.Key.Key_Equal)
+    assert stored_molecule(project.path, key).window[0] == start + 1
+    shell.molecule_list.setCurrentRow(0 if row else 1)
+    assert shell.undo()
+    assert stored_molecule(project.path, key).window[0] == start
+    assert shell._traces[shell.molecule_list.currentRow()].molecule_key == key
+
+
+def test_the_export_dialog_gets_the_store_row_of_the_selection(qtbot, shell, tmp_path) -> None:
+    from tether.services.exports import ExportKind
+
+    project, _keys_ = ranked_store(tmp_path)
+    _open(qtbot, shell, project.path)
+    order = shell.list_store_rows
+    row = next(i for i, r in enumerate(order) if r != i)
+    shell.molecule_list.setCurrentRow(row)
+    dialog = shell.show_export_dialog(ExportKind.TRACES)
+    assert dialog._molecule == (order[row], shell._traces[row].molecule_key)
+    dialog.dialog.close()
+
+
+# --- 8. the budget ------------------------------------------------------------------------
+
+
+def test_a_selection_with_the_dock_open_stays_inside_the_budget(qtbot, shell, tmp_path) -> None:
+    from tether.project.perf import PER_TRACE_LATENCY_BUDGET_S, min_runtime
+
+    project, keys = ranked_store(tmp_path, per_movie=40, labeled=20)
+    shell.window.show()
+    _open(qtbot, shell, project.path)
+    assert shell.ranker_panel.widget.isVisible()
+    n = len(keys)
+    cursor = {"row": 0}
+
+    def step() -> None:
+        cursor["row"] = (cursor["row"] + 1) % n
+        shell.molecule_list.setCurrentRow(cursor["row"])
+        shell.ranker_panel.widget.grab()
+
+    per_step = min_runtime(step, repeats=12)
+    assert per_step < PER_TRACE_LATENCY_BUDGET_S, f"one step took {per_step * 1000:.1f} ms"
+    assert not np.isnan(shell.molecule_view.scores[cursor["row"]])
+
+
+@pytest.mark.parametrize(
+    ("overlap", "words"),
+    [
+        (None, "second molecule in the aperture: undefined"),
+        (float("nan"), "second molecule in the aperture: undefined"),
+        (1.0, "SET: second molecule in the aperture"),
+        (0.0, "second molecule in the aperture: not set"),
+    ],
+    ids=["absent", "nan", "set", "not-set"],
+)
+def test_the_flags_line_says_which_flag_is_set(overlap, words) -> None:
+    from tether.gui.ranker_panel import flag_text
+    from tether.services.ranking import SECOND_MOLECULE_FEATURE, feature_values
+
+    values = [] if overlap is None else feature_values((SECOND_MOLECULE_FEATURE,), (overlap,))
+    text = flag_text(values)
+    assert words in text
+    assert "acceptor-then-donor bleach: not computed by this version" in text

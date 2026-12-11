@@ -429,6 +429,11 @@ def _read_or_none(read: Callable[[], Any]) -> Any:
         return None
 
 
+def _own_row(states: Sequence[MoleculeState], row: int, key: str | None) -> MoleculeState | None:
+    """``states[row]`` when that ``/molecules`` row still carries ``key``, else ``None``."""
+    return states[row] if 0 <= row < len(states) and states[row].molecule_key == key else None
+
+
 def _window_state(rows: Sequence[StoredMolecule], row: int) -> WindowState:
     """The [`WindowState`][tether.gui.undo.WindowState] of a molecule's stored rows (#632).
 
@@ -835,6 +840,14 @@ class TetherShell:
         # The last category editor opened (#633), kept for tests and inspection.
         self._category_editor: CategoryEditor | None = None
         self._traces: list[TraceView] = []
+        # The /molecules row of each list row. The list shows the rows in file order until
+        # the ranker's scores arrive, then in the ranker's order for the pass (#639).
+        self._store_rows: list[int] = []
+        self._presort_read: Any = None
+        self._presort_fit: Any = None
+        self._presort_token = 0
+        self._ranker_panel: Any | None = None
+        self._ranker_dock: Any | None = None
         self._current_index = -1
         # "Advance after accept or reject" (#631): a stored accept or reject selects
         # the next listed molecule. On by default; the settings store (#330) will
@@ -1072,6 +1085,15 @@ class TetherShell:
             movie_name=self._movie_name,
             on_filter_changed=self._on_molecule_filter_changed,
         )
+        # The ranker's pre-sort (#639): "File order" shows the rows in extraction order for
+        # this pass, and keeps the scores. It is off, and disabled, until the scores arrive.
+        self._file_order_box = QtWidgets.QCheckBox("File order")
+        self._file_order_box.setAccessibleName("Show the molecules in file order")
+        self._file_order_box.setToolTip(
+            "Show the molecules in the order they were extracted, not in the ranker's "
+            "order. The scores stay on the rows."
+        )
+        self._file_order_box.toggled.connect(self._on_file_order_toggled)
         self._categories_button = QtWidgets.QPushButton("Categories…")
         self._categories_button.setAccessibleName("Edit the categories")
         self._categories_button.setToolTip(
@@ -1203,6 +1225,11 @@ class TetherShell:
         vbox.addWidget(self._molecule_view.header)
         vbox.addWidget(self._molecule_view.filter_box)
         self.require(self._molecule_view.filter_box, "traces")
+        vbox.addWidget(self._file_order_box)
+        # Its gate keeps it off, and says why, until the ranker's scores arrive.
+        self._file_order_gate = self.require(
+            self._file_order_box, "traces", rule=self._file_order_unavailable
+        )
         vbox.addWidget(self._molecule_list, stretch=1)
         vbox.addWidget(category_title)
         vbox.addWidget(self._categories_button)
@@ -1562,6 +1589,11 @@ class TetherShell:
         self._movie_indicator = BusyIndicator()
         self._window.statusBar().addPermanentWidget(self._movie_indicator)
         self._movie_tasks = TaskService(poll_ms=_IDEALIZE_POLL_MS, indicator=self._movie_indicator)
+        # The ranker's fit (#639) opens no project file, so it has a worker of its own too:
+        # it never holds up a curation write or the project fit.
+        self._rank_indicator = BusyIndicator()
+        self._window.statusBar().addPermanentWidget(self._rank_indicator)
+        self._rank_tasks = TaskService(poll_ms=_IDEALIZE_POLL_MS, indicator=self._rank_indicator)
         self._curator_label = QtWidgets.QLabel()
         self._curator_label.setAccessibleName("Curator name")
         self._window.statusBar().addPermanentWidget(self._curator_label)
@@ -2716,6 +2748,8 @@ class TetherShell:
         from tether.gui.molecule_list import FILTER_ALL
 
         self._traces = list(traces)
+        self._store_rows = list(range(len(self._traces)))
+        self._reset_presort()
         self._traces_layer = None
         self._sync_corrected_view()
         given = list(states or ())
@@ -2746,6 +2780,215 @@ class TetherShell:
     def molecule_view(self) -> Any:
         """The [`MoleculeListView`][tether.gui.molecule_list.MoleculeListView] (#630)."""
         return self._molecule_view
+
+    # --- the ranker's pre-sort and the Ranker dock (#639) ---------------------
+
+    def _store_row(self, row: int) -> int:
+        """The ``/molecules`` row of list row ``row``: the list can show the ranker's order."""
+        rows = self._store_rows
+        return rows[row] if 0 <= row < len(rows) else row
+
+    def _list_row(self, store_row: int) -> int:
+        """The list row that shows ``/molecules`` row ``store_row``; ``-1`` when none does."""
+        try:
+            return self._store_rows.index(store_row)
+        except ValueError:
+            return -1
+
+    @property
+    def list_store_rows(self) -> tuple[int, ...]:
+        """The ``/molecules`` row of each list row, in list order (#639)."""
+        return tuple(self._store_rows)
+
+    @property
+    def ranker_busy(self) -> bool:
+        """Whether the ranker's model is being fitted on its worker (#639)."""
+        return self._rank_tasks.busy
+
+    @property
+    def ranker_panel(self) -> Any | None:
+        """The [`RankerPanel`][tether.gui.ranker_panel.RankerPanel], once a project opened."""
+        return self._ranker_panel
+
+    @property
+    def file_order_box(self) -> QtWidgets.QCheckBox:
+        """The "File order" check box above the molecule list (#639)."""
+        return self._file_order_box
+
+    def _reset_presort(self) -> None:
+        """Forget the scores of the previous list: a new list starts in file order."""
+        self._presort_token += 1
+        self._rank_tasks.abandon()
+        self._presort_read = None
+        self._presort_fit = None
+        box = self._file_order_box
+        box.blockSignals(True)
+        box.setChecked(False)
+        box.blockSignals(False)
+        self._file_order_gate.recheck()
+        if self._ranker_panel is not None:
+            self._ranker_panel.set_model("No model loaded: no project is open.")
+            self._ranker_panel.clear()
+
+    def _ensure_ranker_dock(self) -> None:
+        """Build the Ranker dock of Curate and correct, at the right, the first time."""
+        if self._ranker_panel is not None:
+            return
+        from tether.gui.ranker_panel import RankerPanel
+
+        self._ranker_panel = RankerPanel()
+        self._ranker_dock = self._attach_section_dock(
+            CURATE_SECTION, "Ranker", self._ranker_panel.widget, DockArea.RIGHT
+        )
+
+    def _set_ranker_model(self, text: str, level: Any = None) -> None:
+        """Show the state of the ranker in its dock and in the status area."""
+        from tether.gui.messages import Level
+
+        if self._ranker_panel is not None:
+            self._ranker_panel.set_model(text)
+        self._status(f"Ranker: {text}", level or Level.INFO)
+
+    def _start_presort(self, path: Path) -> None:
+        """Read the feature values, then fit the ranker on a worker (PRD §7.5, #639).
+
+        The read is here, on the thread that writes the project, and it is closed before the
+        fit starts: the fit opens no file, so a curation write is never refused while it
+        runs. With no model to fit, the list stays in file order and the status says why.
+        """
+        from tether.gui.messages import Level
+        from tether.services.ranking import fit_presort, read_presort
+
+        self._ensure_ranker_dock()
+        try:
+            read = read_presort(path)
+        except Exception as exc:  # noqa: BLE001 - the project is open; only its ranking is not
+            self._set_ranker_model(
+                f"No model loaded: the ranker could not read the project: {exc}", Level.WARNING
+            )
+            return
+        self._presort_read = read
+        self._show_ranker_row(self._molecule_list.currentRow())
+        if read.inputs is None:
+            self._set_ranker_model(f"No model loaded: {read.reason}. The list is in file order.")
+            return
+        assert self._ranker_panel is not None
+        self._ranker_panel.set_model(
+            "Fitting the ranker's model. The list is in file order until the scores arrive."
+        )
+        self._rank_tasks.start(
+            fit_presort,
+            read,
+            context=self._presort_token,
+            label="Ranking traces",
+            on_finished=self._on_presort_finished,
+        )
+
+    def _on_presort_finished(self, outcome: TaskOutcome) -> None:
+        """Sort the list once by the scores, unless the list changed since the fit started."""
+        from tether.gui.messages import Level
+        from tether.gui.tasks import TaskState
+
+        if outcome.context != self._presort_token:
+            return  # a fit for a list that is gone
+        if outcome.state is not TaskState.DONE:
+            self._set_ranker_model(
+                f"No model loaded: the fit failed: {outcome.error}. The list is in file order.",
+                Level.WARNING,
+            )
+            return
+        fit = outcome.value
+        if fit.reason is not None:
+            self._set_ranker_model(f"No model loaded: {fit.reason}. The list is in file order.")
+            return
+        self._presort_fit = fit
+        self._file_order_gate.recheck()
+        self._apply_list_order(self._file_order() if self._file_order_box.isChecked() else None)
+        self._set_ranker_model(
+            f"Model fitted on the {fit.n_train} labeled molecules of this project "
+            f"({fit.n_good} accepted) when it opened. "
+            + (
+                "The list is in file order."
+                if self._file_order_box.isChecked()
+                else "Each movie's traces are in the ranker's order, best first, for this pass."
+            )
+        )
+
+    def _file_order_unavailable(self) -> str | None:
+        """Why "File order" is off: the list has no scores, so it is in file order already."""
+        if self._presort_fit is not None:
+            return None
+        return "Not available: the ranker has no scores for this list, so it is in file order."
+
+    def _file_order(self) -> list[int]:
+        return sorted(self._store_rows)
+
+    def _ranked_order(self) -> list[int]:
+        """Each movie's rows by the ranker, the movies in file order (presorted_rows)."""
+        from tether.services.ranking import presorted_rows
+
+        movie_of = {row: t.movie_id for row, t in zip(self._store_rows, self._traces, strict=True)}
+        movies = [movie_of[row] for row in self._file_order()]
+        rank = {} if self._presort_fit is None else self._presort_fit.rank_by_row
+        return presorted_rows(movies, rank)
+
+    def _apply_list_order(self, order: Sequence[int] | None) -> None:
+        """Show the list rows in ``order`` (``/molecules`` rows; ``None``: the ranker's order).
+
+        The selected molecule stays selected and the filter stays as it is. Nothing is
+        written, and no row is hidden or dropped: ``order`` is a permutation of the rows.
+        """
+        if order is None:
+            order = self._ranked_order()
+        if sorted(order) != self._file_order():
+            raise ValueError("a list order must be a permutation of the list's rows")
+        current = self._molecule_list.currentRow()
+        selected = self._store_row(current) if 0 <= current < len(self._traces) else None
+        view = self._molecule_view
+        by_store = {
+            self._store_rows[i]: (trace, view.state(i)) for i, trace in enumerate(self._traces)
+        }
+        scores = {} if self._presort_fit is None else self._presort_fit.score_by_row
+        self._store_rows = list(order)
+        self._traces = [by_store[row][0] for row in order]
+        view.populate(
+            [self._row_name(row, by_store[row][0]) for row in order],
+            [by_store[row][1] for row in order],
+            [scores.get(row) for row in order],
+        )
+        view.sync_header(-1)
+        self._wire_roundtrip()
+        if selected is not None:
+            self._molecule_list.setCurrentRow(self._list_row(selected))
+        self._ensure_current_shown()
+
+    def _on_file_order_toggled(self, checked: bool) -> None:
+        """Show the rows in file order, or in the ranker's order again; the scores stay."""
+        if self._presort_fit is None:
+            return
+        self._apply_list_order(self._file_order() if checked else None)
+        self._status(
+            "Ranker: the list is in file order; the scores stay on the rows"
+            if checked
+            else "Ranker: each movie's traces are in the ranker's order again"
+        )
+
+    def _show_ranker_row(self, row: int) -> None:
+        """Show list row ``row``'s score and feature values in the Ranker dock (no file read)."""
+        from tether.services.ranking import feature_values
+
+        panel = self._ranker_panel
+        if panel is None:
+            return
+        read = self._presort_read
+        if read is None or not 0 <= row < len(self._traces):
+            panel.clear()
+            return
+        store_row = self._store_row(row)
+        vector = read.features_by_row.get(store_row)
+        values = None if vector is None else feature_values(read.feature_names, vector)
+        fit = self._presort_fit
+        panel.show_molecule(None if fit is None else fit.score_by_row.get(store_row), values)
 
     def _movie_name(self, movie_id: str) -> str:
         """The name of the project movie ``movie_id``; the id when the project has no such row."""
@@ -2781,7 +3024,7 @@ class TetherShell:
         if fresh:
             self._molecule_view.replace_states(
                 [
-                    fresh[i] if i < len(fresh) and fresh[i].molecule_key == t.molecule_key else None
+                    _own_row(fresh, self._store_row(i), t.molecule_key)
                     for i, t in enumerate(self._traces)
                 ]
             )
@@ -2854,6 +3097,7 @@ class TetherShell:
         # selected (a filter that shows none, #630) it stays dropped: the dock is empty.
         if self._frame_link is not None:
             self._frame_link.clear_target()
+        self._show_ranker_row(row)
         if 0 <= row < len(self._traces):
             self._current_index = row
             trace = self._traces[row]
@@ -4349,6 +4593,9 @@ class TetherShell:
         # Then the molecule selected when this project was last closed here, and the
         # project goes to the top of File -> Open recent (#628).
         self._resume_position()
+        # The ranker scores the molecules on a worker; the list stays in file order until the
+        # scores arrive, then sorts once (#639).
+        self._start_presort(Path(proj_path))
         self._remember(lambda: preferences.add_recent_project(proj_path, self._preferences_file))
         if prior_claimed_key != self._claimed_project_key:
             _release_gui_project(prior_claimed_key, self._project_owner_token)
@@ -4908,12 +5155,15 @@ class TetherShell:
             return True
 
     def _reset_store_docks(self) -> None:
-        """Discard the lazily-built overlap / movie docks so a re-open rebuilds them."""
+        """Discard the lazily-built overlap / Ranker / movie docks so a re-open rebuilds them."""
         self._analysis_refresh_timer.stop()
         self._readiness_refresh_timer.stop()
         self._stop_movie_job()
         self._reset_movie_panel()
-        for dock_attr, widget_attr in (("_overlap_dock", "_overlap_dock_widget"),):
+        for dock_attr, widget_attr in (
+            ("_overlap_dock", "_overlap_dock_widget"),
+            ("_ranker_panel", "_ranker_dock"),
+        ):
             widget = getattr(self, widget_attr)
             if widget is not None:
                 self._detach_section_dock(widget)
@@ -5047,8 +5297,9 @@ class TetherShell:
             return
         self._corrections_unread = False
         for i, trace in enumerate(self._traces):
-            own_row = i < len(stored) and stored[i][0] == trace.molecule_key
-            correction = stored[i][1] if own_row else None
+            row = self._store_row(i)
+            own_row = row < len(stored) and stored[row][0] == trace.molecule_key
+            correction = stored[row][1] if own_row else None
             if correction == trace.correction:
                 continue
             self._traces[i] = replace(trace, correction=correction)
@@ -5309,7 +5560,7 @@ class TetherShell:
         if project is None or trace is None or trace.molecule_key is None:
             return list(self._categories)
         try:
-            stored = stored_molecule(project.path, trace.molecule_key, row=row)
+            stored = stored_molecule(project.path, trace.molecule_key, row=self._store_row(row))
             classes = project.class_lookup(stored.condition_id).classes
             return [classes[index] for index in sorted(classes)]
         except Exception as exc:  # noqa: BLE001 - show the lookup failure without guessing
@@ -5533,10 +5784,10 @@ class TetherShell:
             return None
         if self._export_dialog is not None:
             self._export_dialog.dialog.close()
-        # The list holds one row for each /molecules row, in store order.
+        # The list can show the ranker's order, so its row can differ from the /molecules row.
         row = self._molecule_list.currentRow()
         key = self._traces[row].molecule_key if 0 <= row < len(self._traces) else None
-        molecule = None if key is None else (row, key)
+        molecule = None if key is None else (self._store_row(row), key)
         dialog = ExportDialog(kind, self._project_path, molecule=molecule, parent=self._window)
         self._export_dialog = dialog
 
@@ -6996,7 +7247,9 @@ class TetherShell:
             return
         if after == before and not keep_unchanged:
             return
-        self._undo.push(UndoEntry(kind, key, row, description, before, after))  # type: ignore[arg-type]
+        # The entry keeps the /molecules row: the list order can change in between (#639).
+        entry = UndoEntry(kind, key, self._store_row(row), description, before, after)  # type: ignore[arg-type]
+        self._undo.push(entry)
         self._sync_undo_actions()
 
     def _clear_undo(self) -> None:
@@ -7164,7 +7417,8 @@ class TetherShell:
                 by_row = {m.row: m for m in stored_rows(project.path, (key,))}
                 first = next(iter(by_row.values()))
                 for i in rows:
-                    self._molecule_view.update_rows([i], category=by_row.get(i, first).category)
+                    own = by_row.get(self._store_row(i), first)
+                    self._molecule_view.update_rows([i], category=own.category)
             else:
                 self._queue_analysis_refresh()
                 self._queue_readiness_refresh()
@@ -7182,7 +7436,8 @@ class TetherShell:
         rows = [i for i, t in enumerate(self._traces) if t.molecule_key == entry.molecule_key]
         if not rows:
             return
-        row = entry.row if entry.row in rows else rows[0]
+        own = self._list_row(entry.row)
+        row = own if own in rows else rows[0]
         if CURATE_SECTION in self._sections and self._section != CURATE_SECTION:
             self.set_section(CURATE_SECTION)
         if row != self._molecule_list.currentRow() or not self._molecule_view.shown(row):
@@ -7203,7 +7458,7 @@ class TetherShell:
         key = trace.molecule_key
         assert key is not None  # _writable_selection requires a project molecule
         try:
-            stored = stored_molecule(project.path, key, row=row)
+            stored = stored_molecule(project.path, key, row=self._store_row(row))
             classes = project.class_lookup(stored.condition_id).classes
         except Exception as exc:  # noqa: BLE001 - keep the GUI alive and surface the failure
             self._status(f"{verb} failed: {exc}")
@@ -7285,7 +7540,8 @@ class TetherShell:
         if path is None or trace is None or trace.molecule_key is None:
             return None
         try:
-            return stored_molecule(path, trace.molecule_key, row=row).condition_id or None
+            store_row = self._store_row(row)
+            return stored_molecule(path, trace.molecule_key, row=store_row).condition_id or None
         except Exception:  # noqa: BLE001 - an unreadable row names no condition
             return None
 
@@ -7591,7 +7847,7 @@ class TetherShell:
         key = trace.molecule_key
         assert key is not None  # _writable_selection requires a project molecule
         try:
-            stored = stored_molecule(project.path, key, row=row)
+            stored = stored_molecule(project.path, key, row=self._store_row(row))
         except Exception as exc:  # noqa: BLE001 - keep the GUI alive and surface the failure
             self._status(f"{verb} failed: {exc}")
             return
@@ -7661,7 +7917,7 @@ class TetherShell:
         key = trace.molecule_key
         assert key is not None  # _writable_selection requires a project molecule
         try:
-            stored = stored_molecule(project.path, key, row=row)
+            stored = stored_molecule(project.path, key, row=self._store_row(row))
             bleach = summed_bleach_frame(project.path, stored)
         except Exception as exc:  # noqa: BLE001 - keep the GUI alive and surface the failure
             self._status(f"{verb} failed: {exc}")
@@ -7708,9 +7964,10 @@ class TetherShell:
         """
         key = trace.molecule_key
         assert key is not None  # every caller passed _writable_selection
+        store_row = self._store_row(row)
 
         def read() -> WindowState:
-            return _window_state(stored_rows(project.path, (key,)), row)
+            return _window_state(stored_rows(project.path, (key,)), store_row)
 
         before = _read_or_none(read)
         try:
@@ -7732,10 +7989,10 @@ class TetherShell:
                 f"but the trace view could not reread it: {exc}"
             )
             return
-        after = _window_state(tuple(by_row.values()), row)
+        after = _window_state(tuple(by_row.values()), store_row)
         description = f"{undo_text} for {trace.name or key}"
         self._record_undo(WINDOW, key, row, description, before, after=after)
-        selected = by_row.get(row) or next(iter(by_row.values()))
+        selected = by_row.get(store_row) or next(iter(by_row.values()))
         start, stop = selected.window
         self._status(f"{done} [{start}, {stop}) for {trace.name or key}")
 
@@ -7761,7 +8018,7 @@ class TetherShell:
             first.setdefault(m.molecule_key, m)
         current = self._molecule_list.currentRow()
         for i, listed in enumerate(self._traces):
-            mine = by_row.get(i)
+            mine = by_row.get(self._store_row(i))
             if mine is None or mine.molecule_key != listed.molecule_key:
                 mine = first.get(listed.molecule_key or "")
             if mine is None:
@@ -7987,6 +8244,8 @@ class TetherShell:
         # A running fit is abandoned (its result is discarded): the service stops its
         # poll timer and restores the wait cursor it set, so it never leaks past close.
         self._tasks.abandon()
+        # The ranker's fit opens no file, so it is simply forgotten (#639).
+        self._rank_tasks.abandon()
         # The same for a running channel-map command (#353): its outcome is not applied
         # to a closed shell, and its worker stops once the command ends.
         self._channel_map.close()
@@ -8028,9 +8287,12 @@ class TetherShell:
         self._tasks.shutdown()
         self._stop_movie_job()
         self._movie_tasks.shutdown()
+        self._rank_tasks.shutdown()
         self._analysis_section.close()
         if self._overlap_dock is not None:
             self._overlap_dock.close()
+        if self._ranker_panel is not None:
+            self._ranker_panel.close()
         self._reset_movie_panel()
         self._trace_dock.close()
         if close_window:

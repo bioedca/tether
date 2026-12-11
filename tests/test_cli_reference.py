@@ -61,6 +61,14 @@ _EXPECTED_OPTION_COUNTS = {
     "finish-review": 1,
     "calibration-changed": 1,
     "calculate-again": 1,
+    "correct run": 2,
+    "correct show": 1,
+    "correct report": 1,
+    "correct bleedthrough": 6,
+    "correct contributor": 3,
+    "correct override": 3,
+    "correct approve": 2,
+    "correct apply": 2,
     "save-composition": 7,
     "open-composition": 0,
     "hand-off": 3,
@@ -240,7 +248,8 @@ def test_the_reference_page_exists() -> None:
 def test_every_subcommand_is_documented() -> None:
     """The documented commands include approve and run (#899), status (#896), reextract
     (#923), the three export forms (#658), hand-off, return-leg and deeplasi-import
-    (#1704), label reject (#1496), and calibration-changed and calculate-again (#1840).
+    (#1704), label reject (#1496), calibration-changed and calculate-again (#1840), and the
+    eight forms of correct (#656).
 
     They are the entire headless product surface; a further subcommand added later must
     either be documented or this fails.
@@ -259,6 +268,14 @@ def test_every_subcommand_is_documented() -> None:
         "finish-review",
         "calibration-changed",
         "calculate-again",
+        "correct run",
+        "correct show",
+        "correct report",
+        "correct bleedthrough",
+        "correct contributor",
+        "correct override",
+        "correct approve",
+        "correct apply",
         "save-composition",
         "open-composition",
         "hand-off",

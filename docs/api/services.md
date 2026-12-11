@@ -23,6 +23,8 @@ It needs no write access to `bioedca/tether`.
 
 ::: tether.services.compositions
 
+::: tether.services.correction_commands
+
 ::: tether.services.correction_evidence
 
 ::: tether.services.correction_events
@@ -64,6 +66,8 @@ It needs no write access to `bioedca/tether`.
 ::: tether.services.preview
 
 ::: tether.services.profile
+
+::: tether.services.ranking
 
 ::: tether.services.recipe
 

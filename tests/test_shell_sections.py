@@ -177,6 +177,7 @@ def test_the_dock_menu_offers_only_the_current_sections_docks(shell, tmp_path) -
         "Corrected review",
         "Factor review",
         "Overlap",
+        "Ranker",
     ]
     shell.set_section("prepare")
     # Prepare holds only its own Import dock (#913).
@@ -203,17 +204,22 @@ def test_lazy_docks_attach_to_their_section(shell, tmp_path) -> None:
     assert overlap is not None
     assert overlap in shell.section_docks("curate")
     assert not overlap.isHidden()
+    ranker = shell._ranker_dock  # the Ranker dock (#639) is built when a project opens
+    assert ranker in shell.section_docks("curate")
+    assert not ranker.isHidden()
 
     # Analyze holds no dock (its plots are its page, #374), so the Curate docks hide there.
     shell.set_section("analyze")
     assert shell.section_docks("analyze") == []
     assert overlap.isHidden()
+    assert ranker.isHidden()
     assert shell.browser_dock.isHidden()
 
     shell.set_section("curate")
     assert not overlap.isHidden()
+    assert not ranker.isHidden()
 
-    # Closing the project discards the lazy dock and shows the start page.
+    # Closing the project discards the lazy docks and shows the start page.
     shell.set_section("analyze")
     assert shell.close_project()
     assert shell.section == "curate"
