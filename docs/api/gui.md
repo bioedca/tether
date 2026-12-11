@@ -91,6 +91,8 @@ It needs no write access to `bioedca/tether`.
 
 ::: tether.gui.splash
 
+::: tether.gui.split_curation
+
 ::: tether.gui.start_page
 
 ::: tether.gui.task_service

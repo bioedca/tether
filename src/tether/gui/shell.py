@@ -873,6 +873,8 @@ class TetherShell:
         self._lock_recovery: Any | None = None
         # The open's refusal text, kept so a timed re-check can rebuild the banner.
         self._lock_refusal: str | None = None
+        # The locked project whose personal copy this session writes (#637), or None.
+        self._personal_copy_of: Path | None = None
         # A lock a recovery took whose reopen then failed and whose release has not
         # yet succeeded: ``(project path, taken LockInfo)``. The release-retry timer
         # keeps trying its exact nonce, as it does for a rollback session.
@@ -1157,6 +1159,16 @@ class TetherShell:
         )
         self._take_over_button.clicked.connect(lambda: self.take_over_project_lock())
         self._take_over_button.hide()
+        # Shown with every read-only banner (#637, PRD §7.10): curation is never blocked
+        # while another curator holds the lock.
+        self._own_copy_button = QtWidgets.QPushButton("Curate into my own copy…")
+        self._own_copy_button.setAccessibleName("Curate into my own copy")
+        self._own_copy_button.setToolTip(
+            "Make a personal copy of this project and curate in it. The project itself is "
+            "only read. Its owner merges your labels back with File, Merge labels from."
+        )
+        self._own_copy_button.clicked.connect(lambda: self.curate_into_own_copy())
+        self._own_copy_button.hide()
         # Section titles use the heading font (Red Hat Display, else the system font).
         self._section_titles = [QtWidgets.QLabel(t) for t in ("Movie", "Molecules", "Categories")]
         for title in self._section_titles:
@@ -1182,6 +1194,7 @@ class TetherShell:
         lock_actions = QtWidgets.QHBoxLayout()
         lock_actions.addWidget(self._recover_button)
         lock_actions.addWidget(self._take_over_button)
+        lock_actions.addWidget(self._own_copy_button)
         lock_actions.addStretch(1)
         vbox.addLayout(lock_actions)
         vbox.addWidget(self._conflict_copy_banner)
@@ -1357,6 +1370,10 @@ class TetherShell:
         self._act_save_recipe = self._file_menu.addAction("Save as &recipe…")
         self._act_save_recipe.triggered.connect(self._save_recipe_dialog)
         self._act_save_recipe.setEnabled(False)
+        # Merge the labels of personal copies back (#637); on only for a writable session.
+        self._act_merge_labels = self._file_menu.addAction("&Merge labels from…")
+        self._act_merge_labels.triggered.connect(lambda: self.merge_labels_from())
+        self._act_merge_labels.setEnabled(False)
         # File -> Export (#621): the three project exports, from the open project.
         self._build_export_menu()
         self._file_menu.addSeparator()
@@ -1543,6 +1560,12 @@ class TetherShell:
         self._curator_label = QtWidgets.QLabel()
         self._curator_label.setAccessibleName("Curator name")
         self._window.statusBar().addPermanentWidget(self._curator_label)
+        # Which locked project a personal copy is of (#637); hidden for any other session.
+        self._personal_copy_label = QtWidgets.QLabel()
+        self._personal_copy_label.setAccessibleName("Personal copy")
+        self._personal_copy_label.setTextFormat(QtCore.Qt.TextFormat.PlainText)
+        self._personal_copy_label.hide()
+        self._window.statusBar().addPermanentWidget(self._personal_copy_label)
         self._sync_curator_label()
 
         # The stored layout, last: every dock built at startup exists by now (#628).
@@ -3986,6 +4009,7 @@ class TetherShell:
         else:
             self._read_only_banner.setText(f"Read-only project: {reason}")
             self._read_only_banner.show()
+        self._own_copy_button.setVisible(reason is not None)
         self._sync_project_write_controls()
 
     def _set_conflict_copy_warning(self, warning: str | None) -> None:
@@ -4013,6 +4037,7 @@ class TetherShell:
         self._trace_dock.reject_reason.set_editable(enabled, "" if enabled else off)
         self._act_import.setEnabled(enabled)
         self._act_validate_conditions.setEnabled(enabled)
+        self._act_merge_labels.setEnabled(enabled and self._curation_project is not None)
         self._act_import_deeplasi.setEnabled(self._idealize_future is None)
         self._manual_factor_gate.recheck()
         if self._finish_review_gate is not None:
@@ -4338,6 +4363,7 @@ class TetherShell:
         # every successful open, writable or browse-only. Advisory only — the helper
         # swallows a directory-listing failure, so this can never fail the open.
         self._set_conflict_copy_warning(conflict_copy_warning(proj_path))
+        self._set_personal_copy(None)
         self._status(f"Opened {name}{mode_suffix} — {detail}")
         if not analysis_only:
             self._report_damaged_frame_times(damaged_frame_times)
@@ -4521,6 +4547,168 @@ class TetherShell:
             f"Type the project file name, {path.name}, to confirm.",
         )
         return str(text) if ok else None
+
+    # --- personal copy and label merge (#637, PRD §7.5, §7.10) -----------------
+
+    @property
+    def own_copy_button(self) -> QtWidgets.QPushButton:
+        """The read-only banner's **Curate into my own copy…**, shown with every banner."""
+        return self._own_copy_button
+
+    @property
+    def merge_labels_action(self) -> Any:
+        """**File → Merge labels from…**: on only while the session can write the project."""
+        return self._act_merge_labels
+
+    @property
+    def personal_copy_of(self) -> Path | None:
+        """The locked project whose personal copy this session writes, or ``None``."""
+        return self._personal_copy_of
+
+    @property
+    def personal_copy_label(self) -> QtWidgets.QLabel:
+        """The status-bar label that names the project of a personal copy."""
+        return self._personal_copy_label
+
+    def _set_personal_copy(self, source: Path | None) -> None:
+        """Name ``source`` in the title and the status bar, or clear both for ``None``."""
+        from tether.gui.split_curation import personal_copy_text
+
+        self._personal_copy_of = source
+        if source is None or self._project_path is None:
+            self._personal_copy_of = None
+            self._window.setWindowTitle(_APP_NAME)
+            self._personal_copy_label.clear()
+            self._personal_copy_label.hide()
+            return
+        name = self._project_path.name
+        self._window.setWindowTitle(f"{name} (personal copy of {source.name}) — {_APP_NAME}")
+        self._personal_copy_label.setText(f"Personal copy of {source.name}")
+        self._personal_copy_label.setToolTip(personal_copy_text(name, str(source)))
+        self._personal_copy_label.show()
+
+    def curate_into_own_copy(
+        self, destination: str | PathLike[str] | None = None
+    ) -> Project | None:
+        """Copy the read-only project into a new file of this curator and open it writable.
+
+        The read-only banner's **Curate into my own copy…** (#637, PRD §7.10). It runs
+        [`create_personal_copy`][tether.services.merge_curation.create_personal_copy], which
+        only reads the locked project, then opens the copy through [`load_project`][], so the
+        session takes the copy's own lock and every write seam binds to it. The title and the
+        status bar then name the locked project. ``destination`` is the new file; ``None``
+        asks for it, with a free name beside the project that carries the curator name.
+        Returns the opened copy, or ``None`` with a status message.
+        """
+        from pyqtgraph.Qt import QtWidgets
+
+        from tether.gui.split_curation import personal_copy_text
+        from tether.services.base import CommandFailed, RequestRefused
+        from tether.services.merge_curation import create_personal_copy, suggested_copy_path
+
+        source = self._project_path
+        if source is None or self._curation_read_only_reason is None:
+            self._status("Curate into my own copy: only for a project that opened read-only")
+            return None
+        if self._idealization_blocks_write("Curate into my own copy"):
+            return None
+        if destination is None:  # pragma: no cover - interactive file dialog
+            suggested = suggested_copy_path(source, self.curator_name)
+            chosen, _ = QtWidgets.QFileDialog.getSaveFileName(
+                self._window, "Curate into my own copy", str(suggested), _TETHER_FILTER
+            )
+            if not chosen:
+                self._status("Curate into my own copy cancelled")
+                return None
+            destination = chosen
+        try:
+            copy = create_personal_copy(source, Path(destination))
+        except (RequestRefused, CommandFailed) as exc:
+            self._status(f"Curate into my own copy refused: {exc}")
+            return None
+        opened = self.load_project(copy.path, intensity_quantity=self._intensity_quantity)
+        if opened is None:
+            return None
+        if self._curation_project is None:
+            self._status(
+                f"Curate into my own copy: {copy.path.name} opened read-only: "
+                f"{self._curation_read_only_reason}"
+            )
+            return opened
+        self._set_personal_copy(copy.source)
+        self._status(
+            f"{personal_copy_text(copy.path.name, copy.source.name)} — {copy.molecules} molecule(s)"
+        )
+        return opened
+
+    def merge_labels_from(
+        self,
+        paths: Sequence[str | PathLike[str]] | None = None,
+        *,
+        confirm: Callable[[Sequence[Any]], bool] | None = None,
+    ) -> Any | None:
+        """Merge the human labels of split files into this project, after a preview.
+
+        **File → Merge labels from…** (#637, PRD §7.5). ``paths`` are the split files;
+        ``None`` asks for them. The preview
+        ([`preview`][tether.services.merge_curation.preview]) is shown first, and nothing is
+        written unless the person chooses **Merge**; ``confirm`` replaces the dialog and
+        gets the previews. A file that is not a split of this project is refused before the
+        preview. The merge runs under the session lock
+        ([`merge_held`][tether.services.merge_curation.merge_held]); it is append-only, and a
+        molecule where two curators disagree keeps this project's decision. Afterwards the
+        list shows the new states and the status line says what was added and which ranker
+        models need a retrain. The undo list is emptied: its entries were recorded before the
+        merge changed the labels. Returns the
+        [`MergeOutcome`][tether.services.merge_curation.MergeOutcome], or ``None`` with a
+        status message.
+        """
+        from pyqtgraph.Qt import QtWidgets
+
+        from tether.gui.split_curation import MergePreviewDialog, outcome_text
+        from tether.services.base import CommandFailed, RequestRefused
+        from tether.services.merge_curation import merge_held, preview
+
+        project = self._curation_project
+        if project is None or self._project_path is None:
+            reason = self._curation_read_only_reason or "open a project you can write"
+            self._status(f"Merge labels unavailable: {reason}")
+            return None
+        if self._idealization_blocks_write("Merge labels"):
+            return None
+        if paths is None:  # pragma: no cover - interactive file dialog
+            chosen, _ = QtWidgets.QFileDialog.getOpenFileNames(
+                self._window, "Merge labels from", str(self._project_path.parent), _TETHER_FILTER
+            )
+            if not chosen:
+                self._status("Merge labels cancelled")
+                return None
+            paths = chosen
+        sources = [Path(path) for path in paths]
+        try:
+            previews = preview(self._project_path, sources)
+        except RequestRefused as exc:
+            self._status(f"Merge labels refused: {exc}")
+            return None
+        if confirm is None:  # pragma: no cover - interactive modal dialog
+            accepted = MergePreviewDialog(previews, parent=self._window).exec()
+        else:
+            accepted = confirm(previews)
+        if not accepted:
+            self._status("Merge labels cancelled: nothing was written")
+            return None
+        try:
+            outcome = merge_held(project, sources)
+        except (RequestRefused, CommandFailed) as exc:
+            self._status(f"Merge labels failed: {exc}")
+            self._states_refresh_due = True
+            self._refresh_states_if_due()
+            return None
+        self._clear_undo()
+        self._states_refresh_due = True
+        self._refresh_states_if_due()
+        self._status(outcome_text(outcome, len(sources)))
+        return outcome
 
     # --- session-lock state (read-only) ---------------------------------------
     #
@@ -4900,6 +5088,7 @@ class TetherShell:
         self._curation_project = None
         self._set_read_only_reason(None)
         self._set_conflict_copy_warning(None)
+        self._set_personal_copy(None)
         self._idealizer = None
         self._handoff = None
         self._overlap_seam = None
