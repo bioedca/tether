@@ -1,0 +1,590 @@
+# SPDX-FileCopyrightText: 2026 The Tether Authors <bioedca@u.northwestern.edu>
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""The portable package: the files of a deposit and one manifest that lists them (#951).
+
+A **package** is a folder (ADR-0166). It holds a copy of each project, the source files that
+the projects record in their source registry (#912, ADR-0140), the map files that their
+calibrations used, ``README.txt`` and ``manifest.json``. The manifest lists each file with
+its path in the package, its kind, its size, its SHA-256 and its **links**: the source
+record of each project that names the file, the ``.vsi`` movie that a frame file belongs to,
+or the calibration that used a map file. It holds no absolute path and no user name.
+
+* **Plan, then write.** [`plan_package`][] reads the projects and lists the files of the
+  package with what is missing: a source that is not at its path, a source whose checksum
+  the project never recorded, a map file that the caller did not give. It copies nothing,
+  so a check (#952) can read the plan first. [`write_package`][] writes a complete plan
+  only. Each copy must have the checksum that its project records, or nothing is kept.
+* **Fixed order.** Each file is at ``<folder>/<first 12 hex of its SHA-256>/<its name>``,
+  the entries are in path order and the keys are sorted. Two packages of the same data
+  have equal manifests apart from ``created_utc``.
+* **Verify.** [`verify_package`][] reads a package again and returns each problem: a file
+  that is missing, has another size or checksum or is not listed, and a link that does not
+  agree with the project copy in the package. An empty result means the package is whole.
+
+A project is copied byte for byte. It can hold the path of a movie outside its folder and
+the names of its curators, which the README of the package says.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import shutil
+from contextlib import ExitStack
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path, PurePosixPath, PureWindowsPath
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Iterable, Mapping
+
+    from tether.project.jobs import CancelToken
+    from tether.project.sources import SourceRecord
+
+__all__ = [
+    "ENTRY_KINDS",
+    "MANIFEST_NAME",
+    "PACKAGE_FORMAT",
+    "PACKAGE_VERSION",
+    "README_NAME",
+    "Manifest",
+    "ManifestEntry",
+    "PackageError",
+    "PackagePlan",
+    "PlannedFile",
+    "plan_package",
+    "read_manifest",
+    "verify_package",
+    "write_package",
+]
+
+PACKAGE_FORMAT = "tether-package"
+#: The newest manifest version this Tether reads and the one it writes.
+PACKAGE_VERSION = 1
+MANIFEST_NAME = "manifest.json"
+README_NAME = "README.txt"
+
+#: Each entry kind and the folder of its files. ``movie_frame`` files stay beside their
+#: ``.vsi`` movie. ``analysis_set`` and ``result_snapshot`` are named now and written by
+#: #1853 (ADR-0166).
+_FOLDERS = {
+    "project": "projects",
+    "movie": "movies",
+    "movie_frame": "movies",
+    "bead_video": "map-sources",
+    "map_image": "map-sources",
+    "map": "maps",
+    "analysis_set": "analysis-sets",
+    "result_snapshot": "results",
+}
+ENTRY_KINDS = tuple(_FOLDERS)
+_RELS = ("source", "part_of", "calibration")
+_CHUNK = 1 << 20
+
+_README_FOLDERS = {
+    "projects": "The Tether project files (.tether). Each is an HDF5 file: h5py or any HDF5 "
+    "reader opens it. A project file can hold the path of a movie outside its folder and "
+    "the names of its curators.",
+    "movies": "The raw movies that the projects were made from. A .vsi movie keeps the "
+    "folder of its .ets frame files beside it.",
+    "map-sources": "The bead videos and map images that the projects record as the sources "
+    "of a channel map.",
+    "maps": "The map files that the projects used to bring the two channels together.",
+    "analysis-sets": "The frozen analysis sets.",
+    "results": "The result snapshots.",
+}
+
+
+class PackageError(ValueError):
+    """A package cannot be written or read. ``problems`` names each cause."""
+
+    def __init__(self, message: str, problems: Iterable[str] = ()) -> None:
+        self.problems = tuple(problems)
+        super().__init__("\n".join([message, *self.problems]))
+
+
+@dataclass(frozen=True)
+class PlannedFile:
+    """One file of a [`PackagePlan`][]: where it is now and where it goes.
+
+    ``identity`` is the checksum the copy must have: the one its project records, or for a
+    ``.vsi`` movie its content checksum (ADR-0153). It is ``""`` for a frame file, which the
+    content checksum of its movie covers. ``source`` is a local path and never enters the
+    manifest.
+    """
+
+    source: Path
+    path: str
+    kind: str
+    size: int
+    identity: str
+    links: tuple[Mapping[str, str], ...] = ()
+
+
+@dataclass(frozen=True)
+class PackagePlan:
+    """The files of a package and the reasons it cannot be written yet ([`plan_package`][])."""
+
+    files: tuple[PlannedFile, ...]
+    missing: tuple[str, ...] = ()
+    unverified: tuple[str, ...] = ()
+
+    @property
+    def complete(self) -> bool:
+        """Whether every source was found and has a known checksum."""
+        return not self.missing and not self.unverified
+
+
+@dataclass(frozen=True)
+class ManifestEntry:
+    """One file of a package as ``manifest.json`` lists it."""
+
+    path: str
+    kind: str
+    size: int
+    sha256: str
+    links: tuple[Mapping[str, str], ...] = ()
+
+    def to_dict(self) -> dict[str, Any]:
+        """Return the entry as the manifest writes it, with its links in a fixed order."""
+        links = sorted((dict(link) for link in self.links), key=_link_key)
+        named = {"kind": self.kind, "path": self.path, "sha256": self.sha256}
+        return {**named, "links": links, "size": self.size}
+
+
+@dataclass(frozen=True)
+class Manifest:
+    """The parsed ``manifest.json`` of a package ([`read_manifest`][])."""
+
+    version: int
+    created_utc: str
+    tether_version: str
+    readme: str
+    entries: tuple[ManifestEntry, ...] = ()
+
+    def to_json(self) -> str:
+        """Return the manifest text: sorted keys, entries in path order, UTF-8 safe."""
+        entries = [e.to_dict() for e in sorted(self.entries, key=lambda e: e.path)]
+        data = {"format": PACKAGE_FORMAT, "version": self.version, "entries": entries}
+        data |= {"created_utc": self.created_utc, "tether_version": self.tether_version}
+        data["readme"] = self.readme
+        return json.dumps(data, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
+
+
+def _link_key(link: Mapping[str, str]) -> str:
+    return json.dumps(dict(link), sort_keys=True)
+
+
+def _text(value: object) -> str:
+    return value.decode("utf-8") if isinstance(value, bytes) else str(value)
+
+
+def _sha256(
+    path: Path,
+    cancel: CancelToken | None = None,
+    progress: Callable[[int], None] | None = None,
+    copy_to: Path | None = None,
+) -> tuple[int, str]:
+    """Return the size and SHA-256 of ``path``; with ``copy_to``, also write a copy there."""
+    digest = hashlib.sha256()
+    size = 0
+    with ExitStack() as stack:
+        handle = stack.enter_context(open(path, "rb"))
+        out = stack.enter_context(open(copy_to, "xb")) if copy_to is not None else None
+        for block in iter(lambda: handle.read(_CHUNK), b""):
+            if cancel is not None:
+                cancel.raise_if_cancelled()
+            digest.update(block)
+            if out is not None:
+                out.write(block)
+            size += len(block)
+            if progress is not None:
+                progress(len(block))
+    return size, digest.hexdigest()
+
+
+def _place(kind: str, checksum: str, name: str) -> str:
+    """Return the package path of a file: ``<folder>/<12 hex>/<name>``."""
+    return f"{_FOLDERS[kind]}/{checksum[:12]}/{name}"
+
+
+def _records(project_path: Path) -> list[tuple[SourceRecord, str]]:
+    """Return each source record of a project with its identity checksum.
+
+    The identity is the registry's checksum, or for a movie with none the ``/movies``
+    checksum of its extraction (ADR-0140). ``""`` means the project never recorded one.
+    """
+    import h5py  # noqa: PLC0415
+
+    from tether.project.sources import read_sources  # noqa: PLC0415
+
+    records = read_sources(project_path)
+    with h5py.File(project_path, "r") as f:
+        movies = f.get("movies")
+        rows = movies["table"][()] if movies is not None else ()
+        by_movie = {_text(r["movie_id"]): _text(r["sha256"]).lower() for r in rows}
+    found = []
+    for record in records:
+        identity = record.sha256.lower()
+        if not identity and record.role == "movie" and record.movie_id:
+            identity = by_movie.get(record.movie_id, "")
+        found.append((record, identity))
+    return found
+
+
+def plan_package(
+    projects: Iterable[str | os.PathLike[str]],
+    *,
+    map_files: Iterable[str | os.PathLike[str]] = (),
+) -> PackagePlan:
+    """Plan the package of ``projects``: each project, its sources and its map files.
+
+    A read: nothing is copied or written. The SHA-256 of each project and of each map file
+    is read now. A source enters with the checksum its project records.
+
+    A map file is given in ``map_files``, because a project records only its name and its
+    checksum (ADR-0146). Each one must be the map file of a calibration of a project.
+
+    Raises
+    ------
+    PackageError
+        If no project is given, or a map file is the map of no calibration.
+    """
+    from tether.imaging.map_asset import project_map_links  # noqa: PLC0415
+    from tether.io.movie_identity import frame_files  # noqa: PLC0415
+
+    paths = sorted({Path(p).absolute() for p in projects})
+    if not paths:
+        raise PackageError("a package needs at least one project")
+    files: dict[str, PlannedFile] = {}
+    missing: list[str] = []
+    unverified: list[str] = []
+
+    def add(planned: PlannedFile) -> None:
+        held = files.get(planned.path)
+        both = planned.links if held is None else (*held.links, *planned.links)
+        links = tuple({_link_key(link): link for link in both}.values())
+        files[planned.path] = PlannedFile(
+            planned.source, planned.path, planned.kind, planned.size, planned.identity, links
+        )
+
+    maps: dict[str, Path] = {}
+    for map_file in map_files:
+        map_path = Path(map_file).absolute()
+        maps.setdefault(_sha256(map_path)[1], map_path)
+    used_maps: set[str] = set()
+    for path in paths:
+        size, checksum = _sha256(path)
+        project = _place("project", checksum, path.name)
+        add(PlannedFile(path, project, "project", size, checksum))
+        for record, identity in _records(path):
+            local = record.resolve(path)
+            label = f"{path.name}: {record.original_name} ({record.source_id})"
+            if not local.is_file():
+                missing.append(f"{label} is not at {local}")
+                continue
+            if not identity:
+                unverified.append(f"{label} has no recorded checksum; calculate it first")
+                continue
+            link = {"rel": "source", "project": project, "source_id": record.source_id}
+            if record.derived_from:
+                link |= {"derived_from": record.derived_from, "recipe": record.recipe}
+            # The name of the file as it is now: a .vsi movie and its _<name>_ folder of
+            # frame files must keep the same name (ADR-0153).
+            movie = _place(record.role, identity, local.name)
+            add(PlannedFile(local, movie, record.role, local.stat().st_size, identity, (link,)))
+            for frame in frame_files(local):
+                inside = frame.relative_to(local.parent).as_posix()
+                part = f"{movie.rsplit('/', 1)[0]}/{inside}"
+                parent = {"rel": "part_of", "entry": movie}
+                add(PlannedFile(frame, part, "movie_frame", frame.stat().st_size, "", (parent,)))
+        for map_link in project_map_links(path):
+            map_path = maps.get(map_link.sha256.lower())
+            if map_path is None:
+                missing.append(
+                    f"{path.name}: the map file {map_link.name} of calibration "
+                    f"{map_link.calibration_id} was not given"
+                )
+                continue
+            used_maps.add(map_link.sha256.lower())
+            link = {
+                "rel": "calibration",
+                "project": project,
+                "calibration_id": map_link.calibration_id,
+                "map_id": map_link.map_id,
+            }
+            place = _place("map", map_link.sha256.lower(), map_path.name)
+            size = map_path.stat().st_size
+            add(PlannedFile(map_path, place, "map", size, map_link.sha256.lower(), (link,)))
+    unused = sorted(str(p) for sha, p in maps.items() if sha not in used_maps)
+    if unused:
+        raise PackageError("these map files are the map of no calibration:", unused)
+    return PackagePlan(
+        tuple(files[p] for p in sorted(files)), tuple(missing), tuple(dict.fromkeys(unverified))
+    )
+
+
+def _readme(kinds: Iterable[str], tether_version: str) -> str:
+    folders = sorted({_FOLDERS[k] for k in kinds})
+    lines = [
+        f"This folder is a data package that Tether {tether_version} wrote.",
+        "",
+        "manifest.json lists each file of the package: its path, its kind, its size in",
+        "bytes, its SHA-256 checksum and its links to the other files. Check a file with",
+        "any SHA-256 tool, for example sha256sum. Each file is in a folder named by the",
+        "first 12 characters of its SHA-256 checksum, under its original file name.",
+        "",
+    ]
+    lines += [f"{folder}/: {_README_FOLDERS[folder]}" for folder in folders]
+    return "\n".join(lines) + "\n"
+
+
+def write_package(
+    plan: PackagePlan,
+    output: str | os.PathLike[str],
+    *,
+    created_utc: str | None = None,
+    cancel: CancelToken | None = None,
+    progress: Callable[[int, int], None] | None = None,
+) -> Manifest:
+    """Write the package of a complete ``plan`` into the new folder ``output``.
+
+    Each file is copied and its SHA-256 read in the same pass. A copy whose checksum is not
+    the one its project records stops the write. ``manifest.json`` is written last, so a
+    folder without it is not a package. On any error the folder is removed.
+
+    ``cancel`` is asked between blocks; ``progress(read, total)`` is called after each
+    block. ``created_utc`` defaults to now.
+
+    Raises
+    ------
+    PackageError
+        If the plan is not complete, or a copy has another checksum than its source.
+    FileExistsError
+        If ``output`` exists.
+    """
+    from tether import __version__  # noqa: PLC0415
+    from tether.io.movie_identity import content_sha256  # noqa: PLC0415
+
+    if not plan.complete:
+        raise PackageError("the package is not complete:", plan.missing + plan.unverified)
+    output = Path(output)
+    os.mkdir(output)
+    total = sum(f.size for f in plan.files)
+    done = 0
+
+    def advance(n: int) -> None:
+        nonlocal done
+        done += n
+        if progress is not None:
+            progress(done, total)
+
+    try:
+        entries = []
+        for planned in plan.files:
+            target = output / planned.path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            size, checksum = _sha256(planned.source, cancel, advance, copy_to=target)
+            entries.append(ManifestEntry(planned.path, planned.kind, size, checksum, planned.links))
+        # After every copy, so the frame files of a .vsi movie are in place (ADR-0153).
+        changed = [
+            f"{planned.path} is not the file its project records"
+            for planned, entry in zip(plan.files, entries, strict=True)
+            if planned.identity
+            and content_sha256(output / entry.path, entry.sha256) != planned.identity
+        ]
+        if changed:
+            raise PackageError("a source changed since its project recorded it:", changed)
+        version = str(__version__)
+        readme = _readme((f.kind for f in plan.files), version)
+        manifest = Manifest(
+            PACKAGE_VERSION,
+            created_utc or datetime.now(UTC).isoformat(),
+            version,
+            readme,
+            tuple(entries),
+        )
+        (output / README_NAME).write_text(readme, encoding="utf-8", newline="\n")
+        (output / MANIFEST_NAME).write_text(manifest.to_json(), encoding="utf-8", newline="\n")
+    except BaseException:
+        shutil.rmtree(output, ignore_errors=True)
+        raise
+    return manifest
+
+
+def _safe_path(path: object) -> bool:
+    """Whether ``path`` is a relative POSIX path inside the package."""
+    if not isinstance(path, str) or not path or "\\" in path:
+        return False
+    parts = PurePosixPath(path).parts
+    return not (
+        PurePosixPath(path).is_absolute()
+        or PureWindowsPath(path).drive
+        or any(p in ("", ".", "..") for p in parts)
+        or path in (MANIFEST_NAME, README_NAME)
+    )
+
+
+def read_manifest(package: str | os.PathLike[str]) -> Manifest:
+    """Read ``manifest.json`` of the package folder ``package``.
+
+    A manifest of a newer version is refused, with both versions in the message: this
+    Tether cannot know what a newer one means (ADR-0166).
+
+    Raises
+    ------
+    PackageError
+        If the manifest is missing, is not a ``tether-package`` manifest, is of a newer
+        version, or has an entry with an unsafe path, an unknown kind or another path.
+    """
+    path = Path(package) / MANIFEST_NAME
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise PackageError(f"{path} is not a readable manifest: {exc}") from exc
+    if not isinstance(data, dict) or data.get("format") != PACKAGE_FORMAT:
+        raise PackageError(f"{path} is not a {PACKAGE_FORMAT} manifest")
+    version = data.get("version")
+    if not isinstance(version, int) or isinstance(version, bool) or version < 1:
+        raise PackageError(f"{path} has no valid version")
+    if version > PACKAGE_VERSION:
+        raise PackageError(
+            f"{path} is version {version}; this Tether reads up to version "
+            f"{PACKAGE_VERSION}. Update Tether to read it."
+        )
+    entries = []
+    seen: set[str] = set()
+    for raw in data.get("entries", []):
+        entry_path = raw.get("path") if isinstance(raw, dict) else None
+        if not isinstance(raw, dict) or not _safe_path(entry_path) or entry_path in seen:
+            raise PackageError(f"{path} has an entry with an unsafe or repeated path: {raw!r}")
+        if raw.get("kind") not in _FOLDERS:
+            raise PackageError(f"{path}: {entry_path} has the unknown kind {raw.get('kind')!r}")
+        seen.add(entry_path)
+        try:
+            links = tuple({str(k): str(v) for k, v in link.items()} for link in raw["links"])
+            entry = ManifestEntry(
+                entry_path, raw["kind"], int(raw["size"]), str(raw["sha256"]), links
+            )
+        except (AttributeError, KeyError, TypeError, ValueError) as exc:
+            raise PackageError(f"{path}: {entry_path} is not a complete entry: {exc}") from exc
+        entries.append(entry)
+    return Manifest(
+        version,
+        str(data.get("created_utc", "")),
+        str(data.get("tether_version", "")),
+        str(data.get("readme", "")),
+        tuple(entries),
+    )
+
+
+def verify_package(
+    package: str | os.PathLike[str],
+    *,
+    cancel: CancelToken | None = None,
+) -> tuple[str, ...]:
+    """Check each file and each link of the package folder ``package``; return the problems.
+
+    Each listed file must exist with its size and SHA-256, and each file of the folder must
+    be listed. A ``source`` link must name a project entry whose copy records that source
+    id, with the same checksum, original and recipe; the original of a derived file must be
+    in the package too. A ``part_of`` link must name a movie entry. A ``calibration`` link
+    must name a calibration of the project copy that used this map file. An empty result
+    means the package is whole. A read: nothing is written.
+
+    Raises
+    ------
+    PackageError
+        If the manifest cannot be read ([`read_manifest`][]).
+    """
+    from tether.imaging.map_asset import project_map_links  # noqa: PLC0415
+    from tether.io.movie_identity import content_sha256  # noqa: PLC0415
+
+    package = Path(package)
+    manifest = read_manifest(package)
+    problems: list[str] = []
+    readme = package / README_NAME
+    if not readme.is_file() or readme.read_text(encoding="utf-8") != manifest.readme:
+        problems.append(f"{README_NAME} is not the README text of the manifest")
+    by_path = {entry.path: entry for entry in manifest.entries}
+    for file in sorted(p for p in package.rglob("*") if p.is_file()):
+        relative = file.relative_to(package).as_posix()
+        if relative not in by_path and relative not in (MANIFEST_NAME, README_NAME):
+            problems.append(f"{relative} is in the package but not in the manifest")
+    whole: set[str] = set()
+    for entry in manifest.entries:
+        file = package / entry.path
+        if not file.is_file():
+            problems.append(f"{entry.path} is missing")
+            continue
+        size, checksum = _sha256(file, cancel)
+        if (size, checksum) != (entry.size, entry.sha256):
+            problems.append(f"{entry.path} has another size or checksum than the manifest")
+            continue
+        whole.add(entry.path)
+    projects: dict[str, dict[str, tuple[str, str, str]]] = {}
+    maps: dict[str, set[tuple[str, str, str]]] = {}
+    for path in sorted(whole):
+        if by_path[path].kind == "project":
+            projects[path] = {
+                r.source_id: (identity, r.derived_from, r.recipe)
+                for r, identity in _records(package / path)
+            }
+            maps[path] = {
+                (m.calibration_id, m.map_id, m.sha256.lower())
+                for m in project_map_links(package / path)
+            }
+    recorded = {
+        (link.get("project"), link.get("source_id"))
+        for entry in manifest.entries
+        for link in entry.links
+        if link.get("rel") == "source"
+    }
+    for entry in manifest.entries:
+        if not entry.links and entry.kind not in ("project", "analysis_set", "result_snapshot"):
+            problems.append(f"{entry.path} has no link")
+        actual = None
+        for link in entry.links:
+            problem = _check_link(entry, link, by_path, projects, maps, recorded)
+            if problem is None and link.get("rel") == "source" and entry.path in whole:
+                identity = projects[link["project"]][link["source_id"]][0]
+                if actual is None:
+                    actual = content_sha256(package / entry.path, entry.sha256)
+                if identity and identity != actual:
+                    problem = "its project records another checksum"
+            if problem is not None:
+                problems.append(f"{entry.path}: the link {_link_key(link)}: {problem}")
+    return tuple(problems)
+
+
+def _check_link(
+    entry: ManifestEntry,
+    link: Mapping[str, str],
+    by_path: Mapping[str, ManifestEntry],
+    projects: Mapping[str, Mapping[str, tuple[str, str, str]]],
+    maps: Mapping[str, set[tuple[str, str, str]]],
+    recorded: set[tuple[str | None, str | None]],
+) -> str | None:
+    """Return why ``link`` of ``entry`` does not hold, or ``None`` when it holds."""
+    rel = link.get("rel")
+    if rel not in _RELS:
+        return f"the rel {rel!r} is unknown"
+    if rel == "part_of":
+        target = by_path.get(link.get("entry", ""))
+        return None if target is not None and target.kind == "movie" else "no such movie entry"
+    project = link.get("project", "")
+    if project not in projects:
+        return "it names no whole project entry"
+    if rel == "calibration":
+        key = (link.get("calibration_id", ""), link.get("map_id", ""), entry.sha256)
+        return None if key in maps[project] else "no calibration of the project used this map"
+    record = projects[project].get(link.get("source_id", ""))
+    if record is None:
+        return "the project records no such source"
+    if (link.get("derived_from", ""), link.get("recipe", "")) != record[1:]:
+        return "the project records another original or recipe"
+    if record[1] and (project, record[1]) not in recorded:
+        return "the original of this derived file is not in the package"
+    return None

@@ -1,0 +1,263 @@
+# SPDX-FileCopyrightText: 2026 The Tether Authors <bioedca@u.northwestern.edu>
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""The portable package: layout, manifest, order and verify (#951, ADR-0166).
+
+Headless (no Qt). Each test writes a real package folder and reads it back.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from pathlib import Path
+
+import pytest
+
+pytest.importorskip("numpy")
+h5py = pytest.importorskip("h5py")
+
+import numpy as np  # noqa: E402
+
+from _analysis_store import build_store_with_channels  # noqa: E402
+from tether.io.movie_identity import content_sha256  # noqa: E402
+from tether.project import package as P  # noqa: E402
+from tether.project import sources as S  # noqa: E402
+from tether.project.jobs import CancelToken, JobCancelled  # noqa: E402
+
+_MOVIE = bytes(range(256)) * 9000  # more than one 1 MiB block
+
+
+def _sha(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _project(folder: Path, *, name: str = "chan.tether", movie: bytes = _MOVIE, sha: str = "*"):
+    """A project with the movie ``movie.tif`` beside it; ``sha`` is the ``/movies`` checksum."""
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "movie.tif").write_bytes(movie)
+    donor = np.ones((2, 12))
+    project, _ = build_store_with_channels(folder, donor, donor, name=name, uri="movie.tif")
+    with h5py.File(project.path, "r+") as f:
+        table = f["movies"]["table"][:]
+        table["sha256"][0] = _sha(movie) if sha == "*" else sha
+        table["file_size"][0] = len(movie)
+        f["movies"]["table"][:] = table
+    return project
+
+
+def _add_map_link(project_path: Path, map_bytes: bytes, calibration_id: str = "cal-1") -> None:
+    record = {"map_file": {"name": "beads.map", "sha256": _sha(map_bytes), "map_id": "map:ab12"}}
+    with h5py.File(project_path, "r+") as f:
+        group = f.require_group("calibration").create_group(calibration_id)
+        group.attrs["provenance_json"] = json.dumps(record)
+
+
+def _write(tmp_path: Path, projects, out: str = "pkg", **kwargs) -> tuple[Path, P.Manifest]:
+    plan = P.plan_package(projects, map_files=kwargs.pop("map_files", ()))
+    assert plan.complete, plan
+    output = tmp_path / out
+    return output, P.write_package(plan, output, **kwargs)
+
+
+def test_a_package_holds_the_project_and_its_movie_with_a_link(tmp_path) -> None:
+    project = _project(tmp_path / "work")
+    out, manifest = _write(tmp_path, [project.path])
+    data = json.loads((out / P.MANIFEST_NAME).read_text(encoding="utf-8"))
+    assert (data["format"], data["version"]) == ("tether-package", 1)
+    assert data["tether_version"] and data["readme"] == (out / P.README_NAME).read_text("utf-8")
+    entries = {e["kind"]: e for e in data["entries"]}
+    project_sha = _sha(project.path.read_bytes())
+    assert entries["project"]["path"] == f"projects/{project_sha[:12]}/chan.tether"
+    movie = entries["movie"]
+    assert movie["path"] == f"movies/{_sha(_MOVIE)[:12]}/movie.tif"
+    assert (movie["size"], movie["sha256"]) == (len(_MOVIE), _sha(_MOVIE))
+    link = {"rel": "source", "project": entries["project"]["path"], "source_id": "movie:mov-1"}
+    assert movie["links"] == [link]
+    assert (out / movie["path"]).read_bytes() == _MOVIE
+    assert (out / entries["project"]["path"]).read_bytes() == project.path.read_bytes()
+    assert P.verify_package(out) == ()
+    assert manifest == P.read_manifest(out)
+
+
+def test_the_manifest_has_no_absolute_path_and_no_local_folder(tmp_path) -> None:
+    project = _project(tmp_path / "private-user-folder")
+    out, _ = _write(tmp_path, [project.path])
+    text = (out / P.MANIFEST_NAME).read_text(encoding="utf-8")
+    assert "private-user-folder" not in text and str(tmp_path) not in text
+    for entry in P.read_manifest(out).entries:
+        assert not Path(entry.path).is_absolute() and ".." not in entry.path.split("/")
+
+
+def test_two_packages_of_the_same_data_are_equal_apart_from_the_time(tmp_path) -> None:
+    first = _project(tmp_path / "a", name="one.tether")
+    second = _project(tmp_path / "b", name="two.tether", movie=_MOVIE[::-1])
+    out1, m1 = _write(tmp_path, [first.path, second.path], "p1", created_utc="2026-01-01T00:00")
+    out2, m2 = _write(tmp_path, [second.path, first.path], "p2", created_utc="2026-02-02T00:00")
+    assert m1.created_utc != m2.created_utc
+    assert m1.entries == m2.entries and [e.path for e in m1.entries] == sorted(
+        e.path for e in m1.entries
+    )
+    out3, _ = _write(tmp_path, [second.path, first.path], "p3", created_utc="2026-01-01T00:00")
+    assert (out1 / P.MANIFEST_NAME).read_bytes() == (out3 / P.MANIFEST_NAME).read_bytes()
+
+
+def test_one_movie_of_two_projects_is_one_entry_with_two_links(tmp_path) -> None:
+    first = _project(tmp_path / "a", name="one.tether")
+    second = _project(tmp_path / "b", name="two.tether")
+    out, manifest = _write(tmp_path, [first.path, second.path])
+    (movie,) = [e for e in manifest.entries if e.kind == "movie"]
+    assert sorted(link["project"] for link in movie.links) == sorted(
+        e.path for e in manifest.entries if e.kind == "project"
+    )
+    assert P.verify_package(out) == ()
+
+
+def test_a_missing_movie_or_an_unknown_checksum_writes_nothing(tmp_path) -> None:
+    gone = _project(tmp_path / "gone")
+    (tmp_path / "gone" / "movie.tif").unlink()
+    unknown = _project(tmp_path / "unknown", sha="")
+    plan = P.plan_package([gone.path, unknown.path])
+    assert not plan.complete
+    assert len(plan.missing) == 1 and "movie.tif" in plan.missing[0]
+    assert len(plan.unverified) == 1 and "no recorded checksum" in plan.unverified[0]
+    with pytest.raises(P.PackageError, match="not complete") as caught:
+        P.write_package(plan, tmp_path / "pkg")
+    assert caught.value.problems == plan.missing + plan.unverified
+    assert not (tmp_path / "pkg").exists()
+
+
+def test_a_movie_that_changed_since_its_extraction_writes_nothing(tmp_path) -> None:
+    project = _project(tmp_path / "work", sha=_sha(b"another movie"))
+    plan = P.plan_package([project.path])
+    with pytest.raises(P.PackageError, match="changed since"):
+        P.write_package(plan, tmp_path / "pkg")
+    assert not (tmp_path / "pkg").exists()
+
+
+def test_a_cancel_removes_the_partial_package_and_progress_counts_bytes(tmp_path) -> None:
+    project = _project(tmp_path / "work")
+    plan = P.plan_package([project.path])
+    seen: list[tuple[int, int]] = []
+    _, _ = (
+        tmp_path,
+        P.write_package(plan, tmp_path / "ok", progress=lambda d, t: seen.append((d, t))),
+    )
+    assert seen[-1][0] == seen[-1][1] == sum(f.size for f in plan.files)
+    token = CancelToken()
+    token.cancel()
+    with pytest.raises(JobCancelled):
+        P.write_package(plan, tmp_path / "pkg", cancel=token)
+    assert not (tmp_path / "pkg").exists()
+    with pytest.raises(FileExistsError):
+        P.write_package(plan, tmp_path / "ok")
+
+
+def test_a_map_file_links_to_its_calibration_and_must_be_given(tmp_path) -> None:
+    project = _project(tmp_path / "work")
+    map_bytes = b"a map file"
+    _add_map_link(project.path, map_bytes)
+    plan = P.plan_package([project.path])
+    assert any("beads.map" in m and "cal-1" in m for m in plan.missing)
+    map_file = tmp_path / "maps" / "beads.map"
+    map_file.parent.mkdir()
+    map_file.write_bytes(map_bytes)
+    out, manifest = _write(tmp_path, [project.path], map_files=[map_file])
+    (entry,) = [e for e in manifest.entries if e.kind == "map"]
+    assert entry.path == f"maps/{_sha(map_bytes)[:12]}/beads.map"
+    assert entry.links[0]["calibration_id"] == "cal-1" and entry.links[0]["map_id"] == "map:ab12"
+    assert P.verify_package(out) == ()
+    other = tmp_path / "other.map"
+    other.write_bytes(b"no calibration used this")
+    with pytest.raises(P.PackageError, match="map of no calibration"):
+        P.plan_package([project.path], map_files=[map_file, other])
+
+
+def test_a_derived_map_source_carries_its_original_and_recipe(tmp_path) -> None:
+    project = _project(tmp_path / "work")
+    beads = tmp_path / "work" / "beads.tif"
+    beads.write_bytes(b"bead video")
+    image = tmp_path / "work" / "beads-max.tif"
+    image.write_bytes(b"max projection")
+    with project.write_lock():
+        original = S.register_source(project, beads, role="bead_video")
+        derived = S.register_source(
+            project, image, role="map_image", derived_from=original.source_id, recipe="max"
+        )
+        for record, data in ((original, b"bead video"), (derived, b"max projection")):
+            S.set_checksum(project, record.source_id, _sha(data))
+    out, manifest = _write(tmp_path, [project.path])
+    by_kind = {e.kind: e for e in manifest.entries}
+    assert by_kind["bead_video"].path.startswith("map-sources/")
+    (link,) = by_kind["map_image"].links
+    assert (link["derived_from"], link["recipe"]) == (original.source_id, "max")
+    assert P.verify_package(out) == ()
+    assert "map-sources/:" in (out / P.README_NAME).read_text(encoding="utf-8")
+
+
+def test_a_vsi_movie_keeps_its_frame_files_and_its_content_checksum(tmp_path) -> None:
+    folder = tmp_path / "work"
+    project = _project(folder)
+    vsi = folder / "Movie.vsi"
+    vsi.write_bytes(b"vsi header")
+    frames = folder / "_Movie_" / "stack1"
+    frames.mkdir(parents=True)
+    (frames / "frame_t.ets").write_bytes(b"frame bytes")
+    identity = content_sha256(vsi, _sha(b"vsi header"))
+    with h5py.File(project.path, "r+") as f:
+        table = f["movies"]["table"][:]
+        table["uri"][0], table["sha256"][0] = "Movie.vsi", identity
+        f["movies"]["table"][:] = table
+    out, manifest = _write(tmp_path, [project.path])
+    (movie,) = [e for e in manifest.entries if e.kind == "movie"]
+    (frame,) = [e for e in manifest.entries if e.kind == "movie_frame"]
+    assert movie.path == f"movies/{identity[:12]}/Movie.vsi" and movie.sha256 == _sha(b"vsi header")
+    assert frame.path == f"movies/{identity[:12]}/_Movie_/stack1/frame_t.ets"
+    assert frame.links == ({"rel": "part_of", "entry": movie.path},)
+    assert P.verify_package(out) == ()
+    (out / frame.path).write_bytes(b"other frame")
+    problems = P.verify_package(out)
+    assert any(frame.path in p and "checksum" in p for p in problems)
+    assert any(movie.path in p and "another checksum" in p for p in problems)
+
+
+def test_verify_reports_each_problem_of_a_damaged_package(tmp_path) -> None:
+    project = _project(tmp_path / "work")
+    out, manifest = _write(tmp_path, [project.path])
+    (movie,) = [e for e in manifest.entries if e.kind == "movie"]
+    (out / movie.path).write_bytes(b"truncated")
+    (out / "movies" / "stray.txt").write_text("not listed", encoding="utf-8")
+    (out / P.README_NAME).write_text("changed", encoding="utf-8")
+    data = json.loads((out / P.MANIFEST_NAME).read_text(encoding="utf-8"))
+    for entry in data["entries"]:
+        if entry["kind"] == "movie":
+            entry["links"].append(
+                {"rel": "source", "project": "projects/x.tether", "source_id": "y"}
+            )
+    (out / P.MANIFEST_NAME).write_text(json.dumps(data), encoding="utf-8")
+    problems = "\n".join(P.verify_package(out))
+    assert f"{movie.path} has another size or checksum" in problems
+    assert "movies/stray.txt is in the package but not in the manifest" in problems
+    assert "README.txt is not the README text" in problems
+    assert "names no whole project entry" in problems
+
+
+def test_a_newer_or_unsafe_manifest_is_refused(tmp_path) -> None:
+    project = _project(tmp_path / "work")
+    out, _ = _write(tmp_path, [project.path])
+    data = json.loads((out / P.MANIFEST_NAME).read_text(encoding="utf-8"))
+    for change, message in (
+        ({"version": P.PACKAGE_VERSION + 1}, "reads up to version 1"),
+        ({"format": "other"}, "not a tether-package manifest"),
+        ({"entries": [{**data["entries"][0], "path": "/etc/passwd"}]}, "unsafe"),
+        ({"entries": [{**data["entries"][0], "path": "../x"}]}, "unsafe"),
+        ({"entries": [{**data["entries"][0], "kind": "secret"}]}, "unknown kind"),
+    ):
+        (out / P.MANIFEST_NAME).write_text(json.dumps({**data, **change}), encoding="utf-8")
+        with pytest.raises(P.PackageError, match=message):
+            P.verify_package(out)
+
+
+def test_the_reserved_kinds_and_an_empty_project_list(tmp_path) -> None:
+    assert {"analysis_set", "result_snapshot"} <= set(P.ENTRY_KINDS)
+    with pytest.raises(P.PackageError, match="at least one project"):
+        P.plan_package([])
