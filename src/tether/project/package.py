@@ -632,9 +632,9 @@ def verify_package(
                 identity = projects[link["project"]][link["source_id"]][0]
                 if not identity:
                     problem = "its project records no checksum of it"
-                elif not any(linked(frame) for frame in found[entry.path]):
-                    # No file is read through a link: a frame file that is one is already a
-                    # problem, so the package is not whole.
+                elif frames[entry.path] <= whole:
+                    # Only frame files that are listed, whole copies are read: each other one
+                    # (a link, an unlisted file, another checksum) is already a problem.
                     if actual is None:
                         actual = content_sha256(
                             package / entry.path,

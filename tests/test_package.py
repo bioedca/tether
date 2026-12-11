@@ -222,6 +222,14 @@ def test_a_vsi_movie_keeps_its_frame_files_and_its_content_checksum(tmp_path) ->
     (out / frame.path).write_bytes(b"other frame")
     problems = P.verify_package(out)
     assert any(frame.path in p and "checksum" in p for p in problems)
+    # A manifest rewritten to match the changed frame still fails: the movie's content
+    # checksum, which covers its frame files, is not the one its project records.
+    data = json.loads((out / P.MANIFEST_NAME).read_text(encoding="utf-8"))
+    (raw,) = [e for e in data["entries"] if e["kind"] == "movie_frame"]
+    raw["size"], raw["sha256"] = len(b"other frame"), _sha(b"other frame")
+    (out / P.MANIFEST_NAME).write_text(json.dumps(data), encoding="utf-8")
+    problems = P.verify_package(out)
+    assert not any(frame.path in p for p in problems)
     assert any(movie.path in p and "another checksum" in p for p in problems)
 
 
@@ -478,4 +486,30 @@ def test_verify_reads_no_frame_file_that_is_a_link(tmp_path, monkeypatch) -> Non
     monkeypatch.setattr(movie_identity, "content_sha256", recorded)
     problems = P.verify_package(out)
     assert any(f"{frame.path} is a link" in p for p in problems)
+    assert calls == []
+
+
+def test_verify_reads_no_frame_file_that_is_not_a_whole_listed_copy(tmp_path, monkeypatch) -> None:
+    from tether.io import movie_identity  # noqa: PLC0415
+
+    folder = tmp_path / "work"
+    project = _project(folder)
+    _, identity = _vsi(folder)
+    with h5py.File(project.path, "r+") as f:
+        table = f["movies"]["table"][:]
+        table["uri"][0], table["sha256"][0] = "Movie.vsi", identity
+        f["movies"]["table"][:] = table
+    out, manifest = _write(tmp_path, [project.path])
+    (frame,) = [e for e in manifest.entries if e.kind == "movie_frame"]
+    (out / frame.path).with_name("extra.ets").write_bytes(b"not listed")
+    calls: list[object] = []
+    real = movie_identity.content_sha256
+
+    def recorded(*args, **kwargs):
+        calls.append(args[0])
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(movie_identity, "content_sha256", recorded)
+    problems = P.verify_package(out)
+    assert any("extra.ets is in the package but not in the manifest" in p for p in problems)
     assert calls == []
