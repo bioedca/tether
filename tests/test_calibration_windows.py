@@ -16,7 +16,11 @@ import numpy as np  # noqa: E402
 
 from test_project_gamma import _gamma_store  # noqa: E402
 from tether.imaging.extract import read_molecules  # noqa: E402
-from tether.io.schema import SCHEMA_VERSION, read_schema_version  # noqa: E402
+from tether.io.schema import (  # noqa: E402
+    CALIBRATION_WINDOWS_SINCE,
+    SCHEMA_VERSION,
+    read_schema_version,
+)
 from tether.project import correction_states as cs  # noqa: E402
 from tether.project.calibration_windows import (  # noqa: E402
     SOURCE_BLEACH_STEP,
@@ -124,7 +128,9 @@ def test_the_first_write_to_an_older_store_backs_it_up(tmp_path: Path) -> None:
     finally:
         proj.release_lock()
     assert (tmp_path / "c.v3-backup.tether").read_bytes() == original
-    assert read_schema_version(path) == SCHEMA_VERSION == 4
+    # The write stamps the version of this build, 5 since ADR-0167, which has the table.
+    assert read_schema_version(path) == SCHEMA_VERSION == 5
+    assert SCHEMA_VERSION >= CALIBRATION_WINDOWS_SINCE
     assert len(read_calibration_window_log(path)) == 1
 
 

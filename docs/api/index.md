@@ -40,6 +40,8 @@ The command line has its own page, [Command line](../cli.md).
 
 ::: tether.cli_export
 
+::: tether.cli_lock
+
 ::: tether.cli_handoff
 
 ::: tether.cli_deeplasi

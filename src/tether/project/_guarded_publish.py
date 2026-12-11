@@ -5,8 +5,9 @@
 from __future__ import annotations
 
 import os
+import stat
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from contextvars import ContextVar
 from pathlib import Path
 from shutil import copy2
@@ -16,11 +17,15 @@ from tether.project.lock import (
     CorruptLockError,
     LockError,
     PublishGuardRequiredError,
+    RecoveryAction,
     file_identity,
     holding,
     lock_path,
+    lock_recovery,
     publish_lock,
     read_lock,
+    recover_lock,
+    release,
     replacement_identity,
 )
 
@@ -73,10 +78,23 @@ def publish_staged_project(
     writer lock is taken, an exclusive create reserves the name the same way, and
     ``os.replace`` fills it under the same order.
 
+    A publish without hard links that is killed between its reservation and its
+    replace leaves an empty file and a ``<destination>.lock`` that names the dead
+    process. Without a ``publish_guard``, a later publish replaces that abandoned
+    reservation (#1762): when the destination is an empty regular file and
+    [`lock_recovery`][tether.project.lock.lock_recovery] judges its lock
+    [`RECOVER`][tether.project.lock.RecoveryAction.RECOVER] (a process of this user on
+    this computer that no longer runs), the lock is recovered, the file is checked and
+    removed under it, the lock is released, and the publish goes on as for an absent
+    destination. Every other entry is refused as before: a file that is not empty, and
+    an empty file with no lock, a corrupt lock, or a lock whose holder still runs, runs
+    on another computer or is another user.
+
     Raises
     ------
     PublishGuardRequiredError
-        If ``publish_guard`` is ``None`` and ``destination`` exists.
+        If ``publish_guard`` is ``None`` and ``destination`` exists, unless it is an
+        abandoned reservation.
     LockError
         If ``publish_guard`` refuses, the lock record changed before the replace, or
         ``destination`` holds no lock record for the guard to prove.
@@ -84,6 +102,7 @@ def publish_staged_project(
     if publish_guard is not None:
         _replace_while_held(stage, destination, publish_guard)
         return
+    _clear_abandoned_reservation(destination)
     require_publish_guard(destination, None)
     try:
         os.link(stage, destination)
@@ -170,6 +189,41 @@ def _publish_over_reserved_name(stage: str | Path, destination: str | Path) -> N
             if _is_placeholder(destination, placeholder):
                 Path(destination).unlink(missing_ok=True)
             raise
+
+
+def _clear_abandoned_reservation(destination: str | Path) -> None:
+    """Remove the empty file a killed `_publish_over_reserved_name` left (#1762).
+
+    Two facts together tell that reservation from a file another writer made: the entry
+    is an empty regular file, and its own ``<destination>.lock`` names a process of this
+    user on this computer that no longer runs. The lock is then recovered, the same file
+    is checked again and removed under it, and the lock is released. Anything else is
+    left for the caller to refuse, and so is a recovery that another writer wins.
+    """
+    try:
+        seen = os.lstat(destination)
+    except OSError:
+        return
+    if not _is_empty_regular(seen) or not os.path.lexists(lock_path(destination)):
+        return
+    verdict = lock_recovery(destination)
+    if verdict is None or verdict.action is not RecoveryAction.RECOVER:
+        return
+    try:
+        recovered, _ousted = recover_lock(destination, verdict)
+    except LockError:
+        return
+    try:
+        with suppress(LockError, FileNotFoundError), holding(destination, recovered):
+            now = os.lstat(destination)
+            if _is_empty_regular(now) and os.path.samestat(seen, now):
+                os.unlink(destination)
+    finally:
+        release(destination, recovered)
+
+
+def _is_empty_regular(entry: os.stat_result) -> bool:
+    return stat.S_ISREG(entry.st_mode) and entry.st_size == 0
 
 
 def migration_backup_path(project_path: str | Path, version: int) -> Path:

@@ -231,7 +231,7 @@ older app.**
 
 | Rule | What it means |
 |---|---|
-| Monotonic | `schema_version` only increases. `SCHEMA_VERSION` is currently **4** (`tether.io.schema`). |
+| Monotonic | `schema_version` only increases. `SCHEMA_VERSION` is currently **5** (`tether.io.schema`). |
 | Additive-only | A release can add a group, a dataset, or a field *appended to the end of* a compound dtype. It cannot remove, rename, retype or reorder one (note 1). |
 | Structural changes are deliberate | A change that is not purely additive needs an ADR, a `schema_version` bump and a regenerated `schema/schema_frozen.json` in the same pull request. `schema-guard` fails the PR otherwise. |
 | Forward-only | Tether refuses, loudly, a file stamped with a `schema_version` newer than the running app's. There is no downgrade path and no partial read. |
@@ -256,6 +256,12 @@ Anything that an older app
 could **not** safely ignore is, by definition, not additive. A non-additive change carries a
 `schema_version` bump under the rule above, and that bump puts it back behind the refusal.
 
+Version 5 is such a bump, and it adds no structure (ADR-0167). The profile of a movie can hold
+its frame steps (`frame_steps`) and its channel recipes (`channel_recipes`). A re-extraction reads
+them back and uses them again. An app of version 4 would re-extract the movie without them and
+write a profile without them. So the writer of such a profile stamps the project 5 first, and
+that app refuses the project.
+
 ### Older files in newer apps
 
 A project written by an earlier `1.x` opens in a later `1.x`. This is a commitment about how Tether
@@ -265,7 +271,7 @@ running app declares* (`_RICH_TABLES` and `_CONTAINER_GROUPS` in `tether.io.sche
 that added a new top-level group would make every older file fail that check. Any such bump must
 therefore also make the new structure optional for files stamped at the older version.
 
-That has happened twice:
+That has happened three times:
 
 - Version 2 added the `/generations` table (ADR-0136). `_missing_skeleton` asks for it only of a
   file stamped 2 or newer (`_RICH_TABLES_SINCE`). So a file stamped 1 stays a complete project, and
@@ -277,6 +283,14 @@ That has happened twice:
   stamped 1 or 2 reads as one source record for each of its movies. The first registry write adds
   every missing table (`upgrade_skeleton`), stamps the file 3 and keeps
   `<stem>.v<n>-backup.tether`.
+- Version 4 added the `/calibration_windows` table (ADR-0156) in the same way. A file stamped 1
+  to 3 reads the calibration window of each trace from its bleach-step fields.
+
+Version 5 adds no structure, so a file stamped 4 or older is complete as it is. Each write that
+stamps one of the earlier steps, each extraction included, now stamps 5. A write that records frame
+steps or channel recipes always stamps 5. Each command of Tether writes on a staged copy, and the
+publish that raises the stamp keeps the old file as `<stem>.v<n>-backup.tether`. A script that
+calls `write_extraction` or `write_generation` on the project file itself keeps no copy.
 
 Every other group in the skeleton was declared empty in advance at M0, so that later milestones add
 *data*, not structure.

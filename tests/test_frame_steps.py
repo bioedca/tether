@@ -38,7 +38,12 @@ import tifffile  # noqa: E402
 
 import tether.project.extract as ext  # noqa: E402
 from tether.imaging.calibrate import read_calibration  # noqa: E402
-from tether.imaging.extract import read_molecules, read_movie_settings, read_traces  # noqa: E402
+from tether.imaging.extract import (  # noqa: E402
+    assert_appendable,
+    read_molecules,
+    read_movie_settings,
+    read_traces,
+)
 from tether.imaging.layout import ChannelLayout  # noqa: E402
 from tether.imaging.map_asset import (  # noqa: E402
     MapAsset,
@@ -52,6 +57,7 @@ from tether.imaging.recipe import (  # noqa: E402
     through_frame_steps,
 )
 from tether.imaging.split import ChannelGeometry  # noqa: E402
+from tether.io import schema  # noqa: E402
 from tether.project.extract import (  # noqa: E402
     ExtractionError,
     ExtractOptions,
@@ -404,6 +410,42 @@ def test_a_reextraction_uses_the_stored_steps(tmp_path, baseline, turned_map) ->
         result = reextract_movie(mapped, movie, map_path=baseline["map_file"], publish_guard=guard)
     assert result.extraction.frame_steps_source == "map"
     _assert_same_extraction(baseline["with_map"], mapped)
+
+
+# --- an older Tether (#1726, ADR-0167) ----------------------------------------------------
+
+
+def test_recorded_steps_stamp_the_project_and_an_app_of_version_4_refuses_it(
+    tmp_path, baseline, monkeypatch
+) -> None:
+    """A Tether that knows only version 4 would re-extract without the steps and drop them."""
+    out = tmp_path / "older.tether"
+    out.write_bytes(baseline["native"].read_bytes())
+    with h5py.File(out, "r+") as f:  # the project as a Tether of schema version 4 wrote it
+        f.attrs["schema_version"] = 4
+    assert "frame_steps" not in _profile(out)
+    original = out.read_bytes()
+
+    # The first re-extraction that records steps ("none" from the movie is a record) stamps it.
+    with publish_lock(out) as guard:
+        reextract_movie(out, _TUTORIAL_MOVIE, frame_steps=_steps("none"), publish_guard=guard)
+    assert _profile(out)["frame_steps"] == {"steps": "none", "source": "movie"}
+    assert schema.read_schema_version(out) == schema.SCHEMA_VERSION
+    assert schema.SCHEMA_VERSION >= schema.REEXTRACTION_RECORDS_SINCE
+    assert (tmp_path / "older.v4-backup.tether").read_bytes() == original
+
+    # An app that knows only version 4 can neither append to it nor re-extract it.
+    stamped = out.read_bytes()
+    monkeypatch.setattr(schema, "SCHEMA_VERSION", 4)
+    with pytest.raises(ValueError, match="newer than this app's 4"):
+        assert_appendable(out)
+    with (
+        publish_lock(out) as guard,
+        pytest.raises(ExtractionError, match="newer than this app's 4"),
+    ):
+        reextract_movie(out, _TUTORIAL_MOVIE, publish_guard=guard)
+    assert out.read_bytes() == stamped
+    assert _profile(out)["frame_steps"] == {"steps": "none", "source": "movie"}
 
 
 # --- too small a frame ---------------------------------------------------------------------
