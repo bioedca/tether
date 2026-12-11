@@ -345,7 +345,7 @@ class ScoringInputs:
     [`read_scoring_inputs`][] makes it and [`score_inputs`][] fits and scores it, so a caller
     can read on one thread and fit on another: the fit then holds no project file open, and
     a write to the project is never refused while it runs. ``score_molecules(p)`` is exactly
-    ``score_inputs(read_scoring_inputs(p))``.
+    ``score_inputs(read_scoring_inputs(p))``: both use the default seed weight ``w₀``.
 
     Attributes
     ----------
@@ -363,8 +363,16 @@ class ScoringInputs:
     dataset: RankingDataset
 
 
-def read_scoring_inputs(project: ProjectRef, *, w0: float = DEFAULT_SEED_WEIGHT) -> ScoringInputs:
+def _scoring_inputs(project: ProjectRef, w0: float) -> ScoringInputs:
+    training, data = _prepare(project, w0)
+    return ScoringInputs(project_name=_project_name(project), training=training, dataset=data)
+
+
+def read_scoring_inputs(project: ProjectRef) -> ScoringInputs:
     """Read what [`score_molecules`][] fits on, and fit nothing (#639). Read-only.
+
+    The provisional priors take the default seed weight
+    [`DEFAULT_SEED_WEIGHT`][tether.ml.weighting.DEFAULT_SEED_WEIGHT].
 
     Raises
     ------
@@ -373,8 +381,7 @@ def read_scoring_inputs(project: ProjectRef, *, w0: float = DEFAULT_SEED_WEIGHT)
     FeatureCacheIncompleteError
         A human-labelled molecule has no feature row (a partial cache).
     """
-    training, data = _prepare(project, w0)
-    return ScoringInputs(project_name=_project_name(project), training=training, dataset=data)
+    return _scoring_inputs(project, DEFAULT_SEED_WEIGHT)
 
 
 def score_inputs(inputs: ScoringInputs) -> ScoredMolecules:
@@ -418,7 +425,7 @@ def score_molecules(project: ProjectRef, *, w0: float = DEFAULT_SEED_WEIGHT) -> 
     ValueError
         No labeled molecules (human or provisional), or only one class is labeled.
     """
-    return score_inputs(read_scoring_inputs(project, w0=w0))
+    return score_inputs(_scoring_inputs(project, w0))
 
 
 def _train_and_rank(
