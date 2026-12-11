@@ -53,11 +53,13 @@ __all__ = [
     "README_NAME",
     "Manifest",
     "ManifestEntry",
+    "MissingSource",
     "PackageError",
     "PackagePlan",
     "PlannedFile",
     "plan_package",
     "read_manifest",
+    "shared_bytes",
     "verify_package",
     "write_package",
 ]
@@ -129,12 +131,31 @@ class PlannedFile:
 
 
 @dataclass(frozen=True)
+class MissingSource:
+    """A source that is not at its path: what the link-again step needs to find it (#952).
+
+    ``project`` is the local path of the project that records it, ``name`` its original
+    file name and ``sha256`` the checksum a file must have to be it (``""`` when the project
+    never recorded one).
+    """
+
+    project: Path
+    source_id: str
+    name: str
+    sha256: str
+
+
+@dataclass(frozen=True)
 class PackagePlan:
-    """The files of a package and the reasons it cannot be written yet ([`plan_package`][])."""
+    """The files of a package and the reasons it cannot be written yet ([`plan_package`][]).
+
+    ``missing_sources`` holds one [`MissingSource`][] for each source in ``missing``.
+    """
 
     files: tuple[PlannedFile, ...]
     missing: tuple[str, ...] = ()
     unverified: tuple[str, ...] = ()
+    missing_sources: tuple[MissingSource, ...] = ()
 
     @property
     def complete(self) -> bool:
@@ -243,6 +264,7 @@ def plan_package(
     projects: Iterable[str | os.PathLike[str]],
     *,
     map_files: Iterable[str | os.PathLike[str]] = (),
+    located: Mapping[str, str | os.PathLike[str]] | None = None,
 ) -> PackagePlan:
     """Plan the package of ``projects``: each project, its sources and its map files.
 
@@ -251,6 +273,11 @@ def plan_package(
 
     A map file is given in ``map_files``, because a project records only its name and its
     checksum (ADR-0146). Each one must be the map file of a calibration of a project.
+
+    ``located`` maps a source id to the file to use in the place of the path that its
+    project records: a source found again on this computer (#952). The project is not
+    changed, and nothing here shows that the file is the source; the check of
+    [`tether.project.package_check`][] does, by its checksum.
 
     Raises
     ------
@@ -266,6 +293,8 @@ def plan_package(
     files: dict[str, PlannedFile] = {}
     missing: list[str] = []
     unverified: list[str] = []
+    missing_sources: list[MissingSource] = []
+    found_at = {key: Path(value).absolute() for key, value in (located or {}).items()}
 
     def add(planned: PlannedFile) -> None:
         held = files.get(planned.path)
@@ -285,10 +314,13 @@ def plan_package(
         project = _place("project", checksum, path.name)
         add(PlannedFile(path, project, "project", size, checksum))
         for record, identity in _records(path):
-            local = record.resolve(path)
+            local = found_at.get(record.source_id) or record.resolve(path)
             label = f"{path.name}: {record.original_name} ({record.source_id})"
             if not local.is_file():
                 missing.append(f"{label} is not at {local}")
+                missing_sources.append(
+                    MissingSource(path, record.source_id, record.original_name, identity)
+                )
                 continue
             if not identity:
                 unverified.append(f"{label} has no recorded checksum; calculate it first")
@@ -331,7 +363,10 @@ def plan_package(
     if unused:
         raise PackageError("these map files are the map of no calibration:", unused)
     return PackagePlan(
-        tuple(files[p] for p in sorted(files)), tuple(missing), tuple(dict.fromkeys(unverified))
+        tuple(files[p] for p in sorted(files)),
+        tuple(missing),
+        tuple(dict.fromkeys(unverified)),
+        tuple(missing_sources),
     )
 
 
@@ -348,6 +383,26 @@ def _readme(paths: Iterable[str], tether_version: str) -> str:
     ]
     lines += [f"{folder}/: {_README_FOLDERS[folder]}" for folder in folders]
     return "\n".join(lines) + "\n"
+
+
+def shared_bytes(plan: PackagePlan) -> int:
+    """Return the bytes of ``README.txt`` and ``manifest.json`` of the package of ``plan``.
+
+    The manifest is built as [`write_package`][] builds it, with the time of now. Each file
+    has its planned checksum; a frame file, whose checksum only the copy reads, counts as
+    many characters, so the value is the size of the files that the write makes, or more by
+    a few bytes of the time.
+    """
+    from tether import __version__  # noqa: PLC0415
+
+    version = str(__version__)
+    readme = _readme((f.path for f in plan.files), version)
+    entries = tuple(
+        ManifestEntry(f.path, f.kind, f.size, f.identity or "0" * 64, f.links) for f in plan.files
+    )
+    now = datetime.now(UTC).isoformat(timespec="microseconds")
+    manifest = Manifest(PACKAGE_VERSION, now, version, readme, entries)
+    return len(readme.encode("utf-8")) + len(manifest.to_json().encode("utf-8"))
 
 
 def write_package(

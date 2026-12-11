@@ -85,6 +85,8 @@ It needs no write access to `bioedca/tether`.
 
 ::: tether.project.package
 
+::: tether.project.package_check
+
 ::: tether.project.perf
 
 ::: tether.project.photobleach
