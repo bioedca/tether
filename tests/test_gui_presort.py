@@ -297,3 +297,23 @@ def test_a_selection_with_the_dock_open_stays_inside_the_budget(qtbot, shell, tm
     per_step = min_runtime(step, repeats=12)
     assert per_step < PER_TRACE_LATENCY_BUDGET_S, f"one step took {per_step * 1000:.1f} ms"
     assert not np.isnan(shell.molecule_view.scores[cursor["row"]])
+
+
+@pytest.mark.parametrize(
+    ("overlap", "words"),
+    [
+        (None, "second molecule in the aperture: undefined"),
+        (float("nan"), "second molecule in the aperture: undefined"),
+        (1.0, "SET: second molecule in the aperture"),
+        (0.0, "second molecule in the aperture: not set"),
+    ],
+    ids=["absent", "nan", "set", "not-set"],
+)
+def test_the_flags_line_says_which_flag_is_set(overlap, words) -> None:
+    from tether.gui.ranker_panel import flag_text
+    from tether.services.ranking import SECOND_MOLECULE_FEATURE, feature_values
+
+    values = [] if overlap is None else feature_values((SECOND_MOLECULE_FEATURE,), (overlap,))
+    text = flag_text(values)
+    assert words in text
+    assert "acceptor-then-donor bleach: not computed by this version" in text

@@ -200,3 +200,48 @@ def test_the_feature_values_are_those_compute_features_returned(tmp_path) -> Non
     assert format_value(math.nan, "pixels") == "undefined"
     assert format_value(1.0, "flag") == "yes" and format_value(0.0, "flag") == "no"
     assert format_value(24.0, "frames") == "24"
+
+
+def test_a_partial_cache_keeps_the_feature_values_but_fits_no_model(tmp_path) -> None:
+    from tether.project.features import compute_features
+    from tether.services.ranking import fit_presort, read_presort
+
+    project, keys = ranked_store(tmp_path, features=False)
+    # Feature the second half only: the labeled first rows of the first movie have no row.
+    compute_features(project, molecule_keys=keys[len(keys) // 2 :])
+    read = read_presort(project.path)
+    assert read.inputs is None
+    assert read.reason is not None and "have no feature values" in read.reason
+    assert sorted(read.features_by_row) == list(range(len(keys) // 2, len(keys)))
+    fit = fit_presort(read)
+    assert fit.rank_by_row == {} and fit.reason == read.reason
+
+
+def test_a_file_with_no_molecule_table_has_no_rows(tmp_path) -> None:
+    import h5py
+
+    from tether.services.ranking import _molecule_rows
+
+    path = tmp_path / "empty.tether"
+    with h5py.File(path, "w"):
+        pass
+    assert _molecule_rows(path) == {}
+
+
+def test_a_feature_row_that_matches_no_molecule_gives_no_model(tmp_path, monkeypatch) -> None:
+    from tether.project import gbranking
+    from tether.services.ranking import fit_presort, read_presort
+
+    project, keys = ranked_store(tmp_path, features=False, labeled=0)
+
+    def mismatch(_project):
+        raise ValueError("feature row 'x' does not match an active molecule")
+
+    monkeypatch.setattr(gbranking, "read_scoring_inputs", mismatch)
+    read = read_presort(project.path)
+    assert read.features_by_row == {} and read.inputs is None
+    assert read.reason == (
+        "the feature values do not match: feature row 'x' does not match an active molecule"
+    )
+    assert len(read.row_of_id) == len(keys)
+    assert fit_presort(read).reason == read.reason
