@@ -1,0 +1,648 @@
+# SPDX-FileCopyrightText: 2026 The Tether Authors <bioedca@u.northwestern.edu>
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""The registered commands of ``tether correct``: the correction pages on the command line (#656).
+
+The correction pages of the application (PRD §7.2, G03) each have an action here, a
+registered service command (ADR-0100) whose route is in [`tether.cli_correct`][]:
+
+* ``correct run`` runs the correction pass,
+  [`run_correction_pass`][tether.services.corrections.run_correction_pass], under the
+  project's single-writer lock. ``--dry-run`` is [`preview_correction_pass`][], which runs the
+  same pass on a temporary copy and writes nothing.
+* ``correct report`` writes the report of a review page,
+  [`write_report`][tether.services.correction_evidence.write_report]. It writes no project.
+* ``correct bleedthrough`` sets and confirms the bleedthrough factor α of a condition with its
+  source (#926),
+  [`set_bleedthrough_factor`][tether.services.correction_factors.set_bleedthrough_factor].
+* ``correct contributor`` excludes a γ contributor with a reason, or includes it again (#927),
+  [`set_gamma_contributor_held`][tether.services.correction_evidence.set_gamma_contributor_held].
+* ``correct override`` applies a manual α and γ to a condition that failed (#361),
+  [`apply_override`][tether.services.corrections.apply_override].
+* ``correct approve`` and ``correct apply`` approve the factors as a frozen correction version
+  and apply it (#929),
+  [`approve_corrections`][tether.services.correction_versions.approve_corrections] and
+  [`apply_correction`][tether.services.correction_versions.apply_correction].
+
+Each command checks the refusal of the application's control before it writes, so a refused
+action gives the control's text and writes nothing. The last five record a person, so a recipe
+step may not name them ([`PERSON_ONLY`][], ADR-0102 §4). A confirmation and an approval record
+the report of their page as the evidence of ``alpha.confirm`` and ``gamma.approve``. With no
+report given, the command writes the page's report beside the project first
+([`report_path`][tether.services.correction_evidence.report_path]), as the application does,
+and removes it again when the write is refused or fails. [`control_refusals`][] reads, with no
+lock, why each action is not available now. The core is imported only when a command runs.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import shutil
+import tempfile
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, ClassVar
+
+from tether.services.base import CommandFailed, Request, RequestRefused
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+    from os import PathLike
+
+    from tether.project.core import Project
+    from tether.project.correct import CorrectionSummary
+    from tether.project.correction_versions import AppliedVersion, CorrectionVersion
+    from tether.project.leakage_factors import LeakageFactor
+    from tether.services.corrections import CorrectionFailure
+
+__all__ = [
+    "CORRECT_APPLY",
+    "CORRECT_APPROVE",
+    "CORRECT_BLEEDTHROUGH",
+    "CORRECT_CONTRIBUTOR",
+    "CORRECT_OVERRIDE",
+    "CORRECT_REPORT",
+    "CORRECT_RUN",
+    "FACTOR_SOURCES",
+    "PERSON_ONLY",
+    "CorrectApplyRequest",
+    "CorrectApplyResult",
+    "CorrectApproveRequest",
+    "CorrectApproveResult",
+    "CorrectBleedthroughRequest",
+    "CorrectBleedthroughResult",
+    "CorrectContributorRequest",
+    "CorrectContributorResult",
+    "CorrectOverrideRequest",
+    "CorrectPassResult",
+    "CorrectReportRequest",
+    "CorrectReportResult",
+    "CorrectRunRequest",
+    "contributor_refusal",
+    "control_refusals",
+    "preview_correction_pass",
+    "run_apply",
+    "run_approve",
+    "run_bleedthrough",
+    "run_contributor",
+    "run_correct",
+    "run_override",
+    "run_report",
+]
+
+CORRECT_RUN = "correct run"
+CORRECT_REPORT = "correct report"
+CORRECT_BLEEDTHROUGH = "correct bleedthrough"
+CORRECT_CONTRIBUTOR = "correct contributor"
+CORRECT_OVERRIDE = "correct override"
+CORRECT_APPROVE = "correct approve"
+CORRECT_APPLY = "correct apply"
+
+#: The commands that record a person, which a recipe step may not name (ADR-0102 §4).
+PERSON_ONLY = frozenset(
+    {CORRECT_BLEEDTHROUGH, CORRECT_CONTRIBUTOR, CORRECT_OVERRIDE, CORRECT_APPROVE, CORRECT_APPLY}
+)
+
+#: The sources of a bleedthrough factor, as
+#: [`SOURCES`][tether.project.leakage_factors.SOURCES] gives them; kept here so that the
+#: parser imports no HDF5 code, and a test checks that the two agree.
+FACTOR_SOURCES: tuple[str, ...] = ("donor-only-sample", "estimated", "literature", "manual")
+
+
+# --- requests and results ---------------------------------------------------------------------
+
+
+@dataclasses.dataclass(frozen=True, kw_only=True)
+class CorrectRunRequest(Request):
+    """Run the correction pass over ``project``; ``apparent_e_only`` keeps apparent E by choice."""
+
+    COMMAND: ClassVar[str] = CORRECT_RUN
+    PATH_FIELDS: ClassVar[tuple[str, ...]] = ("project",)
+    PROJECT_FIELD: ClassVar[str | None] = "project"
+
+    project: str
+    apparent_e_only: bool = False
+
+
+@dataclasses.dataclass(frozen=True)
+class CorrectPassResult:
+    """The outcome of a pass: ``correct run``, ``correct override`` or a dry run.
+
+    ``state`` is the correction state after it, and ``failure`` the total correction failure
+    that the project records after it
+    ([`correction_failure`][tether.services.corrections.correction_failure]), or ``None``.
+    """
+
+    project: Path
+    summary: CorrectionSummary
+    state: str
+    failure: CorrectionFailure | None
+    dry_run: bool = False
+
+
+@dataclasses.dataclass(frozen=True, kw_only=True)
+class CorrectReportRequest(Request):
+    """Write the report of the review page ``kind`` of ``project`` (JSON and PNG).
+
+    ``kind`` is one of [`REPORT_KINDS`][tether.services.correction_evidence.REPORT_KINDS].
+    ``output`` is the JSON file; ``None`` names a new one in the folder beside the project.
+    """
+
+    COMMAND: ClassVar[str] = CORRECT_REPORT
+    PATH_FIELDS: ClassVar[tuple[str, ...]] = ("project", "output")
+    PROJECT_FIELD: ClassVar[str | None] = "project"
+
+    project: str
+    kind: str
+    output: str | None = None
+
+    def writes_project(self) -> bool:
+        """Return ``False``: a report is written beside the project, never into it."""
+        return False
+
+
+@dataclasses.dataclass(frozen=True)
+class CorrectReportResult:
+    """The report written: its kind, and the JSON and PNG paths."""
+
+    project: Path
+    kind: str
+    files: tuple[Path, ...]
+
+
+@dataclasses.dataclass(frozen=True, kw_only=True)
+class CorrectBleedthroughRequest(Request):
+    """Set the bleedthrough factor ``alpha`` of ``condition`` with its source, and confirm it.
+
+    ``source`` is one of [`FACTOR_SOURCES`][]. ``report`` is the evidence of the
+    confirmation; ``None`` writes the bleedthrough report beside the project first.
+    ``confirm=False`` stores the value with no confirmation. ``by`` is the person's name.
+    """
+
+    COMMAND: ClassVar[str] = CORRECT_BLEEDTHROUGH
+    PATH_FIELDS: ClassVar[tuple[str, ...]] = ("project", "report")
+    PROJECT_FIELD: ClassVar[str | None] = "project"
+
+    project: str
+    condition: str
+    alpha: float
+    source: str
+    reference: str = ""
+    report: str | None = None
+    confirm: bool = True
+    by: str | None = None
+
+
+@dataclasses.dataclass(frozen=True)
+class CorrectBleedthroughResult:
+    """The factor after the write, the state, the factors still missing, and the report used."""
+
+    project: Path
+    factor: LeakageFactor
+    state: str
+    missing: tuple[str, ...]
+    report: Path | None
+
+
+@dataclasses.dataclass(frozen=True, kw_only=True)
+class CorrectContributorRequest(Request):
+    """Exclude the γ contributor ``molecule`` with ``reason``, or include it again."""
+
+    COMMAND: ClassVar[str] = CORRECT_CONTRIBUTOR
+    PATH_FIELDS: ClassVar[tuple[str, ...]] = ("project",)
+    PROJECT_FIELD: ClassVar[str | None] = "project"
+
+    project: str
+    molecule: str
+    include: bool = False
+    reason: str = ""
+    by: str | None = None
+
+
+@dataclasses.dataclass(frozen=True)
+class CorrectContributorResult:
+    """The decision written: the rows that share the key, and the state after it.
+
+    ``changed`` is ``False`` when the decision changed nothing.
+    """
+
+    project: Path
+    molecule: str
+    include: bool
+    rows: int
+    changed: bool
+    state: str
+
+
+@dataclasses.dataclass(frozen=True, kw_only=True)
+class CorrectOverrideRequest(Request):
+    """Apply the manual ``alpha`` and ``gamma`` of ``condition``, with their ``source`` (#361)."""
+
+    COMMAND: ClassVar[str] = CORRECT_OVERRIDE
+    PATH_FIELDS: ClassVar[tuple[str, ...]] = ("project",)
+    PROJECT_FIELD: ClassVar[str | None] = "project"
+
+    project: str
+    condition: str
+    gamma: float
+    alpha: float | None = None
+    source: str
+
+
+@dataclasses.dataclass(frozen=True, kw_only=True)
+class CorrectApproveRequest(Request):
+    """Approve the factors of ``project`` as a frozen version, with the γ ``report``.
+
+    ``report`` ``None`` writes the γ report beside the project first.
+    """
+
+    COMMAND: ClassVar[str] = CORRECT_APPROVE
+    PATH_FIELDS: ClassVar[tuple[str, ...]] = ("project", "report")
+    PROJECT_FIELD: ClassVar[str | None] = "project"
+
+    project: str
+    report: str | None = None
+    by: str | None = None
+
+
+@dataclasses.dataclass(frozen=True)
+class CorrectApproveResult:
+    """The frozen version and the report that is its evidence."""
+
+    project: Path
+    version: CorrectionVersion
+    report: Path
+
+
+@dataclasses.dataclass(frozen=True, kw_only=True)
+class CorrectApplyRequest(Request):
+    """Apply the approved correction version.
+
+    ``expected_version``, when given, must be the approved version, so a script refuses to
+    apply a version that a person approved after the script was written.
+    """
+
+    COMMAND: ClassVar[str] = CORRECT_APPLY
+    PATH_FIELDS: ClassVar[tuple[str, ...]] = ("project",)
+    PROJECT_FIELD: ClassVar[str | None] = "project"
+
+    project: str
+    expected_version: int | None = None
+    by: str | None = None
+
+
+@dataclasses.dataclass(frozen=True)
+class CorrectApplyResult:
+    """The applied version with its molecule counts, and the state after it."""
+
+    project: Path
+    applied: AppliedVersion
+    state: str
+
+
+# --- reads ----------------------------------------------------------------------------------
+
+
+def contributor_refusal(
+    path: str | PathLike[str], molecule: str, *, include: bool, reason: str = ""
+) -> str | None:
+    """Return why the γ contributor ``molecule`` may not be included or excluded, else ``None``.
+
+    A read with no lock, with the rule of the γ page's Include and Exclude: the first row of
+    the γ evidence table with the key decides, an exclusion by the estimator's gate is not a
+    person's to undo, and an exclusion needs a reason.
+    """
+    from tether.services.correction_evidence import gamma_evidence  # noqa: PLC0415
+
+    rows = [c for c in gamma_evidence(path).contributors if c.molecule_key == molecule]
+    if not rows:
+        return f"{molecule!r} is not a row of the γ evidence table"
+    chosen = rows[0]
+    if not chosen.included and chosen.decided_by == "estimator":
+        return f"the estimator's gate excludes it ({chosen.reason})"
+    if include:
+        return "the contributor is included" if chosen.included else None
+    if not chosen.included:
+        return "the contributor is excluded"
+    return None if reason.strip() else "an exclusion needs a reason"
+
+
+def control_refusals(path: str | PathLike[str]) -> dict[str, str | None]:
+    """Return why each action of ``tether correct`` that changes the state is off now.
+
+    The keys are ``run``, ``override``, ``approve`` and ``apply``; a value is the refusal
+    text of the action's control, or ``None`` when it is available. A read with no lock.
+    """
+    from tether.services import corrections as svc  # noqa: PLC0415
+    from tether.services.correction_versions import (  # noqa: PLC0415
+        apply_refusal,
+        approval_refusal,
+    )
+
+    failure = svc.correction_failure(path)
+    condition = failure.conditions[0] if failure is not None and failure.conditions else ""
+    return {
+        "run": svc.pass_refusal(path),
+        # Valid sample values, so that only the state and the failure can refuse.
+        "override": svc.override_refusal(
+            path, condition_id=condition, alpha=0.0, gamma=1.0, source="-"
+        ),
+        "approve": approval_refusal(path),
+        "apply": apply_refusal(path),
+    }
+
+
+def _open(path: str) -> Project:
+    from tether.project.core import Project  # noqa: PLC0415
+
+    try:
+        return Project.open(path)
+    except (OSError, ValueError) as exc:
+        raise RequestRefused(f"cannot open {path}: {exc}") from exc
+
+
+def _person(by: str | None) -> None:
+    from tether.project.correction_states import Actor  # noqa: PLC0415
+
+    try:
+        Actor.person(by)
+    except ValueError as exc:
+        raise RequestRefused(f"the action needs the name of the person: {exc}") from exc
+
+
+def _locked(project: Project, work: Callable[[Project, Callable[[], None]], Any]) -> Any:
+    """Run ``work(project, guard)`` under the project's single-writer lock, then release it.
+
+    ``guard`` checks that the lock taken here is still this writer's, as the application's
+    guard does. A lock that another writer holds is refused before any write.
+    """
+    from tether.project.lock import LockError  # noqa: PLC0415
+
+    try:
+        project.acquire_lock()
+    except (LockError, OSError) as exc:
+        raise CommandFailed(f"cannot take the lock of {project.path}: {exc}") from exc
+    try:
+        nonce = project._assert_held_lock()
+
+        def guard() -> None:
+            project._assert_held_lock(expected_nonce=nonce)
+
+        try:
+            return work(project, guard)
+        except (LockError, OSError, ValueError) as exc:
+            raise CommandFailed(str(exc)) from exc
+    finally:
+        project.release_lock()
+
+
+def _new_report(path: Path, kind: str) -> Path:
+    """Write a new report of ``kind`` beside the project; return its JSON."""
+    from tether.services.correction_evidence import report_path, write_report  # noqa: PLC0415
+
+    target = report_path(path, kind)
+    try:
+        write_report(path, kind, target)
+    except (OSError, ValueError) as exc:
+        raise CommandFailed(f"the {kind} report could not be written: {exc}") from exc
+    return target
+
+
+def _remove_report(json_path: Path | None) -> None:
+    """Remove a report this command wrote for a write that did not happen."""
+    if json_path is not None:
+        json_path.unlink(missing_ok=True)
+        json_path.with_suffix(".png").unlink(missing_ok=True)
+
+
+def _outcome(path: Path, result: Any, *, dry_run: bool = False) -> CorrectPassResult:
+    from tether.services.corrections import correction_failure  # noqa: PLC0415
+
+    return CorrectPassResult(
+        project=path,
+        summary=result.summary,
+        state=result.state,
+        failure=correction_failure(path),
+        dry_run=dry_run,
+    )
+
+
+# --- the commands ---------------------------------------------------------------------------
+
+
+def preview_correction_pass(
+    path: str | PathLike[str], *, apparent_e_only: bool = False
+) -> CorrectPassResult:
+    """Return what ``correct run`` would do, and write nothing (``--dry-run``).
+
+    The pass is refused as ``correct run`` refuses it. Otherwise it runs on a copy of the
+    project in a temporary folder, which is removed after. The result names ``path``.
+    """
+    from tether.services.corrections import pass_refusal, run_correction_pass  # noqa: PLC0415
+
+    project = _open(str(path))
+    refusal = pass_refusal(project.path)
+    if refusal is not None:
+        raise RequestRefused(f"the correction pass is not available: {refusal}")
+    folder = Path(tempfile.mkdtemp(prefix="tether-correct-"))
+    try:
+        copy = folder / project.path.name
+        try:
+            shutil.copyfile(project.path, copy)
+            result = _outcome(copy, run_correction_pass(copy, apparent_e_only=apparent_e_only))
+        except (OSError, ValueError) as exc:
+            raise CommandFailed(f"the dry run failed: {exc}") from exc
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+    return dataclasses.replace(result, project=project.path, dry_run=True)
+
+
+def run_correct(request: CorrectRunRequest) -> CorrectPassResult:
+    """Run the correction pass under the project's writer lock; refuse before any write."""
+    from tether.services.corrections import pass_refusal, run_correction_pass  # noqa: PLC0415
+
+    project = _open(request.project)
+    refusal = pass_refusal(project.path)
+    if refusal is not None:
+        raise RequestRefused(f"the correction pass is not available: {refusal}")
+    result = _locked(
+        project,
+        lambda p, guard: run_correction_pass(
+            p.path, apparent_e_only=request.apparent_e_only, write_guard=guard
+        ),
+    )
+    return _outcome(project.path, result)
+
+
+def run_report(request: CorrectReportRequest) -> CorrectReportResult:
+    """Write the report of a review page; refuse an unknown kind or a project that cannot open."""
+    from tether.services.correction_evidence import (  # noqa: PLC0415
+        REPORT_KINDS,
+        report_path,
+        write_report,
+    )
+
+    if request.kind not in REPORT_KINDS:
+        raise RequestRefused(f"unknown report {request.kind!r} (known: {', '.join(REPORT_KINDS)})")
+    project = _open(request.project)
+    target = Path(request.output) if request.output else report_path(project.path, request.kind)
+    if target.suffix.lower() != ".json":
+        raise RequestRefused(f"a report is a .json file, not {target}")
+    try:
+        files = write_report(project.path, request.kind, target)
+    except (OSError, ValueError) as exc:
+        raise CommandFailed(f"the {request.kind} report could not be written: {exc}") from exc
+    return CorrectReportResult(project=project.path, kind=request.kind, files=tuple(files))
+
+
+def run_bleedthrough(request: CorrectBleedthroughRequest) -> CorrectBleedthroughResult:
+    """Set, and confirm, a bleedthrough factor; with no report, write the page's report first."""
+    from tether.services.correction_evidence import BLEEDTHROUGH, confirm_refusal  # noqa: PLC0415
+    from tether.services.correction_factors import set_bleedthrough_factor  # noqa: PLC0415
+
+    _person(request.by)
+    project = _open(request.project)
+    if request.confirm:
+        refusal = confirm_refusal(str(request.alpha), request.source, request.reference)
+        if refusal is not None:
+            raise RequestRefused(f"the bleedthrough factor cannot be confirmed: {refusal}")
+    written = None
+    if request.confirm and request.report is None:
+        written = _new_report(project.path, BLEEDTHROUGH)
+    report = Path(request.report) if request.report is not None else written
+    try:
+        result = set_bleedthrough_factor(
+            project.path,
+            request.condition,
+            alpha=request.alpha,
+            source=request.source,
+            reference=request.reference,
+            report=report,
+            confirm=request.confirm,
+            by=request.by,
+        )
+    except BaseException:
+        _remove_report(written)
+        raise
+    return CorrectBleedthroughResult(
+        project=result.project,
+        factor=result.factor,
+        state=result.state,
+        missing=result.missing,
+        report=report,
+    )
+
+
+def run_contributor(request: CorrectContributorRequest) -> CorrectContributorResult:
+    """Exclude or include a γ contributor under the writer lock; refuse before any write."""
+    from tether.services.correction_evidence import (  # noqa: PLC0415
+        gamma_evidence,
+        set_gamma_contributor_held,
+    )
+    from tether.services.corrections import correction_state_name  # noqa: PLC0415
+
+    _person(request.by)
+    project = _open(request.project)
+    refusal = contributor_refusal(
+        project.path, request.molecule, include=request.include, reason=request.reason
+    )
+    word = "included" if request.include else "excluded"
+    if refusal is not None:
+        raise RequestRefused(f"the contributor cannot be {word}: {refusal}")
+    contributors = gamma_evidence(project.path).contributors
+    rows = sum(1 for c in contributors if c.molecule_key == request.molecule)
+
+    def decide(held: Project, guard: Callable[[], None]) -> object:
+        guard()
+        return set_gamma_contributor_held(
+            held, request.molecule, include=request.include, reason=request.reason, by=request.by
+        )
+
+    summary = _locked(project, decide)
+    return CorrectContributorResult(
+        project=project.path,
+        molecule=request.molecule,
+        include=request.include,
+        rows=rows,
+        changed=summary is not None,
+        state=correction_state_name(project.path),
+    )
+
+
+def run_override(request: CorrectOverrideRequest) -> CorrectPassResult:
+    """Apply a manual α and γ to a failed condition under the writer lock (#361)."""
+    from tether.services.corrections import apply_override, override_refusal  # noqa: PLC0415
+
+    project = _open(request.project)
+    refusal = override_refusal(
+        project.path,
+        condition_id=request.condition,
+        alpha=request.alpha,
+        gamma=request.gamma,
+        source=request.source,
+    )
+    if refusal is not None:
+        raise RequestRefused(f"the manual α and γ are not available: {refusal}")
+    result = _locked(
+        project,
+        lambda p, guard: apply_override(
+            p,
+            condition_id=request.condition,
+            alpha=request.alpha,
+            gamma=request.gamma,
+            source=request.source,
+            write_guard=guard,
+        ),
+    )
+    return _outcome(project.path, result)
+
+
+def run_approve(request: CorrectApproveRequest) -> CorrectApproveResult:
+    """Approve the factors; with no report, write the γ page's report first (#929)."""
+    from tether.services.correction_evidence import GAMMA  # noqa: PLC0415
+    from tether.services.correction_versions import (  # noqa: PLC0415
+        approval_refusal,
+        approve_corrections,
+    )
+
+    _person(request.by)
+    project = _open(request.project)
+    refusal = approval_refusal(project.path)
+    if refusal is not None:
+        raise RequestRefused(f"the factors cannot be approved: {refusal}")
+    written = _new_report(project.path, GAMMA) if request.report is None else None
+    report = Path(request.report) if request.report is not None else written
+    assert report is not None
+    try:
+        version = _locked(
+            project,
+            lambda p, guard: approve_corrections(
+                p, report=report, by=request.by, write_guard=guard
+            ),
+        )
+    except BaseException:
+        _remove_report(written)
+        raise
+    return CorrectApproveResult(project=project.path, version=version, report=report)
+
+
+def run_apply(request: CorrectApplyRequest) -> CorrectApplyResult:
+    """Apply the approved correction version under the writer lock (#929)."""
+    from tether.project import correction_versions as cv  # noqa: PLC0415
+    from tether.services.correction_versions import apply_correction, apply_refusal  # noqa: PLC0415
+    from tether.services.corrections import correction_state_name  # noqa: PLC0415
+
+    _person(request.by)
+    project = _open(request.project)
+    refusal = apply_refusal(project.path)
+    approved = cv.approved_correction_version(project.path)
+    expected = request.expected_version
+    if refusal is None and expected is not None and expected != approved:
+        refusal = f"version {expected} is not the approved one, {approved}"
+    if refusal is not None:
+        raise RequestRefused(f"the correction version cannot be applied: {refusal}")
+    applied = _locked(
+        project,
+        lambda p, guard: apply_correction(p, version=expected, by=request.by, write_guard=guard),
+    )
+    return CorrectApplyResult(
+        project=project.path, applied=applied, state=correction_state_name(project.path)
+    )

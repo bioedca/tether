@@ -48,6 +48,7 @@ from tether.services.base import (
     request_to_mapping,
 )
 from tether.services.batch import BatchRequest, BatchResult
+from tether.services.correction_commands import PERSON_ONLY as _CORRECT_PERSON_ONLY
 from tether.services.deeplasi import DeepLasiImportRequest
 
 __all__ = [
@@ -83,8 +84,9 @@ RECIPE_VERSION = 1
 #: recipe that names one is refused, so a recipe never carries a secret.
 _SECRET_WORDS = ("password", "passwd", "secret", "token", "api_key", "apikey", "credential")
 #: The commands a recipe step may not name: each sends an event of G03 that only a person
-#: sends, and has no policy field (#1840).
-_PERSON_ONLY = frozenset({"calibration-changed", "calculate-again"})
+#: sends, and has no policy field (#1840), or records a person's choice on a correction
+#: page (#656).
+_PERSON_ONLY = frozenset({"calibration-changed", "calculate-again"}) | _CORRECT_PERSON_ONLY
 
 
 class RecipeError(RequestError):

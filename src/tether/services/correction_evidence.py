@@ -30,8 +30,9 @@ on a [`Project`][tether.project.core.Project] handle that holds the lock, as
 [`set_bleedthrough_factor_held`][tether.services.correction_factors.set_bleedthrough_factor_held]
 is for a factor. The correction state follows it as that function says (#925).
 
-Like [`tether.services.corrections`][], this is not a registered service command, and it
-imports the core only when it runs (ADR-0100).
+Like [`tether.services.corrections`][], this is not a registered service command itself:
+``tether correct report`` and ``tether correct contributor`` (#656) call it through
+[`tether.services.correction_commands`][]. It imports the core only when it runs (ADR-0100).
 """
 
 from __future__ import annotations

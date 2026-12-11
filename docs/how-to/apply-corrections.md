@@ -331,6 +331,48 @@ tether finish-review movie.tether --by ana
 A later edit of a label, a category or an analysis window returns the project to
 CORRECTED_REVIEW. The snapshot stays stored, and you finish the review again.
 
+## Run the steps from the command line
+
+Each step above has a command too. Use the commands to correct projects with a script, or
+without the application window. Each command that writes takes the writer lock of the project.
+So close the project in the application first.
+[Command line](../cli.md#tether-correct) gives each option and exit code.
+
+These commands do steps 1 to 6 for a project with one condition:
+
+```console
+tether correct show movie.tether
+tether correct run movie.tether
+tether correct bleedthrough movie.tether my-condition --alpha 0.1 --source donor-only-sample --reference donly.tether --by ana
+tether correct approve movie.tether --by ana
+tether correct apply movie.tether --by ana
+tether finish-review movie.tether --by ana
+```
+
+The first command changes nothing. It prints the correction state, and why each action is off.
+Run it again after each step to see what comes next.
+
+The pass exits with code 3 when a factor was withheld for some molecules. It exits with code 5
+when no molecule has both factors. Then enter your own values, as step 2 does:
+
+```console
+tether correct override movie.tether my-condition --gamma 1.2 --alpha 0.1 --source "calibration of 2026-11-30"
+```
+
+To leave a molecule out of γ, as **Exclude** does, give its molecule key and the reason. The
+JSON form of the first command gives each key.
+
+```console
+tether correct contributor movie.tether MOLECULE_KEY --exclude "two bleach steps" --by ana
+```
+
+The bleedthrough and approve commands write the report of their page first, as the application
+does. To save a report yourself, as **Save report…** does, name the page:
+
+```console
+tether correct report movie.tether gamma
+```
+
 ## Where the corrected efficiency appears
 
 Tether stores α and γ on each molecule. It does not rewrite your traces.

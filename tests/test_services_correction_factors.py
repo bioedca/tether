@@ -373,7 +373,8 @@ def test_the_two_forms_store_the_same_record(tmp_path: Path, report: Path) -> No
     assert (by_path.state, by_path.missing) == (held.state, held.missing)
 
 
-def test_it_is_not_a_registered_command_until_tether_correct_routes_it() -> None:
-    # #656 adds the option of ``tether correct``; a registered command needs a route (ADR-0100).
-    modules = {entry.run.__module__ for entry in registry.COMMANDS}
-    assert "tether.services.correction_factors" not in modules
+def test_tether_correct_bleedthrough_is_its_registered_command() -> None:
+    # #656: the route of the factor is ``tether correct bleedthrough`` (ADR-0100).
+    entry = registry.command("correct bleedthrough")
+    assert entry.run.__module__ == "tether.services.correction_commands"
+    assert "tether.services.correction_factors" not in {e.run.__module__ for e in registry.COMMANDS}
