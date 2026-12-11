@@ -430,6 +430,44 @@ def test_an_edit_of_one_molecule_after_it_drops_the_step(qtbot, shell, tmp_path,
 
 @pytest.mark.gui
 @_needs_qt
+def test_a_dropped_step_drops_every_molecule_s_earlier_steps(
+    qtbot, shell, tmp_path, answer
+) -> None:
+    # CodeRabbit review of 3863684 (Major): when the bulk step no longer matches the store,
+    # every molecule of it loses its earlier steps, so no later undo takes back an edit
+    # that the lists do not hold.
+    from tether.gui.curation import CurationAction
+    from tether.project.labels import curation_labels
+
+    project, keys = ranked_store(tmp_path, movies=1)
+    _open(qtbot, shell, project.path)
+    scores = shell._presort_fit.score_by_row
+    states = shell.molecule_view.states
+    # G: the undecided molecule with the highest score, so it is not the first of the step.
+    g_row = max(
+        (i for i, s in enumerate(states) if s.curation == "undecided"),
+        key=lambda i: scores[states[i].row],
+    )
+    g = states[g_row].molecule_key
+    for action in (CurationAction.REJECT, None):  # reject G, then un-reject it: two steps
+        shell.molecule_list.setCurrentRow(g_row)
+        if action is None:
+            shell.unreject_button.click()
+        else:
+            shell._curate_current(action)
+    assert curation_labels(project.path)[g] == 0
+    assert shell.undo_stack.undo_count == 2
+    n = shell.threshold_reject(1.5)  # every undecided molecule, G last
+    assert n >= 2 and curation_labels(project.path)[g] == -1
+    shell._curation_project.unreject(g)  # an edit the undo list does not hold
+    assert not shell.undo()
+    assert "no longer on the lists" in shell.status_message
+    assert shell.undo_stack.undo_count == 0  # the two steps of G left the list too
+    assert curation_labels(project.path)[g] == 0
+
+
+@pytest.mark.gui
+@_needs_qt
 def test_no_scores_means_no_threshold_reject(qtbot, shell, tmp_path) -> None:
     project, _ = ranked_store(tmp_path, movies=1, features=False)
     assert shell.load_project(project.path) is not None

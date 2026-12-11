@@ -158,8 +158,8 @@ The entry for rejected molecules is the rejected bin. It gives their number, for
 back from the bin, select it and click **Un-reject selected**.
 
 **Exclude rejected** under the box is on when the window opens. When it is on, the Analyze
-histogram and **Idealize project…** leave the rejected molecules out. Clear it to include
-them. The box changes only those two. It changes no label, no row of the list and no filter.
+plots and **Idealize project…** leave the rejected molecules out. Clear it to include
+them. The box changes only those. It changes no label, no row of the list and no filter.
 
 When no molecule is undecided, the status bar reads `No undecided molecule is left`. When the box hides the undecided molecules, the status bar says how many it hides.
 

@@ -1126,7 +1126,7 @@ class TetherShell:
         self._exclude_rejected = True
         self._exclude_rejected_box = QtWidgets.QCheckBox("Exclude rejected")
         self._exclude_rejected_box.setAccessibleName(
-            "Exclude rejected molecules from the histogram and the project fit"
+            "Exclude rejected molecules from the Analyze plots and the project fit"
         )
         self._exclude_rejected_box.setToolTip(
             "When on, rejected molecules are left out of the Analyze histogram and of "
@@ -6796,11 +6796,11 @@ class TetherShell:
 
     @property
     def exclude_rejected(self) -> bool:
-        """Whether rejected molecules are left out of the Analyze histogram and the project fit."""
+        """Whether rejected molecules are left out of the Analyze plots and the project fit."""
         return self._exclude_rejected
 
     def set_exclude_rejected(self, exclude: bool) -> None:
-        """Leave the rejected molecules out of the histogram and the project fit, or not (#643).
+        """Leave the rejected molecules out of the Analyze plots and the project fit, or not (#643).
 
         The **Exclude rejected** box calls it. It changes the molecules that the Analyze plot
         and **Idealize project…** read, and nothing else: no label, no list row and no filter
@@ -6818,10 +6818,10 @@ class TetherShell:
             self._idealize_dialog.set_exclude_rejected(exclude)
         self._analysis_section.set_include_rejected(not exclude)
         self._status(
-            "Exclude rejected: on. Rejected molecules are left out of the histogram and the "
+            "Exclude rejected: on. Rejected molecules are left out of the Analyze plots and the "
             "project fit"
             if exclude
-            else "Exclude rejected: off. Rejected molecules are in the histogram and the "
+            else "Exclude rejected: off. Rejected molecules are in the Analyze plots and the "
             "project fit"
         )
 
@@ -7388,22 +7388,28 @@ class TetherShell:
         self._sync_undo_actions()
 
     def _keep_history_if_unchanged(
-        self, key: str, before: object, read: Callable[[], object]
+        self, key: str | tuple[str, ...], before: object, read: Callable[[], object]
     ) -> None:
         """Keep molecule ``key``'s entries after a failed write only if its state is unchanged.
 
         A writer can fail part way, after it changed the stored state: a reject can store
         its label and then fail on its reject-log row. An undo or a redo written over such
         a state would take it back unseen, so the molecule's entries leave both lists
-        unless its state can be read and still equals ``before``.
+        unless its state can be read and still equals ``before``. A tuple of keys (a bulk
+        entry, #643) drops the entries of each of them.
         """
         if before is not None and _read_or_none(read) == before:
             return
-        self._forget_undo(key)
+        self._forget_undo(*((key,) if isinstance(key, str) else key))
 
-    def _forget_undo(self, key: str) -> None:
-        """Drop molecule ``key``'s entries from both lists (see [`UndoStack.forget`][])."""
-        self._undo.forget(key)
+    def _forget_undo(self, *keys: str) -> None:
+        """Drop the entries of each molecule of ``keys`` from both lists.
+
+        See [`UndoStack.forget`][]. A bulk entry passes every key it holds, so no molecule
+        of it keeps an earlier entry that its stored state no longer supports (#643).
+        """
+        for key in keys:
+            self._undo.forget(key)
         self._sync_undo_actions()
 
     def _sync_undo_actions(self) -> None:
@@ -7450,7 +7456,7 @@ class TetherShell:
             # Something the lists do not hold changed the molecule since (a return-leg
             # import, a bulk reject, a step the store refused): writing this step would
             # take that back unseen, so the molecule's entries leave both lists.
-            self._forget_undo(entry.molecule_key)
+            self._forget_undo(*entry.molecule_keys)
             self._status(
                 f"{verb} unavailable: {entry.description} was changed since by an edit "
                 "that cannot be undone, so its steps are no longer on the lists"
@@ -7464,7 +7470,7 @@ class TetherShell:
             # before it can still be taken. A lost lock has emptied both lists already,
             # and a write that failed part way drops the molecule's entries here.
             self._keep_history_if_unchanged(
-                entry.molecule_key,
+                entry.molecule_keys,
                 entry.before if redo else entry.after,
                 lambda: self._read_entry_state(project, entry),
             )
