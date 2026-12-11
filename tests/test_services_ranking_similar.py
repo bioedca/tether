@@ -165,11 +165,67 @@ def test_an_undefined_value_is_counted_and_a_reference_with_one_has_a_reason(tmp
     assert reference.reason is not None and "undefined feature value" in reference.reason
 
 
+def test_a_molecule_with_no_feature_row_has_a_reason(tmp_path) -> None:
+    from tether.services.ranking import similar_traces
+
+    path = _big_store(tmp_path, 5, featured=4)
+    assert len(similar_traces(path, 0).results) == 3
+    result = similar_traces(path, 4)
+    assert result.results == ()
+    assert result.reason is not None and "has no feature values" in result.reason
+
+
+def test_a_molecule_with_no_condition_has_a_reason_for_that_scope(tmp_path) -> None:
+    import h5py
+
+    from tether.services.ranking import similar_traces
+
+    path = _big_store(tmp_path, 5)
+    with h5py.File(path, "r+") as f:
+        table = f["molecules"]["table"]
+        record = table[0]
+        record["condition_id"] = ""
+        table[0] = record
+    assert similar_traces(path, 0).reason is None  # its movie is still searched
+    result = similar_traces(path, 0, scope="condition")
+    assert result.results == () and result.reason == "the molecule has no condition"
+
+
+def test_feature_rows_that_do_not_match_give_a_reason(tmp_path) -> None:
+    import h5py
+
+    from tether.services.ranking import similar_traces
+
+    path = _big_store(tmp_path, 5)
+    with h5py.File(path, "r+") as f:  # two feature rows with one molecule_id
+        table = f["features"]["table"]
+        record = table[1]
+        record["molecule_id"] = table[0]["molecule_id"]
+        table[1] = record
+    result = similar_traces(path, 0)
+    assert result.results == ()
+    assert result.reason is not None and result.reason.startswith("the feature values do not match")
+
+
+def test_a_store_with_no_molecule_table_has_no_molecule(tmp_path) -> None:
+    import h5py
+
+    from tether.services.ranking import similar_traces
+
+    path = _big_store(tmp_path, 3)
+    with h5py.File(path, "r+") as f:
+        del f["molecules"]["table"]
+    assert similar_traces(path, 0).reason == "the molecule is not in the project"
+
+
 # --- 5. the time bound of the acceptance criterion -----------------------------------------
 
 
-def _big_store(tmp_path: Path, n: int) -> Path:
-    """A store of ``n`` molecules in one movie, with a feature cache of random values."""
+def _big_store(tmp_path: Path, n: int, *, featured: int | None = None) -> Path:
+    """A store of ``n`` molecules in one movie, with a feature cache of random values.
+
+    ``featured`` gives only the first ``featured`` molecules a feature row.
+    """
     import h5py
 
     from tether.io.schema import MOLECULES_DTYPE, TABLE, create_project
@@ -198,7 +254,7 @@ def _big_store(tmp_path: Path, n: int) -> Path:
     with h5py.File(path, "r+") as f:
         del f["molecules"][TABLE]
         f["molecules"].create_dataset(TABLE, data=molecules, maxshape=(None,))
-        f["features"].create_dataset(TABLE, data=features)
+        f["features"].create_dataset(TABLE, data=features[: n if featured is None else featured])
     return path
 
 
