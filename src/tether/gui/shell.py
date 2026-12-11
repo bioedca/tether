@@ -848,6 +848,13 @@ class TetherShell:
         self._presort_token = 0
         self._ranker_panel: Any | None = None
         self._ranker_dock: Any | None = None
+        # "Find similar" (#641): its dock, its result, and the place in the list that
+        # "Back to the list" selects again (the /molecules row and the filter key).
+        self._similar_panel: Any | None = None
+        self._similar_dock: Any | None = None
+        self._similar: Any = None
+        self._similar_return: tuple[int, str] | None = None
+        self._similar_away = False
         self._current_index = -1
         # "Advance after accept or reject" (#631): a stored accept or reject selects
         # the next listed molecule. On by default; the settings store (#330) will
@@ -2430,6 +2437,11 @@ class TetherShell:
         self._act_next_undecided = menu.addAction("Next &undecided molecule")
         self._act_next_undecided.triggered.connect(self.select_next_undecided)
         self.require(self._act_next_undecided, "traces")
+        # A search beside the list (#641): it never reorders the list either. Its key is
+        # the curation key F.
+        self._act_find_similar = menu.addAction("Find &similar traces")
+        self._act_find_similar.triggered.connect(lambda: self.find_similar())
+        self.require(self._act_find_similar, "traces")
         menu.addSeparator()
         # Synchronized scrubbing (#366): on unless the user turns it off here.
         self._act_link_frames = menu.addAction("&Link trace and movie frames")
@@ -2727,6 +2739,7 @@ class TetherShell:
         self._traces = list(traces)
         self._store_rows = list(range(len(self._traces)))
         self._reset_presort()
+        self._forget_similar()
         self._traces_layer = None
         self._sync_corrected_view()
         given = list(states or ())
@@ -3013,6 +3026,7 @@ class TetherShell:
         self._molecule_view.sync_header(self._molecule_list.currentRow())
         self._show_reject_reason()
         self._show_tags()
+        self._sync_similar_rows()
 
     def _on_molecule_filter_changed(self) -> None:
         """After a new filter: keep a shown selection, and say how many rows it shows."""
@@ -3065,6 +3079,339 @@ class TetherShell:
         if wrapped:
             self._status(f"{self.status_message} (from the top of the list)")
         return row
+
+    # --- "find traces like these" (#641) -----------------------------------------------
+
+    @property
+    def similar_panel(self) -> Any | None:
+        """The [`SimilarPanel`][tether.gui.similar_panel.SimilarPanel], once a search ran."""
+        return self._similar_panel
+
+    @property
+    def similar_result(self) -> Any:
+        """The [`SimilarTraces`][tether.services.ranking.SimilarTraces] shown, or ``None``."""
+        return self._similar
+
+    def find_similar(self, scope: str | None = None) -> Any:
+        """List the molecules most like the selected one (**Find similar**, key ``F``).
+
+        PRD §7.5 "find traces like these". The ranking is that of
+        [`similar_traces`][tether.services.ranking.similar_traces] for the selected
+        molecule: the molecules of its movie (``scope`` ``"movie"``, the default) or of its
+        condition in this project (``"condition"``), the nearest first. The Similar traces
+        dock shows them, each with its distance, its curation state and its category.
+
+        The result is a list of its own. The curation list keeps its order and its rows;
+        **Back to the list**, and closing the search, select the molecule the curator left
+        again. ``scope`` ``None`` keeps the scope of the search the dock shows. Returns the
+        result, or ``None`` with a status message when no project molecule is selected.
+        """
+        verb = "Find similar"
+        path = self._project_path
+        row = self._molecule_list.currentRow()
+        trace = self._traces[row] if 0 <= row < len(self._traces) else None
+        if path is None or trace is None or trace.molecule_key is None:
+            self._status(f"{verb} unavailable: select a molecule of an open project first")
+            return None
+        if scope is None:
+            scope = self._similar.scope if self._similar is not None else "movie"
+        store_row = self._store_row(row)
+        if not self._similar_away:
+            # A search from the list keeps this place; one from a result keeps the first.
+            self._similar_return = (store_row, self._molecule_view.filter_key)
+        return self._run_similar(path, store_row, scope, self._row_name(row, trace))
+
+    def _run_similar(self, path: Path, store_row: int, scope: str, name: str) -> Any:
+        """Rank the molecules like ``store_row``'s in ``scope`` and show them in the dock."""
+        from pyqtgraph.Qt import QtCore, QtWidgets
+
+        from tether.services.ranking import similar_traces
+
+        verb = "Find similar"
+        self._status(f"{verb}: ranking the molecules like {name}…")
+        QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.CursorShape.WaitCursor)
+        try:
+            result = similar_traces(path, store_row, scope=scope)
+        except Exception as exc:  # noqa: BLE001 - keep the GUI alive and surface the failure
+            self._status(f"{verb} failed: {exc}")
+            return None
+        finally:
+            QtWidgets.QApplication.restoreOverrideCursor()
+        self._similar = result
+        self._show_similar(name)
+        if result.reason is not None:
+            self._status(f"{verb}: no result: {result.reason}")
+        else:
+            where = "its movie" if scope == "movie" else "its condition"
+            self._status(
+                f"{verb}: {len(result.results)} molecule(s) like {name} in {where}, "
+                "the nearest first"
+            )
+        return result
+
+    def _ensure_similar_dock(self) -> None:
+        """Build the Similar traces dock of Curate and correct, at the right, the first time."""
+        if self._similar_panel is not None:
+            return
+        from pyqtgraph.Qt import QtWidgets
+
+        from tether.gui.similar_panel import SimilarPanel
+
+        self._similar_panel = SimilarPanel(
+            open_result=self.open_similar,
+            change_scope=lambda scope: self._rerun_similar(scope),
+            assign=self.assign_similar_category,
+            back=self.back_to_list,
+            close=self.close_similar,
+        )
+        self._similar_dock = self._attach_section_dock(
+            CURATE_SECTION, "Similar traces", self._similar_panel.widget, DockArea.RIGHT
+        )
+        # The dock closes with its own Close button, which also gives the list its place
+        # back; a title-bar close would skip that.
+        features = QtWidgets.QDockWidget.DockWidgetFeature
+        self._similar_dock.setFeatures(features.DockWidgetMovable | features.DockWidgetFloatable)
+
+    def _rerun_similar(self, scope: str) -> None:
+        """Search again from the same molecule, in ``scope`` (the dock's scope box).
+
+        The list's selection and the place **Back to the list** gives back do not change.
+        """
+        result = self._similar
+        path = self._project_path
+        if result is None or path is None or scope == result.scope:
+            return
+        name, _state, _category = self._similar_cells(result.row)
+        self._run_similar(path, result.row, scope, name)
+
+    def _similar_cells(self, store_row: int) -> tuple[str, str, str]:
+        """The name, the state and the category the list shows for ``store_row``."""
+        from tether.gui.molecule_list import STATE_TEXT
+
+        list_row = self._list_row(store_row)
+        if list_row < 0:
+            return f"mol-{store_row}", "not in the list", ""
+        state = self._molecule_view.state(list_row)
+        name = self._row_name(list_row, self._traces[list_row])
+        if state is None:
+            return name, "", ""
+        return name, STATE_TEXT[state.curation], state.category
+
+    def _show_similar(self, name: str) -> None:
+        """Show ``self._similar`` in the Similar traces dock, and show the dock."""
+        from tether.gui.similar_panel import distance_text, header_text
+
+        result = self._similar
+        self._ensure_similar_dock()
+        assert self._similar_panel is not None and self._similar_dock is not None
+        rows = []
+        for hit in result.results:
+            cell_name, state, category = self._similar_cells(hit.row)
+            rows.append((cell_name, distance_text(hit.distance), state, category))
+        header = header_text(
+            name,
+            result.scope,
+            count=len(result.results),
+            features=result.features,
+            constant_features=result.constant_features,
+            n_unsearchable=result.n_unsearchable,
+            reason=result.reason,
+        )
+        self._similar_panel.show_result(
+            header, result.scope, rows, self._similar_categories(result.row)
+        )
+        self._similar_dock.setVisible(True)
+        self._similar_dock.raise_()
+
+    def _similar_categories(self, store_row: int) -> list[str]:
+        """The category list of the condition of ``store_row``'s molecule, or ``[]``."""
+        from tether.services.curation import category_names
+
+        path = self._project_path
+        list_row = self._list_row(store_row)
+        if path is None or list_row < 0:
+            return []
+        key = self._traces[list_row].molecule_key
+        if key is None:
+            return []
+        try:
+            condition_id = stored_molecule(path, key, row=store_row).condition_id
+            return list(category_names(path, condition_id)) if condition_id else []
+        except Exception:  # noqa: BLE001 - no list read, so no category is offered
+            return []
+
+    def _similar_key(self, store_row: int) -> str:
+        """The ``molecule_key`` of ``store_row``, from the list (the search reads no key)."""
+        list_row = self._list_row(store_row)
+        key = self._traces[list_row].molecule_key if list_row >= 0 else None
+        if key is None:
+            raise KeyError(f"/molecules row {store_row} is not in the list")
+        return key
+
+    def open_similar(self, index: int) -> bool:
+        """Show the trace of result ``index`` in the list; the curation keys then act on it.
+
+        The list keeps its order. When its filter hides the molecule, it shows all
+        molecules first, and **Back to the list** sets the filter back.
+        """
+        result = self._similar
+        if result is None or not 0 <= index < len(result.results):
+            return False
+        hit = result.results[index]
+        list_row = self._list_row(hit.row)
+        if list_row < 0:
+            self._status(f"Find similar: {hit.molecule_key} is not in the list")
+            return False
+        self._similar_away = True
+        self._select_shown(list_row)
+        return True
+
+    def back_to_list(self) -> bool:
+        """Select the molecule the curator left for the search again, with its filter (#641).
+
+        Returns whether that place was given back. The result stays in the dock.
+        """
+        saved = self._similar_return
+        self._similar_away = False
+        if saved is None:
+            return False
+        store_row, filter_key = saved
+        if filter_key != self._molecule_view.filter_key:
+            self._molecule_view.set_filter(filter_key)
+        list_row = self._list_row(store_row)
+        if list_row < 0:
+            return False
+        if self._molecule_view.shown(list_row):
+            self._molecule_list.setCurrentRow(list_row)
+        else:
+            self._select_shown(list_row)
+        self._status(f"Back to the list: {self.status_message}")
+        return True
+
+    def _sync_similar_rows(self) -> None:
+        """Show each result's state and category as the list shows them (no file read)."""
+        result, panel = self._similar, self._similar_panel
+        if result is None or panel is None:
+            return
+        for i, hit in enumerate(result.results):
+            _name, state, category = self._similar_cells(hit.row)
+            panel.update_row(i, state, category)
+
+    def close_similar(self) -> None:
+        """Close the search: the list gets the place the curator left back (#641)."""
+        if self._similar_away:
+            self.back_to_list()
+        if self._similar_dock is not None:
+            self._similar_dock.setVisible(False)
+        self._forget_similar()
+
+    def _forget_similar(self) -> None:
+        """Forget the search: its rows belong to the list it was made on."""
+        self._similar = None
+        self._similar_return = None
+        self._similar_away = False
+        if self._similar_panel is not None:
+            self._similar_panel.show_result("", "movie", [], [])
+
+    def assign_similar_category(
+        self, name: str, indices: Sequence[int] | None = None, *, confirm: bool = True
+    ) -> int:
+        """Store category ``name`` for each of the results ``indices`` (#641).
+
+        ``indices`` ``None`` takes the results the dock selects. With ``confirm`` the
+        curator is asked first, in a question that states the count. Each molecule gets
+        its own write, so its own row in ``/settings/molecule_audit``, and its own step on
+        the undo list. Every result is of the reference's condition, so ``name`` comes
+        from that condition's list. Bulk accept and bulk reject are not offered here.
+        Returns how many molecules were set.
+        """
+        from pyqtgraph.Qt import QtWidgets
+
+        verb = "Category assignment"
+        result = self._similar
+        panel = self._similar_panel
+        if result is None or panel is None:
+            self._status(f"{verb} unavailable: no search is open")
+            return 0
+        chosen = panel.selected() if indices is None else sorted(set(indices))
+        hits = [result.results[i] for i in chosen if 0 <= i < len(result.results)]
+        if not hits:
+            self._status(f"{verb} unavailable: select one or more results first")
+            return 0
+        if name not in self._similar_categories(result.row):
+            self._status(f"{verb} unavailable: {name} is not in the condition's list")
+            return 0
+        path = self._project_path
+        assert path is not None  # a search needs an open project
+        try:
+            keys = {h.molecule_key for h in hits} | {self._similar_key(result.row)}
+            by_row = {m.row: m for m in stored_rows(path, keys)}
+            own = by_row[result.row].condition_id
+        except Exception as exc:  # noqa: BLE001 - keep the GUI alive and surface the failure
+            self._status(f"{verb} failed: {exc}")
+            return 0
+        other = [
+            h
+            for h in hits
+            if h.row not in by_row or by_row[h.row].condition_id != own or self._list_row(h.row) < 0
+        ]
+        if other:
+            # The category list is the reference's condition's: refuse it all, write nothing.
+            self._status(
+                f"{verb} unavailable: {len(other)} of the selected molecules are not in the "
+                "list or not of the condition of the searched molecule"
+            )
+            return 0
+        writable = self._writable_project(verb)
+        if writable is None:
+            return 0
+        count = len(hits)
+        noun = "molecule" if count == 1 else "molecules"
+        if confirm:
+            buttons = QtWidgets.QMessageBox.StandardButton
+            answer = QtWidgets.QMessageBox.question(
+                self._window,
+                "Assign category",
+                f"Assign category {name} to {count} {noun}?",
+                buttons.Yes | buttons.No,
+                buttons.No,
+            )
+            if answer != buttons.Yes:
+                self._status(f"{verb} cancelled")
+                return 0
+        project, nonce = writable
+        done = 0
+        for hit in hits:
+            key = hit.molecule_key
+
+            def read(key: str = key) -> tuple[tuple[str, str], ...]:
+                return _category_state(stored_rows(project.path, (key,)))
+
+            before = _read_or_none(read)
+            try:
+                self._guard_session_write(project, nonce)
+                project.set_category(key, name, **self._labeler_kwargs())
+            except Exception as exc:  # noqa: BLE001 - keep the GUI alive and surface the failure
+                self._keep_history_if_unchanged(key, before, read)
+                self._status(f"{verb} stopped after {done} of {count} {noun}: {exc}")
+                break
+            done += 1
+            list_row = self._list_row(hit.row)
+            target = self._row_name(list_row, self._traces[list_row])
+            self._record_undo(
+                CATEGORY,
+                key,
+                list_row,
+                f"category {name} for {target}",
+                before,
+                after=_read_or_none(read),
+            )
+            self._molecule_view.update_rows(self._molecule_view.rows_of_key(key), category=name)
+        if done:
+            self._after_states_changed()
+        if done == count:
+            self._status(f"Category {name} set for {count} {noun}")
+        return done
 
     def _on_list_row_changed(self, row: int) -> None:
         self._molecule_view.sync_header(row)
@@ -4973,6 +5320,7 @@ class TetherShell:
         for dock_attr, widget_attr in (
             ("_overlap_dock", "_overlap_dock_widget"),
             ("_ranker_panel", "_ranker_dock"),
+            ("_similar_panel", "_similar_dock"),
         ):
             widget = getattr(self, widget_attr)
             if widget is not None:
@@ -4982,6 +5330,7 @@ class TetherShell:
                 dock.close()
             setattr(self, dock_attr, None)
             setattr(self, widget_attr, None)
+        self._forget_similar()
 
     def _open_project_dialog(self) -> None:  # pragma: no cover - interactive file dialog
         """Menu entry: pick a ``.tether`` project, then open it live (§7.8)."""
@@ -6532,6 +6881,7 @@ class TetherShell:
             next=lambda: self._step(+1),
             prev=lambda: self._step(-1),
             next_undecided=self.select_next_undecided,
+            find_similar=self.find_similar,
             assign_category=self._assign_category,
             clear_category=self._clear_category,
             window_start=lambda delta: self._nudge_window(0, delta),

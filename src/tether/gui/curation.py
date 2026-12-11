@@ -102,6 +102,7 @@ class CurationAction(StrEnum):
     NEXT = "next"  # inherited: Right / Down
     PREV = "prev"  # inherited: Left / Up
     NEXT_UNDECIDED = "next_undecided"  # Tether-only: U — the next undecided molecule (#630)
+    FIND_SIMILAR = "find_similar"  # Tether-only: F — the traces like the selected one (#641)
     ASSIGN_CATEGORY = "assign_category"  # inherited: 1-9 (arg = integer class)
     CLEAR_CATEGORY = "clear_category"  # inherited: 0 -> uncategorized
     WINDOW_START_DEC = "window_start_dec"  # inherited: - (pre_list)
@@ -172,6 +173,7 @@ _ACTION_TEXT: dict[CurationAction, str] = {
     CurationAction.NEXT: "Next trace",
     CurationAction.PREV: "Previous trace",
     CurationAction.NEXT_UNDECIDED: "Next undecided trace",
+    CurationAction.FIND_SIMILAR: "Find similar traces",
     CurationAction.CLEAR_CATEGORY: "Clear category (uncategorized)",
     CurationAction.WINDOW_START_DEC: "Analysis-window start −1",
     CurationAction.WINDOW_START_INC: "Analysis-window start +1",
@@ -215,6 +217,7 @@ class CurationHandlers:
     # Appended to preserve positional construction of the pre-existing handler API.
     unreject: Callable[[], Any] | None = None
     next_undecided: Callable[[], Any] | None = None
+    find_similar: Callable[[], Any] | None = None
 
 
 class CurationController:
@@ -265,6 +268,8 @@ class CurationController:
             _call(h.prev)
         elif a is CurationAction.NEXT_UNDECIDED:
             _call(h.next_undecided)
+        elif a is CurationAction.FIND_SIMILAR:
+            _call(h.find_similar)
         elif a is CurationAction.ASSIGN_CATEGORY:
             _call(h.assign_category, command.arg)
         elif a is CurationAction.CLEAR_CATEGORY:
@@ -454,6 +459,8 @@ class Keymap:
         bind(k.Key_Down, Command(CurationAction.NEXT))
         # The next molecule with no decision, in list order (#630; no tMAVEN key).
         bind(k.Key_U, Command(CurationAction.NEXT_UNDECIDED))
+        # The molecules most like the selected one, in a list of their own (#641).
+        bind(k.Key_F, Command(CurationAction.FIND_SIMILAR))
 
         # Inherited categories: 1-9 assign classes 1-9; 0 clears to uncategorized.
         for slot, key in enumerate(
@@ -621,6 +628,7 @@ _ACTION_ORDER: dict[CurationAction, int] = {
             CurationAction.PREV,
             CurationAction.NEXT,
             CurationAction.NEXT_UNDECIDED,
+            CurationAction.FIND_SIMILAR,
             CurationAction.ASSIGN_CATEGORY,
             CurationAction.CLEAR_CATEGORY,
             CurationAction.WINDOW_START_DEC,
