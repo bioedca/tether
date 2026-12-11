@@ -82,8 +82,8 @@ from tether.idealize.driver import (
 from tether.idealize.smd import write_smd
 from tether.idealize_choices import IDEALIZE_METHODS
 from tether.imaging.extract import read_molecules, read_traces
+from tether.project._guarded_publish import _replace_project
 from tether.project.correct import METHOD_APPARENT_TOGGLE, METHOD_APPARENT_UNAVAILABLE
-from tether.project.lock import replacement_identity
 from tether.project.trace_layers import INTENSITY_QUANTITY_LAYERS
 
 if TYPE_CHECKING:
@@ -791,6 +791,14 @@ def write_idealization_model(
     checked after staging, and the canonical file changes only through the final
     guarded ``os.replace``. Without a guard, the established in-file staging path is
     retained.
+
+    That last check and the replace both run inside
+    [`holding`][tether.project.lock.holding] on the record that ``<path>.lock`` carries,
+    so a steal by another process that starts after the check waits until the replace has
+    ended (#1862, ADR-0112). A corrupt record, or one that vanished before it was read,
+    names no owner to hold: the guard still runs, and a guard that passes anyway is refused
+    with [`LockError`][tether.project.lock.LockError]. A project with no ``<path>.lock``
+    has no lock to hold, and publishes on the guard alone.
     """
     import h5py
 
@@ -908,9 +916,8 @@ def write_idealization_model(
 
         if guarded_stage is not None:
             assert write_guard is not None
-            write_guard()
-            with replacement_identity(guarded_stage, canonical_path):
-                os.replace(guarded_stage, canonical_path)
+            # The last check and the replace run inside the lock's lifecycle guard (#1862).
+            _replace_project(guarded_stage, canonical_path, write_guard)
             guarded_stage = None
     finally:
         if guarded_stage is not None:
