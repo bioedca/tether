@@ -672,6 +672,31 @@ def test_guarded_publish_rechecks_ownership_after_same_version_stamp_reads(
     assert project.read_bytes() == original
 
 
+def test_a_stage_is_a_guarded_stage_only_until_its_publish(tmp_path: Path) -> None:
+    """#1868: the writers that raise a stamp ask this, so it must name only live stages."""
+    from tether.io.schema import create_project  # noqa: PLC0415
+    from tether.project._guarded_publish import (  # noqa: PLC0415
+        guarded_project_write,
+        is_guarded_stage,
+    )
+
+    project = create_project(tmp_path / "p.tether")
+    assert not is_guarded_stage(project)
+    with guarded_project_write(project, write_guard=None, label="unguarded") as in_place:
+        assert in_place == project
+        assert not is_guarded_stage(in_place)  # the in-place path keeps no copy
+    with guarded_project_write(project, write_guard=lambda: None, label="outer") as stage:
+        assert is_guarded_stage(stage)
+        assert is_guarded_stage(str(stage))
+        assert not is_guarded_stage(project)
+        with guarded_project_write(stage, write_guard=lambda: None, label="inner") as inner:
+            assert inner == stage
+            assert is_guarded_stage(inner)
+        assert is_guarded_stage(stage)  # the enclosing write still owns its publish
+    assert not is_guarded_stage(stage)
+    assert _no_stage_left(project)
+
+
 # --- #1720: a steal started after the publish check waits for the replace ----
 
 #: Another process that steals the lock on a line from stdin and prints its new nonce.
