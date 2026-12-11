@@ -276,6 +276,15 @@ the `.txt` sample below
 ([`tests/test_export_tables.py`](https://github.com/bioedca/tether/blob/main/tests/test_export_tables.py))
 has a `mean_apparent_e` of `0.3715803781168891`, not `0.372`.
 
+The `parameters` of the provenance file for this export:
+
+| Parameter | Value |
+|---|---|
+| `analysis_mode` | `"apparent"`. It records which E the `mean_apparent_e` and `median_apparent_e` columns read: apparent E, with no α or γ applied. The value is `tether.project.correction_states.AnalysisMode.APPARENT`, the same value that `tether batch` writes in its log. A provenance file from a Tether version before this key has no `analysis_mode`. Its E columns also read apparent E. |
+| `intensity_quantity` | The layer pair that was read. |
+| `include_rejected` | The value passed. |
+| `n_molecules` | The exported count. |
+
 ### Molecule-table columns
 
 > **Keep blank cells blank when you read the CSV.** A blank cell means "not finite or not set",
@@ -1087,6 +1096,7 @@ A real provenance file, verbatim:
   "app_version": "0.0.0+unknown",
   "created_utc": "2026-07-20T22:14:26.314669+00:00",
   "parameters": {
+    "analysis_mode": "apparent",
     "include_rejected": true,
     "intensity_quantity": "corrected",
     "n_molecules": 3

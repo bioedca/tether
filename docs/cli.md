@@ -477,6 +477,11 @@ A map fitted on a movie pair with a recipe has two channel geometries that diffe
 provenance says that it was fitted on a pair, and the map file keeps that. So Tether uses it for
 its pair and refuses it for one movie, as it does any pair map.
 
+The map file of such a map is [version 4](#tether-map-create), with the pair flag in the array
+`movie_pair`. So an older Tether that reads only version 3 refuses the file and says why. A
+version-3 file from an earlier build holds the flag in its provenance only, and Tether still
+reads it there ([ADR-0168](adr/0168-a-map-file-that-carries-the-pair-flag-is-format-4.md)).
+
 **What the project records.** When you give a recipe, `none` included, the movie's profile in
 `/settings/extraction` stores `channel_recipes`. It holds the recipe of each channel, and under
 `donor_cut` and `acceptor_cut` the cut that each recipe ran on. Under `map` it names the map they
@@ -1538,8 +1543,8 @@ network shares. There, Tether copies the map instead, under the writer lock of t
 only its own file. Whenever Tether takes the writer lock, it leaves a `<file>.lock.guard` file
 beside the map, as it does beside a project.
 
-The map file has a `format_version`, now `3`. Tether reads a map file of its own version or
-older, and refuses one that a newer version wrote.
+The map file has a `format_version`. This Tether reads version `4` and older. It refuses a map
+file that a newer version of Tether wrote.
 
 Version 2 makes the map a separate asset
 ([ADR-0146](adr/0146-the-map-file-is-a-separate-asset-and-reuse-checks-optics-not-the-date.md)).
@@ -1552,6 +1557,12 @@ it has no layout, optics text, pixel size or time.
 Version 3 adds the default [frame steps](#frame-steps-turn-the-frame-before-the-split) of the
 map, or none ([ADR-0157](adr/0157-frame-steps-run-on-the-whole-frame-before-the-split.md)). A
 file of version 2 or older still reads, with no default.
+
+Version 4 adds the pair flag, the array `movie_pair` ([ADR-0168](adr/0168-a-map-file-that-carries-the-pair-flag-is-format-4.md)). Tether writes
+version 4 only for a map that it fitted on a movie pair with a
+[channel recipe](#channel-recipes-turn-one-channel-after-the-split). Each other map stays version 3, so
+a Tether that reads version 3 still uses it. That older Tether refuses a pair map of version 4.
+It could not tell that map from the map of one camera frame.
 
 The file holds only plain arrays and text.
 Tether reads it with pickling switched off, so no stored Python object can run when a map loads.

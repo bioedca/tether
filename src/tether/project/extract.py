@@ -132,6 +132,7 @@ from tether.extract_choices import (
 from tether.imaging.calibrate import (
     OverGateRegistrationWarning,
     RegistrationMap,
+    _carries_pair_flag,  # noqa: PLC2701 - the one test of the pair flag (ADR-0168)
     fit_registration_map,
     registration_map_from_tmap,
     write_calibration,
@@ -447,18 +448,19 @@ def _is_pair_geometry(donor: ChannelGeometry, acceptor: ChannelGeometry) -> bool
 
 
 def _is_pair_map(reg_map: RegistrationMap) -> bool:
-    """Whether a map was made for a movie pair (#909, #1436).
+    """Whether a map was made for a movie pair (#909, #1436, #1725).
 
     A map whose two channel geometries are equal is one ([`_is_pair_geometry`][]). A
     native fit of a pair with channel recipes folds them into the channel geometry, so its
     two geometries can differ; its provenance then says that it was fitted on a pair
-    (``movie_pair`` under ``channel_recipes``, ADR-0164), and a map file keeps that.
+    (``movie_pair`` under ``channel_recipes``, ADR-0164). A map file keeps that flag: a file
+    of format version 4 in its array ``movie_pair``, whose value ``load_map`` gives the
+    provenance, and an older file in its provenance alone (ADR-0168).
     """
     donor, acceptor = reg_map.reference_geometry, reg_map.moving_geometry
     if donor is not None and acceptor is not None and _is_pair_geometry(donor, acceptor):
         return True
-    record = reg_map.provenance.get(_CHANNEL_RECIPES)
-    return isinstance(record, dict) and record.get("movie_pair") is True
+    return _carries_pair_flag(reg_map)
 
 
 #: The registration a recorded channel recipe binds to when the map is fitted natively.
@@ -1376,7 +1378,8 @@ def _run_pipeline(
     if imported_map is None and (donor_recipe is not None or acceptor_recipe is not None):
         # The fitted map holds the recipes in its channel geometry; its provenance names
         # them and whether it was fitted on a movie pair, whose two geometries then differ,
-        # so that the pair guard of #909 still knows it (ADR-0164). A map file keeps it.
+        # so that the pair guard of #909 still knows it (ADR-0164). A map file keeps it,
+        # at format version 4 for a pair, which an older reader refuses (ADR-0168).
         record: dict[str, Any] = _channel_recipes_record(donor_recipe, acceptor_recipe)
         record["movie_pair"] = acceptor_path is not None
         reg_map = replace(reg_map, provenance={**reg_map.provenance, _CHANNEL_RECIPES: record})

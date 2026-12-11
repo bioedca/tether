@@ -345,6 +345,146 @@ def test_a_movie_pair_takes_a_recipe_on_its_acceptor_file(tmp_path) -> None:
         run_extract(count)
 
 
+# --- a pair map with recipes is format 4, which a reader of format 3 refuses (#1725) ------
+
+
+@pytest.fixture(scope="module")
+def recipe_pair(tmp_path_factory) -> dict[str, Path]:
+    """A pair whose acceptor file is flipped, fitted natively with a recipe, and its map file."""
+    from tether.imaging.map_asset import save_project_map
+
+    root = tmp_path_factory.mktemp("recipe_pair")
+    original = _original()
+    donor = _write_be(root / "donor.tif", original[:, :, :40])
+    acceptor = _write_be(root / "acceptor.tif", original[:, :, 40:])
+    flipped = _write_be(root / "flipped.tif", original[:, :, 40:][:, :, ::-1])
+    expected, fitted = root / "pair.tether", root / "fitted.tether"
+    extract_movie(donor, expected, acceptor_movie=acceptor)
+    summary = extract_movie(
+        donor, fitted, acceptor_movie=flipped, acceptor_recipe=_recipe("flip h")
+    )
+    pair_map = root / "pair_map.npz"
+    save_project_map(fitted, summary.calibration_id, pair_map)
+    return {"donor": donor, "flipped": flipped, "expected": expected, "pair_map": pair_map}
+
+
+def _as_format_3(map_file: Path, output: Path) -> Path:
+    """``map_file`` as a build of ``main`` wrote it before #1725: version 3, no new array."""
+    with np.load(map_file, allow_pickle=False) as data:
+        arrays = {key: data[key] for key in data.files if key != "movie_pair"}
+    arrays["format_version"] = np.array(3, dtype=np.int64)
+    np.savez(output, **arrays)
+    return output
+
+
+def _refusals(movie: Path, map_file: Path, tmp_path: Path) -> list[str]:
+    """The refusal of an extraction, ``tether map check`` and a count of one movie."""
+    from tether.services.extract import ExtractRequest
+    from tether.services.extract import run as run_extract
+    from tether.services.maps import MapCheckRequest, run_check
+
+    messages = []
+    with pytest.raises(ExtractionError) as extraction:
+        extract_movie(movie, tmp_path / "one.tether", map_path=map_file)
+    messages.append(str(extraction.value))
+    try:
+        check = run_check(MapCheckRequest(map_path=str(map_file), movie=str(movie)))
+    except Exception as exc:  # noqa: BLE001 - a map that cannot be read is refused too
+        messages.append(str(exc))
+    else:
+        assert not check.usable
+        messages.append("; ".join(check.refusals))
+    count = ExtractRequest(
+        movie=str(movie),
+        output=str(tmp_path / "unused.tether"),
+        map_path=str(map_file),
+        count_only=True,
+    )
+    with pytest.raises(Exception) as counted:  # noqa: PT011 - the message is the test
+        run_extract(count)
+    messages.append(str(counted.value))
+    assert not (tmp_path / "one.tether").exists()
+    assert not (tmp_path / "unused.tether").exists()
+    return messages
+
+
+def test_a_reader_of_format_3_refuses_a_pair_map_with_recipes(
+    monkeypatch, tmp_path, recipe_pair
+) -> None:
+    """The regression of #1725: the map is format 4, so the older reader refuses it.
+
+    The reader of the issue reads format 3 and tells a pair map by its geometries alone,
+    as Tether did before #1436. Before the fix the map was format 3: that reader refused
+    it for its pair and used it for one movie, with no error.
+    """
+    from tether.imaging import calibrate
+
+    pair_map = recipe_pair["pair_map"]
+    with np.load(pair_map, allow_pickle=False) as data:
+        assert (int(data["format_version"]), int(data["movie_pair"])) == (4, 1)
+    monkeypatch.setattr(calibrate, "MAP_FORMAT_VERSION", 3)
+    monkeypatch.setattr(ext, "_is_pair_map", lambda m: m.reference_geometry == m.moving_geometry)
+    newer = "format_version 4 is newer than this Tether reads (3)"
+    with pytest.raises(ExtractionError, match=re.escape(newer)):
+        extract_movie(
+            recipe_pair["donor"],
+            tmp_path / "pair.tether",
+            acceptor_movie=recipe_pair["flipped"],
+            map_path=pair_map,
+        )
+    for movie in (recipe_pair["donor"], _TUTORIAL_MOVIE):
+        for message in _refusals(movie, pair_map, tmp_path):
+            assert newer in message
+
+
+@pytest.mark.parametrize("version", [4, 3], ids=["format-4", "format-3-before-1725"])
+def test_a_pair_map_with_recipes_is_a_pair_map_at_either_format(
+    tmp_path, recipe_pair, version
+) -> None:
+    """This Tether reads the flag from the array of format 4, or from an older provenance."""
+    pair_map = recipe_pair["pair_map"]
+    if version == 3:
+        pair_map = _as_format_3(pair_map, tmp_path / "old.npz")
+    assert load_map_asset(pair_map).format_version == version
+    again = tmp_path / "again.tether"
+    extract_movie(
+        recipe_pair["donor"], again, acceptor_movie=recipe_pair["flipped"], map_path=pair_map
+    )
+    _assert_same_extraction(recipe_pair["expected"], again)
+    for movie in (recipe_pair["donor"], _TUTORIAL_MOVIE):
+        for message in _refusals(movie, pair_map, tmp_path):
+            assert "made for a movie pair" in message
+
+
+@pytest.mark.parametrize("version", [4, 3], ids=["format-4", "format-3-before-1725"])
+def test_the_pair_flag_reaches_calibration_and_an_exported_map(
+    tmp_path, recipe_pair, version
+) -> None:
+    from tether.imaging.map_asset import save_project_map
+
+    pair_map = recipe_pair["pair_map"]
+    if version == 3:
+        pair_map = _as_format_3(pair_map, tmp_path / "old.npz")
+    project = tmp_path / "used.tether"
+    summary = extract_movie(
+        recipe_pair["donor"], project, acceptor_movie=recipe_pair["flipped"], map_path=pair_map
+    )
+    provenance = read_calibration(project, summary.calibration_id).provenance
+    assert provenance["channel_recipes"]["movie_pair"] is True
+    assert provenance["map_file"]["format_version"] == version  # the version it read
+    # Saved again from the project, the map carries the flag, so it is format 4 again.
+    exported = tmp_path / "exported.npz"
+    asset = save_project_map(project, summary.calibration_id, exported)
+    assert asset.format_version == 4
+    with np.load(exported, allow_pickle=False) as data:
+        assert (int(data["format_version"]), int(data["movie_pair"])) == (4, 1)
+    assert load_map_asset(exported).registration_map.provenance["channel_recipes"] == {
+        "donor": "none",
+        "acceptor": "flip h",
+        "movie_pair": True,
+    }
+
+
 def test_a_map_of_one_movie_whose_channel_is_mirrored_is_refused_for_a_pair(
     tmp_path, baseline
 ) -> None:
