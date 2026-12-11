@@ -605,12 +605,11 @@ def verify_package(
         for link in entry.links
         if link.get("rel") == "calibration"
     }
+    # The frame files that each .vsi file of the package has in its _<name>_ folder.
+    found = {entry.path: frame_files(package / entry.path) for entry in manifest.entries}
     frames = {
-        entry.path: frozenset(
-            f.relative_to(package).as_posix() for f in frame_files(package / entry.path)
-        )
-        for entry in manifest.entries
-        if entry.kind in _SOURCE_KINDS
+        path: frozenset(f.relative_to(package).as_posix() for f in files)
+        for path, files in found.items()
     }
     for path in sorted(projects):
         problems += [
@@ -633,9 +632,16 @@ def verify_package(
                 identity = projects[link["project"]][link["source_id"]][0]
                 if not identity:
                     problem = "its project records no checksum of it"
-                else:
+                elif not any(linked(frame) for frame in found[entry.path]):
+                    # No file is read through a link: a frame file that is one is already a
+                    # problem, so the package is not whole.
                     if actual is None:
-                        actual = content_sha256(package / entry.path, entry.sha256, on_block=asked)
+                        actual = content_sha256(
+                            package / entry.path,
+                            entry.sha256,
+                            frames=found[entry.path],
+                            on_block=asked,
+                        )
                     if identity != actual:
                         problem = "its project records another checksum"
             if problem is not None:

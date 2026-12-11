@@ -447,3 +447,35 @@ def test_a_failed_cleanup_is_named_on_the_error(tmp_path, monkeypatch) -> None:
     with pytest.raises(JobCancelled) as caught:
         P.write_package(plan, tmp_path / "pkg", cancel=token)
     assert any("was not removed" in note for note in caught.value.__notes__)
+
+
+def test_verify_reads_no_frame_file_that_is_a_link(tmp_path, monkeypatch) -> None:
+    from tether.io import movie_identity  # noqa: PLC0415
+
+    folder = tmp_path / "work"
+    project = _project(folder)
+    _, identity = _vsi(folder)
+    with h5py.File(project.path, "r+") as f:
+        table = f["movies"]["table"][:]
+        table["uri"][0], table["sha256"][0] = "Movie.vsi", identity
+        f["movies"]["table"][:] = table
+    out, manifest = _write(tmp_path, [project.path])
+    (frame,) = [e for e in manifest.entries if e.kind == "movie_frame"]
+    outside = tmp_path / "outside.ets"
+    outside.write_bytes(b"frame bytes")
+    (out / frame.path).unlink()
+    try:
+        (out / frame.path).symlink_to(outside)
+    except OSError:
+        pytest.skip("this file system makes no symbolic link")
+    calls: list[object] = []
+    real = movie_identity.content_sha256
+
+    def recorded(*args, **kwargs):
+        calls.append(args[0])
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(movie_identity, "content_sha256", recorded)
+    problems = P.verify_package(out)
+    assert any(f"{frame.path} is a link" in p for p in problems)
+    assert calls == []
