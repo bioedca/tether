@@ -188,6 +188,7 @@ def test_every_registered_command_has_a_command_line_route() -> None:
         "export",
         "apertures",
         "status",
+        "lock",
     ]
 
 
