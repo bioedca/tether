@@ -22,6 +22,8 @@ import numpy as np  # noqa: E402
 from _analysis_store import build_store_with_channels  # noqa: E402
 from tether.imaging.extract import read_molecules, read_traces  # noqa: E402
 from tether.io.deeplasi import read_deeplasi_txt, write_deeplasi_txt  # noqa: E402
+from tether.project.batch import ANALYSIS_MODE_APPARENT  # noqa: E402
+from tether.project.correction_states import AnalysisMode  # noqa: E402
 from tether.project.export import (  # noqa: E402
     MOLECULE_TABLE_COLUMNS,
     export_deeplasi_txt,
@@ -475,6 +477,10 @@ def test_export_molecule_table_csv_stamps_provenance(tmp_path):
     assert stamp["tether_export"] == "molecule-table-csv"
     assert stamp["app_version"]
     assert stamp["parameters"]["include_rejected"] is True
+    # The mean and median E columns read apparent E, and the stamp says so (#1763), with
+    # the value that the batch log writes for the same mode.
+    assert stamp["parameters"]["analysis_mode"] == AnalysisMode.APPARENT.value == "apparent"
+    assert stamp["parameters"]["analysis_mode"] == ANALYSIS_MODE_APPARENT
 
 
 def test_export_molecule_table_csv_rejected_filter(tmp_path):

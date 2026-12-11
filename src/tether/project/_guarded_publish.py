@@ -132,6 +132,22 @@ def _replace_while_held(
         os.replace(stage, destination)
 
 
+def _replace_project(stage: Path, project: Path, check_publish: Callable[[], None]) -> None:
+    """Run the last ``check_publish`` of a staged write and its one ``os.replace`` (#1744).
+
+    With a ``<project>.lock``, both run inside ``holding`` as in ``publish_staged_project``,
+    and a corrupt or vanished record is refused after the check runs. With none, the project
+    has no lock to hold or to steal: an unlocked project passes ``assert_writable``, so the
+    check runs and the replace follows, as before.
+    """
+    if os.path.lexists(lock_path(project)):
+        _replace_while_held(stage, project, check_publish)
+        return
+    check_publish()
+    with replacement_identity(stage, project):
+        os.replace(stage, project)
+
+
 def _publish_over_reserved_name(stage: str | Path, destination: str | Path) -> None:
     """Publish ``stage`` onto an absent ``destination`` without hard links.
 
@@ -231,6 +247,12 @@ def guarded_project_write(
     update is published with one atomic ``os.replace``. Any exception or ownership
     loss removes the sibling without changing canonical data.
 
+    That last check and the replace both run inside
+    [`holding`][tether.project.lock.holding] on the record that ``<project>.lock``
+    carries, so a steal by another process that starts after the check waits until the
+    replace has ended (#1744, ADR-0112). A corrupt record is refused there. A project
+    with no ``<project>.lock`` has no lock to hold, and publishes on the check alone.
+
     The canonical file's identity ([`file_identity`][tether.project.lock.file_identity])
     is taken before the copy and checked again before the publish. If another writer
     replaced the canonical file meanwhile, the staged copy holds the old file's data,
@@ -287,9 +309,7 @@ def guarded_project_write(
 
         check_publish()
         _back_up_before_migration(canonical_path, guarded_stage, check_publish=check_publish)
-        check_publish()
-        with replacement_identity(guarded_stage, canonical_path):
-            os.replace(guarded_stage, canonical_path)
+        _replace_project(guarded_stage, canonical_path, check_publish)
         guarded_stage = None
     finally:
         if guarded_stage is not None:
