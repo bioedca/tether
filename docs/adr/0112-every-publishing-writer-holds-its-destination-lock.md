@@ -282,12 +282,10 @@ just after the check has passed:
 ## Amendment, 2026-12-11 — the staged guarded write holds the lifecycle guard across its replace (#1744)
 
 `guarded_project_write` ran its last `check_publish` and then the `os.replace` with no guard of the
-lock held between them. That check runs the caller's `write_guard` and then the identity check of
-the project file. So a steal by another process could land after the check and before the replace,
-as for `publish_staged_project` before #1720. The staged copy then replaced the project that the new
-owner held, and the writer reported success. Its callers include `add_movie_to_project`,
-`reextract_movie`, the append of `reconstruct_project`, the correction passes of
-`run_correct_stage` and `run_batch --overwrite` with `policy="fail"`.
+lock held between them. So a steal by another process could land between the two, as for
+`publish_staged_project` before #1720. The staged copy then replaced the project that the new owner
+held, and the writer reported success. The append, the re-extraction and the correction passes all
+publish through this function.
 
 **The rule.** The last check and the replace of a staged write run in the order of the amendment
 of 2026-12-07:
@@ -295,23 +293,15 @@ of 2026-12-07:
 - `replacement_identity` outside, then `holding` on the lock record that `<project>.lock` carries,
   and inside it the last `check_publish` and the one `os.replace`. A steal that starts after the
   check waits until the replace has ended.
-- A corrupt record, or a record that vanished before it was read, names no owner to hold. The check
-  still runs and reports the loss in its own words. A check that passes anyway is refused with
-  `LockError`.
-- With no `<project>.lock`, the project has no lock to hold or to steal. The caller's check is the
-  whole authority, as before: it runs, and the replace follows. This differs from
-  `publish_staged_project`, which refuses a guard with no record. The guard of a staged write can be
-  `assert_writable`, which lets a writer change an unlocked project (PRD §5.4).
+- A corrupt record, or one that vanished before it was read, names no owner to hold. The check
+  still runs, and a check that passes anyway is refused with `LockError`.
+- With no `<project>.lock`, the project has no lock to hold or to steal, and the caller's check
+  runs before the replace, as before. `publish_staged_project` refuses that case, but the guard of
+  a staged write can be `assert_writable`, which lets a writer change an unlocked project.
 
-The entry check, the check after the copy, the check before the migration backup and the nested
-stage are unchanged. So is the lock's design.
-
-Enforced by `tests/test_project_guarded_publish.py`:
-
-- a second process starts a steal just after the last check has passed, and the steal is still
-  waiting when the replace runs; the lock then names the thief;
-- a project with no `<project>.lock` publishes on its guard alone;
-- a project with a corrupt record runs the guard, is refused and stays unchanged.
+The earlier checks, the nested stage and the lock's design are unchanged. Enforced by
+`tests/test_project_guarded_publish.py`: a steal that starts after the last check is still waiting
+when the replace runs, an unlocked project publishes, and a corrupt record is refused.
 
 `write_idealization_model` has its own staged replace, with the same window. This amendment does
 not cover it: [#1862](https://github.com/bioedca/tether/issues/1862) tracks it.

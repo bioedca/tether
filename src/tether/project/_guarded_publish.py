@@ -133,20 +133,12 @@ def _replace_while_held(
 
 
 def _replace_project(stage: Path, project: Path, check_publish: Callable[[], None]) -> None:
-    """Run the last ``check_publish`` of a staged write and its one ``os.replace``.
+    """Run the last ``check_publish`` of a staged write and its one ``os.replace`` (#1744).
 
-    When ``<project>.lock`` exists, the order is that of ``publish_staged_project``:
-    ``replacement_identity`` outside, and the check and the replace both inside
-    [`holding`][tether.project.lock.holding] on the record the file carries, so a steal
-    that starts after the check waits until the replace has ended (#1744, ADR-0112). A
-    corrupt record, or one that vanished before it was read, names no owner to hold: the
-    check still runs and reports the loss in its own words, and a check that passes anyway
-    is refused with [`LockError`][tether.project.lock.LockError].
-
-    With no ``<project>.lock`` the project has no lock to hold or to steal, and the caller's
-    check is the whole authority, as before: it runs, and the replace follows. That is the
-    path of an unlocked project, which [`assert_writable`][tether.project.lock.assert_writable]
-    lets a writer change.
+    With a ``<project>.lock``, both run inside ``holding`` as in ``publish_staged_project``,
+    and a corrupt or vanished record is refused after the check runs. With none, the project
+    has no lock to hold or to steal: an unlocked project passes ``assert_writable``, so the
+    check runs and the replace follows, as before.
     """
     if os.path.lexists(lock_path(project)):
         _replace_while_held(stage, project, check_publish)
