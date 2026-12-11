@@ -246,3 +246,94 @@ def test_the_disagreements_stay_listed_until_the_owner_decides_again(tmp_path) -
     project.accept(keys[0], labeler="owner")  # the owner keeps their decision
     project.reject(keys[2], labeler="owner")  # the owner takes ben's
     assert curators_disagree(project.path) == frozenset()
+
+
+def test_a_copy_keeps_the_attributes_of_a_group_it_copies_by_member(tmp_path) -> None:
+    from tether.services.merge_curation import create_personal_copy
+
+    project, _ = _store(tmp_path)
+    with h5py.File(project.path, "r+") as f:
+        f["settings"].attrs["note"] = "kept"
+    copy = create_personal_copy(project.path, tmp_path / "mine.tether")
+    with h5py.File(copy.path, "r") as f:
+        assert f["settings"].attrs["note"] == "kept"
+
+
+@pytest.mark.parametrize(
+    ("error", "refused", "message"),
+    [
+        (KeyError("molecules"), RequestRefused, "cannot copy rt.tether"),
+        (FileExistsError("raced"), RequestRefused, "choose a new name"),
+        (OSError("disk full"), CommandFailed, "cannot write mine.tether"),
+    ],
+)
+def test_a_split_that_cannot_be_made_is_reported(tmp_path, monkeypatch, error, refused, message):
+    from tether.project import lock
+    from tether.services.merge_curation import create_personal_copy
+
+    project, _ = _store(tmp_path)
+
+    def broken(source, destination):
+        raise error
+
+    monkeypatch.setattr(lock, "create_split_curation", broken)
+    with pytest.raises(refused, match=message):
+        create_personal_copy(project.path, tmp_path / "mine.tether")
+
+
+def test_a_file_that_is_no_project_is_refused(tmp_path) -> None:
+    from tether.services.merge_curation import preview
+
+    project, _ = _store(tmp_path)
+    junk = tmp_path / "junk.tether"
+    junk.write_bytes(b"not hdf5")
+    with pytest.raises(RequestRefused, match="cannot read"):
+        preview(project.path, [junk])
+    empty = tmp_path / "empty.tether"
+    with h5py.File(empty, "w"):
+        pass
+    with pytest.raises(RequestRefused, match="not a Tether project"):
+        preview(project.path, [empty])
+
+
+def test_a_merge_that_fails_is_reported_and_its_models_named(tmp_path, monkeypatch) -> None:
+    from tether.project import merge, model_artifact
+    from tether.services.merge_curation import merge_held
+
+    project, keys = _store(tmp_path)
+    split = _copy(project.path, "rt.ana.tether")
+    split.accept(keys[0], labeler="ana")
+    condition = _labels(split.path)[0]["condition_id"]
+    condition = condition.decode() if isinstance(condition, bytes) else str(condition)
+    project.acquire_lock()
+    try:
+        monkeypatch.setattr(
+            model_artifact, "read_model_references", lambda path: {condition: object()}
+        )
+        assert merge_held(project, [split.path]).retrain_conditions == (condition,)
+
+        def unreadable(path):
+            raise OSError("gone")
+
+        monkeypatch.setattr(model_artifact, "read_model_references", unreadable)
+        split.accept(keys[1], labeler="ana")
+        assert merge_held(project, [split.path]).retrain_conditions is None
+
+        def broken(owner, source):
+            raise RuntimeError("write failed")
+
+        monkeypatch.setattr(merge, "merge_labels", broken)
+        with pytest.raises(CommandFailed, match="merge of rt.ana.tether failed: write failed"):
+            merge_held(project, [split.path])
+    finally:
+        project.release_lock()
+
+
+def test_a_label_that_is_no_human_decision_never_disagrees(tmp_path) -> None:
+    from tether.project.labels import LABEL_SOURCE_DEEPLASI, set_curation_label
+    from tether.services.merge_curation import curators_disagree
+
+    project, keys = _store(tmp_path)
+    project.accept(keys[0], labeler="owner")
+    set_curation_label(project.path, keys[0], -1, source=LABEL_SOURCE_DEEPLASI)
+    assert curators_disagree(project.path) == frozenset()
