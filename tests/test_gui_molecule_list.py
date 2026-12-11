@@ -312,7 +312,7 @@ def test_a_filter_that_hides_the_selection_moves_it_to_a_shown_row(shell, qtbot,
     shell.molecule_list.setCurrentRow(0)
     shell.molecule_view.set_filter("rejected")
     assert shell.molecule_list.currentRow() == 2
-    assert shell.status_message == "Filter Rejected: 1 shown"
+    assert shell.status_message == "Filter Rejected bin (1): 1 shown"
 
     # Under "Undecided" an accept hides its row; the next shown row is selected.
     shell.molecule_view.set_filter("undecided")
