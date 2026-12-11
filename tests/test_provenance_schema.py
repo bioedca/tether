@@ -6,7 +6,8 @@
 ``<file>.provenance.json`` beside an export without Tether. It is written from the keys the
 exporters write. Each export writes a sidecar into ``tmp_path`` and that sidecar must validate,
 including subset exports with curator aliases. The negative cases reject a missing or unknown
-top-level key, an unknown store-export parameter, a non-UTC store timestamp, incomplete or invalid
+top-level key, an unknown store-export parameter, a table ``analysis_mode`` other than
+``apparent``, a non-UTC store timestamp, incomplete or invalid
 curator alias metadata, and a figure sidecar missing its three merged keys.
 
 ``jsonschema`` (Draft 2020-12) is in the locked base stack as a transitive dependency; the module
@@ -176,6 +177,22 @@ def test_store_export_parameters_are_closed(validator, sidecars) -> None:
         dropped = copy.deepcopy(sidecars[kind])
         dropped["parameters"].pop("n_molecules")
         assert _errors(validator, dropped), kind
+
+
+def test_the_table_sidecar_records_apparent_e_and_validates(validator, sidecars) -> None:
+    """#1763: the table export names the E it reads, and the schema checks the value."""
+    stamp = sidecars["molecule-table-csv"]
+    assert stamp["parameters"]["analysis_mode"] == "apparent"
+    assert not _errors(validator, stamp)
+
+    corrected = copy.deepcopy(stamp)
+    corrected["parameters"]["analysis_mode"] = "corrected"
+    assert _errors(validator, corrected)
+
+    # A sidecar written before the key existed still validates: its E was apparent too.
+    older = copy.deepcopy(stamp)
+    older["parameters"].pop("analysis_mode")
+    assert not _errors(validator, older)
 
 
 def test_a_store_timestamp_must_be_utc(validator, sidecars) -> None:
