@@ -863,14 +863,17 @@ def test_a_steal_started_after_the_publish_check_waits_for_the_replace(
     """
     out = tmp_path / "dest.tether"
     out.write_bytes(_EXISTING)
+    lock_dir = lock.user_lock_dir()
     thief = _Thief(out)
     try:
         with lock.publish_lock(out) as check:
             held = lock.read_lock(out)
             assert held is not None
-            thief.watch_replace(monkeypatch)
-            publish(tmp_path, out, thief.guard(check))
-            monkeypatch.undo()
+            with monkeypatch.context() as patches:
+                thief.watch_replace(patches)
+                publish(tmp_path, out, thief.guard(check))
+            # The release that follows still runs in the test's own lock directory (#1759).
+            assert lock.user_lock_dir() == lock_dir
         returncode = thief.finish()
     finally:
         thief.kill()
@@ -913,11 +916,11 @@ def test_a_steal_waits_for_the_replace_of_a_reserved_name(
             yield thief.guard(check)
 
     try:
-        monkeypatch.setattr(os, "link", no_links)
-        monkeypatch.setattr(_guarded_publish, "publish_lock", signalling_publish_lock)
-        thief.watch_replace(monkeypatch)
-        _guarded_publish.publish_staged_project(stage, out, publish_guard=None)
-        monkeypatch.undo()
+        with monkeypatch.context() as patches:
+            patches.setattr(os, "link", no_links)
+            patches.setattr(_guarded_publish, "publish_lock", signalling_publish_lock)
+            thief.watch_replace(patches)
+            _guarded_publish.publish_staged_project(stage, out, publish_guard=None)
         returncode = thief.finish()
     finally:
         thief.kill()
@@ -1003,19 +1006,22 @@ def test_a_steal_after_the_last_check_of_a_staged_write_waits_for_the_replace(
     from tether.project._guarded_publish import guarded_project_write
 
     out = create_project(tmp_path / "dest.tether")
+    lock_dir = lock.user_lock_dir()
     thief = _Thief(out)
     try:
         with lock.publish_lock(out) as check:
             held = lock.read_lock(out)
             assert held is not None
-            thief.watch_replace(monkeypatch)
-            guard = thief.guard(check, skip=3)
-            with (
-                guarded_project_write(out, write_guard=guard, label="steal") as stage,
-                h5py.File(stage, "r+") as f,
-            ):
-                f.attrs["staged_change"] = True
-            monkeypatch.undo()
+            with monkeypatch.context() as patches:
+                thief.watch_replace(patches)
+                guard = thief.guard(check, skip=3)
+                with (
+                    guarded_project_write(out, write_guard=guard, label="steal") as stage,
+                    h5py.File(stage, "r+") as f,
+                ):
+                    f.attrs["staged_change"] = True
+            # The release that follows still runs in the test's own lock directory (#1759).
+            assert lock.user_lock_dir() == lock_dir
         returncode = thief.finish()
     finally:
         thief.kill()
