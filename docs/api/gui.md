@@ -77,6 +77,8 @@ It needs no write access to `bioedca/tether`.
 
 ::: tether.gui.preferences
 
+::: tether.gui.ranker_panel
+
 ::: tether.gui.reconcile
 
 ::: tether.gui.reject_reason

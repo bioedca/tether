@@ -155,6 +155,33 @@ When no molecule is undecided, the status bar reads `No undecided molecule is le
 The box and **Next undecided molecule** need extracted traces. Until the project has them,
 both are off and their tooltip names the step to do first.
 
+### See the ranker's order and the feature values
+
+When you open a project, the quality ranker learns from the accepts and rejects that the
+project holds. Then it sorts the molecules of each movie by its score, the best first. The
+movies stay in the order of the file. The ranker only changes the order. It does not hide,
+reject or remove a molecule. A molecule with no score comes after the scored molecules of
+its movie.
+
+The ranker works in the background. Until its scores arrive, the list is in file order and
+you can curate as usual. Then the list sorts one time, and the selected molecule stays
+selected. Each row then ends with its score, from 0 to 1. A higher score means that the
+ranker expects a good trace.
+
+The order stays the same for this pass, whatever you accept or reject. Your new decisions
+change the order the next time you open the project.
+
+To see the molecules in the order of extraction, select **File order** above the list. The
+scores stay on the rows. Clear **File order** to go back to the ranker's order.
+
+The **Ranker** dock shows the selected molecule's score and its feature values, each with
+its unit. It also shows the two flags of the ranker: a second molecule in the aperture, and
+an acceptor-then-donor bleach. This version does not compute the second flag yet, and the
+dock says so.
+
+The ranker needs the feature values of the project, and at least one accept and one reject.
+When it cannot fit, the list stays in file order, and the status bar and the dock say why.
+
 <a id="go-between-a-trace-and-its-movie-spot"></a>
 
 ### Go from a trace to its spot

@@ -49,9 +49,12 @@ if TYPE_CHECKING:
 __all__ = [
     "FeatureCacheIncompleteError",
     "ScoredMolecules",
+    "ScoringInputs",
     "WeightedTrainingSet",
     "ranker_precision_at_k",
     "ranker_ranking",
+    "read_scoring_inputs",
+    "score_inputs",
     "score_molecules",
     "train_ranker",
     "weighted_training_set",
@@ -334,6 +337,66 @@ def _fit(training: WeightedTrainingSet, name: str) -> QualityRanker:
     )
 
 
+# ``eq=False`` -> identity equality/hash, the precedent of the value objects above: it holds them.
+@dataclass(frozen=True, eq=False)
+class ScoringInputs:
+    """Everything [`score_molecules`][] reads from a project, read once and held in memory (#639).
+
+    [`read_scoring_inputs`][] makes it and [`score_inputs`][] fits and scores it, so a caller
+    can read on one thread and fit on another: the fit then holds no project file open, and
+    a write to the project is never refused while it runs. ``score_molecules(p)`` is exactly
+    ``score_inputs(read_scoring_inputs(p))``.
+
+    Attributes
+    ----------
+    project_name:
+        The file name of the project, for the messages of a refused fit.
+    training:
+        The weighted training set ([`WeightedTrainingSet`][]).
+    dataset:
+        The human-only view of every featured molecule
+        ([`RankingDataset`][tether.project.ranking.RankingDataset]).
+    """
+
+    project_name: str
+    training: WeightedTrainingSet
+    dataset: RankingDataset
+
+
+def read_scoring_inputs(project: ProjectRef, *, w0: float = DEFAULT_SEED_WEIGHT) -> ScoringInputs:
+    """Read what [`score_molecules`][] fits on, and fit nothing (#639). Read-only.
+
+    Raises
+    ------
+    KeyError
+        No ``/features/table`` exists.
+    FeatureCacheIncompleteError
+        A human-labelled molecule has no feature row (a partial cache).
+    """
+    training, data = _prepare(project, w0)
+    return ScoringInputs(project_name=_project_name(project), training=training, dataset=data)
+
+
+def score_inputs(inputs: ScoringInputs) -> ScoredMolecules:
+    """Fit the ranker on ``inputs`` and score every molecule; no file is opened (#639).
+
+    The fit and the scores of [`score_molecules`][] for the project ``inputs`` was read from.
+
+    Raises
+    ------
+    ValueError
+        No labeled molecules (human or provisional), or only one class is labeled.
+    """
+    from tether.ml.ranking import rank_by_score  # noqa: PLC0415
+
+    data = inputs.dataset
+    ranker = _fit(inputs.training, inputs.project_name)
+    scores = ranker.score(data.X)
+    return ScoredMolecules(
+        dataset=data, scores=scores, sweep=rank_by_score(data.molecule_ids, scores)
+    )
+
+
 def score_molecules(project: ProjectRef, *, w0: float = DEFAULT_SEED_WEIGHT) -> ScoredMolecules:
     """Train the ranker and score **every** molecule — one project read, one fit (PRD §7.5).
 
@@ -355,14 +418,7 @@ def score_molecules(project: ProjectRef, *, w0: float = DEFAULT_SEED_WEIGHT) -> 
     ValueError
         No labeled molecules (human or provisional), or only one class is labeled.
     """
-    from tether.ml.ranking import rank_by_score  # noqa: PLC0415
-
-    training, data = _prepare(project, w0)
-    ranker = _fit(training, _project_name(project))
-    scores = ranker.score(data.X)
-    return ScoredMolecules(
-        dataset=data, scores=scores, sweep=rank_by_score(data.molecule_ids, scores)
-    )
+    return score_inputs(read_scoring_inputs(project, w0=w0))
 
 
 def _train_and_rank(

@@ -1,0 +1,152 @@
+# SPDX-FileCopyrightText: 2026 The Tether Authors <bioedca@u.northwestern.edu>
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""The Ranker dock: the score and the feature values of the selected trace (#639).
+
+PRD §7.5 says that feature values "shall be shown next to each trace". This dock of Curate and
+correct shows, for the molecule the list selects:
+
+- the state of the ranker for the open project: whether a model is loaded, and if not, why;
+- the molecule's score, the model's ``P(good)`` for it;
+- each feature value from the project's feature cache, with its name and its unit
+  ([`FEATURE_DISPLAY`][tether.services.ranking.FEATURE_DISPLAY]);
+- the two flags the PRD names. The second-molecule-in-aperture flag is the
+  ``aperture_overlap`` feature. The acceptor-then-donor bleach detector is not computed by this
+  version, and the dock says so rather than show a value.
+
+The values are read once, when the project opens ([`read_presort`][tether.services.ranking.
+read_presort]), so a selection only looks them up: it reads no file. Like the rest of
+``tether.gui``, [`RankerPanel`][] is a composition wrapper, and importing this module costs
+no Qt.
+"""
+
+from __future__ import annotations
+
+import math
+from typing import TYPE_CHECKING, Any
+
+from tether.services.ranking import (
+    BLEACH_DETECTOR_TEXT,
+    SECOND_MOLECULE_FEATURE,
+    FeatureValue,
+    format_value,
+)
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+
+__all__ = ["RankerPanel", "flag_text", "score_text", "table_rows"]
+
+
+def score_text(score: float | None) -> str:
+    """Return the score line: ``"Score 0.870 (P(good) …)"``, or that there is no score."""
+    if score is None or math.isnan(score):
+        return "Score: none for this molecule"
+    return f"Score {score:.3f} (P(good) from the ranker)"
+
+
+def flag_text(values: Sequence[FeatureValue]) -> str:
+    """Return the flags line: which of the PRD's two flags is set for the molecule."""
+    overlap = next((v for v in values if v.name == SECOND_MOLECULE_FEATURE), None)
+    if overlap is None or math.isnan(overlap.value):
+        second = "second molecule in the aperture: undefined"
+    elif overlap.value >= 0.5:
+        second = "SET: second molecule in the aperture"
+    else:
+        second = "second molecule in the aperture: not set"
+    return f"Flags: {second}; acceptor-then-donor bleach: {BLEACH_DETECTOR_TEXT}"
+
+
+def table_rows(values: Sequence[FeatureValue]) -> list[tuple[str, str, str]]:
+    """``(feature, value, unit)`` for each feature, in the order of the cache."""
+    return [(v.label, format_value(v.value, v.unit), v.unit) for v in values]
+
+
+class RankerPanel:
+    """The widget of the Ranker dock. [`widget`][] is what the shell docks."""
+
+    def __init__(self) -> None:
+        from pyqtgraph.Qt import QtCore, QtWidgets
+
+        self._widget = QtWidgets.QWidget()
+        self._widget.setAccessibleName("Ranker")
+        layout = QtWidgets.QVBoxLayout(self._widget)
+        self._model = QtWidgets.QLabel("No project is open.")
+        self._model.setAccessibleName("Ranker model")
+        self._score = QtWidgets.QLabel("")
+        self._score.setAccessibleName("Ranker score")
+        self._flags = QtWidgets.QLabel("")
+        self._flags.setAccessibleName("Ranker flags")
+        for label in (self._model, self._score, self._flags):
+            label.setWordWrap(True)
+            label.setTextFormat(QtCore.Qt.TextFormat.PlainText)
+            layout.addWidget(label)
+        self._table = QtWidgets.QTableWidget(0, 3)
+        self._table.setAccessibleName("Feature values")
+        self._table.setHorizontalHeaderLabels(["Feature", "Value", "Unit"])
+        self._table.verticalHeader().setVisible(False)
+        self._table.setEditTriggers(QtWidgets.QAbstractItemView.EditTrigger.NoEditTriggers)
+        self._table.setFocusPolicy(QtCore.Qt.FocusPolicy.NoFocus)
+        self._table.horizontalHeader().setStretchLastSection(True)
+        layout.addWidget(self._table, stretch=1)
+
+    @property
+    def widget(self) -> Any:
+        """The ``QWidget`` the shell puts in the Ranker dock."""
+        return self._widget
+
+    @property
+    def model_text(self) -> str:
+        """The model line, as shown."""
+        return self._model.text()
+
+    @property
+    def score_text(self) -> str:
+        """The score line, as shown."""
+        return self._score.text()
+
+    @property
+    def flag_text(self) -> str:
+        """The flags line, as shown."""
+        return self._flags.text()
+
+    def rows(self) -> list[tuple[str, str, str]]:
+        """Return the ``(feature, value, unit)`` rows the table shows."""
+        table = self._table
+        return [
+            tuple(table.item(r, c).text() for c in range(3))  # type: ignore[misc]
+            for r in range(table.rowCount())
+        ]
+
+    def set_model(self, text: str) -> None:
+        """Show ``text`` as the state of the ranker."""
+        self._model.setText(text)
+
+    def show_molecule(self, score: float | None, values: Sequence[FeatureValue] | None) -> None:
+        """Show one molecule: its score, its flags and its feature values.
+
+        ``values`` is ``None`` for a molecule with no feature row in the cache.
+        """
+        from pyqtgraph.Qt import QtWidgets
+
+        self._score.setText(score_text(score))
+        if values is None:
+            self._flags.setText("No feature values for this molecule.")
+            self._table.setRowCount(0)
+            return
+        self._flags.setText(flag_text(values))
+        rows = table_rows(values)
+        table = self._table
+        table.setRowCount(len(rows))
+        for r, cells in enumerate(rows):
+            for c, text in enumerate(cells):
+                item = table.item(r, c)
+                if item is None:
+                    table.setItem(r, c, QtWidgets.QTableWidgetItem(text))
+                else:
+                    item.setText(text)
+
+    def clear(self) -> None:
+        """Show no molecule."""
+        self._score.setText("")
+        self._flags.setText("")
+        self._table.setRowCount(0)
