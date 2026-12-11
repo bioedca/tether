@@ -14,8 +14,9 @@ single-writer lock, and neither takes nor releases it, so a caller that keeps it
 application) keeps it. ``write_guard`` is the caller's check of that lock, as for
 [`apply_override`][tether.services.corrections.apply_override].
 
-Like [`tether.services.corrections`][], this is not a registered service command: ``tether
-correct`` (#656) adds the options that call it, and the review pages of the application (#930)
+Like [`tether.services.corrections`][], this is not a registered service command itself:
+``tether correct approve`` and ``tether correct apply`` (#656) call it through
+[`tether.services.correction_commands`][], and the review pages of the application (#930)
 call it too. It imports the core only when it runs (ADR-0100).
 """
 

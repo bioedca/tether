@@ -144,7 +144,7 @@ both — Appendices B and E), HDF5 for self-describing files, and the SMD format
 - **N5 — No central server.** Each lab member runs on their own machine; data lives on OneDrive / a network share.
   Tether runs no server and has no Tether account. A deposit on Zenodo (FR-DEPOSIT, §7.14) does not change this:
   it is an upload that the user starts, from the user's own Zenodo account, to a public archive that Tether does not
-  operate. No account secret is stored in a project or in an export (FR-DEPOSIT-3). The deposit is not in `v1.0.0`.
+  operate. No account secret is stored in a project or in an export (FR-DEPOSIT-3).
 
 #### What the tests can use
 
@@ -1111,8 +1111,8 @@ verification failure; the verifier could not tell the two apart on its own, sinc
 exit code. A failure that still cannot be classified **shall** be treated as *ran and failed* — refusing loudly when
 unsure is the safe error.
 
-**This is the only sanctioned exception to "no outbound network"** in `v1.0.0`; the user-started deposit upload of
-FR-DEPOSIT (§7.14), which comes after `v1.0.0`, is the second, with its own bounds (FR-DEPOSIT-7). Without the user's consent the application makes none — the promise
+**This is the first of the two sanctioned exceptions to "no outbound network"** in `v1.0.0`; the user-started
+deposit upload of FR-DEPOSIT (§7.14) is the second, with its own bounds (FR-DEPOSIT-7). Without the user's consent the application makes none — the promise
 lives on the published privacy policy (`docs/privacy.md`), not in this document, and the sole `socket` call in
 `src/tether/` is `gethostname()` in `project/lock.py`, which sends nothing. The exception is
 bounded: the requests go to **four** endpoints and no others — the GitHub **releases** and **attestations** APIs,
@@ -1210,12 +1210,14 @@ application and has full command-line and batch parity (§7.11).
 recipe, the channel layouts and the map file, the colocalization rule and the trace generations, the correction
 states, analysis sets, model scan with the present families, and result snapshots — FR-WORKFLOW-1 to FR-WORKFLOW-10
 and the changes of §7.1, §7.2, §7.4, §7.7, §7.9 and §7.11, except the parts named next. After `v1.0.0`: the vendor
-containers of Appendix A, more model families (§7.4), other registration methods (#919), more detector modes (#924)
-and the deposit (FR-DEPOSIT). The index of #890 gives the issue of each part.
+containers of Appendix A, more model families (§7.4), other registration methods (#919) and more detector modes
+(#924). The deposit (FR-DEPOSIT) is in `v1.0.0` (maintainer decision 2026-11-27, §7.14). The index of #890 gives
+the issue of each part.
 
 ### 7.14 FR-DEPOSIT — Data deposit on Zenodo
 
-Introduced by the workflow design of 2026-11-14 (diagram G06; #890). **Not in `v1.0.0`.** The user **shall** be
+Introduced by the workflow design of 2026-11-14 (diagram G06; #890). **In `v1.0.0`** (maintainer decision
+2026-11-27, card `decide-deposit-scope-v2`): FR-DEPOSIT-1 to -7 and the Deposit section (#956). The user **shall** be
 able to deposit the full data package of an analysis on Zenodo from the user's own account, and the publication
 boundary is explicit: a retry keeps a draft and never publishes it. N5 (§2.2) still holds: Tether runs no server.
 
@@ -1523,7 +1525,6 @@ it, *From* gives the §7 clause (or the goal or use case) that states it.
 | Opt-in threshold-reject with confirmation and undo, and the visible rejected bin with its toggleable filter, in the application | §7.5 | [#643](https://github.com/bioedca/tether/issues/643) |
 | Seeding a condition's model from another condition in the application, with the advisory drift flag. The M5 bar's drift-flag test was met on library evidence alone | M5 | [#644](https://github.com/bioedca/tether/issues/644) |
 | Curating into a split file of a locked project, and the owner's merge-back of its labels, from the application. The M5 bar's two-curator split-and-merge test was met on library evidence alone | M5 | [#637](https://github.com/bioedca/tether/issues/637) |
-| Free tags on molecules and conditions, in the application | §7.6 | [#634](https://github.com/bioedca/tether/issues/634) |
 | A condition pooled across the projects that hold it, in a plot. The M4 *Annotation & conditions* bar aggregates a condition across the movie files of one project, which the library meets | §7.6, UC3 | [#934](https://github.com/bioedca/tether/issues/934) (the plot it feeds: [#371](https://github.com/bioedca/tether/issues/371)) |
 | A fresh acquisition goes movie → `.tether` with no terminal: extraction from the application (FR-EXTRACT-UI). Today **Extract…** on the extraction page makes a new `.tether` from a movie with the same command as `tether extract`, but it does not yet publish into the open project ([#352](https://github.com/bioedca/tether/issues/352)) or run in the background with cancel ([#354](https://github.com/bioedca/tether/issues/354)), and no evidence run is recorded | M15; §7.1, G6 | the issues of milestone [M15 - Trace extraction section](https://github.com/bioedca/tether/milestone/17); the extraction section itself is [#350](https://github.com/bioedca/tether/issues/350) |
 | The overnight batch of many movies without a terminal: a multi-movie queue in the application. The M3 *Batch runner* bar was met by the library and the `tether batch` command | M3; UC7, G6 | [#645](https://github.com/bioedca/tether/issues/645) |
@@ -1534,11 +1535,11 @@ it, *From* gives the §7 clause (or the goal or use case) that states it.
 **Requirements of the workflow design of 2026-11-14, not yet met.** These are new requirements (§7.1, §7.2, §7.4,
 §7.7, §7.9, §7.11, §7.13, §7.14 and Appendix A; tracking issue [#890](https://github.com/bioedca/tether/issues/890)), not criteria that a closed milestone
 missed. Each row leaves this table in the pull request that meets it. *In `v1.0.0`* is the maintainer's decision of
-2026-11-14 (card A1, option B).
+2026-11-14 (card A1, option B), and for FR-DEPOSIT the decision of 2026-11-27 (card `decide-deposit-scope-v2`, §7.14).
 
 | Requirement | In `v1.0.0` | Carried by |
 |---|---|---|
-| FR-WORKFLOW-1, -2: four sections, guided mode and direct navigation. Met for three sections (#1330); the Deposit section is registered but hidden until its content lands | yes | [#956](https://github.com/bioedca/tether/issues/956) |
+| FR-WORKFLOW-1, -2: four sections, guided mode and direct navigation. Met for three sections (#1330); the Deposit section is registered but hidden until its content (#956) lands, and the deposit is part of `v1.0.0` | yes | [#956](https://github.com/bioedca/tether/issues/956) |
 | FR-WORKFLOW-4: a disabled control names the missing prerequisite. Met for each stage (#1366) and for *Movie*, *Add selection* and *Remove* (#1505); one control still on the ratchet list of `tests/test_gui_requirements.py` names none: *Time axis in seconds* (carried by #941) | yes | [#941](https://github.com/bioedca/tether/issues/941) |
 | FR-WORKFLOW-5: checkpointed background jobs for every stage. The job coordinator (#1167) and the task service (#1183) exist; extraction from the application, model-scan fits and the upload do not run as stored jobs | yes | [#354](https://github.com/bioedca/tether/issues/354), [#645](https://github.com/bioedca/tether/issues/645), [#937](https://github.com/bioedca/tether/issues/937), [#956](https://github.com/bioedca/tether/issues/956) |
 | FR-WORKFLOW-6: the dependency graph and the stale rules. The graph and its rules are in the library (#1053, #1167); only a new trace generation writes stale marks, and the calibration-window and analysis-set rules have no input yet | yes | [#928](https://github.com/bioedca/tether/issues/928), [#934](https://github.com/bioedca/tether/issues/934) |
@@ -1560,10 +1561,10 @@ missed. Each row leaves this table in the pull request that meets it. *In `v1.0.
 | §7.7: analysis sets and their editor | yes | [#934](https://github.com/bioedca/tether/issues/934), [#935](https://github.com/bioedca/tether/issues/935) |
 | §7.7: biological replicates, the figure footer, the interval rule (card C4) | yes | [#945](https://github.com/bioedca/tether/issues/945), [#946](https://github.com/bioedca/tether/issues/946), [#947](https://github.com/bioedca/tether/issues/947) |
 | §7.7, §7.9: result snapshots; `tether set`, `tether scan`, `tether results` | yes | [#943](https://github.com/bioedca/tether/issues/943), [#944](https://github.com/bioedca/tether/issues/944) |
+| FR-DEPOSIT-1 to -7: the deposit on Zenodo | yes | [#951](https://github.com/bioedca/tether/issues/951), [#952](https://github.com/bioedca/tether/issues/952), [#953](https://github.com/bioedca/tether/issues/953), [#954](https://github.com/bioedca/tether/issues/954), [#955](https://github.com/bioedca/tether/issues/955), [#956](https://github.com/bioedca/tether/issues/956), [#957](https://github.com/bioedca/tether/issues/957), [#958](https://github.com/bioedca/tether/issues/958), [#959](https://github.com/bioedca/tether/issues/959) |
 | §7.4: the other tMAVEN modelers, with the mark "no parity evidence", and their parity evidence (card C3) | no | [#936](https://github.com/bioedca/tether/issues/936), [#948](https://github.com/bioedca/tether/issues/948), [#949](https://github.com/bioedca/tether/issues/949), [#950](https://github.com/bioedca/tether/issues/950) |
 | FR-WORKFLOW-9, -10: other registration methods; more detector modes | no | [#919](https://github.com/bioedca/tether/issues/919), [#924](https://github.com/bioedca/tether/issues/924) |
 | Appendix A: the vendor containers (card D1). Each adapter reads its files (#1101, #1387, #1389, #1400, #1422, #1457, #1386); extraction reads TIFF, ND2, CZI and cellSens VSI only, and neither a request nor the application can choose an adapter | no | [#914](https://github.com/bioedca/tether/issues/914) |
-| FR-DEPOSIT-1 to -7: the deposit on Zenodo | no | [#951](https://github.com/bioedca/tether/issues/951), [#952](https://github.com/bioedca/tether/issues/952), [#953](https://github.com/bioedca/tether/issues/953), [#954](https://github.com/bioedca/tether/issues/954), [#955](https://github.com/bioedca/tether/issues/955), [#956](https://github.com/bioedca/tether/issues/956), [#957](https://github.com/bioedca/tether/issues/957), [#958](https://github.com/bioedca/tether/issues/958), [#959](https://github.com/bioedca/tether/issues/959) |
 
 ### 9.7 Milestone-label map
 

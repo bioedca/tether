@@ -59,6 +59,7 @@ from tether.fret.efficiency import apparent_fret
 from tether.imaging.extract import read_molecules, read_traces
 from tether.io.deeplasi import write_deeplasi_txt
 from tether.project.core import Project
+from tether.project.correction_states import AnalysisMode
 from tether.project.labels import CurationLabel
 from tether.project.trace_layers import INTENSITY_QUANTITY_LAYERS
 
@@ -344,7 +345,8 @@ def export_molecule_table_csv(
     unset), so the reported window always matches the range the E stats cover.
     Apparent E is used for the summary because it is always well-defined; the raw α/γ
     factors are emitted as their own columns so a consumer can recompute the corrected
-    E. A ``<file>.provenance.json`` sidecar is written beside the CSV.
+    E. A ``<file>.provenance.json`` sidecar is written beside the CSV; its ``parameters``
+    carry ``analysis_mode`` ``"apparent"`` to say which E the summary columns read.
 
     By default every molecule is included (``include_rejected=True`` — the CSV is a
     full inventory); set it ``False`` to drop ``REJECT`` rows.
@@ -411,6 +413,8 @@ def export_molecule_table_csv(
         tether_export="molecule-table-csv",
         source=path.name,
         parameters={
+            # The E summary columns read apparent E: no α or γ is applied (#1763).
+            "analysis_mode": AnalysisMode.APPARENT.value,
             "intensity_quantity": intensity_quantity,
             "include_rejected": include_rejected,
             "n_molecules": len(rows),
