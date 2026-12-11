@@ -80,3 +80,19 @@ whether it should have been.
 
 - ADR-0014: the map file and its `allow_pickle=False` read.
 - `docs/cli.md`, "Registration: one map source": which map an extraction uses.
+
+## Amendment, 2026-12-11 — a key that decides whether a map may be used is a field (#1725)
+
+[ADR-0168](0168-a-map-file-that-carries-the-pair-flag-is-format-4.md) extends the version rule
+above. A key that decides whether a map may be used counts as a field under this rule. This
+applies also when the key is in `provenance_json` and not in an array of its own.
+
+The case is the pair flag of ADR-0164, `movie_pair` under `channel_recipes`. A reader of version 3
+that is older than #1436 skips that key. It then used a pair map with a channel recipe for one
+movie, with no error. The flag now has its own array, `movie_pair`, and `MAP_FORMAT_VERSION` is
+`4`.
+
+A writer now writes the lowest version that holds the fields of the map. A map that carries the
+pair flag is version 4. Each other map is version 3, so each reader of version 3 still reads it.
+`save_map` therefore does not always write `MAP_FORMAT_VERSION`. A reader still reads every older
+version and refuses a newer one, as above.

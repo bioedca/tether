@@ -31,9 +31,13 @@ transform in both directions and the channel geometry, PRD Appendix E stage 10) 
   It is the array ``frame_steps_json`` of format version 3 (ADR-0157); an older file has
   no default.
 
-[`save_map_asset`][] and [`load_map_asset`][] write and read the ``.npz`` map file at
-format version 3 ([`MAP_FORMAT_VERSION`][tether.imaging.calibrate.MAP_FORMAT_VERSION]);
-[`save_map`][tether.imaging.calibrate.save_map] writes the same format.
+[`save_map_asset`][] and [`load_map_asset`][] write and read the ``.npz`` map file;
+[`save_map`][tether.imaging.calibrate.save_map] writes the same format. A map that carries
+the pair flag of a native fit on a movie pair (``movie_pair`` under ``channel_recipes``,
+ADR-0164) is written at format version 4, with the array ``movie_pair``, so that a Tether
+that reads version 3 refuses it (#1725, ADR-0168). Every other map is written at version 3.
+The reader reads each version up to
+[`MAP_FORMAT_VERSION`][tether.imaging.calibrate.MAP_FORMAT_VERSION].
 
 **The reuse check** ([`check_map_reuse`][]) compares what a map says with what is known of
 the movie it is about to register, as two [`MapFacts`][]. A different channel layout,
@@ -64,10 +68,10 @@ from typing import Any
 import numpy as np
 
 from tether.imaging.calibrate import (
-    MAP_FORMAT_VERSION,
     MapFileError,
     RegistrationMap,
     _map_arrays,
+    _map_file_version,
     _map_format_version,
     load_map,
     read_calibration,
@@ -300,8 +304,9 @@ class MapAsset:
     """A map file's content: the registration map and the record that makes it reusable.
 
     See the module docstring for each field. ``format_version`` is the version the file
-    was read at (the version written is always
-    [`MAP_FORMAT_VERSION`][tether.imaging.calibrate.MAP_FORMAT_VERSION]).
+    was read at. An asset that was not read from a file takes the version that
+    [`save_map_asset`][] writes it at: 4 for a map that carries the pair flag, else 3
+    (ADR-0168). Leave it out (``None``) for that.
     """
 
     registration_map: RegistrationMap
@@ -314,11 +319,13 @@ class MapAsset:
     pixel_size_um: float | None = None
     created_utc: str = ""
     app_version: str = ""
-    format_version: int = MAP_FORMAT_VERSION
+    format_version: int | None = None
     frame_steps: ChannelRecipe | None = None
 
     def __post_init__(self) -> None:
-        """Refuse an asset whose record cannot be written."""
+        """Refuse an asset whose record cannot be written; resolve ``format_version``."""
+        if self.format_version is None:
+            object.__setattr__(self, "format_version", _map_file_version(self.registration_map))
         if not isinstance(self.map_id, str) or not self.map_id.strip():
             raise ValueError("map_id must be a non-empty string")
         if self.origin not in MAP_ORIGINS:
@@ -428,12 +435,14 @@ def _json(value: Any) -> np.ndarray:
 
 
 def save_map_asset(asset: MapAsset, path: str | Path) -> Path:
-    """Write ``asset`` as a ``.npz`` map file at format version 3 (ADR-0146, ADR-0157).
+    """Write ``asset`` as a ``.npz`` map file (ADR-0146, ADR-0157, ADR-0168).
 
     Every array of a version-1 file is written as before, so every reader of version 1
     finds them; the asset record is added as plain arrays and JSON strings. Nothing is
-    pickled. Returns the path written (``np.savez`` adds ``.npz`` unless the suffix is
-    exactly ``.npz``).
+    pickled. The file is format version 3, or 4 with the array ``movie_pair`` for a map
+    that carries the pair flag, so a reader of version 3 refuses that map rather than
+    take it for the map of one camera frame (#1725). Returns the path written
+    (``np.savez`` adds ``.npz`` unless the suffix is exactly ``.npz``).
     """
     path = Path(path)
     np.savez(path, **_asset_arrays(asset))
@@ -441,7 +450,7 @@ def save_map_asset(asset: MapAsset, path: str | Path) -> Path:
 
 
 def _asset_arrays(asset: MapAsset) -> dict[str, np.ndarray]:
-    """Return every array of the version-3 map file that holds ``asset``."""
+    """Return every array of the map file that holds ``asset`` (version 3, or 4 for a pair flag)."""
     arrays = _map_arrays(asset.registration_map)
     arrays.update(
         {
