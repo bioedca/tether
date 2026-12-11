@@ -948,3 +948,71 @@ def test_condition_tags_refuse_an_unknown_condition_and_a_comma(tmp_path: Path) 
     with pytest.raises(ValueError, match="comma"):
         C.add_condition_tag(path, KEY_A.condition_id(), "a,b", timestamp=TS)
     assert M.read_tag_audit(path).shape == (0,)
+
+
+def test_a_re_extraction_starts_the_tags_again_and_keeps_their_record(tmp_path: Path) -> None:
+    """Tags are generation-local (ADR-0165): a new generation keeps none of them.
+
+    The matched molecule keeps its key, so the curator can find it, and the earlier tags
+    stay in the archived generation and in ``/settings/tag_audit``. Issue 1869 asks
+    whether a re-extraction should carry them, as it carries the category; a change of
+    that rule changes this test and ADR-0165 together.
+    """
+    pytest.importorskip("scipy")
+    from tether.imaging.coloc import ColocalizedMolecules  # noqa: PLC0415
+    from tether.imaging.extract import (  # noqa: PLC0415
+        MovieMetadata,
+        extract_molecules,
+        read_molecules,
+        write_extraction,
+        write_generation,
+    )
+    from tether.imaging.split import ChannelGeometry  # noqa: PLC0415
+    from tether.io.filename import parse_filename  # noqa: PLC0415
+    from tether.io.generations import archived_generations  # noqa: PLC0415
+
+    xy = np.array([[20.0, 30.0]])
+    molecules = ColocalizedMolecules(
+        donor_xy=xy,
+        acceptor_xy=xy.copy(),
+        acceptor_detected=np.zeros(1, dtype=bool),
+        donor_index=np.arange(1, dtype=np.intp),
+        acceptor_index=np.full(1, -1, dtype=np.intp),
+    )
+    frame = np.full((64, 64), 80.0)
+    rows, cols = np.mgrid[0:64, 0:64]
+    frame[np.hypot(rows - xy[0, 1], cols - xy[0, 0]) <= 3] += 300.0
+    channel = np.broadcast_to(frame, (15, 64, 64)).copy()
+    movie = MovieMetadata(
+        movie_id="movie",
+        sha256="1" * 64,
+        n_frames=15,
+        height=64,
+        width=128,
+        uri="movie.tif",
+        pixel_dtype=">u2",
+        byteorder=">",
+        frame_time=0.1,
+        donor_geometry=ChannelGeometry(crop=(1, 1, 64, 64)),
+        acceptor_geometry=ChannelGeometry(crop=(1, 65, 64, 128)),
+    )
+    extraction = {
+        "movie": movie,
+        "molecules": molecules,
+        "traces": extract_molecules(channel, channel, molecules),
+        "parsed": parse_filename("Bla_UCKOPSB_T-box_35pM_tRNA_600nM_010.tif"),
+    }
+    path = create_project(tmp_path / "exp.tether")
+    write_extraction(path, **extraction)
+    key = _s(read_molecules(path)["molecule_key"][0])
+    M.add_molecule_tag(path, key, "revisit", timestamp=TS)
+
+    record, _ = write_generation(path, **extraction)
+
+    assert record.carried_keys == (key,)
+    assert _tags(path, key) == ""
+    with h5py.File(path, "r") as f:
+        ((_, archived),) = archived_generations(f, "movie")
+        assert [_s(t) for t in archived["molecules"]["tags"][()]] == ["revisit"]
+    audit = M.read_tag_audit(path)
+    assert [(_s(r["molecule_key"]), _s(r["new_tags"])) for r in audit] == [(key, "revisit")]

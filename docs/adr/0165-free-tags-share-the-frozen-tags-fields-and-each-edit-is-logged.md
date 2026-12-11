@@ -93,6 +93,12 @@ Option 1.
    calls them through service functions in `tether.services.curation`, which check the
    single-writer lock as the `Project` setters do (§5.4). They are not registered as commands
    yet.
+8. **Generations.** Tags are generation-local. A re-extraction (`write_generation`, ADR-0136)
+   gives a molecule that did not move its key, label, category and window, but not its tags.
+   The new generation starts with the pipeline's tags only. The earlier tags stay in the
+   archived generation and in `/settings/tag_audit`, so nothing is lost without a record.
+   Issue [#1869](https://github.com/bioedca/tether/issues/1869) asks whether a re-extraction
+   should carry them, as it carries the category. A change of this rule amends this record.
 
 ## Consequences
 
@@ -106,6 +112,8 @@ Option 1.
 - A tag set in a split file does not come back with the merge-back of its labels: the merge-back
   copies curation labels only. That is unchanged by this decision.
 - A reader that wants only the curator's tags subtracts `PIPELINE_TAGS`.
+- A curator who re-extracts a movie must tag its molecules again. The archived generation and
+  the log show the earlier tags. A test pins this rule, so a change of it is deliberate.
 
 ## Pros and cons of the other options
 
