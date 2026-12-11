@@ -78,10 +78,12 @@ def test_only_undecided_molecules_strictly_below_the_threshold_are_candidates() 
         _state(5, "f", "undecided"),
         _state(6, "d", "undecided"),  # a second row of key d
         _state(7, "g", "undecided"),
+        _state(8, "a", "undecided"),  # a second row of key a, with a higher score
     ]
-    scores = {0: 0.30, 1: 0.01, 2: 0.02, 3: 0.20, 4: 0.40, 5: float("nan"), 6: 0.10}
+    scores = {0: 0.30, 1: 0.01, 2: 0.02, 3: 0.20, 4: 0.40, 5: float("nan"), 6: 0.10, 8: 0.35}
     found = threshold_candidates(states, scores, 0.40)
     # e is at the threshold, not below; f has no finite score; g has none; b and c are decided.
+    # A key with two rows is one candidate, at its lowest score.
     assert [(c.molecule_key, c.row, c.score) for c in found] == [("d", 6, 0.10), ("a", 0, 0.30)]
     assert threshold_candidates(states, scores, 0.0) == ()
 
@@ -146,6 +148,7 @@ def test_a_threshold_reject_is_told_apart_from_a_manual_reject(tmp_path) -> None
         (lambda k: [k[6]], {"threshold": float("nan")}, "finite"),
         (lambda k: [k[6]], {"model": "  "}, "name the model"),
         (lambda k: [k[6]], {"model": "a\x00b"}, "cannot be stored"),
+        (lambda k: [k[6]], {"by": "  "}, "name of the curator"),
         (lambda k: [k[6], "no-such-key"], {}, "no molecule"),
         (lambda k: [k[6], k[0]], {}, "decided already"),  # k[0] is accepted
         (lambda k: [k[6], k[1]], {}, "decided already"),  # k[1] is rejected
@@ -190,12 +193,38 @@ def test_a_write_that_fails_part_way_names_what_it_wrote(tmp_path, monkeypatch) 
     assert caught.value.written == (keys[6],)
 
 
-def test_rejected_keys_lists_each_rejected_molecule_once_in_order(tmp_path) -> None:
+def test_a_store_that_cannot_be_read_fails_before_any_write(tmp_path, monkeypatch) -> None:
+    from tether.project import labels
+    from tether.services import CommandFailed
+    from tether.services.ranking_reject import threshold_reject_held
+
+    project, keys = ranked_store(tmp_path, movies=1)
+    n_labels = len(_labels(project.path))
+
+    def unreadable(_path, _key):
+        raise OSError("bad block")
+
+    monkeypatch.setattr(labels, "curation_label_of", unreadable)
+    project.acquire_lock()
+    try:
+        with pytest.raises(CommandFailed, match="cannot read .*bad block"):
+            threshold_reject_held(project, [keys[6]], threshold=0.4, model="ranker X")
+    finally:
+        project.release_lock()
+    assert len(_labels(project.path)) == n_labels
+
+
+def test_rejected_keys_lists_each_rejected_molecule_once_in_order(tmp_path, monkeypatch) -> None:
     from tether.services.ranking_reject import rejected_keys
 
     project, keys = ranked_store(tmp_path, movies=1)
     # ranked_store rejects the bad ones of the first six rows: rows 1, 3 and 5.
     assert rejected_keys(project) == [keys[1], keys[3], keys[5]]
+    # With a condition, only its members.
+    groups = {"A": (keys[0], keys[3], keys[5]), "B": (keys[1],)}
+    monkeypatch.setattr(type(project), "molecules_by_condition", lambda _self: groups)
+    assert rejected_keys(project, "A") == [keys[3], keys[5]]
+    assert rejected_keys(project, "C") == []
 
 
 def test_the_texts_state_the_count() -> None:
