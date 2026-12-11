@@ -27,7 +27,7 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
 
-__all__ = ["SCOPE_TEXT", "SimilarPanel", "distance_text", "header_text"]
+__all__ = ["COLUMNS", "SCOPE_TEXT", "SimilarPanel", "distance_text", "header_text"]
 
 #: The text of each scope in the dock's scope box, in the order of
 #: [`SIMILAR_SCOPES`][tether.services.ranking.SIMILAR_SCOPES].
