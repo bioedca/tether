@@ -59,14 +59,14 @@ The package is one folder with `manifest.json`, `README.txt` and these folders:
 |---|---|---|
 | `projects/` | The Tether project files | `project` |
 | `movies/` | The raw movies, and the frame files of a `.vsi` movie beside it | `movie`, `movie_frame` |
-| `map-sources/` | The bead videos and the map images of the source registry | `bead_video`, `map_image` |
+| `map-sources/` | The bead videos and the map images of the source registry, each `.vsi` one with its frame files | `bead_video`, `map_image`, `movie_frame` |
 | `maps/` | The map files that the calibrations used | `map` |
 | `analysis-sets/` | The frozen analysis sets (#1853) | `analysis_set` |
 | `results/` | The result snapshots (#1853) | `result_snapshot` |
 
-Each file is at `<folder>/<first 12 hex characters of its SHA-256>/<its original name>`. Two
+Each file is at `<folder>/<first 12 hex characters of its SHA-256>/<its file name>`. Two
 files with the same name do not collide, and one file that two projects use is in the package
-one time. The frame files of a `.vsi` movie keep their place in its `_<name>_` folder, so its
+one time. The frame files of a `.vsi` file keep their place in its `_<name>_` folder, so its
 content checksum (ADR-0153) stays the same. `README.txt` says in plain words what each folder
 holds, and only the folders that the package has.
 
@@ -89,12 +89,13 @@ bytes of the file) and `links`, a list in a fixed order. A link has a `rel`:
   names the `project` entry and the `source_id`. A derived file also gives `derived_from` (the
   source id of its original) and `recipe`, as the registry records them. The registry's checksum,
   or for a movie the `/movies` checksum of its extraction, is the identity of the file.
-- `part_of`: a `movie_frame` file is a part of the `.vsi` movie entry that `entry` names.
+- `part_of`: a `movie_frame` file is a part of the `.vsi` file that `entry` names: a movie, a
+  bead video or a map image.
 - `calibration`: a `map` file is the map file of the `calibration_id` of the `project` entry,
   with its `map_id` (ADR-0146).
 
-The manifest holds no absolute path and no user name. A source id, a calibration id and an
-original file name are not user names.
+The manifest holds no absolute path and no user name. A source id, a calibration id and a
+file name are not user names.
 
 ### The version rule
 
@@ -124,8 +125,9 @@ package. On an error or a cancel, the folder is removed.
 `verify_package(package)` reads the package again. It returns each problem: a listed file that
 is missing or has another size or checksum, a file of the folder that is not listed, a README
 that is not the text of the manifest, and a link that the project copy in the package does not
-confirm. The original of a derived file must be in the package too. An empty result means that
-the package is whole.
+confirm. The original of a derived file must be in the package too. Each source and each
+calibration map that a project copy records must be an entry. An empty result means that the
+package is whole.
 
 ### How a project goes into the package
 

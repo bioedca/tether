@@ -194,15 +194,20 @@ def test_a_derived_map_source_carries_its_original_and_recipe(tmp_path) -> None:
     assert "map-sources/:" in (out / P.README_NAME).read_text(encoding="utf-8")
 
 
+def _vsi(folder: Path, name: str = "Movie") -> tuple[Path, str]:
+    """A ``.vsi`` file with one ``.ets`` frame file; returns it and its content checksum."""
+    vsi = folder / f"{name}.vsi"
+    vsi.write_bytes(b"vsi header")
+    frames = folder / f"_{name}_" / "stack1"
+    frames.mkdir(parents=True)
+    (frames / "frame_t.ets").write_bytes(b"frame bytes")
+    return vsi, content_sha256(vsi, _sha(b"vsi header"))
+
+
 def test_a_vsi_movie_keeps_its_frame_files_and_its_content_checksum(tmp_path) -> None:
     folder = tmp_path / "work"
     project = _project(folder)
-    vsi = folder / "Movie.vsi"
-    vsi.write_bytes(b"vsi header")
-    frames = folder / "_Movie_" / "stack1"
-    frames.mkdir(parents=True)
-    (frames / "frame_t.ets").write_bytes(b"frame bytes")
-    identity = content_sha256(vsi, _sha(b"vsi header"))
+    _, identity = _vsi(folder)
     with h5py.File(project.path, "r+") as f:
         table = f["movies"]["table"][:]
         table["uri"][0], table["sha256"][0] = "Movie.vsi", identity
@@ -261,3 +266,51 @@ def test_the_reserved_kinds_and_an_empty_project_list(tmp_path) -> None:
     assert {"analysis_set", "result_snapshot"} <= set(P.ENTRY_KINDS)
     with pytest.raises(P.PackageError, match="at least one project"):
         P.plan_package([])
+
+
+def test_a_vsi_bead_video_keeps_its_frame_files_and_verifies(tmp_path) -> None:
+    project = _project(tmp_path / "work")
+    beads, identity = _vsi(tmp_path / "work", "Beads")
+    with project.write_lock():
+        record = S.register_source(project, beads, role="bead_video")
+        S.set_checksum(project, record.source_id, identity)
+    out, manifest = _write(tmp_path, [project.path])
+    (frame,) = [e for e in manifest.entries if e.kind == "movie_frame"]
+    assert frame.path.startswith(f"map-sources/{identity[:12]}/_Beads_/")
+    assert P.verify_package(out) == ()
+
+
+def test_verify_reports_a_recorded_source_or_map_that_the_manifest_left_out(tmp_path) -> None:
+    project = _project(tmp_path / "work")
+    _add_map_link(project.path, b"a map file")
+    map_file = tmp_path / "beads.map"
+    map_file.write_bytes(b"a map file")
+    out, manifest = _write(tmp_path, [project.path], map_files=[map_file])
+    data = json.loads((out / P.MANIFEST_NAME).read_text(encoding="utf-8"))
+    for entry in [e for e in manifest.entries if e.kind in ("movie", "map")]:
+        (out / entry.path).unlink()
+    data["entries"] = [e for e in data["entries"] if e["kind"] == "project"]
+    (out / P.MANIFEST_NAME).write_text(json.dumps(data), encoding="utf-8")
+    problems = "\n".join(P.verify_package(out))
+    assert "records the source movie:mov-1, which no entry" in problems
+    assert "records the map file of calibration cal-1, which no entry" in problems
+
+
+def test_a_cancel_after_the_last_copied_block_still_writes_nothing(tmp_path) -> None:
+    folder = tmp_path / "work"
+    project = _project(folder)
+    _, identity = _vsi(folder)
+    with h5py.File(project.path, "r+") as f:
+        table = f["movies"]["table"][:]
+        table["uri"][0], table["sha256"][0] = "Movie.vsi", identity
+        f["movies"]["table"][:] = table
+    token = CancelToken()
+    plan = P.plan_package([project.path])
+    with pytest.raises(JobCancelled):
+        P.write_package(
+            plan,
+            tmp_path / "pkg",
+            cancel=token,
+            progress=lambda d, t: token.cancel() if d == t else None,
+        )
+    assert not (tmp_path / "pkg").exists()

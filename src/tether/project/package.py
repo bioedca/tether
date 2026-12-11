@@ -6,7 +6,7 @@ A **package** is a folder (ADR-0166). It holds a copy of each project, the sourc
 the projects record in their source registry (#912, ADR-0140), the map files that their
 calibrations used, ``README.txt`` and ``manifest.json``. The manifest lists each file with
 its path in the package, its kind, its size, its SHA-256 and its **links**: the source
-record of each project that names the file, the ``.vsi`` movie that a frame file belongs to,
+record of each project that names the file, the ``.vsi`` file that a frame file belongs to,
 or the calibration that used a map file. It holds no absolute path and no user name.
 
 * **Plan, then write.** [`plan_package`][] reads the projects and lists the files of the
@@ -81,6 +81,8 @@ _FOLDERS = {
 }
 ENTRY_KINDS = tuple(_FOLDERS)
 _RELS = ("source", "part_of", "calibration")
+#: The kinds of a source registry file (#912); a ``.vsi`` one of each has frame files.
+_SOURCE_KINDS = ("movie", "bead_video", "map_image")
 _CHUNK = 1 << 20
 
 _README_FOLDERS = {
@@ -326,15 +328,15 @@ def plan_package(
     )
 
 
-def _readme(kinds: Iterable[str], tether_version: str) -> str:
-    folders = sorted({_FOLDERS[k] for k in kinds})
+def _readme(paths: Iterable[str], tether_version: str) -> str:
+    folders = sorted({path.split("/", 1)[0] for path in paths})
     lines = [
         f"This folder is a data package that Tether {tether_version} wrote.",
         "",
         "manifest.json lists each file of the package: its path, its kind, its size in",
         "bytes, its SHA-256 checksum and its links to the other files. Check a file with",
         "any SHA-256 tool, for example sha256sum. Each file is in a folder named by the",
-        "first 12 characters of its SHA-256 checksum, under its original file name.",
+        "first 12 characters of its SHA-256 checksum, under its file name.",
         "",
     ]
     lines += [f"{folder}/: {_README_FOLDERS[folder]}" for folder in folders]
@@ -388,17 +390,24 @@ def write_package(
             target.parent.mkdir(parents=True, exist_ok=True)
             size, checksum = _sha256(planned.source, cancel, advance, copy_to=target)
             entries.append(ManifestEntry(planned.path, planned.kind, size, checksum, planned.links))
+
+        def asked(_: int) -> None:
+            if cancel is not None:
+                cancel.raise_if_cancelled()
+
         # After every copy, so the frame files of a .vsi movie are in place (ADR-0153).
         changed = [
             f"{planned.path} is not the file its project records"
             for planned, entry in zip(plan.files, entries, strict=True)
             if planned.identity
-            and content_sha256(output / entry.path, entry.sha256) != planned.identity
+            and content_sha256(output / entry.path, entry.sha256, on_block=asked)
+            != planned.identity
         ]
+        asked(0)
         if changed:
             raise PackageError("a source changed since its project recorded it:", changed)
         version = str(__version__)
-        readme = _readme((f.kind for f in plan.files), version)
+        readme = _readme((f.path for f in plan.files), version)
         manifest = Manifest(
             PACKAGE_VERSION,
             created_utc or datetime.now(UTC).isoformat(),
@@ -490,7 +499,8 @@ def verify_package(
     Each listed file must exist with its size and SHA-256, and each file of the folder must
     be listed. A ``source`` link must name a project entry whose copy records that source
     id, with the same checksum, original and recipe; the original of a derived file must be
-    in the package too. A ``part_of`` link must name a movie entry. A ``calibration`` link
+    in the package too. A ``part_of`` link must name the entry of a source file. Each source
+    and each calibration map that a project copy records must be an entry. A ``calibration`` link
     must name a calibration of the project copy that used this map file. An empty result
     means the package is whole. A read: nothing is written.
 
@@ -542,6 +552,23 @@ def verify_package(
         for link in entry.links
         if link.get("rel") == "source"
     }
+    calibrations = {
+        (link.get("project"), link.get("calibration_id"))
+        for entry in manifest.entries
+        for link in entry.links
+        if link.get("rel") == "calibration"
+    }
+    for path in sorted(projects):
+        problems += [
+            f"{path} records the source {source_id}, which no entry of the manifest is"
+            for source_id in sorted(projects[path])
+            if (path, source_id) not in recorded
+        ]
+        problems += [
+            f"{path} records the map file of calibration {cid}, which no entry is"
+            for cid in sorted({c for c, _, _ in maps[path]})
+            if (path, cid) not in calibrations
+        ]
     for entry in manifest.entries:
         if not entry.links and entry.kind not in ("project", "analysis_set", "result_snapshot"):
             problems.append(f"{entry.path} has no link")
@@ -573,7 +600,8 @@ def _check_link(
         return f"the rel {rel!r} is unknown"
     if rel == "part_of":
         target = by_path.get(link.get("entry", ""))
-        return None if target is not None and target.kind == "movie" else "no such movie entry"
+        parent = target is not None and target.kind in _SOURCE_KINDS
+        return None if parent else "no such source entry"
     project = link.get("project", "")
     if project not in projects:
         return "it names no whole project entry"
