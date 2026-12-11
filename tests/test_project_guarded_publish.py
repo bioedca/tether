@@ -863,14 +863,17 @@ def test_a_steal_started_after_the_publish_check_waits_for_the_replace(
     """
     out = tmp_path / "dest.tether"
     out.write_bytes(_EXISTING)
+    lock_dir = lock.user_lock_dir()
     thief = _Thief(out)
     try:
         with lock.publish_lock(out) as check:
             held = lock.read_lock(out)
             assert held is not None
-            thief.watch_replace(monkeypatch)
-            publish(tmp_path, out, thief.guard(check))
-            monkeypatch.undo()
+            with monkeypatch.context() as patches:
+                thief.watch_replace(patches)
+                publish(tmp_path, out, thief.guard(check))
+            # The release that follows still runs in the test's own lock directory (#1759).
+            assert lock.user_lock_dir() == lock_dir
         returncode = thief.finish()
     finally:
         thief.kill()
@@ -913,11 +916,11 @@ def test_a_steal_waits_for_the_replace_of_a_reserved_name(
             yield thief.guard(check)
 
     try:
-        monkeypatch.setattr(os, "link", no_links)
-        monkeypatch.setattr(_guarded_publish, "publish_lock", signalling_publish_lock)
-        thief.watch_replace(monkeypatch)
-        _guarded_publish.publish_staged_project(stage, out, publish_guard=None)
-        monkeypatch.undo()
+        with monkeypatch.context() as patches:
+            patches.setattr(os, "link", no_links)
+            patches.setattr(_guarded_publish, "publish_lock", signalling_publish_lock)
+            thief.watch_replace(patches)
+            _guarded_publish.publish_staged_project(stage, out, publish_guard=None)
         returncode = thief.finish()
     finally:
         thief.kill()
@@ -1003,19 +1006,22 @@ def test_a_steal_after_the_last_check_of_a_staged_write_waits_for_the_replace(
     from tether.project._guarded_publish import guarded_project_write
 
     out = create_project(tmp_path / "dest.tether")
+    lock_dir = lock.user_lock_dir()
     thief = _Thief(out)
     try:
         with lock.publish_lock(out) as check:
             held = lock.read_lock(out)
             assert held is not None
-            thief.watch_replace(monkeypatch)
-            guard = thief.guard(check, skip=3)
-            with (
-                guarded_project_write(out, write_guard=guard, label="steal") as stage,
-                h5py.File(stage, "r+") as f,
-            ):
-                f.attrs["staged_change"] = True
-            monkeypatch.undo()
+            with monkeypatch.context() as patches:
+                thief.watch_replace(patches)
+                guard = thief.guard(check, skip=3)
+                with (
+                    guarded_project_write(out, write_guard=guard, label="steal") as stage,
+                    h5py.File(stage, "r+") as f,
+                ):
+                    f.attrs["staged_change"] = True
+            # The release that follows still runs in the test's own lock directory (#1759).
+            assert lock.user_lock_dir() == lock_dir
         returncode = thief.finish()
     finally:
         thief.kill()
@@ -1075,3 +1081,219 @@ def test_a_staged_write_over_a_corrupt_lock_record_is_refused(tmp_path: Path) ->
     assert guard.calls == 4
     assert _sha256(out) == before
     assert guard.stages_left() == []
+
+
+# --- #1862: the idealization writer checks and replaces inside the lifecycle guard ---
+
+
+def test_a_steal_after_the_last_check_of_the_idealization_write_waits_for_the_replace(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The last check and the replace of ``write_idealization_model`` run inside ``holding``.
+
+    The guard passes on entry, after the copy, before the write and before the swap; the thief
+    is told to steal on its fifth pass, the last check before the replace (#1862). A writer that
+    ran that check outside ``holding`` lets the steal finish in the pause, and the staged copy
+    then replaces a project that the thief holds.
+    """
+    path = tmp_path / "ideal.tether"
+    proj, keys = _idealize_store(path, _idealize_step_trace(3, 30), _idealize_step_trace(3, 30))
+    thief = _Thief(path)
+    try:
+        with lock.publish_lock(path) as check:
+            held = lock.read_lock(path)
+            assert held is not None
+            thief.watch_replace(monkeypatch)
+            idealize_molecules(
+                proj,
+                nstates=2,
+                write_guard=thief.guard(check, skip=4),
+                _runner=_make_runner({2: -1.0}, []),
+            )
+            monkeypatch.undo()
+        returncode = thief.finish()
+    finally:
+        thief.kill()
+
+    assert thief.at_replace == [(True, held.nonce)], (
+        f"the steal did not wait for the replace: {thief.errors}"
+    )
+    assert returncode == 0, thief.errors
+    assert read_idealization(proj, "vbconhmm").molecule_keys == keys
+    after = lock.read_lock(path)
+    assert after is not None
+    assert after.nonce == thief.stolen
+    assert _no_stage_left(path)
+
+
+@pytest.mark.parametrize("record", ["missing", "corrupt"])
+def test_a_guarded_idealization_write_without_a_readable_lock_record(
+    record: str, tmp_path: Path
+) -> None:
+    """With no ``<file>.lock`` the guard runs and the model publishes; a corrupt one is refused.
+
+    A corrupt record names no owner to hold, so a guard that passes anyway is refused (#1862).
+    """
+    from tether.io.schema import create_project
+    from tether.project.idealize import write_idealization_model
+
+    path = create_project(tmp_path / "ideal.tether")
+    if record == "corrupt":
+        lock.lock_path(path).write_text("{not json", encoding="utf-8")
+    before = _sha256(path)
+    guard = _PassingGuard(path, "idealization")
+
+    def write() -> None:
+        write_idealization_model(
+            path,
+            model_name="vbconhmm",
+            model_type="vb",
+            nstates=1,
+            dtype="FRET",
+            means=np.array([0.5]),
+            variances=None,
+            tmatrix=None,
+            norm_tmatrix=None,
+            elbo=None,
+            idealized=np.full((1, 10), 0.5),
+            state_paths=np.zeros((1, 10), dtype="int64"),
+            molecule_keys=["k0"],
+            molecule_ids=["i0"],
+            input_hashes=["h0"],
+            intensity_quantity="corrected",
+            selected_by="fixed",
+            elbo_by_nstates=None,
+            app_version="0",
+            created_utc="2026-01-01T00:00:00+00:00",
+            overwrite=False,
+            write_guard=guard,
+        )
+
+    if record == "missing":
+        write()
+        assert list_idealizations(path) == ["vbconhmm"]
+    else:
+        with pytest.raises(lock.LockError, match="ownership changed before publish"):
+            write()
+        assert _sha256(path) == before
+    assert guard.calls == 5
+    assert guard.stages_left() == []
+
+
+# --- #1762: a killed publish without hard links leaves an abandoned reservation -----
+
+#: A publish without hard links that is killed between its reservation and its replace:
+#: ``os.replace`` onto the destination ends the process with ``os._exit(9)`` instead.
+_KILLED_PUBLISH_SCRIPT = """
+import os
+import sys
+from pathlib import Path
+from tether.project._guarded_publish import publish_staged_project
+
+stage, destination = Path(sys.argv[1]), Path(sys.argv[2])
+real_replace = os.replace
+
+def no_links(*args, **kwargs):
+    raise PermissionError("hard links are not supported")
+
+def killed_replace(src, dst, *args, **kwargs):
+    if Path(dst) == destination:
+        os._exit(9)
+    real_replace(src, dst, *args, **kwargs)
+
+os.link = no_links
+os.replace = killed_replace
+publish_staged_project(stage, destination, publish_guard=None)
+"""
+
+
+def _no_links(*_args, **_kwargs):
+    raise PermissionError("hard links are not supported")
+
+
+def _dead_pid() -> int:
+    """The PID of a child that has exited and been reaped."""
+    child = subprocess.Popen([sys.executable, "-c", "pass"])  # noqa: S603 - the test's interpreter
+    child.wait()
+    return child.pid
+
+
+@pytest.mark.parametrize("route", ["links", "no links"])
+def test_a_publish_replaces_the_reservation_a_killed_publish_left(
+    route: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An empty file whose lock names a dead process of this user here is no project (#1762)."""
+    from tether.io.schema import create_project
+    from tether.project._guarded_publish import publish_staged_project
+
+    out = tmp_path / "new.tether"
+    killed = create_project(tmp_path / ".new.tether.killed.tmp")
+    result = subprocess.run(  # noqa: S603 - the test's own interpreter and script
+        [sys.executable, "-c", _KILLED_PUBLISH_SCRIPT, str(killed), str(out)],
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+    assert result.returncode == 9, result.stderr
+    assert out.stat().st_size == 0
+    left = lock.read_lock(out)
+    assert left is not None
+    assert left.pid != os.getpid()
+
+    if route == "no links":
+        monkeypatch.setattr(os, "link", _no_links)
+    stage = create_project(tmp_path / ".new.tether.stage.tmp")
+    staged = stage.read_bytes()
+    publish_staged_project(stage, out, publish_guard=None)
+
+    assert out.read_bytes() == staged
+    assert not stage.exists()
+    assert lock.read_lock(out) is None
+
+
+@pytest.mark.parametrize(
+    "case", ["not empty", "holder runs", "no lock", "another computer", "another user", "corrupt"]
+)
+def test_a_publish_still_refuses_a_file_that_is_not_an_abandoned_reservation(
+    case: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Only an empty file whose lock holder is gone from here is replaced (#1762)."""
+    from tether.io.schema import create_project
+    from tether.project._guarded_publish import publish_staged_project
+
+    out = tmp_path / "new.tether"
+    out.write_bytes(_EXISTING if case == "not empty" else b"")
+    me = lock.local_identity()
+    holder = lock.LockIdentity(host=me.host, user=me.user, pid=_dead_pid())
+    running = None
+    if case == "holder runs":
+        running = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"])  # noqa: S603
+        holder = lock.LockIdentity(host=me.host, user=me.user, pid=running.pid)
+    elif case == "another computer":
+        holder = lock.LockIdentity(host=f"{me.host}-elsewhere", user=me.user, pid=holder.pid)
+    elif case == "another user":
+        holder = lock.LockIdentity(host=me.host, user=f"{me.user}-other", pid=holder.pid)
+    if case == "corrupt":
+        lock.lock_path(out).write_text("{not json", encoding="utf-8")
+    elif case != "no lock":
+        lock.acquire(out, identity=holder)
+    before = (out.read_bytes(), _lock_bytes(out))
+    monkeypatch.setattr(os, "link", _no_links)
+    stage = create_project(tmp_path / ".new.tether.stage.tmp")
+
+    try:
+        with pytest.raises(lock.PublishGuardRequiredError):
+            publish_staged_project(stage, out, publish_guard=None)
+    finally:
+        if running is not None:
+            running.kill()
+            running.wait()
+
+    assert (out.read_bytes(), _lock_bytes(out)) == before
+    assert stage.exists()
+
+
+def _lock_bytes(path: Path) -> bytes | None:
+    lp = lock.lock_path(path)
+    return lp.read_bytes() if lp.exists() else None

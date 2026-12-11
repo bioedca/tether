@@ -18,7 +18,8 @@ for ``tether extract --map`` — see [`tether.cli_maps`][]; ``tether hand-off`` 
 [`tether.services.deeplasi`][]; ``tether label reject`` rejects a molecule with a reason, or
 gives its reject another — see [`tether.services.curation`][]; ``tether calibration-changed``
 and ``tether calculate-again`` lead back from a stale correction version — see
-[`tether.services.correction_events`][]. Their subcommands are made
+[`tether.services.correction_events`][]; ``tether correct`` runs the correction pass and the
+actions of the correction pages — see [`tether.cli_correct`][]. Their subcommands are made
 from [`tether.services.registry.COMMANDS`][], and [`unrouted_commands`][] names any
 registered command that has no route here. ``tether info`` prints a read-only summary of
 what a project holds — see [`tether.project.summary`][]. ``tether metadata`` shows and
@@ -26,7 +27,8 @@ gives a project's movie metadata with its origin — see
 [`tether.project.movie_metadata`][]. ``tether export`` writes the molecule table, the
 trace text file or a subset project — see [`tether.cli_export`][]. ``tether status`` prints
 the readiness of each stage of a project and its next step — see
-[`tether.project.readiness`][].
+[`tether.project.readiness`][]. ``tether lock recover`` removes a writer lock that a stopped
+Tether process of this user left on this computer — see [`tether.cli_lock`][].
 
 The CLI deliberately uses the standard-library `argparse` rather than a
 third-party framework: a base ``conda-lock`` regeneration to add click/typer is
@@ -49,6 +51,32 @@ from typing import TYPE_CHECKING
 
 from tether import __version__
 from tether.cli_apertures import add_apertures_parser, run_apertures
+from tether.cli_correct import (
+    CORRECT_ROUTE,
+    add_correct_apply_parser,
+    add_correct_approve_parser,
+    add_correct_bleedthrough_parser,
+    add_correct_contributor_parser,
+    add_correct_override_parser,
+    add_correct_report_parser,
+    add_correct_run_parser,
+    add_correct_show_parser,
+    correct_apply_request,
+    correct_approve_request,
+    correct_bleedthrough_request,
+    correct_contributor_request,
+    correct_override_request,
+    correct_report_request,
+    correct_run_request,
+    run_correct_apply,
+    run_correct_approve,
+    run_correct_bleedthrough,
+    run_correct_contributor,
+    run_correct_override,
+    run_correct_report,
+    run_correct_run,
+    run_correct_show,
+)
 from tether.cli_deeplasi import (
     add_deeplasi_import_parser,
     deeplasi_import_request,
@@ -63,6 +91,7 @@ from tether.cli_handoff import (
     run_hand_off,
     run_return_leg,
 )
+from tether.cli_lock import add_lock_parser, recover_hint, run_lock
 from tether.cli_maps import (
     MAP_ROUTE,
     add_map_check_parser,
@@ -176,12 +205,14 @@ def build_parser() -> argparse.ArgumentParser:
         # A registered command with no route fails here, for every CLI call, as well as
         # in the test that names it (unrouted_commands).
         _ROUTES[entry.name].add_parser(subparsers, entry.summary)
+    add_correct_show_parser(subparsers)
     _add_run_parser(subparsers)
     _add_info_parser(subparsers)
     _add_metadata_parser(subparsers)
     add_export_parser(subparsers)
     add_apertures_parser(subparsers)
     _add_status_parser(subparsers)
+    add_lock_parser(subparsers)
     return parser
 
 
@@ -662,6 +693,11 @@ def _run_extract(args: argparse.Namespace) -> int:
         result: ExtractResult = run_service(request)
     except CommandFailed as exc:
         print(f"tether extract: {exc}", file=sys.stderr)
+        # A lock that a stopped Tether of this user left here refuses the overwrite: name
+        # the command that recovers it (#1721).
+        hint = recover_hint(request.output, exc.__cause__) if request.overwrite else None
+        if hint is not None:
+            print(hint, file=sys.stderr)
         return 1
 
     summary = result.summary
@@ -2270,6 +2306,21 @@ _ROUTES: dict[str, _Route] = {
     "calculate-again": _Route(
         _add_calculate_again_parser, _calculate_again_request, _run_calculate_again
     ),
+    "correct run": _Route(add_correct_run_parser, correct_run_request, run_correct_run),
+    "correct report": _Route(add_correct_report_parser, correct_report_request, run_correct_report),
+    "correct bleedthrough": _Route(
+        add_correct_bleedthrough_parser, correct_bleedthrough_request, run_correct_bleedthrough
+    ),
+    "correct contributor": _Route(
+        add_correct_contributor_parser, correct_contributor_request, run_correct_contributor
+    ),
+    "correct override": _Route(
+        add_correct_override_parser, correct_override_request, run_correct_override
+    ),
+    "correct approve": _Route(
+        add_correct_approve_parser, correct_approve_request, run_correct_approve
+    ),
+    "correct apply": _Route(add_correct_apply_parser, correct_apply_request, run_correct_apply),
     "save-composition": _Route(
         _add_save_composition_parser, _save_composition_request, _run_save_composition
     ),
@@ -2646,10 +2697,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         parser.print_help()
         return 0
     route = _ROUTES.get(
-        getattr(args, MAP_ROUTE, None) or getattr(args, LABEL_ROUTE, None) or command
+        getattr(args, MAP_ROUTE, None)
+        or getattr(args, LABEL_ROUTE, None)
+        or getattr(args, CORRECT_ROUTE, None)
+        or command
     )
     if route is not None:
         return route.invoke(args)
+    if command == "correct":  # the one form with no registered command
+        return run_correct_show(args)
     if command == "run":
         return _run_recipe(args)
     if command == "info":
@@ -2662,6 +2718,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return run_apertures(args)
     if command == "status":
         return _run_status(args)
+    if command == "lock":
+        return run_lock(args)
     parser.error(f"unknown command: {command}")  # pragma: no cover
     return 2  # pragma: no cover
 

@@ -14,6 +14,10 @@ list shows: all, undecided, accepted, rejected, the molecules of one category, o
 molecules that carry one tag (#634). The filter only hides rows; it never changes the
 stored order, which PRD §7.5 fixes.
 
+When the ranker has scored the molecules (#639), each row also shows its score, and the
+shell gives the rows in the ranker's order for the pass: [`MoleculeListView.populate`][]
+takes the rows in the order to show.
+
 The list is the shell's ``QListWidget``: Qt keeps its rows in one item model and paints
 them through the view, so no row is a widget of its own and a list of thousands of rows
 stays responsive. [`MoleculeListView`][] is a composition wrapper round it, as the rest of
@@ -119,19 +123,21 @@ def matches_filter(state: MoleculeState | None, key: str) -> bool:
     return state.curation == key
 
 
-def row_text(name: str, state: MoleculeState | None) -> str:
-    """Return the text of one row: the name, then the state, the category and the fit mark.
+def row_text(name: str, state: MoleculeState | None, score: float | None = None) -> str:
+    """Return the text of one row: the name, the state, the category, the fit mark, the score.
 
-    For example ``"mol-3 · Accepted · category bound · idealized, stale"``. A row with
-    no state shows its name only.
+    For example ``"mol-3 · Accepted · category bound · idealized, stale · score 0.87"``.
+    A row with no state shows its name, and its score when it has one (#639).
     """
-    if state is None:
-        return name
-    parts = [name, STATE_TEXT[state.curation]]
-    if state.category:
-        parts.append(f"category {state.category}")
-    if state.idealized:
-        parts.append("idealized, stale" if state.stale else "idealized")
+    parts = [name]
+    if state is not None:
+        parts.append(STATE_TEXT[state.curation])
+        if state.category:
+            parts.append(f"category {state.category}")
+        if state.idealized:
+            parts.append("idealized, stale" if state.stale else "idealized")
+    if score is not None:
+        parts.append(f"score {score:.2f}")
     return " · ".join(parts)
 
 
@@ -195,6 +201,7 @@ class MoleculeListView:
         self._on_filter_changed = on_filter_changed
         self._names: list[str] = []
         self._states: list[MoleculeState | None] = []
+        self._scores: list[float | None] = []
         self._filter = FILTER_ALL
         self._icons: dict[str, Any] = {}
         self._header = QtWidgets.QLabel()
@@ -246,21 +253,32 @@ class MoleculeListView:
         """The state of every row, in list order."""
         return tuple(self._states)
 
+    @property
+    def scores(self) -> tuple[float | None, ...]:
+        """The ranker's score of every row, in list order; ``None`` for a row with none."""
+        return tuple(self._scores)
+
     # --- filling and updating ------------------------------------------------
 
-    def populate(self, names: Sequence[str], states: Sequence[MoleculeState | None]) -> None:
+    def populate(
+        self,
+        names: Sequence[str],
+        states: Sequence[MoleculeState | None],
+        scores: Sequence[float | None] = (),
+    ) -> None:
         """Fill the list with one row for each of ``names``, marked with ``states``.
 
-        ``states`` is in the same order as ``names``; a shorter sequence leaves the
-        remaining rows without a state.
+        ``states`` and ``scores`` (the ranker's score of each row, #639) are in the same
+        order as ``names``; a shorter sequence leaves the remaining rows without one.
         """
         from pyqtgraph.Qt import QtWidgets
 
         self._names = list(names)
         self._states = [states[i] if i < len(states) else None for i in range(len(names))]
+        self._scores = [scores[i] if i < len(scores) else None for i in range(len(names))]
         self._list.clear()
-        for name, state in zip(self._names, self._states, strict=True):
-            item = QtWidgets.QListWidgetItem(row_text(name, state))
+        for name, state, score in zip(self._names, self._states, self._scores, strict=True):
+            item = QtWidgets.QListWidgetItem(row_text(name, state, score))
             self._mark(item, state)
             self._list.addItem(item)
         self._sync_filter_options()
@@ -309,7 +327,7 @@ class MoleculeListView:
     def _show_row(self, row: int) -> None:
         item = self._list.item(row)
         state = self._states[row]
-        item.setText(row_text(self._names[row], state))
+        item.setText(row_text(self._names[row], state, self._scores[row]))
         self._mark(item, state)
         self._list.setRowHidden(row, not matches_filter(state, self._filter))
 

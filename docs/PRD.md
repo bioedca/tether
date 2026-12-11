@@ -362,6 +362,11 @@ uses the three words only in these meanings:
   `bleach_frames`, so an older store keeps its γ. An analysis-window edit in ANALYSIS_READY returns to
   CORRECTED_REVIEW and leaves the γ evidence alone; a calibration-window edit is *calibration evidence changes*
   (ADR-0156).
+- **`schema_version` 5** adds no table. It marks a project whose movie profiles (`/settings/extraction/movies`) can
+  hold a record that a re-extraction uses again: the frame steps (`frame_steps`, ADR-0157) and the channel recipes
+  (`channel_recipes`, ADR-0164). An older build would re-extract without the record and drop it, so the writer of
+  such a profile stamps the project first and an older build refuses it (§5.4). The superseded profile is not
+  archived (ADR-0167).
 - **`/idealization/{model}`** — state path, levels (means), transition matrix, dwell table, and model evidence
   (ELBO) per molecule, stamped with a **per-molecule provenance hash of the inputs the corrected-FRET was computed
   from** — the molecule's *effective applied* α and γ, the apparent-E toggle, the analysis-window bounds, and the
@@ -1518,7 +1523,6 @@ it, *From* gives the §7 clause (or the goal or use case) that states it.
 |---|---|---|
 | Corrections as a surface of the application: the correction pass over the open project, the §7.2 total-failure banner with both recovery actions, and an apparent/corrected toggle | M3 | [#360](https://github.com/bioedca/tether/issues/360), [#361](https://github.com/bioedca/tether/issues/361), [#362](https://github.com/bioedca/tether/issues/362) |
 | A plot is composed from series of saved selections, saved, opened again and exported from the application, and `tether plot` renders a saved composition (FR-PLOT). Today the Analyze section draws any plot of the catalogue over a layer list of named series, but a composition cannot be saved, opened again or exported from the application, and no `tether plot` command exists | M17; §7.7, §7.9 | saved and opened again: [#1438](https://github.com/bioedca/tether/issues/1438); exported: [#377](https://github.com/bioedca/tether/issues/377); the command: [#659](https://github.com/bioedca/tether/issues/659) (the plot builder itself: [#373](https://github.com/bioedca/tether/issues/373), [#374](https://github.com/bioedca/tether/issues/374), closed) |
-| The ranker pre-sorts a movie's traces when the movie opens in the application, and the application shows each trace's feature values next to it. The M5 *Curation ranking* bar was met on library evidence alone; no bar named the feature values | M5; §7.5 | [#639](https://github.com/bioedca/tether/issues/639) |
 | The per-condition model in the application's UC3 loop: loaded when a video opens, warm-start-retrained at the video boundary and saved. The M5 bar's reload and portability legs were met on library evidence alone | M5 | [#640](https://github.com/bioedca/tether/issues/640) (the model's `/models` reference and owner-curator lock: [#561](https://github.com/bioedca/tether/issues/561)) |
 | "Find traces like these", from the application | §7.5 | [#641](https://github.com/bioedca/tether/issues/641) |
 | The active-learning "recommended next" badge in the application. The M5 bar's active-learning leg was met on library evidence alone | M5 | [#642](https://github.com/bioedca/tether/issues/642) |

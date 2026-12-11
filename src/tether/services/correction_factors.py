@@ -22,10 +22,10 @@ A confirmation records a person's approval of the step ``alpha.confirm`` with it
 ``tether approve`` does (ADR-0102), so it needs the report: a JSON file and the PNG images
 beside it whose names start with its stem.
 
-Like [`tether.services.corrections`][], this is not a registered service command: it has no
-command-line subcommand of its own. ``tether correct`` (#656) is to add the option that calls
-it, and the bleedthrough page of the application (#930) the call of the held form. It imports
-the core only when it runs (ADR-0100).
+Like [`tether.services.corrections`][], this is not a registered service command itself:
+``tether correct bleedthrough`` (#656) calls [`set_bleedthrough_factor`][] through
+[`tether.services.correction_commands`][], and the bleedthrough page of the application
+(#930) calls the held form. It imports the core only when it runs (ADR-0100).
 """
 
 from __future__ import annotations

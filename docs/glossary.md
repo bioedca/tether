@@ -656,7 +656,7 @@ consistent. The lock file is not part of the schema.
 
 ### schema_version
 
-The version number on the root of a project file, currently 4. Tether refuses a file whose
+The version number on the root of a project file, currently 5. Tether refuses a file whose
 number is higher than its own: the app upgrades, and the file is never downgraded.
 
 The number only goes up (`tether.io.schema`). The skeleton was frozen in ADR-0005. The structure
@@ -664,6 +664,7 @@ changes only in a versioned step with an ADR and a migration test. Version 2 add
 [trace generations](#trace-generation) ([ADR-0136](adr/0136-a-new-extraction-of-a-movie-is-a-new-trace-generation.md)),
 3 the `/sources` registry ([ADR-0140](adr/0140-a-source-registry-records-each-source-file-and-what-was-derived-from-it.md))
 and 4 the [calibration windows](#calibration-window) ([ADR-0156](adr/0156-a-trace-s-calibration-window-is-stored-apart-from-its-analysis-window.md)).
+Version 5 only marks recorded frame steps and channel recipes ([ADR-0167](adr/0167-schema-version-5-marks-the-records-that-a-re-extraction-uses-again.md)).
 A `schema-guard` CI gate refuses a change that removes, renames or retypes a frozen field.
 
 ---

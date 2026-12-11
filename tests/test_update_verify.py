@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import copy
 import email.message
+import gc
 import hashlib
 import importlib.util
 import io
@@ -806,9 +807,18 @@ def test_the_happy_path_is_the_only_one_that_yields_an_installer(rig: Rig) -> No
 def test_offline_is_silent_quiet_and_quick(rig: Rig, caplog: pytest.LogCaptureFixture) -> None:
     rig.api.answers[rig.url] = VerificationUnavailable("URLError: no route to host")
     caplog.set_level(logging.DEBUG)
-    started = time.perf_counter()
-    result = rig.run()
-    elapsed = time.perf_counter() - started
+    # The bound is on the verifier's own work, not on the garbage collector. Late in a full
+    # session the heap holds about 7 million objects that earlier tests left, and one full
+    # pass over them took 37.8 s on the macOS runner and 4.4 s on the Linux one (#1825). An
+    # automatic pass that starts inside the timed call is what failed this test, so the
+    # objects that exist now are frozen out of every pass until the call returns.
+    gc.freeze()
+    try:
+        started = time.perf_counter()
+        result = rig.run()
+        elapsed = time.perf_counter() - started
+    finally:
+        gc.unfreeze()
     assert result.outcome is Outcome.UNAVAILABLE
     assert all(record.levelno <= logging.DEBUG for record in caplog.records)
     assert elapsed < 2.0

@@ -383,6 +383,7 @@ def run_export(args: argparse.Namespace) -> int:
             return 1
 
     from tether.cli import _warn_conflict_copies
+    from tether.cli_lock import recover_hint
     from tether.project.lock import LockError
     from tether.services.notices import apparent_e_warning
 
@@ -398,6 +399,11 @@ def run_export(args: argparse.Namespace) -> int:
             message = exc.args[0] if isinstance(exc, KeyError) and exc.args else exc
             where = f"{source}: " if len(targets) > 1 else ""
             print(f"{prog}: {where}{message}", file=sys.stderr)
+            # A lock that a stopped Tether of this user left here refuses the overwrite:
+            # name the command that recovers it (#1721).
+            hint = recover_hint(out, exc) if form == "subset" and args.overwrite else None
+            if hint is not None:
+                print(hint, file=sys.stderr)
             failed += 1
             continue
         print(f"Exported {result.n_molecules} molecule(s) -> {result.path}")

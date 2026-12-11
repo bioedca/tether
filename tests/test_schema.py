@@ -110,6 +110,28 @@ def test_assert_compatible_refuses_newer_file() -> None:
         schema.assert_compatible(schema.SCHEMA_VERSION + 1)
 
 
+def test_version_5_marks_the_reextraction_records_and_adds_no_structure(tmp_path: Path) -> None:
+    """ADR-0167: the step only raises the stamp, so a store stamped 4 stays complete."""
+    assert schema.REEXTRACTION_RECORDS_SINCE == 5 <= schema.SCHEMA_VERSION
+    assert schema.REEXTRACTION_RECORDS_SINCE not in schema._RICH_TABLES_SINCE.values()  # noqa: SLF001
+    path = schema.create_project(tmp_path / "v4.tether")
+    with h5py.File(path, "r+") as f:
+        f.attrs["schema_version"] = 4
+        tables = {name: f[name]["table"].dtype for name in schema._RICH_TABLES}  # noqa: SLF001
+    assert schema.assert_is_compatible_project(path) == 4  # nothing of version 5 is missing
+
+    with h5py.File(path, "r+") as f:
+        schema.upgrade_skeleton(f)
+        assert int(f.attrs["schema_version"]) == schema.SCHEMA_VERSION
+        assert {name: f[name]["table"].dtype for name in schema._RICH_TABLES} == tables  # noqa: SLF001
+
+    # An app that knows only version 4 refuses the stamped file (PRD section 5.4).
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(schema, "SCHEMA_VERSION", 4)
+        with pytest.raises(ValueError, match="newer than this app's 4"):
+            schema.assert_is_compatible_project(path)
+
+
 # --- the guard ---------------------------------------------------------------
 
 

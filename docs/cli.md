@@ -24,6 +24,7 @@ The command line has these subcommands:
 | [`tether finish-review`](#tether-finish-review) | Finishes the review in corrected E and stores a review snapshot. |
 | [`tether calibration-changed`](#tether-calibration-changed) | Records that the calibration evidence of a stale applied version changed. |
 | [`tether calculate-again`](#tether-calculate-again) | Calculates the correction factors again after the evidence changed. |
+| [`tether correct`](#tether-correct) | Runs the correction pass, and reviews, approves and applies the correction factors. |
 | [`tether save-composition`](#tether-save-composition) | Saves a plot composition of the plot builder to a file. |
 | [`tether open-composition`](#tether-open-composition) | Reads a saved plot composition and names each series that cannot be found. |
 | [`tether hand-off`](#tether-hand-off) | Writes the molecules of a project to an SMD file for the standalone tMAVEN window. |
@@ -35,6 +36,7 @@ The command line has these subcommands:
 | [`tether idealize`](#tether-idealize) | Fits the traces of a project that exists. |
 | [`tether metadata`](#tether-metadata) | Shows or gives the frame time, the pixel size and the channel roles of the movies of a project. |
 | [`tether export`](#tether-export) | Writes the molecule table, the trace text file or a subset project. |
+| [`tether lock recover`](#tether-lock-recover) | Removes a writer lock that a stopped Tether of yours left on this computer. |
 
 **Start a new movie here.** The desktop application does not extract a movie yet. It opens a
 `.tether` project and imports a Deep-LASI acquisition. In it, you curate traces by hand, select
@@ -194,7 +196,9 @@ tether extract [-h] -o OUTPUT [--overwrite] [--donor-side {left,right}]
 **Notes**
 
 1. Tether holds the writer lock of the project for the run. The lock does not see another user
-   who opened the project through a different hard-link name.
+   who opened the project through a different hard-link name. If a Tether of yours stopped on
+   this computer while it held the lock, the refusal names
+   [`tether lock recover`](#tether-lock-recover).
 2. The `intensity`, `bandpass` and `zmw` modes use `--detection-threshold`. The `wavelet` mode
    ignores it. A `.tdat` supplies the mode, so Tether refuses either flag beside `--tdat`.
 3. `partner-in-both` keeps a donor spot only when an acceptor spot was detected at its mapped
@@ -1901,6 +1905,380 @@ $ tether calculate-again exp.tether --by "A. Curator"
 exp.tether: the correction state is GAMMA_REVIEW (confirmed bleedthrough factors: KJG_231027 version 1)
 ```
 
+## `tether correct`
+
+Run the correction pass, and do the actions of the correction pages, without the application
+window. The command has eight forms. Each form does what one control of the application does,
+and it runs the same service code. So a form writes the same records as its control.
+[Apply corrections](how-to/apply-corrections.md) gives the steps in the application.
+
+| Form | What it does | Control in the application |
+|---|---|---|
+| [`tether correct run`](#tether-correct-run) | Runs the correction pass. | **Corrections → Run correction pass…** |
+| [`tether correct show`](#tether-correct-show) | Prints the correction state, why each action is off, and the evidence of each page. It changes nothing. | the **Factor review** dock |
+| [`tether correct report`](#tether-correct-report) | Writes the report of a review page: a JSON file and a PNG image. | **Save report…** |
+| [`tether correct bleedthrough`](#tether-correct-bleedthrough) | Sets the bleedthrough factor α of a condition with its source, and confirms it. | **Confirm factor** |
+| [`tether correct contributor`](#tether-correct-contributor) | Leaves a molecule out of γ with a reason, or takes it back. | **Exclude** and **Include** |
+| [`tether correct override`](#tether-correct-override) | Applies a manual α and γ to a condition whose correction failed. | **Enter α and γ…** |
+| [`tether correct approve`](#tether-correct-approve) | Approves the factors as a frozen correction version. | **Approve** |
+| [`tether correct apply`](#tether-correct-apply) | Applies the approved correction version to the molecules. | **Apply version** |
+
+These rules apply to all the forms:
+
+- **A form that changes the project takes its writer lock.** If another writer holds the
+  lock, the form stops with exit code `1` before it writes. A Tether window that has the
+  project open is such a writer. So close the project in the application first.
+  `tether correct report` writes only its report files, so it takes no lock.
+- **A refused action writes nothing.** Each form checks the rule of its control before it
+  writes. If the rule refuses, the form exits `2` and prints the reason. It is the reason that
+  the control shows when you hold the pointer over it.
+- **`tether correct show` prints every reason at once.** Run it first to see which actions
+  are available now.
+- **The report is the evidence of a decision.** `bleedthrough` and `approve` write the report of
+  their page first, as **Confirm factor** and **Approve** do. If the write is then refused or
+  fails, Tether removes that report again. But Tether keeps a report that a stored approval
+  names, because that decision stands.
+- **The reports go into one folder.** It is `<project>-reports` beside the project, for example
+  `exp-reports` for `exp.tether`. Each file name holds the page and the UTC time.
+- **A recipe can run two of the forms.** A step of a [recipe](#tether-run) can name
+  `correct run` or `correct report`. The other five forms record a decision of a person, so a
+  recipe step cannot name them. A `correct run` step that corrects no molecule fails, for the
+  reason that `tether correct run` exits `5`.
+
+**Exit codes:** `tether correct run` has codes `3` and `5` of its own. Its codes are in
+[its section](#tether-correct-run). The other forms exit `0`, `1` or `2`, with the meanings
+that the [exit-code section](#exit-codes) gives.
+
+## `tether correct run`
+
+Run the correction pass, as **Corrections → Run correction pass…** does in the application.
+The pass records the correction method of each molecule from the α and γ that it carries. It
+does not estimate α or γ.
+
+```text
+tether correct run [-h] [--apparent-e-only] [--dry-run] project
+```
+
+| Argument | Default | Meaning |
+|---|---|---|
+| `project` | required | The `.tether` project to correct. |
+| `--apparent-e-only` | off | Keep every molecule at apparent E on purpose, also where valid factors exist. This is not a failure. |
+| `--dry-run` | off | Run the pass on a temporary copy of the project, print its result and write nothing. The exit code is the same. |
+
+The pass is available only in some correction states. Before Tether stores the first α or γ,
+the state is `APPARENT_REVIEW`, and Tether refuses the pass. Tether also refuses it after an
+approval, because a new pass would change the corrected traces behind the approval. A project
+that holds a manual α or γ refuses the pass too. Then use `tether correct override` again.
+
+The first output line gives the counts of the pass and the correction state. Each further line
+gives one condition, with its α and γ. The α has every digit, so
+`tether correct bleedthrough --alpha` takes it as printed. A withheld factor prints `withheld`.
+A condition without an id prints `(no condition)`.
+
+**Exit codes:**
+
+- `0`: every molecule carries a correction, or you gave `--apparent-e-only`, or the project has
+  no molecule.
+- `1`: the pass failed, for example because another writer holds the lock.
+- `2`: Tether refused the pass before any write. The message says why.
+- `3`: the pass ran, and a factor was withheld for at least one molecule. Those molecules stay at
+  apparent E.
+- `5`: the pass ran, and no molecule carries a correction. Corrections are unavailable for the
+  whole project.
+
+With `3` and `5`, one line on stderr names the conditions and the two ways out. Code `4` keeps
+its one meaning in every command, so a total failure is `5`
+([exit code 4](#exit-code-4-a-person-must-approve-a-step)).
+
+### Example — run the pass
+
+```console
+$ tether correct run exp.tether
+exp.tether: 12 molecules: 12 corrected, 0 manual, 0 at apparent E; the correction state is GAMMA_REVIEW
+  KJG_231027: α 0.1, γ 1.199: 12 corrected, 0 manual, 0 at apparent E
+```
+
+### Example — no molecule has both factors
+
+```console
+$ tether correct run exp.tether
+exp.tether: 4 molecules: 0 corrected, 0 manual, 4 at apparent E; the correction state is GAMMA_REVIEW
+  KJG_231027: α withheld, γ 1.1: 0 corrected, 0 manual, 4 at apparent E
+tether correct run: corrections unavailable for KJG_231027: a factor was withheld, so those molecules stay at apparent E. Load a donor-only sample, or enter a manual α and γ with their source: tether correct override PROJECT CONDITION --gamma G --alpha A --source TEXT
+$ echo $?
+5
+```
+
+## `tether correct show`
+
+Print the correction state of a project, whether each action is available now, and the
+evidence of the bleedthrough, gamma and blocked pages. The command only reads the project. It
+takes no lock and changes nothing.
+
+```text
+tether correct show [-h] [--json] project
+```
+
+| Argument | Default | Meaning |
+|---|---|---|
+| `project` | required | The `.tether` project to read. |
+| `--json` | off | Print one JSON object in place of the text. It holds the state, the reason of each action that is off, and the report of each page. |
+
+The text names four actions: `run`, `override`, `approve` and `apply`. Each one is `available`,
+or `off` with the reason. Then a line for each condition gives its α and its γ. The last lines
+count the γ contributors and name each condition whose correction failed.
+
+The JSON object has the keys `project`, `state` and `refusals`, and one key for each page:
+`bleedthrough`, `gamma` and `blocked`. The value of a page is its report, as
+`tether correct report` writes it. The `molecule_key` of each γ contributor is in the
+`contributors` list of `gamma`.
+
+**Exit codes:**
+
+- `0`: Tether printed the state.
+- `2`: the project cannot be read.
+
+### Example — what is available now
+
+```console
+$ tether correct show exp.tether
+exp.tether: the correction state is GAMMA_REVIEW
+  run: available
+  override: off: the project records no correction failure, so there is nothing to recover from
+  approve: off: each condition needs a confirmed bleedthrough factor (missing or not confirmed: KJG_231027)
+  apply: off: the correction state is GAMMA_REVIEW, and a version is applied in CALIBRATION_APPROVED
+  KJG_231027: estimated α withheld; no factor
+  KJG_231027: γ 1.199 from 12 molecules, 0 excluded
+  γ contributors: 12 rows, 0 excluded
+```
+
+## `tether correct report`
+
+Write the report of one review page, as **Save report…** does. The report is a JSON file and a
+PNG image beside it, with the same stem. They are the same files that the page writes.
+
+```text
+tether correct report [-h] [-o JSON]
+                      project {bleedthrough,gamma,blocked}
+```
+
+| Argument | Default | Meaning |
+|---|---|---|
+| `project` | required | The `.tether` project to read. |
+| `kind` | required | The page of the report: `bleedthrough`, `gamma` or `blocked`. |
+| `-o JSON`, `--output JSON` | a new file in the reports folder | The `.json` file to write. The PNG image goes beside it. |
+
+The command reads the project and writes no record into it. A report is evidence only when a
+decision records it: give it to `bleedthrough --report` or `approve --report`.
+
+**Exit codes:**
+
+- `0`: Tether wrote both files.
+- `1`: a file could not be written.
+- `2`: Tether refused before any write, for example because `-o` does not end in `.json`.
+  Tether also refuses a JSON or PNG file that is the project itself, by its path or by a link.
+
+### Example — save the gamma report
+
+```console
+$ tether correct report exp.tether gamma
+exp.tether: wrote the gamma report exp-reports/gamma-20261211T021201395217Z.json and gamma-20261211T021201395217Z.png
+```
+
+## `tether correct bleedthrough`
+
+Set the bleedthrough factor α of one condition with its source and reference, and confirm it,
+as **Confirm factor** does. The confirmation is an `alpha.confirm` approval. It records the
+bleedthrough report as its evidence.
+
+```text
+tether correct bleedthrough [-h] --alpha ALPHA --source
+                            {donor-only-sample,estimated,literature,manual}
+                            [--reference REFERENCE] [--report JSON]
+                            [--no-confirm] [--by NAME]
+                            project condition
+```
+
+| Argument | Default | Meaning |
+|---|---|---|
+| `project` | required | The `.tether` project of the condition. |
+| `condition` | required | The `condition_id` of the condition. Give `''` for the molecules that have none. |
+| `--alpha ALPHA` | required | The bleedthrough factor α, from 0 to 0.3. |
+| `--source {donor-only-sample,estimated,literature,manual}` | required | Where α comes from. |
+| `--reference REFERENCE` | none | The reference of the source, for example the donor-only project. A confirmation needs it. |
+| `--report JSON` | a new bleedthrough report | The report that is the evidence. Without it, Tether writes the bleedthrough report first. |
+| `--no-confirm` | off | Store the value with no confirmation. A value, source and reference equal to the latest version store nothing. |
+| `--by NAME` | your login name | The name of the person who confirms. The default is the operating-system login name, as for `tether approve`. |
+
+Tether keeps each version of the factor of a condition. Once each condition has a confirmed
+factor, the correction state moves from `BLEEDTHROUGH_REQUIRED` to `GAMMA_REVIEW`. Until then,
+the output names the conditions that still miss one.
+
+Confirm the α that the molecules of the condition carry. `tether correct approve` refuses while
+a confirmed α differs from the α of its molecules.
+
+**Exit codes:**
+
+- `0`: Tether stored the factor.
+- `1`: the write failed, for example because the project is locked or no molecule has the
+  condition.
+- `2`: Tether refused before any write. The reasons are an α outside the range, a source with no
+  reference and a project that cannot be opened.
+
+### Example — confirm α from a donor-only sample
+
+```console
+$ tether correct bleedthrough exp.tether KJG_231027 --alpha 0.1 --source donor-only-sample --reference donly.tether --by "A. Curator"
+exp.tether: bleedthrough factor of KJG_231027, version 1: α 0.1, donor-only-sample, confirmed by A. Curator; the correction state is GAMMA_REVIEW
+  evidence: exp-reports/bleedthrough-20261211T021201886204Z.json
+```
+
+## `tether correct contributor`
+
+Leave the bleach step of one molecule out of γ with a reason, or take it back. **Exclude** and
+**Include** on the gamma page do the same. Tether then computes the γ estimate of each condition
+again.
+
+```text
+tether correct contributor [-h] (--exclude REASON | --include)
+                           [--by NAME]
+                           project molecule
+```
+
+| Argument | Default | Meaning |
+|---|---|---|
+| `project` | required | The `.tether` project of the molecule. |
+| `molecule` | required | The `molecule_key` of the γ contributor. The JSON form of `tether correct show` gives it. |
+| `--exclude REASON` | required, or `--include` | Leave the step out of γ, for this reason. The reason must not be empty. |
+| `--include` | off | Take the step back into γ. |
+| `--by NAME` | your login name | The name of the person who decides. The default is the operating-system login name, as for `tether approve`. |
+
+Tether stores the choice by molecule key. Two rows of the gamma table can share a key. The
+choice then holds for both, and the output names the number of rows. Too many exclusions
+withhold γ, and the project moves to `CALIBRATION_BLOCKED`.
+
+**Exit codes:**
+
+- `0`: Tether stored the choice.
+- `1`: the write failed, for example because the project is locked.
+- `2`: Tether refused before any write. The key is not a row of the gamma table, or the gate of
+  the estimator excludes it. Or the contributor is already in that state, or the reason is empty.
+
+### Example — leave out a molecule with two bleach steps
+
+```console
+$ tether correct contributor exp.tether e3a092a2734a94583257c5b1d1e7f9b529149f83bdc7f68cf08a842b357d3e54 --exclude "two bleach steps" --by "A. Curator"
+exp.tether: γ contributor e3a092a2734a94583257c5b1d1e7f9b529149f83bdc7f68cf08a842b357d3e54 excluded; the estimate is computed again; the correction state is GAMMA_REVIEW
+```
+
+## `tether correct override`
+
+Apply a manual α and γ with their source to one condition whose correction failed, as
+**Enter α and γ…** does. The molecules of that condition are then marked `manual`.
+
+```text
+tether correct override [-h] --gamma GAMMA [--alpha ALPHA] --source
+                        SOURCE
+                        project condition
+```
+
+| Argument | Default | Meaning |
+|---|---|---|
+| `project` | required | The `.tether` project of the condition. |
+| `condition` | required | The `condition_id` of a condition whose correction failed. |
+| `--gamma GAMMA` | required | The manual γ. It must be a finite number above 0. |
+| `--alpha ALPHA` | the α of each molecule | The manual α. Leave it out only when each molecule of the condition already has one. |
+| `--source SOURCE` | required | Where the values come from, for example the sample or the calibration. |
+
+The command offers only a condition that stays at apparent E for want of a factor. In the
+correction state `BLEEDTHROUGH_REQUIRED`, `--alpha` is required even then. The project records
+the values, their source and your user name with its correction state. Then the command prints
+the result of the pass, as `tether correct run` does.
+
+To replace the factors of a condition that did not fail, use the script of
+[Apply corrections, step 3](how-to/apply-corrections.md#3-if-a-factor-was-withheld-or-you-measured-it-elsewhere).
+
+**Exit codes:**
+
+- `0`: Tether applied the values.
+- `1`: the write failed, for example because the project is locked.
+- `2`: Tether refused before any write. The message says why, for example that the condition did
+  not fail.
+
+### Example — enter α and γ from a calibration
+
+```console
+$ tether correct override exp.tether KJG_231027 --gamma 1.2 --alpha 0.1 --source "calibration of 2026-11-30"
+exp.tether: 4 molecules: 0 corrected, 4 manual, 0 at apparent E; the correction state is GAMMA_REVIEW
+  KJG_231027: α 0.1, γ 1.2: 0 corrected, 4 manual, 0 at apparent E
+```
+
+## `tether correct approve`
+
+Approve the factors as a frozen correction version, as **Approve** does. The correction state
+moves from `GAMMA_REVIEW` to `CALIBRATION_APPROVED`. Each condition records a `gamma.approve`
+approval with the gamma report as its evidence.
+
+```text
+tether correct approve [-h] [--report JSON] [--by NAME] project
+```
+
+| Argument | Default | Meaning |
+|---|---|---|
+| `project` | required | The `.tether` project to approve. |
+| `--report JSON` | a new gamma report | The report that is the evidence. Without it, Tether writes the gamma report first. |
+| `--by NAME` | your login name | The name of the person who approves. The default is the operating-system login name, as for `tether approve`. |
+
+An approval needs a confirmed α and a valid γ for each condition. The message of a refusal
+names what is missing. After the approval, apply the version with `tether correct apply`.
+
+**Exit codes:**
+
+- `0`: Tether stored the correction version.
+- `1`: the write failed, for example because the project is locked.
+- `2`: Tether refused before any write. The message says what is missing.
+
+### Example — approve the factors
+
+```console
+$ tether correct approve exp.tether --by "A. Curator"
+exp.tether: approved the correction factors as version 1 (evidence exp-reports/gamma-20261211T021202000665Z.json); the correction state is CALIBRATION_APPROVED. Next: tether correct apply
+```
+
+## `tether correct apply`
+
+Apply the approved correction version, as **Apply version** does. The command writes the frozen
+α and γ of the version to the molecules. The correction state moves from
+`CALIBRATION_APPROVED` to `CORRECTED_REVIEW`.
+
+```text
+tether correct apply [-h] [--expected-version N] [--by NAME] project
+```
+
+| Argument | Default | Meaning |
+|---|---|---|
+| `project` | required | The `.tether` project to correct. |
+| `--expected-version N` | the approved version | Refuse unless `N` is the approved version. A script can use it to apply only the version that it expects. |
+| `--by NAME` | your login name | The name of the person who applies. The default is the operating-system login name, as for `tether approve`. |
+
+A molecule added after the approval is not in the version. It stays at apparent E, and the
+output counts it. Then review the traces in corrected E, and finish the review with
+[`tether finish-review`](#tether-finish-review).
+
+**Exit codes:**
+
+- `0`: Tether applied the version.
+- `1`: the write failed, for example because the project is locked.
+- `2`: Tether refused before any write. The state is not `CALIBRATION_APPROVED`, or `N` is not
+  the approved version.
+
+### Example — apply version 1
+
+```console
+$ tether correct apply exp.tether --expected-version 1 --by "A. Curator"
+exp.tether: correction version 1 applied: 12 corrected, 0 manual, 0 at apparent E (0 not in the version); the correction state is CORRECTED_REVIEW
+```
+
 ## `tether save-composition`
 
 Write a plot composition to a file: the plot, the project it reads, the series in drawing order
@@ -2265,7 +2643,7 @@ For each project, the text output gives these items:
 ```console
 $ tether info out/movie_010.tether
 out/movie_010.tether
-  schema version 4, written by Tether <version>
+  schema version 5, written by Tether <version>
   movies: 1
     movie_010.tif: 1200 frames, 0.1 s/frame, 214 molecules
       curation: 120 accepted, 30 rejected, 64 undecided
@@ -2860,7 +3238,9 @@ tether export subset [-h] -o OUTPUT [--overwrite] [--include-rejected]
 1. Tether creates the folder if it is absent.
 2. Tether holds the writer lock of the destination project while it writes. Another writer that
    holds it stops the export with exit code `1`, and the message names the holder
-   ([the rules of `tether export`](#tether-export)).
+   ([the rules of `tether export`](#tether-export)). If a Tether of yours stopped on this
+   computer while it held the lock, the message also names
+   [`tether lock recover`](#tether-lock-recover).
 
 ```console
 $ tether export subset movie.tether -o accepted.tether
@@ -2922,6 +3302,74 @@ Each spot of the report has a mark:
 The command prints the counts. It exits `0` when it wrote the report. It exits `1` when the
 review failed, for example when the preview stopped before the traces. It exits `2` when it
 refused the options, an existing output, or an output that is an input or the other output.
+
+## `tether lock recover`
+
+Remove the writer lock of a path when a Tether process of yours held it on this computer and that
+process no longer runs. A process that is killed while it writes leaves such a lock. The lock then
+refuses the next writer, for example `tether extract --overwrite` or
+`tether export subset --overwrite`. The refusal of these two commands names this command.
+
+```text
+tether lock recover [-h] path
+```
+
+| Argument | Default | Meaning |
+|---|---|---|
+| `path` | required | The `.tether` project, or a path that a command writes, such as the output of `tether extract`. |
+
+Tether takes the lock only when the lock names this computer and your login, and the process that
+it names no longer runs. Before Tether takes the lock, it reads the lock again. It refuses a lock
+that changed after the first read.
+
+When `path` is a project, Tether records the takeover in the project, as the **Recover** button
+of the application does. Then it releases the lock, so the file `<path>.lock` is gone. Later,
+`Project.read_lock_takeovers()` reads the record
+([The project is locked](troubleshooting.md#the-project-is-locked-by-another-user-or-machine)).
+
+When `path` holds no project, Tether only removes `<path>.lock`. This is the case for an output
+that the stopped command did not write, and for a map file. The output line then says why
+Tether wrote no takeover record. The file `<path>.lock.guard` stays. Tether never removes it.
+
+Tether refuses these locks, and it writes nothing:
+
+- a lock of a Tether that still runs on this computer. Close that Tether, or wait for it to
+  finish.
+- a lock of another computer or of another user, also a stale one. For a project, the
+  application can take over a stale lock after a typed confirmation
+  ([The project is locked](troubleshooting.md#the-project-is-locked-by-another-user-or-machine)).
+- a corrupt lock, whose holder is unknown.
+
+> **Warning.** Do not delete a `.lock` file by hand. The lock of a Tether that still runs
+> protects the file that it writes.
+
+Tether also writes the recovery to the `tether.project.lock` log, at the level `WARNING`. When no
+log is set up, Python writes that line to stderr.
+
+**Exit codes:**
+
+- `0`: Tether removed the lock. For a project, it also recorded the takeover.
+- `1`: the command failed. Tether could not read, take or release the lock, or another writer
+  took the lock after the recovery. Or it could not write the takeover record. Tether then
+  still releases the lock. The message names the step that failed.
+- `2`: Tether refused before any write. It refuses bad arguments, a path with no lock and each
+  lock in the list above. It also refuses a lock that changed after the first read.
+
+### Example — recover the lock of a stopped extraction
+
+```console
+$ tether extract movie.tif -o movie.tether --overwrite
+tether extract: movie.tether.lock is locked: held by ana@LAB-PC (pid 41213, acquired 2026-12-11T09:14:02.511870+00:00)
+  that Tether process no longer runs on this computer; to recover the lock: tether lock recover movie.tether
+$ tether lock recover movie.tether
+lock recover on movie.tether: took it from ana@LAB-PC (pid 41213, acquired 2026-12-11T09:14:02.511870+00:00) for ana@LAB-PC (pid 41377)
+movie.tether: removed the lock of ana@LAB-PC (pid 41213, acquired 2026-12-11T09:14:02.511870+00:00), a Tether process of yours on this computer that no longer runs
+  recorded the takeover in movie.tether
+  released the lock: movie.tether.lock is gone
+```
+
+The first line after `tether lock recover` is the line of the log, on stderr. Then run the
+extraction again.
 
 ## Sync-conflict copies beside a project
 
@@ -3028,6 +3476,13 @@ The table comes from the registry in `tether.services.registry`. A test fails if
 | `tether finish-review` | `tether.services.review.FinishReviewRequest` (version 1) | `tether.services.review.FinishReviewResult` | finish the corrected review: store a review snapshot (ANALYSIS_READY) |
 | `tether calibration-changed` | `tether.services.correction_events.CalibrationChangedRequest` (version 1) | `tether.services.correction_events.CalibrationChangedResult` | send calibration evidence changes when the applied correction version is stale |
 | `tether calculate-again` | `tether.services.correction_events.CalculateAgainRequest` (version 1) | `tether.services.correction_events.CalculateAgainResult` | calculate the correction factors again after the evidence changed |
+| `tether correct run` | `tether.services.correction_commands.CorrectRunRequest` (version 1) | `tether.services.correction_commands.CorrectPassResult` | run the correction pass over a .tether project under its writer lock |
+| `tether correct report` | `tether.services.correction_commands.CorrectReportRequest` (version 1) | `tether.services.correction_commands.CorrectReportResult` | write the report of a correction review page (JSON and PNG) |
+| `tether correct bleedthrough` | `tether.services.correction_commands.CorrectBleedthroughRequest` (version 1) | `tether.services.correction_commands.CorrectBleedthroughResult` | set and confirm the bleedthrough factor of a condition with its source |
+| `tether correct contributor` | `tether.services.correction_commands.CorrectContributorRequest` (version 1) | `tether.services.correction_commands.CorrectContributorResult` | exclude a gamma contributor with a reason, or include it again |
+| `tether correct override` | `tether.services.correction_commands.CorrectOverrideRequest` (version 1) | `tether.services.correction_commands.CorrectPassResult` | apply a manual alpha and gamma to a condition whose correction failed |
+| `tether correct approve` | `tether.services.correction_commands.CorrectApproveRequest` (version 1) | `tether.services.correction_commands.CorrectApproveResult` | approve the correction factors as a frozen correction version |
+| `tether correct apply` | `tether.services.correction_commands.CorrectApplyRequest` (version 1) | `tether.services.correction_commands.CorrectApplyResult` | apply the approved correction version to the molecules |
 | `tether save-composition` | `tether.services.compositions.SaveCompositionRequest` (version 1) | `tether.services.compositions.SaveCompositionResult` | save a plot composition of the plot builder to a file (no trace data) |
 | `tether open-composition` | `tether.services.compositions.OpenCompositionRequest` (version 1) | `tether.services.compositions.OpenCompositionResult` | open a saved plot composition and name each series that cannot be found |
 | `tether hand-off` | `tether.services.handoff.HandOffRequest` (version 1) | `tether.services.handoff.HandOffResult` | write the molecules of a .tether project to an SMD file for standalone tMAVEN |
@@ -3107,7 +3562,9 @@ list of these requests.
 
 `tether status` has a code `3` of its own, for a `--require` stage that is not ready. Its codes
 are in [its section](#tether-status). `tether idealize` has a code `3` of its own, for a sidecar
-that cannot start. Its codes are in [its section](#tether-idealize).
+that cannot start. Its codes are in [its section](#tether-idealize). `tether correct run` has codes `3`
+and `5` of its own, for a withheld correction and a total correction failure. Its codes are in
+[its section](#tether-correct-run).
 
 **Exit code `2` means that no movie was processed.** Either argparse refused the command line
 before any subcommand handler ran, or `tether batch` or `tether export` refused to start. On both
