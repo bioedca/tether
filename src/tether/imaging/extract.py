@@ -666,9 +666,12 @@ def write_extraction(
     batch runner's per-stage concern, §7.11). A molecule whose ``molecule_key`` is
     already in ``/molecules`` raises too, so no two rows share a key (#347, ADR-0117).
 
-    When appending to a schema-v1 project, call this on the stage yielded by
-    ``guarded_project_write`` in ``tether.project._guarded_publish``.
-    Publishing the stage backs up the canonical v1 file before replacing it (ADR-0136).
+    The write stamps the project with the current ``schema_version`` (its generation
+    record does, and a profile with a re-extraction record does so first, ADR-0167). So
+    when the project's version is below this build's, call this on the stage yielded by
+    ``guarded_project_write`` in ``tether.project._guarded_publish``, as each command
+    does. Publishing the stage backs up the canonical file before replacing it
+    (ADR-0136). A write on the canonical file itself keeps no copy.
 
     Parameters
     ----------

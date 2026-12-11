@@ -288,8 +288,9 @@ That has happened three times:
 
 Version 5 adds no structure, so a file stamped 4 or older is complete as it is. Each write that
 stamps one of the earlier steps, each extraction included, now stamps 5. A write that records frame
-steps or channel recipes always stamps 5. Each stamp keeps the old file as
-`<stem>.v<n>-backup.tether`.
+steps or channel recipes always stamps 5. Each command of Tether writes on a staged copy, and the
+publish that raises the stamp keeps the old file as `<stem>.v<n>-backup.tether`. A script that
+calls `write_extraction` or `write_generation` on the project file itself keeps no copy.
 
 Every other group in the skeleton was declared empty in advance at M0, so that later milestones add
 *data*, not structure.

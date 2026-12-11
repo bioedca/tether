@@ -161,8 +161,9 @@ again. An older Tether would drop them, so version 5 makes it refuse the store.
 Each is still a complete project, and it reads as one source record for each movie. A store
 stamped `1` also reads as generation 1 of each of its movies. The first write that adds a
 table also adds every other table of version 5 and stamps the store `5`. A write that records
-`frame_steps` or `channel_recipes` stamps it `5` too. Each keeps the file as it was beside it, as
-`<stem>.v<n>-backup.tether` (`n` is the version it had).
+`frame_steps` or `channel_recipes` stamps it `5` too. Each command of Tether writes on a staged
+copy. Its publish keeps the file as it was beside it, as `<stem>.v<n>-backup.tether` (`n` is the
+version it had).
 
 [Project file compatibility](../stability.md#project-file-compatibility) tells what a bump means
 for a file that you already hold. It also tells what a non-additive change must carry before it

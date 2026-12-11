@@ -28,8 +28,11 @@ attribute, so neither record changed `schema_version`.
 
 A Tether that knows only version 4 takes such a project as appendable. When it re-extracts the
 movie beside a map, it cuts at the bare cut of the map. It publishes a generation without the
-correction and writes a profile without the record. A later Tether cannot bring the record back.
-The archived generation keeps the molecules and the traces, but not the profile.
+correction and writes a profile without the record. A re-extraction reads only the profile of the
+movie, so a later Tether does not use the record again. The generation record of each extraction
+keeps the whole profile in its inputs (`options`, `tether.io.generations.generation_inputs`), but
+a re-extraction does not read it from there. The archive group of a generation keeps the molecules
+and the traces, and no profile.
 
 `docs/stability.md` says that anything an older app cannot safely ignore is not additive. How
 does a project protect these records from a writer that does not know them?
@@ -72,14 +75,17 @@ refuses a file whose `schema_version` is above its own `SCHEMA_VERSION` (`assert
   That function stamps the store with the current version.
 - The generation record of each write also stamps the store (`append_record`). The rule above
   does not depend on it.
-- The writers run on a staged copy (`guarded_project_write`). The publish that raises the stamp
-  first keeps the file as it was beside it, as `<stem>.v4-backup.tether` (ADR-0136).
+- Each command of Tether runs the writers on a staged copy (`guarded_project_write`). The publish
+  that raises the stamp first keeps the file as it was beside it, as `<stem>.v4-backup.tether`
+  (ADR-0136). A script that calls a writer on the project file itself keeps no copy, as at each
+  earlier step.
 - `schema/schema_frozen.json` is regenerated with the new version.
 
 ### The superseded profile
 
-The superseded profile is not archived with its generation. A build that does not know the
-records cannot re-extract a project of version 5, so the record needs no second copy.
+The archive group of a superseded generation gets no copy of the profile. The generation record
+already keeps the whole profile in its inputs, and a build that does not know the records cannot
+re-extract a project of version 5. So the record needs no second copy.
 
 ### Consequences
 
