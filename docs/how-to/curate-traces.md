@@ -189,10 +189,10 @@ When it cannot fit, the list stays in file order, and the status bar and the doc
 
 ### Keep the condition's model
 
-Each condition has one model file of its own, so the model of a condition serves every
-project that holds the condition. The project records which file it is. The **Ranker** dock
-shows, for the condition of the selected molecule, whether a model is loaded, its file, when
-it was last trained and on how many human labels.
+Each condition has one model file of its own. That model serves every project that holds the
+condition. The project records which file it is. The **Ranker** dock shows the model of the
+selected molecule's condition. It says whether a model is loaded, and names its file. It also
+says when the model was last trained, and on how many human labels.
 
 When you open a project, the application loads the model that the project records. With no
 record, it looks for `<condition>.tethermodel` in the folder of the project. A loaded model
@@ -204,8 +204,8 @@ At the end of a movie, retrain the model on your labels:
 
 1. Select **Finish movie**, or select a molecule of the next movie. The dock offers to
    retrain.
-2. Select **Retrain model**. The model refits on the labels of every project that it has
-   learned from, and on the labels of this project. The decay law gives each provisional
+2. Select **Retrain model**. The model refits on the labels of this project. It also refits
+   on the labels of each project that it learned from before. The decay law gives each provisional
    label its weight again. The retrain runs in the background, with its progress and
    **Cancel** in the status bar.
 3. When the retrain ends, the application saves the model to its file. The next movies are
@@ -213,11 +213,11 @@ At the end of a movie, retrain the model on your labels:
 
 **Cancel** stops the retrain, and the model on disk does not change. With no model file yet,
 the first retrain makes `<condition>.tethermodel` beside the project. A first model needs at
-least one accept and one reject of the condition, and the dock says how many labels it has.
+least one accept and one reject of the condition. The dock says how many labels it has.
 
 Only the condition-owner curator saves the model. The application takes the model file's lock
-when it loads the model. When another session holds the lock, **Retrain model** is off, and
-the dock and its tooltip name the session that holds it. The model still sorts the list. A
+when it loads the model. When another session holds the lock, **Retrain model** is off. The
+dock and its tooltip name the session that holds it. The model still sorts the list. A
 project that is open read-only cannot retrain either.
 
 <a id="go-between-a-trace-and-its-movie-spot"></a>
