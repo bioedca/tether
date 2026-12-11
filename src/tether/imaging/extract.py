@@ -136,6 +136,10 @@ _SETTINGS_GROUP = "settings"
 _EXTRACTION_SETTINGS = "extraction"
 #: Child of ``/settings/extraction`` holding one profile attribute per movie (ADR-0117).
 _MOVIE_SETTINGS = "movies"
+#: The movie-profile keys that a re-extraction reads back and uses again: the frame steps
+#: (ADR-0157) and the channel recipes (ADR-0164). A store whose profile holds one is stamped
+#: at least ``REEXTRACTION_RECORDS_SINCE`` (`tether.io.schema`, ADR-0167).
+_REEXTRACTION_RECORDS: tuple[str, ...] = ("frame_steps", "channel_recipes")
 _MOLECULES_GROUP = "molecules"
 #: ``/molecules`` member holding the per-row acceptor-detection flag (#920, ADR-0127).
 _ACCEPTOR_DETECTED = "acceptor_detected"
@@ -577,6 +581,23 @@ def _write_settings_once(f: Any, traces: MoleculeTraces, profile_json: str | Non
         grp.attrs["profile_json"] = np.array(profile_json, dtype=str_dt)
 
 
+def _stamp_reextraction_records(f: Any, profile: Mapping[str, Any] | None) -> None:
+    """Stamp the store first when a profile records what a re-extraction uses again (ADR-0167).
+
+    An app that knows only ``schema_version`` 4 re-extracts a movie without its frame steps
+    or channel recipes, and writes a profile without them. The stamp of
+    [`tether.io.schema.upgrade_skeleton`][] makes such an app refuse the file instead. The
+    writers call this before they write any profile. A profile without either key changes
+    nothing here. The generation record of each write stamps the store too
+    (`tether.io.generations.append_record`); this stamp does not depend on it.
+    """
+    if not profile or not any(key in profile for key in _REEXTRACTION_RECORDS):
+        return
+    from tether.io.schema import upgrade_skeleton  # noqa: PLC0415
+
+    upgrade_skeleton(f)
+
+
 def _write_movie_settings(f: Any, movie_id: str, profile_json: str | None) -> None:
     """Record one movie's settings profile under ``/settings/extraction/movies`` (#347).
 
@@ -678,7 +699,9 @@ def write_extraction(
         movie, into ``/settings/extraction/movies@<movie_id>``
         ([`read_movie_settings`][], #347, ADR-0117). A ``colocalization`` entry that
         differs from the molecules' rule raises ``ValueError`` before anything is
-        written.
+        written. A profile that holds ``frame_steps`` or ``channel_recipes`` stamps the
+        project with the current ``schema_version`` first, so an app that does not know
+        them refuses the project (ADR-0167).
 
     Returns
     -------
@@ -711,6 +734,7 @@ def write_extraction(
         profile = _stamp_colocalization(settings, molecules)
         profile_json = json.dumps(profile, sort_keys=True) if profile else None
 
+        _stamp_reextraction_records(f, profile)
         _append_compound_rows(f["movies"][TABLE], movie_row)
         if movie.channel_layout is not None:
             write_layout_record(f["movies"], movie.movie_id, movie.channel_layout)
@@ -938,7 +962,9 @@ def write_generation(
     The store is not transactional. Call this on the stage yielded by
     ``guarded_project_write`` in ``tether.project._guarded_publish``, as
     ``reextract_movie`` does. Publishing that stage backs up the canonical file first
-    when the schema version increases (ADR-0136).
+    when the schema version increases (ADR-0136). A ``settings`` profile that holds
+    ``frame_steps`` or ``channel_recipes`` stamps the store with the current
+    ``schema_version`` before anything is written, as [`write_extraction`][] does (ADR-0167).
 
     Returns
     -------
@@ -1014,6 +1040,7 @@ def write_generation(
         profile = _stamp_colocalization(settings, molecules)
         profile_json = json.dumps(profile, sort_keys=True) if profile else None
 
+        _stamp_reextraction_records(f, profile)
         if not previous.recorded:  # a store from before generations: record its gen 1 first
             append_record(f, movie.movie_id, generation=1, created_utc="")
         archive_active(f, previous)

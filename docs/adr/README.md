@@ -217,6 +217,7 @@ else would make it a worse historical record in exchange for a working link.
 | [0161](0161-zensical-builds-the-documentation-site.md) | Zensical builds the documentation site, under a contract of ten items | accepted | §4.1 (technology stack, the pinned docs toolchain), §12.3 (the required `docs-build` check), §12.7 (the docs deploy) |
 | [0163](0163-sprint-projects-run-with-a-coordinator-and-the-maintainer-decides-on-the-decision-desk.md) | Sprint projects run with a coordinator, and the maintainer decides on the Decision Desk | accepted; supersedes the "there is no coordinator agent" part of [ADR-0057](0057-github-native-swarm-coordination.md), whose claim mutex, generation and reaper stand; supersedes ADR-0162 as drafted in [#1673](https://github.com/bioedca/tether/pull/1673), which never merged; replaces the 45-credit share of [ADR-0142](0142-greptile-is-the-metered-gate-for-code-and-codex-closes-docs-and-tests.md) with Tether's priority on the whole seat | §12.3 (how a merge is authorized), §12.4 (pull requests, the Greptile limit), §12.5 (concurrent automated work) |
 | [0164](0164-a-channel-recipe-beside-a-map-brings-the-channel-into-the-map-s-coordinates.md) | A channel recipe beside a map brings the channel into the map's coordinates | accepted | §7.1 (FR-EXTRACT), Appendix E stages 1 and 10 |
+| [0167](0167-schema-version-5-marks-the-records-that-a-re-extraction-uses-again.md) | Schema version 5 marks the records that a re-extraction uses again | accepted | §5 (data model), §5.4 (a newer file does not open) |
 
 <!-- gen:adr-index end -->
 

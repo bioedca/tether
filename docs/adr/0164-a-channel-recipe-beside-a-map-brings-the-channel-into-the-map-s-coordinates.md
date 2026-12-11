@@ -168,3 +168,9 @@ Code: `src/tether/imaging/recipe.py` (`after_the_cut`, `fit_channel_recipes`) an
 `src/tether/project/extract.py`. Options: `--donor-recipe` and `--acceptor-recipe` of
 `tether extract`, `tether reextract` and `tether batch` (`docs/cli.md`). Tests:
 `tests/test_channel_recipes_with_map.py`. The GUI's geometry controls are a separate issue.
+
+## Amendment, 2026-12-11 — schema version 5 (#1726)
+
+A project whose movie profiles hold `channel_recipes` now has `schema_version` 5, so a Tether that does
+not know the record refuses the project ([ADR-0167](0167-schema-version-5-marks-the-records-that-a-re-extraction-uses-again.md)). The HDF5 layout still does not
+change.

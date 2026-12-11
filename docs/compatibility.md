@@ -180,6 +180,13 @@ the project. When you give `--donor-recipe` or `--acceptor-recipe`, the movie's 
 [extraction profile](cli.md#extraction-profiles) holds a layout in four fields, but it has no
 field for a recipe. So give the recipe options beside `--profile`.
 
+A re-extraction uses the recorded recipes again, and also the recorded frame steps
+(`frame_steps`). So a project that records either one has schema version 5
+([ADR-0167](adr/0167-schema-version-5-marks-the-records-that-a-re-extraction-uses-again.md)).
+An older Tether refuses that project, because it would re-extract the movie without the record.
+Update Tether on each computer that writes the project
+([Project file compatibility](stability.md#project-file-compatibility)).
+
 A setup with two cameras writes the donor and the acceptor to two files. Tether reads the two
 files as one acquisition, a movie pair (#909, `tether.io.pair`). Each file is one whole channel.
 Thus no layout applies, and Tether does not use `--donor-side`.

@@ -123,3 +123,9 @@ one movie or map was acquired, not how to extract.
 The workstation check of #1433 can use `--frame-steps "rotate 90"` instead of its own test-only
 turn. The import page of #913 can show the steps with a preview later. Tests:
 `tests/test_frame_steps.py`.
+
+## Amendment, 2026-12-11 — schema version 5 (#1726)
+
+A project whose movie profiles hold `frame_steps` now has `schema_version` 5, so a Tether that does
+not know the record refuses the project ([ADR-0167](0167-schema-version-5-marks-the-records-that-a-re-extraction-uses-again.md)). The HDF5 layout still does not
+change.

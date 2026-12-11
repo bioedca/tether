@@ -65,7 +65,7 @@ import h5py
 
 with h5py.File("experiment.tether", "r") as f:
     assert f.attrs["format"] == "tether-project"
-    print(int(f.attrs["schema_version"]))          # 4
+    print(int(f.attrs["schema_version"]))          # 5
     mols = f["/molecules/table"][:]                # a structured (compound) array
     print(mols["molecule_key"][0].decode("utf-8")) # vlen UTF-8 reads back as bytes
 ```
@@ -122,7 +122,7 @@ If you write your own reader:
 > that you do not know, because a later Tether release can add them without a `schema_version`
 > bump.
 
-You can rely on the **frozen skeleton** above for as long as `schema_version` stays `4`. The group
+You can rely on the **frozen skeleton** above for as long as `schema_version` stays `5`. The group
 paths, the field names, dtypes and order of the seven tables, and the three root attributes stay
 unchanged. `app_version` is the exception: it is present only in a file whose writer stamped it
 (see the root group section below). That is exactly the set that `schema-guard` enforces against
@@ -147,16 +147,21 @@ change without a change to the store's `schema_version`.
 Pin your reader to the writer module named in each section, and treat a missing or unfamiliar
 payload as normal.
 
-`schema_version` is now **`4`** (`SCHEMA_VERSION`, `src/tether/io/schema.py`).
+`schema_version` is now **`5`** (`SCHEMA_VERSION`, `src/tether/io/schema.py`).
 Version 2 added the `/generations` table ([ADR-0136](../adr/0136-a-new-extraction-of-a-movie-is-a-new-trace-generation.md)),
 version 3 the `/sources` table ([ADR-0140](../adr/0140-a-source-registry-records-each-source-file-and-what-was-derived-from-it.md)),
 and version 4 the `/calibration_windows` table ([ADR-0156](../adr/0156-a-trace-s-calibration-window-is-stored-apart-from-its-analysis-window.md)).
 A store stamped `1` has none of them, a store stamped `2` has no `/sources` table, and a store
 stamped `3` has no `/calibration_windows` table.
 
+Version 5 adds no table ([ADR-0167](../adr/0167-schema-version-5-marks-the-records-that-a-re-extraction-uses-again.md)). It marks a store whose movie profiles can hold
+`frame_steps` or `channel_recipes` (see `/settings` below). A re-extraction uses these records
+again. An older Tether would drop them, so version 5 makes it refuse the store.
+
 Each is still a complete project, and it reads as one source record for each movie. A store
 stamped `1` also reads as generation 1 of each of its movies. The first write that adds a
-table also adds every other table of version 4. It keeps the file as it was beside it, as
+table also adds every other table of version 5 and stamps the store `5`. A write that records
+`frame_steps` or `channel_recipes` stamps it `5` too. Each keeps the file as it was beside it, as
 `<stem>.v<n>-backup.tether` (`n` is the version it had).
 
 [Project file compatibility](../stability.md#project-file-compatibility) tells what a bump means
@@ -281,7 +286,7 @@ third **by default, but the third is optional** (see below):
 | Field | Type | Shape | Unit | Empty value | Meaning |
 |---|---|---|---|---|---|
 | `format` | `str` | scalar | — | — | `tether-project` (`FORMAT_TAG`). Frozen: the name, the type **and the value**. |
-| `schema_version` | `int` | scalar | — | — | `4` (`SCHEMA_VERSION`). Frozen: the name, the type **and the value**, and the value never goes down. |
+| `schema_version` | `int` | scalar | — | — | `5` (`SCHEMA_VERSION`). Frozen: the name, the type **and the value**, and the value never goes down. |
 | `app_version` | `str` | scalar | — | absent | The writing Tether version, such as `0.8.1.dev16+g…`. Frozen: the name and the type only. |
 
 `app_version` is provenance, not structure. What is frozen is the **writer's** declaration, not
@@ -1201,6 +1206,11 @@ The appends are `add_movie_to_project`
 `{movie_id: profile}`. A project written before this record existed has no `movies` child.
 It reads as `{}`
 ([ADR-0117](../adr/0117-a-movie-is-appended-to-a-project-once-under-its-writer-lock.md)).
+
+A profile can hold two records that a re-extraction reads back and uses again. `frame_steps`
+holds the frame steps of the movie, and `channel_recipes` holds its channel recipes. The writer
+of such a profile stamps the store `5` first, so an older Tether refuses the store
+([ADR-0167](../adr/0167-schema-version-5-marks-the-records-that-a-re-extraction-uses-again.md)).
 
 `/settings/condition_audit` is a resizable 1-D compound dataset
 ([`_audit_dtype`](https://github.com/bioedca/tether/blob/main/src/tether/project/conditions.py) in
