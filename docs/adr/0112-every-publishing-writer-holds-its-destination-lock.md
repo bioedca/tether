@@ -305,3 +305,33 @@ when the replace runs, an unlocked project publishes, and a corrupt record is re
 
 `write_idealization_model` has its own staged replace, with the same window. This amendment does
 not cover it: [#1862](https://github.com/bioedca/tether/issues/1862) tracks it.
+
+## Amendment, 2026-12-11 — a publish replaces the reservation that a killed publish left (#1762)
+
+A publish of a new path on a filesystem without hard links reserves the name with an empty file,
+under the destination's `publish_lock`. A process that is killed before the `os.replace` leaves that
+empty file and a `<destination>.lock` that names the dead process. A later publish without a guard
+then refused the name as an existing project, but the empty file is not a readable project. To
+clear it, the user had to steal the lock and overwrite, or remove both files by hand. The CodeRabbit
+review of PR #1741 found it.
+
+**The rule.** `publish_staged_project` without a guard replaces an abandoned reservation:
+
+- An abandoned reservation is an empty regular file at the destination, whose own
+  `<destination>.lock` `lock_recovery` judges `RECOVER`: a process of this user on this computer
+  that no longer runs.
+  A remote process cannot be probed, so a holder on another computer never makes a reservation
+  abandoned (PRD §5.4).
+- The publish recovers the lock with `recover_lock`. Under `holding` on the recovered record, it
+  checks that the entry is still the same empty file and removes it. Then it releases the lock and
+  publishes as for an absent destination, by either route.
+- Every other entry is refused as before: a file that is not empty, and an empty file with no lock,
+  a corrupt lock, or a lock whose holder still runs, runs on another computer or is another user.
+  A recovery that another writer wins leaves the entry, and that entry is refused.
+
+The callers of `publish_staged_project` still refuse an existing output before they build, so this
+rule acts only at the publish. [#1874](https://github.com/bioedca/tether/issues/1874) tracks the
+callers' early checks. The route with hard links, the `--overwrite` paths and the lock's
+design are unchanged. Enforced by `tests/test_project_guarded_publish.py`: a second process is
+killed between its reservation and its replace, and a later publish by either route replaces the
+empty file. Each entry of the list above is still refused, and its bytes and its lock are unchanged.

@@ -1075,3 +1075,122 @@ def test_a_staged_write_over_a_corrupt_lock_record_is_refused(tmp_path: Path) ->
     assert guard.calls == 4
     assert _sha256(out) == before
     assert guard.stages_left() == []
+
+
+# --- #1762: a killed publish without hard links leaves an abandoned reservation -----
+
+#: A publish without hard links that is killed between its reservation and its replace:
+#: ``os.replace`` onto the destination ends the process with ``os._exit(9)`` instead.
+_KILLED_PUBLISH_SCRIPT = """
+import os
+import sys
+from pathlib import Path
+from tether.project._guarded_publish import publish_staged_project
+
+stage, destination = Path(sys.argv[1]), Path(sys.argv[2])
+real_replace = os.replace
+
+def no_links(*args, **kwargs):
+    raise PermissionError("hard links are not supported")
+
+def killed_replace(src, dst, *args, **kwargs):
+    if Path(dst) == destination:
+        os._exit(9)
+    real_replace(src, dst, *args, **kwargs)
+
+os.link = no_links
+os.replace = killed_replace
+publish_staged_project(stage, destination, publish_guard=None)
+"""
+
+
+def _no_links(*_args, **_kwargs):
+    raise PermissionError("hard links are not supported")
+
+
+def _dead_pid() -> int:
+    """The PID of a child that has exited and been reaped."""
+    child = subprocess.Popen([sys.executable, "-c", "pass"])  # noqa: S603 - the test's interpreter
+    child.wait()
+    return child.pid
+
+
+@pytest.mark.parametrize("route", ["links", "no links"])
+def test_a_publish_replaces_the_reservation_a_killed_publish_left(
+    route: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An empty file whose lock names a dead process of this user here is no project (#1762)."""
+    from tether.io.schema import create_project
+    from tether.project._guarded_publish import publish_staged_project
+
+    out = tmp_path / "new.tether"
+    killed = create_project(tmp_path / ".new.tether.killed.tmp")
+    result = subprocess.run(  # noqa: S603 - the test's own interpreter and script
+        [sys.executable, "-c", _KILLED_PUBLISH_SCRIPT, str(killed), str(out)],
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+    assert result.returncode == 9, result.stderr
+    assert out.stat().st_size == 0
+    left = lock.read_lock(out)
+    assert left is not None
+    assert left.pid != os.getpid()
+
+    if route == "no links":
+        monkeypatch.setattr(os, "link", _no_links)
+    stage = create_project(tmp_path / ".new.tether.stage.tmp")
+    staged = stage.read_bytes()
+    publish_staged_project(stage, out, publish_guard=None)
+
+    assert out.read_bytes() == staged
+    assert not stage.exists()
+    assert lock.read_lock(out) is None
+
+
+@pytest.mark.parametrize(
+    "case", ["not empty", "holder runs", "no lock", "another computer", "another user", "corrupt"]
+)
+def test_a_publish_still_refuses_a_file_that_is_not_an_abandoned_reservation(
+    case: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Only an empty file whose lock holder is gone from here is replaced (#1762)."""
+    from tether.io.schema import create_project
+    from tether.project._guarded_publish import publish_staged_project
+
+    out = tmp_path / "new.tether"
+    out.write_bytes(_EXISTING if case == "not empty" else b"")
+    me = lock.local_identity()
+    holder = lock.LockIdentity(host=me.host, user=me.user, pid=_dead_pid())
+    running = None
+    if case == "holder runs":
+        running = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"])  # noqa: S603
+        holder = lock.LockIdentity(host=me.host, user=me.user, pid=running.pid)
+    elif case == "another computer":
+        holder = lock.LockIdentity(host=f"{me.host}-elsewhere", user=me.user, pid=holder.pid)
+    elif case == "another user":
+        holder = lock.LockIdentity(host=me.host, user=f"{me.user}-other", pid=holder.pid)
+    if case == "corrupt":
+        lock.lock_path(out).write_text("{not json", encoding="utf-8")
+    elif case != "no lock":
+        lock.acquire(out, identity=holder)
+    before = (out.read_bytes(), _lock_bytes(out))
+    monkeypatch.setattr(os, "link", _no_links)
+    stage = create_project(tmp_path / ".new.tether.stage.tmp")
+
+    try:
+        with pytest.raises(lock.PublishGuardRequiredError):
+            publish_staged_project(stage, out, publish_guard=None)
+    finally:
+        if running is not None:
+            running.kill()
+            running.wait()
+
+    assert (out.read_bytes(), _lock_bytes(out)) == before
+    assert stage.exists()
+
+
+def _lock_bytes(path: Path) -> bytes | None:
+    lp = lock.lock_path(path)
+    return lp.read_bytes() if lp.exists() else None
