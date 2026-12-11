@@ -52,6 +52,7 @@ from tether.imaging.recipe import (  # noqa: E402
     fit_channel_recipes,
 )
 from tether.imaging.split import ChannelGeometry  # noqa: E402
+from tether.io import schema  # noqa: E402
 from tether.project.extract import (  # noqa: E402
     ExtractionError,
     ExtractOptions,
@@ -769,6 +770,55 @@ def test_the_recipes_are_recorded_and_a_reextraction_uses_them(tmp_path, baselin
     np.testing.assert_array_equal(
         _row_geometry(_movie_row(out), "acceptor").apply(stored), stored[:, :, 40:]
     )
+
+
+def test_an_app_of_version_4_refuses_to_reextract_a_project_with_recipes(
+    tmp_path, baseline, monkeypatch
+) -> None:
+    """The case of #1726 (ADR-0167): a Tether that knows only version 4 cut the acceptor at
+    the map's bare cut, found no molecules and wrote a profile without the recipe."""
+    movie = _write_be(tmp_path / "stored.tif", _stored(_original(), "acceptor", "flip h"))
+    out = tmp_path / "recipe.tether"
+    extract_movie(movie, out, map_path=baseline["map_file"], acceptor_recipe=_recipe("flip h"))
+    record = _record("none", "flip h", baseline["map_key"])
+    assert _profile(out)["channel_recipes"] == record
+    assert schema.read_schema_version(out) == schema.SCHEMA_VERSION
+    assert schema.SCHEMA_VERSION >= schema.REEXTRACTION_RECORDS_SINCE
+    n_molecules = len(read_molecules(out))
+    assert n_molecules > 0
+
+    stamped = out.read_bytes()
+    monkeypatch.setattr(schema, "SCHEMA_VERSION", 4)
+    with (
+        publish_lock(out) as guard,
+        pytest.raises(ExtractionError, match="newer than this app's 4"),
+    ):
+        reextract_movie(out, movie, map_path=baseline["map_file"], publish_guard=guard)
+    assert out.read_bytes() == stamped  # no generation without the recipe, and no lost record
+    monkeypatch.undo()
+    assert _profile(out)["channel_recipes"] == record
+    assert len(read_molecules(out)) == n_molecules
+
+
+def test_a_recipe_recorded_in_a_project_of_version_4_stamps_it_first(tmp_path, baseline) -> None:
+    out = tmp_path / "older.tether"
+    out.write_bytes(baseline["with_map"].read_bytes())
+    with h5py.File(out, "r+") as f:  # the project as a Tether of schema version 4 wrote it
+        f.attrs["schema_version"] = 4
+    original = out.read_bytes()
+    with publish_lock(out) as guard:
+        reextract_movie(
+            out,
+            _TUTORIAL_MOVIE,
+            map_path=baseline["map_file"],
+            donor_recipe=ChannelRecipe(),
+            acceptor_recipe=ChannelRecipe(),
+            publish_guard=guard,
+        )
+    assert _profile(out)["channel_recipes"] == _record("none", "none", baseline["map_key"])
+    assert schema.read_schema_version(out) == schema.SCHEMA_VERSION
+    assert (tmp_path / "older.v4-backup.tether").read_bytes() == original
+    _assert_same_extraction(baseline["with_map"], out)
 
 
 def test_a_map_fitted_with_a_recipe_holds_it_and_a_reextraction_does_not_apply_it_twice(

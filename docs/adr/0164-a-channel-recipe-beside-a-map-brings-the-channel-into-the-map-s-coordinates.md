@@ -184,3 +184,9 @@ camera frame stays format 3.
 
 The consequence "a pair map is known by its provenance when its geometries differ" still holds for
 a file of format 3. A file of format 4 is known by its array.
+
+## Amendment, 2026-12-11 — schema version 5 (#1726)
+
+A project whose movie profiles hold `channel_recipes` now has `schema_version` 5, so a Tether that does
+not know the record refuses the project ([ADR-0167](0167-schema-version-5-marks-the-records-that-a-re-extraction-uses-again.md)). The HDF5 layout still does not
+change.

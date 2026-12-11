@@ -43,6 +43,8 @@ from tether.imaging.extract import (  # noqa: E402
     read_movie_settings,
     write_extraction,
 )
+from tether.imaging.recipe import ChannelRecipe  # noqa: E402
+from tether.io import schema  # noqa: E402
 from tether.io.deeplasi import read_deeplasi_mat  # noqa: E402
 from tether.io.tdat import TdatCorrections  # noqa: E402
 from tether.project import conditions, lock  # noqa: E402
@@ -369,6 +371,33 @@ def test_a_project_from_before_per_movie_records_reads_as_empty(tmp_path: Path) 
     with h5py.File(project, "r+") as f:
         del f["settings/extraction/movies"]
     assert read_movie_settings(project) == {}
+
+
+def test_an_append_that_records_frame_steps_stamps_a_project_of_version_4(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """#1726, ADR-0167: the appended movie's profile holds a record a re-extraction uses."""
+    project = _project_with_a(tmp_path)
+    with h5py.File(project, "r+") as f:  # the project as a Tether of schema version 4 wrote it
+        f.attrs["schema_version"] = 4
+    original = project.read_bytes()
+
+    summary = _append(
+        project, _movie_b(tmp_path), options=_options(), frame_steps=ChannelRecipe.parse("none")
+    )
+    assert read_movie_settings(project)[summary.movie_id]["frame_steps"] == {
+        "steps": "none",
+        "source": "movie",
+    }
+    assert schema.read_schema_version(project) == schema.SCHEMA_VERSION
+    assert (tmp_path / "experiment.v4-backup.tether").read_bytes() == original
+
+    # An app that knows only version 4 refuses the next append before any work.
+    monkeypatch.setattr(schema, "SCHEMA_VERSION", 4)
+    movie_c = _write_movie(tmp_path / "Bla_UCKOPSB_T-box_35pM_tRNA_600nM_012.tif", _DONOR_B, _SHORT)
+    with pytest.raises(ExtractionError, match="newer than this app's 4"):
+        _append(project, movie_c, options=_options())
+    _no_stage_left(project)
 
 
 # --- AC 5: the reconstruction append path -------------------------------------------
