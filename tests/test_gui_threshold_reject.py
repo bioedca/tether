@@ -1,0 +1,494 @@
+# SPDX-FileCopyrightText: 2026 The Tether Authors <bioedca@u.northwestern.edu>
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""The opt-in threshold reject, the rejected bin and "Exclude rejected" (#643, PRD §7.5).
+
+PRD §7.5 ("Reject semantics", "never auto-drop"). The rules under test, one or more tests each:
+
+1. No molecule is rejected by the model without the user's confirmed action: opening a
+   project, the fit, the dialog and a cancelled confirmation write nothing.
+2. The confirmation states the count, and the count equals the number of labels written.
+3. Only undecided molecules below the threshold are candidates; a decided molecule never
+   changes, and the service refuses one before any write.
+4. A threshold reject can be told apart from a manual reject in the label log: the reason
+   ``threshold``, the threshold in ``value`` and the model in ``note``; the ``/labels`` row
+   is a human label at the full weight (ADR-0104, PRD §7.5).
+5. One undo restores every molecule the action changed, and the log keeps both events.
+6. The rejected filter is a bin that states its count, and un-reject works from it.
+7. "Exclude rejected" is on by default and changes the project fit's molecule set and
+   nothing else.
+
+The GUI tests run headless over real ``.tether`` stores (``ranked_store`` of
+``tests/test_services_ranking.py``).
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import math
+
+import numpy as np
+import pytest
+
+pytest.importorskip("h5py")
+pytest.importorskip("sklearn")
+
+from test_services_ranking import ranked_store  # noqa: E402
+
+_HAS_QT = all(importlib.util.find_spec(m) is not None for m in ("pyqtgraph", "PySide6"))
+_needs_qt = pytest.mark.skipif(not _HAS_QT, reason="pyqtgraph/PySide6 not installed")
+_gui = [pytest.mark.gui, _needs_qt]
+
+
+def _text(value: object) -> str:
+    return value.decode() if isinstance(value, bytes) else str(value)
+
+
+def _state(row, key, curation, movie="mov-1"):
+    from tether.services.curation import MoleculeState
+
+    return MoleculeState(row=row, molecule_key=key, movie_id=movie, curation=curation)
+
+
+def _labels(path) -> np.ndarray:
+    from tether.project.labels import read_labels
+
+    return read_labels(path)
+
+
+def _reject_log(path) -> np.ndarray:
+    from tether.project.labels import read_reject_log
+
+    return read_reject_log(path)
+
+
+# --- the candidates and the writer (no Qt) -------------------------------------------------
+
+
+def test_only_undecided_molecules_strictly_below_the_threshold_are_candidates() -> None:
+    from tether.services.ranking_reject import threshold_candidates
+
+    states = [
+        _state(0, "a", "undecided"),
+        _state(1, "b", "accepted"),
+        _state(2, "c", "rejected"),
+        _state(3, "d", "undecided"),
+        _state(4, "e", "undecided"),
+        _state(5, "f", "undecided"),
+        _state(6, "d", "undecided"),  # a second row of key d
+        _state(7, "g", "undecided"),
+    ]
+    scores = {0: 0.30, 1: 0.01, 2: 0.02, 3: 0.20, 4: 0.40, 5: float("nan"), 6: 0.10}
+    found = threshold_candidates(states, scores, 0.40)
+    # e is at the threshold, not below; f has no finite score; g has none; b and c are decided.
+    assert [(c.molecule_key, c.row, c.score) for c in found] == [("d", 6, 0.10), ("a", 0, 0.30)]
+    assert threshold_candidates(states, scores, 0.0) == ()
+
+
+def test_the_writer_writes_human_threshold_rejects_with_their_value_and_model(tmp_path) -> None:
+    from tether.project.labels import (
+        HUMAN_WEIGHT,
+        LABEL_SOURCE_HUMAN,
+        REJECT_REASON_THRESHOLD,
+        curation_label_of,
+    )
+    from tether.services.ranking_reject import threshold_reject_held
+
+    project, keys = ranked_store(tmp_path, movies=1)
+    undecided = keys[6:9]
+    n_labels, n_log = len(_labels(project.path)), len(_reject_log(project.path))
+    project.acquire_lock()
+    try:
+        result = threshold_reject_held(
+            project, undecided, threshold=0.35, model="ranker X", by="curator-1"
+        )
+    finally:
+        project.release_lock()
+    assert result.rejected == tuple(undecided)
+    labels, log = _labels(project.path), _reject_log(project.path)
+    # The count written equals the count asked for: one label row and one reason row each.
+    assert len(labels) - n_labels == len(undecided)
+    assert len(log) - n_log == len(undecided)
+    for row in labels[n_labels:]:
+        assert _text(row["source"]) == LABEL_SOURCE_HUMAN
+        assert row["weight"] == HUMAN_WEIGHT  # trains at the full human weight (§7.5)
+        assert _text(row["labeler"]) == "curator-1"
+        assert int(row["label_value"]) == -1
+    for row, key in zip(log[n_log:], undecided, strict=True):
+        assert _text(row["molecule_key"]) == key
+        assert _text(row["reason"]) == REJECT_REASON_THRESHOLD
+        assert row["value"] == 0.35
+        assert _text(row["note"]) == "ranker X"
+    assert all(curation_label_of(project.path, k) == -1 for k in undecided)
+
+
+def test_a_threshold_reject_is_told_apart_from_a_manual_reject(tmp_path) -> None:
+    from tether.services.ranking_reject import threshold_reject_held
+
+    project, keys = ranked_store(tmp_path, movies=1)
+    project.acquire_lock()
+    try:
+        project.reject(keys[6])  # a manual reject
+        threshold_reject_held(project, [keys[7]], threshold=0.5, model="ranker X")
+    finally:
+        project.release_lock()
+    log = {_text(r["molecule_key"]): r for r in _reject_log(project.path)}
+    assert _text(log[keys[6]]["reason"]) == "unspecified" and math.isnan(log[keys[6]]["value"])
+    assert _text(log[keys[7]]["reason"]) == "threshold" and log[keys[7]]["value"] == 0.5
+
+
+@pytest.mark.parametrize(
+    ("keys_of", "options", "message"),
+    [
+        (lambda k: [], {}, "at least one molecule"),
+        (lambda k: [k[6], k[6]], {}, "each molecule once"),
+        (lambda k: [k[6]], {"threshold": float("nan")}, "finite"),
+        (lambda k: [k[6]], {"model": "  "}, "name the model"),
+        (lambda k: [k[6]], {"model": "a\x00b"}, "cannot be stored"),
+        (lambda k: [k[6], "no-such-key"], {}, "no molecule"),
+        (lambda k: [k[6], k[0]], {}, "decided already"),  # k[0] is accepted
+        (lambda k: [k[6], k[1]], {}, "decided already"),  # k[1] is rejected
+    ],
+)
+def test_the_writer_refuses_before_any_write(tmp_path, keys_of, options, message) -> None:
+    from tether.services import RequestRefused
+    from tether.services.ranking_reject import threshold_reject_held
+
+    project, keys = ranked_store(tmp_path, movies=1)
+    n_labels = len(_labels(project.path))
+    project.acquire_lock()
+    try:
+        kwargs = {"threshold": 0.4, "model": "ranker X", **options}
+        with pytest.raises(RequestRefused, match=message):
+            threshold_reject_held(project, keys_of(keys), **kwargs)
+    finally:
+        project.release_lock()
+    assert len(_labels(project.path)) == n_labels  # nothing written
+
+
+def test_a_write_that_fails_part_way_names_what_it_wrote(tmp_path, monkeypatch) -> None:
+    from tether.services.ranking_reject import ThresholdRejectIncomplete, threshold_reject_held
+
+    project, keys = ranked_store(tmp_path, movies=1)
+    real = type(project).reject
+    calls = []
+
+    def flaky(self, key, **kwargs):
+        calls.append(key)
+        if len(calls) == 2:
+            raise OSError("disk full")
+        return real(self, key, **kwargs)
+
+    monkeypatch.setattr(type(project), "reject", flaky)
+    project.acquire_lock()
+    try:
+        with pytest.raises(ThresholdRejectIncomplete) as caught:
+            threshold_reject_held(project, keys[6:9], threshold=0.4, model="ranker X")
+    finally:
+        project.release_lock()
+    assert caught.value.written == (keys[6],)
+
+
+def test_rejected_keys_lists_each_rejected_molecule_once_in_order(tmp_path) -> None:
+    from tether.services.ranking_reject import rejected_keys
+
+    project, keys = ranked_store(tmp_path, movies=1)
+    # ranked_store rejects the bad ones of the first six rows: rows 1, 3 and 5.
+    assert rejected_keys(project) == [keys[1], keys[3], keys[5]]
+
+
+def test_the_texts_state_the_count() -> None:
+    from tether.gui.threshold_reject import confirm_text, count_text, score_histogram
+
+    assert count_text(1, 0.25, "m1") == "1 undecided molecule of movie m1 score below 0.25."
+    assert confirm_text(3, 0.25, "m1").startswith(
+        "Reject 3 undecided molecules of movie m1 whose ranker score is below 0.25?"
+    )
+    counts, edges = score_histogram([0.0, 0.04, 0.5, 1.0, float("nan")], n_bins=4)
+    assert counts == [2, 0, 1, 1] and edges == [0.0, 0.25, 0.5, 0.75, 1.0]
+
+
+# --- the window -----------------------------------------------------------------------------
+
+
+@pytest.fixture
+def shell(qapp, qtbot):
+    from pyqtgraph.Qt import QtCore
+
+    from tether.gui.shell import TetherShell
+
+    qapp.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
+    s = TetherShell()
+    qtbot.addWidget(s.window)
+    yield s
+    s.close()
+
+
+@pytest.fixture
+def answer(monkeypatch):
+    """Answer the confirmation with ``answer["button"]`` and keep each question asked."""
+    from pyqtgraph.Qt import QtWidgets
+
+    state = {"button": QtWidgets.QMessageBox.StandardButton.Yes, "asked": []}
+
+    def question(_parent, _title, text, *_args):
+        state["asked"].append(text)
+        return state["button"]
+
+    monkeypatch.setattr(QtWidgets.QMessageBox, "question", staticmethod(question))
+    return state
+
+
+def _open(qtbot, shell, path) -> None:
+    assert shell.load_project(path) is not None
+    qtbot.waitUntil(lambda: not shell.ranker_busy, timeout=20000)
+    assert shell._presort_fit is not None
+
+
+def _select_movie(shell, movie: str) -> None:
+    states = shell.molecule_view.states
+    shell.molecule_list.setCurrentRow(next(i for i, s in enumerate(states) if s.movie_id == movie))
+
+
+def _expected(shell, movie: str, threshold: float) -> list[str]:
+    """The undecided keys of ``movie`` whose score is below ``threshold``, lowest first."""
+    scores = shell._presort_fit.score_by_row
+    rows = [
+        (scores[s.row], s.row, s.molecule_key)
+        for s in shell.molecule_view.states
+        if s.movie_id == movie and s.curation == "undecided" and scores.get(s.row, 1.0) < threshold
+    ]
+    return [key for _, _, key in sorted(rows)]
+
+
+def _threshold_for(shell, movie: str, n: int) -> float:
+    """A threshold just above the ``n``-th lowest undecided score of ``movie``."""
+    scores = sorted(
+        shell._presort_fit.score_by_row[s.row]
+        for s in shell.molecule_view.states
+        if s.movie_id == movie and s.curation == "undecided"
+    )
+    return round(min(scores[n - 1] + 0.005, 1.0), 2)
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_nothing_is_rejected_without_a_confirmed_action(qtbot, shell, tmp_path, answer) -> None:
+    from pyqtgraph.Qt import QtWidgets
+
+    project, keys = ranked_store(tmp_path, movies=2)
+    n_labels = len(_labels(project.path))
+    _open(qtbot, shell, project.path)
+    assert len(_labels(project.path)) == n_labels  # the fit and the sort write nothing
+    _select_movie(shell, "mov-1")
+    dialog = shell.show_threshold_reject()
+    assert dialog is not None and dialog.dialog.isVisible()
+    assert dialog.threshold == 0.0 and dialog.candidates() == ()
+    assert not dialog.reject_button.isEnabled()
+    dialog.set_threshold(1.0)
+    assert len(_labels(project.path)) == n_labels  # the dialog writes nothing
+    answer["button"] = QtWidgets.QMessageBox.StandardButton.Cancel
+    n = len(dialog.candidates())
+    assert n > 0
+    dialog.reject_button.click()
+    assert answer["asked"] and answer["asked"][0].startswith(f"Reject {n} undecided molecules")
+    assert len(_labels(project.path)) == n_labels  # cancelled: nothing written
+    assert shell.status_message == "Threshold-reject cancelled: nothing written"
+    assert shell.undo_stack.undo_count == 0
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_the_confirmed_count_is_the_count_written_and_decided_ones_stay(
+    qtbot, shell, tmp_path, answer
+) -> None:
+    project, keys = ranked_store(tmp_path, movies=2)
+    _open(qtbot, shell, project.path)
+    _select_movie(shell, "mov-2")
+    from tether.project.labels import curation_labels
+
+    decided = {k: v for k, v in curation_labels(project.path).items() if v != 0}
+    threshold = _threshold_for(shell, "mov-2", 2)
+    expected = _expected(shell, "mov-2", threshold)
+    assert len(expected) >= 2
+
+    dialog = shell.show_threshold_reject()
+    dialog.set_threshold(threshold)
+    assert [c.molecule_key for c in dialog.candidates()] == expected
+    assert dialog.count_label.text() == (
+        f"{len(expected)} undecided molecules of movie mov-2 score below {threshold:.2f}."
+    )
+    assert dialog.candidate_list.count() == len(expected)
+    assert dialog.reject_button.text() == f"Reject {len(expected)}…"
+    # The line on the histogram follows the box.
+    assert dialog.threshold_line.value() == pytest.approx(threshold)
+    assert sum(dialog.histogram.opts["height"]) == sum(
+        1 for s in shell.molecule_view.states if s.movie_id == "mov-2"
+    )
+
+    n_labels, n_log = len(_labels(project.path)), len(_reject_log(project.path))
+    dialog.reject_button.click()
+    assert shell.threshold_reject_dialog is None
+    assert answer["asked"][0].startswith(f"Reject {len(expected)} undecided molecules of movie")
+    labels, log = _labels(project.path), _reject_log(project.path)
+    assert len(labels) - n_labels == len(expected)  # the confirmed count
+    assert [_text(r["molecule_key"]) for r in labels[n_labels:]] == expected
+    new = log[n_log:]
+    assert [_text(r["reason"]) for r in new] == ["threshold"] * len(expected)
+    assert all(r["value"] == pytest.approx(threshold) for r in new)
+    assert all(_text(r["note"]).startswith("ranker fitted when the project opened") for r in new)
+    # A decided molecule never changes; the other movie is not touched.
+    now = curation_labels(project.path)
+    assert all(now[k] == v for k, v in decided.items())
+    for state in shell.molecule_view.states:
+        if state.molecule_key in expected:
+            assert state.curation == "rejected"
+    assert shell.status_message.startswith(
+        f"Threshold-rejected {len(expected)} undecided molecules of movie mov-2"
+    )
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_one_undo_restores_every_molecule_and_the_log_keeps_both(
+    qtbot, shell, tmp_path, answer
+) -> None:
+    from tether.project.labels import curation_labels
+
+    project, keys = ranked_store(tmp_path, movies=1)
+    _open(qtbot, shell, project.path)
+    threshold = _threshold_for(shell, "mov-1", 3)
+    expected = _expected(shell, "mov-1", threshold)
+    before = curation_labels(project.path)
+    n_labels, n_log = len(_labels(project.path)), len(_reject_log(project.path))
+    assert shell.threshold_reject(threshold) == len(expected)
+    n = len(expected)
+    assert shell.undo_stack.undo_count == 1  # one step for all of them
+    assert shell.undo_action.text() == f"&Undo threshold-reject of {n} molecules"
+
+    assert shell.undo()
+    assert curation_labels(project.path) == before
+    labels, log = _labels(project.path), _reject_log(project.path)
+    # Both events stay: n rejects, then n restores, appended.
+    assert len(labels) - n_labels == 2 * n
+    assert [_text(r["event"]) for r in log[n_log:]] == ["reject"] * n + ["restore"] * n
+    assert all(
+        s.curation == "undecided" for s in shell.molecule_view.states if s.molecule_key in expected
+    )
+
+    assert shell.redo()
+    log = _reject_log(project.path)
+    assert all(curation_labels(project.path)[k] == -1 for k in expected)
+    assert [_text(r["reason"]) for r in log[-n:]] == ["threshold"] * n
+    assert all(r["value"] == pytest.approx(threshold) for r in log[-n:])
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_an_edit_of_one_molecule_after_it_drops_the_step(qtbot, shell, tmp_path, answer) -> None:
+    project, keys = ranked_store(tmp_path, movies=1)
+    _open(qtbot, shell, project.path)
+    threshold = _threshold_for(shell, "mov-1", 2)
+    expected = _expected(shell, "mov-1", threshold)
+    shell.threshold_reject(threshold)
+    project_handle = shell._curation_project
+    project_handle.unreject(expected[0])  # an edit the undo list does not hold
+    assert not shell.undo()
+    assert "no longer on the lists" in shell.status_message
+    assert shell.undo_stack.undo_count == 0
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_no_scores_means_no_threshold_reject(qtbot, shell, tmp_path) -> None:
+    project, _ = ranked_store(tmp_path, movies=1, features=False)
+    assert shell.load_project(project.path) is not None
+    qtbot.waitUntil(lambda: not shell.ranker_busy, timeout=20000)
+    assert not shell.threshold_reject_button.isEnabled()
+    assert "ranker has no scores" in shell.threshold_reject_button.toolTip()
+    assert shell.show_threshold_reject() is None
+    assert shell.threshold_reject(0.9) == 0
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_the_rejected_bin_states_its_count_and_un_rejects_in_one_click(
+    qtbot, shell, tmp_path, answer
+) -> None:
+    from tether.gui.molecule_list import rejected_bin_text
+
+    project, _ = ranked_store(tmp_path, movies=1)
+    _open(qtbot, shell, project.path)
+    view = shell.molecule_view
+    box = view.filter_box
+    assert box.itemText(box.findData("rejected")) == rejected_bin_text(3) == "Rejected bin (3)"
+    n = shell.threshold_reject(_threshold_for(shell, "mov-1", 2))
+    assert n >= 2
+    assert box.itemText(box.findData("rejected")) == f"Rejected bin ({3 + n})"
+    view.set_filter("rejected")
+    shown = [i for i in range(shell.molecule_list.count()) if view.shown(i)]
+    assert len(shown) == 3 + n
+    shell.molecule_list.setCurrentRow(shown[0])
+    shell.unreject_button.click()
+    assert box.itemText(box.findData("rejected")) == f"Rejected bin ({2 + n})"
+    assert sum(1 for i in range(shell.molecule_list.count()) if view.shown(i)) == 2 + n
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_exclude_rejected_is_on_and_decides_the_project_fit(
+    qtbot, shell, tmp_path, monkeypatch
+) -> None:
+    from tether.gui.idealize_project import ProjectFit
+
+    project, keys = ranked_store(tmp_path, movies=1)
+    _open(qtbot, shell, project.path)
+    box = shell.exclude_rejected_box
+    assert box.isChecked() and shell.exclude_rejected and box.isVisibleTo(shell.window)
+    started = []
+    monkeypatch.setattr(
+        shell._tasks, "start", lambda _fn, fit, **_kw: started.append(fit) or object()
+    )
+    labels = len(_labels(project.path))
+    states = shell.molecule_view.states
+
+    dialog = shell.show_idealize_dialog()
+    assert dialog.rejected == "Rejected molecules are left out (Exclude rejected is on)."
+    assert dialog.choice().include_rejected is False
+    box.setChecked(False)  # while the dialog is open, it follows the box
+    assert not shell.exclude_rejected
+    assert dialog.rejected == "Rejected molecules are fitted too (Exclude rejected is off)."
+    assert dialog.choice().include_rejected is True
+    dialog.dialog.reject()
+
+    assert shell.idealize_project(ProjectFit())
+    assert started[-1].include_rejected is True
+    box.setChecked(True)
+    assert shell.idealize_project(ProjectFit(include_rejected=True))
+    assert started[-1].include_rejected is False  # the box decides, not the caller
+    assert shell.idealize_project(ProjectFit(stale_only=True))
+    assert started[-1].include_rejected is False  # a refit keeps its stored settings
+    # Nothing else changes: no label, no list row, no filter.
+    assert len(_labels(project.path)) == labels
+    assert shell.molecule_view.states == states
+    assert shell.molecule_view.filter_key == "all"
+
+
+def test_a_fit_with_rejected_molecules_takes_them_too(tmp_path, monkeypatch) -> None:
+    from tether.gui.idealize_project import ProjectFit, fit_project
+    from tether.services import idealize as service
+
+    project, keys = ranked_store(tmp_path, movies=1)
+    seen = {}
+
+    def run_held(request, _project, *, molecule_keys, **_kwargs):
+        seen["keys"], seen["include_rejected"] = list(molecule_keys), request.include_rejected
+        return service.IdealizeResult(project=project.path)
+
+    monkeypatch.setattr(service, "run_held", run_held)
+    fit_project(project, ProjectFit(nstates=2))
+    assert seen == {"keys": [keys[0], keys[2], keys[4]], "include_rejected": False}
+    fit_project(project, ProjectFit(nstates=2, include_rejected=True))
+    assert seen == {
+        "keys": [keys[0], keys[2], keys[4], keys[1], keys[3], keys[5]],
+        "include_rejected": True,
+    }

@@ -67,6 +67,8 @@ It needs no write access to `bioedca/tether`.
 
 ::: tether.services.ranking
 
+::: tether.services.ranking_reject
+
 ::: tether.services.recipe
 
 ::: tether.services.reconcile

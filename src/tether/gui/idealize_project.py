@@ -19,7 +19,9 @@ The window runs it on its background-task service (#343), with progress and **Ca
 * [`outcome_message`][] — the status line after the fit.
 
 The molecules of a fit are the **accepted** molecules (``curation_label`` > 0), or those of
-one condition when the project holds several. The model is stored under the name of its
+one condition when the project holds several. While the **Exclude rejected** box of the
+Molecules panel is off (#643, PRD §7.5), the rejected molecules join them; it is on by
+default, and the dialog states which. The model is stored under the name of its
 method (``vbconhmm`` or ``ebhmm``) and replaces a model of that name. "Refit stale only" calls
 [`reidealize`][tether.project.idealize.reidealize] for the model of the chosen method when a
 molecule of it is stale, with the settings the model stored. Like the other ``tether.gui``
@@ -29,6 +31,7 @@ here needs no Qt.
 
 from __future__ import annotations
 
+import dataclasses
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -52,6 +55,7 @@ __all__ = [
     "fit_refusal",
     "outcome_message",
     "read_fit_facts",
+    "rejected_note",
     "stored_model",
 ]
 
@@ -76,14 +80,17 @@ class ProjectFit:
 
     ``nstates=None`` selects the state count by maximum ELBO over the default grid.
     ``condition=None`` fits the accepted molecules of every condition. With
-    ``stale_only`` the fit refits the stored model of ``method`` with the settings it
-    stored, so ``nstates`` and ``condition`` are not used.
+    ``include_rejected`` the rejected molecules (of the condition) are fitted too: the
+    **Exclude rejected** box is off (#643). With ``stale_only`` the fit refits the stored
+    model of ``method`` with the settings it stored, so ``nstates``, ``condition`` and
+    ``include_rejected`` are not used.
     """
 
     method: str = IDEALIZE_METHODS[0]
     nstates: int | None = None
     condition: str | None = None
     stale_only: bool = False
+    include_rejected: bool = False
 
     def __post_init__(self) -> None:
         """Refuse a method the command does not offer, and a state count below 1."""
@@ -93,6 +100,13 @@ class ProjectFit:
             )
         if self.nstates is not None and self.nstates < 1:
             raise ValueError(f"nstates must be 1 or more, got {self.nstates}")
+
+
+def rejected_note(exclude_rejected: bool) -> str:
+    """Return the dialog's line on the rejected molecules, from **Exclude rejected** (#643)."""
+    if exclude_rejected:
+        return "Rejected molecules are left out (Exclude rejected is on)."
+    return "Rejected molecules are fitted too (Exclude rejected is off)."
 
 
 def fit_refusal(fit: ProjectFit, facts: FitFacts) -> str | None:
@@ -156,6 +170,12 @@ def fit_project(
         if not keys:
             where = "" if fit.condition is None else f" in condition {fit.condition}"
             raise ValueError(f"no molecule is accepted{where}; accept molecules first")
+        if fit.include_rejected:
+            # The Exclude rejected box is off (#643): the rejected molecules join the fit.
+            from tether.services.ranking_reject import rejected_keys
+
+            request = dataclasses.replace(request, include_rejected=True)
+            keys = list(dict.fromkeys([*keys, *rejected_keys(project, fit.condition)]))
     checkpoint()
     result = service.run_held(
         request,
@@ -206,10 +226,17 @@ class IdealizeProjectDialog:
     so a missing sidecar is named, with its remedy, before anything starts.
     """
 
-    def __init__(self, facts: FitFacts, *, parent: QtWidgets.QWidget | None = None) -> None:
+    def __init__(
+        self,
+        facts: FitFacts,
+        *,
+        exclude_rejected: bool = True,
+        parent: QtWidgets.QWidget | None = None,
+    ) -> None:
         from pyqtgraph.Qt import QtWidgets
 
         self._facts = facts
+        self._exclude_rejected = exclude_rejected
         dialog = QtWidgets.QDialog(parent)
         dialog.setWindowTitle("Idealize project")
         self._dialog = dialog
@@ -237,6 +264,10 @@ class IdealizeProjectDialog:
             count = facts.accepted.get(condition, 0)
             self._molecules.addItem(f"Accepted in condition {condition} ({count})", condition)
         form.addRow("Molecules", self._molecules)
+        self._rejected_note = QtWidgets.QLabel(rejected_note(exclude_rejected))
+        self._rejected_note.setWordWrap(True)
+        self._rejected_note.setObjectName("idealize-project-rejected")
+        form.addRow("", self._rejected_note)
 
         self._stale_only = QtWidgets.QCheckBox("Refit stale only")
         self._stale_only.setToolTip(
@@ -290,6 +321,16 @@ class IdealizeProjectDialog:
         """Why the choice cannot start, or ``""`` when it can."""
         return self._reason.text()
 
+    def set_exclude_rejected(self, exclude: bool) -> None:
+        """Follow the **Exclude rejected** box of the window while the dialog is open (#643)."""
+        self._exclude_rejected = bool(exclude)
+        self._rejected_note.setText(rejected_note(self._exclude_rejected))
+
+    @property
+    def rejected(self) -> str:
+        """Whether the fit leaves the rejected molecules out, as the dialog states it (#643)."""
+        return self._rejected_note.text()
+
     @property
     def replaces(self) -> str:
         """The note that the fit replaces a stored model, or ``""``."""
@@ -316,6 +357,7 @@ class IdealizeProjectDialog:
             nstates=None if stale_only or self._auto.isChecked() else self._nstates.value(),
             condition=None if stale_only else self._molecules.currentData(),
             stale_only=stale_only,
+            include_rejected=not stale_only and not self._exclude_rejected,
         )
 
     def _sync(self, *_args: object) -> None:
