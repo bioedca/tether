@@ -26,6 +26,7 @@ import numpy as np  # noqa: E402
 
 from _analysis_store import build_store_with_channels  # noqa: E402
 from test_correction_versions import A, B, _conditions  # noqa: E402
+from test_leakage_factors import _store  # noqa: E402, PLC2701
 from test_project_gamma import _gamma_store  # noqa: E402
 from tether import cli  # noqa: E402
 from tether.cli_correct import EXIT_TOTAL_FAILURE, EXIT_WITHHELD  # noqa: E402
@@ -157,6 +158,8 @@ def test_a_total_failure_exits_with_its_own_code_and_names_the_recovery(tmp_path
     assert "a factor was withheld, so those molecules stay at apparent E" in err
     assert "Load a donor-only sample, or enter a manual α and γ with their source" in err
     assert "tether correct override PROJECT CONDITION --gamma G --alpha A --source TEXT" in err
+    assert _main("correct", "show", path) == 0
+    assert "\n  corrections unavailable for: cond-" in capsys.readouterr().out
     # Apparent E by choice is no failure.
     assert _main("correct", "run", path, "--apparent-e-only") == 0
 
@@ -402,3 +405,133 @@ def test_the_lock_is_released_after_each_form(tmp_path) -> None:
     assert _main("correct", "run", path) == 0
     assert not os.path.exists(f"{path}.lock")
     assert lock.read_lock(path) is None
+
+
+# --- the refusals and failures of each form ---------------------------------------------------
+
+
+def _fail(*_args, **_kwargs):
+    raise ValueError("the store refused the write")
+
+
+def test_a_project_that_cannot_be_opened_is_refused(tmp_path, capsys) -> None:
+    assert _main("correct", "run", tmp_path / "missing.tether") == 2
+    assert "tether correct run: cannot open" in capsys.readouterr().err
+
+
+def test_an_action_needs_the_name_of_a_person(tmp_path, capsys) -> None:
+    path = _gamma_review(tmp_path)
+    before = _digest(path)
+    assert _main("correct", "approve", path, "--by", " ") == 2
+    assert "the action needs the name of the person" in capsys.readouterr().err
+    assert _digest(path) == before
+
+
+def test_a_failed_pass_exits_1_and_releases_the_lock(tmp_path, capsys, monkeypatch) -> None:
+    path = _gamma_review(tmp_path)
+    monkeypatch.setattr("tether.services.corrections.run_correction_pass", _fail)
+    assert _main("correct", "run", path) == 1
+    assert "tether correct run: the store refused the write" in capsys.readouterr().err
+    assert lock.read_lock(path) is None
+    assert _main("correct", "run", "--dry-run", path) == 1
+    assert "tether correct run: the dry run failed: the store refused" in capsys.readouterr().err
+
+
+def test_a_dry_run_is_refused_as_the_run_is(tmp_path, capsys) -> None:
+    path = _factors(tmp_path, alpha=[0.1] * 2, gamma=[1.1] * 2)
+    with h5py.File(path, "r+") as f:  # no factor record yet: APPARENT_REVIEW
+        del f["settings"]["leakage"], f["settings"]["gamma"]
+    assert _main("correct", "run", "--dry-run", path) == 2
+    assert "the correction pass is not available" in capsys.readouterr().err
+
+
+def test_the_report_form_refuses_what_is_not_a_report(tmp_path, capsys) -> None:
+    path = _gamma_review(tmp_path)
+    with pytest.raises(cc.RequestRefused, match="unknown report 'nope'"):
+        cc.run_report(cc.CorrectReportRequest(project=str(path), kind="nope"))
+    assert _main("correct", "report", path, "gamma", "-o", tmp_path / "r.txt") == 2
+    assert "a report is a .json file" in capsys.readouterr().err
+    assert not (tmp_path / "r.txt").exists()
+
+
+def test_a_report_that_cannot_be_written_fails(tmp_path, capsys, monkeypatch) -> None:
+    path = _gamma_review(tmp_path)
+    bt = ("correct", "bleedthrough", path, A, "--alpha", "0.1", "--source", "donor-only-sample")
+    assert _main(*bt, "--reference", REF) == 0
+    capsys.readouterr()
+
+    def no_space(*_args, **_kwargs):
+        raise OSError("no space left on device")
+
+    monkeypatch.setattr("tether.services.correction_evidence.write_report", no_space)
+    assert _main("correct", "report", path, "gamma") == 1
+    assert "the gamma report could not be written: no space left" in capsys.readouterr().err
+    assert _main("correct", "approve", path) == 1
+    assert "the gamma report could not be written" in capsys.readouterr().err
+    assert correction_state_name(path) == "GAMMA_REVIEW"
+
+
+def test_a_failed_approval_removes_only_the_report_it_wrote(tmp_path, capsys, monkeypatch) -> None:
+    path = _gamma_review(tmp_path)
+    bt = ("correct", "bleedthrough", path, A, "--alpha", "0.1", "--source", "donor-only-sample")
+    assert _main(*bt, "--reference", REF) == 0
+    given = tmp_path / "gamma.json"
+    assert _main("correct", "report", path, "gamma", "-o", given) == 0
+    kept = sorted((tmp_path / "p-reports").iterdir())
+    monkeypatch.setattr("tether.services.correction_versions.approve_corrections", _fail)
+    capsys.readouterr()
+
+    assert _main("correct", "approve", path) == 1
+    assert "tether correct approve: the store refused the write" in capsys.readouterr().err
+    assert sorted((tmp_path / "p-reports").iterdir()) == kept
+    assert _main("correct", "approve", path, "--report", given) == 1
+    assert given.exists() and given.with_suffix(".png").exists()
+
+
+def test_a_factor_stored_with_no_confirmation_writes_no_report(tmp_path, capsys) -> None:
+    path = tmp_path / "p.tether"
+    _store(path, [A, B])  # APPARENT_REVIEW: a factor may wait there unconfirmed
+    bt = ("correct", "bleedthrough", path, A, "--alpha", "0.11", "--source", "literature")
+    assert _main(*bt, "--no-confirm") == 0
+    out = capsys.readouterr().out
+    assert "α 0.11, literature, not confirmed" in out
+    assert "evidence:" not in out
+    assert "still missing: cond-a, cond-b" in out
+    assert not (tmp_path / "p-reports").exists()
+
+
+def test_a_confirmation_records_the_report_it_is_given(tmp_path, capsys) -> None:
+    path = _gamma_review(tmp_path)
+    given = tmp_path / "bt.json"
+    assert _main("correct", "report", path, "bleedthrough", "-o", given) == 0
+    bt = ("correct", "bleedthrough", path, A, "--alpha", "0.1", "--source", "donor-only-sample")
+    capsys.readouterr()
+    assert _main(*bt, "--reference", REF, "--report", given, "--by", "tester") == 0
+    assert f"evidence: {given}" in capsys.readouterr().out
+    assert not (tmp_path / "p-reports").exists()
+
+
+def test_a_contributor_already_included_or_excluded_by_the_gate_is_refused(
+    tmp_path, capsys, monkeypatch
+) -> None:
+    path = _gamma_review(tmp_path)
+    key = gamma_evidence(path).contributors[0].molecule_key
+    assert _main("correct", "contributor", path, key, "--include") == 2
+    assert "the contributor cannot be included: the contributor is included" in (
+        capsys.readouterr().err
+    )
+    assert _main("correct", "contributor", path, "no-such-key", "--include") == 2
+    assert "'no-such-key' is not a row of the γ evidence table" in capsys.readouterr().err
+
+    from types import SimpleNamespace  # noqa: PLC0415
+
+    gated = SimpleNamespace(
+        molecule_key="k", included=False, decided_by="estimator", reason="ratio out of range"
+    )
+    monkeypatch.setattr(
+        "tether.services.correction_evidence.gamma_evidence",
+        lambda _path: SimpleNamespace(contributors=[gated]),
+    )
+    assert cc.contributor_refusal(path, "k", include=True) == (
+        "the estimator's gate excludes it (ratio out of range)"
+    )
