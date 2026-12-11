@@ -181,3 +181,107 @@ def test_model_scores_and_the_combined_fit(tmp_path) -> None:
 def test_the_default_model_path_is_beside_the_project(tmp_path, condition, name) -> None:
     path = ranking.default_model_path(tmp_path / "p.tether", condition)
     assert path == tmp_path.absolute() / name
+
+
+# --- 7. the refusals of a session say why --------------------------------------------------
+
+
+def _saved_model(project, path: Path):
+    from tether.project.condition_model import train_condition_model
+    from tether.project.model_artifact import model_writer
+
+    with model_writer(path) as writer:
+        writer.save(train_condition_model(project.path, condition_id=_condition(project.path)))
+
+
+def test_a_read_only_session_loads_and_cannot_save(tmp_path) -> None:
+    project, _ = ranked_store(tmp_path)
+    path = tmp_path / "m.tethermodel"
+    _saved_model(project, path)
+    session = ranking.ModelSession.open(
+        _condition(project.path), path, writable=False, read_only_reason="opened for browsing"
+    )
+    assert session.model is not None and not session.owner
+    assert session.unavailable == "opened for browsing"
+    assert "Retrain unavailable: opened for browsing." in session.summary()
+    read = ranking.read_retrain(session, project, video_id=None)
+    assert read.reason == "opened for browsing"
+    with pytest.raises(ValueError, match="no model is loaded"):
+        ranking.remember_model(
+            ranking.ModelSession("c", tmp_path / "none", writable=False, read_only_reason=None),
+            project,
+        )
+
+
+def test_a_lock_that_cannot_be_taken_or_kept_says_why(tmp_path, monkeypatch) -> None:
+    from tether.project import lock, model_artifact
+
+    project, _ = ranked_store(tmp_path)
+    path = tmp_path / "m.tethermodel"
+    _saved_model(project, path)
+    cid = _condition(project.path)
+
+    def refused(*args, **kwargs):
+        raise OSError("read-only share")
+
+    monkeypatch.setattr(model_artifact, "model_writer", refused)
+    session = ranking.ModelSession.open(cid, path)
+    assert "cannot be taken: read-only share" in session.unavailable
+    assert session.model is not None  # loaded without the lock
+    monkeypatch.undo()
+
+    session = ranking.ModelSession.open(cid, path)
+    try:
+        assert session.owner
+
+        def lost(*args, **kwargs):
+            raise lock.LockedError(None, path=path)
+
+        monkeypatch.setattr(lock, "refresh", lost)
+        session.refresh()
+        assert not session.owner and "the model's lock was lost" in session.unavailable
+    finally:
+        session.close()
+    corrupt = lock.LockedError(None, corrupt=True)
+    assert ranking._owner_text(corrupt) == "another session holds the model's lock"
+
+
+def test_a_file_changed_since_the_open_is_not_retrained(tmp_path) -> None:
+    from tether.ml.persistence import save_model
+    from tether.project.condition_model import train_condition_model
+
+    project, _ = ranked_store(tmp_path)
+    cid = _condition(project.path)
+    path = tmp_path / "m.tethermodel"
+    _saved_model(project, path)
+    session = ranking.ModelSession.open(cid, path)
+    try:
+        save_model(train_condition_model(project.path, condition_id=cid), path)  # no lock
+        read = ranking.read_retrain(session, _held(project), video_id=None)
+    finally:
+        session.close()
+        project.release_lock()
+    assert read.training is None and "changed after this writer opened it" in read.reason
+
+
+def test_a_project_with_no_features_is_not_retrained(tmp_path) -> None:
+    project, _ = ranked_store(tmp_path, features=False)
+    cid = _condition(project.path)
+    session = ranking.ModelSession.open(cid, tmp_path / "m.tethermodel")
+    try:
+        read = ranking.read_retrain(session, _held(project), video_id=None)
+    finally:
+        session.close()
+        project.release_lock()
+    assert read.training is None and read.reason
+
+
+def test_a_folder_is_not_a_model_file_and_bad_references_are_skipped(tmp_path) -> None:
+    folder = tmp_path / "c.tethermodel"
+    folder.mkdir()
+    session = ranking.ModelSession.open("c", folder)
+    assert session.model is None and "is not a file" in session.problem
+    not_a_project = tmp_path / "p.tether"
+    not_a_project.write_bytes(b"not hdf5")
+    sessions = ranking.open_model_sessions(not_a_project, ["c"], writable=False)
+    assert sessions["c"].path == folder and sessions["c"].model is None
