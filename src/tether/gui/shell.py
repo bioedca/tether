@@ -3119,7 +3119,8 @@ class TetherShell:
         if not self._similar_away:
             # A search from the list keeps this place; one from a result keeps the first.
             self._similar_return = (store_row, self._molecule_view.filter_key)
-        return self._run_similar(path, store_row, scope, self._row_name(row, trace))
+        # The list names an unnamed trace by its /molecules row (_apply_list_order).
+        return self._run_similar(path, store_row, scope, self._row_name(store_row, trace))
 
     def _run_similar(self, path: Path, store_row: int, scope: str, name: str) -> Any:
         """Rank the molecules like ``store_row``'s in ``scope`` and show them in the dock."""
@@ -3171,6 +3172,8 @@ class TetherShell:
         # back; a title-bar close would skip that.
         features = QtWidgets.QDockWidget.DockWidgetFeature
         self._similar_dock.setFeatures(features.DockWidgetMovable | features.DockWidgetFloatable)
+        # Floated, the dock is its own window; the curation keys still act there.
+        self._event_filter.add_scope_widget(self._similar_dock)
 
     def _rerun_similar(self, scope: str) -> None:
         """Search again from the same molecule, in ``scope`` (the dock's scope box).
@@ -3192,7 +3195,7 @@ class TetherShell:
         if list_row < 0:
             return f"mol-{store_row}", "not in the list", ""
         state = self._molecule_view.state(list_row)
-        name = self._row_name(list_row, self._traces[list_row])
+        name = self._row_name(store_row, self._traces[list_row])
         if state is None:
             return name, "", ""
         return name, STATE_TEXT[state.curation], state.category
@@ -3397,7 +3400,7 @@ class TetherShell:
                 break
             done += 1
             list_row = self._list_row(hit.row)
-            target = self._row_name(list_row, self._traces[list_row])
+            target = self._row_name(hit.row, self._traces[list_row])
             self._record_undo(
                 CATEGORY,
                 key,
@@ -5324,6 +5327,7 @@ class TetherShell:
         ):
             widget = getattr(self, widget_attr)
             if widget is not None:
+                self._event_filter.remove_scope_widget(widget)
                 self._detach_section_dock(widget)
             dock = getattr(self, dock_attr)
             if dock is not None:

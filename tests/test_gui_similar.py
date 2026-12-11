@@ -96,7 +96,6 @@ def test_the_f_key_lists_similar_molecules_for_the_selected_molecule(
     _open(qtbot, shell, project.path)
     shell.molecule_list.setCurrentRow(2)
     store_row = shell.list_store_rows[2]
-    reference = shell._traces[2]
     _press(qtbot, shell, QtCore.Qt.Key.Key_F)
 
     result = shell.similar_result
@@ -112,13 +111,16 @@ def test_the_f_key_lists_similar_molecules_for_the_selected_molecule(
     panel = shell.similar_panel
     rows = panel.rows()
     assert len(rows) == len(expected)
-    names = {t.molecule_key: shell._row_name(i, t) for i, t in enumerate(shell._traces)}
+    # Each result has the name its row shows in the list, which names an unnamed trace by
+    # its /molecules row, not by its place in the ranker's order.
+    listed = [shell.molecule_list.item(i).text().split(" · ")[0] for i in range(len(shell._traces))]
+    assert shell.list_store_rows != tuple(sorted(shell.list_store_rows))  # the ranker reordered
     for cells, hit, n in zip(rows, result.results, expected, strict=True):
-        assert cells[0] == names[hit.molecule_key]
+        assert cells[0] == listed[shell._list_row(hit.row)]
         assert cells[1] == f"{n.distance:.3f}"
         assert cells[2] in {"Accepted", "Rejected", "Undecided"}
     assert panel.scope == "movie"
-    assert panel.header.startswith(f"Traces like {reference.name or 'mol-2'} in its movie")
+    assert panel.header.startswith(f"Traces like {listed[2]} in its movie")
     assert "Mean apparent E" in panel.header  # the features of the distance are named
     assert shell.molecule_list.currentRow() == 2  # the search moves nothing
 
@@ -229,6 +231,32 @@ def test_closing_the_search_gives_the_list_its_place_and_filter_back(
     assert shell.list_store_rows == order
     assert shell.similar_result is None
     assert shell._similar_dock.isHidden()
+
+
+def test_the_curation_keys_act_from_a_floating_dock(qtbot, shell, tmp_path) -> None:
+    from pyqtgraph.Qt import QtCore, QtGui
+
+    from tether.services.curation import curation_snapshot
+
+    project, _ = _store(tmp_path)
+    _open(qtbot, shell, project.path)
+    shell.molecule_list.setCurrentRow(0)
+    shell.find_similar()
+    hit = shell.similar_result.results[0]
+    shell.open_similar(0)
+    dock = shell._similar_dock
+    space = QtGui.QKeyEvent(
+        QtCore.QEvent.Type.KeyPress, QtCore.Qt.Key.Key_Space, QtCore.Qt.KeyboardModifier.NoModifier
+    )
+    dock.setFloating(True)
+    try:
+        assert dock.window() is dock  # floated: its own top-level window
+        table = shell.similar_panel.table
+        consumed = shell._event_filter.filter_event(table, space, focus_widget=table)
+    finally:
+        dock.setFloating(False)
+    assert consumed
+    assert curation_snapshot(project.path, hit.molecule_key).label > 0
 
 
 def test_a_search_from_a_result_keeps_the_first_place(qtbot, shell, tmp_path) -> None:
