@@ -10,8 +10,9 @@ colour alone: in a greyscale picture of the list the shape and the words still d
 
 A header above the list counts the accepted, rejected and undecided molecules, for the
 movie of the selected molecule and for the project. A filter selects which molecules the
-list shows: all, undecided, accepted, rejected, or the molecules of one category. The
-filter only hides rows; it never changes the stored order, which PRD §7.5 fixes.
+list shows: all, undecided, accepted, rejected, the molecules of one category, or the
+molecules that carry one tag (#634). The filter only hides rows; it never changes the
+stored order, which PRD §7.5 fixes.
 
 When the ranker has scored the molecules (#639), each row also shows its score, and the
 shell gives the rows in the ranker's order for the pass: [`MoleculeListView.populate`][]
@@ -48,6 +49,7 @@ __all__ = [
     "STATE_SHAPES",
     "STATE_TEXT",
     "STATE_TOKENS",
+    "TAG_FILTER_PREFIX",
     "MoleculeListView",
     "StateCounts",
     "count_states",
@@ -60,6 +62,8 @@ __all__ = [
 FILTER_ALL = "all"
 #: The prefix of a category filter's key: ``"category:<name>"``.
 CATEGORY_FILTER_PREFIX = "category:"
+#: The prefix of a tag filter's key: ``"tag:<tag>"`` shows the molecules that carry the tag.
+TAG_FILTER_PREFIX = "tag:"
 
 #: The words of each curation state, as the row and the header show them.
 STATE_TEXT = {ACCEPTED: "Accepted", REJECTED: "Rejected", UNDECIDED: "Undecided"}
@@ -114,6 +118,8 @@ def matches_filter(state: MoleculeState | None, key: str) -> bool:
         return False
     if key.startswith(CATEGORY_FILTER_PREFIX):
         return state.category == key[len(CATEGORY_FILTER_PREFIX) :]
+    if key.startswith(TAG_FILTER_PREFIX):
+        return key[len(TAG_FILTER_PREFIX) :] in state.tags
     return state.curation == key
 
 
@@ -204,7 +210,9 @@ class MoleculeListView:
         self._header.setTextFormat(QtCore.Qt.TextFormat.PlainText)
         self._filter_box = QtWidgets.QComboBox()
         self._filter_box.setAccessibleName("Show molecules")
-        self._filter_box.setToolTip("Show only the molecules in one state or one category")
+        self._filter_box.setToolTip(
+            "Show only the molecules in one state or one category, or that carry one tag"
+        )
         # A focused combo box keeps its own keys (Space opens it, the arrows change the
         # entry): the curation key filter exempts a widget with this property, as it
         # does the category field, so Space here never accepts a molecule.
@@ -229,7 +237,7 @@ class MoleculeListView:
 
     @property
     def filter_key(self) -> str:
-        """The key of the current filter: [`FILTER_ALL`][], a state, or a category filter."""
+        """The key of the current filter: [`FILTER_ALL`][], a state, a category or a tag filter."""
         return self._filter
 
     def filter_keys(self) -> list[str]:
@@ -290,7 +298,7 @@ class MoleculeListView:
             self._states[row] = replace(state, **changes)
             self._show_row(row)
             changed = True
-        if changed and "category" in changes:
+        if changed and ("category" in changes or "tags" in changes):
             self._sync_filter_options()
 
     def replace_states(self, states: Sequence[MoleculeState | None]) -> None:
@@ -302,6 +310,7 @@ class MoleculeListView:
             if new == old:
                 continue
             changed_category |= (old and old.category) != (new and new.category)
+            changed_category |= (old.tags if old else ()) != (new.tags if new else ())
             self._states[row] = new
             self._show_row(row)
         if changed_category:
@@ -349,12 +358,17 @@ class MoleculeListView:
         self._filter_box.setCurrentIndex(index)
 
     def _sync_filter_options(self) -> None:
-        """Offer the state filters and one filter for each category the rows carry."""
+        """Offer the state filters, and one filter for each category and each tag of the rows."""
         categories = sorted({s.category for s in self._states if s is not None and s.category})
+        tags = sorted(
+            {t for s in self._states if s is not None for t in s.tags},
+            key=lambda t: (t.casefold(), t),
+        )
         options = [(FILTER_ALL, "All molecules")] + [
             (curation, STATE_TEXT[curation]) for curation in (UNDECIDED, ACCEPTED, REJECTED)
         ]
         options += [(f"{CATEGORY_FILTER_PREFIX}{c}", f"Category: {c}") for c in categories]
+        options += [(f"{TAG_FILTER_PREFIX}{t}", f"Tag: {t}") for t in tags]
         box = self._filter_box
         box.blockSignals(True)
         box.clear()
@@ -364,7 +378,7 @@ class MoleculeListView:
         box.setCurrentIndex(max(index, 0))
         box.blockSignals(False)
         if index < 0:
-            # The category of the filter is gone (its last molecule changed): show all.
+            # The category or tag of the filter is gone (its last molecule changed): show all.
             self._filter = FILTER_ALL
             self._apply_filter()
 

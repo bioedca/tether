@@ -18,6 +18,12 @@ per-condition **confirm / correct** prompt:
   takes the corrected [`ConditionKey`][tether.io.filename.ConditionKey] (built in the
   [`ConditionKeyEditor`][]) and **transactionally re-keys every affected molecule**
   via ``rekey_condition``, which stamps an audit entry.
+* **Free tags** — the selected condition's free tags (#634, PRD §7.6) are shown and
+  edited in a [`TagPanel`][tether.gui.tags.TagPanel] under the table: a click removes a
+  tag, ``Enter`` in the field adds one. The writes go through
+  [`add_condition_tag`][tether.services.curation.add_condition_tag] and
+  [`remove_condition_tag`][tether.services.curation.remove_condition_tag], each with a
+  ``/settings/tag_audit`` row; a refused tag (one with a comma) is reported in the dialog.
 * **Human-confirmed merge** — when the correction lands on a condition that already has
   members, the re-key would *merge* two conditions; the dialog first previews it
   ([`preview_rekey`][tether.project.conditions.preview_rekey]) and only proceeds if the injected
@@ -50,6 +56,7 @@ if TYPE_CHECKING:
 
     from pyqtgraph.Qt import QtWidgets
 
+    from tether.gui.tags import TagPanel
     from tether.io.filename import ConditionKey
     from tether.project.conditions import RekeyPreview, RekeyResult
     from tether.project.core import Project
@@ -223,7 +230,7 @@ class ConditionKeyEditor:
 class ConditionValidationDialog:
     """A per-condition confirm/correct prompt over `validate_conditions` (PRD §5.1)."""
 
-    _COLUMNS = ("Condition", "Molecules", "Status")
+    _COLUMNS = ("Condition", "Molecules", "Status", "Tags")
 
     def __init__(
         self,
@@ -250,6 +257,8 @@ class ConditionValidationDialog:
         self._labeler = labeler
         #: ``condition_id`` per table row, in row order (the table shows summaries).
         self._row_ids: list[str] = []
+        #: The tags of each ``/conditions`` row, by ``condition_id`` (#634).
+        self._condition_tags: dict[str, tuple[str, ...]] = {}
 
         self._dialog = QtWidgets.QDialog(parent)
         self._dialog.setWindowTitle("Validate conditions")
@@ -265,6 +274,22 @@ class ConditionValidationDialog:
         self._table.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectionBehavior.SelectRows)
         self._table.setSelectionMode(QtWidgets.QAbstractItemView.SelectionMode.SingleSelection)
         layout.addWidget(self._table)
+
+        # The free tags of the selected condition (#634).
+        from tether.gui.tags import TagPanel
+
+        self._tags = TagPanel(
+            title="Tags of the selected condition:",
+            nothing_text="Not available: select a condition with a condition row first.",
+        )
+        self._tags.connect_add(lambda tag: self._on_tag(tag, add=True))
+        self._tags.connect_remove(lambda tag: self._on_tag(tag, add=False))
+        self._tag_note = QtWidgets.QLabel("")
+        self._tag_note.setWordWrap(True)
+        self._tag_note.setAccessibleName("Result of the last tag edit")
+        layout.addWidget(self._tags.widget)
+        layout.addWidget(self._tag_note)
+        self._table.itemSelectionChanged.connect(self._show_selected_tags)
 
         buttons = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.StandardButton.Close)
         self._materialize_button = buttons.addButton(
@@ -291,6 +316,16 @@ class ConditionValidationDialog:
     def table(self) -> QtWidgets.QTableWidget:
         """The single-row-selection ``QTableWidget`` of Condition / Molecules / Status."""
         return self._table
+
+    @property
+    def tags(self) -> TagPanel:
+        """The row that shows and edits the free tags of the selected condition (#634)."""
+        return self._tags
+
+    @property
+    def tag_note(self) -> QtWidgets.QLabel:
+        """The line that says what the last tag edit did, or why it was refused."""
+        return self._tag_note
 
     def row_condition_ids(self) -> list[str]:
         """The ``condition_id`` shown on each table row, in row order."""
@@ -371,9 +406,13 @@ class ConditionValidationDialog:
         """Rebuild the table from the current referential-validation state."""
         from pyqtgraph.Qt import QtWidgets
 
+        from tether.services.curation import condition_tags
+
         report = self._project.validate_conditions()
         members = self._project.molecules_by_condition()
         keys = self._project.read_condition_keys()
+        self._condition_tags = condition_tags(self._project.path)
+        selected = self.selected_condition_id()
 
         self._row_ids = sorted(members)
         self._table.setRowCount(len(self._row_ids))
@@ -389,11 +428,76 @@ class ConditionValidationDialog:
             self._table.setItem(row, 0, QtWidgets.QTableWidgetItem(label))
             self._table.setItem(row, 1, QtWidgets.QTableWidgetItem(str(len(members[cid]))))
             self._table.setItem(row, 2, QtWidgets.QTableWidgetItem(status))
+            tags = ", ".join(self._condition_tags.get(cid, ()))
+            self._table.setItem(row, 3, QtWidgets.QTableWidgetItem(tags))
         self._table.resizeColumnsToContents()
+        if selected in self._row_ids:
+            self._table.selectRow(self._row_ids.index(selected))
+        self._tags.set_completions(
+            sorted({t for tags in self._condition_tags.values() for t in tags}, key=str.casefold)
+        )
+        self._show_selected_tags()
         self._header.setText(
             f"{len(self._row_ids)} referenced condition(s) · "
             f"{len(report.dangling)} dangling · {len(report.inconsistent)} inconsistent"
         )
+
+    def add_tag(self, condition_id: str, tag: str) -> bool:
+        """Add the free tag ``tag`` to ``condition_id``; return whether it was written (#634).
+
+        Writes through [`add_condition_tag`][tether.services.curation.add_condition_tag]
+        after the shell's writer guard. A refused tag raises
+        [`RequestRefused`][tether.services.RequestRefused] with nothing written; a
+        condition that carries the tag already writes nothing.
+        """
+        return self._write_tag(condition_id, tag, add=True)
+
+    def remove_tag(self, condition_id: str, tag: str) -> bool:
+        """Remove the free tag ``tag`` from ``condition_id``; as [`add_tag`][]."""
+        return self._write_tag(condition_id, tag, add=False)
+
+    def _write_tag(self, condition_id: str, tag: str, *, add: bool) -> bool:
+        from tether.services.curation import add_condition_tag, remove_condition_tag
+
+        if self._writer_guard is not None:
+            self._writer_guard()
+        write = add_condition_tag if add else remove_condition_tag
+        written = write(self._project, condition_id, tag, labeler=self._labeler)
+        self.refresh()
+        return written
+
+    def _on_tag(self, tag: str, *, add: bool) -> None:
+        """The tag row's slot: write the tag and say what happened, never let it escape."""
+        from tether.services import RequestRefused
+
+        condition_id = self.selected_condition_id()
+        if condition_id is None:
+            return
+        name = tag.strip()
+        try:
+            written = self._write_tag(condition_id, name, add=add)
+        except RequestRefused as exc:
+            self._tag_note.setText(f"Tag refused: {exc}")
+            return
+        except Exception as exc:  # noqa: BLE001 - keep the GUI alive, report the cause
+            self._report_error(exc)
+            return
+        if not written:
+            have = "carries" if add else "does not carry"
+            self._tag_note.setText(f"The condition {have} the tag {name!r} already.")
+        elif add:
+            self._tag_note.setText(f"Tag {name!r} added; click it to remove it.")
+        else:
+            self._tag_note.setText(f"Tag {name!r} removed.")
+
+    def _show_selected_tags(self) -> None:
+        """Show the tags of the selected condition; off for a condition with no row."""
+        condition_id = self.selected_condition_id()
+        tags = self._condition_tags.get(condition_id) if condition_id is not None else None
+        if tags is None:
+            self._tags.clear()
+        else:
+            self._tags.show_tags(tags)
 
     def _prompt_correction(self) -> RekeyResult | None:
         """Open the key editor for the selected row, then apply the correction."""

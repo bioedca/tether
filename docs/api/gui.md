@@ -95,6 +95,8 @@ It needs no write access to `bioedca/tether`.
 
 ::: tether.gui.start_page
 
+::: tether.gui.tags
+
 ::: tether.gui.task_service
 
 ::: tether.gui.tasks
