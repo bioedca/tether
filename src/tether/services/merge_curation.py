@@ -57,8 +57,13 @@ __all__ = [
 #: The top-level groups a personal copy does not take from the locked project.
 _NOT_COPIED = frozenset({"labels", "models"})
 #: Members of the copied groups that the copy does not take: the split already holds the
-#: ``/molecules`` rows, and a takeover of the locked project's lock is not this file's.
-_MEMBERS_NOT_COPIED = {"molecules": frozenset({"table"}), "settings": frozenset({"lock_takeovers"})}
+#: ``/molecules`` rows, a takeover of the locked project's lock is not this file's, and the
+#: reviews of carried labels point into the ``/labels`` log that the copy does not take.
+_MEMBERS_NOT_COPIED = {
+    "molecules": frozenset({"table"}),
+    "settings": frozenset({"lock_takeovers"}),
+    "generations": frozenset({"label_reviews"}),
+}
 #: The characters a curator name keeps in a suggested file name.
 _UNSAFE = re.compile(r"[^\w.-]+")
 
@@ -154,7 +159,25 @@ def _copy_records(source: Path, destination: Path) -> int:
                 if member in group:
                     del group[member]
                 src.copy(src[name][member], group, name=member)
+        _reset_label_reviews(src, dst)
         return int(dst["molecules"]["table"].shape[0])
+
+
+def _reset_label_reviews(src: Any, dst: Any) -> None:
+    """Hold each reviewed carried label of the copy as waiting for its review again.
+
+    A review row names its confirmation by its index in the project's ``/labels`` log. The
+    copy starts with an empty log, so that index would name no row, or a later row of the
+    copy, and would show the wrong curator. As an export of a subset does, the copy keeps
+    the molecule and marks the review as waiting.
+    """
+    from tether.io import generations  # noqa: PLC0415
+
+    if src.get("generations/label_reviews") is None:
+        return
+    generations.append_label_reviews(
+        dst, dict.fromkeys(generations.label_reviews_in(src), generations.PENDING_LABEL_REVIEW)
+    )
 
 
 def create_personal_copy(project_path: str | Path, destination: str | Path) -> PersonalCopy:
@@ -227,18 +250,27 @@ def _conditions_with_model(path: Path, conditions: Iterable[str]) -> tuple[str, 
     return tuple(sorted({c for c in conditions if c in referenced}))
 
 
-def merge_held(project: Any, sources: Sequence[str | Path]) -> MergeOutcome:
+def merge_held(
+    project: Any,
+    sources: Sequence[str | Path],
+    *,
+    expected: Sequence[MergePreview] | None = None,
+) -> MergeOutcome:
     """Merge the human labels of ``sources`` into ``project``, one file after another.
 
     ``project`` is the application's session handle: it must hold the project's lock, and
     the lock is checked again before each file, so a lock taken over during the merge stops
     it before the next file. Each file is checked with
     [`check_split_source`][tether.project.merge.check_split_source] before any write.
+    ``expected`` is the preview that the person confirmed. When it is given, the merge is
+    previewed again first, and a file whose preview changed since then (a curator went on
+    curating in it, or the project changed) stops the merge before any write.
 
     Raises
     ------
     RequestRefused
-        A file is not a split of the project or cannot be read; nothing is written.
+        A file is not a split of the project or cannot be read, or the preview is no longer
+        ``expected``; nothing is written.
     CommandFailed
         The lock is no longer held, or a write failed. The files merged before it stay
         merged: each merge is append-only and a repeat of it adds nothing.
@@ -248,7 +280,15 @@ def merge_held(project: Any, sources: Sequence[str | Path]) -> MergeOutcome:
     from tether.project.merge import merge_labels  # noqa: PLC0415
 
     path = Path(project.path)
-    preview(path, sources)
+    fresh = preview(path, sources)
+    if expected is not None and fresh != tuple(expected):
+        changed = ", ".join(
+            Path(now.source).name for now, seen in zip(fresh, expected, strict=False) if now != seen
+        )
+        raise RequestRefused(
+            f"{changed or 'the files'} changed since the preview; nothing was written. "
+            "Preview the merge again"
+        )
     try:
         nonce = project._assert_held_lock()  # the session's own writer lock, never another's
         before = read_labels(path).shape[0]
@@ -278,10 +318,13 @@ def curators_disagree(project_path: str | Path) -> frozenset[str]:
     so the list can show it in any later session. Each curator is a ``labeler`` in one
     ``source_file``. A molecule is listed when the latest human row of some curator is an
     accept or a reject other than the molecule's current ``curation_label``, and that row
-    comes after the latest human row that gave the current label. An accept or a reject by
-    the owner after the merge, also of the same decision again, is such a row, so it takes
-    the molecule off the list. A curator who withdrew a decision (an un-reject) is not
-    counted.
+    comes after the owner's latest human row that gave the current label. The owner's rows
+    are those whose ``source_file`` is this project's file name, as the project writes them.
+    An accept or a reject by the owner after the merge, also of the same decision again, is
+    such a row, so it takes the molecule off the list. An agreement merged from another
+    split file is not the owner's, so it never takes a disagreement off the list, and the
+    order in which split files are merged does not change the result. A curator who
+    withdrew a decision (an un-reject) is not counted.
     """
     from tether.project.labels import (  # noqa: PLC0415
         LABEL_SOURCE_HUMAN,
@@ -290,6 +333,7 @@ def curators_disagree(project_path: str | Path) -> frozenset[str]:
         read_labels,
     )
 
+    owner_file = Path(project_path).name
     current = curation_labels(project_path)
     uncurated = int(CurationLabel.UNCURATED)
     rows = read_labels(project_path)
@@ -300,9 +344,10 @@ def curators_disagree(project_path: str | Path) -> frozenset[str]:
             continue
         key = _text(row["molecule_key"])
         value = int(row["label_value"])
-        if key in current and value == current[key]:
+        source_file = _text(row["source_file"])
+        if source_file == owner_file and key in current and value == current[key]:
             anchor[key] = index
-        latest[(key, _text(row["labeler"]), _text(row["source_file"]))] = (index, value)
+        latest[(key, _text(row["labeler"]), source_file)] = (index, value)
     return frozenset(
         key
         for (key, _labeler, _file), (index, value) in latest.items()

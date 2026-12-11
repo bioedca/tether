@@ -4664,7 +4664,9 @@ class TetherShell:
         written unless the person chooses **Merge**; ``confirm`` replaces the dialog and
         gets the previews. A file that is not a split of this project is refused before the
         preview. The merge runs under the session lock
-        ([`merge_held`][tether.services.merge_curation.merge_held]); it is append-only, and a
+        ([`merge_held`][tether.services.merge_curation.merge_held]) and only while the preview
+        is still what the person saw: a file that changed since then stops it before any
+        write. The merge is append-only, and a
         molecule where two curators disagree keeps this project's decision. Afterwards the
         list shows the new states and the status line says what was added and which ranker
         models need a retrain. The undo list is emptied: its entries were recorded before the
@@ -4707,7 +4709,7 @@ class TetherShell:
             self._status("Merge labels cancelled: nothing was written")
             return None
         try:
-            outcome = merge_held(project, sources)
+            outcome = merge_held(project, sources, expected=previews)
         except (RequestRefused, CommandFailed) as exc:
             self._status(f"Merge labels failed: {exc}")
             self._states_refresh_due = True

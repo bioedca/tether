@@ -667,6 +667,8 @@ Click **Merge** to write, or **Cancel** to write nothing. The merge only adds ro
 curation log. It never changes or removes a row. A molecule that you had not decided takes the
 decision of the copy. A molecule where the two decisions differ keeps your decision.
 
+If a copy changed after the preview, the merge writes nothing. Then choose the copies again.
+
 Choose the filter **Curators disagree** in the molecule list to see these molecules, and
 accept or reject each one. A file that is not a copy of this project is refused, and nothing
 is written. The status bar then says how many labels were added. If a condition has a ranker

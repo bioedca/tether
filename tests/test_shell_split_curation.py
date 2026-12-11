@@ -188,6 +188,23 @@ def test_a_cancelled_merge_writes_nothing(shell, tmp_path) -> None:
     assert _labels(project.path).tolist() == before.tolist()
 
 
+def test_a_file_changed_while_its_preview_is_open_is_not_merged(shell, tmp_path) -> None:
+    from tether.project.core import Project
+
+    project, keys = _store(tmp_path)
+    split = _split_with_labels(project, keys)
+    shell.load_project(project.path)
+    before = _labels(project.path)
+
+    def confirm(previews):
+        Project.open(split).accept(keys[0], labeler="ana")  # the curator goes on curating
+        return True
+
+    assert shell.merge_labels_from([split], confirm=confirm) is None
+    assert "changed since the preview" in shell.status_message
+    assert _labels(project.path).tolist() == before.tolist()
+
+
 def test_a_file_of_another_project_is_refused(shell, tmp_path) -> None:
     project, _ = _store(tmp_path)
     other_dir = tmp_path / "other"

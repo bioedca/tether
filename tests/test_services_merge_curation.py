@@ -248,6 +248,70 @@ def test_the_disagreements_stay_listed_until_the_owner_decides_again(tmp_path) -
     assert curators_disagree(project.path) == frozenset()
 
 
+def test_an_agreement_from_another_file_never_hides_a_disagreement(tmp_path) -> None:
+    """Only the owner resolves a disagreement, whatever the order of the merged files."""
+    from tether.services.merge_curation import curators_disagree, merge_held
+
+    for order in ("ana-first", "ben-first"):
+        root = tmp_path / order
+        root.mkdir()
+        project, keys = _store(root)
+        ana = _copy(project.path, "rt.ana.tether")
+        ben = _copy(project.path, "rt.ben.tether")
+        project.accept(keys[0], labeler="owner")
+        ana.reject(keys[0], labeler="ana")  # disagrees with the owner
+        ben.accept(keys[0], labeler="ben")  # agrees with the owner, and not with ana
+        files = [ana.path, ben.path] if order == "ana-first" else [ben.path, ana.path]
+        project.acquire_lock()
+        try:
+            merge_held(project, files)
+        finally:
+            project.release_lock()
+        assert curators_disagree(project.path) == {keys[0]}, order
+        project.accept(keys[0], labeler="owner")  # the owner decides again
+        assert curators_disagree(project.path) == frozenset(), order
+
+
+def test_a_file_that_changed_since_the_preview_is_not_merged(tmp_path) -> None:
+    from tether.services.merge_curation import merge_held, preview
+
+    project, keys = _store(tmp_path)
+    split = _copy(project.path, "rt.ana.tether")
+    split.accept(keys[0], labeler="ana")
+    seen = preview(project.path, [split.path])
+    split.reject(keys[1], labeler="ana")  # ana goes on curating after the preview
+    before = _sha(project.path)
+    project.acquire_lock()
+    try:
+        with pytest.raises(RequestRefused, match="rt.ana.tether changed since the preview"):
+            merge_held(project, [split.path], expected=seen)
+        assert _sha(project.path) == before
+        outcome = merge_held(project, [split.path], expected=preview(project.path, [split.path]))
+    finally:
+        project.release_lock()
+    assert outcome.appended == 2
+
+
+def test_a_copy_holds_each_reviewed_carried_label_as_waiting_again(tmp_path) -> None:
+    """A review names a row of the project's label log, which the copy does not take."""
+    from tether.io import generations
+    from tether.services.merge_curation import create_personal_copy
+
+    project, keys = _store(tmp_path)
+    project.accept(keys[0], labeler="owner")
+    with h5py.File(project.path, "r+") as f:
+        ids = [m.decode() for m in f["molecules/table"]["molecule_id"][:2]]
+        generations.append_label_reviews(f, {ids[0]: 0, ids[1]: generations.PENDING_LABEL_REVIEW})
+    copy = create_personal_copy(project.path, tmp_path / "rt.ana.tether")
+    with h5py.File(copy.path, "r") as f:
+        assert generations.label_reviews_in(f) == dict.fromkeys(
+            ids, generations.PENDING_LABEL_REVIEW
+        )
+        assert "table" in f["generations"]  # the rest of the group is copied
+    with h5py.File(project.path, "r") as f:
+        assert generations.label_reviews_in(f)[ids[0]] == 0  # the project is only read
+
+
 def test_a_copy_keeps_the_attributes_of_a_group_it_copies_by_member(tmp_path) -> None:
     from tether.services.merge_curation import create_personal_copy
 
