@@ -140,8 +140,8 @@ Each line gives the number of accepted, rejected and undecided molecules, and th
 accept or a reject changes the row and the counts immediately.
 
 The box above the list selects which molecules the list shows: **All molecules**,
-**Undecided**, **Accepted**, **Rejected**, one category, or one tag
-([Tag a molecule or a condition](#tag-a-molecule-or-a-condition)). The arrow keys then move only
+**Undecided**, **Accepted**, **Rejected**, or one category. It can also show only the molecules
+with one tag ([Tag a molecule or a condition](#tag-a-molecule-or-a-condition)). The arrow keys then move only
 through the molecules that the list shows. The box only hides rows. It does not change the
 order of the list. When the selected molecule is hidden, Tether selects the next molecule
 that the list shows.
@@ -447,21 +447,20 @@ To tag the selected molecule, use the **Tags:** row under the plots of the trace
   that the project already uses. The tag shows as a button: its name and a **×**.
 - **Remove**: click the button of the tag.
 
-A tag cannot contain a comma, because the project keeps the tags of a molecule in one field,
-joined with commas. A tag with a comma is refused, and the status bar says why. Tether also
-writes two tags of its own, `low-confidence-registration` and `round-trip-unavailable`
-([the `tags` field](../reference/tether-format.md)). They show in the row, but you cannot
-remove them, and you cannot add them.
+A tag cannot contain a comma. The project keeps the tags of a molecule in one field, joined
+with commas. A tag with a comma is refused, and the status bar says why. Tether also writes
+two tags of its own: `low-confidence-registration` and `round-trip-unavailable`
+([the `tags` field](../reference/tether-format.md)). They show in the row. You cannot add or
+remove them.
 
-To show only the molecules that carry a tag, choose **Tag:** and the tag in the box above
-the list.
+To show only the molecules with a tag, choose **Tag:** and the tag in the box above the list.
 
-To tag a condition, choose **Conditions → Validate conditions…**, select the condition in the
-table, and use the **Tags of the selected condition:** row in the same way. The **Tags**
-column of the table shows the tags of each condition. A condition must have its condition row
-first: click **Confirm provisional (materialize)** to make it.
+To tag a condition, choose **Conditions → Validate conditions…** and select the condition in
+the table. Then use the **Tags of the selected condition:** row in the same way. The **Tags**
+column of the table shows the tags of each condition. A condition needs its condition row
+first. Click **Confirm provisional (materialize)** to make it.
 
-The tags save to the project at once. Each change goes into the tag edit log of the project,
+The tags save to the project at once. The tag edit log of the project records each change,
 with your curator name and the time. The molecule-table export has a `tags` column
 ([Exports](../reference/exports.md)). Tags are not available when the project is read-only.
 The letters and digits that you type in a tag field never curate.
