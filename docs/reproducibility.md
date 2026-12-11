@@ -453,7 +453,7 @@ else holds apparent E.
 | A figure of one of those two histograms, exported with `export_figure` | The E of the histogram that it draws. | The axis, as on Analyze. In the provenance file, `efficiency` (`apparent` or `corrected`) and `n_uncorrected` in each record of `parameters.series` (note 1). With `data_csv=True`, the unit of the E columns names the E. |
 | Every other plot on Analyze | Apparent E, where the plot draws E at all. | Each axis of E says apparent E, and a warning above each such plot says the same. |
 | The idealization and its state means | Apparent E, the E that the model was fitted on. | The sample paragraph below says so. |
-| The molecule-table CSV | Apparent E in `mean_apparent_e` and `median_apparent_e`. α and γ are in their own columns, `alpha` and `gamma`. | The column names. |
+| The molecule-table CSV | Apparent E in `mean_apparent_e` and `median_apparent_e`. α and γ are in their own columns, `alpha` and `gamma`. | The column names, and `analysis_mode` `apparent` in the `parameters` of its provenance file. |
 | The Deep-LASI `.txt` and the subset `.tether` | Intensities, not E. The subset also carries the idealization models, fitted on apparent E. | — |
 | The commands of `tether` | Apparent E. | The [apparent-E warning](cli.md#the-apparent-e-warning) on stderr. |
 
@@ -684,6 +684,7 @@ tether_export: molecule-table-csv
 app_version: <your version>
 created_utc: <time of the run>
 source_project: reproducibility_movie.tether
+parameters.analysis_mode: apparent
 parameters.include_rejected: True
 parameters.intensity_quantity: corrected
 parameters.n_molecules: 16

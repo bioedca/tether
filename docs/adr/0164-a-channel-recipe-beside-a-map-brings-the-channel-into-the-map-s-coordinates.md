@@ -169,6 +169,22 @@ Code: `src/tether/imaging/recipe.py` (`after_the_cut`, `fit_channel_recipes`) an
 `tether extract`, `tether reextract` and `tether batch` (`docs/cli.md`). Tests:
 `tests/test_channel_recipes_with_map.py`. The GUI's geometry controls are a separate issue.
 
+## Amendment, 2026-12-11 — an older reader refuses a pair map with recipes (#1725)
+
+The section "A pair map stays a pair map with recipes in it" above keeps the map file at format 3.
+That left one case open. A Tether that reads format 3 but is older than #1436 identifies a pair map
+by equal geometries alone. Such a reader refused a pair map with a recipe for its own pair. It
+accepted the map for one movie and cut both channels from that one file with no error.
+
+[ADR-0168](0168-a-map-file-that-carries-the-pair-flag-is-format-4.md) closes the case. A map file
+that carries the pair flag is now format 4, with the flag in the array `movie_pair`. A reader of
+format 3 refuses it and says why (ADR-0128). In a file of format 4 the array decides whether the
+map is a pair map. In an older file the provenance decides, as this record states. A map of one
+camera frame stays format 3.
+
+The consequence "a pair map is known by its provenance when its geometries differ" still holds for
+a file of format 3. A file of format 4 is known by its array.
+
 ## Amendment, 2026-12-11 — schema version 5 (#1726)
 
 A project whose movie profiles hold `channel_recipes` now has `schema_version` 5, so a Tether that does

@@ -103,15 +103,29 @@ DEFAULT_RMS_GATE_PX = 0.5
 #: molecule it extracts (§7.1; applied at integration, M1 S8).
 LOW_CONFIDENCE_TAG = "low-confidence-registration"
 
-#: The version of the ``.npz`` map file that [`save_map`][] writes (#353). A file
+#: The newest version of the ``.npz`` map file that [`load_map`][] reads (#353). A file
 #: written before the field existed reads as version ``0``; it holds the same
 #: arrays. [`load_map`][] refuses a file whose version is newer than this one,
 #: because it may hold fields this Tether would silently drop. ADR-0128 records
 #: this rule. Version 2 adds the map asset record (#916, ADR-0146): map id, origin,
 #: source ids, channel layout, quality record, optics text, pixel size, time and
 #: Tether version ([`tether.imaging.map_asset`][]). Version 3 adds the map's default
-#: frame steps (#1435, ADR-0157).
-MAP_FORMAT_VERSION = 3
+#: frame steps (#1435, ADR-0157). Version 4 adds the pair flag (#1725, ADR-0168), and
+#: [`save_map`][] writes it only for a map that carries the flag: every other map is
+#: written at version 3, which each reader of version 3 still reads.
+MAP_FORMAT_VERSION = 4
+
+#: The version a map file that carries the pair flag is written at (#1725, ADR-0168).
+_MAP_PAIR_FLAG_VERSION = 4
+
+#: The version every other map file is written at: it holds no array of version 4, so
+#: a reader of version 3 reads it as before (ADR-0168).
+_MAP_VERSION_WITHOUT_PAIR_FLAG = 3
+
+#: The provenance key whose ``movie_pair`` entry is the pair flag: a native fit with
+#: channel recipes records them there, with whether it was fitted on a movie pair (#1436,
+#: ADR-0164).
+_PAIR_FLAG_RECORD = "channel_recipes"
 
 #: The arrays every map file holds, whatever its version (each geometry prefix
 #: adds its own arrays only when that geometry is present).
@@ -151,6 +165,13 @@ _MAP_ASSET_KEYS = (
 #: The array format version 3 adds: the map's default frame steps (#1435, ADR-0157), the
 #: JSON of their text form or ``null`` for no default.
 _MAP_FRAME_STEPS_KEYS = ("frame_steps_json",)
+
+#: The array format version 4 adds (#1725, ADR-0168): ``movie_pair``, a 0-d ``int64`` that
+#: is ``1`` for a map made for a movie pair. Only a map that carries the pair flag is
+#: written at version 4, so the array is ``1`` in every file Tether writes; a reader also
+#: takes ``0``. In a file of version 4 the array, not the provenance, says whether the map
+#: is a pair map.
+_MAP_PAIR_FLAG_KEYS = ("movie_pair",)
 
 #: Minimum control points for a degree-2 polynomial fit; below this a 4-DOF
 #: similarity is fitted instead (Stage 9 "similarity fallback if < ~6 points").
@@ -663,10 +684,39 @@ def _poly_from_arrays(prefix: str, data: Any) -> PolyTransform2D:
     )
 
 
+def _carries_pair_flag(reg_map: RegistrationMap) -> bool:
+    """Whether ``reg_map``'s provenance says that it was made for a movie pair (ADR-0164).
+
+    The flag is ``movie_pair: true`` under ``channel_recipes``; any other value, or no
+    record, is no flag. A map whose two channel geometries are equal is a pair map with no
+    flag too (#909): each reader of a map file tells it by its geometries.
+    """
+    record = reg_map.provenance.get(_PAIR_FLAG_RECORD)
+    return isinstance(record, dict) and record.get("movie_pair") is True
+
+
+def _map_file_version(reg_map: RegistrationMap) -> int:
+    """Return the version a map file of ``reg_map`` is written at (#1725, ADR-0168).
+
+    Version 4 for a map that carries the pair flag, so that a reader of version 3, which
+    tells a pair map by its geometries alone, refuses it rather than using it for one
+    movie. Version 3 for every other map, so that each reader of version 3 still uses it.
+    """
+    if _carries_pair_flag(reg_map):
+        return _MAP_PAIR_FLAG_VERSION
+    return _MAP_VERSION_WITHOUT_PAIR_FLAG
+
+
 def _map_arrays(reg_map: RegistrationMap) -> dict[str, np.ndarray]:
-    """Return the arrays of a map file that hold ``reg_map`` (every version holds these)."""
+    """Return the arrays of a map file that hold ``reg_map``, with its ``format_version``.
+
+    Every version holds these. A map that carries the pair flag adds ``movie_pair`` and is
+    version 4 (``_map_file_version``); the asset record adds the arrays of versions 2
+    and 3 (``tether.imaging.map_asset``).
+    """
+    version = _map_file_version(reg_map)
     arrays: dict[str, np.ndarray] = {
-        "format_version": np.array(MAP_FORMAT_VERSION, dtype=np.int64),
+        "format_version": np.array(version, dtype=np.int64),
         "reference_channel": np.array(reg_map.reference_channel, dtype=np.int64),
         "moving_channel": np.array(reg_map.moving_channel, dtype=np.int64),
         "rms_residual": np.array(reg_map.rms_residual, dtype=np.float64),
@@ -680,6 +730,8 @@ def _map_arrays(reg_map: RegistrationMap) -> dict[str, np.ndarray]:
     arrays.update(_poly_arrays("moving_to_ref", reg_map.moving_to_ref))
     arrays.update(_geometry_to_arrays("reference_geometry", reg_map.reference_geometry))
     arrays.update(_geometry_to_arrays("moving_geometry", reg_map.moving_geometry))
+    if version >= _MAP_PAIR_FLAG_VERSION:
+        arrays["movie_pair"] = np.array(1, dtype=np.int64)
     return arrays
 
 
@@ -713,6 +765,11 @@ def load_map(path: str | Path, *, content: bytes | None = None) -> RegistrationM
     (written before #353) reads as version ``0``; a version newer than
     [`MAP_FORMAT_VERSION`][] is refused (ADR-0128).
 
+    In a file of version 4 the array ``movie_pair`` says whether the map was made for a
+    movie pair, and the map's provenance takes its value as ``movie_pair`` under
+    ``channel_recipes`` (#1725, ADR-0168). In an older file the provenance says it, as
+    the file holds it.
+
     ``content`` is the file's bytes when the caller has already read them, for
     example to hash them: the map is then decoded from those bytes and ``path`` only
     names the file in messages, so the digest and the map come from one snapshot.
@@ -722,7 +779,8 @@ def load_map(path: str | Path, *, content: bytes | None = None) -> RegistrationM
     MapFileError
         The file is not a readable ``.npz`` archive, holds a pickled object, lacks an
         array of a map file (for version 2 or newer, an array of the map asset record
-        too), holds a value a map cannot take, or has a newer ``format_version``.
+        too; for version 4, ``movie_pair``), holds a value a map cannot take, or has a
+        newer ``format_version``.
     """
     path = Path(path)
     source: Path | io.BytesIO = path if content is None else io.BytesIO(content)
@@ -753,12 +811,20 @@ def load_map(path: str | Path, *, content: bytes | None = None) -> RegistrationM
                 raise MapFileError(
                     f"{path.name} is a version-{version} map file that lacks {missing}"
                 )
+        if version >= _MAP_PAIR_FLAG_VERSION:
+            missing = [key for key in _MAP_PAIR_FLAG_KEYS if key not in data.files]
+            if missing:
+                raise MapFileError(
+                    f"{path.name} is a version-{version} map file that lacks {missing}"
+                )
         try:
             provenance = _provenance_from_json(str(data["provenance_json"]))
             if not isinstance(provenance, dict):
                 raise TypeError(
                     f"provenance_json must hold one JSON object, not {type(provenance).__name__}"
                 )
+            if version >= _MAP_PAIR_FLAG_VERSION:
+                provenance = _with_pair_flag(provenance, _read_pair_flag(data))
             return RegistrationMap(
                 reference_channel=int(data["reference_channel"]),
                 moving_channel=int(data["moving_channel"]),
@@ -804,6 +870,28 @@ def _map_format_version(data: Any) -> int:
     if version < 0:
         raise MapFileError(f"format_version must not be negative, got {version}")
     return version
+
+
+def _read_pair_flag(data: Any) -> bool:
+    """Return the ``movie_pair`` array of a version-4 map file: one integer, ``0`` or ``1``."""
+    raw = np.asarray(data["movie_pair"])  # an object array: allow_pickle=False refuses it
+    if raw.shape != () or raw.dtype.kind not in "iu" or int(raw) not in (0, 1):
+        raise ValueError(f"movie_pair must be one integer, 0 or 1, got {raw!r}")
+    return bool(int(raw))
+
+
+def _with_pair_flag(provenance: dict[str, Any], flag: bool) -> dict[str, Any]:
+    """Return ``provenance`` whose pair flag is ``flag``, the array's (ADR-0168).
+
+    The flag is ``movie_pair`` under ``channel_recipes``; the record's other keys are kept.
+    A map with no record and no flag is returned unchanged.
+    """
+    record = provenance.get(_PAIR_FLAG_RECORD)
+    if not isinstance(record, dict):
+        if not flag:
+            return provenance
+        record = {}
+    return {**provenance, _PAIR_FLAG_RECORD: {**record, "movie_pair": flag}}
 
 
 def _provenance_to_json(provenance: dict[str, Any]) -> str:
