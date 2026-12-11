@@ -82,10 +82,10 @@ trace dock and the population histogram is a view, not a pass, and it writes not
 [`corrected_view_refusal`][] says whether a correction state allows it: from CALIBRATION_APPROVED
 on, while the approval holds (PRD §7.2, ADR-0136), and in no other state.
 
-Like [`tether.services.sources`][], this is not a registered service command: it has no
-command-line subcommand (``tether batch`` runs the same pass as its correct stage). The
-command-line route of the manual factors is ``tether correct`` (#656), still to come. It
-imports the core only when it runs (ADR-0100).
+These functions are not registered service commands themselves. ``tether correct run`` and
+``tether correct override`` (#656) are their routes, registered in
+[`tether.services.correction_commands`][], and ``tether batch`` runs the same pass as its
+correct stage. The module imports the core only when it runs (ADR-0100).
 """
 
 from __future__ import annotations

@@ -182,9 +182,20 @@ def test_a_recipe_cannot_finish_a_review_for_a_person(tmp_path) -> None:
     assert read.request.policy == "finish when every input is current"
 
 
-@pytest.mark.parametrize("name", ["calibration-changed", "calculate-again"])
+@pytest.mark.parametrize(
+    "name",
+    [
+        "calibration-changed",
+        "calculate-again",
+        "correct bleedthrough",
+        "correct contributor",
+        "correct override",
+        "correct approve",
+        "correct apply",
+    ],
+)
 def test_a_recipe_cannot_send_the_way_back_events(tmp_path, name) -> None:
-    """Only a person sends them, and they take no policy (ADR-0102 §4, #1840)."""
+    """Only a person sends them, and they take no policy (ADR-0102 §4, #1840, #656)."""
     for fields in (
         {"project": "p.tether"},
         {"project": "p.tether", "by": "A. Curator"},
@@ -193,6 +204,18 @@ def test_a_recipe_cannot_send_the_way_back_events(tmp_path, name) -> None:
         step = _step(name, **fields)
         with pytest.raises(rc.RecipeError, match=f"cannot send '{name}' for a person"):
             rc.read_recipe(_write(tmp_path, _recipe(step)))
+
+
+def test_a_recipe_runs_the_correction_pass_and_writes_a_report(tmp_path) -> None:
+    """The two forms of tether correct that record no person may be recipe steps (#656)."""
+    steps = [
+        _step("correct run", project="p.tether", apparent_e_only=False),
+        _step("correct report", project="p.tether", kind="gamma", output="gamma.json"),
+    ]
+    run, report = rc.read_recipe(_write(tmp_path, _recipe(*steps))).steps
+    assert run.request.COMMAND == "correct run" and run.request.writes_project()
+    assert report.request.output == str(tmp_path / "gamma.json")
+    assert not report.request.writes_project()
 
 
 def test_a_recipe_holds_no_account_secret(tmp_path) -> None:

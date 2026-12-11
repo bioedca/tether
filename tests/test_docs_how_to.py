@@ -135,6 +135,7 @@ _SHOWN_COMMANDS = {
     "apertures",
     "label",
     "finish-review",
+    "correct",
 }
 
 
