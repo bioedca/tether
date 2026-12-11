@@ -45,11 +45,18 @@ class _Sidecar:
         self.gate: threading.Event | None = None
 
     def __call__(self, smd_path, *, nstates, model_type="vbconhmm", **_kwargs):
+        import time as _t  # DIAGNOSTIC (#1833), reverted
+
+        self.times = getattr(self, "times", [])
+        self.times.append(_t.monotonic())
         smd = read_smd(smd_path)
         self.calls.append((int(nstates), model_type, list(smd.molecule_keys)))
         self.started.set()
         if self.gate is not None:
-            assert self.gate.wait(timeout=10.0), "the test never released the fit"
+            _g = _t.monotonic()
+            ok = self.gate.wait(timeout=10.0)
+            self.gate_waits = getattr(self, "gate_waits", []) + [_t.monotonic() - _g]
+            assert ok, "the test never released the fit"
         n, t = smd.n_molecules, smd.n_frames
         means = np.linspace(0.25, 0.75, nstates) if nstates > 1 else np.array([0.5])
         idealized = np.full((n, t), means[-1])
@@ -316,19 +323,30 @@ def test_a_cancel_before_the_write_leaves_the_project_unchanged(tmp_path, sideca
 
 @pytest.fixture
 def shell(qapp, qtbot):
-    from pyqtgraph.Qt import QtCore
-
-    from tether.gui.shell import TetherShell
-
     # Delete now what earlier tests left for deferred deletion (#1833). pytest-qt deletes
     # each test's windows later, and nothing deletes them until an event loop runs. Here
     # that loop is the first wait while the fake sidecar holds a fit, and late in the macOS
     # suite it took longer than the 10 s gate: the fit failed after its first call.
+    import time as _t  # DIAGNOSTIC (#1833), reverted
+
+    from pyqtgraph.Qt import QtCore
+
+    from tether.gui.shell import TetherShell
+
+    _a = _t.monotonic()
     qapp.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
+    _b = _t.monotonic()
     s = TetherShell()
+    _c = _t.monotonic()
+    _DIAG["fixture"] = f"drain={_b - _a:.2f} build={_c - _b:.2f}"
     qtbot.addWidget(s.window)
     yield s
+    _d = _t.monotonic()
     s.close()
+    _DIAG["close"] = f"{_t.monotonic() - _d:.2f}"
+
+
+_DIAG: dict = {}  # DIAGNOSTIC (#1833), reverted
 
 
 @pytest.fixture
@@ -354,12 +372,18 @@ def test_the_window_starts_with_no_deferred_deletion_left(left_for_deletion, she
 @_needs_qt
 @pytest.mark.parametrize("_run", range(20))  # TEMPORARY (#1833): 20 runs in CI, then reverted
 def test_the_i_key_opens_the_dialog_and_fits_the_project(shell, qtbot, tmp_path, sidecar, _run):
+    import time as _t
+    import warnings as _w
+
     from pyqtgraph.Qt import QtCore
 
     from tether.project.idealize import list_idealizations
 
+    _m = [("start", _t.monotonic())]
     project, keys = _store(tmp_path)
+    _m.append(("store", _t.monotonic()))
     assert shell.load_project(project.path) is not None
+    _m.append(("load", _t.monotonic()))
     shell.molecule_list.setCurrentRow(0)  # the accepted molecule
     sidecar.gate = threading.Event()
 
@@ -369,7 +393,9 @@ def test_the_i_key_opens_the_dialog_and_fits_the_project(shell, qtbot, tmp_path,
     assert not shell.is_idealizing  # the key fits nothing by itself
     assert dialog.choice() == _fit()
     assert dialog.ok_button.isEnabled() and dialog.reason == ""
+    _m.append(("key+dialog", _t.monotonic()))
     dialog.ok_button.click()
+    _m.append(("ok", _t.monotonic()))
     try:
         assert shell.idealize_dialog is None
         assert shell.is_idealizing
@@ -378,14 +404,24 @@ def test_the_i_key_opens_the_dialog_and_fits_the_project(shell, qtbot, tmp_path,
         assert busy.task_name == "Idealizing project"
         assert not busy.cancel_button.isHidden()  # the fit can be cancelled
         qtbot.waitUntil(sidecar.started.is_set, timeout=5000)
+        _m.append(("started", _t.monotonic()))
         # A second fit while one runs is refused, not queued.
         assert not shell.idealize_project(_fit())
         assert "a background task is running" in shell.status_message
         # The progress shows while the fit runs: none of the four fits has finished yet.
         qtbot.waitUntil(lambda: not busy.progress_row.isHidden(), timeout=5000)
+        _m.append(("progress", _t.monotonic()))
     finally:
         sidecar.gate.set()
     qtbot.waitUntil(lambda: not shell.is_idealizing, timeout=10_000)
+    _m.append(("done", _t.monotonic()))
+    _w.warn(
+        "#1833 DIAG "
+        + " ".join(f"{n}=+{t - _m[0][1]:.2f}" for n, t in _m)
+        + f" fits=+{[round(t - _m[0][1], 2) for t in sidecar.times]}"
+        + f" gate_waits={[round(g, 2) for g in sidecar.gate_waits]} {_DIAG}",
+        stacklevel=1,
+    )
     assert [c[0] for c in sidecar.calls] == [1, 2, 3, 4], shell.status_message
     assert list_idealizations(project) == ["vbconhmm"]
     assert shell.status_message == (
