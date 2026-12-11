@@ -34,6 +34,10 @@ they run (ADR-0100). The one command here that writes is listed after them.
 - [`correction_factors`][] — the applied ``(α, γ)`` of every row, or ``None`` for a row with
   no valid correction, so the trace panel can draw corrected E again after a correction
   changed (#362).
+- [`molecule_tags`][], [`condition_tags`][], [`project_tags`][] and [`pipeline_tags`][] — the
+  free tags of a molecule and of each condition, every tag the project uses (for the
+  completion of the tag field), and the two tags the pipeline writes, which a curator
+  cannot change (#634, ADR-0165).
 
 The registered service command ``label reject`` ([`LabelRejectRequest`][], [`run`][] and
 [`run_held`][], #1496) writes. It rejects a molecule with a reason of
@@ -41,6 +45,15 @@ The registered service command ``label reject`` ([`LabelRejectRequest`][], [`run
 rejected already another reason. The trace dock of the application and the command line
 (``tether label reject``) both run it, so both write the same rows (PRD §7.2,
 FR-WORKFLOW-7). [`choosable_reject_reasons`][] names the codes it accepts.
+
+Four functions write a free tag (#634): [`add_molecule_tag`][] and [`remove_molecule_tag`][]
+for the trace dock's tag field, [`add_condition_tag`][] and [`remove_condition_tag`][] for the
+Conditions dialog. Each takes the open [`Project`][tether.project.core.Project] handle,
+refuses the write when another writer holds the project, as the ``Project`` setters do,
+and raises [`RequestRefused`][] for a tag the store cannot hold, before any write. They are
+plain functions, not registered service commands: their command-line route is a later issue.
+A tag is not a training label: none of them touches the curation label, the category or
+the ranker.
 """
 
 from __future__ import annotations
@@ -71,12 +84,15 @@ __all__ = [
     "LabelRejectResult",
     "MoleculeState",
     "StoredMolecule",
+    "add_condition_tag",
+    "add_molecule_tag",
     "apparent_fret",
     "category_classes",
     "category_members",
     "category_names",
     "choosable_reject_reasons",
     "condition_key",
+    "condition_tags",
     "corrected_fret",
     "correction_factors",
     "cross_correlation",
@@ -85,8 +101,13 @@ __all__ = [
     "curation_traces",
     "calibration_windows",
     "molecule_states",
+    "molecule_tags",
     "overlap_lookup",
+    "pipeline_tags",
+    "project_tags",
     "reject_reason_meanings",
+    "remove_condition_tag",
+    "remove_molecule_tag",
     "resolved_frame_range",
     "resolved_window",
     "run",
@@ -263,6 +284,9 @@ class MoleculeState:
         Whether a model under ``/idealization`` holds a fit of this row.
     stale
         Whether one of those fits is stale: the row's inputs changed after the fit.
+    tags
+        The row's tags, in stored order (#634): the curator's free tags and any tag
+        the pipeline wrote. ``()`` when it has none.
     """
 
     row: int
@@ -272,6 +296,7 @@ class MoleculeState:
     category: str = ""
     idealized: bool = False
     stale: bool = False
+    tags: tuple[str, ...] = ()
 
 
 def curation_state(label: int) -> str:
@@ -350,7 +375,7 @@ def curation_snapshot(project_path: str | Path, molecule_key: str) -> CurationSn
 def molecule_states(project_path: str | Path) -> tuple[MoleculeState, ...]:
     """Read the list state of every ``/molecules`` row, in row order (read-only, #630).
 
-    One read of ``/molecules`` gives the curation state and the category. For the
+    One read of ``/molecules`` gives the curation state, the category and the tags. For the
     idealization marks each model's staleness stamp is read and checked against the
     current traces, by the rule of
     [`stale_row_ids`][tether.project.idealize.stale_row_ids], from one read of the traces
@@ -365,6 +390,7 @@ def molecule_states(project_path: str | Path) -> tuple[MoleculeState, ...]:
         read_staleness_stamp,
         stale_row_ids_each,
     )
+    from tether.project.molecule_edits import split_tags  # noqa: PLC0415
 
     path = Path(project_path)
     with h5py.File(path, "r") as f:
@@ -376,6 +402,7 @@ def molecule_states(project_path: str | Path) -> tuple[MoleculeState, ...]:
         movies = [_text(k) for k in table.fields("movie_id")[:]]
         categories = [_text(k) for k in table.fields("category")[:]]
         labels = [int(v) for v in table.fields("curation_label")[:]]
+        tags = [split_tags(v) for v in table.fields("tags")[:]]
     stamps = [read_staleness_stamp(path, model) for model in list_idealizations(path)]
     fitted: set[str] = set()
     stale: set[str] = set()
@@ -391,6 +418,7 @@ def molecule_states(project_path: str | Path) -> tuple[MoleculeState, ...]:
             category=categories[row],
             idealized=ids[row] in fitted,
             stale=ids[row] in stale,
+            tags=tags[row],
         )
         for row in range(len(keys))
     )
@@ -971,3 +999,163 @@ def run(request: LabelRejectRequest) -> LabelRejectResult:
         return run_held(request, project)
     finally:
         project.release_lock()
+
+
+# --- free tags (#634, ADR-0165) ------------------------------------------------
+
+
+def pipeline_tags() -> frozenset[str]:
+    """Return the tags the pipeline writes, which a curator cannot add or remove (ADR-0165)."""
+    from tether.project.molecule_edits import PIPELINE_TAGS  # noqa: PLC0415
+
+    return PIPELINE_TAGS
+
+
+def molecule_tags(project_path: str | Path, molecule_key: str) -> tuple[str, ...]:
+    """Read the tags of ``molecule_key``, in stored order (read-only).
+
+    Two rows can share a key; the result is every tag that one of them carries, each
+    once, in the order of the first row that carries it. Raises ``KeyError`` when no row
+    carries the key.
+    """
+    import h5py  # noqa: PLC0415
+
+    from tether.io.schema import TABLE  # noqa: PLC0415
+    from tether.project.molecule_edits import split_tags  # noqa: PLC0415
+
+    path = Path(project_path)
+    with h5py.File(path, "r") as f:
+        table = f["molecules"][TABLE]
+        keys = [_text(k) for k in table.fields("molecule_key")[:]]
+        rows = [i for i, key in enumerate(keys) if key == molecule_key]
+        if not rows:
+            raise KeyError(f"no molecule with molecule_key {molecule_key!r} in {path.name}")
+        cells = table.fields("tags")[:]
+    out: dict[str, None] = {}
+    for i in rows:
+        out.update(dict.fromkeys(split_tags(cells[i])))
+    return tuple(out)
+
+
+def condition_tags(project_path: str | Path) -> dict[str, tuple[str, ...]]:
+    """Read the tags of every ``/conditions`` row, by ``condition_id`` (read-only)."""
+    import h5py  # noqa: PLC0415
+
+    from tether.io.schema import TABLE  # noqa: PLC0415
+    from tether.project.molecule_edits import split_tags  # noqa: PLC0415
+
+    with h5py.File(Path(project_path), "r") as f:
+        table = f["conditions"][TABLE]
+        ids = [_text(v) for v in table.fields("condition_id")[:]]
+        cells = table.fields("tags")[:]
+    return {cid: split_tags(cell) for cid, cell in zip(ids, cells, strict=True)}
+
+
+def project_tags(project_path: str | Path) -> tuple[str, ...]:
+    """Every tag a molecule or a condition of the project carries, sorted (read-only).
+
+    The tag field of the trace dock completes from it. The pipeline tags are left out:
+    a curator cannot add them.
+    """
+    import h5py  # noqa: PLC0415
+
+    from tether.io.schema import TABLE  # noqa: PLC0415
+    from tether.project.molecule_edits import PIPELINE_TAGS, split_tags  # noqa: PLC0415
+
+    found: set[str] = set()
+    with h5py.File(Path(project_path), "r") as f:
+        for group in ("molecules", "conditions"):
+            for cell in f[group][TABLE].fields("tags")[:]:
+                found.update(split_tags(cell))
+    return tuple(sorted(found - PIPELINE_TAGS, key=lambda t: (t.casefold(), t)))
+
+
+def _write_tag(project: Any, write: Callable[[], np.ndarray], target: str) -> bool:
+    """Run one tag ``write`` on ``project`` after its writer check; return whether it wrote.
+
+    A tag or a provenance value the store cannot hold and an unknown target raise
+    [`RequestRefused`][] (the setters check them before any write); a failed write
+    raises [`CommandFailed`][].
+    """
+    try:
+        project._assert_writable()  # the Project setters' single-writer check (§5.4)
+    except (OSError, RuntimeError) as exc:
+        raise CommandFailed(f"cannot write {Path(project.path).name}: {exc}") from exc
+    try:
+        rows = write()
+    except KeyError:
+        raise RequestRefused(f"no {target} in {Path(project.path).name}") from None
+    except (TypeError, ValueError) as exc:
+        raise RequestRefused(str(exc)) from None
+    except OSError as exc:
+        raise CommandFailed(f"cannot write {Path(project.path).name}: {exc}") from exc
+    return len(rows) > 0
+
+
+def add_molecule_tag(
+    project: Any, molecule_key: str, tag: str, *, labeler: str | None = None
+) -> bool:
+    """Add ``tag`` to the molecule ``molecule_key`` of the open ``project`` (#634).
+
+    Writes through [`tether.project.molecule_edits.add_molecule_tag`][], with its
+    ``/settings/tag_audit`` row. Returns whether it wrote: a molecule that carries the tag
+    already writes nothing. Raises [`RequestRefused`][] for an unknown molecule, a tag with
+    a comma or a control character, or a pipeline tag, and [`CommandFailed`][] when
+    another writer holds the project or the write fails.
+    """
+    from tether.project import molecule_edits  # noqa: PLC0415
+
+    return _write_tag(
+        project,
+        lambda: molecule_edits.add_molecule_tag(project.path, molecule_key, tag, labeler=labeler),
+        f"molecule with molecule_key {molecule_key!r}",
+    )
+
+
+def remove_molecule_tag(
+    project: Any, molecule_key: str, tag: str, *, labeler: str | None = None
+) -> bool:
+    """Remove ``tag`` from the molecule ``molecule_key`` of the open ``project`` (#634).
+
+    As [`add_molecule_tag`][]; a molecule without the tag writes nothing, and a pipeline
+    tag is refused.
+    """
+    from tether.project import molecule_edits  # noqa: PLC0415
+
+    return _write_tag(
+        project,
+        lambda: molecule_edits.remove_molecule_tag(
+            project.path, molecule_key, tag, labeler=labeler
+        ),
+        f"molecule with molecule_key {molecule_key!r}",
+    )
+
+
+def add_condition_tag(
+    project: Any, condition_id: str, tag: str, *, labeler: str | None = None
+) -> bool:
+    """Add ``tag`` to the condition ``condition_id`` of the open ``project`` (#634).
+
+    Writes through [`tether.project.conditions.add_condition_tag`][]. The same refusals
+    as [`add_molecule_tag`][]; a condition with no ``/conditions`` row is refused too.
+    """
+    from tether.project import conditions  # noqa: PLC0415
+
+    return _write_tag(
+        project,
+        lambda: conditions.add_condition_tag(project.path, condition_id, tag, labeler=labeler),
+        f"condition row {condition_id!r}; confirm the condition first",
+    )
+
+
+def remove_condition_tag(
+    project: Any, condition_id: str, tag: str, *, labeler: str | None = None
+) -> bool:
+    """Remove ``tag`` from the condition ``condition_id`` of the open ``project`` (#634)."""
+    from tether.project import conditions  # noqa: PLC0415
+
+    return _write_tag(
+        project,
+        lambda: conditions.remove_condition_tag(project.path, condition_id, tag, labeler=labeler),
+        f"condition row {condition_id!r}; confirm the condition first",
+    )
