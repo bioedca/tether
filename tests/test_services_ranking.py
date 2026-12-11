@@ -225,7 +225,7 @@ def test_a_file_with_no_molecule_table_has_no_rows(tmp_path) -> None:
     path = tmp_path / "empty.tether"
     with h5py.File(path, "w"):
         pass
-    assert _molecule_rows(path) == {}
+    assert _molecule_rows(path) == ({}, {})
 
 
 def test_a_feature_row_that_matches_no_molecule_gives_no_model(tmp_path, monkeypatch) -> None:

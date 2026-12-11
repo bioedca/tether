@@ -11,7 +11,11 @@ correct shows, for the molecule the list selects:
   ([`FEATURE_DISPLAY`][tether.services.ranking.FEATURE_DISPLAY]);
 - the two flags the PRD names. The second-molecule-in-aperture flag is the
   ``aperture_overlap`` feature. The acceptor-then-donor bleach detector is not computed by this
-  version, and the dock says so rather than show a value.
+  version, and the dock says so rather than show a value;
+- the "Ranker model" area (#640): for the condition of the selected molecule, whether a model
+  is loaded, its file, when it was last trained and on how many human labels, and the
+  **Load model…**, **Finish movie** and **Retrain model** actions. An action that cannot run
+  is off, and its tooltip and the area say why.
 
 The values are read once, when the project opens ([`read_presort`][tether.services.ranking.
 read_presort]), so a selection only looks them up: it reads no file. Like the rest of
@@ -35,6 +39,16 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
 __all__ = ["RankerPanel", "flag_text", "score_text", "table_rows"]
+
+#: The tooltip of each action while it can run.
+_ACTION_TIPS = {
+    "load": "Use another model file for this condition, from the next movie on.",
+    "finish": "Say that this movie is done, so that the ranker offers to retrain.",
+    "retrain": (
+        "Retrain the condition's model on the labels so far and save it. The next movies are "
+        "sorted by the new model; the movie that is open keeps its order."
+    ),
+}
 
 
 def score_text(score: float | None) -> str:
@@ -76,10 +90,27 @@ class RankerPanel:
         self._score.setAccessibleName("Ranker score")
         self._flags = QtWidgets.QLabel("")
         self._flags.setAccessibleName("Ranker flags")
-        for label in (self._model, self._score, self._flags):
+        self._condition_model = QtWidgets.QLabel("")
+        self._condition_model.setAccessibleName("Ranker model file")
+        self._offer = QtWidgets.QLabel("")
+        self._offer.setAccessibleName("Ranker retrain")
+        for label in (self._model, self._condition_model, self._offer, self._score, self._flags):
             label.setWordWrap(True)
             label.setTextFormat(QtCore.Qt.TextFormat.PlainText)
             layout.addWidget(label)
+        buttons = QtWidgets.QHBoxLayout()
+        self._buttons: dict[str, Any] = {}
+        for key, text in (
+            ("load", "Load model…"),
+            ("finish", "Finish movie"),
+            ("retrain", "Retrain model"),
+        ):
+            button = QtWidgets.QPushButton(text)
+            button.setAccessibleName(text.rstrip("…"))
+            button.setEnabled(False)
+            buttons.addWidget(button)
+            self._buttons[key] = button
+        layout.insertLayout(3, buttons)
         self._table = QtWidgets.QTableWidget(0, 3)
         self._table.setAccessibleName("Feature values")
         self._table.setHorizontalHeaderLabels(["Feature", "Value", "Unit"])
@@ -108,6 +139,35 @@ class RankerPanel:
     def flag_text(self) -> str:
         """The flags line, as shown."""
         return self._flags.text()
+
+    @property
+    def condition_model_text(self) -> str:
+        """The "Ranker model" area for the current condition, as shown (#640)."""
+        return self._condition_model.text()
+
+    @property
+    def offer_text(self) -> str:
+        """The retrain line: the offer at a movie's end, a retrain's progress or outcome."""
+        return self._offer.text()
+
+    def button(self, key: str) -> Any:
+        """Return the ``QPushButton`` of an action: ``"load"``, ``"finish"`` or ``"retrain"``."""
+        return self._buttons[key]
+
+    def set_condition_model(self, text: str) -> None:
+        """Show ``text`` in the "Ranker model" area."""
+        self._condition_model.setText(text)
+
+    def set_offer(self, text: str) -> None:
+        """Show ``text`` on the retrain line."""
+        self._offer.setText(text)
+
+    def set_actions(self, unavailable: dict[str, str | None]) -> None:
+        """Turn each action on (``None``) or off with the reason as its tooltip."""
+        for key, reason in unavailable.items():
+            button = self._buttons[key]
+            button.setEnabled(reason is None)
+            button.setToolTip(_ACTION_TIPS[key] if reason is None else f"Not available: {reason}")
 
     def rows(self) -> list[tuple[str, str, str]]:
         """Return the ``(feature, value, unit)`` rows the table shows."""

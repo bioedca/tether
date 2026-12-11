@@ -61,7 +61,9 @@ if TYPE_CHECKING:
 __all__ = [
     "ConditionTrainingSet",
     "SourceProjectUnavailableError",
+    "condition_training_for",
     "condition_training_set",
+    "fit_condition_training",
     "retrain_condition_model",
     "train_condition_model",
 ]
@@ -403,6 +405,116 @@ def _require_condition(training: ConditionTrainingSet, path: Path) -> None:
         raise ValueError(f"{path} holds no molecule of condition {training.condition_id!r}")
 
 
+def condition_training_for(
+    model: PortableRankerModel | None,
+    project: ProjectRef,
+    *,
+    condition_id: str | None = None,
+    w0: float = DEFAULT_SEED_WEIGHT,
+) -> ConditionTrainingSet:
+    """Read the rows that a first fit (``model`` is ``None``) or a retrain of ``model`` fits on.
+
+    The read half of [`train_condition_model`][] and [`retrain_condition_model`][] (#640): it
+    reads every project file the fit needs, read-only and without their locks, and fits
+    nothing. [`fit_condition_training`][] is the fit half and opens no file, so a caller can
+    read on one thread and fit on another. ``fit_condition_training(model,
+    condition_training_for(model, project, ...))`` is exactly the matching library call.
+
+    Parameters
+    ----------
+    model:
+        The condition's model ([`tether.ml.persistence.load_model`][]), or ``None`` for the
+        first fit of the condition from ``project`` alone.
+    project:
+        The open project. It must hold a molecule of the condition.
+    condition_id:
+        The condition of a first fit; required when ``model`` is ``None`` and ignored
+        otherwise (a retrain keeps the model's condition).
+    w0:
+        The cold-start seed weight ``w₀`` (PRD §11.2).
+
+    Raises
+    ------
+    SourceProjectUnavailableError, KeyError, FeatureCacheIncompleteError
+        As [`condition_training_set`][].
+    ValueError
+        A first fit with no ``condition_id``; a ``model`` that records no source projects;
+        or ``project`` holds no molecule of the condition.
+    """
+    open_path = _project_path(project)
+    if model is None:
+        if condition_id is None:
+            raise ValueError("a first fit needs the condition_id of the model")
+        training = condition_training_set([open_path], condition_id, w0=w0)
+    else:
+        if not model.source_projects:
+            # A model with no project record (saved before ADR-0077, or fitted on caller
+            # arrays) would refit on the open project alone and silently forget every earlier
+            # project's labels.
+            raise ValueError(
+                f"the model of condition {model.condition_id!r} records no source projects, so "
+                "a retrain would forget the labels it was trained on. Fit it again from its "
+                "projects: condition_training_set([...]) then warm_start_retrain(..., "
+                "source_projects=training.sources), or train_condition_model for one project"
+            )
+        paths = [Path(src.path) for src in model.source_projects]
+        if _identity(open_path) not in {_identity(p) for p in paths}:
+            paths.append(open_path)
+        training = condition_training_set(paths, model.condition_id, w0=w0)
+    _require_condition(training, open_path)
+    return training
+
+
+def fit_condition_training(
+    model: PortableRankerModel | None,
+    training: ConditionTrainingSet,
+    *,
+    hyperparams: RankerHyperparams | None = None,
+    video_id: str | None = None,
+    now: datetime | None = None,
+) -> PortableRankerModel:
+    """Fit a first model (``model`` is ``None``) or retrain ``model`` on ``training`` (#640).
+
+    The fit half of [`train_condition_model`][] and [`retrain_condition_model`][]; it opens no
+    file. ``training`` comes from [`condition_training_for`][] with the same ``model``. A first
+    fit uses [`tether.ml.persistence.train_portable_model`][] and a retrain
+    [`tether.ml.persistence.warm_start_retrain`][], and the new model records the projects of
+    ``training``. The input model is not changed.
+
+    Raises
+    ------
+    ValueError
+        ``training`` has no labeled rows, or one class only, or its feature columns differ
+        from the model's.
+    """
+    from tether.ml.persistence import train_portable_model, warm_start_retrain  # noqa: PLC0415
+
+    weights = _fit_weights(training)
+    if model is None:
+        return train_portable_model(
+            training.X,
+            training.y,
+            training.feature_names,
+            condition_id=training.condition_id,
+            hyperparams=hyperparams,
+            sample_weight=weights,
+            video_id=video_id,
+            source_projects=training.sources,
+            now=now,
+        )
+    return warm_start_retrain(
+        model,
+        training.X,
+        training.y,
+        training.feature_names,
+        video_id=video_id,
+        hyperparams=hyperparams,
+        sample_weight=weights,
+        source_projects=training.sources,
+        now=now,
+    )
+
+
 def train_condition_model(
     project: ProjectRef,
     *,
@@ -426,21 +538,9 @@ def train_condition_model(
     ValueError
         ``project`` holds no molecule of the condition, no labeled molecule, or only one class.
     """
-    from tether.ml.persistence import train_portable_model  # noqa: PLC0415
-
-    path = _project_path(project)
-    training = condition_training_set([path], condition_id, w0=w0)
-    _require_condition(training, path)
-    return train_portable_model(
-        training.X,
-        training.y,
-        training.feature_names,
-        condition_id=training.condition_id,
-        hyperparams=hyperparams,
-        sample_weight=_fit_weights(training),
-        video_id=video_id,
-        source_projects=training.sources,
-        now=now,
+    training = condition_training_for(None, project, condition_id=condition_id, w0=w0)
+    return fit_condition_training(
+        None, training, hyperparams=hyperparams, video_id=video_id, now=now
     )
 
 
@@ -484,31 +584,7 @@ def retrain_condition_model(
         holds no molecule of the condition, the projects store different feature columns, or the
         rows have no labels or one class only.
     """
-    from tether.ml.persistence import warm_start_retrain  # noqa: PLC0415
-
-    if not model.source_projects:
-        # A model with no project record (saved before ADR-0077, or fitted on caller arrays) would
-        # refit on the open project alone and silently forget every earlier project's labels.
-        raise ValueError(
-            f"the model of condition {model.condition_id!r} records no source projects, so a "
-            "retrain would forget the labels it was trained on. Fit it again from its projects: "
-            "condition_training_set([...]) then warm_start_retrain(..., "
-            "source_projects=training.sources), or train_condition_model for one project"
-        )
-    open_path = _project_path(project)
-    paths = [Path(src.path) for src in model.source_projects]
-    if _identity(open_path) not in {_identity(p) for p in paths}:
-        paths.append(open_path)
-    training = condition_training_set(paths, model.condition_id, w0=w0)
-    _require_condition(training, open_path)
-    return warm_start_retrain(
-        model,
-        training.X,
-        training.y,
-        training.feature_names,
-        video_id=video_id,
-        hyperparams=hyperparams,
-        sample_weight=_fit_weights(training),
-        source_projects=training.sources,
-        now=now,
+    training = condition_training_for(model, project, w0=w0)
+    return fit_condition_training(
+        model, training, hyperparams=hyperparams, video_id=video_id, now=now
     )
