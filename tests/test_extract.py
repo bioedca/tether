@@ -665,6 +665,78 @@ def test_a_profile_with_a_reextraction_record_stamps_the_store_first(
         assert int(f.attrs["schema_version"]) == (SCHEMA_VERSION if stamped else 4)
 
 
+# --- a write that raises the stamp keeps the old file (#1868) ----------------------
+
+
+def _write(writer: str, path: Path) -> None:
+    """Write movie ``m`` into ``path``: its first extraction, or its generation 2."""
+    mols = _molecules(np.array([[22.0, 20.0]]))
+    traces = extract_molecules(_channel(mols.donor_xy), _channel(mols.acceptor_xy), mols)
+    write = write_extraction if writer == "extraction" else write_generation
+    write(path, movie=_movie("m", sha="s"), molecules=mols, traces=traces, parsed=_PARSED)
+
+
+def _project_stamped_4(tmp_path: Path, writer: str) -> Path:
+    """A project as a Tether of schema version 4 wrote it; it holds ``m`` for a generation."""
+    project = create_project(tmp_path / "p.tether")
+    if writer == "generation":
+        _extract_into(project, movie_id="m", sha="s", donor=np.array([[20.0, 20.0]]))
+    with h5py.File(project, "r+") as f:
+        f.attrs["schema_version"] = 4
+    return project
+
+
+@pytest.mark.parametrize("writer", ["extraction", "generation"])
+def test_a_direct_write_that_would_raise_the_stamp_is_refused_before_it_writes(
+    tmp_path: Path, writer: str
+) -> None:
+    """#1868: on the project file itself no publish would keep the old file, so nothing runs."""
+    from tether.io.schema import read_schema_version  # noqa: PLC0415
+
+    project = _project_stamped_4(tmp_path, writer)
+    original = project.read_bytes()
+    with pytest.raises(ValueError, match=r"schema_version 4.*guarded_project_write") as caught:
+        _write(writer, project)
+    assert "p.v4-backup.tether" in str(caught.value)
+    assert project.read_bytes() == original
+    assert read_schema_version(project) == 4
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["p.tether"]
+
+
+@pytest.mark.parametrize("writer", ["extraction", "generation"])
+def test_a_write_on_a_stage_raises_the_stamp_and_its_publish_keeps_the_old_file(
+    tmp_path: Path, writer: str
+) -> None:
+    """#1868, ADR-0136: on a stage, as each command writes, the write works as before."""
+    from tether.io.generations import read_generations  # noqa: PLC0415
+    from tether.io.schema import SCHEMA_VERSION, read_schema_version  # noqa: PLC0415
+    from tether.project._guarded_publish import guarded_project_write  # noqa: PLC0415
+
+    project = _project_stamped_4(tmp_path, writer)
+    original = project.read_bytes()
+    with guarded_project_write(project, write_guard=lambda: None, label="test") as stage:
+        _write(writer, stage)
+    assert read_schema_version(project) == SCHEMA_VERSION
+    assert (tmp_path / "p.v4-backup.tether").read_bytes() == original
+    expected = [1] if writer == "extraction" else [1, 2]
+    assert [g.generation for g in read_generations(project)] == expected
+
+
+@pytest.mark.parametrize("writer", ["extraction", "generation"])
+def test_a_direct_write_on_a_current_project_is_not_refused(tmp_path: Path, writer: str) -> None:
+    """#1868: only a write that would raise the stamp needs a stage; this one keeps it."""
+    from tether.io.generations import read_generations  # noqa: PLC0415
+    from tether.io.schema import SCHEMA_VERSION, read_schema_version  # noqa: PLC0415
+
+    project = create_project(tmp_path / "p.tether")
+    if writer == "generation":
+        _extract_into(project, movie_id="m", sha="s", donor=np.array([[20.0, 20.0]]))
+    _write(writer, project)
+    assert read_schema_version(project) == SCHEMA_VERSION
+    assert len(read_generations(project)) == (1 if writer == "extraction" else 2)
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["p.tether"]
+
+
 def _as_str(value: object) -> str:
     return value.decode("utf-8") if isinstance(value, bytes) else str(value)
 
