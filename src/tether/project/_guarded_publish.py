@@ -42,6 +42,18 @@ def _stage_key(path: Path) -> str:
     return os.path.normcase(os.path.abspath(path))
 
 
+def is_guarded_stage(path: str | Path) -> bool:
+    """Return whether ``path`` is a stage that a ``guarded_project_write`` has not yet published.
+
+    True only inside the ``with`` block of the [`guarded_project_write`][] that staged
+    ``path``, in the same thread or task, and for a nested write that the block yields
+    the same stage. A writer that raises the ``schema_version`` of a file asks this
+    first (#1868): the publish of a stage keeps the file as it was beside it (ADR-0136),
+    and a write on the project file itself keeps nothing.
+    """
+    return _stage_key(Path(path)) in _ACTIVE_STAGES.get()
+
+
 def require_publish_guard(
     destination: str | Path,
     publish_guard: Callable[[], None] | None,
@@ -330,7 +342,7 @@ def guarded_project_write(
         yield canonical_path
         return
 
-    if _stage_key(canonical_path) in _ACTIVE_STAGES.get():
+    if is_guarded_stage(canonical_path):
         write_guard()
         yield canonical_path
         write_guard()

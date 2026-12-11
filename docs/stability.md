@@ -289,8 +289,14 @@ That has happened three times:
 Version 5 adds no structure, so a file stamped 4 or older is complete as it is. Each write that
 stamps one of the earlier steps, each extraction included, now stamps 5. A write that records frame
 steps or channel recipes always stamps 5. Each command of Tether writes on a staged copy, and the
-publish that raises the stamp keeps the old file as `<stem>.v<n>-backup.tether`. A script that
-calls `write_extraction` or `write_generation` on the project file itself keeps no copy.
+publish that raises the stamp keeps the old file as `<stem>.v<n>-backup.tether`.
+
+A script that calls `write_extraction` or `write_generation` itself must do the same when the
+project is stamped below the running app's version. It calls the writer inside
+`guarded_project_write` (`tether.project._guarded_publish`) with a `write_guard`, on the path that
+the context yields. The writers refuse such a write on any other path with `ValueError` before they
+write anything, because nothing would keep the old file (#1868). On a project already at the app's
+version, a direct call writes in place as before.
 
 Every other group in the skeleton was declared empty in advance at M0, so that later milestones add
 *data*, not structure.
