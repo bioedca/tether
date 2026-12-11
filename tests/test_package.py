@@ -360,3 +360,90 @@ def test_a_cancel_during_the_frame_reread_of_verify_is_honoured(tmp_path, monkey
     monkeypatch.setattr(movie_identity, "content_sha256", cancelled_first)
     with pytest.raises(JobCancelled):
         P.verify_package(out, cancel=token)
+
+
+def test_a_recorded_checksum_that_is_not_a_sha256_is_unverified(tmp_path) -> None:
+    project = _project(tmp_path / "work", sha="../../../escape")
+    plan = P.plan_package([project.path])
+    assert any("is not a SHA-256" in u for u in plan.unverified)
+    assert all(f.kind == "project" for f in plan.files)
+    crafted = P.PackagePlan(
+        (P.PlannedFile(project.path, "../escape/chan.tether", "project", 1, "0" * 64),), (), ()
+    )
+    with pytest.raises(P.PackageError, match="not paths inside a package"):
+        P.write_package(crafted, tmp_path / "pkg")
+    assert not (tmp_path / "pkg").exists() and not (tmp_path / "escape").exists()
+
+
+def test_two_map_files_with_one_content_give_one_package_in_any_order(tmp_path) -> None:
+    project = _project(tmp_path / "work")
+    _add_map_link(project.path, b"a map file")
+    first, second = tmp_path / "a.map", tmp_path / "b.map"
+    first.write_bytes(b"a map file")
+    second.write_bytes(b"a map file")
+    one = P.plan_package([project.path], map_files=[first, second])
+    other = P.plan_package([project.path], map_files=[second, first])
+    assert [f.path for f in one.files] == [f.path for f in other.files]
+    assert any(f.path.endswith("/a.map") for f in one.files)
+
+
+@pytest.mark.parametrize(
+    "entries", [None, [{"path": "projects/x/a.tether", "kind": [], "size": 1}]]
+)
+def test_a_manifest_of_the_wrong_shape_is_a_package_error(tmp_path, entries) -> None:
+    out = tmp_path / "pkg"
+    out.mkdir()
+    data = {"format": P.PACKAGE_FORMAT, "version": 1, "entries": entries}
+    (out / P.MANIFEST_NAME).write_text(json.dumps(data), encoding="utf-8")
+    with pytest.raises(P.PackageError):
+        P.read_manifest(out)
+
+
+def test_verify_reports_a_link_in_place_of_a_copy_and_an_empty_package(tmp_path) -> None:
+    project = _project(tmp_path / "work")
+    out, manifest = _write(tmp_path, [project.path])
+    (movie,) = [e for e in manifest.entries if e.kind == "movie"]
+    (out / movie.path).unlink()
+    try:
+        (out / movie.path).symlink_to(tmp_path / "work" / "movie.tif")
+    except OSError:
+        pytest.skip("this file system makes no symbolic link")
+    assert any(f"{movie.path} is a link" in p for p in P.verify_package(out))
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    data = {"format": P.PACKAGE_FORMAT, "version": 1, "readme": "", "entries": []}
+    (empty / P.MANIFEST_NAME).write_text(json.dumps(data), encoding="utf-8")
+    (empty / P.README_NAME).write_text("", encoding="utf-8")
+    assert P.verify_package(empty) == ("the package holds no project",)
+
+
+def test_verify_reports_a_source_whose_project_records_no_checksum(tmp_path) -> None:
+    project = _project(tmp_path / "work")
+    out, manifest = _write(tmp_path, [project.path])
+    (entry,) = [e for e in manifest.entries if e.kind == "project"]
+    with h5py.File(out / entry.path, "r+") as f:
+        table = f["movies"]["table"][:]
+        table["sha256"][0] = ""
+        f["movies"]["table"][:] = table
+    data = json.loads((out / P.MANIFEST_NAME).read_text(encoding="utf-8"))
+    (raw,) = [e for e in data["entries"] if e["kind"] == "project"]
+    raw["size"] = (out / entry.path).stat().st_size
+    raw["sha256"] = _sha((out / entry.path).read_bytes())
+    (out / P.MANIFEST_NAME).write_text(json.dumps(data), encoding="utf-8")
+    problems = P.verify_package(out)
+    assert any("its project records no checksum of it" in p for p in problems), problems
+
+
+def test_a_failed_cleanup_is_named_on_the_error(tmp_path, monkeypatch) -> None:
+    project = _project(tmp_path / "work")
+    plan = P.plan_package([project.path])
+    token = CancelToken()
+    token.cancel()
+
+    def refuse(path, *args, **kwargs):
+        raise PermissionError("in use")
+
+    monkeypatch.setattr(P.shutil, "rmtree", refuse)
+    with pytest.raises(JobCancelled) as caught:
+        P.write_package(plan, tmp_path / "pkg", cancel=token)
+    assert any("was not removed" in note for note in caught.value.__notes__)

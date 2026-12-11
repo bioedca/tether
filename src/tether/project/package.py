@@ -7,7 +7,8 @@ the projects record in their source registry (#912, ADR-0140), the map files tha
 calibrations used, ``README.txt`` and ``manifest.json``. The manifest lists each file with
 its path in the package, its kind, its size, its SHA-256 and its **links**: the source
 record of each project that names the file, the ``.vsi`` file that a frame file belongs to,
-or the calibration that used a map file. It holds no absolute path and no user name.
+or the calibration that used a map file. Tether adds no absolute path and no user name to
+it; a recipe is copied as the registry records it (ADR-0166).
 
 * **Plan, then write.** [`plan_package`][] reads the projects and lists the files of the
   package with what is missing: a source that is not at its path, a source whose checksum
@@ -30,6 +31,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import shutil
 from contextlib import ExitStack
 from dataclasses import dataclass
@@ -64,6 +66,7 @@ PACKAGE_FORMAT = "tether-package"
 #: The newest manifest version this Tether reads and the one it writes.
 PACKAGE_VERSION = 1
 MANIFEST_NAME = "manifest.json"
+_SHA256 = re.compile(r"[0-9a-f]{64}")
 README_NAME = "README.txt"
 
 #: Each entry kind and the folder of its files. ``movie_frame`` files stay beside their
@@ -273,8 +276,8 @@ def plan_package(
         )
 
     maps: dict[str, Path] = {}
-    for map_file in map_files:
-        map_path = Path(map_file).absolute()
+    # In path order, so that of two map files with the same content the same one is kept.
+    for map_path in sorted({Path(m).absolute() for m in map_files}):
         maps.setdefault(_sha256(map_path)[1], map_path)
     used_maps: set[str] = set()
     for path in paths:
@@ -289,6 +292,10 @@ def plan_package(
                 continue
             if not identity:
                 unverified.append(f"{label} has no recorded checksum; calculate it first")
+                continue
+            if not _SHA256.fullmatch(identity):
+                # The checksum names a folder of the package, so it must be one (CWE-22).
+                unverified.append(f"{label} records a checksum that is not a SHA-256")
                 continue
             link = {"rel": "source", "project": project, "source_id": record.source_id}
             if record.derived_from:
@@ -354,8 +361,10 @@ def write_package(
     """Write the package of a complete ``plan`` into the new folder ``output``.
 
     Each file is copied and its SHA-256 read in the same pass. A copy whose checksum is not
-    the one its project records stops the write. ``manifest.json`` is written last, so a
-    folder without it is not a package. On any error the folder is removed.
+    the one its project records stops the write. ``manifest.json`` is written last and in
+    one step, so a folder without it is not a package. On any error the folder is removed;
+    if that fails, the error says so in a note. A folder that a killed process left has no
+    manifest: remove it, then write again.
 
     ``cancel`` is asked between blocks; ``progress(read, total)`` is called after each
     block. ``created_utc`` defaults to now.
@@ -363,7 +372,8 @@ def write_package(
     Raises
     ------
     PackageError
-        If the plan is not complete, or a copy has another checksum than its source.
+        If the plan is not complete, a path of the plan is not a path inside the package,
+        or a copy has another checksum than its source.
     FileExistsError
         If ``output`` exists.
     """
@@ -372,6 +382,9 @@ def write_package(
 
     if not plan.complete:
         raise PackageError("the package is not complete:", plan.missing + plan.unverified)
+    unsafe = [f.path for f in plan.files if not _safe_path(f.path)]
+    if unsafe:
+        raise PackageError("these paths are not paths inside a package:", unsafe)
     output = Path(output)
     os.mkdir(output)
     total = sum(f.size for f in plan.files)
@@ -416,9 +429,15 @@ def write_package(
             tuple(entries),
         )
         (output / README_NAME).write_text(readme, encoding="utf-8", newline="\n")
-        (output / MANIFEST_NAME).write_text(manifest.to_json(), encoding="utf-8", newline="\n")
-    except BaseException:
-        shutil.rmtree(output, ignore_errors=True)
+        partial = output / f"{MANIFEST_NAME}.partial"
+        partial.write_text(manifest.to_json(), encoding="utf-8", newline="\n")
+        os.replace(partial, output / MANIFEST_NAME)
+    except BaseException as exc:
+        try:
+            shutil.rmtree(output)
+        except OSError as error:
+            if output.exists():
+                exc.add_note(f"{output} was not removed ({error}); remove it, then write again")
         raise
     return manifest
 
@@ -463,14 +482,18 @@ def read_manifest(package: str | os.PathLike[str]) -> Manifest:
             f"{path} is version {version}; this Tether reads up to version "
             f"{PACKAGE_VERSION}. Update Tether to read it."
         )
+    raw_entries = data.get("entries", [])
+    if not isinstance(raw_entries, list):
+        raise PackageError(f"{path} has no list of entries")
     entries = []
     seen: set[str] = set()
-    for raw in data.get("entries", []):
+    for raw in raw_entries:
         entry_path = raw.get("path") if isinstance(raw, dict) else None
         if not isinstance(raw, dict) or not _safe_path(entry_path) or entry_path in seen:
             raise PackageError(f"{path} has an entry with an unsafe or repeated path: {raw!r}")
-        if raw.get("kind") not in _FOLDERS:
-            raise PackageError(f"{path}: {entry_path} has the unknown kind {raw.get('kind')!r}")
+        kind = raw.get("kind")
+        if not isinstance(kind, str) or kind not in _FOLDERS:
+            raise PackageError(f"{path}: {entry_path} has the unknown kind {kind!r}")
         seen.add(entry_path)
         try:
             links = tuple({str(k): str(v) for k, v in link.items()} for link in raw["links"])
@@ -496,14 +519,15 @@ def verify_package(
 ) -> tuple[str, ...]:
     """Check each file and each link of the package folder ``package``; return the problems.
 
-    Each listed file must exist with its size and SHA-256, and each file of the folder must
-    be listed. A ``source`` link must name a project entry whose copy records that source
-    id, with the same checksum, original and recipe; the original of a derived file must be
-    in the package too. A ``part_of`` link must name the entry of a source file whose frame
-    folder holds this file (ADR-0153). Each source and each calibration map that a project
-    copy records must be an entry. A ``calibration`` link must name a calibration of the
-    project copy that used this map file. An empty result means the package is whole. A
-    read: nothing is written.
+    The package holds at least one project. Each listed file must exist with its size and
+    SHA-256, as a file of the folder and not a link, and each file of the folder must be
+    listed. A ``source`` link must name a project entry whose copy records that source id,
+    with the same checksum, original and recipe; a source whose project records no checksum
+    is a problem. The original of a derived file must be in the package too. A ``part_of``
+    link must name the entry of a source file whose frame folder holds this file
+    (ADR-0153). Each source and each calibration map that a project copy records must be an
+    entry. A ``calibration`` link must name a calibration of the project copy that used
+    this map file. An empty result means the package is whole. A read: nothing is written.
 
     ``cancel`` is asked between blocks of each read, the frame files of a ``.vsi`` included.
 
@@ -522,6 +546,19 @@ def verify_package(
     package = Path(package)
     manifest = read_manifest(package)
     problems: list[str] = []
+    root = package.resolve()
+
+    def linked(file: Path) -> bool:
+        """Whether ``file`` is a link, or is through a link outside the package."""
+        return file.is_symlink() or (file.exists() and not file.resolve().is_relative_to(root))
+
+    problems += [
+        f"{name} is a link, not a file of the package"
+        for name in (MANIFEST_NAME, README_NAME)
+        if linked(package / name)
+    ]
+    if not any(entry.kind == "project" for entry in manifest.entries):
+        problems.append("the package holds no project")
     readme = package / README_NAME
     if not readme.is_file() or readme.read_text(encoding="utf-8") != manifest.readme:
         problems.append(f"{README_NAME} is not the README text of the manifest")
@@ -533,6 +570,9 @@ def verify_package(
     whole: set[str] = set()
     for entry in manifest.entries:
         file = package / entry.path
+        if linked(file):
+            problems.append(f"{entry.path} is a link, not a copy in the package")
+            continue
         if not file.is_file():
             problems.append(f"{entry.path} is missing")
             continue
@@ -591,10 +631,13 @@ def verify_package(
             problem = _check_link(entry, link, by_path, frames, projects, maps, recorded)
             if problem is None and link.get("rel") == "source" and entry.path in whole:
                 identity = projects[link["project"]][link["source_id"]][0]
-                if actual is None:
-                    actual = content_sha256(package / entry.path, entry.sha256, on_block=asked)
-                if identity and identity != actual:
-                    problem = "its project records another checksum"
+                if not identity:
+                    problem = "its project records no checksum of it"
+                else:
+                    if actual is None:
+                        actual = content_sha256(package / entry.path, entry.sha256, on_block=asked)
+                    if identity != actual:
+                        problem = "its project records another checksum"
             if problem is not None:
                 problems.append(f"{entry.path}: the link {_link_key(link)}: {problem}")
     asked(0)

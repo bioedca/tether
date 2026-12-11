@@ -30,7 +30,7 @@ version of the manifest stay readable?
 - **No raw file is left out silently** (FR-DEPOSIT-2). A source that is not found or that has no
   recorded checksum stops the package.
 - **A fixed order.** Two packages of the same data have equal manifests apart from the time.
-- **No private data in the manifest.** It holds no absolute path and no user name.
+- **No private data in the manifest.** Tether adds no absolute path and no user name to it.
 - **Room for later kinds.** Analysis sets and result snapshots (#1853, after #934 and #943) enter
   without a change of the manifest of a package that has none of them.
 - **The project keeps the deposit data of #955 and #957** in a place that this record states, so
@@ -94,8 +94,11 @@ bytes of the file) and `links`, a list in a fixed order. A link has a `rel`:
 - `calibration`: a `map` file is the map file of the `calibration_id` of the `project` entry,
   with its `map_id` (ADR-0146).
 
-The manifest holds no absolute path and no user name. A source id, a calibration id and a
-file name are not user names.
+Tether adds no absolute path and no user name to the manifest. A source id, a calibration id
+and a file name are not user names. A `recipe` is the text that the registry records, copied as
+it is, so it holds only what the code that wrote it put in it. No production code writes a
+recipe yet; the first one (#1502) writes the conversion and its parameters, and it must keep
+paths and user names out of that text.
 
 ### The version rule
 
@@ -112,22 +115,28 @@ it. Version 1 already names the kinds `analysis_set` and `result_snapshot`.
 
 `plan_package(projects, map_files=...)` reads each project and lists each file with the checksum
 that its copy must have. It copies nothing, so the check of #952 can read the plan first. A
-source that is not at its path is `missing`. A source whose checksum the project never recorded
-is `unverified`: the checksum job of ADR-0140 calculates it. A project records only the name and
-the checksum of a map file, so the caller gives the map files. A map file that no calibration
-used is refused, and a calibration whose map file is not given is `missing`.
+source that is not at its path is `missing`. A source whose checksum the project never recorded,
+or recorded as a value that is not a SHA-256, is `unverified`: the checksum job of ADR-0140
+calculates it. The checksum names a folder of the package, so no other value may build a path.
+Of two map files with the same content, the first in path order goes in. A project records only
+the name and the checksum of a map file, so the caller gives the map files. A map file that no
+calibration used is refused, and a calibration whose map file is not given is `missing`.
 
 `write_package(plan, output)` writes a complete plan only, into a new folder. It copies each
 file and reads its SHA-256 in the same pass. A copy that does not have the checksum that its
-project records stops the write. The manifest is written last, so a folder without it is not a
-package. On an error or a cancel, the folder is removed.
+project records stops the write. The manifest is written last and in one step, so a folder
+without it is not a package. On an error or a cancel, the folder is removed; if the removal
+fails, the error says so. A process that is killed leaves a folder without a manifest: remove
+it, then write again.
 
-`verify_package(package)` reads the package again. It returns each problem: a listed file that
-is missing or has another size or checksum, a file of the folder that is not listed, a README
-that is not the text of the manifest, and a link that the project copy in the package does not
-confirm. The original of a derived file must be in the package too. Each source and each
-calibration map that a project copy records must be an entry. An empty result means that the
-package is whole.
+`verify_package(package)` reads the package again. It returns each problem: a package with no
+project, a listed file that is missing, is a link and not a copy, or has another size or
+checksum, a file of the folder that is not listed, a README that is not the text of the
+manifest, and a link that the project copy in the package does not confirm. A source whose
+project copy records no checksum is a problem too. A `part_of` link holds only when the frame
+folder of the `.vsi` file that it names holds the file. The original of a derived file must be
+in the package too. Each source and each calibration map that a project copy records must be
+an entry. An empty result means that the package is whole.
 
 ### How a project goes into the package
 
