@@ -88,7 +88,7 @@ to the application.
   ([how-to](docs/how-to/extract-traces.md#extract-in-the-application)).
 - **Quality ranker.** A ranker for each condition learns from your accepts and rejects. When a
   project opens, it sorts each movie's traces, best first, and shows each score and feature
-  value. At the end of a movie, it retrains on the labels so far and saves the condition's model
+  value. At the end of a movie, it retrains on the labels so far. It saves the condition's model
   file for the next movie and the next project. It only sorts and ranks traces, and it never
   drops a trace by itself
   ([how-to](docs/how-to/curate-traces.md#keep-the-conditions-model)).

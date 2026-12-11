@@ -169,10 +169,10 @@ you can curate as usual. Then the list sorts one time, and the selected molecule
 selected. Each row then ends with its score, from 0 to 1. A higher score means that the
 ranker expects a good trace.
 
-The order stays the same for this pass, whatever you accept or reject. Your new decisions
-change the order of the next movies when you retrain the model
-([Keep the condition's model](#keep-the-conditions-model)), and of every movie the next time
-you open the project.
+The order stays the same for this pass, whatever you accept or reject. A retrain uses your new
+decisions to sort the next movies
+([Keep the condition's model](#keep-the-conditions-model)). The next open of the project uses
+them for every movie.
 
 To see the molecules in the order of extraction, select **File order** above the list. The
 scores stay on the rows. Clear **File order** to go back to the ranker's order.
