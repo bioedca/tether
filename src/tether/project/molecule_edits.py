@@ -1,8 +1,8 @@
 # SPDX-FileCopyrightText: 2026 The Tether Authors <bioedca@u.northwestern.edu>
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Per-molecule category and analysis-window setters (PRD §5.1, §7.2, §7.6; #358).
+"""Per-molecule category, analysis-window and free-tag setters (PRD §5.1, §7.2, §7.6; #358, #634).
 
-The headless writers behind a curator's two per-molecule edits:
+The headless writers behind a curator's per-molecule edits:
 
 * **Category** — the molecule's editable per-condition category value, stored by
   *name* in the M0-frozen ``/molecules.category`` field. [`set_category`][] accepts
@@ -17,7 +17,15 @@ The headless writers behind a curator's two per-molecule edits:
   own ``frame_range`` inside ``[0, n_frames]``. [`reset_analysis_window`][] restores
   ``frame_range``, the extraction default ([`tether.project.photobleach`][]).
 
-Both fields already exist in the frozen schema, so these writes are additive **data**
+* **Free tags** — the user's own labels such as ``revisit`` or ``figure 2 candidate``,
+  in the M0-frozen comma-joined ``/molecules.tags`` field (#634, ADR-0165).
+  [`add_molecule_tag`][] and [`remove_molecule_tag`][] change one tag. The field also
+  holds the two tags the pipeline writes ([`PIPELINE_TAGS`][]); a curator can neither add
+  nor remove those. A tag is independent of the curation label, the category and the
+  ranker: no tag write touches ``/labels``, ``curation_label``, ``category`` or the
+  feature cache.
+
+The fields already exist in the frozen schema, so these writes are additive **data**
 and the ``schema-guard`` freeze (ADR-0005) is untouched.
 
 Manual window versus the photobleach auto-default
@@ -43,6 +51,12 @@ and the merge-back read, and a category code there would read as a training labe
 
 An edit that would not change a row writes nothing for that row (the
 [`tether.project.labels.unreject`][] no-op rule), so the log holds only real changes.
+
+A tag edit has no field in ``/settings/molecule_audit``, so it is logged in its own
+append-only dataset, ``/settings/tag_audit`` ([`read_tag_audit`][]), created when it is
+first needed. The condition tag setters of [`tether.project.conditions`][] log there too,
+so one log holds every tag edit of the project (ADR-0165). The row is written before
+the field, by the same rule.
 
 The feature cache
 -----------------
@@ -79,13 +93,23 @@ if TYPE_CHECKING:
 
 __all__ = [
     "MOLECULE_AUDIT_EVENTS",
+    "PIPELINE_TAGS",
+    "TAG_AUDIT_EVENTS",
+    "TAG_TARGET_CONDITION",
+    "TAG_TARGET_MOLECULE",
+    "add_molecule_tag",
+    "check_tag",
     "clear_category",
+    "join_tags",
     "read_molecule_audit",
+    "read_tag_audit",
+    "remove_molecule_tag",
     "reset_analysis_window",
     "restore_analysis_windows",
     "restore_categories",
     "set_analysis_window",
     "set_category",
+    "split_tags",
 ]
 
 _MOLECULES = "molecules"
@@ -694,3 +718,278 @@ def read_molecule_audit(path: str | Path) -> np.ndarray:
         if _AUDIT_NAME not in settings:
             return np.zeros(0, dtype=_audit_dtype())
         return settings[_AUDIT_NAME][:]
+
+
+# --- free tags (#634, ADR-0165) ------------------------------------------------
+
+#: The tags the pipeline writes into ``/molecules.tags``: a registration fit over the
+#: confidence gate (``LOW_CONFIDENCE_TAG``, `tether.imaging.calibrate`) and an
+#: analysis-only import (``ANALYSIS_ONLY_TAG``, `tether.project.analysis_import`). They
+#: are provenance, so a curator can neither add nor remove them (ADR-0165).
+PIPELINE_TAGS = frozenset({"low-confidence-registration", "round-trip-unavailable"})
+
+#: The ``/settings/tag_audit`` dataset, created lazily under ``/settings``.
+_TAG_AUDIT_NAME = "tag_audit"
+_ADD_TAG = "add_tag"
+_REMOVE_TAG = "remove_tag"
+#: The closed ``event`` vocabulary of ``/settings/tag_audit``.
+TAG_AUDIT_EVENTS = frozenset({_ADD_TAG, _REMOVE_TAG})
+#: The ``target`` of a tag audit row: the edit changed a molecule or a condition.
+TAG_TARGET_MOLECULE = "molecule"
+TAG_TARGET_CONDITION = "condition"
+
+#: The two format characters a tag may hold: scripts such as Persian need the
+#: zero-width non-joiner and joiner inside ordinary words.
+_TAG_JOINERS = frozenset("‌‍")
+
+
+def split_tags(raw: object) -> tuple[str, ...]:
+    """Split a stored comma-joined ``tags`` cell into its tags, in stored order.
+
+    Each tag is whitespace-stripped and an empty one is dropped, as
+    `tether.analysis.query` splits the field. ``bytes`` are decoded as UTF-8.
+    """
+    text = _to_str(raw)
+    return tuple(t for t in (part.strip() for part in text.split(",")) if t)
+
+
+def join_tags(tags: tuple[str, ...] | list[str]) -> str:
+    """Join ``tags`` into the stored form: comma-joined, as extraction writes them."""
+    return ",".join(tags)
+
+
+def check_tag(tag: object) -> str:
+    """Return ``tag`` whitespace-stripped, or raise for a tag the field cannot hold.
+
+    Raises
+    ------
+    TypeError
+        If ``tag`` is not a string.
+    ValueError
+        If the stripped tag is empty, contains a comma (the field is comma-joined, so a
+        comma would split it into two tags), or contains a control or format character
+        or a line or paragraph separator (the zero-width joiner and non-joiner are
+        allowed).
+    """
+    import unicodedata  # noqa: PLC0415
+
+    if not isinstance(tag, str):
+        raise TypeError(f"a tag must be a string, got {type(tag).__name__}")
+    name = tag.strip()
+    if not name:
+        raise ValueError("a tag must not be empty")
+    if "," in name:
+        raise ValueError(
+            f"the tag {name!r} contains a comma; the tags are stored comma-joined, "
+            "so a tag cannot hold one"
+        )
+    if any(
+        ch not in _TAG_JOINERS and (unicodedata.category(ch)[0] == "C" or ch in "  ") for ch in name
+    ):
+        raise ValueError(f"the tag {name!r} contains a control character")
+    return name
+
+
+def _check_curator_tag(tag: object, verb: str) -> str:
+    """[`check_tag`][], and refuse a pipeline tag, which a curator cannot change."""
+    name = check_tag(tag)
+    if name in PIPELINE_TAGS:
+        raise ValueError(
+            f"the tag {name!r} is written by the pipeline and records how the molecule was "
+            f"made; a curator cannot {verb} it"
+        )
+    return name
+
+
+def _tag_audit_dtype() -> np.dtype:
+    """Return the ``/settings/tag_audit`` compound dtype (a ``/settings`` artifact)."""
+    import h5py  # noqa: PLC0415
+    import numpy as np  # noqa: PLC0415
+
+    s = h5py.string_dtype(encoding="utf-8")
+    return np.dtype(
+        [
+            ("event", s),  # one of TAG_AUDIT_EVENTS
+            ("target", s),  # TAG_TARGET_MOLECULE | TAG_TARGET_CONDITION
+            ("molecule_id", s),  # "" for a condition row
+            ("molecule_key", s),  # "" for a condition row
+            ("condition_id", s),
+            ("tag", s),
+            ("old_tags", s),
+            ("new_tags", s),
+            ("labeler", s),
+            ("timestamp", s),
+            ("reason", s),
+            ("app_version", s),
+        ]
+    )
+
+
+def _append_tag_audit(f: object, rows: list[dict[str, object]]) -> np.ndarray:
+    """Append ``rows`` to ``/settings/tag_audit`` (created lazily); return them.
+
+    Shared with the condition tag setters of [`tether.project.conditions`][], so one log
+    holds every tag edit of the project.
+    """
+    import numpy as np  # noqa: PLC0415
+
+    from tether.project.conditions import _append_rows  # noqa: PLC0415
+
+    dtype = _tag_audit_dtype()
+    out = np.zeros(len(rows), dtype=dtype)
+    for name in dtype.names:  # zero-fill vlen-string fields (h5py refuses int 0)
+        out[name] = ""
+    for i, row in enumerate(rows):
+        for name, value in row.items():
+            out[name][i] = value
+    out["app_version"] = _app_version()
+    if not rows:
+        return out
+    settings = f[_SETTINGS]  # type: ignore[index]
+    if _TAG_AUDIT_NAME not in settings:
+        settings.create_dataset(_TAG_AUDIT_NAME, shape=(0,), maxshape=(None,), dtype=dtype)
+    _append_rows(settings[_TAG_AUDIT_NAME], out)  # shrinks back if the rows are refused
+    return out
+
+
+def _changed_tags(old: tuple[str, ...], tag: str, *, add: bool) -> tuple[str, ...]:
+    """Return the tags after adding or removing ``tag``; a new tag goes last."""
+    if add:
+        return old if tag in old else (*old, tag)
+    return tuple(t for t in old if t != tag)
+
+
+def _write_molecule_tag(
+    path: str | Path,
+    molecule_key: str,
+    tag: str,
+    *,
+    add: bool,
+    labeler: str | None,
+    reason: str,
+    timestamp: str | None,
+) -> np.ndarray:
+    """Shared body of [`add_molecule_tag`][] / [`remove_molecule_tag`][]."""
+    import h5py  # noqa: PLC0415
+
+    from tether.project.features import WINDOW_WRITE_GUARD  # noqa: PLC0415
+
+    labeler, timestamp = _resolve_provenance(labeler, timestamp, reason)
+    path = Path(path)
+    # The category and window writers rewrite a whole /molecules row under this guard
+    # (#1484), so a tag write takes it too: neither writer then undoes the other's field.
+    with WINDOW_WRITE_GUARD, h5py.File(path, "r+") as f:
+        mol_table = f[_MOLECULES][TABLE]
+        table = mol_table[:]
+        idx = _matched_rows(table, molecule_key, path)
+        changed: list[tuple[int, str]] = []
+        audit = []
+        for i in idx:
+            old = split_tags(table["tags"][i])
+            new = _changed_tags(old, tag, add=add)
+            if new == old:
+                continue
+            changed.append((i, join_tags(new)))
+            audit.append(
+                {
+                    "event": _ADD_TAG if add else _REMOVE_TAG,
+                    "target": TAG_TARGET_MOLECULE,
+                    "molecule_id": _to_str(table["molecule_id"][i]),
+                    "molecule_key": molecule_key,
+                    "condition_id": _to_str(table["condition_id"][i]),
+                    "tag": tag,
+                    "old_tags": _to_str(table["tags"][i]),
+                    "new_tags": join_tags(new),
+                    "labeler": labeler,
+                    "timestamp": timestamp,
+                    "reason": reason,
+                }
+            )
+        # 1) the audit rows FIRST, 2) then the field (ordered for recovery).
+        written = _append_tag_audit(f, audit)
+        for i, tags in changed:
+            row = mol_table[i]
+            row["tags"] = tags
+            mol_table[i] = row
+    return written
+
+
+def add_molecule_tag(
+    path: str | Path,
+    molecule_key: str,
+    tag: str,
+    *,
+    labeler: str | None = None,
+    reason: str = "",
+    timestamp: str | None = None,
+) -> np.ndarray:
+    """Add the free tag ``tag`` to a molecule (§7.6, #634).
+
+    Every ``/molecules`` row carrying ``molecule_key`` gains ``tag`` after its other tags,
+    after one ``/settings/tag_audit`` row per changed row. A row that already carries the
+    tag is left alone and logs nothing. The curation label, the category, ``/labels``
+    and the feature cache are not touched.
+
+    Parameters
+    ----------
+    path:
+        The ``.tether`` project (opened ``r+``).
+    molecule_key:
+        The molecule's cross-file content identity (§5.1).
+    tag:
+        The tag; it is whitespace-stripped (see [`check_tag`][]).
+    labeler, reason, timestamp:
+        Audit provenance, as for [`set_category`][].
+
+    Returns
+    -------
+    numpy.ndarray
+        The appended audit rows (zero rows when nothing changed).
+
+    Raises
+    ------
+    KeyError
+        If no ``/molecules`` row carries ``molecule_key``.
+    TypeError
+        If ``tag`` is not a string.
+    ValueError
+        If [`check_tag`][] refuses ``tag``, ``tag`` is one of [`PIPELINE_TAGS`][],
+        ``timestamp`` is not an offset-aware ISO-8601 string, or ``labeler``, ``reason``
+        or ``timestamp`` contains a NUL character. Nothing is written.
+    """
+    name = _check_curator_tag(tag, "add")
+    return _write_molecule_tag(
+        path, molecule_key, name, add=True, labeler=labeler, reason=reason, timestamp=timestamp
+    )
+
+
+def remove_molecule_tag(
+    path: str | Path,
+    molecule_key: str,
+    tag: str,
+    *,
+    labeler: str | None = None,
+    reason: str = "",
+    timestamp: str | None = None,
+) -> np.ndarray:
+    """Remove the free tag ``tag`` from a molecule (§7.6, #634).
+
+    Same matching, provenance, refusals and no-op rule as [`add_molecule_tag`][]: a row
+    without the tag logs nothing. A pipeline tag ([`PIPELINE_TAGS`][]) is refused.
+    """
+    name = _check_curator_tag(tag, "remove")
+    return _write_molecule_tag(
+        path, molecule_key, name, add=False, labeler=labeler, reason=reason, timestamp=timestamp
+    )
+
+
+def read_tag_audit(path: str | Path) -> np.ndarray:
+    """Read ``/settings/tag_audit`` (append order); zero rows when never written."""
+    import h5py  # noqa: PLC0415
+    import numpy as np  # noqa: PLC0415
+
+    with h5py.File(Path(path), "r") as f:
+        settings = f[_SETTINGS]
+        if _TAG_AUDIT_NAME not in settings:
+            return np.zeros(0, dtype=_tag_audit_dtype())
+        return settings[_TAG_AUDIT_NAME][:]

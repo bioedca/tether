@@ -37,7 +37,9 @@ apparent E, so it is hidden while the panel shows corrected E, and the note says
 of this plot is verified with the M6 seven-plot gallery (§10), not in this PR.
 Under the plots, the [`reject_reason`][tether.gui.trace_dock.TraceDock.reject_reason] row
 shows the reason of the shown molecule's reject and lets the curator choose another (#1496,
-[`tether.gui.reject_reason`][]).
+[`tether.gui.reject_reason`][]). Under it, the [`tags`][tether.gui.trace_dock.TraceDock.tags] row
+shows the free tags of the shown molecule, removes one on a click and adds one on ``Enter``
+(#634, [`tether.gui.tags`][]).
 
 **Segmentation** (#364). The dock shades the frames outside the stored analysis window on both
 time-series panels, in a neutral grey ([`OUTSIDE_WINDOW_TEXT`][]), so the frames the analysis
@@ -84,6 +86,7 @@ if TYPE_CHECKING:
 
     from tether.analysis.crosscorr import CrossCorrelation
     from tether.gui.reject_reason import RejectReasonPanel
+    from tether.gui.tags import TagPanel
 
 __all__ = [
     "ANALYSIS_WINDOW_TEXT",
@@ -615,6 +618,11 @@ class TraceDock:
 
         self._reject_reason = RejectReasonPanel()
         vbox.addWidget(self._reject_reason.widget)
+        # The free tags of the shown molecule (#634). The shell fills the row and writes.
+        from tether.gui.tags import TagPanel
+
+        self._tags = TagPanel()
+        vbox.addWidget(self._tags.widget)
 
         # --- row 0: intensity time-series + its marginal ---------------------
         self._intensity_plot = self._graphics.addPlot(row=0, col=0)
@@ -841,6 +849,11 @@ class TraceDock:
     def reject_reason(self) -> RejectReasonPanel:
         """The row under the plots that shows and chooses the reject reason (#1496)."""
         return self._reject_reason
+
+    @property
+    def tags(self) -> TagPanel:
+        """The row under the reject reason that shows and edits the free tags (#634)."""
+        return self._tags
 
     @property
     def time_checkbox(self) -> QtWidgets.QCheckBox:
@@ -1125,6 +1138,7 @@ class TraceDock:
         self._idealized = None
         # The reason row showed the previous molecule; the shell shows this one's.
         self._reject_reason.clear()
+        self._tags.clear()
         self._window = trace.analysis_window
         self._calibration = trace.calibration_window
         # The cross-correlation depends only on the trace, so it is computed once
@@ -1327,9 +1341,10 @@ class TraceDock:
         self._render()
 
     def clear(self) -> None:
-        """Remove the current trace and blank every curve/histogram and the reason row."""
+        """Remove the current trace and blank every curve/histogram, the reason and tag rows."""
         self._trace = None
         self._reject_reason.clear()
+        self._tags.clear()
         self._idealized = None
         self._window = None
         self._calibration = None
@@ -1735,6 +1750,7 @@ class TraceDock:
         self._cursor_callbacks.clear()
         self._efficiency_callbacks.clear()
         self._reject_reason.disconnect_apply()
+        self._tags.disconnect()
         self._widget.close()
 
     def __enter__(self) -> TraceDock:

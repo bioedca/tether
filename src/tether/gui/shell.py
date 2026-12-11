@@ -1281,6 +1281,11 @@ class TetherShell:
         # controls need an open project, and a gate says what else they are waiting for.
         self._trace_dock.reject_reason.connect_apply(self._on_reject_reason_chosen)
         self._trace_dock.reject_reason.gate(self.require)
+        # The tag row (#634) writes through the tag service functions; its field needs an
+        # open project, and a gate says what else it waits for.
+        self._trace_dock.tags.connect_add(self._on_tag_added)
+        self._trace_dock.tags.connect_remove(self._on_tag_removed)
+        self._trace_dock.tags.gate(self.require)
         # The saved keymap (#635): tether-gui passes default_keymap_path(); a bare or test
         # shell passes nothing and starts with the defaults. A file that cannot be used
         # gives the defaults and one message, and stays as it is on disk.
@@ -2700,6 +2705,7 @@ class TetherShell:
             [self._row_name(i, trace) for i, trace in enumerate(self._traces)], matched
         )
         self._molecule_view.sync_header(-1)
+        self._sync_tag_completions()
         self._wire_roundtrip()
         if self._traces:
             self._molecule_list.setCurrentRow(0)
@@ -2763,6 +2769,7 @@ class TetherShell:
         self._ensure_current_shown()
         self._molecule_view.sync_header(self._molecule_list.currentRow())
         self._show_reject_reason()
+        self._show_tags()
 
     def _on_molecule_filter_changed(self) -> None:
         """After a new filter: keep a shown selection, and say how many rows it shows."""
@@ -2829,6 +2836,7 @@ class TetherShell:
             trace = self._traces[row]
             self._trace_dock.set_trace(trace)
             self._show_reject_reason()
+            self._show_tags()
             # Navigation (via the ←/→/↑/↓ keys or a click) shows which molecule is
             # active — so the live smoke sees NEXT/PREV firing, not just accept.
             self._status(f"Molecule {self._row_name(row, trace)} ({row + 1}/{len(self._traces)})")
@@ -4011,6 +4019,7 @@ class TetherShell:
         else:
             off = f"Not available: the project is read-only: {self._curation_read_only_reason}"
         self._trace_dock.reject_reason.set_editable(enabled, "" if enabled else off)
+        self._trace_dock.tags.set_editable(enabled, "" if enabled else off)
         self._act_import.setEnabled(enabled)
         self._act_validate_conditions.setEnabled(enabled)
         self._act_import_deeplasi.setEnabled(self._idealize_future is None)
@@ -5510,6 +5519,7 @@ class TetherShell:
         finally:
             if self._active_conditions_dialog is dialog:
                 self._active_conditions_dialog = None
+        self._sync_tag_completions()  # the dialog may have added condition tags (#634)
         if self._curation_read_only_reason is not None:
             return
         self._status("Conditions validation closed")
@@ -6463,6 +6473,113 @@ class TetherShell:
             panel.show_reason(None)
         else:
             panel.show_reason(snap.reason, snap.note, snap.value)
+
+    # --- free tags (#634, PRD §7.6) -------------------------------------------------
+
+    def add_tag(self, tag: str) -> bool:
+        """Add the free tag ``tag`` to the selected molecule (#634).
+
+        The trace dock's tag field. It writes through
+        [`add_molecule_tag`][tether.services.curation.add_molecule_tag] under the session
+        lock, with an audit row, and changes neither the curation state nor the category
+        nor the ranker's labels. Refused with a status message, with nothing written: in a
+        read-only project, while idealization runs, with no project molecule selected, and
+        for a tag with a comma or a control character or a tag of the pipeline. A tag the
+        molecule carries already writes nothing. Returns whether a tag was written.
+        """
+        return self._write_tag(tag, add=True)
+
+    def remove_tag(self, tag: str) -> bool:
+        """Remove the free tag ``tag`` from the selected molecule (#634).
+
+        A click on the tag in the trace dock. The same rules as [`add_tag`][]; a tag of
+        the pipeline is refused. Returns whether a tag was removed.
+        """
+        return self._write_tag(tag, add=False)
+
+    def _write_tag(self, tag: str, *, add: bool) -> bool:
+        from tether.services import RequestRefused
+        from tether.services.curation import add_molecule_tag, remove_molecule_tag
+
+        verb = "Tag" if add else "Tag removal"
+        selection = self._writable_selection(verb)
+        if selection is None:
+            return False
+        project, row, trace, nonce = selection
+        key = trace.molecule_key
+        assert key is not None  # _writable_selection requires a project molecule
+        target = trace.name or key
+        name = tag.strip()
+        write = add_molecule_tag if add else remove_molecule_tag
+        try:
+            self._guard_session_write(project, nonce)
+            written = write(project, key, name, labeler=self._curator_name)
+        except RequestRefused as exc:
+            self._status(f"{verb} refused: {exc}")
+            return False
+        except Exception as exc:  # noqa: BLE001 - keep the GUI alive and surface the failure
+            self._status(f"{verb} failed: {exc}")
+            return False
+        rows = self._molecule_view.rows_of_key(key)
+        for each in rows:
+            state = self._molecule_view.state(each)
+            if state is None:
+                continue
+            if add:
+                tags = state.tags if name in state.tags else (*state.tags, name)
+            else:
+                tags = tuple(t for t in state.tags if t != name)
+            self._molecule_view.update_rows((each,), tags=tags)
+        if not written:
+            have = "carries" if add else "does not carry"
+            self._status(f"{target} {have} the tag {name!r} already; nothing written")
+        elif add:
+            self._status(f"Tag {name!r} added to {target}; click it to remove it")
+        else:
+            self._status(f"Tag {name!r} removed from {target}")
+        self._sync_tag_completions()
+        self._after_states_changed()
+        return written
+
+    def _on_tag_added(self, tag: str) -> None:
+        """Write the tag typed in the trace dock; the field keeps the focus for the next one."""
+        self.add_tag(tag)
+
+    def _on_tag_removed(self, tag: str) -> None:
+        """Remove the tag clicked in the trace dock, then give the keys back to the list."""
+        from pyqtgraph.Qt import QtCore
+
+        self.remove_tag(tag)
+        QtCore.QTimer.singleShot(0, self._molecule_list, self._molecule_list.setFocus)
+
+    def _show_tags(self) -> None:
+        """Show the tags of the selected molecule in the trace dock (#634).
+
+        The tags come from the list state, read when the project opened and kept current
+        by each tag write, so a step through the list reads nothing (#631).
+        """
+        panel = self._trace_dock.tags
+        row = self._molecule_list.currentRow()
+        trace = self._traces[row] if 0 <= row < len(self._traces) else None
+        state = self._molecule_view.state(row)
+        if trace is None or trace.molecule_key is None or state is None:
+            panel.clear()
+            return
+        panel.show_tags(state.tags)
+
+    def _sync_tag_completions(self) -> None:
+        """Complete the tag field from every tag of the project's molecules and conditions."""
+        from tether.services.curation import project_tags
+
+        path = self._project_path
+        found: tuple[str, ...] = ()
+        if path is not None:
+            found = _read_or_none(lambda: project_tags(path)) or ()
+        if not found:
+            found = tuple(
+                sorted({t for s in self._molecule_view.states if s is not None for t in s.tags})
+            )
+        self._trace_dock.tags.set_completions(found)
 
     def _advance_from(self, row: int, done: str) -> None:
         """Select the next listed molecule after ``row`` once a decision is stored.
