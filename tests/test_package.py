@@ -314,3 +314,49 @@ def test_a_cancel_after_the_last_copied_block_still_writes_nothing(tmp_path) -> 
             progress=lambda d, t: token.cancel() if d == t else None,
         )
     assert not (tmp_path / "pkg").exists()
+
+
+def test_verify_reports_a_frame_file_linked_to_the_wrong_vsi(tmp_path) -> None:
+    folder = tmp_path / "work"
+    project = _project(folder)
+    _, movie_identity = _vsi(folder)
+    beads, beads_identity = _vsi(folder, "Beads")
+    with h5py.File(project.path, "r+") as f:
+        table = f["movies"]["table"][:]
+        table["uri"][0], table["sha256"][0] = "Movie.vsi", movie_identity
+        f["movies"]["table"][:] = table
+    with project.write_lock():
+        record = S.register_source(project, beads, role="bead_video")
+        S.set_checksum(project, record.source_id, beads_identity)
+    out, _ = _write(tmp_path, [project.path])
+    assert P.verify_package(out) == ()
+    data = json.loads((out / P.MANIFEST_NAME).read_text(encoding="utf-8"))
+    frames = [e for e in data["entries"] if e["kind"] == "movie_frame"]
+    assert len(frames) == 2
+    frames[0]["links"], frames[1]["links"] = frames[1]["links"], frames[0]["links"]
+    (out / P.MANIFEST_NAME).write_text(json.dumps(data), encoding="utf-8")
+    problems = P.verify_package(out)
+    assert sum("it is no frame file of that source" in p for p in problems) == 2
+
+
+def test_a_cancel_during_the_frame_reread_of_verify_is_honoured(tmp_path, monkeypatch) -> None:
+    from tether.io import movie_identity  # noqa: PLC0415
+
+    folder = tmp_path / "work"
+    project = _project(folder)
+    _, identity = _vsi(folder)
+    with h5py.File(project.path, "r+") as f:
+        table = f["movies"]["table"][:]
+        table["uri"][0], table["sha256"][0] = "Movie.vsi", identity
+        f["movies"]["table"][:] = table
+    out, _ = _write(tmp_path, [project.path])
+    token = CancelToken()
+    real = movie_identity.content_sha256
+
+    def cancelled_first(*args, **kwargs):
+        token.cancel()
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(movie_identity, "content_sha256", cancelled_first)
+    with pytest.raises(JobCancelled):
+        P.verify_package(out, cancel=token)

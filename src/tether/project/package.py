@@ -499,10 +499,13 @@ def verify_package(
     Each listed file must exist with its size and SHA-256, and each file of the folder must
     be listed. A ``source`` link must name a project entry whose copy records that source
     id, with the same checksum, original and recipe; the original of a derived file must be
-    in the package too. A ``part_of`` link must name the entry of a source file. Each source
-    and each calibration map that a project copy records must be an entry. A ``calibration`` link
-    must name a calibration of the project copy that used this map file. An empty result
-    means the package is whole. A read: nothing is written.
+    in the package too. A ``part_of`` link must name the entry of a source file whose frame
+    folder holds this file (ADR-0153). Each source and each calibration map that a project
+    copy records must be an entry. A ``calibration`` link must name a calibration of the
+    project copy that used this map file. An empty result means the package is whole. A
+    read: nothing is written.
+
+    ``cancel`` is asked between blocks of each read, the frame files of a ``.vsi`` included.
 
     Raises
     ------
@@ -510,7 +513,11 @@ def verify_package(
         If the manifest cannot be read ([`read_manifest`][]).
     """
     from tether.imaging.map_asset import project_map_links  # noqa: PLC0415
-    from tether.io.movie_identity import content_sha256  # noqa: PLC0415
+    from tether.io.movie_identity import content_sha256, frame_files  # noqa: PLC0415
+
+    def asked(_: int) -> None:
+        if cancel is not None:
+            cancel.raise_if_cancelled()
 
     package = Path(package)
     manifest = read_manifest(package)
@@ -558,6 +565,13 @@ def verify_package(
         for link in entry.links
         if link.get("rel") == "calibration"
     }
+    frames = {
+        entry.path: frozenset(
+            f.relative_to(package).as_posix() for f in frame_files(package / entry.path)
+        )
+        for entry in manifest.entries
+        if entry.kind in _SOURCE_KINDS
+    }
     for path in sorted(projects):
         problems += [
             f"{path} records the source {source_id}, which no entry of the manifest is"
@@ -574,15 +588,16 @@ def verify_package(
             problems.append(f"{entry.path} has no link")
         actual = None
         for link in entry.links:
-            problem = _check_link(entry, link, by_path, projects, maps, recorded)
+            problem = _check_link(entry, link, by_path, frames, projects, maps, recorded)
             if problem is None and link.get("rel") == "source" and entry.path in whole:
                 identity = projects[link["project"]][link["source_id"]][0]
                 if actual is None:
-                    actual = content_sha256(package / entry.path, entry.sha256)
+                    actual = content_sha256(package / entry.path, entry.sha256, on_block=asked)
                 if identity and identity != actual:
                     problem = "its project records another checksum"
             if problem is not None:
                 problems.append(f"{entry.path}: the link {_link_key(link)}: {problem}")
+    asked(0)
     return tuple(problems)
 
 
@@ -590,6 +605,7 @@ def _check_link(
     entry: ManifestEntry,
     link: Mapping[str, str],
     by_path: Mapping[str, ManifestEntry],
+    frames: Mapping[str, frozenset[str]],
     projects: Mapping[str, Mapping[str, tuple[str, str, str]]],
     maps: Mapping[str, set[tuple[str, str, str]]],
     recorded: set[tuple[str | None, str | None]],
@@ -600,8 +616,9 @@ def _check_link(
         return f"the rel {rel!r} is unknown"
     if rel == "part_of":
         target = by_path.get(link.get("entry", ""))
-        parent = target is not None and target.kind in _SOURCE_KINDS
-        return None if parent else "no such source entry"
+        if target is None or target.kind not in _SOURCE_KINDS:
+            return "no such source entry"
+        return None if entry.path in frames[target.path] else "it is no frame file of that source"
     project = link.get("project", "")
     if project not in projects:
         return "it names no whole project entry"
