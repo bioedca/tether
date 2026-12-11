@@ -49,6 +49,7 @@ from tether.services.base import (
 )
 from tether.services.batch import BatchRequest, BatchResult
 from tether.services.correction_commands import PERSON_ONLY as _CORRECT_PERSON_ONLY
+from tether.services.correction_commands import CorrectPassResult
 from tether.services.deeplasi import DeepLasiImportRequest
 
 __all__ = [
@@ -900,8 +901,14 @@ def _result_outcome(result: Any) -> tuple[str, bool]:
     """``(failure text, deferred)`` from a command's result.
 
     A ``batch`` result counts its failed movies in its summary; an ``import`` result counts
-    them itself (#1610). A command that finishes with a movie failed has failed.
+    them itself (#1610). A command that finishes with a movie failed has failed. A
+    ``correct run`` that corrected none of its molecules has failed too: it is the total
+    correction failure for which ``tether correct run`` exits ``5`` (PRD §7.2, #656).
     """
+    if isinstance(result, CorrectPassResult) and result.total_failure():
+        failed = result.failure.conditions if result.failure is not None else ()
+        where = f" for {', '.join(c or '(no condition)' for c in failed)}" if failed else ""
+        return f"corrections unavailable{where}: no molecule carries a correction", False
     summary = getattr(result, "summary", None)
     failed = int(getattr(summary, "n_failed", 0) or getattr(result, "n_failed", 0) or 0)
     deferred = int(getattr(summary, "n_deferred", 0) or 0) > 0

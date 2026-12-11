@@ -1926,7 +1926,8 @@ These rules apply to all the forms:
   `exp-reports` for `exp.tether`. Each file name holds the page and the UTC time.
 - **A recipe can run two of the forms.** A step of a [recipe](#tether-run) can name
   `correct run` or `correct report`. The other five forms record a decision of a person, so a
-  recipe step cannot name them.
+  recipe step cannot name them. A `correct run` step that corrects no molecule fails, for the
+  reason that `tether correct run` exits `5`.
 
 **Exit codes:** `tether correct run` has codes `3` and `5` of its own. Its codes are in
 [its section](#tether-correct-run). The other forms exit `0`, `1` or `2`, with the meanings

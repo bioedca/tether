@@ -178,11 +178,11 @@ def correct_run_request(args: argparse.Namespace) -> CorrectRunRequest:
 
 def pass_exit_code(result: CorrectPassResult) -> int:
     """Return the exit code of a pass: ``0``, ``3`` (withheld) or ``5`` (total failure)."""
-    summary = result.summary
-    if summary.apparent_e_only or summary.n_molecules == 0:
-        return 0
-    if summary.n_corrected + summary.n_manual == 0:
+    if result.total_failure():
         return EXIT_TOTAL_FAILURE
+    summary = result.summary
+    if summary.apparent_e_only:
+        return 0
     return EXIT_WITHHELD if summary.n_apparent else 0
 
 

@@ -137,6 +137,15 @@ class CorrectPassResult:
     failure: CorrectionFailure | None
     dry_run: bool = False
 
+    def total_failure(self) -> bool:
+        """Return whether the pass corrected none of the molecules it examined, not by choice.
+
+        It is the total correction failure of PRD §7.2: ``tether correct run`` exits ``5``, and
+        a recipe step fails. Apparent E by choice is no failure, nor a project with no molecule.
+        """
+        s = self.summary
+        return not s.apparent_e_only and s.n_molecules > 0 and s.n_corrected + s.n_manual == 0
+
 
 @dataclasses.dataclass(frozen=True, kw_only=True)
 class CorrectReportRequest(Request):
@@ -372,14 +381,28 @@ def _locked(project: Project, work: Callable[[Project, Callable[[], None]], Any]
     """Run ``work(project, guard)`` under the project's single-writer lock, then release it.
 
     ``guard`` checks that the lock taken here is still this writer's, as the application's
-    guard does. A lock that another writer holds is refused before any write.
+    guard does. A lock that is already there is refused before any write, this process's
+    own included, as
+    [`set_bleedthrough_factor`][tether.services.correction_factors.set_bleedthrough_factor]
+    refuses it (#1770): taking it again would write a new nonce over another handle's, and
+    the release below would then remove that handle's lock.
     """
-    from tether.project.lock import LockError  # noqa: PLC0415
+    from tether.project import lock  # noqa: PLC0415
 
+    me = lock.local_identity()
     try:
-        project.acquire_lock()
-    except (LockError, OSError) as exc:
+        held = lock.acquire(project.path, identity=me, allow_existing_owner=False)
+    except lock.LockedError as exc:
+        if exc.owner is not None and exc.owner.identity == me:
+            raise CommandFailed(
+                f"the lock of {project.path} carries this process's identity, so another "
+                "handle holds it or one left it behind; release it first"
+            ) from exc
         raise CommandFailed(f"cannot take the lock of {project.path}: {exc}") from exc
+    except (lock.LockError, OSError) as exc:
+        # OSError: the lock's lifecycle guard gives up with TimeoutError (#1787).
+        raise CommandFailed(f"cannot take the lock of {project.path}: {exc}") from exc
+    project._held_lock = held  # the handle releases it, nonce-checked, below
     try:
         nonce = project._assert_held_lock()
 
@@ -388,7 +411,7 @@ def _locked(project: Project, work: Callable[[Project, Callable[[], None]], Any]
 
         try:
             return work(project, guard)
-        except (LockError, OSError, ValueError) as exc:
+        except (lock.LockError, OSError, ValueError) as exc:
             raise CommandFailed(str(exc)) from exc
     finally:
         project.release_lock()
@@ -406,9 +429,22 @@ def _new_report(path: Path, kind: str) -> Path:
     return target
 
 
-def _remove_report(json_path: Path | None) -> None:
-    """Remove a report this command wrote for a write that did not happen."""
-    if json_path is not None:
+def _evidence(held: Project, kind: str, given: str | None, written: list[Path]) -> Path:
+    """Return the report that is the evidence: ``given``, or a new one written now.
+
+    The caller holds the writer lock, so the new report reads the project as the write that
+    records it will find it. A report written here is added to ``written``.
+    """
+    if given is not None:
+        return Path(given)
+    report = _new_report(held.path, kind)
+    written.append(report)
+    return report
+
+
+def _remove_report(*json_paths: Path) -> None:
+    """Remove each report this command wrote for a write that did not happen."""
+    for json_path in json_paths:
         json_path.unlink(missing_ok=True)
         json_path.with_suffix(".png").unlink(missing_ok=True)
 
@@ -494,9 +530,13 @@ def run_report(request: CorrectReportRequest) -> CorrectReportResult:
 
 
 def run_bleedthrough(request: CorrectBleedthroughRequest) -> CorrectBleedthroughResult:
-    """Set, and confirm, a bleedthrough factor; with no report, write the page's report first."""
+    """Set, and confirm, a bleedthrough factor; with no report, write the page's report first.
+
+    The report is written and the factor set in one hold of the writer lock, so no other
+    writer can change the evidence between the two.
+    """
     from tether.services.correction_evidence import BLEEDTHROUGH, confirm_refusal  # noqa: PLC0415
-    from tether.services.correction_factors import set_bleedthrough_factor  # noqa: PLC0415
+    from tether.services.correction_factors import set_bleedthrough_factor_held  # noqa: PLC0415
 
     _person(request.by)
     project = _open(request.project)
@@ -504,13 +544,15 @@ def run_bleedthrough(request: CorrectBleedthroughRequest) -> CorrectBleedthrough
         refusal = confirm_refusal(str(request.alpha), request.source, request.reference)
         if refusal is not None:
             raise RequestRefused(f"the bleedthrough factor cannot be confirmed: {refusal}")
-    written = None
-    if request.confirm and request.report is None:
-        written = _new_report(project.path, BLEEDTHROUGH)
-    report = Path(request.report) if request.report is not None else written
-    try:
-        result = set_bleedthrough_factor(
-            project.path,
+    written: list[Path] = []
+
+    def confirm(held: Project, _guard: Callable[[], None]) -> tuple[Any, Path | None]:
+        if request.confirm:
+            report = _evidence(held, BLEEDTHROUGH, request.report, written)
+        else:
+            report = Path(request.report) if request.report is not None else None
+        result = set_bleedthrough_factor_held(  # checks the lock that ``held`` holds
+            held,
             request.condition,
             alpha=request.alpha,
             source=request.source,
@@ -519,8 +561,12 @@ def run_bleedthrough(request: CorrectBleedthroughRequest) -> CorrectBleedthrough
             confirm=request.confirm,
             by=request.by,
         )
+        return result, report
+
+    try:
+        result, report = _locked(project, confirm)
     except BaseException:
-        _remove_report(written)
+        _remove_report(*written)
         raise
     return CorrectBleedthroughResult(
         project=result.project,
@@ -596,7 +642,11 @@ def run_override(request: CorrectOverrideRequest) -> CorrectPassResult:
 
 
 def run_approve(request: CorrectApproveRequest) -> CorrectApproveResult:
-    """Approve the factors; with no report, write the γ page's report first (#929)."""
+    """Approve the factors; with no report, write the γ page's report first (#929).
+
+    The report is written and the version approved in one hold of the writer lock, so the
+    evidence describes the factors that the version freezes.
+    """
     from tether.services.correction_evidence import GAMMA  # noqa: PLC0415
     from tether.services.correction_versions import (  # noqa: PLC0415
         approval_refusal,
@@ -608,18 +658,17 @@ def run_approve(request: CorrectApproveRequest) -> CorrectApproveResult:
     refusal = approval_refusal(project.path)
     if refusal is not None:
         raise RequestRefused(f"the factors cannot be approved: {refusal}")
-    written = _new_report(project.path, GAMMA) if request.report is None else None
-    report = Path(request.report) if request.report is not None else written
-    assert report is not None
+    written: list[Path] = []
+
+    def approve(held: Project, guard: Callable[[], None]) -> tuple[Any, Path]:
+        report = _evidence(held, GAMMA, request.report, written)
+        version = approve_corrections(held, report=report, by=request.by, write_guard=guard)
+        return version, report
+
     try:
-        version = _locked(
-            project,
-            lambda p, guard: approve_corrections(
-                p, report=report, by=request.by, write_guard=guard
-            ),
-        )
+        version, report = _locked(project, approve)
     except BaseException:
-        _remove_report(written)
+        _remove_report(*written)
         raise
     return CorrectApproveResult(project=project.path, version=version, report=report)
 

@@ -535,3 +535,67 @@ def test_a_contributor_already_included_or_excluded_by_the_gate_is_refused(
     assert cc.contributor_refusal(path, "k", include=True) == (
         "the estimator's gate excludes it (ratio out of range)"
     )
+
+
+# --- the writer lock, the evidence and the recipe (review of #1864) ---------------------------
+
+
+def test_a_lock_that_another_handle_of_this_process_holds_is_refused(tmp_path) -> None:
+    """Taking it again would replace that handle's nonce, and the release would remove it."""
+    from tether.project.core import Project  # noqa: PLC0415
+
+    path = _gamma_review(tmp_path)
+    other = Project.open(path)
+    other.acquire_lock()
+    try:
+        before = _digest(path)
+        key = gamma_evidence(path).contributors[0].molecule_key
+        with pytest.raises(cc.CommandFailed, match="carries this process's identity"):
+            cc.run_correct(cc.CorrectRunRequest(project=str(path)))
+        with pytest.raises(cc.CommandFailed, match="carries this process's identity"):
+            cc.run_contributor(
+                cc.CorrectContributorRequest(project=str(path), molecule=key, reason="drift")
+            )
+        other._assert_held_lock()  # the other handle still holds its own lock
+        assert _digest(path) == before
+    finally:
+        other.release_lock()
+
+
+def test_the_evidence_is_written_under_the_lock_that_records_it(tmp_path, monkeypatch) -> None:
+    """No other writer can change the factors between the report and the write (#1864)."""
+    import tether.services.correction_evidence as ce  # noqa: PLC0415
+
+    path = _gamma_review(tmp_path)
+    real, held_while_writing = ce.write_report, []
+
+    def watched(project, kind, target):  # noqa: ANN001, ANN202
+        held_while_writing.append((kind, lock.read_lock(project) is not None))
+        return real(project, kind, target)
+
+    monkeypatch.setattr(ce, "write_report", watched)
+    bt = ("correct", "bleedthrough", path, A, "--alpha", "0.1", "--source", "donor-only-sample")
+    assert _main(*bt, "--reference", REF) == 0
+    assert _main("correct", "approve", path, "--by", "tester") == 0
+    assert held_while_writing == [("bleedthrough", True), ("gamma", True)]
+    assert lock.read_lock(path) is None
+
+
+def _recipe_of(folder: Path, **fields: object) -> Path:
+    recipe = folder / "recipe.json"
+    step = {"command": "correct run", "version": 1, "fields": fields}
+    recipe.write_text(
+        json.dumps({"format": "tether-recipe", "version": 1, "steps": [step]}), encoding="utf-8"
+    )
+    return recipe
+
+
+def test_a_recipe_step_whose_pass_corrects_nothing_fails(tmp_path, capsys) -> None:
+    """The total correction failure fails the step, so the recipe does not go on (#1864)."""
+    path = _factors(tmp_path, alpha=[NAN] * 4, gamma=[NAN] * 4)
+    assert _main("run", _recipe_of(tmp_path, project=path.name)) == 1
+    captured = capsys.readouterr()
+    assert "no molecule carries a correction" in captured.out + captured.err
+
+    # Apparent E by choice is no failure.
+    assert _main("run", _recipe_of(tmp_path, project=path.name, apparent_e_only=True)) == 0
