@@ -907,6 +907,8 @@ order in which you see the molecules, not the population that enters an analysis
       classifier. The same decay law `w₀/(1 + n_human)` applies on every surface that takes it.
     - `train_condition_model` and `retrain_condition_model` take it for a condition that spans
       projects. They count `n_human` over every project that they read (ADR-0077).
+      `condition_training_for`, the read step of both, takes it too. The **Retrain model**
+      action of the application uses the default.
     - The Set via cell is not an index of the API. `w0` is the same keyword, with the same default,
       on every public function of the layer below: `tether.ml.weighting`,
       `tether.project.gbranking` and `tether.project.active`. If you call one of those directly, it
