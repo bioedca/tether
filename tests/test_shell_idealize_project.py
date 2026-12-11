@@ -394,6 +394,16 @@ def test_the_i_key_opens_the_dialog_and_fits_the_project(shell, qtbot, tmp_path,
     assert dialog.choice() == _fit()
     assert dialog.ok_button.isEnabled() and dialog.reason == ""
     _m.append(("key+dialog", _t.monotonic()))
+    import cProfile as _cp
+    import io as _io
+    import pstats as _ps
+
+    from pyqtgraph.Qt import QtWidgets as _qw
+
+    _tops = len(_qw.QApplication.topLevelWidgets())
+    _all = len(_qw.QApplication.allWidgets())
+    _prof = _cp.Profile()
+    _prof.enable()
     dialog.ok_button.click()
     _m.append(("ok", _t.monotonic()))
     try:
@@ -413,13 +423,24 @@ def test_the_i_key_opens_the_dialog_and_fits_the_project(shell, qtbot, tmp_path,
         _m.append(("progress", _t.monotonic()))
     finally:
         sidecar.gate.set()
+        _prof.disable()
     qtbot.waitUntil(lambda: not shell.is_idealizing, timeout=10_000)
     _m.append(("done", _t.monotonic()))
     _w.warn(
         "#1833 DIAG "
         + " ".join(f"{n}=+{t - _m[0][1]:.2f}" for n, t in _m)
         + f" fits=+{[round(t - _m[0][1], 2) for t in sidecar.times]}"
-        + f" gate_waits={[round(g, 2) for g in sidecar.gate_waits]} {_DIAG}",
+        + f" gate_waits={[round(g, 2) for g in sidecar.gate_waits]} {_DIAG}"
+        + f" toplevel={_tops} widgets={_all}",
+        stacklevel=1,
+    )
+    _out = _io.StringIO()
+    _ps.Stats(_prof, stream=_out).sort_stats("tottime").print_stats(12)
+    _w.warn(
+        "#1833 PROF "
+        + " | ".join(
+            " ".join(line.split()) for line in _out.getvalue().splitlines() if line.strip()
+        ),
         stacklevel=1,
     )
     assert [c[0] for c in sidecar.calls] == [1, 2, 3, 4], shell.status_message
