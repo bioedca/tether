@@ -804,10 +804,7 @@ def test_the_happy_path_is_the_only_one_that_yields_an_installer(rig: Rig) -> No
 # --- the failure taxonomy as the user meets it ----------------------------------------------
 
 
-@pytest.mark.parametrize("attempt", range(20))  # TEMPORARY: 20 runs on CI, removed before review
-def test_offline_is_silent_quiet_and_quick(
-    rig: Rig, caplog: pytest.LogCaptureFixture, attempt: int
-) -> None:
+def test_offline_is_silent_quiet_and_quick(rig: Rig, caplog: pytest.LogCaptureFixture) -> None:
     rig.api.answers[rig.url] = VerificationUnavailable("URLError: no route to host")
     caplog.set_level(logging.DEBUG)
     # The bound is on the verifier's own work, not on the garbage collector. Late in a full
