@@ -345,8 +345,120 @@ def test_a_native_fit_records_no_map_file(tmp_path) -> None:
 
 def test_save_map_writes_the_format_version(fitted) -> None:
     _reg_map, map_file = fitted
+    # A map of one camera frame carries no pair flag: it stays version 3, so each reader
+    # of version 3 still reads it, while this Tether reads up to version 4 (ADR-0168).
+    assert MAP_FORMAT_VERSION == 4
     with np.load(map_file, allow_pickle=False) as data:
-        assert int(data["format_version"]) == MAP_FORMAT_VERSION == 3
+        assert int(data["format_version"]) == 3
+        assert "movie_pair" not in data.files
+
+
+# --- the pair flag: format version 4 for a pair map only (#1725, ADR-0168) -----
+
+
+def _flagged(reg_map: RegistrationMap, flag: object = True) -> RegistrationMap:
+    """``reg_map`` with the record a native fit on a movie pair with a recipe writes."""
+    record = {"donor": "none", "acceptor": "flip h", "movie_pair": flag}
+    return replace(reg_map, provenance={**reg_map.provenance, "channel_recipes": record})
+
+
+def _pair_flag(reg_map: RegistrationMap) -> object:
+    return reg_map.provenance.get("channel_recipes", {}).get("movie_pair")
+
+
+def test_a_map_that_carries_the_pair_flag_is_written_at_version_4(tmp_path, fitted) -> None:
+    reg_map, _ = fitted
+    pair = save_map(_flagged(reg_map), tmp_path / "pair.npz")
+    with np.load(pair, allow_pickle=False) as data:
+        assert int(data["format_version"]) == 4
+        assert int(data["movie_pair"]) == 1
+        assert data["movie_pair"].dtype == np.int64
+    assert _pair_flag(load_map(pair)) is True
+    # A record that says the fit was not on a pair, or holds any other value, is no flag.
+    for flag in (False, "yes", 1):
+        plain = save_map(_flagged(reg_map, flag), tmp_path / f"plain_{flag}.npz")
+        with np.load(plain, allow_pickle=False) as data:
+            assert int(data["format_version"]) == 3
+            assert "movie_pair" not in data.files
+
+
+def test_a_reader_of_version_3_refuses_a_map_with_the_pair_flag(
+    monkeypatch, tmp_path, fitted
+) -> None:
+    """The regression of #1725: a Tether that reads version 3 refuses a flagged map.
+
+    Before the fix such a map was written at version 3, and a reader of version 3 that
+    tells a pair map by its geometries alone took it for the map of one camera frame.
+    """
+    reg_map, map_file = fitted
+    pair = save_map(_flagged(reg_map), tmp_path / "pair.npz")
+    monkeypatch.setattr(calibrate, "MAP_FORMAT_VERSION", 3)  # a reader of version 3
+    with pytest.raises(MapFileError, match=r"pair.npz: .*version 4 is newer than this Tether"):
+        load_map(pair)
+    # The map of one camera frame still reads there.
+    assert load_map(map_file).moving_geometry == reg_map.moving_geometry
+
+
+def test_a_version_3_file_with_the_flag_in_its_provenance_still_reads(tmp_path, fitted) -> None:
+    """A pair map that a build of main wrote before #1725: version 3, the flag in provenance."""
+    reg_map, _ = fitted
+    pair = save_map(_flagged(reg_map), tmp_path / "pair.npz")
+    old = _rewrite(pair, tmp_path / "old.npz", format_version=np.array(3), movie_pair=None)
+    assert _pair_flag(load_map(old)) is True
+
+
+def test_in_a_version_4_file_the_array_says_whether_the_map_is_a_pair_map(tmp_path, fitted) -> None:
+    reg_map, _ = fitted
+    pair = save_map(_flagged(reg_map), tmp_path / "pair.npz")
+    # A provenance with no record: the array still makes it a pair map.
+    bare = json.dumps({k: v for k, v in reg_map.provenance.items() if k != "channel_recipes"})
+    no_record = _rewrite(pair, tmp_path / "no_record.npz", provenance_json=np.array(bare))
+    loaded = load_map(no_record)
+    assert loaded.provenance["channel_recipes"] == {"movie_pair": True}
+    # An array of 0 clears the flag of the record and keeps its other keys.
+    cleared = _rewrite(pair, tmp_path / "cleared.npz", movie_pair=np.array(0, dtype=np.int64))
+    assert load_map(cleared).provenance["channel_recipes"] == {
+        "donor": "none",
+        "acceptor": "flip h",
+        "movie_pair": False,
+    }
+    # An array of 0 and no record leave the provenance as the file holds it.
+    neither = _rewrite(no_record, tmp_path / "neither.npz", movie_pair=np.array(0))
+    assert "channel_recipes" not in load_map(neither).provenance
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        np.array(2, dtype=np.int64),
+        np.array(-1, dtype=np.int64),
+        np.array([1], dtype=np.int64),
+        np.array(1.0),
+        np.array("1"),
+        np.array([1], dtype=object),
+    ],
+    ids=["two", "negative", "vector", "float", "text", "pickled"],
+)
+def test_a_version_4_file_whose_pair_flag_is_not_0_or_1_is_refused(tmp_path, fitted, value) -> None:
+    reg_map, _ = fitted
+    pair = save_map(_flagged(reg_map), tmp_path / "pair.npz")
+    bad = _rewrite(pair, tmp_path / "bad.npz", movie_pair=value)
+    with pytest.raises(
+        MapFileError, match=r"bad.npz is not a usable map file \(format_version 4\)"
+    ):
+        load_map(bad)
+
+
+def test_a_version_4_file_without_the_pair_flag_array_is_refused(tmp_path, fitted) -> None:
+    reg_map, map_file = fitted
+    pair = save_map(_flagged(reg_map), tmp_path / "pair.npz")
+    lacking = _rewrite(pair, tmp_path / "lacking.npz", movie_pair=None)
+    with pytest.raises(MapFileError, match=r"version-4 map file that lacks \['movie_pair'\]"):
+        load_map(lacking)
+    # The map of one frame raised to version 4 without the array is refused the same way.
+    raised = _rewrite(map_file, tmp_path / "raised.npz", format_version=np.array(4))
+    with pytest.raises(MapFileError, match=r"lacks \['movie_pair'\]"):
+        load_map(raised)
 
 
 def _rewrite(src: Path, dst: Path, **changes) -> Path:

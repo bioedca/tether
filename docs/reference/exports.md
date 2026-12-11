@@ -276,6 +276,15 @@ the `.txt` sample below
 ([`tests/test_export_tables.py`](https://github.com/bioedca/tether/blob/main/tests/test_export_tables.py))
 has a `mean_apparent_e` of `0.3715803781168891`, not `0.372`.
 
+The `parameters` of the provenance file for this export:
+
+| Parameter | Value |
+|---|---|
+| `analysis_mode` | `"apparent"`. It records which E the `mean_apparent_e` and `median_apparent_e` columns read: apparent E, with no α or γ applied. The value is `tether.project.correction_states.AnalysisMode.APPARENT`, the same value that `tether batch` writes in its log. A provenance file from a Tether version before this key has no `analysis_mode`. Its E columns also read apparent E. |
+| `intensity_quantity` | The layer pair that was read. |
+| `include_rejected` | The value passed. |
+| `n_molecules` | The exported count. |
+
 ### Molecule-table columns
 
 > **Keep blank cells blank when you read the CSV.** A blank cell means "not finite or not set",
@@ -326,7 +335,7 @@ column disagrees with this table.
 | `frame_end` | integer | **Frames**, zero-based, **exclusive** (half-open): `frame_range[1]`. Extraction writes `n_frames`. | Never |
 | `window_start` | integer | **Frames**, zero-based, **inclusive**: the lower bound of the *resolved* analysis window that the three summary columns use (note 8). | Never |
 | `window_end` | integer | **Frames**, zero-based, **exclusive**: the upper bound of the resolved analysis window, with the same fallback (note 8). | Never |
-| `tags` | string | Free text, **comma-joined** in the project file (`tether.analysis.query` splits on `,`). Tether writes it verbatim, so a cell with several tags is CSV-quoted (note 2). | The molecule has no tags |
+| `tags` | string | Free text, **comma-joined** in the project file (`tether.analysis.query` splits on `,`). It holds the tags that a curator adds in the application and the two tags that the pipeline writes. A tag cannot contain a comma. Tether writes the field verbatim, so a cell with several tags is CSV-quoted (note 2). | The molecule has no tags |
 | `n_finite_frames` | integer | **Frames**: how many frames in the resolved analysis window have a finite apparent E. `0` when every frame in the analysis window has `D + A == 0` exactly. | Never |
 | `mean_apparent_e` | float | **Dimensionless — apparent E** (the proximity ratio `A/(D+A)`), the arithmetic mean over the finite frames of the resolved analysis window. **Not** γ-corrected and **not** clipped to `[0, 1]` (note 9). | `n_finite_frames == 0` |
 | `median_apparent_e` | float | **Dimensionless — apparent E**: the `numpy.median` of the same finite values. The same no-clipping rule applies. | `n_finite_frames == 0` |
@@ -1087,6 +1096,7 @@ A real provenance file, verbatim:
   "app_version": "0.0.0+unknown",
   "created_utc": "2026-07-20T22:14:26.314669+00:00",
   "parameters": {
+    "analysis_mode": "apparent",
     "include_rejected": true,
     "intensity_quantity": "corrected",
     "n_molecules": 3

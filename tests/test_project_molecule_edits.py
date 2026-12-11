@@ -763,3 +763,256 @@ def test_each_writer_changes_only_its_own_field(tmp_path: Path) -> None:
         after = _row(path, key)
         for field in MOLECULES_DTYPE.names:
             assert np.array_equal(after[field], before[key][field]), (key, field)
+
+
+# --- free tags (#634, ADR-0165) -------------------------------------------------
+
+
+def _tags(path: Path, molecule_key: str) -> str:
+    return _s(_row(path, molecule_key)["tags"])
+
+
+def _set_raw_tags(path: Path, row: int, text: str) -> None:
+    with h5py.File(path, "r+") as f:
+        table = f["molecules"][TABLE]
+        record = table[row]
+        record["tags"] = text
+        table[row] = record
+
+
+def test_a_tag_is_stored_and_survives_reopen(tmp_path: Path) -> None:
+    path = _seed(tmp_path, [("k0", KEY_A, (0, N_FRAMES))])
+    audit = M.add_molecule_tag(path, "k0", "  revisit ", labeler="ana", timestamp=TS)
+    M.add_molecule_tag(path, "k0", "figure 2 candidate", timestamp=TS)
+    assert _tags(Project.open(path).path, "k0") == "revisit,figure 2 candidate"
+    assert M.split_tags(_tags(path, "k0")) == ("revisit", "figure 2 candidate")
+    assert audit.shape == (1,)
+    assert _s(audit[0]["event"]) == "add_tag"
+    assert _s(audit[0]["target"]) == "molecule"
+    assert _s(audit[0]["tag"]) == "revisit"
+    assert (_s(audit[0]["old_tags"]), _s(audit[0]["new_tags"])) == ("", "revisit")
+    assert _s(audit[0]["labeler"]) == "ana"
+
+
+def test_removing_a_tag_keeps_the_others_in_order(tmp_path: Path) -> None:
+    path = _seed(tmp_path, [("k0", KEY_A, (0, N_FRAMES))])
+    for tag in ("a", "b", "c"):
+        M.add_molecule_tag(path, "k0", tag, timestamp=TS)
+    audit = M.remove_molecule_tag(path, "k0", "b", timestamp=TS)
+    assert _tags(path, "k0") == "a,c"
+    assert _s(audit[0]["event"]) == "remove_tag"
+    assert (_s(audit[0]["old_tags"]), _s(audit[0]["new_tags"])) == ("a,b,c", "a,c")
+
+
+def test_a_tag_edit_that_changes_nothing_writes_nothing(tmp_path: Path) -> None:
+    path = _seed(tmp_path, [("k0", KEY_A, (0, N_FRAMES))])
+    M.add_molecule_tag(path, "k0", "revisit", timestamp=TS)
+    assert M.add_molecule_tag(path, "k0", "revisit", timestamp=TS).shape == (0,)
+    assert M.remove_molecule_tag(path, "k0", "other", timestamp=TS).shape == (0,)
+    assert M.read_tag_audit(path).shape == (1,)
+
+
+@pytest.mark.parametrize(
+    ("tag", "error"),
+    [
+        ("a,b", ValueError),
+        ("   ", ValueError),
+        ("", ValueError),
+        ("bad\ttab", ValueError),
+        ("nul\x00", ValueError),
+        ("line break", ValueError),
+        (3, TypeError),
+    ],
+)
+def test_a_tag_the_field_cannot_hold_is_refused_before_any_write(
+    tmp_path: Path, tag: object, error: type
+) -> None:
+    path = _seed(tmp_path, [("k0", KEY_A, (0, N_FRAMES))])
+    with pytest.raises(error):
+        M.add_molecule_tag(path, "k0", tag, timestamp=TS)  # type: ignore[arg-type]
+    assert _tags(path, "k0") == ""
+    assert M.read_tag_audit(path).shape == (0,)
+
+
+def test_the_comma_refusal_says_why(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="comma"):
+        M.check_tag("odd, baseline")
+    assert M.check_tag("zero‌width") == "zero‌width"  # the joiners are allowed
+
+
+def test_the_pipeline_tags_cannot_be_added_or_removed(tmp_path: Path) -> None:
+    from tether.imaging.calibrate import LOW_CONFIDENCE_TAG
+    from tether.project.analysis_import import ANALYSIS_ONLY_TAG
+
+    assert frozenset({LOW_CONFIDENCE_TAG, ANALYSIS_ONLY_TAG}) == M.PIPELINE_TAGS
+    path = _seed(tmp_path, [("k0", KEY_A, (0, N_FRAMES))])
+    _set_raw_tags(path, 0, LOW_CONFIDENCE_TAG)
+    with pytest.raises(ValueError, match="pipeline"):
+        M.remove_molecule_tag(path, "k0", LOW_CONFIDENCE_TAG, timestamp=TS)
+    with pytest.raises(ValueError, match="pipeline"):
+        M.add_molecule_tag(path, "k0", ANALYSIS_ONLY_TAG, timestamp=TS)
+    M.add_molecule_tag(path, "k0", "revisit", timestamp=TS)
+    assert _tags(path, "k0") == f"{LOW_CONFIDENCE_TAG},revisit"
+    M.remove_molecule_tag(path, "k0", "revisit", timestamp=TS)
+    assert _tags(path, "k0") == LOW_CONFIDENCE_TAG
+
+
+def test_tags_change_neither_curation_nor_category_nor_features(tmp_path: Path) -> None:
+    """Acceptance criterion: a tag is not a label, a category or a ranker input."""
+    from tether.project import labels
+    from tether.project.features import FEATURES_GROUP
+
+    path = _seed(tmp_path, [("k0", KEY_A, (0, N_FRAMES))])
+    C.set_category_list(path, KEY_A.condition_id(), ["static"])
+    M.set_category(path, "k0", "static", timestamp=TS)
+    labels.accept(path, "k0", timestamp=TS)
+    with h5py.File(path, "r+") as f:
+        f[FEATURES_GROUP].create_dataset("table", data=np.zeros(1))
+    n_labels = labels.read_labels(path).shape[0]
+    n_audit = M.read_molecule_audit(path).shape[0]
+
+    M.add_molecule_tag(path, "k0", "revisit", timestamp=TS)
+    M.remove_molecule_tag(path, "k0", "revisit", timestamp=TS)
+
+    assert labels.read_labels(path).shape[0] == n_labels
+    assert int(_row(path, "k0")["curation_label"]) == 1
+    assert _category(path, "k0") == "static"
+    assert M.read_molecule_audit(path).shape[0] == n_audit
+    with h5py.File(path, "r") as f:
+        assert "table" in f[FEATURES_GROUP]
+
+
+def test_every_row_of_a_key_gets_the_tag_and_its_own_audit_row(tmp_path: Path) -> None:
+    path = _seed(tmp_path, [("k0", KEY_A, (0, N_FRAMES)), ("k0", KEY_A, (0, 50))])
+    _set_raw_tags(path, 1, "kept")
+    audit = M.add_molecule_tag(path, "k0", "revisit", timestamp=TS)
+    with h5py.File(path, "r") as f:
+        cells = [_s(v) for v in f["molecules"][TABLE].fields("tags")[:]]
+    assert cells == ["revisit", "kept,revisit"]
+    assert [_s(v) for v in audit["molecule_id"]] == ["mol-0", "mol-1"]
+
+
+def test_the_query_filter_reads_a_curator_tag(tmp_path: Path) -> None:
+    from tether.analysis.query import query_molecules
+
+    path = _seed(tmp_path, [("k0", KEY_A, (0, N_FRAMES)), ("k1", KEY_A, (0, N_FRAMES))])
+    M.add_molecule_tag(path, "k1", "figure 2 candidate", timestamp=TS)
+    result = query_molecules(path, tags=["figure 2 candidate"])
+    assert list(result.molecule_keys) == ["k1"]
+
+
+def test_the_tag_audit_row_is_written_before_the_field(tmp_path: Path, monkeypatch) -> None:
+    path = _seed(tmp_path, [("k0", KEY_A, (0, N_FRAMES))])
+    real_append = M._append_tag_audit
+
+    def append_then_crash(f, rows):
+        real_append(f, rows)
+        raise RuntimeError("crash after the audit write")
+
+    monkeypatch.setattr(M, "_append_tag_audit", append_then_crash)
+    with pytest.raises(RuntimeError):
+        M.add_molecule_tag(path, "k0", "revisit", timestamp=TS)
+    assert M.read_tag_audit(path).shape == (1,)
+    assert _tags(path, "k0") == ""
+
+
+def test_a_fresh_project_has_no_tag_audit(tmp_path: Path) -> None:
+    path = create_project(tmp_path / "fresh.tether")
+    with h5py.File(path, "r") as f:
+        assert "tag_audit" not in f["settings"]
+    assert M.read_tag_audit(path).shape == (0,)
+    with pytest.raises(KeyError):
+        M.add_molecule_tag(path, "nope", "revisit", timestamp=TS)
+
+
+def test_condition_tags_are_stored_and_logged_in_the_same_audit(tmp_path: Path) -> None:
+    path = _seed(tmp_path, [("k0", KEY_A, (0, N_FRAMES))])
+    cid = KEY_A.condition_id()
+    C.add_condition_tag(path, cid, "pilot", timestamp=TS)
+    C.add_condition_tag(path, cid, "repeat", timestamp=TS)
+    assert C.add_condition_tag(path, cid, "pilot", timestamp=TS).shape == (0,)
+    C.remove_condition_tag(path, cid, "pilot", timestamp=TS)
+    rows = C.read_conditions(path)
+    assert _s(rows[[_s(v) for v in rows["condition_id"]].index(cid)]["tags"]) == "repeat"
+    audit = M.read_tag_audit(path)
+    assert [_s(v) for v in audit["event"]] == ["add_tag", "add_tag", "remove_tag"]
+    assert {_s(v) for v in audit["target"]} == {"condition"}
+    assert {_s(v) for v in audit["molecule_key"]} == {""}
+    assert _tags(path, "k0") == ""  # a condition tag is not copied onto its molecules
+
+
+def test_condition_tags_refuse_an_unknown_condition_and_a_comma(tmp_path: Path) -> None:
+    path = _seed(tmp_path, [("k0", KEY_A, (0, N_FRAMES))])
+    with pytest.raises(KeyError):
+        C.add_condition_tag(path, "not-a-condition", "pilot", timestamp=TS)
+    with pytest.raises(ValueError, match="comma"):
+        C.add_condition_tag(path, KEY_A.condition_id(), "a,b", timestamp=TS)
+    assert M.read_tag_audit(path).shape == (0,)
+
+
+def test_a_re_extraction_starts_the_tags_again_and_keeps_their_record(tmp_path: Path) -> None:
+    """Tags are generation-local (ADR-0165): a new generation keeps none of them.
+
+    The matched molecule keeps its key, so the curator can find it, and the earlier tags
+    stay in the archived generation and in ``/settings/tag_audit``. Issue 1869 asks
+    whether a re-extraction should carry them, as it carries the category; a change of
+    that rule changes this test and ADR-0165 together.
+    """
+    pytest.importorskip("scipy")
+    from tether.imaging.coloc import ColocalizedMolecules  # noqa: PLC0415
+    from tether.imaging.extract import (  # noqa: PLC0415
+        MovieMetadata,
+        extract_molecules,
+        read_molecules,
+        write_extraction,
+        write_generation,
+    )
+    from tether.imaging.split import ChannelGeometry  # noqa: PLC0415
+    from tether.io.filename import parse_filename  # noqa: PLC0415
+    from tether.io.generations import archived_generations  # noqa: PLC0415
+
+    xy = np.array([[20.0, 30.0]])
+    molecules = ColocalizedMolecules(
+        donor_xy=xy,
+        acceptor_xy=xy.copy(),
+        acceptor_detected=np.zeros(1, dtype=bool),
+        donor_index=np.arange(1, dtype=np.intp),
+        acceptor_index=np.full(1, -1, dtype=np.intp),
+    )
+    frame = np.full((64, 64), 80.0)
+    rows, cols = np.mgrid[0:64, 0:64]
+    frame[np.hypot(rows - xy[0, 1], cols - xy[0, 0]) <= 3] += 300.0
+    channel = np.broadcast_to(frame, (15, 64, 64)).copy()
+    movie = MovieMetadata(
+        movie_id="movie",
+        sha256="1" * 64,
+        n_frames=15,
+        height=64,
+        width=128,
+        uri="movie.tif",
+        pixel_dtype=">u2",
+        byteorder=">",
+        frame_time=0.1,
+        donor_geometry=ChannelGeometry(crop=(1, 1, 64, 64)),
+        acceptor_geometry=ChannelGeometry(crop=(1, 65, 64, 128)),
+    )
+    extraction = {
+        "movie": movie,
+        "molecules": molecules,
+        "traces": extract_molecules(channel, channel, molecules),
+        "parsed": parse_filename("Bla_UCKOPSB_T-box_35pM_tRNA_600nM_010.tif"),
+    }
+    path = create_project(tmp_path / "exp.tether")
+    write_extraction(path, **extraction)
+    key = _s(read_molecules(path)["molecule_key"][0])
+    M.add_molecule_tag(path, key, "revisit", timestamp=TS)
+
+    record, _ = write_generation(path, **extraction)
+
+    assert record.carried_keys == (key,)
+    assert _tags(path, key) == ""
+    with h5py.File(path, "r") as f:
+        ((_, archived),) = archived_generations(f, "movie")
+        assert [_s(t) for t in archived["molecules"]["tags"][()]] == ["revisit"]
+    audit = M.read_tag_audit(path)
+    assert [(_s(r["molecule_key"]), _s(r["new_tags"])) for r in audit] == [(key, "revisit")]
