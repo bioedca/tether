@@ -603,6 +603,8 @@ above and from `NO_STATE` ([glossary](../glossary.md#withheld-factor-nan-sentine
 | `low-confidence-registration` | `LOW_CONFIDENCE_TAG` (`src/tether/imaging/calibrate.py`) | The registration fit for that molecule exceeded the confidence gate. |
 | `round-trip-unavailable` | `ANALYSIS_ONLY_TAG` (`src/tether/project/analysis_import.py`) | On **every** molecule of an analysis-only import, so it is on every row of such a store. |
 
+A curator adds and removes free tags in the application, but not these two, and a tag with a comma is refused ([ADR-0165](../adr/0165-free-tags-share-the-frozen-tags-fields-and-each-edit-is-logged.md)).
+
 **`molecule_key`.** It is the cross-file join key that everything downstream depends on. It is a
 pure content hash, with no salt and no run state
 ([ADR-0016](../adr/0016-extraction-trace-store-layout.md)). The **first extraction** derivation,
@@ -1132,7 +1134,7 @@ have no coordinates.
 ## `/settings` — provenance of each pipeline stage
 
 Empty until a stage runs. Every child is a **group carrying scalar attributes and no datasets**,
-with thirteen exceptions. `condition_audit`, `molecule_audit`, `lock_takeovers`, `jobs`,
+with fourteen exceptions. `condition_audit`, `molecule_audit`, `tag_audit`, `lock_takeovers`, `jobs`,
 `recorded_inputs`, `stale_marks`, `correction_transitions`, `gamma_contributors`,
 `gamma_contributor_decisions`, `approvals`, `leakage_factors`, `correction_versions` and
 `review_snapshots` are datasets.
@@ -1147,6 +1149,7 @@ with thirteen exceptions. `condition_audit`, `molecule_audit`, `lock_takeovers`,
 | `analysis_only` | `import_analysis_only_project` (`src/tether/project/analysis_import.py`) | A marker that the movie round-trip is not available for this store. |
 | `condition_audit` | `tether.project.conditions` | A **dataset**: the append-only log of re-keys and merges, created when it is first needed. |
 | `molecule_audit` | `tether.project.molecule_edits` | A **dataset**: the append-only log of category and analysis-window edits of molecules, created when it is first needed. |
+| `tag_audit` | `tether.project.molecule_edits` and `tether.project.conditions` | A **dataset**: the append-only log of free-tag edits of molecules and conditions, created when it is first needed (ADR-0165). |
 | `lock_takeovers` | `tether.project.lock_takeovers` | A **dataset**: the append-only log of each successful lock Recover or Take over, created when it is first needed (ADR-0121). |
 | `jobs` | `tether.project.jobs` | A **dataset** with one row for each job, created when it is first needed. A row changes as its job runs. |
 | `recorded_inputs` | `tether.project.jobs` | A **dataset**: the append-only identities of the inputs of each record, created when it is first needed. |
@@ -1234,6 +1237,27 @@ changes, and an edit that changes nothing writes no row. Category edits are logg
 | `new_category` | `str:utf-8` | scalar | — | `""` (a window row) | The category after the edit. |
 | `old_window` | `i4` | `(2,)` | frames | `[-1, -1]` (a category row) | The `[start, stop)` analysis window before the edit. |
 | `new_window` | `i4` | `(2,)` | frames | `[-1, -1]` (a category row) | The `[start, stop)` analysis window after the edit. |
+| `labeler` | `str:utf-8` | scalar | — | — | Who made the edit. |
+| `timestamp` | `str:utf-8` | scalar | — | — | When the edit was made. |
+| `reason` | `str:utf-8` | scalar | — | `""` | The reason that was given. |
+| `app_version` | `str:utf-8` | scalar | — | — | The writing Tether version. |
+
+`/settings/tag_audit` is a resizable 1-D compound dataset with one row for each `/molecules` or
+`/conditions` row that a tag edit changed
+([`_tag_audit_dtype`](https://github.com/bioedca/tether/blob/main/src/tether/project/molecule_edits.py)
+in `src/tether/project/molecule_edits.py`, ADR-0165). The row is written **before** the `tags`
+field changes, and an edit that changes nothing writes no row. It is append-only.
+
+| Field | Type | Shape | Unit | Empty value | Meaning |
+|---|---|---|---|---|---|
+| `event` | `str:utf-8` | scalar | — | — | `add_tag` or `remove_tag`. |
+| `target` | `str:utf-8` | scalar | — | — | `molecule` or `condition`: the table of the edited row. |
+| `molecule_id` | `str:utf-8` | scalar | — | `""` (a condition row) | The `molecule_id` of the edited row. |
+| `molecule_key` | `str:utf-8` | scalar | — | `""` (a condition row) | The `molecule_key` of the edited row. |
+| `condition_id` | `str:utf-8` | scalar | — | — | The condition of the edited molecule, or the edited condition. |
+| `tag` | `str:utf-8` | scalar | — | — | The tag that was added or removed. |
+| `old_tags` | `str:utf-8` | scalar | — | `""` | The comma-joined `tags` value before the edit. |
+| `new_tags` | `str:utf-8` | scalar | — | `""` | The comma-joined `tags` value after the edit. |
 | `labeler` | `str:utf-8` | scalar | — | — | Who made the edit. |
 | `timestamp` | `str:utf-8` | scalar | — | — | When the edit was made. |
 | `reason` | `str:utf-8` | scalar | — | `""` | The reason that was given. |
