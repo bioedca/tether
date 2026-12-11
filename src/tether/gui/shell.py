@@ -6553,8 +6553,9 @@ class TetherShell:
             CurationAction.REJECT: REJECTED,
             CurationAction.UNREJECT: UNDECIDED,
         }[action]
+        # A new decision of the owner answers a disagreement of a merged curator (#637).
         self._molecule_view.update_rows(
-            self._molecule_view.rows_of_key(trace.molecule_key), curation=state
+            self._molecule_view.rows_of_key(trace.molecule_key), curation=state, disagree=False
         )
         stays = action is CurationAction.UNREJECT or not self._advance_after_curation
         if stays and self._molecule_view.shown(row):
@@ -7150,7 +7151,9 @@ class TetherShell:
         try:
             if entry.kind == CURATION:
                 label = curation_snapshot(project.path, key).label
-                self._molecule_view.update_rows(rows, curation=curation_state(label))
+                self._molecule_view.update_rows(
+                    rows, curation=curation_state(label), disagree=False
+                )
                 self._queue_analysis_refresh()
                 self._queue_readiness_refresh()
             elif entry.kind == CATEGORY:

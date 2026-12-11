@@ -287,6 +287,10 @@ class MoleculeState:
     tags
         The row's tags, in stored order (#634): the curator's free tags and any tag
         the pipeline wrote. ``()`` when it has none.
+    disagree
+        Whether a curator's decision on the row's molecule, merged from a split file,
+        differs from its current label and waits for the owner's answer (#637; see
+        [`curators_disagree`][tether.services.merge_curation.curators_disagree]).
     """
 
     row: int
@@ -297,6 +301,7 @@ class MoleculeState:
     idealized: bool = False
     stale: bool = False
     tags: tuple[str, ...] = ()
+    disagree: bool = False
 
 
 def curation_state(label: int) -> str:
@@ -375,7 +380,8 @@ def curation_snapshot(project_path: str | Path, molecule_key: str) -> CurationSn
 def molecule_states(project_path: str | Path) -> tuple[MoleculeState, ...]:
     """Read the list state of every ``/molecules`` row, in row order (read-only, #630).
 
-    One read of ``/molecules`` gives the curation state, the category and the tags. For the
+    One read of ``/molecules`` gives the curation state, the category and the tags, and one
+    read of ``/labels`` the molecules where curators disagree (#637). For the
     idealization marks each model's staleness stamp is read and checked against the
     current traces, by the rule of
     [`stale_row_ids`][tether.project.idealize.stale_row_ids], from one read of the traces
@@ -391,6 +397,7 @@ def molecule_states(project_path: str | Path) -> tuple[MoleculeState, ...]:
         stale_row_ids_each,
     )
     from tether.project.molecule_edits import split_tags  # noqa: PLC0415
+    from tether.services.merge_curation import curators_disagree  # noqa: PLC0415
 
     path = Path(project_path)
     with h5py.File(path, "r") as f:
@@ -403,6 +410,7 @@ def molecule_states(project_path: str | Path) -> tuple[MoleculeState, ...]:
         categories = [_text(k) for k in table.fields("category")[:]]
         labels = [int(v) for v in table.fields("curation_label")[:]]
         tags = [split_tags(v) for v in table.fields("tags")[:]]
+    disagree = curators_disagree(path)
     stamps = [read_staleness_stamp(path, model) for model in list_idealizations(path)]
     fitted: set[str] = set()
     stale: set[str] = set()
@@ -419,6 +427,7 @@ def molecule_states(project_path: str | Path) -> tuple[MoleculeState, ...]:
             idealized=ids[row] in fitted,
             stale=ids[row] in stale,
             tags=tags[row],
+            disagree=keys[row] in disagree,
         )
         for row in range(len(keys))
     )

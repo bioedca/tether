@@ -213,3 +213,35 @@ def test_a_read_only_session_cannot_merge(shell, tmp_path) -> None:
     assert shell.merge_labels_from([split], confirm=lambda p: True) is None
     assert shell.status_message.startswith("Merge labels unavailable")
     assert _labels(project.path).shape[0] == 0
+
+
+def test_the_curators_disagree_filter_lists_what_the_owner_decides(shell, qtbot, tmp_path) -> None:
+    from pyqtgraph.Qt import QtCore
+
+    from tether.gui.molecule_list import FILTER_ALL, FILTER_DISAGREE
+
+    project, keys = _store(tmp_path)
+    project.accept(keys[0], labeler="owner")
+    split = _split_with_labels(project, keys)
+    shell.load_project(project.path)
+    assert FILTER_DISAGREE not in shell.molecule_view.filter_keys()
+    shell.merge_labels_from([split], confirm=lambda previews: True)
+
+    view = shell.molecule_view
+    assert FILTER_DISAGREE in view.filter_keys()
+    view.set_filter(FILTER_DISAGREE)
+    shown = [row for row in range(3) if view.shown(row)]
+    assert shown == [0]
+    assert view.state(0).disagree
+    assert "curators disagree" in shell.molecule_list.item(0).text()
+    # A reopen reads the same list back from the project.
+    assert shell.load_project(project.path) is not None
+    assert [shell.molecule_view.state(r).disagree for r in range(3)] == [True, False, False]
+
+    # The owner keeps their accept: the molecule leaves the list, and so does the filter.
+    shell.molecule_view.set_filter(FILTER_DISAGREE)
+    shell.molecule_list.setCurrentRow(0)
+    qtbot.keyClick(shell.molecule_list, QtCore.Qt.Key.Key_Space)
+    assert not shell.molecule_view.state(0).disagree
+    assert FILTER_DISAGREE not in shell.molecule_view.filter_keys()
+    assert shell.molecule_view.filter_key == FILTER_ALL
