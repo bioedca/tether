@@ -352,7 +352,8 @@ def test_the_window_starts_with_no_deferred_deletion_left(left_for_deletion, she
 
 @pytest.mark.gui
 @_needs_qt
-def test_the_i_key_opens_the_dialog_and_fits_the_project(shell, qtbot, tmp_path, sidecar):
+@pytest.mark.parametrize("_run", range(20))  # TEMPORARY (#1833): 20 runs in CI, then reverted
+def test_the_i_key_opens_the_dialog_and_fits_the_project(shell, qtbot, tmp_path, sidecar, _run):
     from pyqtgraph.Qt import QtCore
 
     from tether.project.idealize import list_idealizations
