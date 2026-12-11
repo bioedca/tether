@@ -316,12 +316,38 @@ def test_a_cancel_before_the_write_leaves_the_project_unchanged(tmp_path, sideca
 
 @pytest.fixture
 def shell(qapp, qtbot):
+    from pyqtgraph.Qt import QtCore
+
     from tether.gui.shell import TetherShell
 
+    # Delete now what earlier tests left for deferred deletion (#1833). pytest-qt deletes
+    # each test's windows later, and nothing deletes them until an event loop runs. Here
+    # that loop is the first wait while the fake sidecar holds a fit, and late in the macOS
+    # suite it took longer than the 10 s gate: the fit failed after its first call.
+    qapp.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
     s = TetherShell()
     qtbot.addWidget(s.window)
     yield s
     s.close()
+
+
+@pytest.fixture
+def left_for_deletion(qapp):
+    """A window that an earlier test left for deferred deletion, as pytest-qt leaves it."""
+    from pyqtgraph.Qt import QtWidgets
+
+    window = QtWidgets.QWidget()
+    window.deleteLater()
+    return window
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_the_window_starts_with_no_deferred_deletion_left(left_for_deletion, shell) -> None:
+    """No earlier test's deletion can run in a wait while a fake fit is held (#1833)."""
+    import shiboken6
+
+    assert not shiboken6.isValid(left_for_deletion)
 
 
 @pytest.mark.gui
@@ -359,7 +385,7 @@ def test_the_i_key_opens_the_dialog_and_fits_the_project(shell, qtbot, tmp_path,
     finally:
         sidecar.gate.set()
     qtbot.waitUntil(lambda: not shell.is_idealizing, timeout=10_000)
-    assert [c[0] for c in sidecar.calls] == [1, 2, 3, 4]
+    assert [c[0] for c in sidecar.calls] == [1, 2, 3, 4], shell.status_message
     assert list_idealizations(project) == ["vbconhmm"]
     assert shell.status_message == (
         "Idealized the project with consensus VB-HMM: 2 states, 1 molecules fitted (model vbconhmm)"
