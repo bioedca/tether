@@ -150,3 +150,7 @@ class RankerPanel:
         self._score.setText("")
         self._flags.setText("")
         self._table.setRowCount(0)
+
+    def close(self) -> None:
+        """Close the widget; the shell builds a new panel for the next project."""
+        self._widget.close()

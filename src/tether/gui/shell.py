@@ -1091,7 +1091,6 @@ class TetherShell:
             "Show the molecules in the order they were extracted, not in the ranker's "
             "order. The scores stay on the rows."
         )
-        self._file_order_box.setEnabled(False)
         self._file_order_box.toggled.connect(self._on_file_order_toggled)
         self._categories_button = QtWidgets.QPushButton("Categories…")
         self._categories_button.setAccessibleName("Edit the categories")
@@ -1214,6 +1213,10 @@ class TetherShell:
         vbox.addWidget(self._molecule_view.filter_box)
         self.require(self._molecule_view.filter_box, "traces")
         vbox.addWidget(self._file_order_box)
+        # Its gate keeps it off, and says why, until the ranker's scores arrive.
+        self._file_order_gate = self.require(
+            self._file_order_box, "traces", rule=self._file_order_unavailable
+        )
         vbox.addWidget(self._molecule_list, stretch=1)
         vbox.addWidget(category_title)
         vbox.addWidget(self._categories_button)
@@ -2793,7 +2796,7 @@ class TetherShell:
         box.blockSignals(True)
         box.setChecked(False)
         box.blockSignals(False)
-        box.setEnabled(False)
+        self._file_order_gate.recheck()
         if self._ranker_panel is not None:
             self._ranker_panel.set_model("No model loaded: no project is open.")
             self._ranker_panel.clear()
@@ -2870,7 +2873,7 @@ class TetherShell:
             self._set_ranker_model(f"No model loaded: {fit.reason}. The list is in file order.")
             return
         self._presort_fit = fit
-        self._file_order_box.setEnabled(True)
+        self._file_order_gate.recheck()
         self._apply_list_order(self._file_order() if self._file_order_box.isChecked() else None)
         self._set_ranker_model(
             f"Model fitted on the {fit.n_train} labeled molecules of this project "
@@ -2881,6 +2884,12 @@ class TetherShell:
                 else "Each movie's traces are in the ranker's order, best first, for this pass."
             )
         )
+
+    def _file_order_unavailable(self) -> str | None:
+        """Why "File order" is off: the list has no scores, so it is in file order already."""
+        if self._presort_fit is not None:
+            return None
+        return "Not available: the ranker has no scores for this list, so it is in file order."
 
     def _file_order(self) -> list[int]:
         return sorted(self._store_rows)
@@ -4947,12 +4956,15 @@ class TetherShell:
             return True
 
     def _reset_store_docks(self) -> None:
-        """Discard the lazily-built overlap / movie docks so a re-open rebuilds them."""
+        """Discard the lazily-built overlap / Ranker / movie docks so a re-open rebuilds them."""
         self._analysis_refresh_timer.stop()
         self._readiness_refresh_timer.stop()
         self._stop_movie_job()
         self._reset_movie_panel()
-        for dock_attr, widget_attr in (("_overlap_dock", "_overlap_dock_widget"),):
+        for dock_attr, widget_attr in (
+            ("_overlap_dock", "_overlap_dock_widget"),
+            ("_ranker_panel", "_ranker_dock"),
+        ):
             widget = getattr(self, widget_attr)
             if widget is not None:
                 self._detach_section_dock(widget)
@@ -7968,6 +7980,8 @@ class TetherShell:
         self._analysis_section.close()
         if self._overlap_dock is not None:
             self._overlap_dock.close()
+        if self._ranker_panel is not None:
+            self._ranker_panel.close()
         self._reset_movie_panel()
         self._trace_dock.close()
         if close_window:
