@@ -39,6 +39,8 @@ from tether.services.idealize import METHODS as IDEALIZE_METHODS
 from tether.services.idealize import FitFacts, accepted_keys, read_fit_facts
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
     from pyqtgraph.Qt import QtWidgets
 
     from tether.gui.tasks import CancelToken, ProgressReport
@@ -109,8 +111,14 @@ def rejected_note(exclude_rejected: bool) -> str:
     return "Rejected molecules are fitted too (Exclude rejected is off)."
 
 
-def fit_refusal(fit: ProjectFit, facts: FitFacts) -> str | None:
-    """Why *fit* cannot start on a project with *facts*, or ``None`` when it can."""
+def fit_refusal(
+    fit: ProjectFit, facts: FitFacts, rejected: Mapping[str | None, int] | None = None
+) -> str | None:
+    """Why *fit* cannot start on a project with *facts*, or ``None`` when it can.
+
+    *rejected* counts the rejected molecules like ``facts.accepted``. A fit that includes them
+    (the **Exclude rejected** box off, #643) can start on rejected molecules alone.
+    """
     if facts.sidecar_problem is not None:
         return f"The sidecar is not available: {facts.sidecar_problem}. {SIDECAR_REMEDY}"
     if fit.stale_only:
@@ -125,8 +133,12 @@ def fit_refusal(fit: ProjectFit, facts: FitFacts) -> str | None:
         if model.n_stale == 0:
             return f"No molecule of the {fit.method} model is stale. Nothing to refit."
         return None
+    where = "" if fit.condition is None else f" in condition {fit.condition}"
+    if fit.include_rejected:
+        if facts.accepted.get(fit.condition, 0) + (rejected or {}).get(fit.condition, 0) == 0:
+            return f"No molecule is accepted or rejected{where}. Curate molecules first."
+        return None
     if facts.accepted.get(fit.condition, 0) == 0:
-        where = "" if fit.condition is None else f" in condition {fit.condition}"
         return f"No molecule is accepted{where}. Accept molecules first."
     return None
 
@@ -167,15 +179,19 @@ def fit_project(
             project=str(project.path), method=fit.method, nstates=fit.nstates, overwrite=True
         )
         keys = accepted_keys(project, fit.condition)
-        if not keys:
-            where = "" if fit.condition is None else f" in condition {fit.condition}"
-            raise ValueError(f"no molecule is accepted{where}; accept molecules first")
+        where = "" if fit.condition is None else f" in condition {fit.condition}"
         if fit.include_rejected:
             # The Exclude rejected box is off (#643): the rejected molecules join the fit.
             from tether.services.ranking_reject import rejected_keys
 
             request = dataclasses.replace(request, include_rejected=True)
             keys = list(dict.fromkeys([*keys, *rejected_keys(project, fit.condition)]))
+            if not keys:
+                raise ValueError(
+                    f"no molecule is accepted or rejected{where}; curate molecules first"
+                )
+        elif not keys:
+            raise ValueError(f"no molecule is accepted{where}; accept molecules first")
     checkpoint()
     result = service.run_held(
         request,
@@ -231,12 +247,14 @@ class IdealizeProjectDialog:
         facts: FitFacts,
         *,
         exclude_rejected: bool = True,
+        rejected: Mapping[str | None, int] | None = None,
         parent: QtWidgets.QWidget | None = None,
     ) -> None:
         from pyqtgraph.Qt import QtWidgets
 
         self._facts = facts
         self._exclude_rejected = exclude_rejected
+        self._rejected_counts = dict(rejected or {})
         dialog = QtWidgets.QDialog(parent)
         dialog.setWindowTitle("Idealize project")
         self._dialog = dialog
@@ -325,6 +343,7 @@ class IdealizeProjectDialog:
         """Follow the **Exclude rejected** box of the window while the dialog is open (#643)."""
         self._exclude_rejected = bool(exclude)
         self._rejected_note.setText(rejected_note(self._exclude_rejected))
+        self._sync()
 
     @property
     def rejected(self) -> str:
@@ -371,6 +390,6 @@ class IdealizeProjectDialog:
             self._replaces.setText(f"The fit replaces the stored {fit.method} model.")
         else:
             self._replaces.setText("")
-        refusal = fit_refusal(fit, self._facts)
+        refusal = fit_refusal(fit, self._facts, self._rejected_counts)
         self._reason.setText(refusal or "")
         self._ok.setEnabled(refusal is None)

@@ -8225,6 +8225,7 @@ class TetherShell:
         message, when no fit can run: no writable project, or a background task running.
         """
         from tether.gui.idealize_project import IdealizeProjectDialog, read_fit_facts
+        from tether.services.ranking_reject import rejected_counts
 
         reason = self._idealize_unavailable()
         project = self._curation_project
@@ -8233,13 +8234,17 @@ class TetherShell:
             return None
         try:
             facts = read_fit_facts(project)
+            rejected = rejected_counts(project, facts.conditions)
         except Exception as exc:  # noqa: BLE001 - keep the GUI alive, report the read failure
             self._status(f"Idealize project unavailable: {exc}")
             return None
         if self._idealize_dialog is not None:
             self._idealize_dialog.dialog.close()
         dialog = IdealizeProjectDialog(
-            facts, exclude_rejected=self._exclude_rejected, parent=self._window
+            facts,
+            exclude_rejected=self._exclude_rejected,
+            rejected=rejected,
+            parent=self._window,
         )
         self._idealize_dialog = dialog
 

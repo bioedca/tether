@@ -43,6 +43,7 @@ __all__ = [
     "ThresholdRejectIncomplete",
     "ThresholdRejectResult",
     "model_identity",
+    "rejected_counts",
     "rejected_keys",
     "threshold_candidates",
     "threshold_reject_held",
@@ -253,3 +254,20 @@ def rejected_keys(project: Any, condition: str | None = None) -> list[str]:
         return keys
     members = set(project.molecules_by_condition().get(condition, ()))
     return [k for k in keys if k in members]
+
+
+def rejected_counts(project: Any, conditions: Sequence[str] = ()) -> dict[str | None, int]:
+    """Count the rejected molecule keys of *project*: ``None`` for all, then each condition.
+
+    The counts beside the accepted ones of
+    [`FitFacts`][tether.services.idealize.FitFacts], so **Idealize project…** can start a fit
+    of rejected molecules alone when the **Exclude rejected** box is off (#643).
+    """
+    every = rejected_keys(project)
+    counts: dict[str | None, int] = {None: len(every)}
+    if conditions:
+        by_condition = project.molecules_by_condition()
+        for condition in conditions:
+            members = set(by_condition.get(condition, ()))
+            counts[condition] = sum(1 for k in every if k in members)
+    return counts

@@ -599,3 +599,75 @@ def test_exclude_rejected_decides_the_analyze_histogram(
     shell.exclude_rejected_box.setChecked(True)
     assert section.include_rejected is False
     assert calls[-1] is False
+
+
+def test_a_fit_with_rejected_molecules_alone_starts_when_they_are_included(
+    tmp_path, monkeypatch
+) -> None:
+    # Codex review of 44f46bc: with no accepted molecule, the fit must still take the
+    # rejected ones when Exclude rejected is off, and the dialog must allow it.
+    from tether.gui.idealize_project import ProjectFit, fit_project, fit_refusal
+    from tether.services import idealize as service
+    from tether.services.ranking_reject import rejected_counts
+
+    project, keys = ranked_store(tmp_path, movies=1)
+    for key in (keys[0], keys[2], keys[4]):  # reject every accepted molecule
+        project.reject(key)
+    seen = {}
+
+    def run_held(request, _project, *, molecule_keys, **_kwargs):
+        seen["keys"] = list(molecule_keys)
+        return service.IdealizeResult(project=project.path)
+
+    monkeypatch.setattr(service, "run_held", run_held)
+    with pytest.raises(ValueError, match="no molecule is accepted; accept"):
+        fit_project(project, ProjectFit(nstates=2))
+    fit_project(project, ProjectFit(nstates=2, include_rejected=True))
+    assert seen["keys"] == keys[:6]
+
+    monkeypatch.setattr(service, "sidecar_problem", lambda *_a: None)
+    facts = service.read_fit_facts(project)
+    counts = rejected_counts(project, facts.conditions)
+    assert counts[None] == 6
+    assert fit_refusal(ProjectFit(), facts, counts) == (
+        "No molecule is accepted. Accept molecules first."
+    )
+    assert fit_refusal(ProjectFit(include_rejected=True), facts, counts) is None
+    assert fit_refusal(ProjectFit(include_rejected=True), facts, {None: 0}) == (
+        "No molecule is accepted or rejected. Curate molecules first."
+    )
+    for key in keys[:6]:
+        project.unreject(key)
+    with pytest.raises(ValueError, match="accepted or rejected; curate"):
+        fit_project(project, ProjectFit(nstates=2, include_rejected=True))
+
+
+def test_rejected_counts_count_each_condition(tmp_path, monkeypatch) -> None:
+    from tether.services.ranking_reject import rejected_counts
+
+    project, keys = ranked_store(tmp_path, movies=1)
+    groups = {"A": [keys[0], keys[3], keys[5]], "B": [keys[1]]}
+    monkeypatch.setattr(type(project), "molecules_by_condition", lambda _self: groups)
+    assert rejected_counts(project, ("A", "B", "C")) == {None: 3, "A": 2, "B": 1, "C": 0}
+    assert rejected_counts(project) == {None: 3}
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_the_fit_dialog_allows_rejected_molecules_alone_once_the_box_is_off(
+    qtbot, shell, tmp_path, monkeypatch
+) -> None:
+    from tether.services import idealize as service
+
+    monkeypatch.setattr(service, "sidecar_problem", lambda *_a: None)
+    project, keys = ranked_store(tmp_path, movies=1)
+    for key in (keys[0], keys[2], keys[4]):
+        project.reject(key)
+    assert shell.load_project(project.path) is not None  # no ranker: no accepted molecule
+    dialog = shell.show_idealize_dialog()
+    assert dialog.reason == "No molecule is accepted. Accept molecules first."
+    shell.exclude_rejected_box.setChecked(False)
+    assert dialog.reason == ""
+    shell.exclude_rejected_box.setChecked(True)
+    assert dialog.reason == "No molecule is accepted. Accept molecules first."
+    dialog.dialog.reject()
