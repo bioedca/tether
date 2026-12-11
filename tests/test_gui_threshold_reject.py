@@ -14,8 +14,10 @@ PRD §7.5 ("Reject semantics", "never auto-drop"). The rules under test, one or 
    is a human label at the full weight (ADR-0104, PRD §7.5).
 5. One undo restores every molecule the action changed, and the log keeps both events.
 6. The rejected filter is a bin that states its count, and un-reject works from it.
-7. "Exclude rejected" is on by default and changes the project fit's molecule set and
-   nothing else.
+7. "Exclude rejected" is on by default and changes the molecule set of the Analyze
+   histogram and of the project fit, and nothing else. The plot service passes the choice
+   through (``compose_plot(include_rejected=...)``, desk answer a3-fence-643-plots), and an
+   export records it.
 
 The GUI tests run headless over real ``.tether`` stores (``ranked_store`` of
 ``tests/test_services_ranking.py``).
@@ -492,3 +494,79 @@ def test_a_fit_with_rejected_molecules_takes_them_too(tmp_path, monkeypatch) -> 
         "keys": [keys[0], keys[2], keys[4], keys[1], keys[3], keys[5]],
         "include_rejected": True,
     }
+
+
+def test_the_plot_service_draws_rejected_molecules_only_when_asked(tmp_path) -> None:
+    from tether.services.plots import PlotSeries, compose_plot
+
+    project, keys = ranked_store(tmp_path, movies=1)
+    series = [PlotSeries("all")]
+    left_out = compose_plot(project.path, "population_apparent_e_histogram", series)
+    drawn = compose_plot(
+        project.path, "population_apparent_e_histogram", series, include_rejected=True
+    )
+    assert left_out.drawn and drawn.drawn
+    (_, without), (_, with_rejected) = left_out.results[0], drawn.results[0]
+    # ranked_store rejects 3 of the 10 molecules of its movie.
+    assert (without.n_molecules, with_rejected.n_molecules) == (7, 10)
+    assert "include_rejected" not in left_out.export_parameters()  # main's export, unchanged
+    assert drawn.export_parameters()["include_rejected"] is True
+    assert (
+        compose_plot(
+            project.path, "population_apparent_e_histogram", series, include_rejected=False
+        ).export_parameters()
+        == left_out.export_parameters()
+    )
+
+
+def test_the_plot_service_passes_the_choice_to_the_stale_count_and_the_movies(
+    tmp_path, monkeypatch
+) -> None:
+    from tether.services import plots
+
+    project, keys = ranked_store(tmp_path, movies=1)
+    series = [plots.PlotSeries("all")]
+    seen = []
+    real = plots._series_movies
+
+    def series_movies(*args, include_rejected=False, **kwargs):
+        seen.append(include_rejected)
+        return real(*args, include_rejected=include_rejected, **kwargs)
+
+    monkeypatch.setattr(plots, "_series_movies", series_movies)
+    for include in (False, True):
+        plots.compose_plot(
+            project.path,
+            "population_raw_fret_cloud",
+            series,
+            frame_times={"mov-1": 0.1},
+            include_rejected=include,
+        )
+    assert seen == [False, True]
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_exclude_rejected_decides_the_analyze_histogram(
+    qtbot, shell, tmp_path, monkeypatch
+) -> None:
+    from tether.gui import analysis_section
+
+    project, keys = ranked_store(tmp_path, movies=1)
+    _open(qtbot, shell, project.path)
+    section = shell._analysis_section
+    assert section.include_rejected is False
+    calls = []
+    real = analysis_section.compose_plot
+
+    def compose(*args, **kwargs):
+        calls.append(kwargs.get("include_rejected"))
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(analysis_section, "compose_plot", compose)
+    shell.exclude_rejected_box.setChecked(False)
+    assert section.include_rejected is True
+    assert calls and calls[-1] is True
+    shell.exclude_rejected_box.setChecked(True)
+    assert section.include_rejected is False
+    assert calls[-1] is False

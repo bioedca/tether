@@ -6816,7 +6816,7 @@ class TetherShell:
         self._exclude_rejected = exclude
         if self._idealize_dialog is not None:
             self._idealize_dialog.set_exclude_rejected(exclude)
-        self._queue_analysis_refresh()
+        self._analysis_section.set_include_rejected(not exclude)
         self._status(
             "Exclude rejected: on. Rejected molecules are left out of the histogram and the "
             "project fit"
