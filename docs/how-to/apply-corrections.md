@@ -334,8 +334,8 @@ CORRECTED_REVIEW. The snapshot stays stored, and you finish the review again.
 ## Run the steps from the command line
 
 Each step above has a command too. Use the commands to correct projects with a script, or
-without the application window. Each command that writes takes the writer lock of the project.
-So close the project in the application first.
+without the application window. Each command that changes the project takes its writer lock.
+So close the project in the application first. `tether correct report` takes no lock.
 [Command line](../cli.md#tether-correct) gives each option and exit code.
 
 These commands do steps 1 to 6 for a project with one condition:
@@ -348,6 +348,10 @@ tether correct approve movie.tether --by ana
 tether correct apply movie.tether --by ana
 tether finish-review movie.tether --by ana
 ```
+
+Give `--alpha` the α that the molecules carry. `tether correct run` prints it for each
+condition. To use another α, replace it first, as step 3 does. Otherwise
+`tether correct approve` refuses.
 
 The first command changes nothing. It prints the correction state, and why each action is off.
 Run it again after each step to see what comes next.

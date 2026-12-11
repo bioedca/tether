@@ -488,6 +488,75 @@ def test_a_failed_approval_removes_only_the_report_it_wrote(tmp_path, capsys, mo
     assert given.exists() and given.with_suffix(".png").exists()
 
 
+def _then_fail(original):
+    """Return ``original`` made to raise after its write, as a read after the write may."""
+
+    def call(*args, **kwargs):
+        original(*args, **kwargs)
+        raise OSError("the read after the write failed")
+
+    return call
+
+
+def test_a_failure_after_the_store_recorded_the_decision_keeps_its_report(
+    tmp_path, capsys, monkeypatch
+) -> None:
+    from tether.project import correction_versions, leakage_factors  # noqa: PLC0415
+
+    path = _gamma_review(tmp_path)
+    store = leakage_factors.set_leakage_factor
+    monkeypatch.setattr(leakage_factors, "set_leakage_factor", _then_fail(store))
+    bt = ("correct", "bleedthrough", path, A, "--alpha", "0.1", "--source", "donor-only-sample")
+    assert _main(*bt, "--reference", REF) == 1
+    assert "the read after the write failed" in capsys.readouterr().err
+    confirm = find_approval(path, "alpha.confirm", A)
+    assert confirm is not None
+    assert all((tmp_path / "p-reports" / name).exists() for name in confirm.report)
+
+    approve = correction_versions.approve_correction_version
+    monkeypatch.setattr(correction_versions, "approve_correction_version", _then_fail(approve))
+    assert _main("correct", "approve", path) == 1
+    approved = find_approval(path, "gamma.approve", A)
+    assert approved is not None
+    assert all((tmp_path / "p-reports" / name).exists() for name in approved.report)
+
+
+def test_a_failed_write_keeps_its_report_when_the_approvals_cannot_be_read(
+    tmp_path, capsys, monkeypatch
+) -> None:
+    path = _gamma_review(tmp_path)
+    bt = ("correct", "bleedthrough", path, A, "--alpha", "0.1", "--source", "donor-only-sample")
+    assert _main(*bt, "--reference", REF) == 0
+    kept = sorted((tmp_path / "p-reports").iterdir())
+
+    def unreadable(*_args, **_kwargs):
+        raise OSError("the approvals cannot be read")
+
+    monkeypatch.setattr("tether.services.correction_versions.approve_corrections", _fail)
+    monkeypatch.setattr("tether.project.approvals.read_approvals", unreadable)
+    capsys.readouterr()
+    assert _main("correct", "approve", path) == 1  # the write may have been recorded
+    added = sorted(set((tmp_path / "p-reports").iterdir()) - set(kept))
+    assert [p.name.startswith("gamma-") for p in added] == [True, True]
+
+
+def test_a_report_may_not_write_over_the_project(tmp_path, capsys) -> None:
+    path = _gamma_review(tmp_path)
+    before = _digest(path)
+    alias = tmp_path / "alias.json"
+    os.link(path, alias)  # one file with two names
+    assert _main("correct", "report", path, "gamma", "-o", alias) == 2
+    assert "a report may not write over the project" in capsys.readouterr().err
+    os.link(path, tmp_path / "other.png")  # the PNG of other.json would be the project
+    assert _main("correct", "report", path, "gamma", "-o", tmp_path / "other.json") == 2
+    assert not (tmp_path / "other.json").exists()
+    assert _digest(path) == before
+    (tmp_path / "sub").mkdir()
+    assert cc._is_project(tmp_path / "sub" / ".." / "p.tether", path)  # noqa: SLF001
+    (tmp_path / "taken.json").write_text("{}", encoding="utf-8")
+    assert not cc._is_project(tmp_path / "taken.json", path)  # noqa: SLF001
+
+
 def test_a_factor_stored_with_no_confirmation_writes_no_report(tmp_path, capsys) -> None:
     path = tmp_path / "p.tether"
     _store(path, [A, B])  # APPARENT_REVIEW: a factor may wait there unconfirmed

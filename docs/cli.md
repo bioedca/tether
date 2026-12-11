@@ -1922,9 +1922,10 @@ and it runs the same service code. So a form writes the same records as its cont
 
 These rules apply to all the forms:
 
-- **A form that writes takes the writer lock of the project.** If another writer holds the
+- **A form that changes the project takes its writer lock.** If another writer holds the
   lock, the form stops with exit code `1` before it writes. A Tether window that has the
   project open is such a writer. So close the project in the application first.
+  `tether correct report` writes only its report files, so it takes no lock.
 - **A refused action writes nothing.** Each form checks the rule of its control before it
   writes. If the rule refuses, the form exits `2` and prints the reason. It is the reason that
   the control shows when you hold the pointer over it.
@@ -1932,7 +1933,8 @@ These rules apply to all the forms:
   are available now.
 - **The report is the evidence of a decision.** `bleedthrough` and `approve` write the report of
   their page first, as **Confirm factor** and **Approve** do. If the write is then refused or
-  fails, Tether removes that report again.
+  fails, Tether removes that report again. But Tether keeps a report that a stored approval
+  names, because that decision stands.
 - **The reports go into one folder.** It is `<project>-reports` beside the project, for example
   `exp-reports` for `exp.tether`. Each file name holds the page and the UTC time.
 - **A recipe can run two of the forms.** A step of a [recipe](#tether-run) can name
@@ -2070,6 +2072,7 @@ decision records it: give it to `bleedthrough --report` or `approve --report`.
 - `0`: Tether wrote both files.
 - `1`: a file could not be written.
 - `2`: Tether refused before any write, for example because `-o` does not end in `.json`.
+  Tether also refuses a JSON or PNG file that is the project itself, by its path or by a link.
 
 ### Example — save the gamma report
 

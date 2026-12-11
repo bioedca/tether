@@ -36,6 +36,7 @@ lock, why each action is not available now. The core is imported only when a com
 from __future__ import annotations
 
 import dataclasses
+import os
 import shutil
 import tempfile
 from pathlib import Path
@@ -449,6 +450,33 @@ def _remove_report(*json_paths: Path) -> None:
         json_path.with_suffix(".png").unlink(missing_ok=True)
 
 
+def _remove_unrecorded(path: Path, written: list[Path]) -> None:
+    """After a failed write, remove each report in ``written`` that no stored approval names.
+
+    A write can fail after the store recorded its approval: in a read after the write, or in
+    the release of the lock. The report is then the evidence of a decision that stands, so it
+    stays. When the approvals of ``path`` cannot be read, every report stays, because the
+    write may have been recorded.
+    """
+    from tether.project.approvals import read_approvals  # noqa: PLC0415
+
+    try:
+        named = {name for approval in read_approvals(path) for name in approval.report}
+    except (OSError, ValueError, KeyError):
+        return
+    _remove_report(*(report for report in written if report.name not in named))
+
+
+def _is_project(target: Path, project: Path) -> bool:
+    """Return whether a write to ``target`` writes ``project``: by its path or by a link."""
+    if target.resolve() == project.resolve():
+        return True
+    try:
+        return os.path.samefile(target, project)
+    except OSError:
+        return False  # no file is there yet, so the write makes a new one
+
+
 def _outcome(path: Path, result: Any, *, dry_run: bool = False) -> CorrectPassResult:
     from tether.services.corrections import correction_failure  # noqa: PLC0415
 
@@ -509,7 +537,11 @@ def run_correct(request: CorrectRunRequest) -> CorrectPassResult:
 
 
 def run_report(request: CorrectReportRequest) -> CorrectReportResult:
-    """Write the report of a review page; refuse an unknown kind or a project that cannot open."""
+    """Write the report of a review page; refuse an unknown kind or a project that cannot open.
+
+    A JSON or PNG file that is the project itself, by its path or by a link, is refused too:
+    the report is not written under the project's lock, so it may never write over it.
+    """
     from tether.services.correction_evidence import (  # noqa: PLC0415
         REPORT_KINDS,
         report_path,
@@ -522,6 +554,9 @@ def run_report(request: CorrectReportRequest) -> CorrectReportResult:
     target = Path(request.output) if request.output else report_path(project.path, request.kind)
     if target.suffix.lower() != ".json":
         raise RequestRefused(f"a report is a .json file, not {target}")
+    for file in (target, target.with_suffix(".png")):
+        if _is_project(file, project.path):
+            raise RequestRefused(f"a report may not write over the project: {file}")
     try:
         files = write_report(project.path, request.kind, target)
     except (OSError, ValueError) as exc:
@@ -533,7 +568,8 @@ def run_bleedthrough(request: CorrectBleedthroughRequest) -> CorrectBleedthrough
     """Set, and confirm, a bleedthrough factor; with no report, write the page's report first.
 
     The report is written and the factor set in one hold of the writer lock, so no other
-    writer can change the evidence between the two.
+    writer can change the evidence between the two. If the write fails, the report is removed
+    again, unless a stored approval names it.
     """
     from tether.services.correction_evidence import BLEEDTHROUGH, confirm_refusal  # noqa: PLC0415
     from tether.services.correction_factors import set_bleedthrough_factor_held  # noqa: PLC0415
@@ -566,7 +602,7 @@ def run_bleedthrough(request: CorrectBleedthroughRequest) -> CorrectBleedthrough
     try:
         result, report = _locked(project, confirm)
     except BaseException:
-        _remove_report(*written)
+        _remove_unrecorded(project.path, written)
         raise
     return CorrectBleedthroughResult(
         project=result.project,
@@ -645,7 +681,8 @@ def run_approve(request: CorrectApproveRequest) -> CorrectApproveResult:
     """Approve the factors; with no report, write the γ page's report first (#929).
 
     The report is written and the version approved in one hold of the writer lock, so the
-    evidence describes the factors that the version freezes.
+    evidence describes the factors that the version freezes. If the write fails, the report
+    is removed again, unless a stored approval names it.
     """
     from tether.services.correction_evidence import GAMMA  # noqa: PLC0415
     from tether.services.correction_versions import (  # noqa: PLC0415
@@ -668,7 +705,7 @@ def run_approve(request: CorrectApproveRequest) -> CorrectApproveResult:
     try:
         version, report = _locked(project, approve)
     except BaseException:
-        _remove_report(*written)
+        _remove_unrecorded(project.path, written)
         raise
     return CorrectApproveResult(project=project.path, version=version, report=report)
 
