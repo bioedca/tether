@@ -205,6 +205,37 @@ def test_a_file_changed_while_its_preview_is_open_is_not_merged(shell, tmp_path)
     assert _labels(project.path).tolist() == before.tolist()
 
 
+def test_a_merge_that_fails_after_a_write_empties_the_undo_list(
+    shell, qtbot, tmp_path, monkeypatch
+) -> None:
+    from pyqtgraph.Qt import QtCore
+
+    import tether.services.merge_curation as merge_curation
+    from tether.services.base import CommandFailed
+
+    project, keys = _store(tmp_path)
+    split = _split_with_labels(project, keys)
+    shell.load_project(project.path)
+    shell.molecule_list.setCurrentRow(0)
+    qtbot.keyClick(shell.molecule_list, QtCore.Qt.Key.Key_Space)  # an owner accept to undo
+    assert shell.undo_action.isEnabled()
+
+    def refused(*args, **kwargs):
+        raise merge_curation.RequestRefused("rt.ana.tether changed since the preview")
+
+    monkeypatch.setattr(merge_curation, "merge_held", refused)
+    assert shell.merge_labels_from([split], confirm=lambda p: True) is None
+    assert shell.undo_action.isEnabled()  # refused before any write: the list still holds
+
+    def failed(*args, **kwargs):
+        raise CommandFailed("merge of rt.ben.tether failed: disk full")  # after a write
+
+    monkeypatch.setattr(merge_curation, "merge_held", failed)
+    assert shell.merge_labels_from([split], confirm=lambda p: True) is None
+    assert "Merge labels failed: merge of rt.ben.tether failed" in shell.status_message
+    assert not shell.undo_action.isEnabled()
+
+
 def test_a_file_of_another_project_is_refused(shell, tmp_path) -> None:
     project, _ = _store(tmp_path)
     other_dir = tmp_path / "other"

@@ -4916,10 +4916,10 @@ class TetherShell:
         write. The merge is append-only, and a
         molecule where two curators disagree keeps this project's decision. Afterwards the
         list shows the new states and the status line says what was added and which ranker
-        models need a retrain. The undo list is emptied: its entries were recorded before the
-        merge changed the labels. Returns the
-        [`MergeOutcome`][tether.services.merge_curation.MergeOutcome], or ``None`` with a
-        status message.
+        models need a retrain. The undo list is emptied, also when a later file fails after
+        earlier files merged: its entries were recorded before the merge changed the labels.
+        Returns the [`MergeOutcome`][tether.services.merge_curation.MergeOutcome], or
+        ``None`` with a status message.
         """
         from pyqtgraph.Qt import QtWidgets
 
@@ -4957,7 +4957,14 @@ class TetherShell:
             return None
         try:
             outcome = merge_held(project, sources, expected=previews)
-        except (RequestRefused, CommandFailed) as exc:
+        except RequestRefused as exc:  # refused before any write: the undo list still holds
+            self._status(f"Merge labels failed: {exc}")
+            self._states_refresh_due = True
+            self._refresh_states_if_due()
+            return None
+        except CommandFailed as exc:
+            # The files before the failed one stay merged, so the undo list is stale too.
+            self._clear_undo()
             self._status(f"Merge labels failed: {exc}")
             self._states_refresh_due = True
             self._refresh_states_if_due()

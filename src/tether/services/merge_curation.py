@@ -264,7 +264,9 @@ def merge_held(
     [`check_split_source`][tether.project.merge.check_split_source] before any write.
     ``expected`` is the preview that the person confirmed. When it is given, the merge is
     previewed again first, and a file whose preview changed since then (a curator went on
-    curating in it, or the project changed) stops the merge before any write.
+    curating in it, or the project changed) stops the merge before any write. This check
+    reads each file once before the merge reads it again, so a row written in that short
+    interval is not caught.
 
     Raises
     ------
@@ -323,8 +325,10 @@ def curators_disagree(project_path: str | Path) -> frozenset[str]:
     An accept or a reject by the owner after the merge, also of the same decision again, is
     such a row, so it takes the molecule off the list. An agreement merged from another
     split file is not the owner's, so it never takes a disagreement off the list, and the
-    order in which split files are merged does not change the result. A curator who
-    withdrew a decision (an un-reject) is not counted.
+    order in which split files are merged does not change the result. A split file in
+    another folder with the project's own file name cannot be told apart from the owner:
+    its rows count as the owner's. A curator who withdrew a decision (an un-reject) is not
+    counted.
     """
     from tether.project.labels import (  # noqa: PLC0415
         LABEL_SOURCE_HUMAN,
