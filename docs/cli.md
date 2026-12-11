@@ -1968,8 +1968,9 @@ approval, because a new pass would change the corrected traces behind the approv
 that holds a manual α or γ refuses the pass too. Then use `tether correct override` again.
 
 The first output line gives the counts of the pass and the correction state. Each further line
-gives one condition, with its α and γ. A withheld factor prints `withheld`. A condition
-without an id prints `(no condition)`.
+gives one condition, with its α and γ. The α has every digit, so
+`tether correct bleedthrough --alpha` takes it as printed. A withheld factor prints `withheld`.
+A condition without an id prints `(no condition)`.
 
 **Exit codes:**
 

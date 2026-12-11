@@ -350,8 +350,8 @@ tether finish-review movie.tether --by ana
 ```
 
 Give `--alpha` the α that the molecules carry. `tether correct run` prints it for each
-condition. To use another α, replace it first, as step 3 does. Otherwise
-`tether correct approve` refuses.
+condition, with every digit. Give the actual source and reference of that α too. To use another
+α, replace it first, as step 3 does. Otherwise `tether correct approve` refuses.
 
 The first command changes nothing. It prints the correction state, and why each action is off.
 Run it again after each step to see what comes next.

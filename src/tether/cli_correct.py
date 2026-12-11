@@ -141,6 +141,15 @@ def _number(value: float | None) -> str:
     return "withheld" if value is None else f"{value:.4g}"
 
 
+def _alpha(value: float | None) -> str:
+    """Return α with every digit, so ``--alpha`` takes it back as printed; ``withheld`` else.
+
+    ``tether correct approve`` needs a confirmed α equal to the α of the molecules, with no
+    tolerance, so a rounded α printed here could not be confirmed as it stands.
+    """
+    return "withheld" if value is None else repr(float(value))
+
+
 def _label(condition: str) -> str:
     return condition or "(no condition)"
 
@@ -196,7 +205,7 @@ def _print_pass(command: str, result: CorrectPassResult) -> int:
     )
     for c in s.conditions:
         print(
-            f"  {_label(c.condition_id)}: α {_number(c.alpha)}, γ {_number(c.gamma)}: "
+            f"  {_label(c.condition_id)}: α {_alpha(c.alpha)}, γ {_number(c.gamma)}: "
             f"{c.n_corrected} corrected, {c.n_manual} manual, {c.n_apparent} at apparent E"
         )
     code = pass_exit_code(result)

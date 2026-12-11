@@ -557,6 +557,19 @@ def test_a_report_may_not_write_over_the_project(tmp_path, capsys) -> None:
     assert not cc._is_project(tmp_path / "taken.json", path)  # noqa: SLF001
 
 
+def test_the_pass_prints_an_alpha_that_a_confirmation_takes_as_printed(tmp_path, capsys) -> None:
+    path = tmp_path / "p.tether"
+    _gamma_store(path, n_mol=12, gamma_true=1.2, alpha=0.123456789)
+    _conditions(path, [A] * 12)
+    compute_gamma(path)
+    assert _main("correct", "run", path) == 0
+    printed = capsys.readouterr().out.split("  cond-a: α ")[1].split(",")[0]
+    assert printed == "0.123456789"  # every digit, not 0.1235
+    bt = ("correct", "bleedthrough", path, A, "--source", "donor-only-sample", "--reference", REF)
+    assert _main(*bt, "--alpha", printed) == 0
+    assert _main("correct", "approve", path) == 0
+
+
 def test_a_factor_stored_with_no_confirmation_writes_no_report(tmp_path, capsys) -> None:
     path = tmp_path / "p.tether"
     _store(path, [A, B])  # APPARENT_REVIEW: a factor may wait there unconfirmed
