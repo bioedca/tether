@@ -45,6 +45,10 @@ The stable v1.0.0 scope is:
   documentation. See [Installers & offline bundle](packaging.md) for current platform and
   signing details.
 
+The stable scope also holds the **deposit** on Zenodo. Tether checks the data package of an
+analysis and uploads it to a draft in the user's own Zenodo account. Only an explicit action
+of the user publishes the draft.
+
 ## Next planned work
 
 The work planned before stable `v1.0.0` spans these milestones. Each link leads to the
@@ -55,8 +59,8 @@ milestone's acceptance criteria and issues on GitHub.
   GUI sections stand on it.
 - [M13 - In-app updater](https://github.com/bioedca/tether/milestone/15) builds the
   updater.
-- [M14 - Unified GUI shell](https://github.com/bioedca/tether/milestone/16) builds the one
-  window with its sections. It lands before any section content.
+- [M14 - Unified GUI shell](https://github.com/bioedca/tether/milestone/16) built the one
+  window with its sections, before any section content. It closed on 2026-11-30.
 - [M15 - Trace extraction section](https://github.com/bioedca/tether/milestone/17),
   [M16 - Trace curation section](https://github.com/bioedca/tether/milestone/18) and
   [M17 - Analysis & plot composition](https://github.com/bioedca/tether/milestone/19) fill
@@ -67,18 +71,18 @@ milestone's acceptance criteria and issues on GitHub.
 - [M20 - Movie import and channel geometry](https://github.com/bioedca/tether/milestone/22)
   has a part before the tag: channel layouts, two-file acquisitions, the geometry recipe,
   missing metadata, the source registry, the import page, and `tether import`.
+- [M21 - Data deposit](https://github.com/bioedca/tether/milestone/23) adds a deposit of
+  movies, projects, and results to Zenodo. The deposit is part of `v1.0.0`.
 
 [M18 - Validation & multi-OS release acceptance](https://github.com/bioedca/tether/milestone/20)
-**cuts the `v1.0.0` tag** once M12 through M17 and M20's pre-tag work are complete.
+**cuts the `v1.0.0` tag** once M12 through M17, M20's pre-tag work and M21 are complete.
 M18 binds one evidence artifact per validation oracle to the release commit. It records
 installer passes on three clean machines, one each for Windows, macOS, and Linux.
 The milestones above set no other order among themselves.
 
-Two open milestones do not block the tag.
+One open milestone does not block the tag.
 [M19 - Regression and benchmark suite](https://github.com/bioedca/tether/milestone/21)
 adds checks for loss of speed and for drift from the reference tools.
-[M21 - Data deposit](https://github.com/bioedca/tether/milestone/23) adds a deposit of
-movies, projects, and results to Zenodo. It comes after `v1.0.0`.
 
 [M10 - Docs & community](https://github.com/bioedca/tether/milestone/12) is the post-1.0
 bucket. It opens when M18 closes. It holds documentation and community work, distribution
@@ -119,8 +123,7 @@ after M11 to M18.
 
 Some closed milestones met their criteria in the library and the command line, but not
 yet in the desktop application. Those criteria are not retracted, and no closed milestone
-is reopened. An open issue carries each one, and most of those issues are on M12 and M14
-to M17.
+is reopened. An open issue carries each one, and most of those issues are on M15 to M17.
 
 | Milestone | State | Public checkpoint | What it covers |
 | --- | --- | --- | --- |
@@ -139,11 +142,11 @@ to M17.
 | M11 — Agent-swarm infrastructure | Closed 2026-10-13 | None | The coordination layer for automated contributors: claims, the reaper, and the review lane. It has no user-visible change. |
 | M12 — Project data model & write safety | Open | Before `v1.0.0` | One notion of file identity, a destination lock that cannot be bypassed, and the multi-movie append. |
 | M13 — In-app updater | Open | Before `v1.0.0` | The updater, with each download verified against its build-provenance attestation. |
-| M14 — Unified GUI shell | Open | Before `v1.0.0` | One window with one section for each area, a guided mode, and resume at the saved stage. |
+| M14 — Unified GUI shell | Closed 2026-11-30 | Before `v1.0.0` | One window with one section for each area, a guided mode, and resume at the saved stage. |
 | M15 — Trace extraction section | Open | Before `v1.0.0` | Extraction from the application, with the channel map from a bead-slide video or one image. |
 | M16 — Trace curation section | Open | Before `v1.0.0` | Curation and corrections in the application, with browsing between traces and movies. |
 | M17 — Analysis & plot composition | Open | Before `v1.0.0` | A plot builder in which every plot that Tether computes can be reached and saved. |
 | M18 — Validation & multi-OS release acceptance | Open | Cuts `v1.0.0` | The validation suite with evidence bound to the release commit, three clean-machine passes, and the stable tag. |
 | M19 — Regression and benchmark suite | Open | Does not block `v1.0.0` | Checks for loss of speed, for drift from the reference tools, and for bad tests. |
 | M20 — Movie import and channel geometry | Open | Part before and part after `v1.0.0` | Channel layouts and import of TIFF movies before the tag. Readers for more movie formats after it. |
-| M21 — Data deposit | Open | After `v1.0.0` | A checked deposit package of movies, projects, and results, uploaded to a Zenodo draft and published with one explicit action. |
+| M21 — Data deposit | Open | Before `v1.0.0` | A checked deposit package of movies, projects, and results, uploaded to a Zenodo draft and published with one explicit action. |

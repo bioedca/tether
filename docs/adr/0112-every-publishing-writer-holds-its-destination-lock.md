@@ -305,3 +305,23 @@ when the replace runs, an unlocked project publishes, and a corrupt record is re
 
 `write_idealization_model` has its own staged replace, with the same window. This amendment does
 not cover it: [#1862](https://github.com/bioedca/tether/issues/1862) tracks it.
+
+## Amendment, 2026-12-11 — the idealization writer holds the lifecycle guard across its replace (#1862)
+
+`write_idealization_model` with a `write_guard` ran its last guard and then the `os.replace` of its
+staged copy with no guard of the lock held between them. This is the window that the amendment
+above closed for `guarded_project_write`. The fit in the application, the batch run and the tMAVEN
+return leg each pass a guard, so each publishes its model through this replace.
+
+**The rule.** The writer publishes through the helper of that amendment, so the same order holds:
+
+- `replacement_identity` outside, then `holding` on the lock record that `<project>.lock` carries,
+  and inside it the last `write_guard` and the one `os.replace`. A steal that starts after the
+  check waits until the replace has ended.
+- A corrupt record, or one that vanished before it was read, names no owner to hold. The guard
+  still runs, and a guard that passes anyway is refused with `LockError`.
+- With no `<project>.lock`, the guard runs before the replace, as before.
+
+The earlier guards, the unguarded in-file path and the lock's design are unchanged. Enforced by
+`tests/test_project_guarded_publish.py`: a steal that starts after the last guard is still waiting
+when the replace runs, an unlocked project publishes, and a corrupt record is refused.
