@@ -276,6 +276,19 @@ def test_rows_read_their_own_store_rows_after_the_sort(qtbot, shell, tmp_path) -
     assert shell._traces[shell.molecule_list.currentRow()].molecule_key == key
 
 
+def test_the_export_dialog_gets_the_store_row_of_the_selection(qtbot, shell, tmp_path) -> None:
+    from tether.services.exports import ExportKind
+
+    project, _keys_ = ranked_store(tmp_path)
+    _open(qtbot, shell, project.path)
+    order = shell.list_store_rows
+    row = next(i for i, r in enumerate(order) if r != i)
+    shell.molecule_list.setCurrentRow(row)
+    dialog = shell.show_export_dialog(ExportKind.TRACES)
+    assert dialog._molecule == (order[row], shell._traces[row].molecule_key)
+    dialog.dialog.close()
+
+
 # --- 8. the budget ------------------------------------------------------------------------
 
 
