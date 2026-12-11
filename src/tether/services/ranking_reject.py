@@ -103,11 +103,11 @@ def model_identity(fit: PresortFit) -> str:
     Tether 1.0.0"``: the model of the pre-sort is fitted on the labels of the project when
     it opens (#639), so the count of labels and the version identify it.
     """
-    from tether import __version__  # noqa: PLC0415
+    import tether  # noqa: PLC0415
 
     return (
         f"ranker fitted when the project opened, on {fit.n_train} labels "
-        f"({fit.n_good} accepts); Tether {__version__}"
+        f"({fit.n_good} accepts); Tether {tether.__version__}"
     )
 
 
