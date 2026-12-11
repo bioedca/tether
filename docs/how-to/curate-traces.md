@@ -189,16 +189,19 @@ When you find one example of a behavior, you can ask for the molecules that are 
 Select the molecule and press **F**. Or select **Curation → Find similar traces**.
 
 The **Similar traces** dock lists the molecules of the same movie, the nearest first. Each row
-gives the name of the molecule, its distance, its state and its category. The distance is in
-the space of the feature values that the **Ranker** dock shows. Each feature is scaled to the
-same spread, so that a feature with large values does not decide the order alone. The header
-names the features that the distance reads. A feature with one value for all the molecules
-adds nothing, and the header says so. A molecule with an undefined feature value has no
-distance and is not listed. The header gives their count.
+gives the name of the molecule, its distance, its state and its category.
 
-To search all the movies of the molecule's condition in this project, select
-**This condition in this project** in the box at the top of the dock. Select **This movie** to
-search the movie again.
+The distance uses the feature values that the **Ranker** dock shows. Tether scales each feature
+to the same spread. Thus a feature with large values does not decide the order alone. The
+header names the features that the distance uses. A feature with one value for all the
+molecules adds nothing, and the header says so.
+
+A molecule with an undefined feature value has no distance. The dock does not list it, and the
+header gives the count of such molecules.
+
+The box at the top of the dock sets where Tether searches. Select
+**This condition in this project** to search all the movies of the molecule's condition. Select
+**This movie** to search the movie again.
 
 The dock is a list of its own. It does not change the order of the curation list.
 
