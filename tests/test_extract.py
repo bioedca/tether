@@ -642,6 +642,29 @@ def test_write_extraction_returns_compatible_project(tmp_path: Path) -> None:
     assert assert_is_compatible_project(project) == SCHEMA_VERSION  # still a valid, current project
 
 
+@pytest.mark.parametrize(
+    ("profile", "stamped"),
+    (
+        (None, False),
+        ({"pair_tol": 2.0}, False),
+        ({"frame_steps": {"steps": "none", "source": "movie"}}, True),
+        ({"channel_recipes": {"donor": "none", "acceptor": "flip h"}}, True),
+    ),
+)
+def test_a_profile_with_a_reextraction_record_stamps_the_store_first(
+    tmp_path: Path, profile: dict | None, stamped: bool
+) -> None:
+    """ADR-0167: the profile writers stamp the store whatever else the write does."""
+    from tether.imaging.extract import _stamp_reextraction_records  # noqa: PLC0415, PLC2701
+    from tether.io.schema import SCHEMA_VERSION  # noqa: PLC0415
+
+    project = create_project(tmp_path / "p.tether")
+    with h5py.File(project, "r+") as f:
+        f.attrs["schema_version"] = 4
+        _stamp_reextraction_records(f, profile)
+        assert int(f.attrs["schema_version"]) == (SCHEMA_VERSION if stamped else 4)
+
+
 def _as_str(value: object) -> str:
     return value.decode("utf-8") if isinstance(value, bytes) else str(value)
 

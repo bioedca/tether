@@ -43,6 +43,11 @@ Design notes
   of a trace, the frames whose bleach step is the γ evidence, kept apart from its
   ``analysis_window``. A row with no stored window reads the default from its
   ``frame_range`` and ``bleach_frames``, so an older store needs no rewrite.
+* **Version 5 adds no structure** (#1726, ADR-0167). It marks a store whose movie profiles can
+  hold the records a re-extraction uses again, the frame steps (ADR-0157) and the channel
+  recipes (ADR-0164). An app that knows only version 4 would re-extract such a movie without
+  them and drop them; it refuses the file instead. The writer of a movie profile stamps the
+  store first ([`upgrade_skeleton`][]) when the profile holds one of them.
 * **The ``<file>.lock`` single-writer marker is a sidecar file**, part of the §5.4
   concurrency lifecycle (M2), not the in-HDF5 schema — it is not written here.
 """
@@ -65,7 +70,10 @@ if TYPE_CHECKING:
 #: Version 2 adds the ``/generations`` table of trace generations (#921, ADR-0136).
 #: Version 3 adds the ``/sources`` table, the source registry (#912, ADR-0140).
 #: Version 4 adds the ``/calibration_windows`` table (#928, ADR-0156).
-SCHEMA_VERSION = 4
+#: Version 5 adds no table: it marks the per-movie records that a re-extraction uses again,
+#: the frame steps (ADR-0157) and the channel recipes (ADR-0164), so an app that does not
+#: know them refuses the file rather than drop them (#1726, ADR-0167).
+SCHEMA_VERSION = 5
 
 #: The first ``schema_version`` whose skeleton has the ``/generations`` table. A store
 #: stamped older is still a complete project without it (it reads as generation 1 of
@@ -79,6 +87,11 @@ SOURCES_SINCE = 3
 #: The first ``schema_version`` whose skeleton has the ``/calibration_windows`` table. An
 #: older store reads each trace's calibration window from its bleach-step fields.
 CALIBRATION_WINDOWS_SINCE = 4
+
+#: The first ``schema_version`` that a store whose movie profiles hold a record a
+#: re-extraction uses again (``frame_steps``, ``channel_recipes``) must carry (ADR-0167). The
+#: step adds no table, so an older store without such a record stays complete as it is.
+REEXTRACTION_RECORDS_SINCE = 5
 
 #: Root ``format`` identity attribute distinguishing a ``.tether`` project store.
 FORMAT_TAG = "tether-project"
@@ -349,7 +362,8 @@ def upgrade_skeleton(f: h5py.File) -> None:
 
     Called by a writer that is about to record into a table a newer version added (the
     generations of ADR-0136, the source registry of ADR-0140, the calibration windows of
-    ADR-0156). It creates each missing
+    ADR-0156), or a movie profile record that version 5 marks (the frame steps and channel
+    recipes, ADR-0167). It creates each missing
     empty table and stamps the file with [`SCHEMA_VERSION`][], so an app that predates
     them refuses it rather than ignoring the records, and a file stamped 4 always has
     every table up to 4. No existing data is rewritten.

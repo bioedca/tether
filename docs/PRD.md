@@ -362,6 +362,11 @@ uses the three words only in these meanings:
   `bleach_frames`, so an older store keeps its γ. An analysis-window edit in ANALYSIS_READY returns to
   CORRECTED_REVIEW and leaves the γ evidence alone; a calibration-window edit is *calibration evidence changes*
   (ADR-0156).
+- **`schema_version` 5** adds no table. It marks a project whose movie profiles (`/settings/extraction/movies`) can
+  hold a record that a re-extraction uses again: the frame steps (`frame_steps`, ADR-0157) and the channel recipes
+  (`channel_recipes`, ADR-0164). An older build would re-extract without the record and drop it, so the writer of
+  such a profile stamps the project first and an older build refuses it (§5.4). The superseded profile is not
+  archived (ADR-0167).
 - **`/idealization/{model}`** — state path, levels (means), transition matrix, dwell table, and model evidence
   (ELBO) per molecule, stamped with a **per-molecule provenance hash of the inputs the corrected-FRET was computed
   from** — the molecule's *effective applied* α and γ, the apparent-E toggle, the analysis-window bounds, and the
