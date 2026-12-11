@@ -12,8 +12,11 @@ PRD §7.5 (UC3: load, curate one movie, warm-start-retrain, save, reload on the 
 3. A curator who is not the model's owner cannot overwrite it, and the dock says why.
 4. Cancel leaves the saved model unchanged.
 5. With too few labels, the retrain says how many are needed.
-6. When a project opens, the model that ``/models`` names loads, shows in the dock and
-   pre-sorts; "Load model…" uses another file and the project records it.
+6. When a project opens, the model that ``/models`` names is found but not unpickled until
+   the curator chooses it with "Load model…" (a model file can run code, ADR-0035); then it
+   shows in the dock and pre-sorts, and a later open in the same run loads it. "Load
+   model…" uses another file and the project records it.
+7. A saved model whose ``/models`` record failed is used, and the dock says so.
 
 All tests run headless over real ``.tether`` stores (``ranked_store`` of
 ``tests/test_services_ranking.py``).
@@ -181,6 +184,7 @@ def test_a_retrain_never_resorts_the_open_movie(qtbot, shell, tmp_path) -> None:
     qtbot.mouseClick(panel.button("finish"), QtCore.Qt.MouseButton.LeftButton)
     assert "is finished" in panel.offer_text
     qtbot.mouseClick(panel.button("retrain"), QtCore.Qt.MouseButton.LeftButton)
+    shell.molecule_list.setCurrentRow(-1)  # a filter can clear the selection during the fit
     qtbot.waitUntil(lambda: not shell.ranker_busy, timeout=20000)
     assert "retrained and saved" in panel.offer_text, panel.offer_text
 
@@ -214,6 +218,7 @@ def test_a_curator_who_is_not_the_owner_cannot_overwrite(qtbot, shell, tmp_path)
     other = LockIdentity(host="lab-2", user="other", pid=1)
     with model_writer(path, identity=other):
         _open(qtbot, shell, project.path)
+        assert shell.load_model_file(path)  # the curator chooses the shared file
         panel = shell.ranker_panel
         assert "other@lab-2 holds the model's lock" in panel.condition_model_text
         assert not panel.button("retrain").isEnabled()
@@ -270,7 +275,10 @@ def test_too_few_labels_says_how_many_are_needed(qtbot, shell, tmp_path) -> None
 # --- 6. load ------------------------------------------------------------------------------
 
 
-def test_the_model_models_names_loads_and_presorts(qtbot, shell, tmp_path) -> None:
+def test_the_model_models_names_loads_once_chosen_and_presorts(
+    qtbot, shell, tmp_path, monkeypatch
+) -> None:
+    from tether.ml import persistence
     from tether.project.condition_model import train_condition_model
     from tether.project.model_artifact import model_writer
 
@@ -281,13 +289,32 @@ def test_the_model_models_names_loads_and_presorts(qtbot, shell, tmp_path) -> No
         writer.save(train_condition_model(project.path, condition_id=cid), project=project)
     project.release_lock()
 
+    def no_unpickle(payload):
+        raise AssertionError("a model file was unpickled before the curator chose it")
+
+    real = persistence._unpickle_ranker
+    monkeypatch.setattr(persistence, "_unpickle_ranker", no_unpickle)
     _open(qtbot, shell, project.path)
     session = shell.model_sessions[cid]
+    panel = shell.ranker_panel
+    assert session.path == elsewhere and session.model is None and not session.owner
+    assert "is not loaded" in panel.condition_model_text
+    assert "Load model" in panel.condition_model_text
+    assert not panel.button("retrain").isEnabled()
+    assert "Load model" in panel.button("retrain").toolTip()
+    assert panel.button("load").isEnabled()
+    monkeypatch.setattr(persistence, "_unpickle_ranker", real)
+
+    assert shell.load_model_file(elsewhere)
+    session = shell.model_sessions[cid]
     assert session.path == elsewhere and session.owner
-    text = shell.ranker_panel.condition_model_text
+    text = panel.condition_model_text
     assert str(elsewhere) in text and "12 human labels" in text and "Last trained" in text
+    assert panel.button("retrain").isEnabled()
+
+    _open(qtbot, shell, project.path)  # the chosen version is trusted for this run
+    assert shell.model_sessions[cid].model is not None
     assert "Pre-sorted by the model of condition" in shell.ranker_panel.model_text
-    assert shell.ranker_panel.button("retrain").isEnabled()
 
 
 def test_load_model_uses_another_file_and_the_project_records_it(qtbot, shell, tmp_path) -> None:
@@ -385,3 +412,26 @@ def test_a_model_of_other_features_is_not_loaded(qtbot, shell, tmp_path) -> None
     assert "cannot score this project" in shell.status_message
     assert shell.model_sessions[cid].path == before
     assert read_model_reference(project.path, cid) is None
+
+
+# --- 8. a saved model whose record failed ---------------------------------------------------
+
+
+def test_a_saved_model_whose_record_failed_is_used(qtbot, shell, tmp_path, monkeypatch) -> None:
+    from tether.project import lock, model_artifact
+
+    project, _ = ranked_store(tmp_path)
+    cid = _molecules(project.path)[2]
+    _open(qtbot, shell, project.path)
+    assert shell.finish_movie()
+
+    def refused(*args, **kwargs):
+        raise lock.LockedError(None, path=project.path)
+
+    monkeypatch.setattr(model_artifact, "record_model_reference", refused)
+    assert shell.retrain_model()
+    qtbot.waitUntil(lambda: not shell.ranker_busy, timeout=20000)
+    text = shell.ranker_panel.offer_text
+    assert "retrained and saved" in text and "does not record it" in text, text
+    session = shell.model_sessions[cid]
+    assert session.model is not None and session.sha256 == _sha(session.path)

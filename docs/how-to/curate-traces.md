@@ -194,11 +194,19 @@ condition. The project records which file it is. The **Ranker** dock shows the m
 selected molecule's condition. It says whether a model is loaded, and names its file. It also
 says when the model was last trained, and on how many human labels.
 
-When you open a project, the application loads the model that the project records. With no
-record, it looks for `<condition>.tethermodel` in the folder of the project. A loaded model
-sorts the movies of its condition. To use another file, select **Load model…**. That model
-sorts the next movies, and the movie that is open keeps its order. A writable project then
-records the file.
+When you open a project, the application finds the model file that the project records. With
+no record, it looks for `<condition>.tethermodel` in the folder of the project. The dock then
+names the file.
+
+A model file can run code when it loads. So the application loads a model file only after
+you choose it. To load it, select **Load model…** and choose the file. Choose only a model
+file from a person that you trust. The application trusts the chosen version of the file
+until you quit it. It also trusts each model that it saves.
+
+When a model file changes after you chose it, choose it again. A loaded model sorts the
+movies of its condition. **Load model…** can also choose another file. That model sorts the
+next movies, and the movie that is open keeps its order. A writable project then records the
+file.
 
 At the end of a movie, retrain the model on your labels:
 
@@ -214,6 +222,9 @@ At the end of a movie, retrain the model on your labels:
 **Cancel** stops the retrain, and the model on disk does not change. With no model file yet,
 the first retrain makes `<condition>.tethermodel` beside the project. A first model needs at
 least one accept and one reject of the condition. The dock says how many labels it has.
+
+Sometimes the model is saved but the project cannot record it. The dock then says so. The
+new model still sorts the next movies.
 
 Only the condition-owner curator saves the model. The application takes the model file's lock
 when it loads the model. When another session holds the lock, **Retrain model** is off. The

@@ -852,6 +852,9 @@ class TetherShell:
         # this session is the condition's owner-curator (#640). The movie the selection is
         # in, and the movie that the retrain line offers to fold in.
         self._model_sessions: dict[str, Any] = {}
+        # The SHA-256 of each model file version this program may unpickle: one the user
+        # chose with Load model… or one a retrain saved. Kept for this run of the program only.
+        self._trusted_models: set[str] = set()
         self._open_movie: str | None = None
         self._retrain_movie: str | None = None
         self._ordering_list = False
@@ -3040,6 +3043,7 @@ class TetherShell:
                 conditions,
                 writable=self._curation_project is not None,
                 read_only_reason=self._curation_read_only_reason,
+                trusted=self._trusted_models,
             )
         except Exception as exc:  # noqa: BLE001 - the project is open; only its models are not
             self._status(f"Ranker: the condition models cannot be read: {exc}", Level.WARNING)
@@ -3209,7 +3213,7 @@ class TetherShell:
         """Save a finished retrain, then sort the next movies by it; the open one stays."""
         from tether.gui.messages import Level
         from tether.gui.tasks import TaskState
-        from tether.services.ranking import save_retrain
+        from tether.services.ranking import ModelNotRecordedError, save_retrain
 
         _, token, cid = outcome.context
         if token != self._presort_token:
@@ -3229,16 +3233,19 @@ class TetherShell:
                 "retrain again when it ends."
             )
         else:
+            note = ""
             try:
                 save_retrain(session, outcome.value, self._curation_project)
+            except ModelNotRecordedError as exc:  # the file is the new model; its record is not
+                note = f" The project does not record it: {exc}."
             except Exception as exc:  # noqa: BLE001 - a refused save leaves the file as it was
                 text = f"The retrained model was not saved: {exc}. The saved model is unchanged."
-            else:
-                level = Level.INFO
+            if session.model is outcome.value:
+                level = Level.WARNING if note else Level.INFO
                 self._retrain_movie = None
                 text = (
                     f"Model of condition {cid} retrained and saved to {session.path}. The next "
-                    "movies are sorted by it; the movie that is open keeps its order."
+                    f"movies are sorted by it; the movie that is open keeps its order.{note}"
                 )
                 self._resort_by_model(cid)
         if self._ranker_panel is not None:
@@ -3260,10 +3267,13 @@ class TetherShell:
         except ValueError as exc:
             self._status(f"Ranker: the model cannot score this project: {exc}", Level.WARNING)
             return
-        row = self._molecule_list.currentRow()
-        movie = self._traces[row].movie_id if 0 <= row < len(self._traces) else None
+        # The open movie is the one the curator was last in, also when a filter has cleared
+        # the selection since; every one of its rows keeps its place.
+        movie = self._open_movie
         keep = {
-            self._store_rows[i] for i, t in enumerate(self._traces) if movie and t.movie_id == movie
+            self._store_rows[i]
+            for i, t in enumerate(self._traces)
+            if movie is not None and t.movie_id == movie
         }
         old = self._presort_fit
         fit = combined_fit(read, old, {r: v for r, v in scores.items() if r not in keep})
@@ -3283,7 +3293,11 @@ class TetherShell:
         """Ranker dock: pick another model file for the selected molecule's condition."""
         from pyqtgraph.Qt import QtWidgets
 
+        cid = self._condition_of_row(self._molecule_list.currentRow())
+        session = self._model_sessions.get(cid) if cid is not None else None
         start = "" if self._project_path is None else str(self._project_path.parent)
+        if session is not None:
+            start = str(session.path)
         path, _ = QtWidgets.QFileDialog.getOpenFileName(
             self._window, "Load model", start, "Tether model (*.tethermodel);;All files (*)"
         )
@@ -3293,8 +3307,10 @@ class TetherShell:
     def load_model_file(self, path: str | Path) -> bool:
         """Use the model file at ``path`` for the selected molecule's condition (#640).
 
-        The model sorts the next movies; the open movie keeps its order. In a writable
-        project the project's ``/models`` records the file, so the next open loads it.
+        Choosing a file is the decision to trust it: its version as it is now is unpickled,
+        and is trusted for the rest of this run of the program. The model sorts the next
+        movies; the open movie keeps its order. In a writable project the project's
+        ``/models`` records the file, so the next open finds it.
         """
         from tether.gui.messages import Level
         from tether.services.ranking import ModelSession, model_scores, remember_model
@@ -3309,7 +3325,12 @@ class TetherShell:
         if old is not None:
             old.close()
         new = ModelSession.open(
-            cid, path, writable=writable, read_only_reason=self._curation_read_only_reason
+            cid,
+            path,
+            writable=writable,
+            read_only_reason=self._curation_read_only_reason,
+            trusted=self._trusted_models,
+            trust_file=True,
         )
         problem = new.problem or f"no model file at {path}"
         if new.model is not None and self._presort_read is not None:
@@ -3322,12 +3343,18 @@ class TetherShell:
             new.close()
             if old is not None:  # keep the model that was in use
                 self._model_sessions[cid] = ModelSession.open(
-                    cid, old.path, writable=writable, read_only_reason=old.unavailable
+                    cid,
+                    old.path,
+                    writable=writable,
+                    read_only_reason=old.unavailable,
+                    trusted=self._trusted_models,
                 )
             self._status(f"Load model refused: {problem}", Level.WARNING)
             self._show_condition_model(self._molecule_list.currentRow())
             return False
         self._model_sessions[cid] = new
+        if new.sha256 is not None:
+            self._trusted_models.add(new.sha256)
         note = ""
         if writable:
             try:

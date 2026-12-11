@@ -61,6 +61,7 @@ References
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import os
 import pickle
@@ -91,6 +92,7 @@ if TYPE_CHECKING:
 __all__ = [
     "MODEL_FORMAT_VERSION",
     "CorruptModelError",
+    "ModelDigestMismatchError",
     "PortableModelError",
     "PortableRankerModel",
     "SourceProject",
@@ -120,6 +122,19 @@ _HP_FIELD_NAMES: tuple[str, ...] = tuple(f.name for f in fields(RankerHyperparam
 
 class PortableModelError(Exception):
     """Base class for portable-model load/parse failures."""
+
+
+class ModelDigestMismatchError(PortableModelError):
+    """The model file is not the version a caller trusted: its SHA-256 differs (#640)."""
+
+    def __init__(self, path: Path, expected_sha256: str, found_sha256: str) -> None:
+        self.path = path
+        self.expected_sha256 = expected_sha256
+        self.found_sha256 = found_sha256
+        super().__init__(
+            f"{path} changed: it is {found_sha256[:12]}, not the trusted version "
+            f"{expected_sha256[:12]}; nothing was unpickled"
+        )
 
 
 class UnsupportedModelFormatError(PortableModelError):
@@ -517,7 +532,7 @@ def _require(manifest: dict[str, object], key: str, typ: type | tuple[type, ...]
     return value
 
 
-def load_model(path: PathRef) -> PortableRankerModel:
+def load_model(path: PathRef, *, expected_sha256: str | None = None) -> PortableRankerModel:
     """Load a portable model saved by [`save_model`][] (PRD §7.5).
 
     Validates the plaintext manifest — a supported [`MODEL_FORMAT_VERSION`][] and well-typed
@@ -529,10 +544,17 @@ def load_model(path: PathRef) -> PortableRankerModel:
     never an untrusted file ([sklearn-persistence]). A scikit-learn version mismatch is surfaced as
     a warning, not an error, so a model survives an in-range dependency bump.
 
+    ``expected_sha256`` binds the load to one version of the file: the bytes are read once, and
+    when their SHA-256 is not ``expected_sha256`` nothing is unpickled. A caller that decided to
+    trust a version by its digest so unpickles exactly that version, even if the file changes
+    between the decision and the load (#640).
+
     Raises
     ------
     FileNotFoundError
         ``path`` does not exist.
+    ModelDigestMismatchError
+        ``expected_sha256`` is given and the file's bytes have another SHA-256.
     UnsupportedModelFormatError
         The manifest's ``format_version`` is not readable by this build.
     CorruptModelError
@@ -544,7 +566,15 @@ def load_model(path: PathRef) -> PortableRankerModel:
         raise FileNotFoundError(f"no portable model at {target}")
 
     try:
-        with ZipFile(target, "r") as zf:
+        data = target.read_bytes()
+    except FileNotFoundError as exc:
+        raise FileNotFoundError(f"no portable model at {target}") from exc
+    if expected_sha256 is not None:
+        found = hashlib.sha256(data).hexdigest()
+        if found != expected_sha256:
+            raise ModelDigestMismatchError(target, expected_sha256, found)
+    try:
+        with ZipFile(io.BytesIO(data), "r") as zf:
             manifest = _read_manifest(zf)
             # Validate *every* provenance field before touching the pickle — the manifest is the
             # trust gate, so a malformed one is rejected without executing model.pkl. Only the
