@@ -598,6 +598,29 @@ def _stamp_reextraction_records(f: Any, profile: Mapping[str, Any] | None) -> No
     upgrade_skeleton(f)
 
 
+def _refuse_unstaged_migration(project_path: Path, version: int) -> None:
+    """Refuse a write that would raise the stamp of a file that is not a guarded stage (#1868).
+
+    Each write records a generation, and that record stamps the store with the current
+    ``schema_version`` (`tether.io.generations.append_record`). On a stage of
+    ``guarded_project_write`` the publish keeps the file as it was, as
+    ``<stem>.v<n>-backup.tether`` (ADR-0136). On the project file itself nothing keeps it,
+    so the write is refused here, before the file is opened for writing. A file already
+    at the current version is written as before, on a stage or not.
+    """
+    from tether.io.schema import SCHEMA_VERSION  # noqa: PLC0415
+    from tether.project._guarded_publish import is_guarded_stage  # noqa: PLC0415
+
+    if version >= SCHEMA_VERSION or is_guarded_stage(project_path):
+        return
+    raise ValueError(
+        f"{project_path.name} is stamped schema_version {version}, and this write stamps it "
+        f"{SCHEMA_VERSION}; write on the stage that guarded_project_write "
+        "(tether.project._guarded_publish) yields, whose publish keeps the old file as "
+        f"{project_path.stem}.v{version}-backup{project_path.suffix} (ADR-0136)"
+    )
+
+
 def _write_movie_settings(f: Any, movie_id: str, profile_json: str | None) -> None:
     """Record one movie's settings profile under ``/settings/extraction/movies`` (#347).
 
@@ -671,7 +694,9 @@ def write_extraction(
     when the project's version is below this build's, call this on the stage yielded by
     ``guarded_project_write`` in ``tether.project._guarded_publish``, as each command
     does. Publishing the stage backs up the canonical file before replacing it
-    (ADR-0136). A write on the canonical file itself keeps no copy.
+    (ADR-0136). On any other path such a write raises ``ValueError`` before anything is
+    written, because nothing would keep a copy of the file (#1868). A project already at
+    this build's version is written in place as before.
 
     Parameters
     ----------
@@ -718,7 +743,7 @@ def write_extraction(
     from tether.io.schema import TABLE, assert_is_compatible_project  # noqa: PLC0415
 
     project_path = Path(project_path)
-    assert_is_compatible_project(project_path)
+    _refuse_unstaged_migration(project_path, assert_is_compatible_project(project_path))
     _validate_alignment(movie, molecules, traces)
     tags = ",".join(registration_map.molecule_tags) if registration_map is not None else ""
 
@@ -965,9 +990,12 @@ def write_generation(
     The store is not transactional. Call this on the stage yielded by
     ``guarded_project_write`` in ``tether.project._guarded_publish``, as
     ``reextract_movie`` does. Publishing that stage backs up the canonical file first
-    when the schema version increases (ADR-0136). A ``settings`` profile that holds
-    ``frame_steps`` or ``channel_recipes`` stamps the store with the current
-    ``schema_version`` before anything is written, as [`write_extraction`][] does (ADR-0167).
+    when the schema version increases (ADR-0136). The write stamps the store with the
+    current ``schema_version``. So on a project whose version is below this build's, a
+    write that is not on a stage raises ``ValueError`` before anything is written, as
+    [`write_extraction`][] does (#1868). A ``settings`` profile that holds
+    ``frame_steps`` or ``channel_recipes`` stamps the store before anything else is
+    written (ADR-0167).
 
     Returns
     -------
@@ -980,7 +1008,9 @@ def write_generation(
         If the movie is not in the project or has other bytes, the aperture parameters
         differ from the project's, the arrays are misaligned, the movie's rows are not
         one block, a new key repeats another movie's (or another new molecule's),
-        or ``match_px`` is negative or nonfinite.
+        ``match_px`` is negative or nonfinite, or the project's ``schema_version`` is
+        below this build's and ``project_path`` is not a stage of
+        ``guarded_project_write``.
     """
     import json  # noqa: PLC0415
 
@@ -999,7 +1029,7 @@ def write_generation(
     if not np.isfinite(match_px) or match_px < 0:
         raise ValueError(f"match_px must be a finite distance >= 0, got {match_px!r}")
     project_path = Path(project_path)
-    assert_is_compatible_project(project_path)
+    _refuse_unstaged_migration(project_path, assert_is_compatible_project(project_path))
     _validate_alignment(movie, molecules, traces)
     tags = ",".join(registration_map.molecule_tags) if registration_map is not None else ""
 
