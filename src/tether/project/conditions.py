@@ -40,6 +40,11 @@ yield *different* ids and stay separate conditions — never silently merged. An
 explicit, human-confirmed merge ([`rekey_condition`][] with ``confirm=True``)
 is required to collapse them; nothing here fuzzy-matches.
 
+**Free tags (#634).** [`add_condition_tag`][] and [`remove_condition_tag`][] change one
+tag of the comma-joined ``/conditions.tags`` field and log the edit in
+``/settings/tag_audit``, the log the molecule tag setters of
+[`tether.project.molecule_edits`][] write (ADR-0165).
+
 All writes are additive **data** into the M0-frozen ``/conditions/table`` (same
 dtype; rows resized/assigned) — no group/dataset/dtype/field change — so the
 ``schema-guard`` freeze holds.
@@ -76,6 +81,7 @@ __all__ = [
     "RekeyPreview",
     "RekeyResult",
     "add_category",
+    "add_condition_tag",
     "aggregate_molecules_by_condition",
     "compare_category_lists",
     "copy_category_list",
@@ -89,6 +95,7 @@ __all__ = [
     "register_condition",
     "rekey_condition",
     "remove_category",
+    "remove_condition_tag",
     "rename_category",
     "set_category_list",
     "sync_conditions",
@@ -1489,4 +1496,101 @@ def compare_category_lists(
     ]
     return CategoryListComparison(
         condition_id=condition_id, a=a, b=b, differences=tuple(differences)
+    )
+
+
+# --- free tags of a condition (#634, ADR-0165) ------------------------------------
+
+
+def _write_condition_tag(
+    path: str | Path,
+    condition_id: str,
+    tag: object,
+    *,
+    add: bool,
+    labeler: str | None,
+    reason: str,
+    timestamp: str | None,
+) -> np.ndarray:
+    """Shared body of [`add_condition_tag`][] / [`remove_condition_tag`][]."""
+    import h5py  # noqa: PLC0415
+
+    from tether.project import molecule_edits as me  # noqa: PLC0415
+
+    name = me._check_curator_tag(tag, "add" if add else "remove")
+    labeler, timestamp = me._resolve_provenance(labeler, timestamp, reason)
+    with h5py.File(Path(path), "r+") as f:
+        table = f[_CONDITIONS][TABLE]
+        i = _find_condition_index(table, condition_id)
+        if i is None:
+            raise KeyError(f"no /conditions row with condition_id {condition_id!r}")
+        row = table[i]
+        old_text = _to_str(row["tags"])
+        old = me.split_tags(old_text)
+        new = me._changed_tags(old, name, add=add)
+        if new == old:
+            return me._append_tag_audit(f, [])
+        audit = me._append_tag_audit(
+            f,
+            [
+                {
+                    "event": me._ADD_TAG if add else me._REMOVE_TAG,
+                    "target": me.TAG_TARGET_CONDITION,
+                    "condition_id": condition_id,
+                    "tag": name,
+                    "old_tags": old_text,
+                    "new_tags": me.join_tags(new),
+                    "labeler": labeler,
+                    "timestamp": timestamp,
+                    "reason": reason,
+                }
+            ],
+        )
+        # The audit row FIRST, then the field (the molecule_edits recovery order).
+        row["tags"] = me.join_tags(new)
+        table[i] = row
+    return audit
+
+
+def add_condition_tag(
+    path: str | Path,
+    condition_id: str,
+    tag: str,
+    *,
+    labeler: str | None = None,
+    reason: str = "",
+    timestamp: str | None = None,
+) -> np.ndarray:
+    """Add the free tag ``tag`` to a condition's ``/conditions.tags`` (§7.6, #634).
+
+    The tag goes after the condition's other tags, after one ``/settings/tag_audit``
+    row ([`tether.project.molecule_edits.read_tag_audit`][]). A condition that already
+    carries it is left alone and logs nothing. The tag is checked by
+    [`tether.project.molecule_edits.check_tag`][], and a pipeline tag is refused, as on a
+    molecule.
+
+    Returns the appended audit rows (zero rows when nothing changed). Raises `KeyError`
+    when no ``/conditions`` row carries ``condition_id`` (materialize it first), and
+    `ValueError` for a refused tag or provenance; nothing is written then.
+    """
+    return _write_condition_tag(
+        path, condition_id, tag, add=True, labeler=labeler, reason=reason, timestamp=timestamp
+    )
+
+
+def remove_condition_tag(
+    path: str | Path,
+    condition_id: str,
+    tag: str,
+    *,
+    labeler: str | None = None,
+    reason: str = "",
+    timestamp: str | None = None,
+) -> np.ndarray:
+    """Remove the free tag ``tag`` from a condition (§7.6, #634).
+
+    Same checks, provenance and no-op rule as [`add_condition_tag`][].
+    """
+    return _write_condition_tag(
+        path, condition_id, tag, add=False, labeler=labeler, reason=reason, timestamp=timestamp
     )

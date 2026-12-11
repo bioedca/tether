@@ -12,12 +12,12 @@ this site changes that.
 
 ## The short version
 
-Tether reads **uncompressed multi-page TIFF movies from a single camera**. The camera frame is
-**split side by side, down the vertical midline, into a left and a right half**. One half is
-the donor channel and the other half is the acceptor channel. The movie is recorded with **one
-excitation laser** and **two colors**. That is the dual-view TIRF geometry that the whole
-pipeline is built around. It is the split that the `tether extract` and `tether batch` commands
-make by default.
+Tether reads **uncompressed multi-page TIFF movies**, from **one camera** or as **a pair of files
+from two cameras**. Tether splits the frame of one camera **side by side, down the vertical
+midline, into a left and a right half**. One half is the donor channel and the other half is the
+acceptor channel. The movie is recorded with **one excitation laser** and **two colors**. That is
+the dual-view TIRF geometry that the whole pipeline is built around. It is the split that the
+`tether extract` and `tether batch` commands make by default.
 
 Tether extracts other single-camera layouts with a channel layout. These are a top/bottom
 (stacked) export, or two channels at two free rectangles of the frame. The command line takes
@@ -25,6 +25,10 @@ one with `--channel-layout`, and Python with `ExtractOptions(channel_layout=…)
 [Acquisition geometry](#acquisition-geometry). A Deep-LASI `.tmap` whose crops for each channel
 describe the stacked tiles also splits at those crops with `--tmap`. That combination is
 untested, so treat it as unsupported.
+
+A setup with two cameras writes the donor and the acceptor to two files. Tether reads the two
+files as one acquisition, a movie pair. Each file is one whole channel, so Tether does not split
+it. See [Acquisition geometry](#acquisition-geometry).
 
 If that describes your setup, Tether fits. If any of *ALEX/PIE*, *stoichiometry*,
 *three-color* or *confocal point detectors* describes your setup, Tether does not fit. See
@@ -47,7 +51,7 @@ TIFF (see [ND2 movies](#nd2-movies)).
 | Dimensions | exactly 3-D: `(frames, height, width)` |
 | Codecs that can be lossy | **refused by name** (JPEG, JPEG 2000, JPEG XR, JPEG XL, WebP, LERC). The TIFF tags do not show whether a file used a lossless mode, so Tether refuses these codecs rather than guess. Export again from the original acquisition |
 | Pixel type | one real sample per pixel: an unsigned or signed integer, or a float, in either byte order; the reference acquisition is 16-bit unsigned big-endian, and byte order is preserved end to end. RGB, palette and complex pixels are refused |
-| Geometry | one frame containing both channels. By default, the command line splits it side by side, down the vertical midline. `--channel-layout` splits it side by side, top and bottom, or at two equal rectangles instead. From Python, `ExtractOptions(channel_layout=…)` takes the same layouts ([Acquisition geometry](#acquisition-geometry)) |
+| Geometry | one frame containing both channels, or a movie pair of two files with one channel in each ([Acquisition geometry](#acquisition-geometry)). By default, the command line splits it side by side, down the vertical midline. `--channel-layout` splits it side by side, top and bottom, or at two equal rectangles instead. From Python, `ExtractOptions(channel_layout=…)` takes the same layouts ([Acquisition geometry](#acquisition-geometry)) |
 
 The reader is `tether.io.movie.MovieReader`. It refuses a file and does not guess. It raises
 `ValueError` when:
@@ -206,10 +210,18 @@ both files with their roles, `donor` and `acceptor`. A map between the two camer
 bead file pair, through `tether.imaging.beadmap.bead_map_pair_from_files`.
 
 Tether refuses a `.tmap` or a map of one camera frame for a pair. It also refuses a pair map for
-one movie. The movie panel does not show a pair yet. It lists the pair grayed out and names it
-(#1405).
+one movie.
 [ADR-0151](adr/0151-a-movie-pair-is-one-movies-row-named-by-the-checksum-of-both-files.md)
 records these rules.
+
+The movie panel of the application does not show a pair. The **Movie** box shows the pair grayed
+out and names the acceptor file, for example
+`cam1_donor.tif (movie pair with cam2_acceptor.tif: the view of a pair is not available yet)`.
+The status line counts the pair as a movie that is not shown. Thus the panel never shows the
+donor file as one frame of two channels, with the acceptor spots on donor pixels. The refusal
+is from #1405, and
+[`tests/test_shell_movie_panel.py::test_a_movie_pair_is_refused_by_name_not_shown_as_one_movie`](https://github.com/bioedca/tether/blob/main/tests/test_shell_movie_panel.py)
+holds it.
 
 Tether refuses a movie whose frames cannot hold the channel geometry of its `--tmap` or `--map`,
 before it splits the movie. The message names the frame size of the movie and the geometry of
@@ -333,8 +345,9 @@ These are deliberate limits of scope. They are not gaps for later work.
   (it is zero). To estimate δ, Tether needs the acceptor-under-acceptor-excitation channel, and
   only ALEX provides that channel.
 - **No confocal or point-detector data.** This follows from the item above, and it is not a
-  separate decision. The pipeline needs a camera frame that it can split into two spatial
-  halves and detect spots in. A photon-arrival stream from a point detector has no such frame.
+  separate decision. The pipeline detects spots in camera frames: one frame split into two
+  channels, or one frame from each of two cameras. A photon-arrival stream from a point detector
+  has no such frame.
 - **No compressed or tiled TIFFs.** The lazy reader memory-maps the file for O(1) frame access.
   A compressed TIFF cannot be mapped. Tether refuses it, and it does not load the whole file
   silently. Vendor containers are not read either. Convert them to uncompressed TIFF first.
