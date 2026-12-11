@@ -35,6 +35,7 @@ The command line has these subcommands:
 | [`tether idealize`](#tether-idealize) | Fits the traces of a project that exists. |
 | [`tether metadata`](#tether-metadata) | Shows or gives the frame time, the pixel size and the channel roles of the movies of a project. |
 | [`tether export`](#tether-export) | Writes the molecule table, the trace text file or a subset project. |
+| [`tether lock recover`](#tether-lock-recover) | Removes a writer lock that a stopped Tether of yours left on this computer. |
 
 **Start a new movie here.** The desktop application does not extract a movie yet. It opens a
 `.tether` project and imports a Deep-LASI acquisition. In it, you curate traces by hand, select
@@ -194,7 +195,9 @@ tether extract [-h] -o OUTPUT [--overwrite] [--donor-side {left,right}]
 **Notes**
 
 1. Tether holds the writer lock of the project for the run. The lock does not see another user
-   who opened the project through a different hard-link name.
+   who opened the project through a different hard-link name. If a Tether of yours stopped on
+   this computer while it held the lock, the refusal names
+   [`tether lock recover`](#tether-lock-recover).
 2. The `intensity`, `bandpass` and `zmw` modes use `--detection-threshold`. The `wavelet` mode
    ignores it. A `.tdat` supplies the mode, so Tether refuses either flag beside `--tdat`.
 3. `partner-in-both` keeps a donor spot only when an acceptor spot was detected at its mapped
@@ -2860,7 +2863,9 @@ tether export subset [-h] -o OUTPUT [--overwrite] [--include-rejected]
 1. Tether creates the folder if it is absent.
 2. Tether holds the writer lock of the destination project while it writes. Another writer that
    holds it stops the export with exit code `1`, and the message names the holder
-   ([the rules of `tether export`](#tether-export)).
+   ([the rules of `tether export`](#tether-export)). If a Tether of yours stopped on this
+   computer while it held the lock, the message also names
+   [`tether lock recover`](#tether-lock-recover).
 
 ```console
 $ tether export subset movie.tether -o accepted.tether
@@ -2922,6 +2927,74 @@ Each spot of the report has a mark:
 The command prints the counts. It exits `0` when it wrote the report. It exits `1` when the
 review failed, for example when the preview stopped before the traces. It exits `2` when it
 refused the options, an existing output, or an output that is an input or the other output.
+
+## `tether lock recover`
+
+Remove the writer lock of a path when a Tether process of yours held it on this computer and that
+process no longer runs. A process that is killed while it writes leaves such a lock. The lock then
+refuses the next writer, for example `tether extract --overwrite` or
+`tether export subset --overwrite`. The refusal of these two commands names this command.
+
+```text
+tether lock recover [-h] path
+```
+
+| Argument | Default | Meaning |
+|---|---|---|
+| `path` | required | The `.tether` project, or a path that a command writes, such as the output of `tether extract`. |
+
+Tether takes the lock only when the lock names this computer and your login, and the process that
+it names no longer runs. Before Tether takes the lock, it reads the lock again. It refuses a lock
+that changed after the first read.
+
+When `path` is a project, Tether records the takeover in the project, as the **Recover** button
+of the application does. Then it releases the lock, so the file `<path>.lock` is gone. Later,
+`Project.read_lock_takeovers()` reads the record
+([The project is locked](troubleshooting.md#the-project-is-locked-by-another-user-or-machine)).
+
+When `path` holds no project, Tether only removes `<path>.lock`. This is the case for an output
+that the stopped command did not write, and for a map file. The output line then says why
+Tether wrote no takeover record. The file `<path>.lock.guard` stays. Tether never removes it.
+
+Tether refuses these locks, and it writes nothing:
+
+- a lock of a Tether that still runs on this computer. Close that Tether, or wait for it to
+  finish.
+- a lock of another computer or of another user, also a stale one. For a project, the
+  application can take over a stale lock after a typed confirmation
+  ([The project is locked](troubleshooting.md#the-project-is-locked-by-another-user-or-machine)).
+- a corrupt lock, whose holder is unknown.
+
+> **Warning.** Do not delete a `.lock` file by hand. The lock of a Tether that still runs
+> protects the file that it writes.
+
+Tether also writes the recovery to the `tether.project.lock` log, at the level `WARNING`. When no
+log is set up, Python writes that line to stderr.
+
+**Exit codes:**
+
+- `0`: Tether removed the lock. For a project, it also recorded the takeover.
+- `1`: the command failed. Tether could not read, take or release the lock, or another writer
+  took the lock after the recovery. Or it could not write the takeover record. Tether then
+  still releases the lock. The message names the step that failed.
+- `2`: Tether refused before any write. It refuses bad arguments, a path with no lock and each
+  lock in the list above. It also refuses a lock that changed after the first read.
+
+### Example — recover the lock of a stopped extraction
+
+```console
+$ tether extract movie.tif -o movie.tether --overwrite
+tether extract: movie.tether.lock is locked: held by ana@LAB-PC (pid 41213, acquired 2026-12-11T09:14:02.511870+00:00)
+  that Tether process no longer runs on this computer; to recover the lock: tether lock recover movie.tether
+$ tether lock recover movie.tether
+lock recover on movie.tether: took it from ana@LAB-PC (pid 41213, acquired 2026-12-11T09:14:02.511870+00:00) for ana@LAB-PC (pid 41377)
+movie.tether: removed the lock of ana@LAB-PC (pid 41213, acquired 2026-12-11T09:14:02.511870+00:00), a Tether process of yours on this computer that no longer runs
+  recorded the takeover in movie.tether
+  released the lock: movie.tether.lock is gone
+```
+
+The first line after `tether lock recover` is the line of the log, on stderr. Then run the
+extraction again.
 
 ## Sync-conflict copies beside a project
 

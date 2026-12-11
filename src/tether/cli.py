@@ -26,7 +26,8 @@ gives a project's movie metadata with its origin — see
 [`tether.project.movie_metadata`][]. ``tether export`` writes the molecule table, the
 trace text file or a subset project — see [`tether.cli_export`][]. ``tether status`` prints
 the readiness of each stage of a project and its next step — see
-[`tether.project.readiness`][].
+[`tether.project.readiness`][]. ``tether lock recover`` removes a writer lock that a stopped
+Tether process of this user left on this computer — see [`tether.cli_lock`][].
 
 The CLI deliberately uses the standard-library `argparse` rather than a
 third-party framework: a base ``conda-lock`` regeneration to add click/typer is
@@ -63,6 +64,7 @@ from tether.cli_handoff import (
     run_hand_off,
     run_return_leg,
 )
+from tether.cli_lock import add_lock_parser, recover_hint, run_lock
 from tether.cli_maps import (
     MAP_ROUTE,
     add_map_check_parser,
@@ -182,6 +184,7 @@ def build_parser() -> argparse.ArgumentParser:
     add_export_parser(subparsers)
     add_apertures_parser(subparsers)
     _add_status_parser(subparsers)
+    add_lock_parser(subparsers)
     return parser
 
 
@@ -662,6 +665,11 @@ def _run_extract(args: argparse.Namespace) -> int:
         result: ExtractResult = run_service(request)
     except CommandFailed as exc:
         print(f"tether extract: {exc}", file=sys.stderr)
+        # A lock that a stopped Tether of this user left here refuses the overwrite: name
+        # the command that recovers it (#1721).
+        hint = recover_hint(request.output, exc.__cause__) if request.overwrite else None
+        if hint is not None:
+            print(hint, file=sys.stderr)
         return 1
 
     summary = result.summary
@@ -2662,6 +2670,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return run_apertures(args)
     if command == "status":
         return _run_status(args)
+    if command == "lock":
+        return run_lock(args)
     parser.error(f"unknown command: {command}")  # pragma: no cover
     return 2  # pragma: no cover
 
