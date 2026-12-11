@@ -3080,11 +3080,26 @@ class TetherShell:
             if self._curation_project is not None
             else self._curation_read_only_reason or "the project is open read-only"
         )
+        writing = self._model_write_blocked()
         return {
-            "load": busy,
+            "load": busy or writing,
             "finish": None if self._open_movie is not None else "no movie is open",
-            "retrain": busy or read_only or session.unavailable,
+            "retrain": busy or read_only or writing or session.unavailable,
         }
+
+    def _model_write_blocked(self) -> str | None:
+        """Why the project cannot take a model write now: another writer owns the file.
+
+        The gate of `_idealization_blocks_write`: an idealization replaces the project file
+        from a staged copy, so a ``/labels`` weight or a ``/models`` reference written meanwhile
+        would be lost.
+        """
+        import_page = getattr(self, "_import_page", None)
+        if import_page is not None and import_page.writing:
+            return _RELINK_RUNNING
+        if self._idealize_future is not None:
+            return "Idealize in progress; wait for it to finish"
+        return None
 
     def _show_condition_model(self, row: int) -> None:
         """Show the model of the condition of list row ``row`` and the state of its actions."""
@@ -3208,6 +3223,11 @@ class TetherShell:
             text = f"Retrain failed: {outcome.error}. The saved model is unchanged."
         elif session is None or self._curation_project is None:
             text = "The retrained model was not saved: the project is open read-only."
+        elif (writing := self._model_write_blocked()) is not None:
+            text = (
+                f"The retrained model was not saved: {writing}. The saved model is unchanged; "
+                "retrain again when it ends."
+            )
         else:
             try:
                 save_retrain(session, outcome.value, self._curation_project)
@@ -3277,7 +3297,7 @@ class TetherShell:
         project the project's ``/models`` records the file, so the next open loads it.
         """
         from tether.gui.messages import Level
-        from tether.services.ranking import ModelSession, remember_model
+        from tether.services.ranking import ModelSession, model_scores, remember_model
 
         cid = self._condition_of_row(self._molecule_list.currentRow())
         reason = self._model_actions(self._model_sessions.get(cid))["load"]
@@ -3291,15 +3311,20 @@ class TetherShell:
         new = ModelSession.open(
             cid, path, writable=writable, read_only_reason=self._curation_read_only_reason
         )
+        problem = new.problem or f"no model file at {path}"
+        if new.model is not None and self._presort_read is not None:
+            try:
+                model_scores(new.model, self._presort_read)
+            except ValueError as exc:  # it could not sort this project: keep the one in use
+                new.model = None
+                problem = f"the model cannot score this project: {exc}"
         if new.model is None:
             new.close()
             if old is not None:  # keep the model that was in use
                 self._model_sessions[cid] = ModelSession.open(
                     cid, old.path, writable=writable, read_only_reason=old.unavailable
                 )
-            self._status(
-                f"Load model refused: {new.problem or f'no model file at {path}'}", Level.WARNING
-            )
+            self._status(f"Load model refused: {problem}", Level.WARNING)
             self._show_condition_model(self._molecule_list.currentRow())
             return False
         self._model_sessions[cid] = new

@@ -311,3 +311,77 @@ def test_load_model_uses_another_file_and_the_project_records_it(qtbot, shell, t
     assert not shell.load_model_file(wrong)
     assert "Load model refused" in shell.status_message
     assert shell.model_sessions[cid].path == other  # the model in use stays
+
+
+# --- 7. the project's other writers ---------------------------------------------------------
+
+
+def test_no_model_write_while_idealization_owns_the_file(
+    qtbot, shell, tmp_path, monkeypatch
+) -> None:
+    from concurrent.futures import Future
+
+    from tether.gui.shell import TetherShell
+    from tether.project import condition_model
+
+    project, _ = ranked_store(tmp_path)
+    _open(qtbot, shell, project.path)
+    path = shell.model_sessions[_molecules(project.path)[2]].path
+    running: Future = Future()
+    running.set_result(None)
+    idealizing = {"on": True}
+    real_future = TetherShell._idealize_future
+    monkeypatch.setattr(
+        TetherShell,
+        "_idealize_future",
+        property(lambda self: running if idealizing["on"] else real_future.fget(self)),
+    )
+    shell._show_condition_model(shell.molecule_list.currentRow())
+    assert not shell.ranker_panel.button("retrain").isEnabled()
+    assert not shell.retrain_model()
+    assert "Idealize in progress" in shell.ranker_panel.offer_text
+    assert not shell.load_model_file(tmp_path / "any.tethermodel")
+
+    # An idealization that starts while the model fits: the fit is not saved.
+    idealizing["on"] = False
+    release = threading.Event()
+    real = condition_model.fit_condition_training
+
+    def held(*args, **kwargs):
+        release.wait(20)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(condition_model, "fit_condition_training", held)
+    assert shell.retrain_model()
+    idealizing["on"] = True
+    release.set()
+    qtbot.waitUntil(lambda: not shell.ranker_busy, timeout=20000)
+    idealizing["on"] = False
+    assert "was not saved: Idealize in progress" in shell.ranker_panel.offer_text
+    assert not path.exists()
+
+
+def test_a_model_of_other_features_is_not_loaded(qtbot, shell, tmp_path) -> None:
+    import numpy as np
+
+    from tether.ml.persistence import save_model, train_portable_model
+    from tether.project.model_artifact import read_model_reference
+
+    project, _ = ranked_store(tmp_path)
+    _, _, cid = _molecules(project.path)
+    other = tmp_path / "other.tethermodel"
+    save_model(
+        train_portable_model(
+            np.array([[0.0], [1.0], [0.2], [0.9]]),
+            np.array([False, True, False, True]),
+            ("x",),
+            condition_id=cid,
+        ),
+        other,
+    )
+    _open(qtbot, shell, project.path)
+    before = shell.model_sessions[cid].path
+    assert not shell.load_model_file(other)
+    assert "cannot score this project" in shell.status_message
+    assert shell.model_sessions[cid].path == before
+    assert read_model_reference(project.path, cid) is None

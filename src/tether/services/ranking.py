@@ -587,7 +587,10 @@ def read_retrain(session: ModelSession, project: Any, *, video_id: str | None) -
     example how many labels a first fit still needs.
     """
     from tether.ml.persistence import PortableModelError  # noqa: PLC0415
-    from tether.project.condition_model import condition_training_for  # noqa: PLC0415
+    from tether.project.condition_model import (  # noqa: PLC0415
+        SourceProjectUnavailableError,
+        condition_training_for,
+    )
     from tether.project.gbranking import FeatureCacheIncompleteError  # noqa: PLC0415
     from tether.project.lock import LockError  # noqa: PLC0415
     from tether.project.weighting import recompute_label_weights  # noqa: PLC0415
@@ -606,7 +609,14 @@ def read_retrain(session: ModelSession, project: Any, *, video_id: str | None) -
         project._assert_writable()  # the Project setters' single-writer check (§5.4)
         recompute_label_weights(project)
         training = condition_training_for(parent, project, condition_id=cid)
-    except (OSError, KeyError, FeatureCacheIncompleteError, ValueError, LockError) as exc:
+    except (
+        OSError,
+        KeyError,
+        FeatureCacheIncompleteError,
+        SourceProjectUnavailableError,
+        ValueError,
+        LockError,
+    ) as exc:
         return RetrainRead(cid, parent=parent, reason=str(exc).strip("'\""))
     good, bad = training.n_good, training.n_train - training.n_good
     if good < _MIN_EACH_CLASS or bad < _MIN_EACH_CLASS:

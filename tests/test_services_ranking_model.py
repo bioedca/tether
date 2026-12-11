@@ -285,3 +285,29 @@ def test_a_folder_is_not_a_model_file_and_bad_references_are_skipped(tmp_path) -
     not_a_project.write_bytes(b"not hdf5")
     sessions = ranking.open_model_sessions(not_a_project, ["c"], writable=False)
     assert sessions["c"].path == folder and sessions["c"].model is None
+
+
+def test_a_missing_source_project_is_a_refusal(tmp_path) -> None:
+    import shutil
+
+    from tether.project import Project
+    from tether.project.condition_model import train_condition_model
+    from tether.project.model_artifact import model_writer
+
+    first, _ = ranked_store(tmp_path, name="day1.tether")
+    cid = _condition(first.path)
+    path = tmp_path / "m.tethermodel"
+    with model_writer(path) as writer:
+        writer.save(train_condition_model(first.path, condition_id=cid))
+    copy = tmp_path / "copy"
+    copy.mkdir()
+    moved = Path(shutil.copy(first.path, copy / "day1.tether"))
+    Path(first.path).unlink()  # the model records day1.tether where it was
+    project = Project.open(moved)
+    session = ranking.ModelSession.open(cid, path)
+    try:
+        read = ranking.read_retrain(session, _held(project), video_id=None)
+    finally:
+        session.close()
+        project.release_lock()
+    assert read.training is None and "does not exist" in read.reason
