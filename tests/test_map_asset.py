@@ -137,7 +137,9 @@ def test_the_map_file_holds_the_asset_record(tmp_path, fitted) -> None:
     )
     path = save_map_asset(asset, tmp_path / "beads.npz")
     with np.load(path, allow_pickle=False) as data:
-        assert int(data["format_version"]) == calibrate.MAP_FORMAT_VERSION == 3
+        # A map without the pair flag is version 3, which this Tether reads (ADR-0168).
+        assert int(data["format_version"]) == asset.format_version == 3
+    assert calibrate.MAP_FORMAT_VERSION == 4
     back = load_map_asset(path)
     assert back.map_id == asset.map_id and back.map_id.startswith("map:")
     assert back.origin == MAP_ORIGIN_NATIVE_FIT
@@ -224,6 +226,24 @@ def test_a_channel_layout_that_is_not_an_object_is_refused(tmp_path, fitted, raw
     np.savez(tmp_path / "bad-layout.npz", **arrays)
     with pytest.raises(MapFileError, match="channel_layout_json must hold one JSON object"):
         load_map_asset(tmp_path / "bad-layout.npz")
+
+
+def test_an_asset_records_the_version_it_is_written_at(tmp_path, fitted) -> None:
+    """A fresh asset's ``format_version`` is the file's: 4 with the pair flag, else 3 (#1725)."""
+    _, _, reg_map = fitted
+    plain = MapAsset.from_registration_map(reg_map)
+    record = {"donor": "none", "acceptor": "flip h", "movie_pair": True}
+    flagged = MapAsset.from_registration_map(
+        replace(reg_map, provenance={**reg_map.provenance, "channel_recipes": record})
+    )
+    for asset, version in ((plain, 3), (flagged, 4)):
+        assert asset.format_version == asset.record()["format_version"] == version
+        path = save_map_asset(asset, tmp_path / f"v{version}.npz")
+        with np.load(path, allow_pickle=False) as data:
+            assert int(data["format_version"]) == version
+        assert load_map_asset(path).format_version == version
+    # A version given is kept: it is the version a file was read at.
+    assert replace(plain, format_version=1).format_version == 1
 
 
 @pytest.mark.parametrize("version", [None, 1])

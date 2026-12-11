@@ -62,6 +62,10 @@
             ],
             "additionalProperties": false,
             "properties": {
+              "analysis_mode": {
+                "const": "apparent",
+                "description": "Which E the mean_apparent_e and median_apparent_e columns read: apparent E, with no alpha or gamma applied. A file written before Tether recorded it has no such key; its columns read apparent E too."
+              },
               "include_rejected": {
                 "type": "boolean"
               },
