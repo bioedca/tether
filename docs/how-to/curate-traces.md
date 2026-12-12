@@ -698,6 +698,44 @@ the time. The label does not change.
 A carried label does not train the quality ranker until you confirm it. An accept or a reject
 of the molecule confirms it too. `tether status` prints the counts of the three groups.
 
+## Curate while another curator holds the project
+
+Only one Tether window at a time can write a project. When another curator holds it, the
+project opens read-only and a banner says who holds it. You can still curate. Click
+**Curate into my own copy…** on the banner and choose a file for your copy. The application
+suggests a name beside the project with your curator name in it, for example
+`movie.ana.tether`.
+
+The application copies the traces, the movies and the curation state into that file. Then it
+opens the file, and you can write it. It only reads the locked project. The window title and
+the status bar say `Personal copy of movie.tether`.
+
+Accept, reject and undo work as usual, and each decision goes into the curation log of your
+copy. The copy does not take the curation log of the project or its ranker models. Other
+changes in the copy, such as categories, stay in the copy. When you are done, tell the curator
+who holds the project where your copy is.
+
+### Merge the labels of a copy back
+
+The curator who holds the project merges the labels. Open the project so that you can write
+it. Then choose **File → Merge labels from…** and select one or more copies. Before it writes,
+the application shows what the merge does:
+
+- the number of labels to add,
+- the number of labels that the project holds already, from an earlier merge,
+- each molecule where your decision and the decision in the copy differ.
+
+Click **Merge** to write, or **Cancel** to write nothing. The merge only adds rows to the
+curation log. It never changes or removes a row. A molecule that you had not decided takes the
+decision of the copy. A molecule where the two decisions differ keeps your decision.
+
+If a copy changed after the preview, the merge writes nothing. Then choose the copies again.
+
+Choose the filter **Curators disagree** in the molecule list to see these molecules, and
+accept or reject each one. A file that is not a copy of this project is refused, and nothing
+is written. The status bar then says how many labels were added. If a condition has a ranker
+model, it also says that the model needs a retrain. The merge does not retrain it.
+
 ## What the application remembers on this computer
 
 Between sessions the desktop application keeps these things for your user account on this
