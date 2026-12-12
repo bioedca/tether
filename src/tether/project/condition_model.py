@@ -53,7 +53,7 @@ if TYPE_CHECKING:
     from os import PathLike
 
     from tether.ml.gbranker import RankerHyperparams
-    from tether.ml.persistence import PortableRankerModel, SourceProject
+    from tether.ml.persistence import PortableRankerModel, SeedRecord, SourceProject
     from tether.project.core import Project
 
     ProjectRef = Project | str | PathLike[str]
@@ -472,6 +472,7 @@ def fit_condition_training(
     hyperparams: RankerHyperparams | None = None,
     video_id: str | None = None,
     now: datetime | None = None,
+    seed: SeedRecord | None = None,
 ) -> PortableRankerModel:
     """Fit a first model (``model`` is ``None``) or retrain ``model`` on ``training`` (#640).
 
@@ -479,7 +480,9 @@ def fit_condition_training(
     file. ``training`` comes from [`condition_training_for`][] with the same ``model``. A first
     fit uses [`tether.ml.persistence.train_portable_model`][] and a retrain
     [`tether.ml.persistence.warm_start_retrain`][], and the new model records the projects of
-    ``training``. The input model is not changed.
+    ``training``. The input model is not changed. ``seed`` records a seed from another
+    condition that ``training`` holds (#644): a first fit stores it, and a retrain stores it in
+    place of the model's own; ``None`` keeps the model's record.
 
     Raises
     ------
@@ -501,6 +504,7 @@ def fit_condition_training(
             video_id=video_id,
             source_projects=training.sources,
             now=now,
+            seed=seed,
         )
     return warm_start_retrain(
         model,
@@ -512,6 +516,7 @@ def fit_condition_training(
         sample_weight=weights,
         source_projects=training.sources,
         now=now,
+        seed=seed,
     )
 
 

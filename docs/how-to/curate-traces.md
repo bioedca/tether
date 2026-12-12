@@ -241,6 +241,55 @@ when it loads the model. When another session holds the lock, **Retrain model** 
 dock and its tooltip name the session that holds it. The model still sorts the list. A
 project that is open read-only cannot retrain either.
 
+### Seed a condition from another condition
+
+A new condition has no model, so its first movie has no pre-sort. You can seed its model from
+the model of another condition. A seed is a set of provisional labels, not human labels.
+
+1. Select a molecule of the new condition.
+2. In the **Ranker** dock, select **Seed from another condition…**. The button is off when the
+   condition has a model already. Its tooltip then says why.
+3. Choose the model file of the other condition. It can be in the folder of another project.
+   Choose only a model file from a person that you trust, as for **Load model…**.
+
+A dialog then shows the drift check of the two conditions. The check compares the feature values
+of the two conditions, one feature at a time, with a two-sample Kolmogorov-Smirnov test. The
+source sample is the other condition's molecules in each project that its model learned from. The
+target sample is the new condition's molecules in the open project.
+
+The dialog shows three parts of the check: the feature distribution, the FRET range and the SNR.
+For each feature, it shows the statistic, the p-value, the threshold α / n and the verdict. The
+level α is in [Parameters](../reference/parameters.md).
+
+- With no drift, the dialog says so, and **Seed** is on. There is no warning.
+- With drift, or with no check, the dialog says what happened, why it matters, and what you can do.
+  The check cannot run when a project of the other model is not on this computer. **Seed** stays
+  off until you select **Use this seed anyway**. The model then records that you chose to
+  override the advisory.
+
+When you select **Seed**, the other model scores each undecided molecule of the new condition.
+Each score above one half becomes a provisional accept, and each other score a provisional
+reject. These labels go to the label log of the project with the source `cross-condition-seed`.
+They do not change the accept or reject state of a molecule. Your own label of a molecule
+replaces its seed label.
+
+Then the application fits the model of the new condition and saves it. The fit uses the seed
+labels and your labels. Each seed label has the weight w₀ / (1 + n), where n is the number of
+your labels of the condition.
+
+The fit cannot always run at once. For example, all the seed labels can be accepts, and the
+condition then has no reject. The seed labels stay in the label log. Give the labels that the
+fit needs, then select **Retrain model**. That fit records the seed, as the first fit does. Do
+this before you close the project: a model fitted after that does not record the seed.
+
+The **Ranker** dock then marks the model "Seeded from" the other condition. It states the
+weight of each seed label now, and of all of them together. The weight changes with each label
+that you give. The mark stays while the seed labels together weigh at least one human label.
+After that, the dock says that the seed is now negligible.
+
+**Load model…** with the model file of another condition shows the same dialog. It does not load
+that model in place of the model of this condition.
+
 ### Reject the low scores of a movie
 
 The ranker never rejects a molecule by itself. You can reject the low-score molecules of one

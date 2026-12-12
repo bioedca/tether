@@ -1,0 +1,727 @@
+# SPDX-FileCopyrightText: 2026 The Tether Authors <bioedca@u.northwestern.edu>
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""The library under the seed of a condition's ranker from another condition (#644, PRD §7.5).
+
+Locks :mod:`tether.services.ranking_seed` and the core pieces it adds:
+
+- the [`SeedRecord`][tether.ml.persistence.SeedRecord] round-trips through a model file, a
+  retrain carries it forward, and a model with no seed keeps the version an older build gives;
+- ``append_provisional_labels`` writes provisional rows only, in one write, and refuses before
+  any write;
+- ``cross_project_drift`` is ``condition_drift`` of the two samples;
+- the advisory, the seed write and the seed weight, with each refusal.
+
+The stores are the two-condition stores of ``tests/test_project_drift.py``.
+"""
+
+from __future__ import annotations
+
+import json
+import zipfile
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+pytest.importorskip("h5py")
+pytest.importorskip("sklearn")
+
+from test_project_drift import _two_condition_store  # noqa: E402
+
+
+def _text(value: object) -> str:
+    return value.decode() if isinstance(value, bytes) else str(value)
+
+
+def _store(tmp_path: Path, *, fret_b: float = 0.5, name: str = "two.tether"):
+    """Two conditions; 40 molecules of A labeled by FRET; A's model saved beside the store."""
+    from tether.imaging.extract import read_molecules
+    from tether.ml.persistence import save_model
+    from tether.project.condition_model import train_condition_model
+    from tether.project.features import feature_matrix
+
+    path = tmp_path / name
+    project, cond_a, cond_b = _two_condition_store(
+        path, a={"seed": 1, "fret": 0.5}, b={"seed": 2, "fret": fret_b}
+    )
+    molecules = read_molecules(path)
+    stored = feature_matrix(path)
+    column = stored.feature_names.index("fret_mean")
+    fret = dict(zip(stored.molecule_ids, stored.matrix[:, column], strict=True))
+    rows = [
+        (_text(k), fret[_text(m)])
+        for k, m, c in zip(
+            molecules["molecule_key"],
+            molecules["molecule_id"],
+            molecules["condition_id"],
+            strict=True,
+        )
+        if _text(c) == cond_a
+    ]
+    median = float(np.median([e for _, e in rows]))
+    for key, e in rows[:40]:
+        (project.accept if e > median else project.reject)(key)
+    model_path = tmp_path / f"{name}.a.tethermodel"
+    save_model(train_condition_model(path, condition_id=cond_a), model_path)
+    return project, cond_a, cond_b, model_path
+
+
+def _held(project):
+    """Take the project's lock for this handle, as the application's session does."""
+    from tether.project.core import Project
+
+    held = Project.open(project.path)
+    held.acquire_lock()
+    return held
+
+
+def _keys_of(path: Path, condition: str) -> list[str]:
+    from tether.imaging.extract import read_molecules
+
+    molecules = read_molecules(path)
+    return [
+        _text(k)
+        for k, c in zip(molecules["molecule_key"], molecules["condition_id"], strict=True)
+        if _text(c) == condition
+    ]
+
+
+# --- the seed record in the model file ------------------------------------------------------
+
+
+def _record(**changes):
+    from tether.ml.persistence import SeedRecord
+
+    fields = {
+        "source_condition": "cond-a",
+        "source_path": "/x/a.tethermodel",
+        "source_sha256": "0" * 64,
+        "project": "/x/p.tether",
+        "n_labels": 3,
+        "drifted": True,
+        "drifted_features": ("fret_mean",),
+        "alpha": 0.05,
+        "override": True,
+        "labeler": "curator",
+        "timestamp": "2026-12-12T00:00:00+00:00",
+    }
+    fields.update(changes)
+    return SeedRecord(**fields)
+
+
+def _toy_fit(seed=None):
+    from tether.ml.features import FEATURE_NAMES
+    from tether.ml.persistence import train_portable_model
+
+    rng = np.random.default_rng(0)
+    X = rng.normal(size=(20, len(FEATURE_NAMES)))
+    y = X[:, 0] > 0
+    return train_portable_model(X, y, FEATURE_NAMES, condition_id="cond-b", seed=seed), X, y
+
+
+def test_the_seed_record_round_trips_and_a_retrain_keeps_it(tmp_path) -> None:
+    from tether.ml.persistence import load_model, save_model, warm_start_retrain
+
+    for drifted in (True, False, None):
+        record = _record(drifted=drifted)
+        model, X, y = _toy_fit(record)
+        path = tmp_path / f"m{drifted}.tethermodel"
+        save_model(model, path)
+        loaded = load_model(path)
+        assert loaded.seed == record
+        names = model.feature_names
+        assert warm_start_retrain(loaded, X, y, names).seed == record
+        newer = _record(source_condition="cond-c")
+        assert warm_start_retrain(loaded, X, y, names, seed=newer).seed == newer
+
+
+def test_a_model_with_no_seed_writes_no_seed_key(tmp_path) -> None:
+    from tether.ml.persistence import load_model, model_version, save_model
+
+    model, _, _ = _toy_fit()
+    path = tmp_path / "plain.tethermodel"
+    save_model(model, path)
+    with zipfile.ZipFile(path) as zf:
+        manifest = json.loads(zf.read("manifest.json"))
+    assert "seed" not in manifest  # the version an older build computes stays the same
+    assert load_model(path).seed is None
+    assert model_version(load_model(path)) == model_version(model)
+
+
+def test_a_malformed_seed_record_is_refused_before_the_pickle(tmp_path) -> None:
+    from tether.ml.persistence import CorruptModelError, load_model, save_model
+
+    model, _, _ = _toy_fit(_record())
+    path = tmp_path / "seeded.tethermodel"
+    save_model(model, path)
+    with zipfile.ZipFile(path) as zf:
+        manifest = json.loads(zf.read("manifest.json"))
+        payload = zf.read("model.pkl")
+    for key, value in (("drifted", "yes"), ("alpha", "x"), ("override", 1)):
+        broken = json.loads(json.dumps(manifest))
+        broken["seed"][key] = value
+        bad = tmp_path / f"bad-{key}.tethermodel"
+        with zipfile.ZipFile(bad, "w") as zf:
+            zf.writestr("manifest.json", json.dumps(broken))
+            zf.writestr("model.pkl", payload)
+        with pytest.raises(CorruptModelError, match=key):
+            load_model(bad)
+    with pytest.raises(TypeError, match="SeedRecord"):
+        _toy_fit(seed={"source_condition": "a"})
+
+
+# --- provisional labels in one write ---------------------------------------------------------
+
+
+def test_provisional_labels_are_written_in_one_batch(tmp_path) -> None:
+    from tether.project.labels import (
+        LABEL_SOURCE_CROSS_CONDITION,
+        CurationLabel,
+        append_provisional_labels,
+        curation_label_of,
+        read_labels,
+    )
+
+    project, _, cond_b, _ = _store(tmp_path)
+    path = Path(project.path)
+    keys = _keys_of(path, cond_b)[:3]
+    before = len(read_labels(path))
+    labels = {keys[0]: CurationLabel.ACCEPT, keys[1]: CurationLabel.REJECT, keys[2]: 1}
+    n = append_provisional_labels(
+        path, labels, source=LABEL_SOURCE_CROSS_CONDITION, weight=0.15, labeler="me"
+    )
+    rows = read_labels(path)[before:]
+    assert n == 3 and len(rows) == 3
+    assert [_text(r["molecule_key"]) for r in rows] == keys
+    assert [int(r["label_value"]) for r in rows] == [1, -1, 1]
+    assert {_text(r["source"]) for r in rows} == {LABEL_SOURCE_CROSS_CONDITION}
+    assert {_text(r["condition_id"]) for r in rows} == {cond_b}
+    assert {float(r["weight"]) for r in rows} == {0.15}
+    assert {_text(r["source_file"]) for r in rows} == {path.name}
+    assert all(curation_label_of(path, k) == 0 for k in keys)
+    assert append_provisional_labels(path, {}, source=LABEL_SOURCE_CROSS_CONDITION, weight=0.1) == 0
+
+
+@pytest.mark.parametrize(
+    ("change", "error", "match"),
+    [
+        ({"source": "human"}, ValueError, "source must be one of"),
+        ({"weight": -1.0}, ValueError, "weight"),
+        ({"timestamp": "yesterday"}, ValueError, "ISO-8601"),
+        ({"timestamp": "2026-12-12T00:00:00"}, ValueError, "UTC offset"),
+        ({"labels": {"no-such-key": 1}}, KeyError, "no-such-key"),
+        ({"labels": "bad-code"}, ValueError, "CurationLabel|is not a valid"),
+    ],
+)
+def test_a_refused_batch_writes_nothing(tmp_path, change, error, match) -> None:
+    from tether.project.labels import (
+        LABEL_SOURCE_CROSS_CONDITION,
+        append_provisional_labels,
+        read_labels,
+    )
+
+    project, _, cond_b, _ = _store(tmp_path)
+    path = Path(project.path)
+    key = _keys_of(path, cond_b)[0]
+    kwargs = {
+        "labels": {key: 1},
+        "source": LABEL_SOURCE_CROSS_CONDITION,
+        "weight": 0.1,
+    }
+    kwargs.update(change)
+    if kwargs["labels"] == "bad-code":
+        kwargs["labels"] = {key: 7}
+    before = len(read_labels(path))
+    with pytest.raises(error, match=match):
+        append_provisional_labels(path, kwargs.pop("labels"), **kwargs)
+    assert len(read_labels(path)) == before
+
+
+def test_a_key_of_two_conditions_is_refused(tmp_path) -> None:
+    import h5py
+
+    from tether.project.labels import LABEL_SOURCE_CROSS_CONDITION, append_provisional_labels
+
+    project, cond_a, cond_b, _ = _store(tmp_path)
+    path = Path(project.path)
+    key_a, key_b = _keys_of(path, cond_a)[0], _keys_of(path, cond_b)[0]
+    with h5py.File(path, "r+") as f:
+        table = f["molecules"]["table"]
+        keys = [_text(k) for k in table["molecule_key"][:]]
+        row = table[keys.index(key_b)]
+        row["molecule_key"] = key_a  # a corrupt store: one key in two conditions
+        table[keys.index(key_b)] = row
+    with pytest.raises(ValueError, match="multiple condition_ids"):
+        append_provisional_labels(path, {key_a: 1}, source=LABEL_SOURCE_CROSS_CONDITION, weight=0.1)
+
+
+# --- the drift between projects --------------------------------------------------------------
+
+
+def test_cross_project_drift_is_condition_drift_of_the_two_samples(tmp_path) -> None:
+    from tether.ml.drift import condition_drift
+    from tether.project.drift import (
+        condition_feature_matrices,
+        cross_condition_drift,
+        cross_project_drift,
+    )
+    from tether.project.features import feature_matrix
+
+    project, cond_a, cond_b, _ = _store(tmp_path, fret_b=0.8)
+    path = Path(project.path)
+    other, other_a, _ = _two_condition_store(
+        tmp_path / "other.tether", a={"seed": 5, "fret": 0.5}, b={"seed": 6, "fret": 0.5}
+    )
+    assert other_a == cond_a  # the same file names give the same conditions
+    names = feature_matrix(path).feature_names
+    same = cross_project_drift([path], cond_a, path, cond_b)
+    whole = cross_condition_drift(path, cond_a, cond_b)
+    assert [f.pvalue for f in same.features] == [f.pvalue for f in whole.features]
+
+    two = cross_project_drift([path, other.path], cond_a, path, cond_b)
+    a = np.vstack(
+        [condition_feature_matrices(path)[cond_a], condition_feature_matrices(other.path)[cond_a]]
+    )
+    expected = condition_drift(a, condition_feature_matrices(path)[cond_b], names)
+    assert [(f.statistic, f.pvalue) for f in two.features] == [
+        (f.statistic, f.pvalue) for f in expected.features
+    ]
+    with pytest.raises(ValueError, match="at least one"):
+        cross_project_drift([], cond_a, path, cond_b)
+    with pytest.raises(KeyError, match="no featured molecules"):
+        cross_project_drift([path], cond_a, path, "cond-none")
+    with pytest.raises(KeyError, match="source projects"):
+        cross_project_drift([path], "cond-none", path, cond_b)
+
+
+def test_cross_project_drift_refuses_other_feature_columns(tmp_path, monkeypatch) -> None:
+    from tether.project import drift
+
+    project, cond_a, cond_b, _ = _store(tmp_path)
+    path = Path(project.path)
+    real = drift._grouped
+    calls = []
+
+    def renamed(p):
+        stored, groups = real(p)
+        calls.append(p)
+        if len(calls) > 1:
+            import dataclasses
+
+            stored = dataclasses.replace(stored, feature_names=("x",) * len(stored.feature_names))
+        return stored, groups
+
+    monkeypatch.setattr(drift, "_grouped", renamed)
+    with pytest.raises(ValueError, match="recompute the features"):
+        drift.cross_project_drift([path], cond_a, path, cond_b)
+
+
+# --- the advisory ----------------------------------------------------------------------------
+
+
+def test_the_advisory_groups_the_three_parts_and_says_what_to_do(tmp_path) -> None:
+    from tether.services.ranking_seed import advisory_text, read_seed_source, seed_advisory
+
+    project, cond_a, cond_b, model_path = _store(tmp_path, fret_b=0.8)
+    source = read_seed_source(model_path)
+    assert source.condition_id == cond_a
+    advisory = seed_advisory(source.model, project.path, cond_b)
+    assert advisory.flagged and advisory.problem is None
+    axes = {axis.name: axis for axis in advisory.axes}
+    assert list(axes) == ["Feature distribution", "FRET range", "SNR"]
+    assert axes["FRET range"].drifted is True
+    assert {f.name for f in axes["SNR"].features} == {"snr"}
+    assert len(axes["Feature distribution"].features) == len(advisory.report.features)
+    text = advisory_text(advisory)
+    assert "flagged" in text and "fret_mean" in text and "Use this seed anyway" in text
+
+    matched = seed_advisory(source.model, project.path, cond_a)  # the same sample: no drift
+    assert not matched.flagged
+    assert "found no drift" in advisory_text(matched)
+
+
+def test_an_advisory_that_cannot_run_needs_the_override(tmp_path) -> None:
+    import dataclasses
+
+    from tether.services.ranking_seed import SeedAdvisory, advisory_text, seed_advisory
+
+    project, _, cond_b, model_path = _store(tmp_path)
+    from tether.ml.persistence import load_model
+
+    model = load_model(model_path)
+    unrecorded = seed_advisory(dataclasses.replace(model, source_projects=()), project.path, cond_b)
+    assert unrecorded.flagged and unrecorded.report is None and unrecorded.axes == ()
+    assert "records no project file" in unrecorded.problem
+    assert "could not run" in advisory_text(unrecorded)
+
+    gone = dataclasses.replace(
+        model,
+        source_projects=(
+            dataclasses.replace(model.source_projects[0], path=str(tmp_path / "gone.tether")),
+        ),
+    )
+    missing = seed_advisory(gone, project.path, cond_b)
+    assert missing.flagged and "gone.tether is missing" in missing.problem
+
+    no_rows = seed_advisory(model, project.path, "cond-none")
+    assert no_rows.flagged and "no featured molecules" in no_rows.problem
+    untested = SeedAdvisory("a", "b", None, "x")
+    assert untested.flagged
+
+
+def test_a_part_with_no_tested_feature_is_not_tested() -> None:
+    from tether.ml.drift import DriftReport, FeatureDrift
+    from tether.services.ranking_seed import SeedAdvisory
+
+    nan = float("nan")
+    report = DriftReport(
+        features=(
+            FeatureDrift("snr", nan, nan, 1, 1, tested=False, drifted=False),
+            FeatureDrift("fret_mean", 0.1, 0.9, 9, 9, tested=True, drifted=False),
+        ),
+        alpha=0.05,
+    )
+    axes = {a.name: a.drifted for a in SeedAdvisory("a", "b", report).axes}
+    assert axes == {"Feature distribution": False, "FRET range": False, "SNR": None}
+
+
+def test_a_file_that_is_not_a_model_is_refused(tmp_path) -> None:
+    from tether.services import RequestRefused
+    from tether.services.ranking_seed import read_seed_source
+
+    with pytest.raises(RequestRefused, match="no model file"):
+        read_seed_source(tmp_path / "none.tethermodel")
+    junk = tmp_path / "junk.tethermodel"
+    junk.write_bytes(b"not a zip")
+    with pytest.raises(RequestRefused, match="cannot be read"):
+        read_seed_source(junk)
+    with pytest.raises(RequestRefused, match="cannot be read"):
+        read_seed_source(tmp_path)  # a folder
+
+
+# --- the seed write ------------------------------------------------------------------------
+
+
+def test_the_seed_labels_are_the_models_verdicts_at_the_decay_weight(tmp_path) -> None:
+    from tether.ml.weighting import seed_weight
+    from tether.project.labels import LABEL_SOURCE_CROSS_CONDITION, read_labels
+    from tether.services.ranking_seed import (
+        SEED_ACCEPT_ABOVE,
+        prior_keys,
+        read_seed_source,
+        seed_advisory,
+        write_seed_held,
+    )
+
+    project, cond_a, cond_b, model_path = _store(tmp_path)
+    path = Path(project.path)
+    keys = _keys_of(path, cond_b)
+    project.reject(keys[0])  # a human label: never seeded, and one n_human
+    held = _held(project)
+    source = read_seed_source(model_path)
+    advisory = seed_advisory(source.model, path, cond_b)
+    written = write_seed_held(held, source, cond_b, advisory, override=False, by="curator")
+    assert written.n_labels == len(keys) - 1 and written.n_human == 1
+    assert written.weight == seed_weight(1)
+    record = written.record
+    assert (record.source_condition, record.n_labels, record.override) == (
+        cond_a,
+        written.n_labels,
+        False,
+    )
+    assert record.source_sha256 == source.sha256 and record.labeler == "curator"
+
+    from tether.project.features import feature_matrix
+
+    stored = feature_matrix(path)
+    rows = [r for r in read_labels(path) if _text(r["source"]) == LABEL_SOURCE_CROSS_CONDITION]
+    by_key = {_text(r["molecule_key"]): int(r["label_value"]) for r in rows}
+    assert keys[0] not in by_key
+    from tether.imaging.extract import read_molecules
+
+    mols = read_molecules(path)
+    id_of = {
+        _text(k): _text(m) for k, m in zip(mols["molecule_key"], mols["molecule_id"], strict=True)
+    }
+    index = {mid: i for i, mid in enumerate(stored.molecule_ids)}
+    for key, value in by_key.items():
+        score = float(source.model.score(stored.matrix[[index[id_of[key]]]])[0])
+        assert value == (1 if score > SEED_ACCEPT_ABOVE else -1)
+    assert written.n_accept == sum(1 for v in by_key.values() if v == 1)
+    assert prior_keys(path)[cond_b] == frozenset(by_key)
+    held.release_lock()
+
+
+def test_a_seed_is_refused_before_any_write(tmp_path) -> None:
+    import dataclasses
+
+    from tether.project.labels import read_labels
+    from tether.services import RequestRefused
+    from tether.services.ranking_seed import (
+        SeedAdvisory,
+        read_seed_source,
+        seed_advisory,
+        write_seed_held,
+    )
+
+    project, cond_a, cond_b, model_path = _store(tmp_path, fret_b=0.8)
+    path = Path(project.path)
+    held = _held(project)
+    source = read_seed_source(model_path)
+    flagged = seed_advisory(source.model, path, cond_b)
+    before = len(read_labels(path))
+    cases = [
+        (cond_a, seed_advisory(source.model, path, cond_a), {}, "Load model"),
+        (cond_b, SeedAdvisory("x", cond_b, None, "p"), {}, "another pair"),
+        (cond_b, flagged, {}, "override"),
+        (cond_b, flagged, {"by": " "}, "name of the curator"),
+    ]
+    for target, advisory, extra, match in cases:
+        with pytest.raises(RequestRefused, match=match):
+            write_seed_held(held, source, target, advisory, override=bool(extra), **extra)
+    narrow = dataclasses.replace(
+        source, model=dataclasses.replace(source.model, ranker=_narrow_ranker(source.model))
+    )
+    with pytest.raises(RequestRefused, match="trained on the features"):
+        write_seed_held(held, narrow, cond_b, flagged, override=True)
+    for key in _keys_of(path, cond_b):
+        held.accept(key)
+    with pytest.raises(RequestRefused, match="no undecided molecule"):
+        write_seed_held(held, source, cond_b, flagged, override=True)
+    assert len(read_labels(path)) == before + len(_keys_of(path, cond_b))
+    held.release_lock()
+
+
+def _narrow_ranker(model):
+    import dataclasses
+
+    return dataclasses.replace(model.ranker, feature_names=("only",))
+
+
+def test_a_seed_without_the_lock_or_with_a_failed_write_is_refused(tmp_path, monkeypatch) -> None:
+    from tether.project import labels
+    from tether.services import CommandFailed, RequestRefused
+    from tether.services.ranking_seed import read_seed_source, seed_advisory, write_seed_held
+
+    project, _, cond_b, model_path = _store(tmp_path)
+    source = read_seed_source(model_path)
+    advisory = seed_advisory(source.model, project.path, cond_b)
+    with pytest.raises(RequestRefused, match="lock is not held"):
+        write_seed_held(project, source, cond_b, advisory, override=False)
+
+    held = _held(project)
+
+    def broken(*args, **kwargs):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(labels, "append_provisional_labels", broken)
+    with pytest.raises(CommandFailed, match="disk full"):
+        write_seed_held(held, source, cond_b, advisory, override=False)
+
+    def refused(*args, **kwargs):
+        raise KeyError("gone")
+
+    monkeypatch.setattr(labels, "append_provisional_labels", refused)
+    with pytest.raises(CommandFailed, match="gone"):
+        write_seed_held(held, source, cond_b, advisory, override=False)
+    held.release_lock()
+    monkeypatch.undo()
+
+    missing = Path(project.path).with_name("missing.tether")
+
+    class Gone:
+        path = missing
+
+        def _assert_held_lock(self):
+            return "nonce"
+
+    with pytest.raises(CommandFailed, match="cannot read"):
+        write_seed_held(Gone(), source, cond_b, advisory, override=False)
+
+
+# --- the seed weight and the mark ------------------------------------------------------------
+
+
+def test_the_seed_weight_adds_the_models_other_projects(tmp_path) -> None:
+    import dataclasses
+
+    from tether.ml.persistence import SourceProject
+    from tether.ml.weighting import seed_weight
+    from tether.services.ranking_seed import seed_summary, seed_weight_now
+
+    model, _, _ = _toy_fit(_record())
+    model = dataclasses.replace(
+        model,
+        source_projects=(
+            SourceProject(str(tmp_path / "open.tether"), "0" * 64, n_rows=30, n_human=10),
+            SourceProject(str(tmp_path / "older.tether"), "1" * 64, n_rows=8, n_human=3),
+        ),
+    )
+    weight = seed_weight_now(model, tmp_path / "open.tether", open_n_human=4, open_n_seed=40)
+    assert (weight.n_human, weight.n_seed) == (7, 45)  # not the open project's own record
+    assert weight.weight == seed_weight(7)
+    assert weight.total == pytest.approx(45 * seed_weight(7))
+    text = seed_summary(model, weight)
+    assert text.startswith("Seeded from condition cond-a (a.tethermodel, by curator")
+    assert "flagged fret_mean" in text and "45 provisional labels" in text
+
+    quiet = seed_weight_now(model, tmp_path / "open.tether", open_n_human=400, open_n_seed=0)
+    assert quiet.negligible
+    assert "is now negligible" in seed_summary(model, quiet)
+    assert "could not run" in seed_summary(
+        dataclasses.replace(model, seed=_record(drifted=None)), weight
+    )
+    assert "found no drift" in seed_summary(
+        dataclasses.replace(model, seed=_record(drifted=False, override=False)), weight
+    )
+    assert seed_summary(dataclasses.replace(model, seed=None), weight) == ""
+
+
+def test_the_list_counts_of_a_condition() -> None:
+    from tether.services.curation import ACCEPTED, REJECTED, UNDECIDED, MoleculeState
+    from tether.services.ranking_seed import condition_counts
+
+    states = [
+        MoleculeState(0, "k0", "m", ACCEPTED),
+        MoleculeState(1, "k1", "m", UNDECIDED),
+        MoleculeState(2, "k1", "m", REJECTED),  # a key decided on another of its rows
+        MoleculeState(3, "k3", "m", UNDECIDED),
+        MoleculeState(4, "k4", "m", REJECTED),
+        None,
+    ]
+    conditions = {0: "b", 1: "b", 2: "b", 3: "b", 4: "a"}
+    # One entry for each undecided row, as the fit takes one training row for each.
+    assert condition_counts(states, conditions, "b") == (2, ("k1", "k3"))
+
+
+def test_prior_keys_follow_the_latest_provisional_event(tmp_path) -> None:
+    from tether.project.labels import (
+        LABEL_SOURCE_CROSS_CONDITION,
+        LABEL_SOURCE_DEEPLASI,
+        append_provisional_labels,
+    )
+    from tether.services.ranking_seed import prior_keys
+
+    project, cond_a, cond_b, _ = _store(tmp_path)
+    path = Path(project.path)
+    k0, k1, k2 = _keys_of(path, cond_b)[:3]
+    append_provisional_labels(
+        path, {k0: 1, k1: -1}, source=LABEL_SOURCE_CROSS_CONDITION, weight=0.3
+    )
+    append_provisional_labels(path, {k1: 0, k2: 1}, source=LABEL_SOURCE_DEEPLASI, weight=0.3)
+    assert prior_keys(path) == {cond_b: frozenset({k0, k2})}
+    assert cond_a not in prior_keys(path)
+
+
+def _hold_for_review(path: Path, keys: list[str]) -> list[int]:
+    """Mark the rows of ``keys`` as carried labels that wait for review; return the rows."""
+    import h5py
+
+    from tether.imaging.extract import read_molecules
+    from tether.io import generations
+
+    molecules = read_molecules(path)
+    rows = [i for i, k in enumerate(molecules["molecule_key"]) if _text(k) in keys]
+    ids = [_text(molecules["molecule_id"][i]) for i in rows]
+    with h5py.File(path, "r+") as f:
+        generations.append_label_reviews(f, dict.fromkeys(ids, generations.PENDING_LABEL_REVIEW))
+    return rows
+
+
+def test_a_label_that_waits_for_review_is_not_counted(tmp_path) -> None:
+    """The decay law's n_human counts only labels that train (Codex review of #1984)."""
+    from tether.ml.weighting import seed_weight
+    from tether.services.curation import ACCEPTED, REJECTED, UNDECIDED, MoleculeState
+    from tether.services.ranking_seed import (
+        condition_counts,
+        pending_rows,
+        read_seed_source,
+        seed_advisory,
+        write_seed_held,
+    )
+
+    project, _, cond_b, model_path = _store(tmp_path)
+    path = Path(project.path)
+    assert pending_rows(path) == frozenset()
+    keys = _keys_of(path, cond_b)
+    project.reject(keys[0])
+    project.accept(keys[1])  # a carried label that waits for review: it does not train
+    rows = _hold_for_review(path, [keys[1]])
+    assert pending_rows(path) == frozenset(rows)
+
+    held = _held(project)
+    source = read_seed_source(model_path)
+    written = write_seed_held(
+        held, source, cond_b, seed_advisory(source.model, path, cond_b), override=False, by="c"
+    )
+    assert written.n_human == 1 and written.weight == seed_weight(1)
+    held.release_lock()
+
+    states = [
+        MoleculeState(0, "k0", "m", REJECTED),
+        MoleculeState(1, "k1", "m", ACCEPTED),  # waits for review
+        MoleculeState(2, "k2", "m", UNDECIDED),
+        MoleculeState(3, "k3", "m", UNDECIDED),  # waits for review
+    ]
+    conditions = dict.fromkeys(range(4), "b")
+    assert condition_counts(states, conditions, "b", frozenset({1, 3})) == (1, ("k2",))
+
+
+def test_a_failed_row_write_gives_the_label_table_back_its_length(tmp_path, monkeypatch) -> None:
+    """A write that fails after the resize leaves no blank rows (CodeRabbit review of #1984)."""
+    import h5py
+
+    from tether.project.labels import (
+        LABEL_SOURCE_CROSS_CONDITION,
+        append_provisional_labels,
+        read_labels,
+    )
+
+    project, _, cond_b, _ = _store(tmp_path)
+    path = Path(project.path)
+    before = len(read_labels(path))
+    k0, k1 = _keys_of(path, cond_b)[:2]
+    original = h5py.Dataset.__setitem__
+
+    def fail(self, key, value):
+        if self.name == "/labels/table":
+            raise OSError("disk full")
+        return original(self, key, value)
+
+    monkeypatch.setattr(h5py.Dataset, "__setitem__", fail)
+    with pytest.raises(OSError, match="disk full"):
+        append_provisional_labels(
+            path, {k0: 1, k1: -1}, source=LABEL_SOURCE_CROSS_CONDITION, weight=0.3
+        )
+    monkeypatch.setattr(h5py.Dataset, "__setitem__", original)
+    assert len(read_labels(path)) == before
+
+
+def test_a_failed_restore_says_the_label_table_is_uncertain(tmp_path, monkeypatch) -> None:
+    import h5py
+
+    from tether.project.labels import LABEL_SOURCE_CROSS_CONDITION, append_provisional_labels
+
+    project, _, cond_b, _ = _store(tmp_path)
+    path = Path(project.path)
+    (k0,) = _keys_of(path, cond_b)[:1]
+    setitem, resize = h5py.Dataset.__setitem__, h5py.Dataset.resize
+    calls = []
+
+    def fail_set(self, key, value):
+        if self.name == "/labels/table":
+            raise OSError("disk full")
+        return setitem(self, key, value)
+
+    def fail_second_resize(self, size, axis=None):
+        if self.name == "/labels/table":
+            calls.append(size)
+            if len(calls) > 1:
+                raise OSError("no restore")
+        return resize(self, size) if axis is None else resize(self, size, axis)
+
+    monkeypatch.setattr(h5py.Dataset, "__setitem__", fail_set)
+    monkeypatch.setattr(h5py.Dataset, "resize", fail_second_resize)
+    with pytest.raises(OSError, match="uncertain") as info:
+        append_provisional_labels(path, {k0: 1}, source=LABEL_SOURCE_CROSS_CONDITION, weight=0.3)
+    assert "disk full" in str(info.value.__cause__)
