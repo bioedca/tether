@@ -359,6 +359,35 @@ Each molecule gets its own entry in the edit log of the project, and its own ste
 The search needs the feature values of the project. When they are missing, the dock and the
 status bar say why there is no result.
 
+<a id="label-the-recommended-traces-first"></a>
+
+### Label the recommended traces first
+
+The ranker learns most from a label on a molecule that it is not sure of. Its score for such a
+molecule is near 0.5. When a movie opens, the list marks the undecided molecules of that movie
+with the scores nearest 0.5. Each marked row has a star on its mark and the words
+`recommended next`. Point at the row to see what the mark means. The header above the list
+counts the marked molecules of the movie, and says how many of them you labeled.
+
+A movie gets at most five marks. It gets fewer when fewer of its undecided molecules have a
+score. The
+[parameter reference](../reference/parameters.md#curation-ranker) gives this number.
+
+The marks do not change the order of the list, and they do not select a molecule. To go to
+the next marked molecule that is undecided, press **N**. Or select **Curation → Go to
+recommended**. After the last row, the search goes on from the top.
+
+The marks stay the same for the whole pass through the movie. A marked molecule that you
+label keeps its mark: the star becomes hollow, and the row says `recommended next, done`.
+When you go to another movie, that movie gets its own marks from your labels so far.
+
+When no marked molecule is undecided, the status bar says
+`No recommended molecule is left in this movie; the next movie gets its own`. When the filter
+hides the marked molecules, the status bar says how many it hides.
+
+With no model, the list has no marks, and **Go to recommended** is off. Point at it to see
+why.
+
 <a id="go-between-a-trace-and-its-movie-spot"></a>
 
 ### Go from a trace to its spot

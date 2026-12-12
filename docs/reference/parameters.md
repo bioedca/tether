@@ -882,6 +882,7 @@ order in which you see the molecules, not the population that enters an analysis
 | `early_stopping`<br>`RankerHyperparams` in `tether.ml.gbranker` | `False` | boolean | Off by design. Enabling it would take an internal validation split from a label set that is already small, and the fit would then depend on that split. | as above | **no** (note 3) |
 | `random_state`<br>`RankerHyperparams` in `tether.ml.gbranker` | `0` | seed | Fixes the histogram-binning subsample so that a ranking is reproducible. | as above | **no** (note 3) |
 | `alpha` (drift advisory)<br>`DEFAULT_DRIFT_ALPHA` in `tether.ml.drift` | `0.05` | family-wise probability | Family-wise significance of the per-feature two-sample test that warns when a model trained on one condition is applied to a visibly different one (note 4). | `cross_condition_drift(alpha=…)`, `cross_project_drift(alpha=…)` — no CLI flag, no GUI control (note 4) | **no**; a seeded model's `manifest.json` records it (note 4) |
+| `count` (recommended next)<br>`DEFAULT_RECOMMEND_COUNT` in `tether.ml.active` | `5` | molecules per movie | The most badges that the active-learning loop puts on the undecided molecules of one movie, the scores nearest 0.5 first (note 6). | `recommend_batch(count=…)`, and `recommended_rows(count=…)` in `tether.services.ranking` — no CLI flag, no GUI control | **no** |
 | `ship_bar_pts`<br>`DEFAULT_SHIP_BAR_PTS` in `tether.ml.prequential` | `10.0` | percentage points of precision-at-k | The uplift over file order, median across videos, at which the prequential evaluation calls the ranker worth using (note 5). | `ranker_prequential_uplift(ship_bar_pts=…)`, `ranker_leave_one_video_out_uplift(ship_bar_pts=…)` — no CLI flag, no GUI control | **no** |
 
 **Notes**
@@ -939,6 +940,13 @@ order in which you see the molecules, not the population that enters an analysis
    whether you overrode it.
 5. The leave-one-video-out evaluation reports against the same value. It is a reporting threshold
    on an evaluation, and it does not change a ranking.
+6. The badges are set when a movie opens, and they stay for that pass. The model is
+   retrained only at the end of a movie, so all the badges of one pass come from the same model.
+   A few badges keep the cue a cue, and not a second queue in a movie of tens of traces. More
+   than one badge gives **Go to recommended** a next molecule after your first label. A movie
+   with fewer undecided, scored molecules gets fewer badges. The badges never change the order
+   of the list
+   ([how-to](../how-to/curate-traces.md#label-the-recommended-traces-first)).
 
 Both evaluations measure **one condition**, because the ranker is per condition. Pass
 `condition_id` to `ranker_prequential_uplift` or `ranker_leave_one_video_out_uplift` to choose
