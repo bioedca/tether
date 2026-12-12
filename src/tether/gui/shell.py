@@ -3247,7 +3247,7 @@ class TetherShell:
     def _badge_recommended(self, movie: str | None) -> None:
         """Badge the most informative undecided rows of ``movie``, once, as it opens (#642).
 
-        PRD §7.5: the badges are set at the video boundary only. A labelled row keeps its
+        PRD §7.5: the badges are set at the video boundary only. A labeled row keeps its
         badge, shown as done, and the list order never changes.
         """
         from tether.services.ranking import recommended_rows

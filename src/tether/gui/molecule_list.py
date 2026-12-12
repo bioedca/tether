@@ -24,7 +24,7 @@ takes the rows in the order to show.
 The active-learning loop's "recommended next" badge (#642, PRD §7.5) marks the rows that the
 shell names with [`MoleculeListView.set_recommended`][]: a star on the row's mark, the words
 ``recommended next`` in the row, a tooltip that says what the badge means, and a line of the
-header that counts the badges of the movie. A badged row keeps its badge after it is labelled,
+header that counts the badges of the movie. A badged row keeps its badge after it is labeled,
 shown as done (``recommended next, done`` and a hollow star), so the list never shifts. The
 badge never reorders the list and never moves the selection.
 
@@ -95,7 +95,7 @@ _MARK_PX = 16
 #: The tooltip of a row with the "recommended next" badge (#642): what the star means.
 RECOMMENDED_TIP = (
     "Recommended next: the ranker is least sure of this trace, so your label here teaches it "
-    "most. A hollow star is a recommended trace you have labelled. Go to recommended (key N) "
+    "most. A hollow star is a recommended trace you have labeled. Go to recommended (key N) "
     "selects the next one."
 )
 
@@ -175,7 +175,7 @@ def row_text(
 
     For example ``"mol-3 · Accepted · category bound · idealized, stale · score 0.87"``.
     A row with no state shows its name, and its score when it has one (#639). A row with the
-    "recommended next" badge (#642) says so, and says ``done`` once it is labelled.
+    "recommended next" badge (#642) says so, and says ``done`` once it is labeled.
     """
     parts = [name]
     if state is not None:
@@ -203,7 +203,7 @@ def state_icon(
     Accepted is a filled disc, rejected a filled square and undecided a ring, each in the
     colour of its state token ([`STATE_TOKENS`][]). ``recommended`` adds the star of the
     "recommended next" badge (#642) at the top right, in the text colour: filled while the
-    molecule is undecided, hollow once it is labelled.
+    molecule is undecided, hollow once it is labeled.
     """
     from pyqtgraph.Qt import QtCore, QtGui
 

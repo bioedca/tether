@@ -8,7 +8,7 @@ The rules under test, one or more tests each:
    names in turn for the same store and model, ``DEFAULT_RECOMMEND_COUNT`` of them; each
    badge is a star on the row's mark, words in the row, a tooltip, and a header count.
 2. The list order is the same with and without the badges.
-3. The badges do not change during a movie's pass: a labelled badged row keeps its badge,
+3. The badges do not change during a movie's pass: a labeled badged row keeps its badge,
    shown as done. The next movie gets its own badges when it opens.
 4. **Go to recommended** (key ``N``) selects the next badged, undecided row, or says that
    none is left or that the filter hides them; it never reorders the list.
@@ -167,11 +167,11 @@ def test_badges_hold_for_the_pass_and_the_next_movie_gets_its_own(qtbot, shell, 
     order = shell.list_store_rows
 
     # Label two badged rows and two others of the movie: nothing moves, nothing is re-picked.
-    # A label moves the selection on, so the rows labelled here are not the movie's last.
+    # A label moves the selection on, so the rows labeled here are not the movie's last.
     def inside(store_row: int) -> bool:
         return shell._traces[shell._list_row(store_row) + 1].movie_id == first_movie
 
-    labelled = [r for r in badged if inside(r)][:2]
+    labeled = [r for r in badged if inside(r)][:2]
     others = [
         r
         for i, r in enumerate(order)
@@ -180,15 +180,15 @@ def test_badges_hold_for_the_pass_and_the_next_movie_gets_its_own(qtbot, shell, 
         and inside(r)
         and shell.molecule_view.state(i).curation == "undecided"
     ][:2]
-    for store_row, key in zip(labelled + others, ("Key_Space", "Key_Backspace") * 2, strict=True):
+    for store_row, key in zip(labeled + others, ("Key_Space", "Key_Backspace") * 2, strict=True):
         shell.molecule_list.setCurrentRow(shell._list_row(store_row))
         _press(qtbot, shell, key)
         assert shell._traces[shell.molecule_list.currentRow()].movie_id == first_movie
     shell._refresh_states_if_due()
     assert shell.recommended_store_rows == badged
     assert shell.list_store_rows == order
-    waiting = [r for r in badged if r not in labelled]
-    for store_row in labelled:
+    waiting = [r for r in badged if r not in labeled]
+    for store_row in labeled:
         assert _row_text(shell, store_row).count("recommended next, done") == 1
     assert "recommended next, done" not in _row_text(shell, waiting[0])
     assert "recommended next" in _row_text(shell, waiting[0])
@@ -204,11 +204,11 @@ def test_badges_hold_for_the_pass_and_the_next_movie_gets_its_own(qtbot, shell, 
         project.path, second_movie, DEFAULT_RECOMMEND_COUNT, at_open
     )
     assert not set(shell.recommended_store_rows) & set(badged)
-    # Back in the first movie: a new pass picks again, without the rows labelled since.
+    # Back in the first movie: a new pass picks again, without the rows labeled since.
     shell.molecule_list.setCurrentRow(shell._list_row(waiting[0]))
     again = _badged_ids(shell, project.path)
     assert again == _expected(project.path, first_movie, DEFAULT_RECOMMEND_COUNT, at_open)
-    assert len(again) == 4  # 12 - 4 labelled at open - 4 labelled in the pass
+    assert len(again) == 4  # 12 - 4 labeled at open - 4 labeled in the pass
 
 
 # --- 4. Go to recommended -----------------------------------------------------------------
@@ -278,7 +278,7 @@ def test_the_badge_is_drawn_on_the_mark(qapp) -> None:
 
     for curation in (UNDECIDED, ACCEPTED):
         assert pixels(state_icon(curation, recommended=True)) != pixels(state_icon(curation))
-    # Undecided: a filled star; labelled: a hollow one.
+    # Undecided: a filled star; labeled: a hollow one.
     filled = state_icon(UNDECIDED, recommended=True).pixmap(32, 32).toImage()
     hollow = state_icon(ACCEPTED, recommended=True).pixmap(32, 32).toImage()
     assert filled.pixelColor(24, 8).alpha() > 0

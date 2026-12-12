@@ -318,7 +318,7 @@ The ranker learns most from a label on a molecule that it is not sure of. Its sc
 molecule is near 0.5. When a movie opens, the list marks the undecided molecules of that movie
 with the scores nearest 0.5. Each marked row has a star on its mark and the words
 `recommended next`. Point at the row to see what the mark means. The header above the list
-counts the marked molecules of the movie, and says how many of them you labelled.
+counts the marked molecules of the movie, and says how many of them you labeled.
 
 A movie gets at most five marks. It gets fewer when fewer of its undecided molecules have a
 score. The

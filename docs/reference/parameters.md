@@ -937,7 +937,7 @@ order in which you see the molecules, not the population that enters an analysis
    **advisory**, and nothing is blocked. A larger value gives more warnings.
 5. The leave-one-video-out evaluation reports against the same value. It is a reporting threshold
    on an evaluation, and it does not change a ranking.
-6. The badges are set when a movie opens, and they stay for that pass (PRD §7.5). The model is
+6. The badges are set when a movie opens, and they stay for that pass. The model is
    retrained only at the end of a movie, so all the badges of one pass come from the same model.
    A few badges keep the cue a cue, and not a second queue in a movie of tens of traces. More
    than one badge gives **Go to recommended** a next molecule after your first label. A movie
