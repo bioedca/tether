@@ -10,7 +10,7 @@
       },
       "schema_version": {
         "dtype": "int",
-        "value": 5
+        "value": 6
       }
     }
   },
@@ -141,6 +141,89 @@
           {
             "dtype": "str:utf-8",
             "name": "tags",
+            "shape": []
+          }
+        ],
+        "kind": "compound"
+      },
+      "maxshape": [
+        null
+      ],
+      "shape": [
+        0
+      ]
+    },
+    "/deposits/table": {
+      "dtype": {
+        "fields": [
+          {
+            "dtype": "i8",
+            "name": "deposit_id",
+            "shape": []
+          },
+          {
+            "dtype": "str:utf-8",
+            "name": "site",
+            "shape": []
+          },
+          {
+            "dtype": "str:utf-8",
+            "name": "state",
+            "shape": []
+          },
+          {
+            "dtype": "str:utf-8",
+            "name": "manifest_sha256",
+            "shape": []
+          },
+          {
+            "dtype": "str:utf-8",
+            "name": "doi",
+            "shape": []
+          },
+          {
+            "dtype": "str:utf-8",
+            "name": "concept_doi",
+            "shape": []
+          },
+          {
+            "dtype": "str:utf-8",
+            "name": "record_version",
+            "shape": []
+          },
+          {
+            "dtype": "str:utf-8",
+            "name": "record_url",
+            "shape": []
+          },
+          {
+            "dtype": "str:utf-8",
+            "name": "title",
+            "shape": []
+          },
+          {
+            "dtype": "str:utf-8",
+            "name": "creators",
+            "shape": []
+          },
+          {
+            "dtype": "str:utf-8",
+            "name": "publication_date",
+            "shape": []
+          },
+          {
+            "dtype": "str:utf-8",
+            "name": "created_utc",
+            "shape": []
+          },
+          {
+            "dtype": "str:utf-8",
+            "name": "published_utc",
+            "shape": []
+          },
+          {
+            "dtype": "str:utf-8",
+            "name": "app_version",
             "shape": []
           }
         ],
@@ -598,6 +681,7 @@
     "/calibration",
     "/calibration_windows",
     "/conditions",
+    "/deposits",
     "/features",
     "/generations",
     "/idealization",
@@ -610,5 +694,5 @@
     "/sources",
     "/traces"
   ],
-  "schema_version": 5
+  "schema_version": 6
 }

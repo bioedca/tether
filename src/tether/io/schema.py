@@ -48,6 +48,9 @@ Design notes
   recipes (ADR-0164). An app that knows only version 4 would re-extract such a movie without
   them and drop them; it refuses the file instead. The writer of a movie profile stamps the
   store first ([`upgrade_skeleton`][]) when the profile holds one of them.
+* **Version 6 adds ``/deposits/table``** (#957, ADR-0166): one row for each deposit of the
+  project on Zenodo, a draft or a published record, with its site, its DOI and the
+  SHA-256 of its manifest. A first deposit adds the table to an older store.
 * **The ``<file>.lock`` single-writer marker is a sidecar file**, part of the §5.4
   concurrency lifecycle (M2), not the in-HDF5 schema — it is not written here.
 """
@@ -73,7 +76,8 @@ if TYPE_CHECKING:
 #: Version 5 adds no table: it marks the per-movie records that a re-extraction uses again,
 #: the frame steps (ADR-0157) and the channel recipes (ADR-0164), so an app that does not
 #: know them refuses the file rather than drop them (#1726, ADR-0167).
-SCHEMA_VERSION = 5
+#: Version 6 adds the ``/deposits`` table, the deposit records of the project (#957, ADR-0166).
+SCHEMA_VERSION = 6
 
 #: The first ``schema_version`` whose skeleton has the ``/generations`` table. A store
 #: stamped older is still a complete project without it (it reads as generation 1 of
@@ -92,6 +96,10 @@ CALIBRATION_WINDOWS_SINCE = 4
 #: re-extraction uses again (``frame_steps``, ``channel_recipes``) must carry (ADR-0167). The
 #: step adds no table, so an older store without such a record stays complete as it is.
 REEXTRACTION_RECORDS_SINCE = 5
+
+#: The first ``schema_version`` whose skeleton has the ``/deposits`` table (ADR-0166). An
+#: older store has no deposit record.
+DEPOSITS_SINCE = 6
 
 #: Root ``format`` identity attribute distinguishing a ``.tether`` project store.
 FORMAT_TAG = "tether-project"
@@ -271,6 +279,33 @@ CALIBRATION_WINDOWS_DTYPE = np.dtype(
     ]
 )
 
+#: ``/deposits/table`` — the deposit records of the project (#957, ADR-0166): one row for
+#: each deposit on Zenodo, found by its ``site`` (``sandbox`` or ``production``) and its
+#: ``deposit_id``. ``state`` is ``draft`` or ``published``; a draft row holds no DOI yet, and a
+#: published row never changes. ``manifest_sha256`` is the SHA-256 of the ``manifest.json``
+#: that the draft is bound to. ``title``, ``creators`` (a JSON list of names in the form
+#: ``Family name, Given names``) and ``publication_date`` are what the record published, so
+#: the citation of an earlier version stays as it was published. The times are ISO-8601 UTC;
+#: ``published_utc`` is ``""`` for a draft.
+DEPOSITS_DTYPE = np.dtype(
+    [
+        ("deposit_id", "<i8"),
+        ("site", _str()),
+        ("state", _str()),
+        ("manifest_sha256", _str()),
+        ("doi", _str()),
+        ("concept_doi", _str()),
+        ("record_version", _str()),
+        ("record_url", _str()),
+        ("title", _str()),
+        ("creators", _str()),
+        ("publication_date", _str()),
+        ("created_utc", _str()),
+        ("published_utc", _str()),
+        ("app_version", _str()),
+    ]
+)
+
 #: Rich entities: a group containing a 0-row compound ``table`` dataset.
 _RICH_TABLES: dict[str, np.dtype] = {
     "movies": MOVIES_DTYPE,
@@ -280,6 +315,7 @@ _RICH_TABLES: dict[str, np.dtype] = {
     "generations": GENERATIONS_DTYPE,
     "sources": SOURCES_DTYPE,
     "calibration_windows": CALIBRATION_WINDOWS_DTYPE,
+    "deposits": DEPOSITS_DTYPE,
 }
 
 #: The rich tables a store stamped before a given version does not have: name -> the
@@ -288,6 +324,7 @@ _RICH_TABLES_SINCE: dict[str, int] = {
     "generations": GENERATIONS_SINCE,
     "sources": SOURCES_SINCE,
     "calibration_windows": CALIBRATION_WINDOWS_SINCE,
+    "deposits": DEPOSITS_SINCE,
 }
 
 #: Empty container groups; their payloads are additive data (M1+).
@@ -362,8 +399,8 @@ def upgrade_skeleton(f: h5py.File) -> None:
 
     Called by a writer that is about to record into a table a newer version added (the
     generations of ADR-0136, the source registry of ADR-0140, the calibration windows of
-    ADR-0156), or a movie profile record that version 5 marks (the frame steps and channel
-    recipes, ADR-0167). It creates each missing
+    ADR-0156, the deposit records of ADR-0166), or a movie profile record that version 5
+    marks (the frame steps and channel recipes, ADR-0167). It creates each missing
     empty table and stamps the file with [`SCHEMA_VERSION`][], so an app that predates
     them refuses it rather than ignoring the records, and a file stamped 4 always has
     every table up to 4. No existing data is rewritten.
