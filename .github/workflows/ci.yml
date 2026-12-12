@@ -277,6 +277,54 @@ jobs:
       - name: Fetch main for the coverage floor ratchet (Linux leg only)
         if: runner.os == 'Linux'
         run: git fetch --no-tags --depth=1 origin +refs/heads/main:refs/remotes/origin/main
+      # THROWAWAY (#1997): measures where the macOS session spends the time between its summary
+      # line and its exit. Reverted before review; the pytest step below does not change.
+      - name: "Measure the exit (#1997, macOS leg, throwaway)"
+        if: runner.os == 'macOS'
+        shell: bash -e {0}
+        run: |
+          python3 -m pip install --quiet --target "$RUNNER_TEMP/pyspy" "py-spy==0.4.1" || true
+          mkdir -p "$RUNNER_TEMP/exit-watch"
+          cat > "$RUNNER_TEMP/exit-watch.sh" <<'WATCH'
+          #!/bin/bash
+          OUT="$RUNNER_TEMP/exit-watch"; LOG="$OUT/watch.log"; REPORT="$RUNNER_TEMP/pytest-junit.xml"
+          SPY="$RUNNER_TEMP/pyspy/bin/py-spy"
+          stamp() { date -u +%H:%M:%S; }
+          procs() { ps -axo pid,ppid,pgid,etime,time,rss,state,command | grep -E "PID|[p]ython" | cut -c1-260; }
+          mem() { sysctl -n vm.swapusage; memory_pressure -Q 2>/dev/null | tail -1; }
+          dump() {  # $1 pid, $2 label
+            local f="$OUT/$2-$1-$(date -u +%H%M%S)"
+            sample "$1" 2 -mayDie > "$f.sample.txt" 2>&1 || true
+            sudo "$SPY" dump --pid "$1" > "$f.pyspy.txt" 2>&1 || true
+            echo "--- $(stamp) $2 pid $1: py-spy:"; head -60 "$f.pyspy.txt"
+          }
+          echo "$(stamp) watcher up" >> "$LOG"
+          until SESSION=$(pgrep -f "junitxml=$REPORT" | head -1) && [ -n "$SESSION" ]; do sleep 5; done
+          echo "$(stamp) session pid $SESSION" >> "$LOG"
+          n=0; seen_child=""
+          while [ ! -s "$REPORT" ] && kill -0 "$SESSION" 2>/dev/null; do
+            n=$((n+1))
+            if [ $((n % 12)) -eq 0 ]; then { echo "== $(stamp) during"; mem; procs; } >> "$LOG"; fi
+            for c in $(pgrep -f "no:cacheprovider -m not workstation"); do
+              case " $seen_child " in *" $c "*) continue;; esac
+              age=$(ps -o etime= -p "$c" | tr -d ' :'); if [ "${age:-0}" -ge 20 ]; then
+                seen_child="$seen_child $c"; { echo "== $(stamp) slow child"; mem; procs; dump "$c" child; } >> "$LOG"
+              fi
+            done
+            sleep 5
+          done
+          { echo "== $(stamp) report written; session $SESSION"; mem; procs; } >> "$LOG"
+          while kill -0 "$SESSION" 2>/dev/null; do
+            { echo "== $(stamp) after summary"; mem; procs
+              for p in $(pgrep -i python); do dump "$p" exit; done; } >> "$LOG"
+            sleep 10
+          done
+          { echo "== $(stamp) session $SESSION gone"; mem; procs; } >> "$LOG"
+          WATCH
+          chmod +x "$RUNNER_TEMP/exit-watch.sh"
+          nohup "$RUNNER_TEMP/exit-watch.sh" > "$RUNNER_TEMP/exit-watch/nohup.txt" 2>&1 &
+          disown
+          sleep 2; cat "$RUNNER_TEMP/exit-watch/watch.log"
       - name: Run tests
         id: pytest
         env:
@@ -299,6 +347,20 @@ jobs:
         env:
           SKIP_BUDGET_JOB: test (${{ matrix.os }})
         run: python scripts/check_skips.py --job "$SKIP_BUDGET_JOB" --report "$RUNNER_TEMP/pytest-junit.xml"
+      - name: "Print the exit measurement (#1997, macOS leg, throwaway)"
+        if: always() && runner.os == 'macOS'
+        shell: bash -e {0}
+        run: |
+          sleep 20
+          cat "$RUNNER_TEMP/exit-watch/watch.log" || true
+          cp -R "$RUNNER_TEMP/exit-watch" exit-watch || true
+      - name: "Upload the exit measurement (#1997, macOS leg, throwaway)"
+        if: always() && runner.os == 'macOS'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: exit-watch-macos
+          path: exit-watch
+          retention-days: 14
       # Runs after a test failure too, so the table is there to read; it fails the job when a
       # value is below its floor and prints a notice when a floor can be raised.
       - name: Coverage report and floors (Linux leg only)
