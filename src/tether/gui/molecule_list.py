@@ -13,7 +13,9 @@ movie of the selected molecule and for the project. A filter selects which molec
 list shows: all, undecided, accepted, rejected, the molecules of one category, the
 molecules that carry one tag (#634), or, after a label merge, the molecules where two
 curators disagree (#637). The filter only hides rows; it never changes the stored order,
-which PRD §7.5 fixes.
+which PRD §7.5 fixes. The rejected filter is the **rejected bin** of PRD §7.5 (#643): its
+entry names the count of rejected molecules, ``"Rejected bin (3)"``, and a molecule in it
+is un-rejected with one click (**Un-reject selected**).
 
 When the ranker has scored the molecules (#639), each row also shows its score, and the
 shell gives the rows in the ranker's order for the pass: [`MoleculeListView.populate`][]
@@ -56,6 +58,7 @@ __all__ = [
     "StateCounts",
     "count_states",
     "matches_filter",
+    "rejected_bin_text",
     "row_text",
     "state_icon",
 ]
@@ -109,6 +112,11 @@ def count_states(states: Iterable[MoleculeState | None]) -> StateCounts:
         if state is not None:
             found[state.curation] += 1
     return StateCounts(found[ACCEPTED], found[REJECTED], found[UNDECIDED])
+
+
+def rejected_bin_text(count: int) -> str:
+    """Return the filter entry of the rejected bin with its count: ``"Rejected bin (3)"``."""
+    return f"Rejected bin ({count})"
 
 
 def matches_filter(state: MoleculeState | None, key: str) -> bool:
@@ -309,6 +317,8 @@ class MoleculeListView:
             changed = True
         if changed and ("category" in changes or "tags" in changes or "disagree" in changes):
             self._sync_filter_options()
+        elif changed and "curation" in changes:
+            self._sync_bin_count()
 
     def replace_states(self, states: Sequence[MoleculeState | None]) -> None:
         """Take a fresh read of every row's state; only rows that changed are written."""
@@ -325,6 +335,8 @@ class MoleculeListView:
             self._show_row(row)
         if changed_category:
             self._sync_filter_options()
+        else:
+            self._sync_bin_count()
 
     def rows_of_key(self, molecule_key: str) -> list[int]:
         """Every list row whose state carries ``molecule_key`` (a key can name several rows)."""
@@ -375,8 +387,9 @@ class MoleculeListView:
             key=lambda t: (t.casefold(), t),
         )
         options = [(FILTER_ALL, "All molecules")] + [
-            (curation, STATE_TEXT[curation]) for curation in (UNDECIDED, ACCEPTED, REJECTED)
+            (curation, STATE_TEXT[curation]) for curation in (UNDECIDED, ACCEPTED)
         ]
+        options.append((REJECTED, rejected_bin_text(self.rejected_count)))
         options += [(f"{CATEGORY_FILTER_PREFIX}{c}", f"Category: {c}") for c in categories]
         options += [(f"{TAG_FILTER_PREFIX}{t}", f"Tag: {t}") for t in tags]
         if any(s is not None and s.disagree for s in self._states):
@@ -393,6 +406,17 @@ class MoleculeListView:
             # The category or tag of the filter is gone (its last molecule changed): show all.
             self._filter = FILTER_ALL
             self._apply_filter()
+
+    @property
+    def rejected_count(self) -> int:
+        """How many rows of the list are rejected: the count of the rejected bin (#643)."""
+        return sum(1 for s in self._states if s is not None and s.curation == REJECTED)
+
+    def _sync_bin_count(self) -> None:
+        """Show the current count of the rejected bin in its filter entry."""
+        index = self._filter_box.findData(REJECTED)
+        if index >= 0:
+            self._filter_box.setItemText(index, rejected_bin_text(self.rejected_count))
 
     def _on_filter_index(self, index: int) -> None:
         self._filter = self._filter_box.itemData(index) or FILTER_ALL

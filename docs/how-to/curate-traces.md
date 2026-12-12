@@ -139,9 +139,11 @@ movie of the selected molecule. The second line counts all the molecules of the 
 Each line gives the number of accepted, rejected and undecided molecules, and the total. An
 accept or a reject changes the row and the counts immediately.
 
-The box above the list selects which molecules the list shows: **All molecules**,
-**Undecided**, **Accepted**, **Rejected**, or one category. It can also show only the molecules
-with one tag ([Tag a molecule or a condition](#tag-a-molecule-or-a-condition)). The arrow keys then move only
+The box above the list selects which molecules the list shows. It offers **All molecules**,
+**Undecided**, **Accepted**, **Rejected bin** and each category. It can also show only the molecules
+with one tag ([Tag a molecule or a condition](#tag-a-molecule-or-a-condition)).
+
+The arrow keys then move only
 through the molecules that the list shows. The box only hides rows. It does not change the
 order of the list. When the selected molecule is hidden, Tether selects the next molecule
 that the list shows.
@@ -150,6 +152,14 @@ To find the next molecule that has no decision, press **U**. Or select **Curatio
 undecided molecule**. Tether selects the next undecided molecule below the selected one.
 After the last row, it continues from the top of the list. It does not change the order of
 the list.
+
+The entry for rejected molecules is the rejected bin. It gives their number, for example
+**Rejected bin (3)**. A reject is never a deletion. To get a molecule
+back from the bin, select it and click **Un-reject selected**.
+
+**Exclude rejected** under the box is on when the window opens. When it is on, the Analyze
+plots and **Idealize project…** leave the rejected molecules out. Clear it to include
+them. The box changes only those. It changes no label, no row of the list and no filter.
 
 When no molecule is undecided, the status bar reads `No undecided molecule is left`. When the box hides the undecided molecules, the status bar says how many it hides.
 
@@ -230,6 +240,31 @@ Only the condition-owner curator saves the model. The application takes the mode
 when it loads the model. When another session holds the lock, **Retrain model** is off. The
 dock and its tooltip name the session that holds it. The model still sorts the list. A
 project that is open read-only cannot retrain either.
+
+### Reject the low scores of a movie
+
+The ranker never rejects a molecule by itself. You can reject the low-score molecules of one
+movie in one action. Tether asks you to confirm first.
+
+1. Select a molecule of the movie.
+2. Click **Threshold-reject…** in the panel on the left, or choose **Curation →
+   Threshold-reject…**. The dialog shows a histogram of the scores of the movie.
+3. Set the threshold in the **Threshold** box, or drag the line on the histogram. The
+   threshold starts at 0, so no molecule is below it at first.
+4. Read the list. It shows each undecided molecule of the movie whose score is below the
+   threshold. Accepted and rejected molecules are never on the list, and they do not change.
+5. Click **Reject**. The button gives the number of molecules, for example **Reject 4…**.
+6. Read the question. It gives the same number. Click Yes to reject them.
+
+Each of these rejects goes to the curation log as a reject that you made. Its reason is
+`threshold`. The log also keeps the threshold and the model that gave the scores. So a
+reader can tell a threshold reject from a reject that you made with the reject key. The
+ranker learns from it as from any other reject.
+
+To take back the whole action, choose **Edit → Undo threshold-reject**. One undo gives
+each of its molecules back its earlier state.
+
+**Threshold-reject…** is off until the ranker's scores arrive. Point at it to see why.
 
 ### Find the traces like the selected one
 
@@ -604,6 +639,7 @@ on macOS). To do it again, choose **Edit → Redo** or press **Ctrl+Shift+Z**. O
 - A category key (**1**–**9**, the overflow list) and **0**.
 - The analysis-window keys **-**, **=**, **[**, **]** and **R**, and the photobleach key **P**.
 - A reason you set in the **Reject reason** row.
+- A threshold reject. One undo takes back all of its molecules.
 
 The menu names the action, for example **Undo reject mol-0412**. You can undo several
 actions, one at a time, newest first. After an undo, the list selects the molecule again, so
@@ -618,8 +654,7 @@ when the project becomes read-only. Tether does not save it in the project file.
 read-only project, the status bar reads `Undo unavailable: project is read-only` and the
 reason.
 
-Undo does not take back a correction pass, an idealization, an import or a bulk
-threshold-reject.
+Undo does not take back a correction pass, an idealization or an import.
 
 Sometimes Tether cannot read a molecule's state around an action, or a write fails part way.
 Then Tether keeps what was stored and removes that molecule's actions from both lists.

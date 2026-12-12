@@ -73,6 +73,7 @@ subclass one) so importing this module costs no Qt, matching the rest of
 
 from __future__ import annotations
 
+import dataclasses
 import logging
 import os
 from contextlib import suppress
@@ -103,7 +104,15 @@ from tether.gui.sections import (
     guided_step,
 )
 from tether.gui.task_service import TaskService
-from tether.gui.undo import CATEGORY, CURATION, WINDOW, UndoEntry, UndoStack, WindowState
+from tether.gui.undo import (
+    CATEGORY,
+    CURATION,
+    CURATION_BULK,
+    WINDOW,
+    UndoEntry,
+    UndoStack,
+    WindowState,
+)
 from tether.services import handoff as handoff_service
 from tether.services.curation import (
     ACCEPTED,
@@ -845,6 +854,8 @@ class TetherShell:
         self._store_rows: list[int] = []
         self._presort_read: Any = None
         self._presort_fit: Any = None
+        # The gates of the threshold reject (#643): the button and the menu action.
+        self._threshold_gates: list[Any] = []
         self._presort_token = 0
         self._ranker_panel: Any | None = None
         self._ranker_dock: Any | None = None
@@ -915,6 +926,8 @@ class TetherShell:
         self._idealizer = idealizer
         # The open "Idealize project…" dialog, retained while it shows, or None.
         self._idealize_dialog: Any | None = None
+        # The open "Threshold-reject…" dialog (#643), retained while it shows, or None.
+        self._threshold_dialog: Any | None = None
         # The standalone-tMAVEN hand-off seam (export + return-leg import). None (no
         # project) makes the &Hand-off menu report that a project must be loaded;
         # make_store_handoff(project) wires the real tether.project.handoff pipeline.
@@ -1122,6 +1135,24 @@ class TetherShell:
         self._unreject_button.setToolTip(
             "Reverse a rejected trace to uncurated and append the reversal to /labels"
         )
+        # The opt-in threshold reject (#643, PRD §7.5): never automatic. Its gate keeps it
+        # off, and says why, until the ranker's scores arrive.
+        self._threshold_button = QtWidgets.QPushButton("Threshold-reject…")
+        self._threshold_button.setAccessibleName("Threshold-reject the movie's low scores")
+        self._threshold_button.clicked.connect(lambda: self.show_threshold_reject())
+        # "Exclude rejected" (#643, PRD §7.5): on by default, it leaves the rejected
+        # molecules out of the Analyze histogram and of "Idealize project…".
+        self._exclude_rejected = True
+        self._exclude_rejected_box = QtWidgets.QCheckBox("Exclude rejected")
+        self._exclude_rejected_box.setAccessibleName(
+            "Exclude rejected molecules from the Analyze plots and the project fit"
+        )
+        self._exclude_rejected_box.setToolTip(
+            "When on, rejected molecules are left out of the Analyze histogram and of "
+            "Idealize project. The molecule list and the labels do not change."
+        )
+        self._exclude_rejected_box.setChecked(True)
+        self._exclude_rejected_box.toggled.connect(self.set_exclude_rejected)
         self._read_only_banner = QtWidgets.QLabel()
         self._read_only_banner.setAccessibleName("Read-only project warning")
         self._read_only_banner.setWordWrap(True)
@@ -1247,11 +1278,16 @@ class TetherShell:
         self._file_order_gate = self.require(
             self._file_order_box, "traces", rule=self._file_order_unavailable
         )
+        vbox.addWidget(self._exclude_rejected_box)
         vbox.addWidget(self._molecule_list, stretch=1)
         vbox.addWidget(category_title)
         vbox.addWidget(self._categories_button)
         self.require(self._categories_button, "traces")
         vbox.addWidget(self._unreject_button)
+        vbox.addWidget(self._threshold_button)
+        self._threshold_gates.append(
+            self.require(self._threshold_button, "traces", rule=self._threshold_reject_unavailable)
+        )
         # The list comes before the filter box in the focus chain, so a window that
         # takes focus (the browser floated, the app activated) never gives it to the box
         # first: the box keeps its own keys, and the curation keys must act there at once.
@@ -2470,6 +2506,14 @@ class TetherShell:
         self._act_next_undecided = menu.addAction("Next &undecided molecule")
         self._act_next_undecided.triggered.connect(self.select_next_undecided)
         self.require(self._act_next_undecided, "traces")
+        # The opt-in threshold reject (#643): the dialog of the selected molecule's movie.
+        self._act_threshold_reject = menu.addAction("&Threshold-reject…")
+        self._act_threshold_reject.triggered.connect(lambda: self.show_threshold_reject())
+        self._threshold_gates.append(
+            self.require(
+                self._act_threshold_reject, "traces", rule=self._threshold_reject_unavailable
+            )
+        )
         # A search beside the list (#641): it never reorders the list either. Its key is
         # the curation key F.
         self._act_find_similar = menu.addAction("Find &similar traces")
@@ -2847,11 +2891,17 @@ class TetherShell:
         self._close_model_sessions()
         self._open_movie = None
         self._retrain_movie = None
+        # A threshold-reject dialog shows the scores of the list that is gone (#643).
+        if self._threshold_dialog is not None:
+            self._threshold_dialog.dialog.close()
+            self._threshold_dialog = None
         box = self._file_order_box
         box.blockSignals(True)
         box.setChecked(False)
         box.blockSignals(False)
         self._file_order_gate.recheck()
+        for gate in self._threshold_gates:
+            gate.recheck()
         if self._ranker_panel is not None:
             self._ranker_panel.set_model("No model loaded: no project is open.")
             self._ranker_panel.set_offer("")
@@ -2956,6 +3006,8 @@ class TetherShell:
             return
         self._presort_fit = combined_fit(read, fit, scores)
         self._file_order_gate.recheck()
+        for gate in self._threshold_gates:
+            gate.recheck()
         self._apply_list_order(self._file_order() if self._file_order_box.isChecked() else None)
         parts = []
         if used:
@@ -7687,6 +7739,276 @@ class TetherShell:
         else:
             panel.show_reason(snap.reason, snap.note, snap.value)
 
+    # --- the opt-in threshold reject and "Exclude rejected" (#643, PRD §7.5) --------
+
+    @property
+    def threshold_reject_button(self) -> QtWidgets.QPushButton:
+        """**Threshold-reject…** in the Molecules panel; off until the ranker's scores arrive."""
+        return self._threshold_button
+
+    @property
+    def threshold_reject_dialog(self) -> Any | None:
+        """The open threshold-reject dialog ([`show_threshold_reject`][]), or ``None``."""
+        return self._threshold_dialog
+
+    @property
+    def exclude_rejected_box(self) -> QtWidgets.QCheckBox:
+        """The **Exclude rejected** box of the Molecules panel (#643); on by default."""
+        return self._exclude_rejected_box
+
+    @property
+    def exclude_rejected(self) -> bool:
+        """Whether rejected molecules are left out of the Analyze plots and the project fit."""
+        return self._exclude_rejected
+
+    def set_exclude_rejected(self, exclude: bool) -> None:
+        """Leave the rejected molecules out of the Analyze plots and the project fit, or not (#643).
+
+        The **Exclude rejected** box calls it. It changes the molecules that the Analyze plot
+        and **Idealize project…** read, and nothing else: no label, no list row and no filter
+        changes. It is on when the window opens (PRD §7.5).
+        """
+        exclude = bool(exclude)
+        box = self._exclude_rejected_box
+        if box.isChecked() != exclude:
+            box.setChecked(exclude)  # its toggled signal calls this again
+            return
+        if exclude == self._exclude_rejected:
+            return
+        self._exclude_rejected = exclude
+        if self._idealize_dialog is not None:
+            self._idealize_dialog.set_exclude_rejected(exclude)
+        self._analysis_section.set_include_rejected(not exclude)
+        self._status(
+            "Exclude rejected: on. Rejected molecules are left out of the Analyze plots and the "
+            "project fit"
+            if exclude
+            else "Exclude rejected: off. Rejected molecules are in the Analyze plots and the "
+            "project fit"
+        )
+
+    def _threshold_reject_unavailable(self) -> str | None:
+        """Why **Threshold-reject…** is off: the ranker has no scores for this list."""
+        if self._presort_fit is not None:
+            return None
+        return (
+            "Not available: the ranker has no scores for this list. A threshold reject "
+            "reads the ranker's score of each molecule."
+        )
+
+    def _threshold_movie(self, movie_id: str | None) -> str | None:
+        """The movie a threshold reject acts on: ``movie_id``, else the selected row's movie."""
+        if movie_id is not None:
+            return movie_id
+        view = self._molecule_view
+        current = view.state(self._molecule_list.currentRow())
+        if current is not None:
+            return current.movie_id
+        return next((s.movie_id for s in view.states if s is not None), None)
+
+    def _rows_of_movie(self, movie_id: str) -> list[tuple[int, MoleculeState]]:
+        """Each list row of ``movie_id`` with its state, in list order."""
+        return [
+            (i, state)
+            for i, state in enumerate(self._molecule_view.states)
+            if state is not None and state.movie_id == movie_id
+        ]
+
+    def show_threshold_reject(self, movie_id: str | None = None) -> Any | None:
+        """Open **Threshold-reject…** for one movie; return the dialog (#643, PRD §7.5).
+
+        The movie is ``movie_id``, else the selected molecule's. The dialog
+        ([`ThresholdRejectDialog`][tether.gui.threshold_reject.ThresholdRejectDialog]) shows
+        the histogram of the movie's scores and lists the undecided molecules below the
+        threshold. Its **Reject…** calls [`threshold_reject`][], which asks for a
+        confirmation first. ``None``, with a status message, when the ranker has no scores,
+        the project cannot be written, or no movie has a molecule.
+        """
+        from tether.gui.threshold_reject import ThresholdRejectDialog
+
+        verb = "Threshold-reject"
+        reason = self._threshold_reject_unavailable()
+        if reason is not None:
+            self._status(f"{verb} unavailable: the ranker has no scores for this list")
+            return None
+        if self._writable_project(verb) is None:
+            return None
+        movie = self._threshold_movie(movie_id)
+        if movie is None:
+            self._status(f"{verb} unavailable: no molecule of the project is listed")
+            return None
+        rows = self._rows_of_movie(movie)
+        names = {state.row: self._traces[i].name or state.molecule_key for i, state in rows}
+        if self._threshold_dialog is not None:
+            self._threshold_dialog.dialog.close()
+        fit = self._presort_fit
+        dialog = ThresholdRejectDialog(
+            self._movie_name(movie),
+            [state for _, state in rows],
+            names,
+            fit.score_by_row,
+            parent=self._window,
+        )
+        self._threshold_dialog = dialog
+
+        def accepted() -> None:
+            self._threshold_dialog = None
+            self.threshold_reject(dialog.threshold, movie_id=movie)
+
+        def rejected() -> None:
+            self._threshold_dialog = None
+
+        dialog.dialog.accepted.connect(accepted)
+        dialog.dialog.rejected.connect(rejected)
+        dialog.dialog.open()
+        return dialog
+
+    def _confirm_threshold_reject(self, n: int, threshold: float, movie: str) -> bool:
+        """Ask before a threshold reject writes; the question states the count (#643)."""
+        from pyqtgraph.Qt import QtWidgets
+
+        from tether.gui.threshold_reject import confirm_text
+
+        buttons = QtWidgets.QMessageBox.StandardButton
+        answer = QtWidgets.QMessageBox.question(
+            self._window,
+            "Threshold-reject",
+            confirm_text(n, threshold, movie),
+            buttons.Yes | buttons.Cancel,
+            buttons.Cancel,
+        )
+        return answer == buttons.Yes
+
+    def threshold_reject(self, threshold: float, movie_id: str | None = None) -> int:
+        """Reject the movie's undecided molecules that score below ``threshold`` (#643).
+
+        Never automatic: it acts only after a confirmation that states the count, and the
+        count written is the count confirmed. The movie is ``movie_id``, else the selected
+        molecule's. Each molecule gets a human reject with the reason ``threshold``, the
+        threshold and the model's identity, through
+        [`threshold_reject_held`][tether.services.ranking_reject.threshold_reject_held]; an
+        accepted or rejected molecule never changes. The action is one step on the undo
+        list: **Edit → Undo threshold-reject** writes every molecule back, by new rows.
+        Refused, with a status message and nothing written: no scores, a read-only project,
+        idealization running, no molecule below the threshold, or a cancelled confirmation.
+        Returns how many molecules were rejected.
+        """
+        from tether.services import RequestRefused
+        from tether.services.ranking_reject import (
+            ThresholdRejectIncomplete,
+            model_identity,
+            threshold_candidates,
+            threshold_reject_held,
+        )
+
+        verb = "Threshold-reject"
+        fit = self._presort_fit
+        if fit is None:
+            self._status(f"{verb} unavailable: the ranker has no scores for this list")
+            return 0
+        writable = self._writable_project(verb)
+        if writable is None:
+            return 0
+        project, nonce = writable
+        movie = self._threshold_movie(movie_id)
+        if movie is None:
+            self._status(f"{verb} unavailable: no molecule of the project is listed")
+            return 0
+        name = self._movie_name(movie)
+        states = [state for _, state in self._rows_of_movie(movie)]
+        candidates = threshold_candidates(states, fit.score_by_row, threshold)
+        if not candidates:
+            self._status(
+                f"{verb}: no undecided molecule of movie {name} scores below "
+                f"{threshold:.2f}; nothing written"
+            )
+            return 0
+        if not self._confirm_threshold_reject(len(candidates), threshold, name):
+            self._status(f"{verb} cancelled: nothing written")
+            return 0
+        keys = [c.molecule_key for c in candidates]
+        before = {k: _read_or_none(lambda k=k: curation_snapshot(project.path, k)) for k in keys}
+        failure: Exception | None = None
+        try:
+            self._guard_session_write(project, nonce)
+            written: tuple[str, ...] = threshold_reject_held(
+                project,
+                keys,
+                threshold=threshold,
+                model=model_identity(fit),
+                by=self._curator_name,
+            ).rejected
+        except RequestRefused as exc:
+            self._status(f"{verb} refused: {exc}")
+            return 0
+        except ThresholdRejectIncomplete as exc:
+            written, failure = exc.written, exc
+        except Exception as exc:  # noqa: BLE001 - keep the GUI alive and surface the failure
+            written, failure = (), exc
+        if failure is not None:
+            # A reject that failed part way can have changed its molecule.
+            for key in keys:
+                if key not in written:
+                    self._keep_history_if_unchanged(
+                        key, before[key], lambda key=key: curation_snapshot(project.path, key)
+                    )
+        rows = {c.molecule_key: c.row for c in candidates}
+        self._record_bulk_undo(
+            project,
+            list(written),
+            before,
+            rows,
+            f"threshold-reject of {len(written)} molecule{'s' if len(written) != 1 else ''}",
+        )
+        view = self._molecule_view
+        for key in written:
+            view.update_rows(view.rows_of_key(key), curation=REJECTED)
+        if failure is not None:
+            self._queue_states_refresh()
+        if written:
+            self._queue_analysis_refresh()
+            self._queue_readiness_refresh()
+            self._after_states_changed()
+        if failure is not None:
+            self._status(f"{verb} failed after {len(written)} of {len(keys)}: {failure}")
+        else:
+            self._status(
+                f"Threshold-rejected {len(written)} undecided molecule"
+                f"{'s' if len(written) != 1 else ''} of movie {name} below {threshold:.2f}. "
+                "Edit > Undo takes them back"
+            )
+        return len(written)
+
+    def _record_bulk_undo(
+        self,
+        project: Project,
+        keys: Sequence[str],
+        before: Mapping[str, Any],
+        rows: Mapping[str, int],
+        description: str,
+    ) -> None:
+        """Put a threshold reject of ``keys`` on the undo list as one step (#643).
+
+        ``before`` is each molecule's state before the action and ``rows`` its
+        ``/molecules`` row. When a state cannot be read, the action is stored but cannot be
+        undone, and the entries of its molecules leave both lists.
+        """
+        if not keys:
+            return
+        prior = tuple((key, before.get(key)) for key in keys)
+        after = _read_or_none(lambda: tuple((k, curation_snapshot(project.path, k)) for k in keys))
+        if after is None or any(state is None for _, state in prior):
+            for key in keys:
+                self._undo.forget(key)
+            self._undo.clear_redo()
+            self._sync_undo_actions()
+            return
+        entry = UndoEntry(
+            CURATION_BULK, keys[0], rows[keys[0]], description, prior, after, keys=tuple(keys)
+        )
+        self._undo.push(entry)
+        self._sync_undo_actions()
+
     # --- free tags (#634, PRD §7.6) -------------------------------------------------
 
     def add_tag(self, tag: str) -> bool:
@@ -8028,22 +8350,28 @@ class TetherShell:
         self._sync_undo_actions()
 
     def _keep_history_if_unchanged(
-        self, key: str, before: object, read: Callable[[], object]
+        self, key: str | tuple[str, ...], before: object, read: Callable[[], object]
     ) -> None:
         """Keep molecule ``key``'s entries after a failed write only if its state is unchanged.
 
         A writer can fail part way, after it changed the stored state: a reject can store
         its label and then fail on its reject-log row. An undo or a redo written over such
         a state would take it back unseen, so the molecule's entries leave both lists
-        unless its state can be read and still equals ``before``.
+        unless its state can be read and still equals ``before``. A tuple of keys (a bulk
+        entry, #643) drops the entries of each of them.
         """
         if before is not None and _read_or_none(read) == before:
             return
-        self._forget_undo(key)
+        self._forget_undo(*((key,) if isinstance(key, str) else key))
 
-    def _forget_undo(self, key: str) -> None:
-        """Drop molecule ``key``'s entries from both lists (see [`UndoStack.forget`][])."""
-        self._undo.forget(key)
+    def _forget_undo(self, *keys: str) -> None:
+        """Drop the entries of each molecule of ``keys`` from both lists.
+
+        See [`UndoStack.forget`][]. A bulk entry passes every key it holds, so no molecule
+        of it keeps an earlier entry that its stored state no longer supports (#643).
+        """
+        for key in keys:
+            self._undo.forget(key)
         self._sync_undo_actions()
 
     def _sync_undo_actions(self) -> None:
@@ -8090,7 +8418,7 @@ class TetherShell:
             # Something the lists do not hold changed the molecule since (a return-leg
             # import, a bulk reject, a step the store refused): writing this step would
             # take that back unseen, so the molecule's entries leave both lists.
-            self._forget_undo(entry.molecule_key)
+            self._forget_undo(*entry.molecule_keys)
             self._status(
                 f"{verb} unavailable: {entry.description} was changed since by an edit "
                 "that cannot be undone, so its steps are no longer on the lists"
@@ -8104,7 +8432,7 @@ class TetherShell:
             # before it can still be taken. A lost lock has emptied both lists already,
             # and a write that failed part way drops the molecule's entries here.
             self._keep_history_if_unchanged(
-                entry.molecule_key,
+                entry.molecule_keys,
                 entry.before if redo else entry.after,
                 lambda: self._read_entry_state(project, entry),
             )
@@ -8133,6 +8461,8 @@ class TetherShell:
         key = entry.molecule_key
         if entry.kind == CURATION:
             return curation_snapshot(project.path, key)
+        if entry.kind == CURATION_BULK:
+            return tuple((k, curation_snapshot(project.path, k)) for k in entry.keys)
         if entry.kind == CATEGORY:
             return _category_state(stored_rows(project.path, (key,)))
         return _window_state(stored_rows(project.path, (key,)), entry.row)
@@ -8148,7 +8478,20 @@ class TetherShell:
         """
         key = entry.molecule_key
         labeler = self._labeler_kwargs()
-        if entry.kind == CURATION:
+        if entry.kind == CURATION_BULK:
+            # One step for every molecule of a threshold reject (#643), each by new rows.
+            for each, snap in state:
+                project.restore_curation(
+                    each,
+                    snap.label,
+                    pending=snap.pending,
+                    reason=snap.reason,
+                    note=snap.note,
+                    value=snap.value,
+                    restore_note=reason,
+                    **labeler,
+                )
+        elif entry.kind == CURATION:
             snap: CurationSnapshot = state
             project.restore_curation(
                 key,
@@ -8174,7 +8517,14 @@ class TetherShell:
         key = entry.molecule_key
         rows = self._molecule_view.rows_of_key(key)
         try:
-            if entry.kind == CURATION:
+            if entry.kind == CURATION_BULK:
+                view = self._molecule_view
+                for each in entry.keys:
+                    label = curation_snapshot(project.path, each).label
+                    view.update_rows(view.rows_of_key(each), curation=curation_state(label))
+                self._queue_analysis_refresh()
+                self._queue_readiness_refresh()
+            elif entry.kind == CURATION:
                 label = curation_snapshot(project.path, key).label
                 self._molecule_view.update_rows(
                     rows, curation=curation_state(label), disagree=False
@@ -8845,6 +9195,7 @@ class TetherShell:
         message, when no fit can run: no writable project, or a background task running.
         """
         from tether.gui.idealize_project import IdealizeProjectDialog, read_fit_facts
+        from tether.services.ranking_reject import rejected_counts
 
         reason = self._idealize_unavailable()
         project = self._curation_project
@@ -8853,12 +9204,18 @@ class TetherShell:
             return None
         try:
             facts = read_fit_facts(project)
+            rejected = rejected_counts(project, facts.conditions)
         except Exception as exc:  # noqa: BLE001 - keep the GUI alive, report the read failure
             self._status(f"Idealize project unavailable: {exc}")
             return None
         if self._idealize_dialog is not None:
             self._idealize_dialog.dialog.close()
-        dialog = IdealizeProjectDialog(facts, parent=self._window)
+        dialog = IdealizeProjectDialog(
+            facts,
+            exclude_rejected=self._exclude_rejected,
+            rejected=rejected,
+            parent=self._window,
+        )
         self._idealize_dialog = dialog
 
         def accepted() -> None:
@@ -8891,6 +9248,10 @@ class TetherShell:
         if reason is not None:
             self._status(f"Idealize project unavailable: {reason}")
             return False
+        # The Exclude rejected box decides whether the rejected molecules join the fit (#643).
+        fit = dataclasses.replace(
+            fit, include_rejected=not fit.stale_only and not self._exclude_rejected
+        )
         label = METHOD_LABELS.get(fit.method, fit.method)
         what = f"Refitting the stale {fit.method} model" if fit.stale_only else "Idealizing project"
         self._status(f"{what} ({label})…")
@@ -9033,6 +9394,9 @@ class TetherShell:
         if self._idealize_dialog is not None:
             self._idealize_dialog.dialog.close()
             self._idealize_dialog = None
+        if self._threshold_dialog is not None:
+            self._threshold_dialog.dialog.close()
+            self._threshold_dialog = None
         # The correction summary is its own top-level window: it would outlive the shell.
         if self._correction_summary is not None:
             self._correction_summary.close()
