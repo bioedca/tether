@@ -456,6 +456,21 @@ def test_a_missing_package_file_or_a_bad_setting_is_refused(tmp_path: Path, toke
         ZenodoClient("sandbox", opener=object(), attempts=0)
 
 
+def test_a_draft_of_another_site_gets_no_request(tmp_path: Path, token: str) -> None:
+    package = _package(tmp_path)
+    replay = _Replay("unbound-draft", package)
+    client = ZenodoClient("production", opener=replay, sleep=lambda _: None)
+    draft = _draft(package)
+    for call in (
+        lambda: client.upload(draft, package),
+        lambda: client.reconcile(draft, package),
+        lambda: client.set_metadata(draft, {"title": "x"}),
+    ):
+        with pytest.raises(DepositError, match="is a draft on sandbox, and this client sends"):
+            call()
+    assert replay.sent == []
+
+
 def test_a_draft_bound_to_another_manifest_gets_no_request(tmp_path: Path, token: str) -> None:
     package = _package(tmp_path)
     client, replay, _ = _client("resume-after-stop", package)

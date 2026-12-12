@@ -98,7 +98,8 @@ before a release checks the names again.
 sends `manifest.json` if the draft has none, and it refuses a draft whose `manifest.json` has
 another size or MD5. A `Draft` keeps the site, the deposit id and the SHA-256 of the manifest,
 and its `to_dict` gives what a caller keeps (#957, #958). Each later call checks that the
-package still has that manifest.
+package still has that manifest. It refuses a draft of another site before any request,
+because the same id names another deposit there.
 
 ### The checksum of each file
 

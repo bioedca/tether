@@ -477,9 +477,18 @@ class ZenodoClient:
 
     def set_metadata(self, draft: Draft, metadata: Mapping[str, Any]) -> None:
         """Set the metadata of the draft (#955) to ``metadata``, the deposit metadata record."""
+        self._same_site(draft)
         self._send(
             "PUT", f"{_DEPOSITIONS}/{draft.deposit_id}", payload={"metadata": dict(metadata)}
         )
+
+    def _same_site(self, draft: Draft) -> None:
+        """Refuse a draft of another site before any request: its id names another deposit."""
+        if draft.site != self.site:
+            raise DepositError(
+                f"Deposit {draft.deposit_id} is a draft on {draft.site}, and this client sends "
+                f"to {self.site}. Use a client of {draft.site}."
+            )
 
     # -- files ----------------------------------------------------------------------------
 
@@ -541,6 +550,7 @@ class ZenodoClient:
         cancel: CancelToken | None = None,
     ) -> Reconciliation:
         """Compare the files of the draft with the files of ``package``. Nothing is changed."""
+        self._same_site(draft)
         files = _package_files(Path(package))
         _bound(draft, files)
         return self._compare(draft.deposit_id, files, cancel)[0]
@@ -565,9 +575,11 @@ class ZenodoClient:
         Raises
         ------
         DepositError
-            If a file cannot be sent after ``attempts`` tries, Zenodo refuses a request, or
-            a file of the package is not the one its manifest gives. The draft is kept.
+            If the draft is on another site, a file cannot be sent after ``attempts`` tries,
+            Zenodo refuses a request, or a file of the package is not the one its manifest
+            gives. The draft is kept.
         """
+        self._same_site(draft)
         files = _package_files(Path(package))
         _bound(draft, files)
         self._editable(self._deposition(draft.deposit_id))
