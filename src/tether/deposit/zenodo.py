@@ -120,10 +120,12 @@ class _Transient(DepositError):
     """A request failed on the network or with a transient code after each of its tries.
 
     ``wait`` is the number of seconds that Zenodo's ``Retry-After`` asked for, or ``None``.
+    ``failure`` is the last failure alone, with no advice.
     """
 
-    def __init__(self, message: str, *, wait: float | None = None) -> None:
+    def __init__(self, message: str, *, wait: float | None = None, failure: str = "") -> None:
         self.wait = wait
+        self.failure = failure
         super().__init__(message)
 
 
@@ -271,22 +273,24 @@ def _default_opener() -> urllib.request.OpenerDirector:
     return urllib.request.build_opener(_NoRedirect())
 
 
-def _sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        while block := handle.read(_CHUNK):
-            digest.update(block)
-    return digest.hexdigest()
-
-
 def _package_files(package: Path) -> list[_Local]:
     """List the files of ``package`` in the order the client sends them.
 
     ``manifest.json`` is first, then the entries of the manifest in path order, then
     ``README.txt``. Each name in the draft is the path of the file in the package.
     """
+    path = package / MANIFEST_NAME
+    try:
+        snapshot = path.read_bytes()
+    except OSError as exc:
+        raise DepositError(f"{MANIFEST_NAME} of the package cannot be read: {exc}") from exc
     manifest = read_manifest(package)
-    files = [_Local(MANIFEST_NAME, package / MANIFEST_NAME, 0, "")]
+    if path.read_bytes() != snapshot:
+        raise DepositError(f"{MANIFEST_NAME} changed while it was read. Write the package again.")
+    # The SHA-256 of these bytes binds the draft, and the upload checks the bytes it sends
+    # against it, so the manifest that is read, bound and sent is one and the same.
+    digest = hashlib.sha256(snapshot).hexdigest()
+    files = [_Local(MANIFEST_NAME, path, len(snapshot), digest)]
     files += [
         _Local(e.path, package.joinpath(*e.path.split("/")), e.size, e.sha256)
         for e in sorted(manifest.entries, key=lambda e: e.path)
@@ -379,12 +383,15 @@ class ZenodoClient:
         size: int = 0,
         ok: Sequence[int] = (200,),
         attempts: int | None = None,
+        decode: bool = True,
     ) -> Any:
         """Send one request, again on a transient failure, and return the JSON answer.
 
         ``body`` makes a new iterator of the bytes to send for each attempt, of ``size``
         bytes. A code that is not in ``ok`` and is not transient raises at once.
-        ``attempts`` overrides the client's number of tries for this request.
+        ``attempts`` overrides the client's number of tries for this request. With
+        ``decode`` false, the code alone counts and the body of an accepted answer is not
+        read as JSON.
         """
         tries = self._attempts if attempts is None else attempts
         url = self._url(url_or_path)
@@ -417,7 +424,7 @@ class ZenodoClient:
                 last = f"{type(exc).__name__}: {exc}"
             _log.info("%s %s -> %s (attempt %d)", method, url, status or last, attempt)
             if status in ok:
-                return _json(text, method, url) if text else None
+                return _json(text, method, url) if text and decode else None
             if status:
                 last = _describe(status, text)
                 if status not in _TRANSIENT:
@@ -428,6 +435,7 @@ class ZenodoClient:
             f"{method} {url} failed {tries} time(s); the last failure: {last}. "
             "The draft is kept: reconcile it and upload again.",
             wait=asked,
+            failure=last,
         )
 
     # -- drafts ---------------------------------------------------------------------------
@@ -452,10 +460,19 @@ class ZenodoClient:
     def create_draft(self, package: str | os.PathLike[str]) -> Draft:
         """Make a new draft and bind it to ``package``: send its ``manifest.json`` first."""
         files = _package_files(Path(package))
-        found = self._send("POST", _DEPOSITIONS, payload={}, ok=(201,))
+        # Sent one time: Zenodo takes no key that makes a second request return the same
+        # draft, so a request sent again after a lost answer can make a second draft.
+        try:
+            found = self._send("POST", _DEPOSITIONS, payload={}, ok=(201,), attempts=1)
+        except _Transient as exc:
+            raise DepositError(
+                f"The request to make a draft on {self.site} failed ({exc.failure}). Zenodo "
+                "can have made the draft all the same: look at the drafts of the account "
+                "before you make another, and continue a draft that is there with open_draft."
+            ) from exc
         if not isinstance(found, dict) or not isinstance(found.get("id"), int):
             raise DepositError("Zenodo made a draft but gave no deposit id")
-        draft = Draft(self.site, found["id"], self._editable(found), _sha256(files[0].path))
+        draft = Draft(self.site, found["id"], self._editable(found), files[0].sha256)
         try:
             self._put(draft, files[0], None, None)
         except DepositError as exc:
@@ -509,7 +526,7 @@ class ZenodoClient:
     def _local_md5(self, local: _Local, cancel: CancelToken | None) -> str:
         """Return the MD5 of a file of the package; check its SHA-256 in the same read."""
         stat = local.path.stat()
-        key = (str(local.path), stat.st_size, stat.st_mtime_ns)
+        key = (str(local.path), stat.st_size, stat.st_mtime_ns, local.sha256)
         if key not in self._md5:
             md5, sha = hashlib.md5(usedforsecurity=False), hashlib.sha256()
             with local.path.open("rb") as handle:
@@ -584,10 +601,16 @@ class ZenodoClient:
         _bound(draft, files)
         self._editable(self._deposition(draft.deposit_id))
         state, remote = self._compare(draft.deposit_id, files, cancel)
+        if MANIFEST_NAME not in state.complete:
+            # The draft no longer holds the manifest that it is bound to: another package
+            # or person changed it. Its files are not replaced; open_draft refuses it too.
+            raise DepositError(_other_package(draft.deposit_id))
         pending = set(state.incomplete) | set(state.missing)
         todo = [f for f in files if f.key in pending]
         total, sent = sum(f.size for f in todo), 0
         for local in todo:
+            if cancel is not None:
+                cancel.raise_if_cancelled()
             if local.key in remote:
                 self._delete(draft, remote[local.key])
             base = sent
@@ -645,9 +668,16 @@ class ZenodoClient:
             except _Transient as exc:
                 if attempt == self._attempts:
                     raise
-                _log.info("%s was not sent (%s); it is sent again from its start", local.key, exc)
                 self._sleep(float(2 ** (attempt - 1)) if exc.wait is None else exc.wait)
-                self._drop(draft, local.key)
+                if cancel is not None:
+                    cancel.raise_if_cancelled()
+                copy = self._remote(draft.deposit_id).get(local.key)
+                if copy is not None and _whole(local, read, copy.size, copy.md5):
+                    _log.info("%s: the answer was lost, but Zenodo holds the whole file", local.key)
+                    return
+                _log.info("%s was not sent (%s); it is sent again from its start", local.key, exc)
+                if copy is not None:
+                    self._delete(draft, copy)
                 continue
             if read.get("size") != str(local.size):
                 raise DepositError(f"{local.key} changed while it was sent")
@@ -659,6 +689,8 @@ class ZenodoClient:
             if size == local.size and md5 == read["md5"]:
                 return
             _log.info("%s: Zenodo's copy differs; it is sent again", local.key)
+            if cancel is not None:
+                cancel.raise_if_cancelled()
             self._drop(draft, local.key)
             if attempt < self._attempts:
                 self._sleep(float(2 ** (attempt - 1)))
@@ -676,13 +708,20 @@ class ZenodoClient:
         is bound to ``package`` and holds each of its files complete and no other file. It
         then reads the record again.
 
+        The deposit API takes no condition with the publish request, so Zenodo publishes the
+        draft as it is when the request arrives. The check holds only if nothing else
+        changes the draft between the check and the request: one upload or publication of a
+        draft at a time, and no change of it on the Zenodo website meanwhile (ADR-0169).
+
         Raises
         ------
         DepositError
-            If the draft is not whole, is bound to another package or is published.
-            Nothing is published then.
+            If the draft is not whole, is bound to another package or is published, or if
+            Zenodo refuses the request. Nothing is published then.
         NotPublished
-            If Zenodo does not show the record as published after the request.
+            If Zenodo does not show the record as published after the request, also when
+            the answer to the request was lost. The record can still become published:
+            read it again later with ``read_publication`` before anything else.
         """
         draft = self._draft(deposit_id, package, bind=False)
         state = self.reconcile(draft, package)
@@ -701,6 +740,7 @@ class ZenodoClient:
                 f"{_DEPOSITIONS}/{draft.deposit_id}/actions/publish",
                 ok=(200, 201, 202),
                 attempts=1,
+                decode=False,
             )
         except _Transient as exc:
             refused = exc
@@ -710,14 +750,14 @@ class ZenodoClient:
                 return self.read_publication(draft.deposit_id, draft.manifest_sha256)
             except DepositError as exc:
                 last = exc
-                if refused is not None:
-                    break
                 if read < _PUBLISH_READS:
                     self._sleep(float(2 ** (read - 1)))
         if refused is not None:
-            raise DepositError(
-                f"The request to publish deposit {deposit_id} failed ({refused}), and Zenodo "
-                "does not show the record as published. The draft is kept."
+            raise NotPublished(
+                f"The answer to the request to publish deposit {deposit_id} was lost "
+                f"({refused.failure}), and Zenodo did not show the record as published in "
+                f"{_PUBLISH_READS} reads. Zenodo can still publish it: read the record again "
+                "later with read_publication, and do not publish it again before that."
             ) from refused
         raise NotPublished(
             f"Tether asked Zenodo to publish deposit {deposit_id}, but it could not confirm "
@@ -728,7 +768,7 @@ class ZenodoClient:
         """Return the draft ``deposit_id`` of ``package``; ``bind`` sends a missing manifest."""
         files = _package_files(Path(package))
         found = self._deposition(deposit_id)
-        draft = Draft(self.site, int(deposit_id), self._editable(found), _sha256(files[0].path))
+        draft = Draft(self.site, int(deposit_id), self._editable(found), files[0].sha256)
         remote = self._remote(draft.deposit_id).get(MANIFEST_NAME)
         if remote is None and bind:
             self._put(draft, files[0], None, None)
@@ -737,11 +777,7 @@ class ZenodoClient:
             or remote.size != files[0].size
             or remote.md5 != self._local_md5(files[0], None)
         ):
-            raise DepositError(
-                f"Deposit {deposit_id} holds another package: its {MANIFEST_NAME} is missing "
-                "or is not the one of this package. If the first upload of that file stopped, "
-                "delete it in the draft on Zenodo and open the draft again."
-            )
+            raise DepositError(_other_package(deposit_id))
         return draft
 
     def read_publication(self, deposit_id: int, manifest_sha256: str = "") -> Publication:
@@ -773,8 +809,23 @@ class ZenodoClient:
         )
 
 
+def _other_package(deposit_id: int) -> str:
+    return (
+        f"Deposit {deposit_id} holds another package: its {MANIFEST_NAME} is missing or is not "
+        "the one of this package. If the first upload of that file stopped, delete it in the "
+        "draft on Zenodo and open the draft again."
+    )
+
+
+def _whole(local: _Local, read: Mapping[str, str], size: int, md5: str) -> bool:
+    """Whether a copy of ``size`` and ``md5`` is the whole file that was read and sent."""
+    if read.get("size") != str(local.size) or read.get("sha256") != local.sha256:
+        return False
+    return size == local.size and md5 == read.get("md5")
+
+
 def _bound(draft: Draft, files: Sequence[_Local]) -> None:
-    if _sha256(files[0].path) != draft.manifest_sha256:
+    if files[0].sha256 != draft.manifest_sha256:
         raise DepositError(
             f"The {MANIFEST_NAME} of the package is not the one that deposit "
             f"{draft.deposit_id} is bound to."

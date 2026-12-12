@@ -396,6 +396,10 @@ def test_a_cancel_stops_the_upload_and_keeps_the_draft(tmp_path: Path, token: st
         client.upload(draft, package, cancel=cancel, progress=stop_after_first_file)
 
     _never_publishes_or_deletes_a_draft(replay)
+    # The cancel came with the last block of the movie: the projects file is not touched.
+    assert replay.sent[-1][0] == "PUT"
+    assert _puts(replay) == ["movies/abcdefabcdef/run%2001.tif"]
+    assert [m for m, _ in replay.sent].count("DELETE") == 1
 
 
 def test_a_changed_package_file_is_refused(tmp_path: Path, token: str) -> None:
@@ -424,15 +428,93 @@ def test_a_draft_whose_manifest_is_not_sent_is_named(tmp_path: Path, token: str)
     assert not replay.exchanges
 
 
-def test_a_lost_publish_request_that_did_not_publish_keeps_the_draft(
+def test_a_lost_publish_answer_with_no_record_is_not_confirmed(tmp_path: Path, token: str) -> None:
+    package = _package(tmp_path)
+    client, replay, waits = _client("publish-request-lost-not-published", package)
+    with pytest.raises(NotPublished, match="was lost .* Zenodo can still publish it"):
+        client.publish(_DEPOSIT, package)
+    assert waits == [1.0, 2.0, 4.0, 8.0]
+    assert sum(u.endswith("/actions/publish") for _, u in replay.sent) == 1
+    assert not replay.exchanges
+
+
+def test_a_lost_publish_answer_reads_until_the_record_is_published(
     tmp_path: Path, token: str
 ) -> None:
     package = _package(tmp_path)
-    client, replay, waits = _client("publish-request-lost-not-published", package)
-    with pytest.raises(DepositError, match="does not show the record as published. The draft"):
-        client.publish(_DEPOSIT, package)
-    assert waits == []
+    client, replay, waits = _client("publish-request-lost-published-later", package)
+    record = client.publish(_DEPOSIT, package)
+    assert record.doi == "10.5072/zenodo.1021"
+    assert waits == [1.0]
     assert sum(u.endswith("/actions/publish") for _, u in replay.sent) == 1
+    assert not replay.exchanges
+
+
+def test_an_accepted_publish_answer_that_is_not_json_is_checked(tmp_path: Path, token: str) -> None:
+    package = _package(tmp_path)
+    client, replay, _ = _client("publish-accepted-text", package)
+    assert client.publish(_DEPOSIT, package).doi == "10.5072/zenodo.1021"
+    assert not replay.exchanges
+
+
+def test_a_lost_answer_to_the_draft_request_is_not_sent_again(tmp_path: Path, token: str) -> None:
+    package = _package(tmp_path)
+    client, replay, waits = _client("create-answer-lost", package)
+    with pytest.raises(DepositError, match="look at the drafts of the account"):
+        client.create_draft(package)
+    assert replay.sent == [("POST", "https://sandbox.zenodo.org/api/deposit/depositions")]
+    assert waits == []
+
+
+def test_the_manifest_that_is_sent_is_the_one_that_binds(tmp_path: Path, token: str) -> None:
+    package = _package(tmp_path)
+    manifest = package / "manifest.json"
+    client, replay, _ = _client("manifest-changed-before-sent", package)
+    recorded = replay.open
+
+    def change_then_answer(request: object, timeout: float) -> object:
+        if not replay.sent:  # the draft request: the manifest changes before it is sent
+            changed = manifest.read_bytes().replace(b"05:00:00", b"05:00:01", 1)
+            assert len(changed) == manifest.stat().st_size
+            manifest.write_bytes(changed)
+        return recorded(request, timeout)
+
+    replay.open = change_then_answer  # type: ignore[method-assign]
+    with pytest.raises(DepositError, match="manifest.json is not the file that the manifest"):
+        client.create_draft(package)
+    assert not replay.exchanges
+
+
+def test_a_new_manifest_is_checked_again_for_an_unchanged_file(tmp_path: Path, token: str) -> None:
+    package = _package(tmp_path)
+    client, replay, _ = _client("checked-twice", package)
+    assert client.reconcile(_draft(package), package).whole
+    manifest = package / "manifest.json"
+    text = manifest.read_text(encoding="utf-8")
+    sha = hashlib.sha256((package / "maps/fedcbafedcba/pair.tmap").read_bytes()).hexdigest()
+    manifest.write_text(text.replace(sha, "f" * 64), encoding="utf-8")
+    with pytest.raises(DepositError, match="pair.tmap is not the file that the manifest gives"):
+        client.reconcile(_draft(package), package)
+    assert not replay.exchanges
+
+
+def test_an_upload_keeps_a_draft_whose_manifest_changed(tmp_path: Path, token: str) -> None:
+    package = _package(tmp_path)
+    client, replay, _ = _client("manifest-changed-in-draft", package)
+    with pytest.raises(DepositError, match="holds another package"):
+        client.upload(_draft(package), package)
+    assert [m for m, _ in replay.sent] == ["GET", "GET"]
+    assert not replay.exchanges
+
+
+def test_a_lost_upload_answer_keeps_the_whole_copy(tmp_path: Path, token: str) -> None:
+    package = _package(tmp_path)
+    client, replay, waits = _client("put-answer-lost-file-complete", package)
+    state = client.upload(_draft(package), package)
+    assert state.whole
+    assert waits == [1.0]
+    assert _puts(replay).count("maps/fedcbafedcba/pair.tmap") == 1
+    assert not any(m == "DELETE" for m, _ in replay.sent)
     assert not replay.exchanges
 
 

@@ -99,7 +99,10 @@ sends `manifest.json` if the draft has none, and it refuses a draft whose `manif
 another size or MD5. A `Draft` keeps the site, the deposit id and the SHA-256 of the manifest,
 and its `to_dict` gives what a caller keeps (#957, #958). Each later call checks that the
 package still has that manifest. It refuses a draft of another site before any request,
-because the same id names another deposit there.
+because the same id names another deposit there. The SHA-256 that binds the draft comes from the
+same bytes of `manifest.json` that the client parses and sends, and the upload checks the bytes
+that it sends against it. `upload` stops before it changes a file when the draft no longer holds
+that manifest, as `open_draft` does: another package or person changed the draft.
 
 ### The checksum of each file
 
@@ -119,10 +122,15 @@ kept: the client deletes only a copy that it can name as a file of the package.
 
 A request is sent again after a network failure or a transient answer (408, 429 and 5xx), up to
 `attempts` times (3 by default). The wait is the `Retry-After` of the answer, at most 60 seconds,
-or 1, 2, 4 ... seconds. A file is sent again after a failure only when its earlier copy, if any,
-is deleted. Any other answer stops at once with Zenodo's message. These numbers are not
-scientific tunables, so they have no row in PRD §11.2. A cancel stops between the blocks of a
-file, and the draft stays as it is.
+or 1, 2, 4 ... seconds. Two requests are sent one time only, because Zenodo takes no key that
+makes a second one harmless: the request that makes a draft, and the publish request. If the
+answer to the first is lost, the error tells the user to look at the drafts of the account
+before making another. After a lost answer to the upload of a file, the client lists the draft:
+it keeps a copy that has the size and MD5 of the whole file that it sent, and it deletes any
+other copy before it sends the file again from its start. Any other answer stops at once with
+Zenodo's message. These numbers are not scientific tunables, so they have no row in PRD §11.2. A
+cancel stops between the blocks of a file and before each deletion or upload of a file, and the
+draft stays as it is.
 
 ### Publication
 
@@ -131,9 +139,17 @@ the package. It publishes only when the draft is bound to the package and holds 
 package complete and no other file. The publish request is sent one time. The client then reads
 the record, up to five times, until Zenodo shows it as submitted, in state `done` and with a DOI.
 If it does not, `publish` raises `NotPublished`, and `read_publication` can read it again later.
-If the publish request fails, the client reads the record one time and returns it only if Zenodo
-published it. The result gives the DOI, the concept DOI, the record id and URL, the version text
-and the SHA-256 of the manifest, which #957 saves.
+The client does not read the body of the answer to the publish request, only its code. If that
+answer is lost, the client reads the record in the same way, and `NotPublished` says that Zenodo
+can still publish it. A refusal of the request (any code that is not transient) raises
+`DepositError`, and the draft is kept. The result gives the DOI, the concept DOI, the record id
+and URL, the version text and the SHA-256 of the manifest, which #957 saves.
+
+The check has a limit. The deposit API takes no condition with the publish request, and it has no
+lock, so Zenodo publishes the draft as it is when the request arrives. The check holds only if
+nothing else changes the draft between the check and the request. So Tether runs one upload or
+publication of a draft at a time (#958 runs it as one job), and the user does not change the
+draft on the Zenodo website meanwhile. The docstring of `publish` states this limit.
 
 ### The token
 
