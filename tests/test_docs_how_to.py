@@ -238,6 +238,7 @@ CURATION_KEYS = {
     "Left arrow": ("Key_Left", "prev"),
     "Up arrow": ("Key_Up", "prev"),
     "U": ("Key_U", "next_undecided"),
+    "F": ("Key_F", "find_similar"),
     "G": ("Key_G", "grid"),
     "R": ("Key_R", "reset_window"),
     "P": ("Key_P", "photobleach"),
@@ -269,6 +270,7 @@ BOLD_NOT_FROM_THE_PROGRAM = {
     "frame cursor": "a term the page defines",
     "Uncurated": "the name of a curation state in prose (glossary: curation label)",
     "OK": "Qt's standard dialog button (QDialogButtonBox.Ok), not a Tether string",
+    "Yes": "Qt's standard dialog button (QMessageBox.Yes), not a Tether string",
 }
 
 #: Code spans that are not the program's text, with the reason.

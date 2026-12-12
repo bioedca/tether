@@ -183,6 +183,50 @@ dock says so.
 The ranker needs the feature values of the project, and at least one accept and one reject.
 When it cannot fit, the list stays in file order, and the status bar and the dock say why.
 
+### Find the traces like the selected one
+
+When you find one example of a behavior, you can ask for the molecules that are like it.
+Select the molecule and press **F**. Or select **Curation → Find similar traces**.
+
+The **Similar traces** dock lists the molecules of the same movie, the nearest first. Each row
+gives the name of the molecule, its distance, its state and its category.
+
+The distance uses the feature values that the **Ranker** dock shows. Tether scales each feature
+to the same spread. Thus a feature with large values does not decide the order alone. The
+header names the features that the distance uses. A feature with one value for all the
+molecules adds nothing, and the header says so.
+
+A molecule with an undefined feature value has no distance. The dock does not list it, and the
+header gives the count of such molecules.
+
+The box at the top of the dock sets where Tether searches. Select
+**This condition in this project** to search all the movies of the molecule's condition. Select
+**This movie** to search the movie again.
+
+The dock is a list of its own. It does not change the order of the curation list.
+
+1. Click a row of the dock. The curation list selects that molecule, and the trace panel shows
+   its trace.
+2. Use the curation keys on it as usual, for example **Space** to accept it.
+3. Click **Back to the list**. The curation list selects the molecule that you left, with the
+   filter that it had.
+
+**Close** closes the dock and also gives the list its place back.
+
+To give one category to several molecules of the dock:
+
+1. Select the rows. Hold Ctrl (Cmd on macOS) and click, or hold Shift and click.
+2. Select the category in the box below the rows.
+3. Click **Assign to selected…**.
+4. Tether asks a question that states the count, for example
+   `Assign category bound to 3 molecules?`. Click **Yes**.
+
+Each molecule gets its own entry in the edit log of the project, and its own step for
+**Edit → Undo**. The dock does not accept or reject several molecules at once.
+
+The search needs the feature values of the project. When they are missing, the dock and the
+status bar say why there is no result.
+
 <a id="go-between-a-trace-and-its-movie-spot"></a>
 
 ### Go from a trace to its spot
