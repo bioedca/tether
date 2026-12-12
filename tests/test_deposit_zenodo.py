@@ -622,6 +622,19 @@ def test_the_token_comes_from_its_variable_only(monkeypatch: pytest.MonkeyPatch)
         ZenodoClient("zenodo.org", opener=object())
 
 
+@pytest.mark.parametrize("bad", ["\n", "\r\n", " ", "\t", "\x07", "\u00e9"])
+def test_a_token_with_a_line_break_or_a_space_is_refused_unread(
+    monkeypatch: pytest.MonkeyPatch, bad: str
+) -> None:
+    """A header with a line break makes http.client name the whole value in its error."""
+    head, tail = "tether-test-value", "953-second-half"
+    monkeypatch.setenv(TOKEN_VARIABLE, f"{head}{bad}{tail}")
+    with pytest.raises(TokenMissing, match=TOKEN_VARIABLE) as caught:
+        ZenodoClient("sandbox", opener=object())
+    text = str(caught.value)
+    assert head not in text and tail not in text
+
+
 def test_the_default_opener_follows_no_redirect() -> None:
     opener = zenodo._default_opener()
     handlers = [h for h in opener.handlers if isinstance(h, urllib.request.HTTPRedirectHandler)]

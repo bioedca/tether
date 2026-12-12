@@ -154,7 +154,9 @@ draft on the Zenodo website meanwhile. The docstring of `publish` states this li
 ### The token
 
 The client reads the token from `ZENODO_TOKEN` only, and the error names the variable when it is
-not set. #954 adds the credential store. The token goes only in the `Authorization` header, never
+not set. It refuses a value with a space, a line break, a control character or a character that is
+not ASCII before it sends a request, because the HTTP library puts the whole header, with the
+token, in the error for such a value. #954 adds the credential store. The token goes only in the `Authorization` header, never
 in a URL. Each request goes only to the host of the selected site: a link in an answer to another
 host is refused, and the client follows no redirect, so the header cannot reach another host. The
 text form of the client and of each result holds no token. A log line gives the method, the URL

@@ -109,7 +109,7 @@ class DepositError(RuntimeError):
 
 
 class TokenMissing(DepositError):  # noqa: N818 - the name says what is wrong
-    """The variable [`TOKEN_VARIABLE`][] is not set."""
+    """The variable [`TOKEN_VARIABLE`][] is not set or does not hold a usable token."""
 
 
 class NotPublished(DepositError):  # noqa: N818 - the name says what is wrong
@@ -152,13 +152,22 @@ def read_token() -> str:
     Raises
     ------
     TokenMissing
-        If the variable is not set or is empty. The message names the variable.
+        If the variable is not set or is empty, or if it holds a character that a token
+        does not hold: a space, a line break, a control character or a character that is
+        not ASCII. Such a character can make the HTTP library put the whole header, with
+        the token, in its error. The message names the variable and never holds the value.
     """
     value = os.environ.get(TOKEN_VARIABLE, "").strip()
     if not value:
         raise TokenMissing(
             f"No Zenodo token: set the variable {TOKEN_VARIABLE} to a personal access token "
             "of your Zenodo account, with the scopes deposit:write and deposit:actions."
+        )
+    if not all("!" <= char <= "~" for char in value):
+        raise TokenMissing(
+            f"The variable {TOKEN_VARIABLE} holds a character that a Zenodo token does not "
+            "hold (a space, a line break, a control character or a character that is not "
+            "ASCII). Copy the token again and set the variable to the token only."
         )
     return value
 
@@ -324,7 +333,7 @@ class ZenodoClient:
     Raises
     ------
     TokenMissing
-        If [`TOKEN_VARIABLE`][] is not set.
+        If [`TOKEN_VARIABLE`][] is not set or does not hold a usable token.
     ValueError
         If ``site`` is not a key of [`SITES`][].
     """
