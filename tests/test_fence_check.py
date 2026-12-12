@@ -68,6 +68,15 @@ def test_an_overlapping_fence_fails_even_on_a_path_that_does_not_exist_yet() -> 
     ]
 
 
+def test_three_charters_are_checked_in_every_pair() -> None:
+    """Up to three sprints run at once (#1900), so the first and the third are a pair as well."""
+    third = charter(1802, ["tests/test_gui_theme.py", ".github/workflows/ci.yml"], "#1901")
+    assert fc.overlaps([GUI, IMPORT, third]) == [
+        "#1800 and #1802: fence globs `tests/test_gui_*.py` and `tests/test_gui_theme.py` "
+        "can match the same path"
+    ]
+
+
 def test_an_issue_two_charters_list_is_an_overlap() -> None:
     other = charter(1802, ["docs/how-to/**"], "#1656 and #1700")
     assert fc.overlaps([GUI, other]) == ["#1800 and #1802: both list #1656"]
