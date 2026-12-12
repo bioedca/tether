@@ -65,7 +65,7 @@ import h5py
 
 with h5py.File("experiment.tether", "r") as f:
     assert f.attrs["format"] == "tether-project"
-    print(int(f.attrs["schema_version"]))          # 5
+    print(int(f.attrs["schema_version"]))          # 6
     mols = f["/molecules/table"][:]                # a structured (compound) array
     print(mols["molecule_key"][0].decode("utf-8")) # vlen UTF-8 reads back as bytes
 ```
@@ -122,8 +122,8 @@ If you write your own reader:
 > that you do not know, because a later Tether release can add them without a `schema_version`
 > bump.
 
-You can rely on the **frozen skeleton** above for as long as `schema_version` stays `5`. The group
-paths, the field names, dtypes and order of the seven tables, and the three root attributes stay
+You can rely on the **frozen skeleton** above for as long as `schema_version` stays `6`. The group
+paths, the field names, dtypes and order of the eight tables, and the three root attributes stay
 unchanged. `app_version` is the exception: it is present only in a file whose writer stamped it
 (see the root group section below). That is exactly the set that `schema-guard` enforces against
 the writer.
@@ -147,7 +147,7 @@ change without a change to the store's `schema_version`.
 Pin your reader to the writer module named in each section, and treat a missing or unfamiliar
 payload as normal.
 
-`schema_version` is now **`5`** (`SCHEMA_VERSION`, `src/tether/io/schema.py`).
+`schema_version` is now **`6`** (`SCHEMA_VERSION`, `src/tether/io/schema.py`).
 Version 2 added the `/generations` table ([ADR-0136](../adr/0136-a-new-extraction-of-a-movie-is-a-new-trace-generation.md)),
 version 3 the `/sources` table ([ADR-0140](../adr/0140-a-source-registry-records-each-source-file-and-what-was-derived-from-it.md)),
 and version 4 the `/calibration_windows` table ([ADR-0156](../adr/0156-a-trace-s-calibration-window-is-stored-apart-from-its-analysis-window.md)).
@@ -158,10 +158,14 @@ Version 5 adds no table ([ADR-0167](../adr/0167-schema-version-5-marks-the-recor
 `frame_steps` or `channel_recipes` (see `/settings` below). A re-extraction uses these records
 again. An older Tether would drop them, so version 5 makes it refuse the store.
 
+Version 6 adds the `/deposits` table, the deposit records of the project on Zenodo
+([ADR-0166](../adr/0166-a-package-is-a-folder-of-copied-files-and-one-manifest-of-their-paths-checksums-and-links.md)).
+A store stamped `5` or lower has no `/deposits` table and no deposit.
+
 Each is still a complete project, and it reads as one source record for each movie. A store
 stamped `1` also reads as generation 1 of each of its movies. The first write that adds a
-table also adds every other table of version 5 and stamps the store `5`. A write that records
-`frame_steps` or `channel_recipes` stamps it `5` too. Each command of Tether writes on a staged
+table also adds every other table of version 6 and stamps the store `6`. A write that records
+`frame_steps` or `channel_recipes` stamps it `6` too. Each command of Tether writes on a staged
 copy. Its publish keeps the file as it was beside it, as `<stem>.v<n>-backup.tether` (`n` is the
 version it had).
 
@@ -182,8 +186,8 @@ Two properties are worth knowing before you build on the format:
 
 ## A freshly created project is nearly empty
 
-`tether.io.schema.create_project(path)` writes the whole skeleton and nothing else: 13 top-level
-groups, six **zero-row** compound tables and three root attributes. Everything else on this page
+`tether.io.schema.create_project(path)` writes the whole skeleton and nothing else: 15 top-level
+groups, eight **zero-row** compound tables and three root attributes. Everything else on this page
 is *data* that a specific pipeline stage writes later. Do not treat the *size* of the file as a
 format property. The same skeleton measures 12,950 bytes under HDF5 2.0.0 and 13,164 bytes under
 1.14.x. Only the structure is fixed.
@@ -196,7 +200,7 @@ Tether rejects a file that is missing one as not a project. Do not assume that a
 
 | Path | In a fresh store | First written by |
 |---|---|---|
-| `/movies/table`, `/molecules/table`, `/conditions/table`, `/labels/table`, `/generations/table`, `/sources/table`, `/calibration_windows/table` | yes, 0 rows | `create_project` (`src/tether/io/schema.py`) |
+| `/movies/table`, `/molecules/table`, `/conditions/table`, `/labels/table`, `/generations/table`, `/sources/table`, `/calibration_windows/table`, `/deposits/table` | yes, 0 rows | `create_project` (`src/tether/io/schema.py`) |
 | `/calibration`, `/traces`, `/patches`, `/idealization`, `/settings`, `/features`, `/models` | yes, empty groups | `create_project` |
 | `/calibration/<calibration_id>/…` | no | `write_calibration` (`src/tether/imaging/calibrate.py`) |
 | `/movies` and `/molecules` rows, `/movies/layouts/<movie_id>`, `/traces/*`, `/patches/*`, `/settings/extraction`, `/generations` rows | no rows / absent | `write_extraction` (`src/tether/imaging/extract.py`) |
@@ -214,6 +218,7 @@ Tether rejects a file that is missing one as not a project. Do not assume that a
 | `/settings/jobs`, `/settings/recorded_inputs`, `/settings/stale_marks` | absent | `submit_job` / `record_inputs` / `set_stale_marks` (`src/tether/project/jobs.py`) |
 | `/sources` rows | 0 rows | `register_source` / `relink_source` (`src/tether/project/sources.py`) and the checksum job (`src/tether/services/sources.py`) |
 | `/calibration_windows` rows | 0 rows | `set_calibration_window` / `reset_calibration_window` (`src/tether/project/calibration_windows.py`) |
+| `/deposits` rows | 0 rows | `record_draft` / `record_publication` (`src/tether/project/deposits.py`) |
 | `/settings/correction_transitions` | absent | `send_event` (`src/tether/project/correction_states.py`) |
 | `/settings/gamma_contributors`, `/settings/gamma_contributor_decisions` | absent | `compute_gamma` (`src/tether/project/gamma.py`) / `set_gamma_contributor` (`src/tether/project/gamma_contributors.py`) |
 | `/settings/approvals` | absent | `record_approval` (`src/tether/project/approvals.py`), which `tether approve` and a recipe policy call |
@@ -287,7 +292,7 @@ third **by default, but the third is optional** (see below):
 | Field | Type | Shape | Unit | Empty value | Meaning |
 |---|---|---|---|---|---|
 | `format` | `str` | scalar | — | — | `tether-project` (`FORMAT_TAG`). Frozen: the name, the type **and the value**. |
-| `schema_version` | `int` | scalar | — | — | `5` (`SCHEMA_VERSION`). Frozen: the name, the type **and the value**, and the value never goes down. |
+| `schema_version` | `int` | scalar | — | — | `6` (`SCHEMA_VERSION`). Frozen: the name, the type **and the value**, and the value never goes down. |
 | `app_version` | `str` | scalar | — | absent | The writing Tether version, such as `0.8.1.dev16+g…`. Frozen: the name and the type only. |
 
 `app_version` is provenance, not structure. What is frozen is the **writer's** declaration, not
@@ -962,6 +967,49 @@ evidence table do not change.
 An edit of a calibration window is *calibration evidence changes*. It is refused in CALIBRATION_APPROVED, where the evidence is frozen. In CORRECTED_REVIEW or
 ANALYSIS_READY it makes the calibration stale (CALIBRATION_STALE). When the project has a γ pass,
 the same write computes it again with the parameters stamped in `/settings/gamma`.
+
+## `/deposits` — the deposit records
+
+Group holding `/deposits/table` (`DEPOSITS_DTYPE`, 14 fields), new in `schema_version` 6
+([ADR-0166](../adr/0166-a-package-is-a-folder-of-copied-files-and-one-manifest-of-their-paths-checksums-and-links.md)).
+It has one row for each deposit of the project on Zenodo, found by its `site` and its
+`deposit_id`. The module is `src/tether/project/deposits.py` (`read_deposits`, `find_deposit`,
+`record_draft`, `record_publication`), and `tether status` lists the rows.
+
+A **draft** row is written when the Zenodo client makes or opens the draft. It holds the deposit
+id, so a later run continues that draft. It also holds the SHA-256 of the `manifest.json` that the
+draft is bound to, and it has no DOI.
+
+When Tether reads the record as published, the row becomes **published**. It gets the DOI and the
+citation values that the record published, and it never changes again. A new version of a Zenodo
+record has a new deposit id and a new row. The rows of the earlier versions stay. A row of the
+`sandbox` site is a test and never a publication: a sandbox DOI does not resolve, and
+`DepositRecord.citation` refuses it.
+
+| Field | Type | Shape | Unit | Empty value | Meaning |
+|---|---|---|---|---|---|
+| `deposit_id` | `i8` | scalar | — | — | The deposit id on Zenodo. With `site`, it is unique in the project. |
+| `site` | `str:utf-8` | scalar | — | — | `production` or `sandbox`. |
+| `state` | `str:utf-8` | scalar | — | — | `draft` or `published`. |
+| `manifest_sha256` | `str:utf-8` | scalar | — | — | The lower-case hex SHA-256 of the `manifest.json` of the package that the deposit holds. |
+| `doi` | `str:utf-8` | scalar | — | `""` (a draft) | The DOI of the record. |
+| `concept_doi` | `str:utf-8` | scalar | — | `""` | The DOI of all versions of the record. |
+| `record_version` | `str:utf-8` | scalar | — | `""` | The version text of the record's metadata. |
+| `record_url` | `str:utf-8` | scalar | — | `""` | The page of the record on Zenodo. |
+| `title` | `str:utf-8` | scalar | — | `""` (a draft) | The title that the record published. |
+| `creators` | `str:utf-8` | scalar | — | `""` (a draft) | A JSON list of the names that the record published, each as `Family name, Given names`. |
+| `publication_date` | `str:utf-8` | scalar | — | `""` (a draft) | The publication date of the record, `YYYY-MM-DD`. |
+| `created_utc` | `str:utf-8` | scalar | — | — | The ISO-8601 UTC time when the project first stored the deposit. |
+| `published_utc` | `str:utf-8` | scalar | — | `""` (a draft) | The ISO-8601 UTC time when Tether read the record as published. |
+| `app_version` | `str:utf-8` | scalar | — | — | The Tether version that wrote the row. |
+
+**The citation** of a published row (`DepositRecord.citation`) has the form of the DataCite
+Metadata Schema 4.4: *Creator (PublicationYear): Title. Version. Publisher. (resourceTypeGeneral).
+Identifier*. A semicolon separates the creators. The publisher is `Zenodo`, the resource type is
+`Dataset`, and the identifier is the DOI as a `https://doi.org/` link.
+
+**Names.** `creators` holds the names that the user gave for the deposit and that Zenodo
+published. A project copied into a later package keeps them.
 
 ## `/sources` — the source registry
 

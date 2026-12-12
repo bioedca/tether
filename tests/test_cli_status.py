@@ -14,8 +14,9 @@ The acceptance criteria of #896, one test or more each:
 * a new project, a project with a stale fit and a project with an interrupted job.
 
 Plus the item moved from #925: the correction state of G03 is shown by its name; from
-#933: curated traces with no finished correction lead to the correction step; and from
-#929: the frozen correction versions are listed and the applied one is named. The stores
+#933: curated traces with no finished correction lead to the correction step; from
+#929: the frozen correction versions are listed and the applied one is named; and from
+#957: the deposit records are listed, and a sandbox record never reads as a publication. The stores
 come from the shared test-only builder ``tests/_analysis_store.py``; nothing here is a
 scientific oracle.
 """
@@ -768,7 +769,7 @@ def _documented_json_keys() -> set[str]:
     text = PAGE.read_text(encoding="utf-8")
     start = text.index("### Status JSON layout")
     section = text[start : text.index("\n## ", start)]
-    return set(re.findall(r"^\| `([a-z_\[\].]+)` \|", section, re.MULTILINE))
+    return set(re.findall(r"^\| `([a-z0-9_\[\].]+)` \|", section, re.MULTILINE))
 
 
 def _approve_a_version(path: Path) -> None:
@@ -816,7 +817,7 @@ def test_the_correction_versions_are_listed_and_the_applied_one_named(
     path = _store(tmp_path)
     assert rd.read_project_readiness(path).correction_versions == ()
     assert main(["status", str(path)]) == 0
-    assert "  correction versions: none\n  stale:" in capsys.readouterr().out
+    assert "  correction versions: none\n  deposits: none\n  stale:" in capsys.readouterr().out
 
     _approve_a_version(path)
     project = Project(path)
@@ -908,12 +909,111 @@ def test_a_changed_row_of_a_superseded_version_leaves_status_readable(
     assert "  correction versions: 2 (version 2 applied)\n" in capsys.readouterr().out
 
 
+_MANIFEST = hashlib.sha256(b"a package").hexdigest()
+
+
+def _deposit(project: Project, deposit_id: int, *, site: str, publish: bool) -> None:
+    """Store a draft of the Zenodo client, and its publication when asked (#957)."""
+    from tether.deposit.zenodo import Draft, Publication  # noqa: PLC0415
+    from tether.project import deposits  # noqa: PLC0415
+
+    deposits.record_draft(project, Draft(site, deposit_id, "https://bucket", _MANIFEST))
+    if publish:
+        host = "sandbox.zenodo.org" if site == "sandbox" else "zenodo.org"
+        publication = Publication(
+            site=site,
+            deposit_id=deposit_id,
+            record_id=deposit_id,
+            doi=f"10.5281/zenodo.{deposit_id}",
+            concept_doi="10.5281/zenodo.1",
+            record_url=f"https://{host}/records/{deposit_id}",
+            version="1.0",
+            manifest_sha256=_MANIFEST,
+            checked_utc="2026-12-12T10:00:00+00:00",
+        )
+        deposits.record_publication(
+            project,
+            publication,
+            title="A data set",
+            creators=["Doe, Jane"],
+            publication_date="2026-12-12",
+        )
+
+
+def test_the_deposit_records_are_listed_and_a_sandbox_one_is_no_publication(
+    tmp_path: Path, capsys
+) -> None:
+    path = _store(tmp_path)
+    assert rd.read_project_readiness(path).deposits == ()
+    assert main(["status", str(path)]) == 0
+    assert "  deposits: none\n  stale:" in capsys.readouterr().out
+
+    project = Project(path)
+    with project.write_lock():
+        _deposit(project, 7, site="sandbox", publish=True)
+        _deposit(project, 8, site="sandbox", publish=False)
+        _deposit(project, 11, site="production", publish=True)
+        _deposit(project, 12, site="production", publish=False)
+    r = rd.read_project_readiness(path)
+    assert [(d.site, d.deposit_id, d.state) for d in r.deposits] == [
+        ("sandbox", 7, "published"),
+        ("sandbox", 8, "draft"),
+        ("production", 11, "published"),
+        ("production", 12, "draft"),
+    ]
+    # The deposit stage itself waits for the Deposit section of the application (#956).
+    assert r.stage("deposit").state is rd.StageState.NOT_AVAILABLE
+    assert main(["status", str(path)]) == 0
+    out = capsys.readouterr().out
+    made = r.deposits[3].created_utc
+    assert (
+        "  deposits: 4 (1 published)\n"
+        "    sandbox 7: test record on the sandbox, not a publication, "
+        "https://sandbox.zenodo.org/records/7\n"
+        "    sandbox 8: test draft on the sandbox, not a publication\n"
+        "    production 11: published 2026-12-12, version 1.0, https://doi.org/10.5281/zenodo.11\n"
+        f"    production 12: draft, made {made}\n"
+    ) in out
+    assert "sandbox 7: published" not in out
+
+    assert main(["status", "--json", str(path)]) == 0
+    listed = json.loads(capsys.readouterr().out)["deposits"]
+    assert [(d["deposit_id"], d["publication"]) for d in listed] == [
+        (7, False),
+        (8, False),
+        (11, True),
+        (12, False),
+    ]
+    assert [d["citation"] for d in listed] == [
+        None,
+        None,
+        "Doe, Jane (2026): A data set. Version 1.0. Zenodo. (Dataset). "
+        "https://doi.org/10.5281/zenodo.11",
+        None,
+    ]
+
+
+def test_an_unreadable_deposit_table_makes_status_exit_1(tmp_path: Path, capsys) -> None:
+    path = _store(tmp_path)
+    with h5py.File(path, "r+") as f:  # a row whose names are not JSON
+        table = f["deposits"]["table"]
+        table.resize((1,))
+        row = table[0]
+        row["creators"] = "not json"
+        table[0] = row
+    with pytest.raises(rd.ProjectReadinessError, match="could not be read"):
+        rd.read_project_readiness(path)
+    assert main(["status", str(path)]) == 1
+    assert "could not be read" in capsys.readouterr().err
+
+
 def test_json_output_has_a_version_and_the_documented_keys(tmp_path: Path, capsys) -> None:
     path = _store(tmp_path, stale=True)
     _approve_a_version(path)
     project = Project(path)
     with project.write_lock():
         jobs.submit_job(project, ExtractRequest(movie="m.tif", output="m.tether"), ("a",))
+        _deposit(project, 11, site="production", publish=True)
     assert main(["status", "--json", str(path)]) == 0
     document = json.loads(capsys.readouterr().out)
     assert document["format"] == "tether-status"

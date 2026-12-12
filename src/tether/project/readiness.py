@@ -12,9 +12,10 @@ is taken. It reads [`tether.project.summary.read_project_summary`][] with the st
 the stored jobs and stale marks of ADR-0126 ([`tether.project.jobs`][]), the recorded inputs
 of each active trace generation compared with ``/movies`` now (ADR-0103, #1503), the correction
 state of G03 ([`tether.project.correction_states`][]) and its frozen versions
-([`tether.project.correction_versions`][], #929), and the carried, new and lost
+([`tether.project.correction_versions`][], #929), the carried, new and lost
 molecules of each movie extracted again
-([`tether.project.generation_reconcile.reconciliation_counts`][], #923). A stage whose
+([`tether.project.generation_reconcile.reconciliation_counts`][], #923), and the deposit
+records of the project ([`tether.project.deposits`][], #957). A stage whose
 issue has not landed yet is reported as [`NOT_AVAILABLE_TEXT`][], never as ready or as missing.
 
 [`ProjectReadiness.to_dict`][] is the documented, versioned JSON layout
@@ -35,6 +36,7 @@ if TYPE_CHECKING:
     from os import PathLike
 
     from tether.project.correction_states import CorrectionStatus
+    from tether.project.deposits import DepositRecord
     from tether.project.generation_reconcile import ReconciliationCounts
     from tether.project.jobs import JobRecord
     from tether.project.summary import ProjectSummary
@@ -271,6 +273,9 @@ class ProjectReadiness:
     correction_versions: tuple[VersionStatus, ...] = ()
     #: The version that made the corrected E, or ``None`` when no version is applied.
     applied_correction_version: int | None = None
+    #: Each deposit record of the project, in the order it was first stored (#957). A
+    #: sandbox record is a test and never a publication.
+    deposits: tuple[DepositRecord, ...] = ()
 
     def stage(self, key: str) -> StageReadiness:
         """Return the stage ``key``; raise ``KeyError`` for a name that is not a stage."""
@@ -293,6 +298,7 @@ class ProjectReadiness:
             else self.reconciliation.to_dict(),
             "correction_versions": [v.to_dict() for v in self.correction_versions],
             "applied_correction_version": self.applied_correction_version,
+            "deposits": [d.to_dict() for d in self.deposits],
         }
 
 
@@ -598,11 +604,12 @@ def read_project_readiness(path: str | PathLike[str]) -> ProjectReadiness:
     """Return the readiness of each stage of the project at ``path`` (a read, no lock).
 
     Raises [`ProjectReadinessError`][] when the project cannot be read: the reasons of
-    [`read_project_summary`][tether.project.summary.read_project_summary], or a job, mark
-    or correction table that cannot be read.
+    [`read_project_summary`][tether.project.summary.read_project_summary], or a job, mark,
+    correction or deposit table that cannot be read.
     """
     from tether.project import correction_states, correction_versions, jobs  # noqa: PLC0415
     from tether.project import dependency_graph as graph  # noqa: PLC0415
+    from tether.project import deposits as deposit_records  # noqa: PLC0415
     from tether.project.generation_reconcile import reconciliation_counts  # noqa: PLC0415
     from tether.project.summary import read_project_summary  # noqa: PLC0415
 
@@ -626,6 +633,7 @@ def read_project_readiness(path: str | PathLike[str]) -> ProjectReadiness:
         changed = _compared(store, recorded)
         reconciliation = reconciliation_counts(store)
         listing, applied = correction_versions._versions_and_applied(store)
+        deposits = deposit_records.read_deposits(store)
     except (OSError, KeyError, TypeError, ValueError) as exc:
         raise ProjectReadinessError(f"{store}: could not be read ({exc})") from exc
 
@@ -707,4 +715,5 @@ def read_project_readiness(path: str | PathLike[str]) -> ProjectReadiness:
             for number, actor, at in listing
         ),
         applied_correction_version=applied,
+        deposits=deposits,
     )

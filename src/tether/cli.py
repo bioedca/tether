@@ -151,6 +151,7 @@ from tether.services.profile import read_profile
 if TYPE_CHECKING:
     # Annotation-only: the summary module pulls in h5py, which ``--version`` must not.
     from tether.project.batch import BatchSummary
+    from tether.project.deposits import DepositRecord
     from tether.project.readiness import ProjectReadiness
     from tether.project.summary import CurationCounts, ProjectSummary
     from tether.services.import_movies import ImportedMovie
@@ -2630,6 +2631,12 @@ def _format_readiness(r: ProjectReadiness) -> str:
             )
     else:
         lines.append("  correction versions: none")
+    if r.deposits:
+        published = sum(d.is_publication for d in r.deposits)
+        lines.append(f"  deposits: {len(r.deposits)} ({published} published)")
+        lines.extend(f"    {_deposit_line(d)}" for d in r.deposits)
+    else:
+        lines.append("  deposits: none")
     if r.stale:
         lines.append(f"  stale: {len(r.stale)}")
         lines.extend(f"    {s.item}: {s.reason}" for s in r.stale)
@@ -2647,6 +2654,19 @@ def _format_readiness(r: ProjectReadiness) -> str:
         lines.append("  jobs: none")
     lines.append(f"  next step: {r.next_step.action}")
     return "\n".join(lines)
+
+
+def _deposit_line(d: DepositRecord) -> str:
+    """One deposit record (#957) for ``tether status``; a sandbox one is never a publication."""
+    head = f"{d.site} {d.deposit_id}"
+    if d.is_sandbox:
+        kind = "test draft" if d.is_draft else "test record"
+        link = f", {d.record_url}" if d.record_url else ""
+        return f"{head}: {kind} on the sandbox, not a publication{link}"
+    if d.is_draft:
+        return f"{head}: draft, made {d.created_utc}"
+    version = f", version {d.record_version}" if d.record_version else ""
+    return f"{head}: published {d.publication_date}{version}, {d.doi_url}"
 
 
 def _run_status(args: argparse.Namespace) -> int:

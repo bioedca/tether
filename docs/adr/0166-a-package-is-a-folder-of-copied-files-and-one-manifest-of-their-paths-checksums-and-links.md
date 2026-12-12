@@ -163,13 +163,15 @@ the issue needs a new rel, only a package that holds such an entry gets version 
 - **The deposit metadata record (#955).** The authors, title, licence, funding, access and
   related records of the next deposit are kept in `/settings/deposit_metadata`. It is additive
   data under the frozen `/settings` container (ADR-0126), created when it is first written. The
-  skeleton and `SCHEMA_VERSION` do not change. The record holds the only user names of a
-  deposit: the authors that the user gives.
+  skeleton and `SCHEMA_VERSION` do not change. The record holds the authors that the user
+  gives. The published rows of the deposit records keep the names that a record published
+  (amendment of 2026-12-12).
 - **The deposit records (#957).** A new table `/deposits/table` holds one row for each deposit
   record of the project: the deposit id, the DOI, the record version, the SHA-256 of
   `manifest.json`, the site (`sandbox` or `production`), the state (`draft` or `published`) and
   the time. It is a structural change, so it comes with the next `SCHEMA_VERSION`, an
-  `upgrade_skeleton` step and a regenerated golden schema (PRD §5.4).
+  `upgrade_skeleton` step and a regenerated golden schema (PRD §5.4). The amendment of
+  2026-12-12 gives the fields of the table.
 
 A change of either place is a dated amendment of this record.
 
@@ -181,3 +183,33 @@ A change of either place is a dated amendment of this record.
 - Bad: a package copies the raw movies, so it needs as much free space as the movies.
 - Neutral: a package is a folder. The upload of #953 sends its files, and Tether makes no
   archive.
+
+## Amendment, 2026-12-12 — the deposit table keeps what a citation needs (#957)
+
+The section "Where a project keeps the deposit data" above names seven values for
+`/deposits/table`. A citation of the data set needs more. The DataCite Metadata Schema 4.4 gives
+the form *Creator (PublicationYear): Title. Version. Publisher. (resourceTypeGeneral).
+Identifier*, so a citation needs the authors and the title. The metadata record of #955 holds them
+for the next deposit only, and the user can change it after a publication. So each published row
+keeps the values that its record published (card `b3-957-adr-0166`).
+
+The table comes with `schema_version` 6 (`DEPOSITS_DTYPE`; the module is
+`src/tether/project/deposits.py`). It has one row for each deposit, found by its site and its
+deposit id, with these fields:
+
+- `deposit_id`, `site`, `state` and `manifest_sha256`, as above.
+- `doi`, `concept_doi` (the DOI of all versions of the record), `record_version` and
+  `record_url`. A sandbox DOI does not resolve, so the URL is the link of a sandbox record.
+- `title`, `creators` (a JSON list of names in the Zenodo form `Family name, Given names`) and
+  `publication_date`: what the record published. They are empty for a draft.
+- `created_utc` and `published_utc` in place of the one time, and `app_version`, as each table
+  of the store has.
+
+Tether writes a draft row when it makes or opens the draft, so a later run continues it. The row
+becomes published when Tether reads the record as published, and a published row never changes
+again. A new version of a record has a new deposit id and a new row, and the earlier rows stay.
+A sandbox row is a test and never a publication, so it has no citation.
+
+**Names.** Since #957, the published rows of `/deposits/table` also hold names: the creators
+that the user gave and that Zenodo published. A project that goes into a later package keeps
+them. The README of a package already says that a project file can hold names.

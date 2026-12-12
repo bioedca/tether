@@ -367,6 +367,12 @@ uses the three words only in these meanings:
   (`channel_recipes`, ADR-0164). An older build would re-extract without the record and drop it, so the writer of
   such a profile stamps the project first and an older build refuses it (§5.4). The superseded profile is not
   archived (ADR-0167).
+- **`/deposits`** (table, `schema_version` 6) — the **deposit records** of the project (FR-DEPOSIT-6, §7.14): one row
+  for each deposit on Zenodo, found by its site (`production` or `sandbox`) and its deposit id, with the SHA-256 of
+  the package manifest. A draft row holds the deposit id, so a later run continues the draft. A published row adds the
+  DOI, the record version and the title, authors and date that the record published, so the citation of each version
+  stays as it was published; it never changes again. A new record version is a new row, and the earlier rows stay. A
+  sandbox row is a test and never a publication (ADR-0166).
 - **`/idealization/{model}`** — state path, levels (means), transition matrix, dwell table, and model evidence
   (ELBO) per molecule, stamped with a **per-molecule provenance hash of the inputs the corrected-FRET was computed
   from** — the molecule's *effective applied* α and γ, the apparent-E toggle, the analysis-window bounds, and the

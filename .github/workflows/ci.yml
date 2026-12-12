@@ -299,6 +299,25 @@ jobs:
         env:
           SKIP_BUDGET_JOB: test (${{ matrix.os }})
         run: python scripts/check_skips.py --job "$SKIP_BUDGET_JOB" --report "$RUNNER_TEMP/pytest-junit.xml"
+      # Where the time of the leg goes (#1901): the total, the 25 slowest tests and the 25 slowest
+      # modules, read from the same report, in the job summary; and the report itself, kept for
+      # 14 days, so a later change can compare its numbers with these. Both run after a red
+      # pytest step too, and neither can change the leg's result (continue-on-error).
+      - name: Summarize the test times
+        if: ${{ !cancelled() && (steps.pytest.outcome == 'success' || steps.pytest.outcome == 'failure') }}
+        continue-on-error: true
+        env:
+          LEG: ${{ matrix.os }}
+        run: python scripts/test_times.py --report "$RUNNER_TEMP/pytest-junit.xml" --label "$LEG"
+      - name: Upload the test report
+        if: ${{ !cancelled() && (steps.pytest.outcome == 'success' || steps.pytest.outcome == 'failure') }}
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-report-${{ matrix.os }}
+          path: ${{ runner.temp }}/pytest-junit.xml
+          if-no-files-found: warn
+          retention-days: 14
       # Runs after a test failure too, so the table is there to read; it fails the job when a
       # value is below its floor and prints a notice when a floor can be raised.
       - name: Coverage report and floors (Linux leg only)

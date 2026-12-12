@@ -132,6 +132,40 @@ def test_version_5_marks_the_reextraction_records_and_adds_no_structure(tmp_path
             schema.assert_is_compatible_project(path)
 
 
+def test_version_6_adds_the_deposits_table_and_an_older_store_stays_complete(
+    tmp_path: Path,
+) -> None:
+    """ADR-0166 (#957): the table of the deposit records, added when a writer needs it."""
+    assert schema.DEPOSITS_SINCE == 6 == schema.SCHEMA_VERSION
+    assert schema._RICH_TABLES_SINCE["deposits"] == schema.DEPOSITS_SINCE  # noqa: SLF001
+    path = schema.create_project(tmp_path / "v5.tether")
+    with h5py.File(path, "r") as f:
+        assert f["deposits"]["table"].dtype == schema.DEPOSITS_DTYPE
+    with h5py.File(path, "r+") as f:
+        del f["deposits"]
+        f.attrs["schema_version"] = 5
+    assert schema.assert_is_compatible_project(path) == 5  # no table of version 6 is missing
+
+    with h5py.File(path, "r+") as f:
+        f.attrs["schema_version"] = 6
+    with pytest.raises(ValueError, match="missing: /deposits"):
+        schema.assert_is_compatible_project(path)  # a store stamped 6 must have it
+
+    with h5py.File(path, "r+") as f:
+        f.attrs["schema_version"] = 5
+        schema.upgrade_skeleton(f)
+        assert int(f.attrs["schema_version"]) == 6
+        assert f["deposits"]["table"].dtype == schema.DEPOSITS_DTYPE
+        assert f["deposits"]["table"].shape == (0,)
+    assert schema.assert_is_compatible_project(path) == 6
+
+    # An app that knows only version 5 refuses the stamped file (PRD section 5.4).
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(schema, "SCHEMA_VERSION", 5)
+        with pytest.raises(ValueError, match="newer than this app's 5"):
+            schema.assert_is_compatible_project(path)
+
+
 # --- the guard ---------------------------------------------------------------
 
 
