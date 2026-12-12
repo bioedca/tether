@@ -1090,6 +1090,10 @@ def _registry() -> list[_Entry]:
         (("DEFAULT_SEED_WEIGHT",), module_constant("tether.ml.weighting", "DEFAULT_SEED_WEIGHT")),
         (("DEFAULT_DRIFT_ALPHA",), module_constant("tether.ml.drift", "DEFAULT_DRIFT_ALPHA")),
         (
+            ("DEFAULT_RECOMMEND_COUNT",),
+            module_constant("tether.ml.active", "DEFAULT_RECOMMEND_COUNT"),
+        ),
+        (
             ("DEFAULT_SHIP_BAR_PTS",),
             module_constant("tether.ml.prequential", "DEFAULT_SHIP_BAR_PTS"),
         ),
