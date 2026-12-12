@@ -293,11 +293,10 @@ def _package_files(package: Path) -> list[_Local]:
         snapshot = path.read_bytes()
     except OSError as exc:
         raise DepositError(f"{MANIFEST_NAME} of the package cannot be read: {exc}") from exc
-    manifest = read_manifest(package)
-    if path.read_bytes() != snapshot:
-        raise DepositError(f"{MANIFEST_NAME} changed while it was read. Write the package again.")
-    # The SHA-256 of these bytes binds the draft, and the upload checks the bytes it sends
-    # against it, so the manifest that is read, bound and sent is one and the same.
+    # The entries come from these bytes, the SHA-256 of these bytes binds the draft, and
+    # the upload checks the bytes it sends against it, so the manifest that is parsed,
+    # bound and sent is one and the same.
+    manifest = read_manifest(package, data=snapshot)
     digest = hashlib.sha256(snapshot).hexdigest()
     files = [_Local(MANIFEST_NAME, path, len(snapshot), digest)]
     files += [
@@ -637,10 +636,15 @@ class ZenodoClient:
         path = f"{_DEPOSITIONS}/{draft.deposit_id}/files/{urllib.parse.quote(copy.file_id)}"
         self._send("DELETE", path, ok=(204,))
 
-    def _drop(self, draft: Draft, key: str) -> None:
-        """Delete the copy of ``key`` in the draft, if there is one, before it is sent again."""
+    def _drop(self, draft: Draft, key: str, cancel: CancelToken | None) -> None:
+        """Delete the copy of ``key`` in the draft, if there is one, before it is sent again.
+
+        ``cancel`` is asked after the draft is read and before the deletion.
+        """
         copy = self._remote(draft.deposit_id).get(key)
         if copy is not None:
+            if cancel is not None:
+                cancel.raise_if_cancelled()
             self._delete(draft, copy)
 
     def _put(
@@ -686,6 +690,8 @@ class ZenodoClient:
                     return
                 _log.info("%s was not sent (%s); it is sent again from its start", local.key, exc)
                 if copy is not None:
+                    if cancel is not None:
+                        cancel.raise_if_cancelled()
                     self._delete(draft, copy)
                 continue
             if read.get("size") != str(local.size):
@@ -700,7 +706,7 @@ class ZenodoClient:
             _log.info("%s: Zenodo's copy differs; it is sent again", local.key)
             if cancel is not None:
                 cancel.raise_if_cancelled()
-            self._drop(draft, local.key)
+            self._drop(draft, local.key, cancel)
             if attempt < self._attempts:
                 self._sleep(float(2 ** (attempt - 1)))
         raise DepositError(

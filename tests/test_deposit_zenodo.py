@@ -402,6 +402,61 @@ def test_a_cancel_stops_the_upload_and_keeps_the_draft(tmp_path: Path, token: st
     assert [m for m, _ in replay.sent].count("DELETE") == 1
 
 
+def _cancel_at_the_lookup_after_a_put(replay: _Replay, cancel: CancelToken) -> None:
+    """Cancel while the draft is read again after a file was sent."""
+    recorded = replay.open
+
+    def answer_then_cancel(request: object, timeout: float) -> object:
+        after_put = bool(replay.sent) and replay.sent[-1][0] == "PUT"
+        answer = recorded(request, timeout)
+        if after_put and request.get_method() == "GET" and request.full_url.endswith("/files"):
+            cancel.cancel()
+        return answer
+
+    replay.open = answer_then_cancel  # type: ignore[method-assign]
+
+
+@pytest.mark.parametrize(
+    ("scenario", "attempts"), [("disconnect", 2), ("transient-and-bad-copy", 3)]
+)
+def test_a_cancel_during_the_lookup_deletes_no_copy(
+    tmp_path: Path, token: str, scenario: str, attempts: int
+) -> None:
+    """A lost answer and a wrong copy each read the draft before they delete a copy."""
+    package = _package(tmp_path)
+    client, replay, _ = _client(scenario, package, attempts=attempts)
+    cancel = CancelToken()
+    _cancel_at_the_lookup_after_a_put(replay, cancel)
+
+    with pytest.raises(JobCancelled):
+        client.upload(_draft(package), package, cancel=cancel)
+
+    assert replay.sent[-1][0] == "GET"
+    assert not any(m == "DELETE" for m, _ in replay.sent)
+
+
+def test_the_manifest_is_parsed_from_the_bytes_that_bind(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A manifest that changes and changes back between two reads cannot split the two."""
+    package = _package(tmp_path)
+    manifest = package / "manifest.json"
+    sha = hashlib.sha256((package / "maps/fedcbafedcba/pair.tmap").read_bytes()).hexdigest()
+    other = manifest.read_text(encoding="utf-8").replace(sha, "f" * 64)
+    real_read_text = Path.read_text
+
+    def another_text_for_a_second_read(self: Path, *args: object, **kwargs: object) -> str:
+        if self == manifest:
+            return other
+        return real_read_text(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", another_text_for_a_second_read)
+    files = {f.key: f for f in zenodo._package_files(package)}
+
+    assert files["maps/fedcbafedcba/pair.tmap"].sha256 == sha
+    assert files["manifest.json"].sha256 == hashlib.sha256(manifest.read_bytes()).hexdigest()
+
+
 def test_a_changed_package_file_is_refused(tmp_path: Path, token: str) -> None:
     package = _package(tmp_path)
     (package / "maps/fedcbafedcba/pair.tmap").write_bytes(b"another map\n")
