@@ -9,6 +9,9 @@ that the caller selects, and only in a deposit that the user starts.
 * [`tether.deposit.zenodo`][] is the client: it makes or continues a draft, uploads the
   files of a package (ADR-0166), compares the checksum of each file, reconciles after a
   stop, sets the metadata and publishes.
+* [`tether.deposit.token_store`][] keeps the personal access token of each Zenodo site in
+  the credential store of the operating system, and gives the client its token (#954).
 
-The subpackage imports no Qt module and no package outside the standard library.
+The subpackage imports no Qt module. Its one package outside the standard library is
+``keyring``, which the token store imports only when it uses the store.
 """
