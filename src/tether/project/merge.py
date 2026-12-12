@@ -58,6 +58,7 @@ from tether.project.labels import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
     from os import PathLike
 
     import numpy as np
@@ -66,7 +67,15 @@ if TYPE_CHECKING:
 
     ProjectRef = Project | str | PathLike[str]
 
-__all__ = ["MergeConflict", "MergeReport", "merge_labels"]
+__all__ = [
+    "MergeConflict",
+    "MergePreview",
+    "MergeReport",
+    "SplitSourceError",
+    "check_split_source",
+    "merge_labels",
+    "preview_merge",
+]
 
 _MOLECULES = "molecules"
 _LABELS = "labels"
@@ -271,6 +280,166 @@ class MergeReport:
         return len(self.conflicts)
 
 
+def _read_source(source_path: Path) -> tuple[np.ndarray, np.ndarray | None]:
+    """Read a split file's ``/labels`` rows and its reject log (``None`` without one)."""
+    import h5py  # noqa: PLC0415
+
+    with h5py.File(source_path, "r") as sf:
+        try:
+            src_rows = sf[_LABELS][TABLE][:]
+        except KeyError as exc:
+            raise KeyError(f"{source_path.name} has no /labels group") from exc
+        if _MOLECULES not in sf:
+            raise KeyError(f"{source_path.name} has no /molecules group")
+        src_log = sf[_LABELS][REJECT_LOG][:] if REJECT_LOG in sf[_LABELS] else None
+    return src_rows, src_log
+
+
+@dataclass
+class _OwnerState:
+    """What the classification of a split file reads from the owner (#637).
+
+    [`merge_labels`][] builds it from the open owner file. [`preview_merge`][] builds it
+    once and carries it across several split files: it adds the events a merge would
+    append and the labels a merge would adopt, so each later file is classified against
+    the owner as the earlier merges leave it.
+    """
+
+    #: The ``/molecules`` rows of each ``molecule_key``.
+    indices: dict[str, list[int]]
+    #: The condition of each key (its first row's), the value an appended row takes.
+    condition: dict[str, str]
+    #: Every condition a key's rows name; a key with two is an ambiguous scope (§7.10).
+    conditions_of: dict[str, set[str]]
+    #: The current ``curation_label`` of each key (its first row's).
+    labels: dict[str, int]
+    #: The `_EVENT_FIELDS` of every ``/labels`` row: the dedup of an idempotent re-pull.
+    events: set[tuple]
+
+
+def _owner_state(f: object, owner_path: Path) -> _OwnerState:
+    """Read the `_OwnerState` of the open owner file ``f``."""
+    try:
+        labels_table = f[_LABELS][TABLE]
+        mol_table = f[_MOLECULES][TABLE]
+    except KeyError as exc:
+        raise KeyError(f"{owner_path.name} has no /labels or /molecules group") from exc
+    mol_keys = [_to_str(k) for k in mol_table["molecule_key"][:]]
+    mol_labels = mol_table["curation_label"][:]
+    mol_conditions = [_to_str(c) for c in mol_table["condition_id"][:]]
+    # The first /molecules row of a key holds its condition and current decision (as
+    # tether.project.labels.curation_label_of reads it); an adoption updates every row.
+    indices: dict[str, list[int]] = {}
+    for i, key in enumerate(mol_keys):
+        indices.setdefault(key, []).append(i)
+    return _OwnerState(
+        indices=indices,
+        condition={key: mol_conditions[idx[0]] for key, idx in indices.items()},
+        conditions_of={key: {mol_conditions[i] for i in idx} for key, idx in indices.items()},
+        labels={key: int(mol_labels[idx[0]]) for key, idx in indices.items()},
+        events={_event_key(row) for row in labels_table[:]},
+    )
+
+
+@dataclass
+class _Plan:
+    """How [`merge_labels`][] treats each human row of one split file (#637)."""
+
+    #: The attributed rows not yet in the owner's log, with the owner's ``condition_id``.
+    matched_new: list[np.ndarray]
+    #: Every attributed row, new or already present: the reasons join these (#1051).
+    matched_all: list[np.ndarray]
+    skipped_duplicate: int
+    skipped_non_human: int
+    unmatched: set[str]
+    ambiguous: set[str]
+    #: The latest human decision of each attributed key, with its labeler and source file.
+    latest_decision: dict[str, tuple[int, str, str]]
+    adopted: list[str]
+    agreements: list[str]
+    conflicts: list[MergeConflict]
+
+
+def _plan(src_rows: np.ndarray, state: _OwnerState) -> _Plan:
+    """Classify a split file's ``/labels`` rows against ``state``; add its new events to it.
+
+    The one place the merge rules live: [`merge_labels`][] writes what it returns, and
+    [`preview_merge`][] reports it, so a preview counts what the merge then writes.
+    """
+    import numpy as np  # noqa: PLC0415
+
+    is_human_src = np.array(
+        [_to_str(s) == LABEL_SOURCE_HUMAN for s in src_rows["source"]], dtype=bool
+    )
+    plan = _Plan(
+        matched_new=[],
+        matched_all=[],
+        skipped_duplicate=0,
+        skipped_non_human=int(np.count_nonzero(~is_human_src)),
+        unmatched=set(),
+        ambiguous=set(),
+        latest_decision={},
+        adopted=[],
+        agreements=[],
+        conflicts=[],
+    )
+    for row in src_rows[is_human_src]:
+        key = _to_str(row["molecule_key"])
+        if key not in state.indices:
+            plan.unmatched.add(key)
+            continue
+        if len(state.conditions_of[key]) > 1:
+            # molecule_key maps to >1 owner condition_id (a same-sha cross-condition coordinate
+            # collision, §7.10): the label's condition scope is ambiguous, so refuse to attach
+            # it — mirroring set_curation_label's multi-condition guard. Surface it rather than
+            # silently tag one condition and adopt across both (which would inflate the
+            # other condition's n_human with no /labels provenance).
+            plan.ambiguous.add(key)
+            continue
+        # Rewrite condition_id to the owner's authoritative value for the molecule (physical
+        # molecule's condition lives on the owner's /molecules, §5.1) so the central weight
+        # recompute groups the appended row correctly.
+        row = row.copy()
+        row["condition_id"] = state.condition[key]
+        plan.latest_decision[key] = (
+            int(row["label_value"]),
+            _to_str(row["labeler"]),
+            _to_str(row["source_file"]),
+        )
+        # Dedup against both the owner's pre-merge log AND rows already accepted in this batch
+        # (a chained/replayed split file can carry two identical-provenance rows): add each
+        # accepted key back so within-batch duplicates are skipped too (exact `appended`).
+        plan.matched_all.append(row)
+        ev = _event_key(row)
+        if ev in state.events:
+            plan.skipped_duplicate += 1
+            continue
+        state.events.add(ev)
+        plan.matched_new.append(row)
+
+    # Classify each matched molecule's contributor current decision vs the owner's: an
+    # uncurated owner adopts it, an equal one agrees, any other is a conflict (never touched).
+    for key, (decision, labeler, source_file) in plan.latest_decision.items():
+        if decision == _UNCURATED:
+            continue  # contributor withdrew their decision (un-reject) — nothing to reconcile
+        owner_label = state.labels[key]
+        if owner_label == _UNCURATED:
+            plan.adopted.append(key)
+        elif owner_label == decision:
+            plan.agreements.append(key)
+        else:
+            plan.conflicts.append(
+                MergeConflict(
+                    molecule_key=key,
+                    owner_label=owner_label,
+                    contributor_label=decision,
+                    contributor_labeler=labeler,
+                    contributor_source_file=source_file,
+                )
+            )
+    return plan
+
+
 def merge_labels(
     owner: ProjectRef,
     source: ProjectRef,
@@ -345,118 +514,20 @@ def merge_labels(
 
     owner_path = _project_path(owner)
     source_path = _project_path(source)
-
-    # --- read the contributor's split file (read-only) -----------------------------------------
-    with h5py.File(source_path, "r") as sf:
-        try:
-            src_rows = sf[_LABELS][TABLE][:]
-        except KeyError as exc:
-            raise KeyError(f"{source_path.name} has no /labels group") from exc
-        if _MOLECULES not in sf:
-            raise KeyError(f"{source_path.name} has no /molecules group")
-        src_log = sf[_LABELS][REJECT_LOG][:] if REJECT_LOG in sf[_LABELS] else None
-
-    is_human_src = np.array(
-        [_to_str(s) == LABEL_SOURCE_HUMAN for s in src_rows["source"]], dtype=bool
-    )
-    skipped_non_human = int(np.count_nonzero(~is_human_src))
-    human_rows = src_rows[is_human_src]
+    src_rows, src_log = _read_source(source_path)
 
     from tether.project import correction_states as cs  # noqa: PLC0415
 
     # The transition lock of the owner file: a finished review (#931) reads the labels and
     # stores its transition under it, so no adoption of this process lands between the two.
     with cs._transition_lock(owner_path), h5py.File(owner_path, "r+") as f:
-        try:
-            labels_table = f[_LABELS][TABLE]
-            mol_table = f[_MOLECULES][TABLE]
-        except KeyError as exc:
-            raise KeyError(f"{owner_path.name} has no /labels or /molecules group") from exc
-
-        mol_keys = [_to_str(k) for k in mol_table["molecule_key"][:]]
-        mol_labels = mol_table["curation_label"][:]
-        mol_conditions = [_to_str(c) for c in mol_table["condition_id"][:]]
-        # First matched /molecules row per key is authoritative for its condition + current decision
-        # (mirrors tether.project.labels.curation_label_of); adoption updates *all* matched rows.
-        owner_indices: dict[str, list[int]] = {}
-        for i, key in enumerate(mol_keys):
-            owner_indices.setdefault(key, []).append(i)
-        owner_condition = {key: mol_conditions[idx[0]] for key, idx in owner_indices.items()}
-        owner_conditions_of = {
-            key: {mol_conditions[i] for i in idx} for key, idx in owner_indices.items()
-        }
-
-        # Existing event provenance in the owner log → idempotent re-pull (skip present rows).
-        existing_events = {_event_key(row) for row in labels_table[:]}
-
-        # Partition the contributor's human rows: matched-new (append) / duplicate / unmatched /
-        # ambiguous.
-        matched_new: list[np.ndarray] = []
-        # Every attributed human row, new or already present: the reasons join these (#1051).
-        matched_all: list[np.ndarray] = []
-        skipped_duplicate = 0
-        unmatched: set[str] = set()
-        ambiguous: set[str] = set()
-        # Track the *latest* human decision per matched key (append order) for classification, with
-        # the provenance (labeler / source_file) that made it — for a MergeConflict.
-        latest_decision: dict[str, tuple[int, str, str]] = {}
-        for row in human_rows:
-            key = _to_str(row["molecule_key"])
-            if key not in owner_indices:
-                unmatched.add(key)
-                continue
-            if len(owner_conditions_of[key]) > 1:
-                # molecule_key maps to >1 owner condition_id (a same-sha cross-condition coordinate
-                # collision, §7.10): the label's condition scope is ambiguous, so refuse to attach
-                # it — mirroring set_curation_label's multi-condition guard. Surface it rather than
-                # silently tag one condition and adopt across both (which would inflate the
-                # other condition's n_human with no /labels provenance).
-                ambiguous.add(key)
-                continue
-            # Rewrite condition_id to the owner's authoritative value for the molecule (physical
-            # molecule's condition lives on the owner's /molecules, §5.1) so the central weight
-            # recompute groups the appended row correctly.
-            row = row.copy()
-            row["condition_id"] = owner_condition[key]
-            latest_decision[key] = (
-                int(row["label_value"]),
-                _to_str(row["labeler"]),
-                _to_str(row["source_file"]),
-            )
-            # Dedup against both the owner's pre-merge log AND rows already accepted in this batch
-            # (a chained/replayed split file can carry two identical-provenance rows): add each
-            # accepted key back so within-batch duplicates are skipped too (exact `appended`).
-            matched_all.append(row)
-            ev = _event_key(row)
-            if ev in existing_events:
-                skipped_duplicate += 1
-                continue
-            existing_events.add(ev)
-            matched_new.append(row)
-
-        # Classify each matched molecule's contributor current decision vs the owner's: an
-        # uncurated owner adopts it, an equal one agrees, any other is a conflict (never touched).
-        adopted: list[str] = []
-        agreements: list[str] = []
-        conflicts: list[MergeConflict] = []
-        for key, (decision, labeler, source_file) in latest_decision.items():
-            if decision == _UNCURATED:
-                continue  # contributor withdrew their decision (un-reject) — nothing to reconcile
-            owner_label = int(mol_labels[owner_indices[key][0]])
-            if owner_label == _UNCURATED:
-                adopted.append(key)
-            elif owner_label == decision:
-                agreements.append(key)
-            else:
-                conflicts.append(
-                    MergeConflict(
-                        molecule_key=key,
-                        owner_label=owner_label,
-                        contributor_label=decision,
-                        contributor_labeler=labeler,
-                        contributor_source_file=source_file,
-                    )
-                )
+        state = _owner_state(f, owner_path)
+        labels_table = f[_LABELS][TABLE]
+        mol_table = f[_MOLECULES][TABLE]
+        plan = _plan(src_rows, state)
+        adopted = plan.adopted
+        latest_decision = plan.latest_decision
+        owner_indices = state.indices
 
         # 0) An adoption in ANALYSIS_READY first takes G03's "edit analysis windows or curation"
         #    back to CORRECTED_REVIEW (#1820), as set_curation_label does, so a label is never
@@ -473,16 +544,16 @@ def merge_labels(
 
         # 1) Append the new contributor human rows (append-only; resize + slice-assign, the
         #    tether.project.labels.set_curation_label pattern — /labels/table is 1-D resizable).
-        appended = len(matched_new)
+        appended = len(plan.matched_new)
         if appended:
             new_block = np.zeros(appended, dtype=LABELS_DTYPE)
-            for j, row in enumerate(matched_new):
+            for j, row in enumerate(plan.matched_new):
                 new_block[j] = row
             n0 = labels_table.shape[0]
             labels_table.resize((n0 + appended,))
             labels_table[n0:] = new_block
         # The reasons of the contributor's rejects and restores follow their label rows (#1051).
-        reject_log_appended = _append_reject_log_rows(f[_LABELS], src_log, matched_all)
+        reject_log_appended = _append_reject_log_rows(f[_LABELS], src_log, plan.matched_all)
 
         # 2) Adopt the non-conflicting new decisions into curation_label (never touch a conflict).
         for key in adopted:
@@ -502,12 +573,127 @@ def merge_labels(
     return MergeReport(
         appended=appended,
         adopted=tuple(sorted(set(adopted))),
-        agreements=tuple(sorted(set(agreements))),
-        conflicts=tuple(conflicts),
-        unmatched=tuple(sorted(unmatched)),
-        ambiguous=tuple(sorted(ambiguous)),
-        skipped_non_human=skipped_non_human,
-        skipped_duplicate=skipped_duplicate,
+        agreements=tuple(sorted(set(plan.agreements))),
+        conflicts=tuple(plan.conflicts),
+        unmatched=tuple(sorted(plan.unmatched)),
+        ambiguous=tuple(sorted(plan.ambiguous)),
+        skipped_non_human=plan.skipped_non_human,
+        skipped_duplicate=plan.skipped_duplicate,
         weights_recomputed=weights_recomputed,
         reject_log_appended=reject_log_appended,
     )
+
+
+class SplitSourceError(ValueError):
+    """A file offered for a merge-back is not a split of the owner project (#637)."""
+
+
+def check_split_source(owner: ProjectRef, source: ProjectRef) -> None:
+    """Refuse ``source`` unless it is a split of ``owner`` (PRD §5.1, §7.10; #637).
+
+    A split keeps the ``molecule_id`` of each molecule it copies (§5.1: a globally stable
+    UUID that a split or subset inherits unchanged), and the ``.tether`` format has no
+    identifier of its own. So ``source`` is a split of ``owner`` when at least one of its
+    ``/molecules`` rows has a ``molecule_id`` that ``owner`` holds. A file that shares none
+    is a split of another project, and its labels can join nothing here. ``source`` must
+    also be another file than ``owner``. The merge rules are not changed by this check:
+    [`merge_labels`][] still reports the keys of a split that ``owner`` lacks as
+    ``unmatched``.
+
+    Raises
+    ------
+    SplitSourceError
+        ``source`` is ``owner``, has no molecules, or shares no molecule with ``owner``.
+    KeyError
+        Either file has no ``/molecules`` group.
+    """
+    import h5py  # noqa: PLC0415
+
+    owner_path = _project_path(owner)
+    source_path = _project_path(source)
+    if source_path.resolve() == owner_path.resolve():
+        raise SplitSourceError(f"{source_path.name} is the project itself, not a split of it")
+
+    def molecule_ids(path: Path) -> set[str]:
+        with h5py.File(path, "r") as f:
+            if _MOLECULES not in f:
+                raise KeyError(f"{path.name} has no /molecules group")
+            return {_to_str(v) for v in f[_MOLECULES][TABLE]["molecule_id"][:]}
+
+    source_ids = molecule_ids(source_path)
+    if not source_ids:
+        raise SplitSourceError(f"{source_path.name} holds no molecules, so no label can merge")
+    if source_ids.isdisjoint(molecule_ids(owner_path)):
+        raise SplitSourceError(
+            f"{source_path.name} is not a split of {owner_path.name}: none of its "
+            f"{len(source_ids)} molecule(s) is a molecule of {owner_path.name}"
+        )
+
+
+@dataclass(frozen=True)
+class MergePreview:
+    """What [`merge_labels`][] would write for one split file, read before it writes (#637).
+
+    The fields mean what the [`MergeReport`][] fields of the same name mean, and they are
+    computed by the same rules, so the merge that follows the preview writes exactly these
+    counts. A merge does not recompute weights or copy reject reasons differently for a
+    preview, so those two counts are not part of it.
+    """
+
+    #: The split file.
+    source: Path
+    #: Human ``/labels`` rows the merge appends.
+    appended: int
+    #: Human rows the owner already holds (an earlier pull of the same events).
+    skipped_duplicate: int
+    #: Keys whose owner ``curation_label`` the merge sets (the owner had not decided).
+    adopted: tuple[str, ...]
+    #: Keys where the split's decision equals the owner's.
+    agreements: tuple[str, ...]
+    #: Keys where the split's decision differs from the owner's; the owner's stays.
+    conflicts: tuple[MergeConflict, ...]
+    #: Split keys the owner's ``/molecules`` lacks.
+    unmatched: tuple[str, ...]
+    #: Split keys that name more than one owner condition.
+    ambiguous: tuple[str, ...]
+    #: Rows that are not human labels, which a merge never pulls (ADR-0038).
+    skipped_non_human: int
+
+
+def preview_merge(owner: ProjectRef, sources: Iterable[ProjectRef]) -> tuple[MergePreview, ...]:
+    """Classify each split file as [`merge_labels`][] would, in order, and write nothing (#637).
+
+    Each source is checked with [`check_split_source`][] first. The sources are taken in
+    the order given, as a merge of them one after another takes them: a later file is
+    classified against the owner with the rows and adoptions of the earlier ones, so two
+    split files that disagree on a molecule the owner has not decided give one adoption and
+    one conflict, as the merges do. The owner is opened read-only.
+    """
+    import h5py  # noqa: PLC0415
+
+    owner_path = _project_path(owner)
+    paths = [_project_path(source) for source in sources]
+    for path in paths:
+        check_split_source(owner_path, path)
+    with h5py.File(owner_path, "r") as f:
+        state = _owner_state(f, owner_path)
+    previews: list[MergePreview] = []
+    for path in paths:
+        src_rows, _ = _read_source(path)
+        plan = _plan(src_rows, state)
+        for key in plan.adopted:
+            state.labels[key] = plan.latest_decision[key][0]
+        previews.append(
+            MergePreview(
+                source=path,
+                appended=len(plan.matched_new),
+                skipped_duplicate=plan.skipped_duplicate,
+                adopted=tuple(sorted(set(plan.adopted))),
+                agreements=tuple(sorted(set(plan.agreements))),
+                conflicts=tuple(plan.conflicts),
+                unmatched=tuple(sorted(plan.unmatched)),
+                ambiguous=tuple(sorted(plan.ambiguous)),
+                skipped_non_human=plan.skipped_non_human,
+            )
+        )
+    return tuple(previews)

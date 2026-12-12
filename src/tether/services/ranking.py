@@ -26,6 +26,10 @@ after the scored rows of its movie, in file order.
 [`FEATURE_DISPLAY`][] names each feature and its unit, from the ``/features/table`` reference
 (``docs/reference/tether-format.md``).
 
+[`similar_traces`][] is the read behind "Find similar" (#641, PRD §7.5 "find traces like
+these"): the molecules nearest one molecule in feature space, inside its movie or its
+condition. It writes nothing either.
+
 **The condition's model (#640).** A condition's portable model is a file of its own
 ([`tether.ml.persistence`][]) that the project's ``/models`` reference names
 ([`tether.project.model_artifact`][]). [`ModelSession`][] holds one condition's model for
@@ -78,12 +82,15 @@ __all__ = [
     "FEATURE_DISPLAY",
     "MODEL_SUFFIX",
     "SECOND_MOLECULE_FEATURE",
+    "SIMILAR_SCOPES",
     "FeatureValue",
     "ModelNotRecordedError",
     "ModelSession",
     "PresortFit",
     "PresortRead",
     "RetrainRead",
+    "SimilarTrace",
+    "SimilarTraces",
     "combined_fit",
     "default_model_path",
     "feature_values",
@@ -97,6 +104,7 @@ __all__ = [
     "read_retrain",
     "remember_model",
     "save_retrain",
+    "similar_traces",
 ]
 
 #: ``feature name -> (label, unit)`` for the panel beside the trace, in the order of
@@ -859,3 +867,187 @@ def remember_model(session: ModelSession, project: Any) -> None:
     if session.model is None:
         raise ValueError(session.problem or "no model is loaded")
     record_model_reference(project, session.model, session.path)
+
+
+# --- "find traces like these" (#641) ------------------------------------------------------
+
+#: The scopes of [`similar_traces`][]: the reference's movie (the default), or every movie of
+#: its condition in the project.
+SIMILAR_SCOPES = ("movie", "condition")
+
+
+@dataclass(frozen=True)
+class SimilarTrace:
+    """One molecule of a [`SimilarTraces`][] result.
+
+    Attributes
+    ----------
+    row:
+        The molecule's ``/molecules`` row.
+    molecule_id, molecule_key:
+        Its identity.
+    distance:
+        The standardized feature-space distance to the reference
+        ([`tether.ml.similarity`][]).
+    rank:
+        Its 1-based place in the result, the nearest first.
+    """
+
+    row: int
+    molecule_id: str
+    molecule_key: str
+    distance: float
+    rank: int
+
+
+@dataclass(frozen=True)
+class SimilarTraces:
+    """The outcome of [`similar_traces`][].
+
+    Attributes
+    ----------
+    row:
+        The reference's ``/molecules`` row.
+    scope:
+        ``"movie"`` or ``"condition"`` ([`SIMILAR_SCOPES`][]).
+    scope_id:
+        The ``movie_id`` or the ``condition_id`` the result is inside.
+    results:
+        The molecules of the scope nearest the reference first, the reference left out.
+    features:
+        The labels of the features that the distance reads: each one varies over the
+        searchable molecules, and each counts the same after its standardization.
+    constant_features:
+        The labels of the features with one value for every searchable molecule. They add
+        nothing to any distance.
+    n_unsearchable:
+        How many molecules of the scope have an undefined feature value, so no distance.
+        They are not in ``results`` and stay in the project.
+    reason:
+        Why there is no result, else ``None``.
+    """
+
+    row: int
+    scope: str
+    scope_id: str = ""
+    results: tuple[SimilarTrace, ...] = ()
+    features: tuple[str, ...] = ()
+    constant_features: tuple[str, ...] = ()
+    n_unsearchable: int = 0
+    reason: str | None = None
+
+
+def _scope_columns(path: Path) -> tuple[list[str], list[str], list[str], list[str]]:
+    import h5py  # noqa: PLC0415
+
+    from tether.io.schema import TABLE  # noqa: PLC0415
+
+    with h5py.File(path, "r") as f:
+        if "molecules" not in f or TABLE not in f["molecules"]:
+            return [], [], [], []
+        table = f["molecules"][TABLE]
+        columns = [
+            [_text(v) for v in table.fields(name)[:]]
+            for name in ("molecule_id", "molecule_key", "movie_id", "condition_id")
+        ]
+    return columns[0], columns[1], columns[2], columns[3]
+
+
+def similar_traces(project_path: str | Path, row: int, *, scope: str = "movie") -> SimilarTraces:
+    """Rank the molecules of ``row``'s movie or condition by their similarity to it (#641).
+
+    The ranking is that of [`similar_molecules`][tether.project.features.similar_molecules]
+    for the molecule of ``/molecules`` row ``row``, over the project's whole feature cache,
+    with only the molecules of the scope kept, in the same order and with the same
+    distances. So a molecule's distance does not change with the scope. Read-only: each read
+    opens the project and closes it again before this returns.
+
+    Not an exception but a ``reason``, with no results: no ``/molecules`` row ``row``, no
+    feature values, a reference with no feature row or an undefined value, and the scope
+    ``"condition"`` for a molecule with no condition.
+
+    Raises
+    ------
+    ValueError
+        ``scope`` is not one of [`SIMILAR_SCOPES`][].
+    """
+    import numpy as np  # noqa: PLC0415
+
+    from tether.ml.similarity import build_similarity_index  # noqa: PLC0415
+    from tether.project.features import feature_matrix  # noqa: PLC0415
+
+    if scope not in SIMILAR_SCOPES:
+        raise ValueError(f"scope must be one of {SIMILAR_SCOPES}, got {scope!r}")
+    path = Path(project_path)
+    ids, keys, movies, conditions = _scope_columns(path)
+    if not 0 <= row < len(ids):
+        return SimilarTraces(row=row, scope=scope, reason="the molecule is not in the project")
+    scope_of = movies if scope == "movie" else conditions
+    scope_id = scope_of[row]
+    if not scope_id:
+        what = "movie" if scope == "movie" else "condition"
+        return SimilarTraces(row=row, scope=scope, reason=f"the molecule has no {what}")
+    try:
+        stored = feature_matrix(path)
+        index = build_similarity_index(stored)
+    except KeyError:
+        return SimilarTraces(
+            row=row,
+            scope=scope,
+            scope_id=scope_id,
+            reason="the project has no feature values (run compute_features on it)",
+        )
+    except ValueError as exc:
+        return SimilarTraces(
+            row=row,
+            scope=scope,
+            scope_id=scope_id,
+            reason=f"the feature values do not match: {exc}",
+        )
+    try:
+        neighbors = index.query(ids[row])
+    except KeyError:
+        reason = "the molecule has no feature values (run compute_features on the project again)"
+        return SimilarTraces(row=row, scope=scope, scope_id=scope_id, reason=reason)
+    except ValueError:
+        reason = "the molecule has an undefined feature value, so it has no distance"
+        return SimilarTraces(row=row, scope=scope, scope_id=scope_id, reason=reason)
+    row_of_id = {mid: r for r, mid in enumerate(ids)}
+    in_scope = [
+        n
+        for n in neighbors
+        if n.molecule_id in row_of_id and scope_of[row_of_id[n.molecule_id]] == scope_id
+    ]
+    results = tuple(
+        SimilarTrace(
+            row=row_of_id[n.molecule_id],
+            molecule_id=n.molecule_id,
+            molecule_key=keys[row_of_id[n.molecule_id]],
+            distance=float(n.distance),
+            rank=place,
+        )
+        for place, n in enumerate(in_scope, start=1)
+    )
+    # The index scales each feature by its std over the searchable molecules, and a feature
+    # whose std is 0 there adds 0 to every distance (build_similarity_index).
+    matrix = np.asarray(stored.matrix, dtype=np.float64)
+    searchable = matrix[np.isfinite(matrix).all(axis=1)]
+    varies = (
+        searchable.std(axis=0) > 0.0
+        if searchable.shape[0]
+        else np.zeros(len(index.feature_names), bool)
+    )
+    labels = [FEATURE_DISPLAY.get(name, (name, ""))[0] for name in index.feature_names]
+    return SimilarTraces(
+        row=row,
+        scope=scope,
+        scope_id=scope_id,
+        results=results,
+        features=tuple(label for label, v in zip(labels, varies, strict=True) if v),
+        constant_features=tuple(label for label, v in zip(labels, varies, strict=True) if not v),
+        n_unsearchable=sum(
+            1
+            for mid in index.unindexed_ids
+            if mid in row_of_id and scope_of[row_of_id[mid]] == scope_id
+        ),
+    )
