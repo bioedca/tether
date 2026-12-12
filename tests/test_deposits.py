@@ -1,0 +1,321 @@
+# SPDX-FileCopyrightText: 2026 The Tether Authors <bioedca@u.northwestern.edu>
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""The deposit records of a project: ``/deposits/table`` (#957, ADR-0166).
+
+The acceptance criteria of #957, one test or more each:
+
+* the record is additive data in a new table of schema version 6, and an older store takes it
+  on its first deposit, after a backup (the golden schema is checked in ``test_schema.py``);
+* a draft is stored as a draft with its deposit id, so a later run can continue it;
+* a project holds more than one record, and a later version does not replace an earlier one;
+* a sandbox deposit is marked as such and is never shown as a publication;
+* ``tether status`` shows the deposit state (in ``tests/test_cli_status.py``);
+* the citation text of the data set can be read from the record.
+
+Headless, and no test reaches the network: the drafts and publications are the dataclasses
+of the Zenodo client, made by hand. Each test reads the project file back.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from pathlib import Path
+
+import pytest
+
+h5py = pytest.importorskip("h5py")
+
+from tether.deposit.zenodo import Draft, Publication  # noqa: E402
+from tether.io.schema import (  # noqa: E402
+    DEPOSITS_DTYPE,
+    DEPOSITS_SINCE,
+    SCHEMA_VERSION,
+    assert_is_compatible_project,
+    read_schema_version,
+)
+from tether.project import Project, lock  # noqa: E402
+from tether.project import deposits as dp  # noqa: E402
+
+MANIFEST = hashlib.sha256(b"manifest one").hexdigest()
+OTHER = hashlib.sha256(b"manifest two").hexdigest()
+AUTHORS = ("Doe, Jane", "Roe, Richard")
+TITLE = "smFRET of the riboswitch, condition A"
+
+
+def _draft(deposit_id: int = 101, *, site: str = "production", sha: str = MANIFEST) -> Draft:
+    return Draft(site=site, deposit_id=deposit_id, bucket="https://bucket/x", manifest_sha256=sha)
+
+
+def _publication(
+    deposit_id: int = 101,
+    *,
+    site: str = "production",
+    sha: str = MANIFEST,
+    version: str = "1.0",
+) -> Publication:
+    prefix = "10.5072" if site == "sandbox" else "10.5281"
+    host = "sandbox.zenodo.org" if site == "sandbox" else "zenodo.org"
+    return Publication(
+        site=site,
+        deposit_id=deposit_id,
+        record_id=deposit_id,
+        doi=f"{prefix}/zenodo.{deposit_id}",
+        concept_doi=f"{prefix}/zenodo.100",
+        record_url=f"https://{host}/records/{deposit_id}",
+        version=version,
+        manifest_sha256=sha,
+        checked_utc="2026-12-12T10:00:00+00:00",
+    )
+
+
+@pytest.fixture
+def project(tmp_path: Path) -> Project:
+    proj = Project.create(tmp_path / "p.tether")
+    proj.acquire_lock()
+    yield proj
+    proj.release_lock()
+
+
+def _publish(project: Project, deposit_id: int = 101, **kwargs: object) -> dp.DepositRecord:
+    return dp.record_publication(
+        project,
+        _publication(deposit_id, **kwargs),
+        title=TITLE,
+        creators=AUTHORS,
+        publication_date="2026-12-12",
+    )
+
+
+# --- the table ------------------------------------------------------------------------------
+
+
+def test_a_new_project_has_the_table_and_no_deposit(tmp_path: Path) -> None:
+    path = Project.create(tmp_path / "n.tether").path
+    assert read_schema_version(path) == SCHEMA_VERSION == DEPOSITS_SINCE == 6
+    with h5py.File(path, "r") as f:
+        assert f["deposits"]["table"].dtype == DEPOSITS_DTYPE
+        assert f["deposits"]["table"].shape == (0,)
+    assert dp.read_deposits(path) == ()
+
+
+def test_an_older_store_gains_the_table_on_its_first_deposit_after_a_backup(
+    tmp_path: Path,
+) -> None:
+    proj = Project.create(tmp_path / "old.tether")
+    with h5py.File(proj.path, "r+") as f:  # as a Tether of schema version 5 wrote it
+        del f["deposits"]
+        f.attrs["schema_version"] = 5
+    assert assert_is_compatible_project(proj.path) == 5  # a complete project without it
+    assert dp.read_deposits(proj.path) == ()  # reading writes nothing
+    original = proj.path.read_bytes()
+    with proj.write_lock():
+        dp.record_draft(proj, _draft())
+    assert (tmp_path / "old.v5-backup.tether").read_bytes() == original
+    assert read_schema_version(proj.path) == 6
+    assert [r.deposit_id for r in dp.read_deposits(proj.path)] == [101]
+
+
+# --- a draft ----------------------------------------------------------------------------------
+
+
+def test_a_draft_is_stored_with_its_deposit_id_for_a_later_run(project: Project) -> None:
+    stored = dp.record_draft(project, _draft())
+    (record,) = dp.read_deposits(project.path)
+    assert record == stored
+    assert (record.deposit_id, record.site, record.state) == (101, "production", "draft")
+    assert record.manifest_sha256 == MANIFEST
+    assert record.is_draft and not record.is_publication
+    assert (record.doi, record.title, record.creators, record.published_utc) == ("", "", (), "")
+    assert record.created_utc.endswith("Z") and record.app_version
+    assert dp.find_deposit(project.path, 101, site="production") == record
+    assert dp.find_deposit(project.path, 101, site="sandbox") is None
+
+
+def test_storing_the_same_draft_again_changes_nothing(project: Project) -> None:
+    first = dp.record_draft(project, _draft())
+    assert dp.record_draft(project, _draft()) == first
+    assert dp.read_deposits(project.path) == (first,)
+
+
+def test_a_draft_bound_to_another_manifest_is_refused(project: Project) -> None:
+    dp.record_draft(project, _draft())
+    with pytest.raises(dp.DepositRecordError, match="bound to another package"):
+        dp.record_draft(project, _draft(sha=OTHER))
+    assert [r.manifest_sha256 for r in dp.read_deposits(project.path)] == [MANIFEST]
+
+
+def test_a_write_needs_the_writer_lock(tmp_path: Path) -> None:
+    proj = Project.create(tmp_path / "l.tether")
+    other = Project.open(proj.path, identity=lock.LockIdentity("elsewhere", "other", 1))
+    other.acquire_lock()
+    try:
+        with pytest.raises(lock.LockedError):
+            dp.record_draft(proj, _draft())
+    finally:
+        other.release_lock()
+    assert dp.read_deposits(proj.path) == ()
+
+
+# --- a publication ----------------------------------------------------------------------------
+
+
+def test_a_publication_turns_the_draft_row_into_a_published_record(project: Project) -> None:
+    draft = dp.record_draft(project, _draft())
+    published = _publish(project)
+    (record,) = dp.read_deposits(project.path)
+    assert record == published
+    assert record.state == "published" and record.is_publication
+    assert record.created_utc == draft.created_utc  # the time of the draft stays
+    assert record.published_utc.endswith("Z")
+    assert record.doi == "10.5281/zenodo.101"
+    assert record.concept_doi == "10.5281/zenodo.100"
+    assert record.record_version == "1.0"
+    assert record.record_url == "https://zenodo.org/records/101"
+    assert record.manifest_sha256 == MANIFEST
+    assert (record.title, record.creators, record.publication_date) == (
+        TITLE,
+        AUTHORS,
+        "2026-12-12",
+    )
+    with h5py.File(project.path, "r") as f:  # the names are a JSON list in the file
+        assert json.loads(f["deposits"]["table"][0]["creators"]) == list(AUTHORS)
+
+
+def test_a_publication_with_no_draft_row_is_stored_too(project: Project) -> None:
+    record = _publish(project)
+    assert record.created_utc == record.published_utc
+    assert dp.read_deposits(project.path) == (record,)
+
+
+def test_a_publication_with_no_date_takes_the_date_of_the_record(project: Project) -> None:
+    record = dp.record_publication(project, _publication(), title=TITLE, creators=AUTHORS)
+    assert record.publication_date == record.published_utc[:10]
+    # The same publication stored again with no date changes nothing.
+    again = dp.record_publication(project, _publication(), title=TITLE, creators=AUTHORS)
+    assert again == record
+
+
+def test_a_published_record_never_changes(project: Project) -> None:
+    first = _publish(project)
+    assert _publish(project) == first  # the same values: nothing changes
+    with pytest.raises(dp.DepositRecordError, match="never changes"):
+        _publish(project, version="2.0")
+    with pytest.raises(dp.DepositRecordError, match="never changes"):
+        dp.record_publication(
+            project, _publication(), title=TITLE, creators=AUTHORS, publication_date="2027-01-01"
+        )
+    with pytest.raises(dp.DepositRecordError, match="is published; it is not a draft"):
+        dp.record_draft(project, _draft())
+    with pytest.raises(dp.DepositRecordError, match="bound to another package"):
+        _publish(project, sha=OTHER)
+    assert dp.read_deposits(project.path) == (first,)
+
+
+def test_a_later_version_is_a_new_record_and_the_earlier_one_stays(project: Project) -> None:
+    first = _publish(project, 101)
+    dp.record_draft(project, _draft(102, sha=OTHER))
+    second = _publish(project, 102, sha=OTHER, version="2.0")
+    records = dp.read_deposits(project.path)
+    assert records == (first, second)
+    assert [r.record_version for r in records] == ["1.0", "2.0"]
+    assert {r.concept_doi for r in records} == {"10.5281/zenodo.100"}
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        ({"site": "staging"}, "site must be one of"),
+        ({"deposit_id": 0}, "positive integer"),
+        ({"deposit_id": True}, "positive integer"),
+        ({"manifest_sha256": "ABC"}, "64 lowercase hexadecimal"),
+    ],
+)
+def test_a_draft_with_a_bad_value_is_refused(
+    project: Project, change: dict[str, object], message: str
+) -> None:
+    values = {"site": "production", "deposit_id": 7, "manifest_sha256": MANIFEST} | change
+    draft = Draft(bucket="b", **values)  # type: ignore[arg-type]
+    with pytest.raises(dp.DepositRecordError, match=message):
+        dp.record_draft(project, draft)
+    assert dp.read_deposits(project.path) == ()
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "message"),
+    [
+        ({"title": "  "}, "needs its title"),
+        ({"creators": ()}, "name of each of its creators"),
+        ({"creators": ("Doe, Jane", " ")}, "name of each of its creators"),
+        ({"creators": "Doe, Jane"}, "list of names"),
+        ({"publication_date": "12/12/2026"}, "YYYY-MM-DD"),
+        ({"publication_date": "2026-02-30"}, "YYYY-MM-DD"),
+    ],
+)
+def test_a_publication_with_a_bad_value_is_refused(
+    project: Project, kwargs: dict[str, object], message: str
+) -> None:
+    values: dict[str, object] = {"title": TITLE, "creators": AUTHORS} | kwargs
+    with pytest.raises(dp.DepositRecordError, match=message):
+        dp.record_publication(project, _publication(), **values)  # type: ignore[arg-type]
+    assert dp.read_deposits(project.path) == ()
+
+
+def test_a_publication_without_a_doi_is_refused(project: Project) -> None:
+    from dataclasses import replace  # noqa: PLC0415
+
+    with pytest.raises(dp.DepositRecordError, match="no DOI"):
+        dp.record_publication(
+            project, replace(_publication(), doi=""), title=TITLE, creators=AUTHORS
+        )
+
+
+# --- the sandbox and the citation -------------------------------------------------------------
+
+
+def test_the_citation_of_a_published_record_has_the_datacite_form(project: Project) -> None:
+    record = _publish(project)
+    assert record.citation() == (
+        "Doe, Jane; Roe, Richard (2026): smFRET of the riboswitch, condition A. Version 1.0. "
+        "Zenodo. (Dataset). https://doi.org/10.5281/zenodo.101"
+    )
+    assert record.to_dict()["citation"] == record.citation()
+    (stored,) = dp.read_deposits(project.path)  # read from the record in the file
+    assert stored.citation() == record.citation()
+
+
+def test_a_record_with_no_version_text_leaves_the_version_out(project: Project) -> None:
+    record = _publish(project, version="")
+    assert record.citation() == (
+        "Doe, Jane; Roe, Richard (2026): smFRET of the riboswitch, condition A. "
+        "Zenodo. (Dataset). https://doi.org/10.5281/zenodo.101"
+    )
+
+
+def test_a_draft_has_no_citation(project: Project) -> None:
+    record = dp.record_draft(project, _draft())
+    with pytest.raises(dp.DepositRecordError, match="is a draft"):
+        record.citation()
+    assert record.to_dict()["citation"] is None
+
+
+def test_a_sandbox_deposit_is_marked_and_never_a_publication(project: Project) -> None:
+    draft = dp.record_draft(project, _draft(55, site="sandbox"))
+    assert draft.is_sandbox and not draft.is_publication
+    record = _publish(project, 55, site="sandbox")
+    assert record.state == "published" and record.site == "sandbox"
+    assert record.is_sandbox and not record.is_publication
+    with pytest.raises(dp.DepositRecordError, match="sandbox site and not a publication"):
+        record.citation()
+    document = record.to_dict()
+    assert (document["publication"], document["citation"], document["site"]) == (
+        False,
+        None,
+        "sandbox",
+    )
+    # A sandbox deposit and a production deposit with the same id are two records.
+    _publish(project, 55)
+    assert [(r.site, r.is_publication) for r in dp.read_deposits(project.path)] == [
+        ("sandbox", False),
+        ("production", True),
+    ]

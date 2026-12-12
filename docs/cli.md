@@ -2799,6 +2799,14 @@ approved the version and when. The line of the version that made the corrected E
 No version is applied either once the molecules no longer carry it, as after a new γ pass or a
 new trace generation.
 
+The output also lists the deposits of the project on Zenodo, in the order the project stored
+them ([the deposit records](reference/tether-format.md#deposits-the-deposit-records)). A draft
+line gives its deposit id and when it was made, so a later run can continue that draft. A
+published line gives the publication date, the version of the record and the DOI. A deposit on
+the Zenodo sandbox is a test: its line says "not a publication", and `--json` gives it no
+citation. A new version of a record has its own deposit id and its own line, and the earlier
+lines stay.
+
 **How the next step is chosen.** Tether looks for these, in this order:
 
 1. a failed or interrupted job to try again, unless a job of the same command finished
@@ -2844,6 +2852,7 @@ out/movie_010.tether
     deposit: not available in this version (#956)
   new trace generations: 1 movie(s), 198 carried (12 waiting for confirmation), 16 new, 9 lost
   correction versions: none
+  deposits: none
   stale: 1
     fit vbconhmm: 3 of 184 molecules changed since the fit (their traces, window or correction factors)
   jobs: none
@@ -2900,6 +2909,22 @@ version when it renames or removes a key, or changes the meaning of a value.
 | `correction_versions[].approved_at` | when the version was approved, an ISO-8601 UTC time |
 | `correction_versions[].applied` | `true` for the version that made the corrected E |
 | `applied_correction_version` | the number of the version that made the corrected E, or `null` |
+| `deposits` | one entry for each deposit of the project on Zenodo, in the order the project stored them |
+| `deposits[].deposit_id` | the deposit id on Zenodo; a later run continues a draft with it |
+| `deposits[].site` | `production` or `sandbox`. A `sandbox` deposit is a test |
+| `deposits[].state` | `draft` or `published` |
+| `deposits[].publication` | `true` only for a published record on `production` |
+| `deposits[].manifest_sha256` | the SHA-256 of the `manifest.json` of the package that the deposit holds |
+| `deposits[].doi` | the DOI of the record, or `""` for a draft |
+| `deposits[].concept_doi` | the DOI of all versions of the record, or `""` |
+| `deposits[].record_version` | the version text of the record, or `""` |
+| `deposits[].record_url` | the page of the record on Zenodo, or `""` |
+| `deposits[].title` | the title that the record published, or `""` for a draft |
+| `deposits[].creators` | the names that the record published, each as `Family name, Given names` |
+| `deposits[].publication_date` | the publication date, `YYYY-MM-DD`, or `""` for a draft |
+| `deposits[].created_utc` | when the project first stored the deposit, an ISO-8601 UTC time |
+| `deposits[].published_utc` | when Tether read the record as published, or `""` for a draft |
+| `deposits[].citation` | the citation text of a publication, or `null` for a draft and for each `sandbox` deposit |
 
 ## `tether idealize`
 
