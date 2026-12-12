@@ -83,7 +83,7 @@ def test_an_empty_record_names_each_missing_field_and_is_never_sent() -> None:
 @pytest.mark.parametrize("access", ["open", "embargoed"])
 def test_no_licence_is_applied_by_default(access: str) -> None:
     # Zenodo gives such a dataset cc0-1.0; Tether sends none without the user's choice.
-    record = _with(licence="", access=access, embargo_until="2027-06-01")
+    record = _with(embargo_until="2027-06-01", licence="", access=access)
     assert "licence" in _fields(record)
     with pytest.raises(InvalidMetadata):
         to_zenodo(record, today=_TODAY)
