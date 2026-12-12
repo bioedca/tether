@@ -11,6 +11,8 @@ that the caller selects, and only in a deposit that the user starts.
   stop, sets the metadata and publishes.
 * [`tether.deposit.token_store`][] keeps the personal access token of each Zenodo site in
   the credential store of the operating system, and gives the client its token (#954).
+* [`tether.deposit.metadata`][] is the deposit metadata record (#955): its check against
+  the rules of the deposit API, its ``metadata`` object for the API and its JSON file.
 
 The subpackage imports no Qt module. Its one package outside the standard library is
 ``keyring``, which the token store imports only when it uses the store.

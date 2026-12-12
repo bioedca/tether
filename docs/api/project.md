@@ -39,6 +39,8 @@ It needs no write access to `bioedca/tether`.
 
 ::: tether.project.dependency_graph
 
+::: tether.project.deposit_metadata
+
 ::: tether.project.deposits
 
 ::: tether.project.drift
