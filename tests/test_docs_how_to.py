@@ -239,6 +239,7 @@ CURATION_KEYS = {
     "Up arrow": ("Key_Up", "prev"),
     "U": ("Key_U", "next_undecided"),
     "F": ("Key_F", "find_similar"),
+    "N": ("Key_N", "next_recommended"),
     "G": ("Key_G", "grid"),
     "R": ("Key_R", "reset_window"),
     "P": ("Key_P", "photobleach"),

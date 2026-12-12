@@ -21,6 +21,13 @@ When the ranker has scored the molecules (#639), each row also shows its score, 
 shell gives the rows in the ranker's order for the pass: [`MoleculeListView.populate`][]
 takes the rows in the order to show.
 
+The active-learning loop's "recommended next" badge (#642, PRD §7.5) marks the rows that the
+shell names with [`MoleculeListView.set_recommended`][]: a star on the row's mark, the words
+``recommended next`` in the row, a tooltip that says what the badge means, and a line of the
+header that counts the badges of the movie. A badged row keeps its badge after it is labeled,
+shown as done (``recommended next, done`` and a hollow star), so the list never shifts. The
+badge never reorders the list and never moves the selection.
+
 The list is the shell's ``QListWidget``: Qt keeps its rows in one item model and paints
 them through the view, so no row is a widget of its own and a list of thousands of rows
 stays responsive. [`MoleculeListView`][] is a composition wrapper round it, as the rest of
@@ -53,11 +60,13 @@ __all__ = [
     "STATE_SHAPES",
     "STATE_TEXT",
     "STATE_TOKENS",
+    "RECOMMENDED_TIP",
     "TAG_FILTER_PREFIX",
     "MoleculeListView",
     "StateCounts",
     "count_states",
     "matches_filter",
+    "recommended_text",
     "rejected_bin_text",
     "row_text",
     "state_icon",
@@ -82,6 +91,13 @@ STATE_SHAPES = {ACCEPTED: "disc", REJECTED: "square", UNDECIDED: "ring"}
 
 #: The edge of a state mark in pixels; the icon is drawn at twice this for high-DPI screens.
 _MARK_PX = 16
+
+#: The tooltip of a row with the "recommended next" badge (#642): what the star means.
+RECOMMENDED_TIP = (
+    "Recommended next: the ranker is least sure of this trace, so your label here teaches it "
+    "most. A hollow star is a recommended trace you have labeled. Go to recommended (key N) "
+    "selects the next one."
+)
 
 
 @dataclass(frozen=True)
@@ -138,11 +154,28 @@ def matches_filter(state: MoleculeState | None, key: str) -> bool:
     return state.curation == key
 
 
-def row_text(name: str, state: MoleculeState | None, score: float | None = None) -> str:
+def recommended_text(count: int, done: int) -> str:
+    """Return the header line of the "recommended next" badges of a movie (#642)."""
+    if count == 0:
+        return "Recommended next in this movie: none (no undecided trace has a score)"
+    left = count - done
+    return f"Recommended next in this movie: {count} (★), {done} done, " + (
+        f"{left} left" if left else "none left"
+    )
+
+
+def row_text(
+    name: str,
+    state: MoleculeState | None,
+    score: float | None = None,
+    *,
+    recommended: bool = False,
+) -> str:
     """Return the text of one row: the name, the state, the category, the marks, the score.
 
     For example ``"mol-3 · Accepted · category bound · idealized, stale · score 0.87"``.
-    A row with no state shows its name, and its score when it has one (#639).
+    A row with no state shows its name, and its score when it has one (#639). A row with the
+    "recommended next" badge (#642) says so, and says ``done`` once it is labeled.
     """
     parts = [name]
     if state is not None:
@@ -153,16 +186,24 @@ def row_text(name: str, state: MoleculeState | None, score: float | None = None)
             parts.append("idealized, stale" if state.stale else "idealized")
         if state.disagree:
             parts.append("curators disagree")
+        if recommended:
+            parts.append(
+                "recommended next" if state.curation == UNDECIDED else "recommended next, done"
+            )
     if score is not None:
         parts.append(f"score {score:.2f}")
     return " · ".join(parts)
 
 
-def state_icon(curation: str, active: theme.Theme | None = None) -> Any:
+def state_icon(
+    curation: str, active: theme.Theme | None = None, *, recommended: bool = False
+) -> Any:
     """Draw the mark of the curation state ``curation`` in the theme ``active`` (a ``QIcon``).
 
     Accepted is a filled disc, rejected a filled square and undecided a ring, each in the
-    colour of its state token ([`STATE_TOKENS`][]).
+    colour of its state token ([`STATE_TOKENS`][]). ``recommended`` adds the star of the
+    "recommended next" badge (#642) at the top right, in the text colour: filled while the
+    molecule is undecided, hollow once it is labeled.
     """
     from pyqtgraph.Qt import QtCore, QtGui
 
@@ -188,8 +229,29 @@ def state_icon(curation: str, active: theme.Theme | None = None) -> Any:
             painter.drawEllipse(box)
         else:
             painter.drawRect(box)
+    if recommended:
+        _draw_star(painter, QtGui.QColor(active.color("text")), filled=curation == UNDECIDED)
     painter.end()
     return QtGui.QIcon(pixmap)
+
+
+def _draw_star(painter: Any, colour: Any, *, filled: bool) -> None:
+    """Draw a five-pointed star at the top right of a state mark: the badge of #642."""
+    import math
+
+    from pyqtgraph.Qt import QtCore, QtGui
+
+    centre_x, centre_y, outer, inner = 2 * _MARK_PX - 8, 8, 7.5, 3.2
+    points = [
+        QtCore.QPointF(
+            centre_x + radius * math.sin(k * math.pi / 5),
+            centre_y - radius * math.cos(k * math.pi / 5),
+        )
+        for k, radius in enumerate([outer, inner] * 5)
+    ]
+    painter.setPen(QtGui.QPen(colour, 1.5))
+    painter.setBrush(colour if filled else QtCore.Qt.BrushStyle.NoBrush)
+    painter.drawPolygon(QtGui.QPolygonF(points))
 
 
 class MoleculeListView:
@@ -219,8 +281,10 @@ class MoleculeListView:
         self._names: list[str] = []
         self._states: list[MoleculeState | None] = []
         self._scores: list[float | None] = []
+        self._recommended: list[bool] = []
+        self._recommended_movie: str | None = None
         self._filter = FILTER_ALL
-        self._icons: dict[str, Any] = {}
+        self._icons: dict[tuple[str, bool], Any] = {}
         self._header = QtWidgets.QLabel()
         self._header.setAccessibleName("Curation progress")
         self._header.setWordWrap(True)
@@ -275,6 +339,25 @@ class MoleculeListView:
         """The ranker's score of every row, in list order; ``None`` for a row with none."""
         return tuple(self._scores)
 
+    @property
+    def recommended_rows(self) -> tuple[int, ...]:
+        """The list rows with the "recommended next" badge (#642), in list order."""
+        return tuple(row for row, on in enumerate(self._recommended) if on)
+
+    def set_recommended(self, rows: Iterable[int], movie_id: str | None) -> None:
+        """Badge the list rows ``rows`` "recommended next", the badges of ``movie_id`` (#642).
+
+        Every other row loses its badge. ``movie_id`` is the movie that the badges are for,
+        so that the header counts them; ``None`` shows no badge line.
+        """
+        wanted = set(rows)
+        self._recommended_movie = movie_id
+        for row in range(len(self._states)):
+            on = row in wanted and self._states[row] is not None
+            if on != self._recommended[row]:
+                self._recommended[row] = on
+                self._show_row(row)
+
     # --- filling and updating ------------------------------------------------
 
     def populate(
@@ -293,6 +376,8 @@ class MoleculeListView:
         self._names = list(names)
         self._states = [states[i] if i < len(states) else None for i in range(len(names))]
         self._scores = [scores[i] if i < len(scores) else None for i in range(len(names))]
+        self._recommended = [False] * len(names)
+        self._recommended_movie = None
         self._list.clear()
         for name, state, score in zip(self._names, self._states, self._scores, strict=True):
             item = QtWidgets.QListWidgetItem(row_text(name, state, score))
@@ -349,26 +434,33 @@ class MoleculeListView:
     def _show_row(self, row: int) -> None:
         item = self._list.item(row)
         state = self._states[row]
-        item.setText(row_text(self._names[row], state, self._scores[row]))
-        self._mark(item, state)
+        badge = self._recommended[row]
+        item.setText(row_text(self._names[row], state, self._scores[row], recommended=badge))
+        item.setToolTip(RECOMMENDED_TIP if badge else "")
+        self._mark(item, state, badge)
         self._list.setRowHidden(row, not matches_filter(state, self._filter))
 
-    def _mark(self, item: Any, state: MoleculeState | None) -> None:
+    def _mark(self, item: Any, state: MoleculeState | None, recommended: bool = False) -> None:
         from pyqtgraph.Qt import QtGui
 
         if state is None:
             item.setIcon(QtGui.QIcon())
             return
-        icon = self._icons.get(state.curation)
+        key = (state.curation, recommended)
+        icon = self._icons.get(key)
         if icon is None:
-            icon = self._icons[state.curation] = state_icon(state.curation)
+            icon = self._icons[key] = state_icon(state.curation, recommended=recommended)
         item.setIcon(icon)
 
     def _on_theme(self, active: theme.Theme) -> None:
-        self._icons = {curation: state_icon(curation, active) for curation in CURATION_STATES}
+        self._icons = {
+            (curation, badge): state_icon(curation, active, recommended=badge)
+            for curation in CURATION_STATES
+            for badge in (False, True)
+        }
         for row, state in enumerate(self._states):
             if state is not None:
-                self._list.item(row).setIcon(self._icons[state.curation])
+                self._list.item(row).setIcon(self._icons[(state.curation, self._recommended[row])])
 
     # --- the filter ----------------------------------------------------------
 
@@ -461,6 +553,24 @@ class MoleculeListView:
                 return candidate, row >= 0 and candidate <= row
         return None, False
 
+    def next_recommended(self, row: int) -> tuple[int | None, bool]:
+        """Find the next shown, badged, undecided row after ``row``, and if it wrapped (#642).
+
+        The search of [`next_undecided`][] over the rows with the "recommended next" badge.
+        """
+        count = len(self._states)
+        for offset in range(1, count + 1):
+            candidate = (row + offset) % count if row >= 0 else offset - 1
+            state = self._states[candidate]
+            if (
+                self._recommended[candidate]
+                and state is not None
+                and state.curation == UNDECIDED
+                and not self._list.isRowHidden(candidate)
+            ):
+                return candidate, row >= 0 and candidate <= row
+        return None, False
+
     # --- the header ----------------------------------------------------------
 
     def header_text(self, current_row: int) -> str:
@@ -475,6 +585,10 @@ class MoleculeListView:
         if current is not None:
             movie = count_states(s for s in self._states if s and s.movie_id == current.movie_id)
             lines.append(f"Movie {self._movie_name(current.movie_id)}: {movie.text()}")
+            if current.movie_id == self._recommended_movie:
+                badged = [s for s, on in zip(self._states, self._recommended, strict=True) if on]
+                done = sum(1 for s in badged if s is not None and s.curation != UNDECIDED)
+                lines.append(recommended_text(len(badged), done))
         lines.append(f"Project: {count_states(self._states).text()}")
         return "\n".join(lines)
 

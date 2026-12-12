@@ -7,7 +7,9 @@ decision boundary and is symmetric about it; :func:`recommend_next` names the si
 **uncurated** molecule of maximal uncertainty, breaks ties deterministically on ``molecule_id``,
 never picks a curated molecule or an unscored (``NaN``) one, and returns ``None`` rather than a
 fabricated pick when nothing remains — all as a pure read that never mutates its inputs (the
-non-reordering guarantee). Pure NumPy -> the base CI matrix.
+non-reordering guarantee). :func:`recommend_batch` (#642) gives the picks of
+:func:`recommend_next` in turn, ``DEFAULT_RECOMMEND_COUNT`` of them unless told otherwise.
+Pure NumPy -> the base CI matrix.
 """
 
 from __future__ import annotations
@@ -18,7 +20,14 @@ pytest.importorskip("numpy")
 
 import numpy as np  # noqa: E402
 
-from tether.ml.active import BOUNDARY, NextBadge, informativeness, recommend_next  # noqa: E402
+from tether.ml.active import (  # noqa: E402
+    BOUNDARY,
+    DEFAULT_RECOMMEND_COUNT,
+    NextBadge,
+    informativeness,
+    recommend_batch,
+    recommend_next,
+)
 
 # --- informativeness (uncertainty sampling: 1 - |2p - 1|) ---------------------
 
@@ -133,3 +142,58 @@ def test_recommend_next_validates_alignment_uniqueness_and_mask() -> None:
         recommend_next(["a", "b"], [0.5, 0.5], curated=np.zeros((2, 1), dtype=bool))
     with pytest.raises(ValueError, match="probabilities in .0, 1."):
         recommend_next(["a", "b"], [0.5, 1.7], curated=curated2)
+
+
+# --- recommend_batch: the badges of one movie's pass (#642) -------------------
+
+
+def _iterated(ids: list[str], scores: list[float], curated: list[bool], n: int) -> list[str]:
+    """The picks of recommend_next in turn, each pick counted as curated after it is made."""
+    mask = np.asarray(curated, dtype=bool)
+    out: list[str] = []
+    while len(out) < n:
+        badge = recommend_next(ids, scores, curated=mask)
+        if badge is None:
+            break
+        out.append(badge.molecule_id)
+        mask[ids.index(badge.molecule_id)] = True
+    return out
+
+
+def test_recommend_batch_is_recommend_next_taken_in_turn() -> None:
+    rng = np.random.default_rng(642)
+    ids = [f"m{i:02d}" for i in range(30)]
+    scores = rng.uniform(0.0, 1.0, size=30).round(2).tolist()  # rounding makes ties
+    scores[4] = float("nan")
+    curated = (rng.uniform(size=30) < 0.3).tolist()
+    for n in (1, 3, DEFAULT_RECOMMEND_COUNT, 40):
+        batch = recommend_batch(ids, scores, curated=curated, count=n)
+        assert [b.molecule_id for b in batch] == _iterated(ids, scores, curated, n)
+    first = recommend_batch(ids, scores, curated=curated, count=1)[0]
+    assert first == recommend_next(ids, scores, curated=np.asarray(curated))
+
+
+def test_recommend_batch_default_count_and_fewer_candidates() -> None:
+    assert DEFAULT_RECOMMEND_COUNT == 5
+    ids = [f"m{i}" for i in range(8)]
+    scores = [0.1, 0.45, 0.5, 0.52, 0.6, 0.9, 0.3, 0.7]
+    batch = recommend_batch(ids, scores, curated=np.zeros(8, dtype=bool))
+    assert len(batch) == DEFAULT_RECOMMEND_COUNT
+    assert batch[0].molecule_id == "m2"  # nearest the boundary first
+    informative = [b.informativeness for b in batch]
+    assert informative == sorted(informative, reverse=True)
+    two_left = np.array([True] * 6 + [False] * 2)
+    assert [b.molecule_id for b in recommend_batch(ids, scores, curated=two_left)] == ["m7", "m6"]
+    assert recommend_batch(ids, scores, curated=np.ones(8, dtype=bool)) == ()
+
+
+def test_recommend_batch_does_not_mutate_its_inputs_and_refuses_a_bad_count() -> None:
+    ids = ["a", "b", "c"]
+    scores = np.array([0.4, 0.5, 0.6])
+    curated = np.array([False, False, True])
+    recommend_batch(ids, scores, curated=curated, count=2)
+    assert curated.tolist() == [False, False, True]
+    assert scores.tolist() == [0.4, 0.5, 0.6]
+    for bad in (0, -1, 1.5, True):
+        with pytest.raises(ValueError, match="count must be an integer"):
+            recommend_batch(ids, scores, curated=curated, count=bad)  # type: ignore[arg-type]
