@@ -15,7 +15,7 @@ and the code disagree, the code is correct and this page has a bug.
 
 ## The parts
 
-The code is in `src/tether/`. It has nine packages, and each package owns one responsibility. The
+The code is in `src/tether/`. It has ten packages, and each package owns one responsibility. The
 API reference has a page for each package.
 
 | Package | Responsibility | Read first |
@@ -28,6 +28,7 @@ API reference has a page for each package.
 | [`tether.analysis`](../api/analysis.md) | Histograms, transition-density plots, FRET clouds, cross-correlation, population statistics and the figure export. | [Seven-plot parity gallery](../analysis/parity-gallery.md) |
 | [`tether.project`](../api/project.md) | The headless core: the `Project` object, each stage that reads and writes a project file, the batch runner and the exports. | [ADR-0030](../adr/0030-headless-batch-runner-isolation-and-checkpoint.md) |
 | [`tether.services`](../api/services.md) | One Qt-free command for each action, which the application, the command line and a recipe file all call. | [ADR-0100](../adr/0100-service-commands-are-the-one-way-to-run-an-action.md) |
+| [`tether.deposit`](../api/deposit.md) | The Zenodo client: it makes a draft, sends the files of a package, checks each checksum, reconciles after a stop and publishes. | [ADR-0169](../adr/0169-a-standard-library-client-deposits-a-package-on-zenodo-and-only-publish-publishes.md) |
 | [`tether.gui`](../api/gui.md) | The PySide6 shell: its sections, the trace and plot docks, and the napari movie panel. | [ADR-0116](../adr/0116-the-shell-hosts-its-sections-in-one-stack.md), [ADR-0055](../adr/0055-gui-session-writer-ownership.md) |
 
 Some modules sit at the top of `src/tether/`, outside the packages. `cli.py`, `cli_apertures.py`
