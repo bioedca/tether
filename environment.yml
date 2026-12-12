@@ -64,3 +64,10 @@ dependencies:
   # env — §4.3 — uses matplotlib-base for the same reason). 3.9 is the first
   # release supporting NumPy 2.x, so it sits inside the numpy>=1.26,<2.2 window.
   - matplotlib-base>=3.9
+  # --- Zenodo token store (#954; deliberate base-lock bump, ADR-0169) ---
+  # keyring (MIT) keeps the personal access token of a Zenodo deposit in the
+  # credential store of the operating system: the Windows Credential Manager,
+  # the macOS Keychain or the Secret Service on Linux. tether.deposit.token_store
+  # imports it only when it uses the store. Bounded below the next major release,
+  # whose backend API the module has not been checked against.
+  - keyring>=25.7,<26

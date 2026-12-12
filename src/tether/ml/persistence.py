@@ -95,6 +95,7 @@ __all__ = [
     "ModelDigestMismatchError",
     "PortableModelError",
     "PortableRankerModel",
+    "SeedRecord",
     "SourceProject",
     "UnsupportedModelFormatError",
     "load_model",
@@ -175,6 +176,56 @@ class SourceProject:
     n_human: int
 
 
+@dataclass(frozen=True)
+class SeedRecord:
+    """Where a condition's model took its cold-start seed from (PRD §7.5; #644).
+
+    A condition's model may be seeded from the model of another condition: the source model
+    scores the molecules of the new condition, and its verdicts enter the new condition's
+    ``/labels`` as ``cross-condition-seed`` priors at the decayed weight
+    ``w₀ / (1 + n_human)``. The model of the new condition keeps this record from its first
+    fit on, and each [`warm_start_retrain`][] carries it forward. Pure provenance: this
+    module never opens the files it names.
+
+    Attributes
+    ----------
+    source_condition:
+        The condition of the source model.
+    source_path:
+        The source model file, as an absolute path at the time of the seed.
+    source_sha256:
+        The SHA-256 of the source model file that was used.
+    project:
+        The project file whose ``/labels`` received the seed labels.
+    n_labels:
+        How many seed labels were written.
+    drifted:
+        The drift advisory ([`tether.ml.drift.condition_drift`][]): ``True`` when it flagged
+        the seed, ``False`` when it did not, ``None`` when it could not be computed.
+    drifted_features:
+        The features that drifted, in feature order (empty when none did).
+    alpha:
+        The family-wise level the advisory used (PRD §11.2).
+    override:
+        Whether the curator used the seed against the advisory: a flagged seed, or one whose
+        drift could not be computed.
+    labeler, timestamp:
+        Who seeded, and when (ISO-8601 UTC).
+    """
+
+    source_condition: str
+    source_path: str
+    source_sha256: str
+    project: str
+    n_labels: int
+    drifted: bool | None
+    drifted_features: tuple[str, ...]
+    alpha: float
+    override: bool
+    labeler: str
+    timestamp: str
+
+
 def _now_iso(now: datetime | None) -> str:
     """UTC ISO-8601 timestamp; ``now`` is injectable for reproducible tests."""
     return (now if now is not None else datetime.now(UTC)).isoformat()
@@ -240,6 +291,9 @@ class PortableRankerModel:
         A random identifier stamped on every fit and retrain (ADR-0119), so that two fits with
         the same counts and timestamps still have different [`model_version`][] s. ``None`` for
         an artifact saved before the field existed.
+    seed:
+        Where the model took its cold-start seed from ([`SeedRecord`][]); ``None`` for a model
+        that was not seeded from another condition (#644).
     """
 
     ranker: QualityRanker
@@ -254,6 +308,7 @@ class PortableRankerModel:
     source_projects: tuple[SourceProject, ...] = ()
     parent_version: str | None = None
     fit_id: str | None = None
+    seed: SeedRecord | None = None
 
     @property
     def feature_names(self) -> tuple[str, ...]:
@@ -290,6 +345,7 @@ def train_portable_model(
     video_id: str | None = None,
     source_projects: Sequence[SourceProject] = (),
     now: datetime | None = None,
+    seed: SeedRecord | None = None,
 ) -> PortableRankerModel:
     """Fit a fresh portable model for a condition — the start of the UC3 loop (PRD §7.5).
 
@@ -316,6 +372,8 @@ def train_portable_model(
         model; empty when the caller does not track them.
     now:
         Injectable timestamp (defaults to the current UTC time); for reproducible tests.
+    seed:
+        The seed this fit took from another condition ([`SeedRecord`][]), or ``None``.
 
     Returns
     -------
@@ -343,6 +401,7 @@ def train_portable_model(
         updated_utc=stamp,
         source_projects=_source_tuple(source_projects),
         fit_id=uuid4().hex,
+        seed=_seed_record(seed),
     )
 
 
@@ -357,6 +416,7 @@ def warm_start_retrain(
     sample_weight: object | None = None,
     source_projects: Sequence[SourceProject] | None = None,
     now: datetime | None = None,
+    seed: SeedRecord | None = None,
 ) -> PortableRankerModel:
     """Retrain the model at a video boundary on the accumulated label set (PRD §7.5, UC3).
 
@@ -378,7 +438,8 @@ def warm_start_retrain(
     that the arrays came from the old record, and a stale record would make
     [`tether.project.condition_model.retrain_condition_model`][] silently leave out labels. A
     model with an empty record is refused there, with a message that names the migration
-    (ADR-0077).
+    (ADR-0077). ``seed`` replaces the model's [`SeedRecord`][] when this retrain folds in a new
+    seed (#644); ``None`` carries the input model's record forward.
 
     Raises
     ------
@@ -411,7 +472,14 @@ def warm_start_retrain(
         source_projects=() if source_projects is None else _source_tuple(source_projects),
         parent_version=model_version(model),
         fit_id=uuid4().hex,
+        seed=model.seed if seed is None else _seed_record(seed),
     )
+
+
+def _seed_record(seed: SeedRecord | None) -> SeedRecord | None:
+    if seed is not None and not isinstance(seed, SeedRecord):
+        raise TypeError(f"seed must be a SeedRecord, got {type(seed).__name__}")
+    return seed
 
 
 def _source_tuple(sources: Sequence[SourceProject]) -> tuple[SourceProject, ...]:
@@ -443,7 +511,7 @@ def model_version(model: PortableRankerModel) -> str:
 
 def _manifest(model: PortableRankerModel) -> dict[str, object]:
     """The plaintext, pre-unpickle-validatable provenance record."""
-    return {
+    out: dict[str, object] = {
         "format_version": MODEL_FORMAT_VERSION,
         "tether_version": model.tether_version,
         "sklearn_version": model.sklearn_version,
@@ -468,6 +536,24 @@ def _manifest(model: PortableRankerModel) -> dict[str, object]:
         "parent_version": model.parent_version,
         "fit_id": model.fit_id,
     }
+    if model.seed is not None:
+        # Written only when set, so the version of a model with no seed is the one an older
+        # build computes (``model_version`` hashes this mapping; ADR-0119).
+        seed = model.seed
+        out["seed"] = {
+            "source_condition": seed.source_condition,
+            "source_path": seed.source_path,
+            "source_sha256": seed.source_sha256,
+            "project": seed.project,
+            "n_labels": seed.n_labels,
+            "drifted": seed.drifted,
+            "drifted_features": list(seed.drifted_features),
+            "alpha": seed.alpha,
+            "override": seed.override,
+            "labeler": seed.labeler,
+            "timestamp": seed.timestamp,
+        }
+    return out
 
 
 def save_model(model: PortableRankerModel, path: PathRef) -> None:
@@ -618,6 +704,7 @@ def _validated_fields(manifest: dict[str, object]) -> dict[str, object]:
         "source_projects": _sources_from_manifest(manifest),
         "parent_version": _optional_text(manifest, "parent_version"),
         "fit_id": _optional_text(manifest, "fit_id"),
+        "seed": _seed_from_manifest(manifest),
     }
 
 
@@ -633,6 +720,36 @@ def _optional_text(manifest: dict[str, object], key: str) -> str | None:
     if not isinstance(value, str):
         raise CorruptModelError(f"manifest.json field {key!r} is the wrong type")
     return value
+
+
+def _seed_from_manifest(manifest: dict[str, object]) -> SeedRecord | None:
+    """Rebuild the seed record (#644); a model that was not seeded has none (``None``).
+
+    The key is additive and optional, like ``source_projects``, so [`MODEL_FORMAT_VERSION`][]
+    stays 1: an older build ignores it.
+    """
+    if manifest.get("seed") is None:
+        return None
+    raw = _require(manifest, "seed", dict)
+    drifted = raw.get("drifted")
+    if drifted is not None and not isinstance(drifted, bool):
+        raise CorruptModelError("manifest.json field 'drifted' is the wrong type")
+    alpha = raw.get("alpha")
+    if not isinstance(alpha, (int, float)) or isinstance(alpha, bool):
+        raise CorruptModelError("manifest.json field 'alpha' is missing or the wrong type")
+    return SeedRecord(
+        source_condition=str(_require(raw, "source_condition", str)),
+        source_path=str(_require(raw, "source_path", str)),
+        source_sha256=str(_require(raw, "source_sha256", str)),
+        project=str(_require(raw, "project", str)),
+        n_labels=int(_require(raw, "n_labels", int)),
+        drifted=drifted,
+        drifted_features=tuple(str(n) for n in _require(raw, "drifted_features", list)),
+        alpha=float(alpha),
+        override=bool(_require(raw, "override", bool)),
+        labeler=str(_require(raw, "labeler", str)),
+        timestamp=str(_require(raw, "timestamp", str)),
+    )
 
 
 def _sources_from_manifest(manifest: dict[str, object]) -> tuple[SourceProject, ...]:
