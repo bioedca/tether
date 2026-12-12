@@ -13,3 +13,7 @@
 # per-process salt fails the test, compared with a variable named key. Renamed in the
 # next commit.
 906a145d34c80b98df0f53f8e30759369cebfe50:tests/test_extract.py:generic-api-key:149
+
+# PR #1988 (#955): an embargo date of a test record, "2027-06-01", read as a generic API key
+# because the argument before it on the line is access=access. Reordered in the next commit.
+30955783ea7600e15fdc7c0153adb0e264ed73f7:tests/test_deposit_metadata.py:generic-api-key:86
