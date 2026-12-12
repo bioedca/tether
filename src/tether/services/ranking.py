@@ -77,7 +77,7 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping, Sequence
 
-    from tether.ml.persistence import PortableRankerModel
+    from tether.ml.persistence import PortableRankerModel, SeedRecord
     from tether.project.condition_model import ConditionTrainingSet
     from tether.project.gbranking import ScoringInputs
     from tether.project.model_artifact import ModelWriter
@@ -693,6 +693,9 @@ class RetrainRead:
         The movie whose labels the retrain folds in.
     reason:
         Why no fit can run, else ``None``.
+    seed:
+        The seed from another condition that the training rows hold, for the fit to record
+        ([`tether.services.ranking_seed`][]; #644), else ``None``.
     """
 
     condition_id: str
@@ -700,9 +703,16 @@ class RetrainRead:
     training: ConditionTrainingSet | None = None
     video_id: str | None = None
     reason: str | None = None
+    seed: SeedRecord | None = None
 
 
-def read_retrain(session: ModelSession, project: Any, *, video_id: str | None) -> RetrainRead:
+def read_retrain(
+    session: ModelSession,
+    project: Any,
+    *,
+    video_id: str | None,
+    seed: SeedRecord | None = None,
+) -> RetrainRead:
     """Read what a retrain of ``session``'s model fits on, on the thread that writes the project.
 
     Takes the model file's lock if it is free, rewrites the ``/labels`` weights of the open
@@ -710,7 +720,8 @@ def read_retrain(session: ModelSession, project: Any, *, video_id: str | None) -
     lock) by the decay law, and reads the condition's training rows from every project the
     model records. A model file that the session does not trust ([`ModelSession`][]) is not
     unpickled. No exception for a retrain that cannot run: the result then carries the
-    ``reason``, for example how many labels a first fit still needs.
+    ``reason``, for example how many labels a first fit still needs. ``seed`` is carried to
+    the fit, which records it on the model (#644).
     """
     from tether.ml.persistence import PortableModelError  # noqa: PLC0415
     from tether.project.condition_model import (  # noqa: PLC0415
@@ -765,7 +776,7 @@ def read_retrain(session: ModelSession, project: Any, *, video_id: str | None) -
                 f"rejected label of condition {cid}; it has {good} accepted and {bad} rejected"
             ),
         )
-    return RetrainRead(cid, parent=parent, training=training, video_id=video_id)
+    return RetrainRead(cid, parent=parent, training=training, video_id=video_id, seed=seed)
 
 
 def fit_retrain(read: RetrainRead, *, cancel: Any = None, progress: Any = None) -> Any:
@@ -783,7 +794,9 @@ def fit_retrain(read: RetrainRead, *, cancel: Any = None, progress: Any = None) 
         progress.report(0, 1)
     if cancel is not None:
         cancel.raise_if_cancelled()
-    model = fit_condition_training(read.parent, read.training, video_id=read.video_id)
+    model = fit_condition_training(
+        read.parent, read.training, video_id=read.video_id, seed=read.seed
+    )
     if cancel is not None:
         cancel.raise_if_cancelled()
     if progress is not None:

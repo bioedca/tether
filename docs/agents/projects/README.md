@@ -16,7 +16,7 @@ records why. A coordinator reads both before it uses this page.
 | [`charter-template.md`](charter-template.md) | The body of a charter issue. |
 | [`sprint-map.md`](sprint-map.md) | Which sprints run in which wave, and the hot spots each holds. |
 | [`instructions.txt`](instructions.txt) | The text to paste into a new project's instructions. |
-| The fence check, `<py> .agents/bin/fence_check.py` | Fails when two open charters overlap. |
+| The fence check, `<py> .agents/bin/fence_check.py` | Fails when any two open charters overlap. |
 
 ## Roles
 
@@ -31,17 +31,18 @@ maintainer's authorization. Nothing in this kit asks any other account to act.
 ## Fences
 
 A charter's fence is the list of path globs under its `Fence` heading. It is the whole set of
-paths the sprint may edit. Two sprints run at once only when their fences do not overlap, so:
+paths the sprint may edit. Up to four sprints run at once, one in each lane, and only when no two
+of their fences overlap, so:
 
 - give each sprint the hot spots the [sprint map](sprint-map.md) assigns it, and no other;
-- before asking for approval, check the new charter against the open one:
+- before asking for approval, check the new charter against each open one:
 
   ```sh
   <py> .agents/bin/fence_check.py
   ```
 
   It also runs in CI on each charter issue as it is opened or edited, and on every pull request
-  that closes a charter's issue, where it fails if the pull request touches the other charter's
+  that closes a charter's issue, where it fails if the pull request touches another charter's
   fence. Exit `1` is an overlap and `2` something it could not read, a charter with no readable
   fence included.
 

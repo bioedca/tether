@@ -117,7 +117,27 @@ refuses to build without a signature on it that GitHub verified. That signature 
     and that Release gets no DOI. Afterwards you can recover only the newest Release. Switch it
     to a draft, and publish it again once the integration is on.
 
-4. Confirm that `HEAD`, the commit that you will tag, contains the post-merge gate.
+4. **Make one deposit on the Zenodo sandbox by hand, and record the result.** A named person
+   does this step. The tests of the deposit client use recorded answers only, and no CI job
+   deposits (card D4). So this step checks the client against the live site.
+
+    1. Use an account on <https://sandbox.zenodo.org>. The sandbox needs its own account and
+       its own personal access token, with the scopes `deposit:write` and `deposit:actions`.
+    2. Write a small package of test data with no private data. Use `write_package` of
+       `tether.project.package` at the commit that you will tag.
+    3. Set the variable `ZENODO_TOKEN` to the sandbox token. Then use Python with Tether at
+       the same commit. Make the client `ZenodoClient("sandbox")` of
+       `tether.deposit.zenodo`. Call `create_draft` and then `upload` with the folder of the
+       package. Call `set_metadata` with the upload type `dataset`, a title, a description,
+       one creator, the access right `open` and the license `cc-by-4.0`. Then call `publish`
+       with the deposit id of the draft and the folder of the package.
+    4. Check the record on the sandbox. Each file of the package is there, under its path in
+       the package. The DOI starts with `10.5072`.
+    5. Write one row in the [record of sandbox deposits](#record-of-sandbox-deposits). The row
+       gives the release, the date, the person, the commit, the deposit id, the DOI and the
+       result. If a step failed, write what failed. Do not tag until a deposit passes.
+
+5. Confirm that `HEAD`, the commit that you will tag, contains the post-merge gate.
 
     <!-- markdownlint-disable MD046 -->
 
@@ -134,14 +154,14 @@ refuses to build without a signature on it that GitHub verified. That signature 
     reads it for you.
 
     The check shows only that `HEAD` descends from `6df78e4`. It does not show that the gate is
-    still present and enabled at `HEAD`. The tag command in step 6 names no commit, so it tags
+    still present and enabled at `HEAD`. The tag command in step 7 names no commit, so it tags
     `HEAD`. That is why the check uses `HEAD`.
 
     **No repository-level control enforces this. The risk is accepted**
     ([#464](https://github.com/bioedca/tether/issues/464), 2026-10-04). A `v*` tag ruleset was
     considered and declined, so the check rests on whoever cuts the tag.
 
-5. Choose a tag name of the form `vMAJOR.MINOR.PATCH` (PRD §12.7).
+6. Choose a tag name of the form `vMAJOR.MINOR.PATCH` (PRD §12.7).
 
     The name obeys each of these rules:
 
@@ -166,7 +186,7 @@ refuses to build without a signature on it that GitHub verified. That signature 
     repoint the documentation site. The pipeline reads that verdict from the prerelease
     component of the parsed tag, not from a search for a hyphen.
 
-6. Create a **signed, annotated** tag on the release commit.
+7. Create a **signed, annotated** tag on the release commit.
 
         git tag -s v1.0.0 -m "Tether v1.0.0"
 
@@ -203,7 +223,7 @@ refuses to build without a signature on it that GitHub verified. That signature 
     the same command before you push the tag. A prerelease or a dry run reports the result of the
     check and does not fail on it.
 
-7. Push the tag only after steps 1 to 6 pass. The push starts the pipeline that publishes the
+8. Push the tag only after steps 1 to 7 pass. The push starts the pipeline that publishes the
    Release, and Zenodo archives a published Release with a DOI. Push the tag:
 
         git push origin v1.0.0
@@ -221,13 +241,13 @@ refuses to build without a signature on it that GitHub verified. That signature 
     checks are in the step gated `if: steps.resolve.outputs.publish == 'true'`. The check-state
     guard of step 1 is not behind that gate either, so a dry run evaluates it too.
 
-8. After the Release is published, move [Install Tether](install.md) to the new release.
+9. After the Release is published, move [Install Tether](install.md) to the new release.
 
     Move every file name, release link, tag ref and `tether --version` line, and the
     `--source-digest`.
 
-9. Set `INSTALL_RELEASE` and `INSTALL_RELEASE_COMMIT` in `tests/test_docs_install_release.py` to
-   the same release.
+10. Set `INSTALL_RELEASE` and `INSTALL_RELEASE_COMMIT` in `tests/test_docs_install_release.py` to
+    the same release.
 
     The test passes again. It fails when the install page names two releases at once.
 
@@ -259,6 +279,16 @@ The install-page update above comes after the tag. The read for the next release
 | Release | Date | Reader | Commit read | Pages read |
 |---|---|---|---|---|
 | `v1.0.0` | | | | Not read yet |
+
+### Record of sandbox deposits
+
+Step 4 of [Cutting a release](#cutting-a-release) writes a row in this table. Each row records
+one deposit on the Zenodo sandbox before a release tag. The client and its API version are in
+[ADR-0169](adr/0169-a-standard-library-client-deposits-a-package-on-zenodo-and-only-publish-publishes.md).
+
+| Release | Date | Person | Commit | Deposit id | DOI | Result |
+|---|---|---|---|---|---|---|
+| `v1.0.0` | | | | | | Not made yet |
 
 ### What a published Release contains: verified `v1.0.0-rc1`
 
@@ -491,7 +521,7 @@ release:
 
     Check <https://zenodo.org/account/settings/github/>: the `bioedca/tether` toggle is on. Then
     check the *Settings → Webhooks* page of the repository: a `zenodo.org` hook is listed. Do
-    both before step 6 of [Cutting a release](#cutting-a-release).
+    both before step 7 of [Cutting a release](#cutting-a-release).
 
 2. Do not try to reserve a DOI in advance. Through the GitHub integration, Zenodo mints the DOI
    of a version when its Release is published. The tagged commit already exists then, so no

@@ -159,6 +159,7 @@ nav:
           - tether.analysis: api/analysis.md
           - tether.project: api/project.md
           - tether.services: api/services.md
+          - tether.deposit: api/deposit.md
           - tether.gui: api/gui.md
       - Glossary: glossary.md
       - Troubleshooting: troubleshooting.md

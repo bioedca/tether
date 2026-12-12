@@ -229,3 +229,52 @@ an answer: on the account that owns the desk, every session reads the maintainer
 its own, so that rule is what keeps each answer the maintainer's, as `docs/agents/sprints.md`
 §Whose answer it is already says. Two sprints at a time, with fences that do not overlap. The
 context and the decision above stay as written, but for the link.
+
+## Amendment, 2026-12-12 — three lanes, so up to three sprints at a time (#1900)
+
+This record and its two amendments above say "two sprints at a time with fences that do not
+overlap". The maintainer decided in a chat session on 2026-12-12 that the CI and test speed project
+runs as a third lane, lane C, beside lanes A and B.
+
+**What changed.** Up to three sprints run at once, one in each lane, and no two of their fences
+overlap. The [sprint map](../agents/projects/sprint-map.md) has a lane C column: Sprint C1 (CI and
+test speed) runs beside waves 3 and 4, and Sprint C2 (GUI test speed and the time budget) follows
+it and names exact GUI test files that the lane A sprint of its wave does not hold. Lane C holds a
+new hot spot, H4: the `test` job of `.github/workflows/ci.yml`, `tests/skip_budget.toml` and
+`scripts/check_skips.py`. `docs/agents/sprints.md` and the sprint kit under `docs/agents/projects/`
+now say this.
+
+**Why.** Every required check on a pull request is to finish in ten minutes or less, and that work
+edits CI and test files that neither lane holds as a whole. A lane of its own gives those files one
+owner while lanes A and B keep running.
+
+**What did not change.** `.agents/bin/fence_check.py`, which already compares every pair of open
+charters. The roles, the desk and what an answer binds, the approval markers, merge authority and
+the follow-ups. The context, the decision and the amendments above stay as written; where they give
+the number of sprints at a time, this amendment governs.
+
+## Amendment, 2026-12-12 — a fourth lane, lane D, and H1 shared file by file (#1981)
+
+The amendment above says "up to three sprints run at once". The maintainer decided in a chat
+session on 2026-12-12 that the GUI usability work runs as its own sprint, D1, in a fourth lane,
+lane D, and in its own Claude project on the same Decision Desk. The work is the 58 issues that
+run from #1923 to #1980, raised that day from a hands-on run of the application and an interview
+with the maintainer.
+
+**What changed.** Up to four sprints run at once, one in each lane, and no two of their fences
+overlap. The [sprint map](../agents/projects/sprint-map.md) has a lane D column: Sprint D1 (GUI
+usability) runs beside waves 3 and 4. Lane A no longer holds the hot spot H1 alone. Lanes A and D
+share it file by file: each charter names the GUI modules and the GUI test modules it holds,
+neither charter lists a glob over `src/tether/gui/**`, `tests/test_gui_*.py` or
+`tests/test_shell*.py` while the other is open, and `src/tether/gui/shell.py` has one holder at a
+time. `docs/agents/sprints.md` and the sprint kit under `docs/agents/projects/` now say this.
+
+**Why.** The issues are small, each in one or two GUI modules, and a new user meets most of them on
+the first run. In lane A they would wait behind the features of the later waves, which build on the
+same pages. The fence check compares globs, so two charters that name different files do not
+overlap, and the sharing needs no new rule in it.
+
+**What did not change.** `.agents/bin/fence_check.py`. The roles, the desk and what an answer
+binds, the approval markers, merge authority and the follow-ups. The context, the decision and the
+amendments above stay as written; where they give the number of sprints at a time, this amendment
+governs.

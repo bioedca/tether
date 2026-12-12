@@ -90,7 +90,8 @@ to the application.
   project opens, it sorts each movie's traces, best first, and shows each score and feature
   value. It marks the traces it is least sure of as "recommended next", without a change to
   the order. At the end of a movie, it retrains on the labels so far. It saves the condition's model
-  file for the next movie and the next project. It only sorts and ranks traces, and it never
+  file for the next movie and the next project. A new condition can take a seed from the model
+  of another condition, after a drift check. It only sorts and ranks traces, and it never
   drops a trace by itself
   ([how-to](docs/how-to/curate-traces.md#keep-the-conditions-model)).
 - **Trace ⇄ movie round trip.** Select a trace, or press Enter, and the movie panel shows its

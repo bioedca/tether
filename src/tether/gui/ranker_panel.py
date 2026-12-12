@@ -15,7 +15,10 @@ correct shows, for the molecule the list selects:
 - the "Ranker model" area (#640): for the condition of the selected molecule, whether a model
   is loaded, its file, when it was last trained and on how many human labels, and the
   **Load model…**, **Finish movie** and **Retrain model** actions. An action that cannot run
-  is off, and its tooltip and the area say why.
+  is off, and its tooltip and the area say why. **Seed from another condition…** (#644) seeds
+  a condition that has no model from the model of another condition, after the drift
+  advisory ([`SeedDialog`][tether.gui.seed_dialog.SeedDialog]); the area then marks the model
+  "seeded from <condition>" and states the seed labels' current weight.
 
 The values are read once, when the project opens ([`read_presort`][tether.services.ranking.
 read_presort]), so a selection only looks them up: it reads no file. Like the rest of
@@ -47,6 +50,10 @@ _ACTION_TIPS = {
     "retrain": (
         "Retrain the condition's model on the labels so far and save it. The next movies are "
         "sorted by the new model; the movie that is open keeps its order."
+    ),
+    "seed": (
+        "Seed this condition's model from the model of another condition. The drift advisory "
+        "comes first."
     ),
 }
 
@@ -111,6 +118,11 @@ class RankerPanel:
             buttons.addWidget(button)
             self._buttons[key] = button
         layout.insertLayout(3, buttons)
+        seed = QtWidgets.QPushButton("Seed from another condition…")
+        seed.setAccessibleName("Seed from another condition")
+        seed.setEnabled(False)
+        self._buttons["seed"] = seed
+        layout.insertWidget(4, seed)
         self._table = QtWidgets.QTableWidget(0, 3)
         self._table.setAccessibleName("Feature values")
         self._table.setHorizontalHeaderLabels(["Feature", "Value", "Unit"])
@@ -151,7 +163,10 @@ class RankerPanel:
         return self._offer.text()
 
     def button(self, key: str) -> Any:
-        """Return the ``QPushButton`` of an action: ``"load"``, ``"finish"`` or ``"retrain"``."""
+        """Return the ``QPushButton`` of an action.
+
+        ``key`` is ``"load"``, ``"finish"``, ``"retrain"`` or ``"seed"``.
+        """
         return self._buttons[key]
 
     def set_condition_model(self, text: str) -> None:

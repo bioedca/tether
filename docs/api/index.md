@@ -24,6 +24,7 @@ in its `__all__` list.
 | [`tether.analysis`](analysis.md) | Histograms, transition-density plots, dwell times, rates and statistics |
 | [`tether.project`](project.md) | The project model, the headless core and the batch runner |
 | [`tether.services`](services.md) | One Qt-free command for each action, shared by the application, the command line and recipes |
+| [`tether.deposit`](deposit.md) | The Zenodo client: draft, upload, checksum check, reconcile and publish |
 | [`tether.gui`](gui.md) | The desktop window, its docks and its dialogs |
 
 The command line has its own page, [Command line](../cli.md).
