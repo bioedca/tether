@@ -265,6 +265,23 @@ def test_a_seed_whose_first_fit_cannot_run_is_recorded_by_the_next_retrain(
     assert not shell._pending_seeds  # recorded once
 
 
+def test_a_switch_to_another_project_drops_a_pending_seed(qtbot, shell, tmp_path) -> None:
+    """Opening another project ends the pending seed, as Close project does (CodeRabbit)."""
+    path, _, cond_b, model_path = _store(tmp_path, fret_b=0.8)
+    other = tmp_path / "other"
+    other.mkdir()
+    other_path, *_ = _store(other, fret_b=0.5)
+    _open(qtbot, shell, path)
+    _select_condition(shell, path, cond_b)
+    dialog = shell.seed_from_file(model_path)
+    dialog.override_box.setChecked(True)
+    _seed(qtbot, shell, dialog)  # the first fit cannot run: the record waits
+    assert cond_b in shell._pending_seeds
+    _open(qtbot, shell, other_path)
+    _open(qtbot, shell, path)
+    assert shell._pending_seeds == {}
+
+
 def test_a_seed_is_refused_for_a_condition_that_has_a_model(qtbot, shell, tmp_path) -> None:
     """Load model… of another condition cannot seed a condition with a model (CodeRabbit)."""
     from pyqtgraph.Qt import QtCore

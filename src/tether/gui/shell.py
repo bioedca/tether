@@ -5662,6 +5662,8 @@ class TetherShell:
         self._failure_declined = None
         # The project being replaced keeps the molecule it shows now (#628).
         self._remember_position()
+        if not reusing_session:  # another project, or this one opened anew: as Close project
+            self._pending_seeds = {}
         self._project_path = Path(proj_path)
         self._analysis_section.set_project(self._project_path)
         self._import_page.set_project(self._project_path, self._curation_project)
