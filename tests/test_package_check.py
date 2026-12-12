@@ -213,3 +213,25 @@ def test_a_cancel_stops_the_check(tmp_path) -> None:
     token.cancel()
     with pytest.raises(JobCancelled):
         C.check_package([project.path], cancel=token)
+
+
+def test_a_cancel_stops_the_check_before_the_plan_reads_a_file(tmp_path, monkeypatch) -> None:
+    """A cancelled check reads no project and no map file (PR 1896, Codex review)."""
+    project = _project(tmp_path / "work")
+    token = CancelToken()
+    token.cancel()
+
+    def planned(*_args, **_kwargs):
+        raise AssertionError("the plan ran after the cancel")
+
+    monkeypatch.setattr(P, "plan_package", planned)
+    with pytest.raises(JobCancelled):
+        C.check_package([project.path], cancel=token)
+
+
+def test_the_plan_asks_the_cancel_between_the_blocks_of_its_reads(tmp_path) -> None:
+    project = _project(tmp_path / "work")
+    token = CancelToken()
+    token.cancel()
+    with pytest.raises(JobCancelled):
+        P.plan_package([project.path], cancel=token)

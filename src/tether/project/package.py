@@ -265,6 +265,7 @@ def plan_package(
     *,
     map_files: Iterable[str | os.PathLike[str]] = (),
     located: Mapping[str, str | os.PathLike[str]] | None = None,
+    cancel: CancelToken | None = None,
 ) -> PackagePlan:
     """Plan the package of ``projects``: each project, its sources and its map files.
 
@@ -278,6 +279,8 @@ def plan_package(
     project records: a source found again on this computer (#952). The project is not
     changed, and nothing here shows that the file is the source; the check of
     [`tether.project.package_check`][] does, by its checksum.
+
+    ``cancel`` is asked between the blocks of each project and map file read.
 
     Raises
     ------
@@ -307,10 +310,10 @@ def plan_package(
     maps: dict[str, Path] = {}
     # In path order, so that of two map files with the same content the same one is kept.
     for map_path in sorted({Path(m).absolute() for m in map_files}):
-        maps.setdefault(_sha256(map_path)[1], map_path)
+        maps.setdefault(_sha256(map_path, cancel)[1], map_path)
     used_maps: set[str] = set()
     for path in paths:
-        size, checksum = _sha256(path)
+        size, checksum = _sha256(path, cancel)
         project = _place("project", checksum, path.name)
         add(PlannedFile(path, project, "project", size, checksum))
         for record, identity in _records(path):

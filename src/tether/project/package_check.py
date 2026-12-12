@@ -292,8 +292,10 @@ def check_package(
     checksum that its project records. The size and the number of files are compared with
     ``limits``. Nothing is written, and the package is never divided.
 
-    ``cancel`` is asked between blocks; ``progress(read, total)`` counts the bytes of the
-    sources read, the frame files of a ``.vsi`` included. ``checked_utc`` defaults to now.
+    ``cancel`` is asked before the plan and between the blocks of every read, the plan's
+    reads of the projects and map files included; ``progress(read, total)`` counts the bytes
+    of the sources read, the frame files of a ``.vsi`` included. ``checked_utc`` defaults to
+    now.
 
     Raises
     ------
@@ -306,7 +308,9 @@ def check_package(
     from tether.project.sources import RelinkRefused, SourceReplaced  # noqa: PLC0415
     from tether.services.movie_locations import check_relocated  # noqa: PLC0415
 
-    plan = plan_package(projects, map_files=map_files, located=located)
+    if cancel is not None:
+        cancel.raise_if_cancelled()
+    plan = plan_package(projects, map_files=map_files, located=located, cancel=cancel)
     sources = [f for f in plan.files if f.kind in _SOURCE_KINDS]
     # The bytes that the read of each source takes: a .vsi file and its frame files.
     read_size = {f.path: f.size for f in sources}
