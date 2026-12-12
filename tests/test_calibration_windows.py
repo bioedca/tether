@@ -128,8 +128,8 @@ def test_the_first_write_to_an_older_store_backs_it_up(tmp_path: Path) -> None:
     finally:
         proj.release_lock()
     assert (tmp_path / "c.v3-backup.tether").read_bytes() == original
-    # The write stamps the version of this build, 5 since ADR-0167, which has the table.
-    assert read_schema_version(path) == SCHEMA_VERSION == 5
+    # The write stamps the version of this build, 6 since ADR-0166 (#957), which has the table.
+    assert read_schema_version(path) == SCHEMA_VERSION == 6
     assert SCHEMA_VERSION >= CALIBRATION_WINDOWS_SINCE
     assert len(read_calibration_window_log(path)) == 1
 
