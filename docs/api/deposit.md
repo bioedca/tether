@@ -1,5 +1,5 @@
 ---
-description: "The generated API reference of tether.deposit: the Zenodo client that makes a draft, uploads a package, checks each file and publishes."
+description: "The generated API reference of tether.deposit: the Zenodo client that uploads and publishes a package, and the store of the Zenodo token."
 ---
 
 # Deposit API (`tether.deposit`)
@@ -9,8 +9,9 @@ is generated from the docstrings of the package, so it always matches the code o
 It needs no write access to `bioedca/tether`.
 
 The client sends requests only to the Zenodo site that you select. It reads your token from the
-variable `ZENODO_TOKEN`. Only `ZenodoClient.publish` publishes a record, and a published record
-cannot be deleted.
+variable `ZENODO_TOKEN` when the variable is set. Else it reads the token of that site from the
+credential store of your computer, where `store_token` keeps it. Only `ZenodoClient.publish`
+publishes a record, and a published record cannot be deleted.
 
 ::: tether.deposit
     options:
@@ -18,3 +19,5 @@ cannot be deleted.
       members: false
 
 ::: tether.deposit.zenodo
+
+::: tether.deposit.token_store
