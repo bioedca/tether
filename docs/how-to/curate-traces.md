@@ -255,10 +255,11 @@ the model of another condition. A seed is a set of provisional labels, not human
 A dialog then shows the drift check of the two conditions. The check compares the feature values
 of the two conditions, one feature at a time, with a two-sample Kolmogorov-Smirnov test. The
 source sample is the other condition's molecules in each project that its model learned from. The
-target sample is the new condition's molecules in the open project. The dialog shows three parts
-of the check: the feature distribution, the FRET range and the SNR. For each feature, it shows
-the statistic, the p-value, the threshold α / n and the verdict. The level α is in
-[Parameters](../reference/parameters.md).
+target sample is the new condition's molecules in the open project.
+
+The dialog shows three parts of the check: the feature distribution, the FRET range and the SNR.
+For each feature, it shows the statistic, the p-value, the threshold α / n and the verdict. The
+level α is in [Parameters](../reference/parameters.md).
 
 - With no drift, the dialog says so, and **Seed** is on. There is no warning.
 - With drift, or with no check, the dialog says what happened, why it matters, and what you can do.
@@ -270,9 +271,11 @@ When you select **Seed**, the other model scores each undecided molecule of the 
 Each score above one half becomes a provisional accept, and each other score a provisional
 reject. These labels go to the label log of the project with the source `cross-condition-seed`.
 They do not change the accept or reject state of a molecule. Your own label of a molecule
-replaces its seed label. Then the application fits the model of the new condition on the seed
-labels and on your labels, and saves it. Each seed label has the weight w₀ / (1 + n), where n is
-the number of your labels of the condition.
+replaces its seed label.
+
+Then the application fits the model of the new condition and saves it. The fit uses the seed
+labels and your labels. Each seed label has the weight w₀ / (1 + n), where n is the number of
+your labels of the condition.
 
 The **Ranker** dock then marks the model "Seeded from" the other condition. It states the
 weight of each seed label now, and of all of them together. The weight changes with each label
