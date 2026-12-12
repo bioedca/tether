@@ -974,6 +974,68 @@ def test_a_failed_write_makes_the_next_run_wait_without_holding_a_runner(
     assert dash.wait_for_interval(None, failed - timedelta(hours=1), failed) == dash.MIN_INTERVAL
 
 
+def test_a_slow_failed_write_counts_the_interval_from_when_it_failed(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    clock = [NOW]
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return clock[0]
+
+    def slow_refusal(issue, text):
+        clock[0] = NOW + timedelta(minutes=2)  # gh's 120-second timeout (Codex on #1987)
+        raise dash.Unreadable("timed out")
+
+    record = tmp_path / "failed-at"
+    _stub_reads(monkeypatch, {"number": 4, "body": ""}, [])
+    monkeypatch.setattr(dash, "datetime", Clock)
+    monkeypatch.setattr(dash, "read_queue_state", lambda: None)
+    monkeypatch.setattr(dash, "publish", slow_refusal)
+    monkeypatch.setenv(dash.FAILED_ENV, str(record))
+    monkeypatch.delenv("GITHUB_EVENT_NAME", raising=False)
+    assert dash.main([]) == 2
+    assert record.read_text("utf-8").strip() == "2026-12-03T04:09:02Z"
+
+
+def test_a_stamp_rest_did_not_read_never_skips_the_rewrite_after_the_wait(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # A search result can lag the last write. Read through it, a stamp proves nothing: a deferral
+    # records it as unknown, and the run after the wait then reads and rewrites (Codex on #1987).
+    recent = datetime.now(UTC).replace(microsecond=0) - timedelta(minutes=4)
+    lagging = {"number": 4, "body": dash.render(_inputs(now=recent - timedelta(hours=1)))}
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "issue_comment")
+    monkeypatch.setenv("GITHUB_OUTPUT", str(tmp_path / "out"))
+    monkeypatch.setattr(dash, "find_issue", lambda: dict(lagging))
+
+    def refuse(*args, **kwargs):
+        raise dash.Unreadable("HTTP 502")
+
+    monkeypatch.setattr(dash, "gh", refuse)
+    monkeypatch.setattr(dash.time, "sleep", _never)
+    assert dash.main([]) == 0
+    assert _outputs(tmp_path / "out") == {"deferred": "true", "seen": dash.UNKNOWN}
+    # After the wait REST answers, with a stamp that differs from the lagging one.
+    older = datetime.now(UTC).replace(microsecond=0) - dash.MIN_INTERVAL - timedelta(minutes=1)
+    current = {
+        "number": 4,
+        "body": dash.render(_inputs(now=older)),
+        "updated_at": f"{older:%Y-%m-%dT%H:%M:%SZ}",
+    }
+    slept: list[float] = []
+    assert _after_wait(monkeypatch, current, dash.UNKNOWN, slept), "it rewrote"
+    # A stamp REST read at the hand-off, against one it cannot read now: no skip either.
+    seen = f"{older:%Y-%m-%dT%H:%M:%SZ}"
+    written = _after_wait(monkeypatch, current, seen, slept)
+    monkeypatch.setattr(dash, "find_issue", lambda: dict(lagging))
+    monkeypatch.setattr(dash, "gh", refuse)
+    monkeypatch.setattr(dash.time, "sleep", slept.append)
+    assert dash.main(["--after-wait"]) == 0
+    assert len(written) == 2, "read and rewritten, never skipped on a stamp REST did not read"
+
+
 def test_the_failure_record_reads_missing_as_none_and_unreadable_as_now(tmp_path: Path) -> None:
     assert dash.last_failure(None) is None
     assert dash.last_failure(str(tmp_path / "absent")) is None

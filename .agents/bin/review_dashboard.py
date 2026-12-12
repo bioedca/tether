@@ -74,7 +74,8 @@ MIN_INTERVAL = timedelta(minutes=10)
 #: from the Actions cache before a run and saves it after a failed write, so a failure is seen by
 #: the next run even while the failed run is still reporting; unset, no failure is known.
 FAILED_ENV = "TETHER_DASHBOARD_FAILED"
-#: For `--after-wait`: the `rewritten` stamp the deferring run saw, or `none` when it saw none.
+#: For `--after-wait`: the `rewritten` stamp the deferring run saw, `none` when it saw none, or
+#: `unknown` when REST could not read the issue then.
 SEEN_ENV = "TETHER_DASHBOARD_SEEN"
 #: `true` on a run by hand that asked to hand off even outside the interval, to show the wait timer
 #: at work (the workflow's `hand_off` input); any other run ignores it.
@@ -542,6 +543,16 @@ def stamp(issue: dict | None) -> str:
     return found.group(1) if found else "none"
 
 
+#: A stamp that was not read by REST: a search result can lag the last write, so it proves nothing.
+UNKNOWN = "unknown"
+
+
+def read(issue: dict | None) -> str:
+    """`stamp(issue)` where REST read the issue (`fresh` keeps `updated_at` only then), else
+    `UNKNOWN`, so a lagging search result is never taken for a rewrite since the hand-off."""
+    return stamp(issue) if issue and "updated_at" in issue else UNKNOWN
+
+
 def set_output(name: str, value: str) -> None:
     """A step output for the workflow (`GITHUB_OUTPUT`); nothing outside a workflow."""
     path = os.environ.get("GITHUB_OUTPUT")
@@ -598,12 +609,12 @@ def main(argv: list[str] | None = None) -> int:
     failed_path = os.environ.get(FAILED_ENV)
     if not args.dry_run:
         failed = last_failure(failed_path)
-        if args.after_wait or os.environ.get("GITHUB_EVENT_NAME") in EVENTS:
-            issue = fresh(issue)
+        issue = fresh(issue)
         seen = os.environ.get(SEEN_ENV)
-        if args.after_wait and seen and stamp(issue) != seen:
+        current = read(issue)
+        if args.after_wait and UNKNOWN not in (seen, current) and seen and current != seen:
             # A rewrite landed after the deferral, and its reads came after it: already shown.
-            print(f"a rewrite landed since the deferral ({seen} to {stamp(issue)}): nothing to do")
+            print(f"a rewrite landed since the deferral ({seen} to {current}): nothing to do")
             return 0
         wait = wait_for_interval(issue, now, failed)
         asked = (
@@ -612,7 +623,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         if (wait or asked) and not args.after_wait:
             set_output("deferred", "true")
-            set_output("seen", stamp(issue))
+            set_output("seen", read(issue))
             print(
                 f"deferred: {int(wait.total_seconds())} s of the interval left; the wait timer runs"
             )
@@ -655,7 +666,9 @@ def main(argv: list[str] | None = None) -> int:
         # `updated_at` still names the last write that landed, so the next run would read every
         # source again at once. The record makes it wait as it would have after a write (#1697),
         # with no runner held for it (#1910).
-        record_failure(failed_path, inputs["now"])
+        # When it failed, not when the body was stamped: a slow failure counts from its end (Codex
+        # on #1987).
+        record_failure(failed_path, datetime.now(UTC).replace(microsecond=0))
         print("recorded the failure so the next run waits the interval", file=sys.stderr)
         return 2
     return 0
