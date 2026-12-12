@@ -32,7 +32,7 @@ dispatches work; GitHub decides who holds it.
 ## The charter
 
 A sprint works one charter: a goal, a list of issues, a **fence** of path globs, its exit criteria
-and its budget (days, the thread plan, metered reviews). Up to three sprints may run at once, one
+and its budget (days, the thread plan, metered reviews). Up to four sprints may run at once, one
 in each lane of the [sprint map](projects/sprint-map.md), on one Claude account or on more, and no
 two of their fences may overlap.
 
@@ -65,7 +65,7 @@ binds:
   answer is the go-ahead, and the agent then joins by the workflow dispatch, as
   `docs/maintainers/merge-queue.md` describes. The maintainer may still join by comment, by hand.
 
-Up to three sprints may use the desk at once, one in each lane, from one Claude account or from
+Up to four sprints may use the desk at once, one in each lane, from one Claude account or from
 more. A card carries its sprint as its project, and a coordinator changes only the cards of its own
 sprint.
 

@@ -31,7 +31,7 @@ maintainer's authorization. Nothing in this kit asks any other account to act.
 ## Fences
 
 A charter's fence is the list of path globs under its `Fence` heading. It is the whole set of
-paths the sprint may edit. Up to three sprints run at once, one in each lane, and only when no two
+paths the sprint may edit. Up to four sprints run at once, one in each lane, and only when no two
 of their fences overlap, so:
 
 - give each sprint the hot spots the [sprint map](sprint-map.md) assigns it, and no other;

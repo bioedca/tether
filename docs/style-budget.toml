@@ -328,6 +328,13 @@ semicolons = 0
 long_paragraphs = 0
 retired = 0
 
+[pages."docs/api/deposit.md"]
+kind = "descriptive"
+long_share = 0.0
+semicolons = 0
+long_paragraphs = 0
+retired = 0
+
 [pages."docs/api/gui.md"]
 kind = "descriptive"
 long_share = 0.0

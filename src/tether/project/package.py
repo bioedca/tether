@@ -513,11 +513,14 @@ def _safe_path(path: object) -> bool:
     )
 
 
-def read_manifest(package: str | os.PathLike[str]) -> Manifest:
+def read_manifest(package: str | os.PathLike[str], *, data: bytes | None = None) -> Manifest:
     """Read ``manifest.json`` of the package folder ``package``.
 
     A manifest of a newer version is refused, with both versions in the message: this
-    Tether cannot know what a newer one means (ADR-0166).
+    Tether cannot know what a newer one means (ADR-0166). ``data`` is the bytes of that
+    file when the caller has read them already: the function then reads no file, so the
+    manifest that it gives is the one of those bytes (the Zenodo client binds a draft to
+    them, ADR-0169).
 
     Raises
     ------
@@ -527,12 +530,13 @@ def read_manifest(package: str | os.PathLike[str]) -> Manifest:
     """
     path = Path(package) / MANIFEST_NAME
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        text = path.read_text(encoding="utf-8") if data is None else data.decode("utf-8")
+        parsed = json.loads(text)
     except (OSError, ValueError) as exc:
         raise PackageError(f"{path} is not a readable manifest: {exc}") from exc
-    if not isinstance(data, dict) or data.get("format") != PACKAGE_FORMAT:
+    if not isinstance(parsed, dict) or parsed.get("format") != PACKAGE_FORMAT:
         raise PackageError(f"{path} is not a {PACKAGE_FORMAT} manifest")
-    version = data.get("version")
+    version = parsed.get("version")
     if not isinstance(version, int) or isinstance(version, bool) or version < 1:
         raise PackageError(f"{path} has no valid version")
     if version > PACKAGE_VERSION:
@@ -540,7 +544,7 @@ def read_manifest(package: str | os.PathLike[str]) -> Manifest:
             f"{path} is version {version}; this Tether reads up to version "
             f"{PACKAGE_VERSION}. Update Tether to read it."
         )
-    raw_entries = data.get("entries", [])
+    raw_entries = parsed.get("entries", [])
     if not isinstance(raw_entries, list):
         raise PackageError(f"{path} has no list of entries")
     entries = []
@@ -563,9 +567,9 @@ def read_manifest(package: str | os.PathLike[str]) -> Manifest:
         entries.append(entry)
     return Manifest(
         version,
-        str(data.get("created_utc", "")),
-        str(data.get("tether_version", "")),
-        str(data.get("readme", "")),
+        str(parsed.get("created_utc", "")),
+        str(parsed.get("tether_version", "")),
+        str(parsed.get("readme", "")),
         tuple(entries),
     )
 

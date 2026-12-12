@@ -38,6 +38,7 @@ _COMMENT_RE = re.compile(r"<!--.*?-->", re.DOTALL)
 _FENCE_RE = re.compile(r"^(`{3,}|~{3,}).*?^\1[ \t]*$", re.DOTALL | re.MULTILINE)
 _SUBPACKAGES = (
     "analysis",
+    "deposit",
     "fret",
     "gui",
     "idealize",
