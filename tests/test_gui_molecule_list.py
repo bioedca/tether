@@ -120,6 +120,21 @@ def test_row_text_names_the_state_the_category_and_the_fit() -> None:
     assert row_text("mol-0", marked) == "mol-0 · Accepted · category bound · idealized, stale"
 
 
+def test_the_disagree_filter_shows_the_rows_curators_disagree_on() -> None:
+    from tether.gui.molecule_list import FILTER_DISAGREE, matches_filter, row_text
+    from tether.services.curation import ACCEPTED, MoleculeState
+
+    agreed = MoleculeState(0, "k", "m", ACCEPTED)
+    disputed = MoleculeState(1, "j", "m", ACCEPTED, disagree=True)
+    assert [matches_filter(s, FILTER_DISAGREE) for s in (agreed, disputed, None)] == [
+        False,
+        True,
+        False,
+    ]
+    assert matches_filter(disputed, ACCEPTED)
+    assert row_text("mol-1", disputed) == "mol-1 · Accepted · curators disagree"
+
+
 # --- 2. never by colour alone ----------------------------------------------------------------
 
 

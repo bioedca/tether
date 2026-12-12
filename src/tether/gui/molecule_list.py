@@ -10,9 +10,10 @@ colour alone: in a greyscale picture of the list the shape and the words still d
 
 A header above the list counts the accepted, rejected and undecided molecules, for the
 movie of the selected molecule and for the project. A filter selects which molecules the
-list shows: all, undecided, accepted, rejected, the molecules of one category, or the
-molecules that carry one tag (#634). The filter only hides rows; it never changes the
-stored order, which PRD §7.5 fixes.
+list shows: all, undecided, accepted, rejected, the molecules of one category, the
+molecules that carry one tag (#634), or, after a label merge, the molecules where two
+curators disagree (#637). The filter only hides rows; it never changes the stored order,
+which PRD §7.5 fixes.
 
 When the ranker has scored the molecules (#639), each row also shows its score, and the
 shell gives the rows in the ranker's order for the pass: [`MoleculeListView.populate`][]
@@ -46,6 +47,7 @@ if TYPE_CHECKING:
 __all__ = [
     "CATEGORY_FILTER_PREFIX",
     "FILTER_ALL",
+    "FILTER_DISAGREE",
     "STATE_SHAPES",
     "STATE_TEXT",
     "STATE_TOKENS",
@@ -64,6 +66,9 @@ FILTER_ALL = "all"
 CATEGORY_FILTER_PREFIX = "category:"
 #: The prefix of a tag filter's key: ``"tag:<tag>"`` shows the molecules that carry the tag.
 TAG_FILTER_PREFIX = "tag:"
+#: The filter that shows the molecules where a merged curator's decision differs from the
+#: project's and waits for the owner (#637, PRD §7.5). It is offered while one row has one.
+FILTER_DISAGREE = "disagree"
 
 #: The words of each curation state, as the row and the header show them.
 STATE_TEXT = {ACCEPTED: "Accepted", REJECTED: "Rejected", UNDECIDED: "Undecided"}
@@ -120,11 +125,13 @@ def matches_filter(state: MoleculeState | None, key: str) -> bool:
         return state.category == key[len(CATEGORY_FILTER_PREFIX) :]
     if key.startswith(TAG_FILTER_PREFIX):
         return key[len(TAG_FILTER_PREFIX) :] in state.tags
+    if key == FILTER_DISAGREE:
+        return state.disagree
     return state.curation == key
 
 
 def row_text(name: str, state: MoleculeState | None, score: float | None = None) -> str:
-    """Return the text of one row: the name, the state, the category, the fit mark, the score.
+    """Return the text of one row: the name, the state, the category, the marks, the score.
 
     For example ``"mol-3 · Accepted · category bound · idealized, stale · score 0.87"``.
     A row with no state shows its name, and its score when it has one (#639).
@@ -136,6 +143,8 @@ def row_text(name: str, state: MoleculeState | None, score: float | None = None)
             parts.append(f"category {state.category}")
         if state.idealized:
             parts.append("idealized, stale" if state.stale else "idealized")
+        if state.disagree:
+            parts.append("curators disagree")
     if score is not None:
         parts.append(f"score {score:.2f}")
     return " · ".join(parts)
@@ -298,7 +307,7 @@ class MoleculeListView:
             self._states[row] = replace(state, **changes)
             self._show_row(row)
             changed = True
-        if changed and ("category" in changes or "tags" in changes):
+        if changed and ("category" in changes or "tags" in changes or "disagree" in changes):
             self._sync_filter_options()
 
     def replace_states(self, states: Sequence[MoleculeState | None]) -> None:
@@ -311,6 +320,7 @@ class MoleculeListView:
                 continue
             changed_category |= (old and old.category) != (new and new.category)
             changed_category |= (old.tags if old else ()) != (new.tags if new else ())
+            changed_category |= bool(old and old.disagree) != bool(new and new.disagree)
             self._states[row] = new
             self._show_row(row)
         if changed_category:
@@ -369,6 +379,8 @@ class MoleculeListView:
         ]
         options += [(f"{CATEGORY_FILTER_PREFIX}{c}", f"Category: {c}") for c in categories]
         options += [(f"{TAG_FILTER_PREFIX}{t}", f"Tag: {t}") for t in tags]
+        if any(s is not None and s.disagree for s in self._states):
+            options.append((FILTER_DISAGREE, "Curators disagree"))
         box = self._filter_box
         box.blockSignals(True)
         box.clear()
