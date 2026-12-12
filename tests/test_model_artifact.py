@@ -252,8 +252,8 @@ def test_a_save_on_another_thread_waits_for_a_load_in_progress(tmp_path, monkeyp
     with model_writer(path, identity=ALICE) as alice:
         saver = threading.Thread(target=alice.save, args=(other_threads_retrain,))
 
-        def slow_first_load(p):
-            model = real_load(p)  # this thread has read version 0
+        def slow_first_load(p, **kwargs):
+            model = real_load(p, **kwargs)  # this thread has read version 0
             if not saver_was_blocked:
                 saver.start()
                 saver.join(timeout=0.5)

@@ -57,7 +57,9 @@ BINDINGS: dict[str, tuple[str, ...] | None] = {
     "Native extraction": ("tether.project.extract", "tether.gui.extraction"),
     "Batch pipeline": ("tether.project.batch",),
     "Corrections": ("tether.project.correct",),
-    "Quality ranker": ("tether.ml", "tether.project.gbranking", "tether.project.ranking"),
+    # The Ranker dock pre-sorts (#639) and keeps the condition's model (#640) through
+    # tether.services.ranking.
+    "Quality ranker": ("tether.services.ranking",),
     # The Analyze section's plot registry (#374) runs every population plot.
     "Analysis plots": ("tether.services.plots",),
     # File -> Export runs the export functions through tether.services.exports (#621).

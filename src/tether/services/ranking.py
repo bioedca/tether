@@ -29,35 +29,81 @@ after the scored rows of its movie, in file order.
 [`similar_traces`][] is the read behind "Find similar" (#641, PRD §7.5 "find traces like
 these"): the molecules nearest one molecule in feature space, inside its movie or its
 condition. It writes nothing either.
+
+**The condition's model (#640).** A condition's portable model is a file of its own
+([`tether.ml.persistence`][]) that the project's ``/models`` reference names
+([`tether.project.model_artifact`][]). [`ModelSession`][] holds one condition's model for
+the open project, and the file's single-writer lock when this session is the condition's
+owner-curator. The UC3 loop is again in parts, so that no file is open while a model fits:
+
+1. [`read_retrain`][], on the thread that writes the project, takes the model's lock if it is
+   free, recomputes the ``/labels`` weights of the open project by the decay law
+   ([`tether.project.weighting.recompute_label_weights`][]) and reads the training rows of
+   every project the condition's model records
+   ([`tether.project.condition_model.condition_training_for`][]).
+2. [`fit_retrain`][] fits the model on those rows, with no file open, on a background thread.
+   A cancel discards the fit: nothing is saved.
+3. [`save_retrain`][] saves the model under its lock and records it in the project's
+   ``/models`` ([`tether.project.model_artifact.ModelWriter.save`][]).
+
+The three parts give the model of
+[`train_condition_model`][tether.project.condition_model.train_condition_model] or
+[`retrain_condition_model`][tether.project.condition_model.retrain_condition_model] for the
+same labels and seeds. [`model_scores`][] and [`combined_fit`][] score the molecules of a
+condition by its model for the pre-sort of the next movie.
+
+A model file is unpickled only when the user chose it (**Load model…**) or this program saved
+it: a model file can run code when it loads (ADR-0035), and the project's ``/models`` record
+does not prove who wrote the file. [`ModelSession`][] keeps the trusted SHA-256 digests, and
+[`load_model`][tether.ml.persistence.load_model] unpickles only the bytes of the trusted
+version. Saving is a write, but it is not
+a registered service command either: it belongs to the curation pass of the application,
+and its command-line route is a later issue.
 """
 
 from __future__ import annotations
 
 import math
+from contextlib import ExitStack
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping, Sequence
 
+    from tether.ml.persistence import PortableRankerModel
+    from tether.project.condition_model import ConditionTrainingSet
     from tether.project.gbranking import ScoringInputs
+    from tether.project.model_artifact import ModelWriter
 
 __all__ = [
     "BLEACH_DETECTOR_TEXT",
     "FEATURE_DISPLAY",
+    "MODEL_SUFFIX",
     "SECOND_MOLECULE_FEATURE",
     "SIMILAR_SCOPES",
     "FeatureValue",
+    "ModelNotRecordedError",
+    "ModelSession",
     "PresortFit",
     "PresortRead",
+    "RetrainRead",
     "SimilarTrace",
     "SimilarTraces",
+    "combined_fit",
+    "default_model_path",
     "feature_values",
     "fit_presort",
+    "fit_retrain",
     "format_value",
+    "model_scores",
+    "open_model_sessions",
     "presorted_rows",
     "read_presort",
+    "read_retrain",
+    "remember_model",
+    "save_retrain",
     "similar_traces",
 ]
 
@@ -133,6 +179,8 @@ class PresortRead:
         Why no model can be fitted, or ``None`` when ``inputs`` is set.
     row_of_id:
         The ``/molecules`` row of each ``molecule_id``.
+    condition_of_row:
+        The ``condition_id`` of each ``/molecules`` row (#640).
     """
 
     feature_names: tuple[str, ...] = ()
@@ -140,6 +188,7 @@ class PresortRead:
     inputs: ScoringInputs | None = None
     reason: str | None = None
     row_of_id: dict[str, int] = field(default_factory=dict)
+    condition_of_row: dict[int, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -169,16 +218,21 @@ def _text(value: object) -> str:
     return value.decode("utf-8") if isinstance(value, bytes) else str(value)
 
 
-def _molecule_rows(path: Path) -> dict[str, int]:
+def _molecule_rows(path: Path) -> tuple[dict[str, int], dict[int, str]]:
     import h5py  # noqa: PLC0415
 
     from tether.io.schema import TABLE  # noqa: PLC0415
 
     with h5py.File(path, "r") as f:
         if "molecules" not in f or TABLE not in f["molecules"]:
-            return {}
-        ids = f["molecules"][TABLE].fields("molecule_id")[:]
-    return {_text(mid): row for row, mid in enumerate(ids)}
+            return {}, {}
+        table = f["molecules"][TABLE]
+        ids = table.fields("molecule_id")[:]
+        conditions = table.fields("condition_id")[:]
+    return (
+        {_text(mid): row for row, mid in enumerate(ids)},
+        {row: _text(cid) for row, cid in enumerate(conditions)},
+    )
 
 
 def read_presort(project_path: str | Path) -> PresortRead:
@@ -199,7 +253,7 @@ def read_presort(project_path: str | Path) -> PresortRead:
     from tether.project.ranking import ranking_dataset  # noqa: PLC0415
 
     path = Path(project_path)
-    row_of_id = _molecule_rows(path)
+    row_of_id, condition_of_row = _molecule_rows(path)
     inputs = None
     reason = None
     try:
@@ -209,6 +263,7 @@ def read_presort(project_path: str | Path) -> PresortRead:
         return PresortRead(
             reason="the project has no feature values (run compute_features on it)",
             row_of_id=row_of_id,
+            condition_of_row=condition_of_row,
         )
     except FeatureCacheIncompleteError as exc:
         reason = (
@@ -217,7 +272,11 @@ def read_presort(project_path: str | Path) -> PresortRead:
         )
         dataset = ranking_dataset(path)
     except ValueError as exc:
-        return PresortRead(reason=f"the feature values do not match: {exc}", row_of_id=row_of_id)
+        return PresortRead(
+            reason=f"the feature values do not match: {exc}",
+            row_of_id=row_of_id,
+            condition_of_row=condition_of_row,
+        )
     features = {
         row_of_id[mid]: tuple(float(v) for v in dataset.X[i])
         for i, mid in enumerate(dataset.molecule_ids)
@@ -229,6 +288,7 @@ def read_presort(project_path: str | Path) -> PresortRead:
         inputs=inputs,
         reason=reason,
         row_of_id=row_of_id,
+        condition_of_row=condition_of_row,
     )
 
 
@@ -292,6 +352,521 @@ def feature_values(names: Iterable[str], vector: Sequence[float]) -> tuple[Featu
         label, unit = FEATURE_DISPLAY.get(name, (name, ""))
         out.append(FeatureValue(name=name, label=label, unit=unit, value=float(value)))
     return tuple(out)
+
+
+# --- the condition's model: load, retrain, save (#640) --------------------------------------
+
+#: The file suffix of a condition's model ([`tether.ml.persistence.save_model`][]).
+MODEL_SUFFIX = ".tethermodel"
+
+#: The fewest accepted and rejected training rows a fit needs: one of each class, the rule of
+#: [`train_quality_ranker`][tether.ml.gbranker.train_quality_ranker].
+_MIN_EACH_CLASS = 1
+
+
+def default_model_path(project_path: str | Path, condition_id: str) -> Path:
+    """Return the model file of ``condition_id`` when the project names none: beside it.
+
+    ``<project folder>/<condition_id>.tethermodel``, with each character that a file name
+    cannot hold replaced by ``_``. A project of the same condition in the same folder finds
+    the same file, so one condition's model serves each of them (ADR-0035).
+    """
+    safe = "".join(c if c.isalnum() or c in "-_.+" else "_" for c in str(condition_id))
+    return Path(project_path).absolute().parent / f"{safe.strip('.') or 'condition'}{MODEL_SUFFIX}"
+
+
+def _owner_text(exc: BaseException) -> str:
+    owner = getattr(exc, "owner", None)
+    if owner is None:
+        return "another session holds the model's lock"
+    stale = "; stale" if getattr(exc, "stale", False) else ""
+    return (
+        f"{owner.user}@{owner.host} holds the model's lock (since {owner.timestamp}{stale}): "
+        "only the condition-owner curator saves the model"
+    )
+
+
+class ModelSession:
+    """One condition's model in the open project, and this session's rights on its file.
+
+    Made by [`open_model_sessions`][] or [`ModelSession.open`][]. While this session holds the
+    model file's single-writer lock ([`tether.project.model_artifact.model_writer`][]) it is
+    the condition's owner-curator, and it alone saves the model. Otherwise ``unavailable``
+    says why it cannot save, and the model, when it loads, still pre-sorts.
+
+    A model file is unpickled only when its SHA-256 is trusted: a file can run code when it
+    loads, so Tether loads only Tether-owned files (ADR-0035). ``trusted`` holds the digests
+    the user chose (**Load model…**) or this program saved; the project's ``/models`` record
+    is not a trust anchor, because whoever writes the project can write it too. A file of
+    another digest is not loaded, and ``problem`` says how to load it (#640).
+
+    Attributes
+    ----------
+    condition_id:
+        The condition.
+    path:
+        The model file: the one the project's ``/models`` reference names, a file the user
+        loaded, or [`default_model_path`][]. It need not exist yet.
+    model:
+        The loaded model, or ``None`` (no file yet, the file could not be read, or it is not
+        trusted).
+    sha256:
+        The SHA-256 of the file version that ``model`` was loaded from or saved to, else
+        ``None``.
+    problem:
+        Why a file that exists did not load, else ``None``.
+    unavailable:
+        Why this session cannot save the model, else ``None``.
+    """
+
+    def __init__(
+        self,
+        condition_id: str,
+        path: Path,
+        *,
+        writable: bool,
+        read_only_reason: str | None,
+        trusted: set[str] | None = None,
+    ) -> None:
+        self.condition_id = str(condition_id)
+        self.path = Path(path)
+        self.model: PortableRankerModel | None = None
+        self.sha256: str | None = None
+        self.problem: str | None = None
+        #: The trusted digests; shared with the caller, so a save here trusts its new version.
+        self._trusted: set[str] = set() if trusted is None else trusted
+        self.unavailable: str | None = (
+            None if writable else (read_only_reason or "the project is open read-only")
+        )
+        self._writable = writable
+        self._stack = ExitStack()
+        self._writer: ModelWriter | None = None
+
+    @classmethod
+    def open(
+        cls,
+        condition_id: str,
+        path: str | Path,
+        *,
+        writable: bool = True,
+        read_only_reason: str | None = None,
+        trusted: set[str] | None = None,
+        trust_file: bool = False,
+    ) -> ModelSession:
+        """Open one condition's model file: take its lock when free, then load it.
+
+        A file that does not exist yet loads nothing and takes no lock; the first save takes
+        it. A file of another condition is not used, and ``problem`` says so. A file whose
+        SHA-256 is not in ``trusted`` is not unpickled and takes no lock, unless
+        ``trust_file`` says that the user chose this file: then the version that is there now
+        loads, and ``sha256`` names it.
+        """
+        session = cls(
+            condition_id,
+            Path(path),
+            writable=writable,
+            read_only_reason=read_only_reason,
+            trusted=trusted,
+        )
+        session._load(trust_file=trust_file)
+        return session
+
+    @property
+    def owner(self) -> bool:
+        """Whether this session holds the model file's lock."""
+        return self._writer is not None
+
+    def _take_lock(self) -> bool:
+        from tether.project.lock import LockedError  # noqa: PLC0415
+        from tether.project.model_artifact import model_writer  # noqa: PLC0415
+
+        if self._writer is not None:
+            return True
+        if not self._writable:
+            return False
+        try:
+            self._writer = self._stack.enter_context(model_writer(self.path))
+        except LockedError as exc:
+            self.unavailable = _owner_text(exc)
+            return False
+        except OSError as exc:
+            self.unavailable = f"the model's lock cannot be taken: {exc}"
+            return False
+        self.unavailable = None
+        return True
+
+    def trusts(self, digest: str | None) -> bool:
+        """Whether the file version ``digest`` may be unpickled (``None``: no file to load)."""
+        return digest is None or digest == self.sha256 or digest in self._trusted
+
+    def _untrusted_text(self) -> str:
+        return (
+            f"the model file {self.path} is not loaded: a model file can run code, so Tether "
+            "loads one only after you choose it with Load model…"
+        )
+
+    def _load(self, *, trust_file: bool = False) -> None:
+        from tether.ml.persistence import PortableModelError, load_model  # noqa: PLC0415
+        from tether.project.lock import LockError  # noqa: PLC0415
+        from tether.project.model_artifact import artifact_sha256  # noqa: PLC0415
+
+        self.model = None
+        self.sha256 = None
+        self.problem = None
+        if not self.path.is_file():
+            if self.path.exists():
+                self.problem = f"{self.path} is not a file"
+            return
+        try:
+            digest = artifact_sha256(self.path)
+        except OSError as exc:
+            self.problem = f"the model file {self.path} cannot be read: {exc}"
+            return
+        if digest is None:
+            return
+        if not (trust_file or self.trusts(digest)):
+            self.problem = self._untrusted_text()
+            self.unavailable = self.unavailable or "load the model file first (Load model…)"
+            return
+        try:
+            if self._take_lock():
+                assert self._writer is not None
+                if self._writer.base_sha256 != digest:  # it changed since it was hashed
+                    raise PortableModelError(f"{self.path} changed while it was opened")
+                model = self._writer.load()
+            else:
+                model = load_model(self.path, expected_sha256=digest)
+        except (OSError, PortableModelError, ValueError, LockError) as exc:
+            self.problem = f"the model file {self.path} cannot be read: {exc}"
+            self.close()
+            return
+        assert model is not None  # the version hashed above is a file
+        if model.condition_id != self.condition_id:
+            self.problem = (
+                f"{self.path} is the model of condition {model.condition_id!r}, "
+                f"not of {self.condition_id!r}"
+            )
+            self.close()
+            return
+        self.model = model
+        self.sha256 = digest
+
+    def summary(self) -> str:
+        """Return the lines of the "Ranker model" area for this condition."""
+        lines = [f"Condition {self.condition_id}."]
+        model = self.model
+        if model is None:
+            lines.append(
+                f"No model loaded: {self.problem}."
+                if self.problem
+                else f"No model loaded. A retrain makes the first one, in {self.path}."
+            )
+        else:
+            humans = sum(src.n_human for src in model.source_projects)
+            trained = (
+                f"{humans} human labels" if model.source_projects else f"{model.n_train} labels"
+            )
+            lines.append(f"Model loaded from {self.path}.")
+            lines.append(
+                f"Last trained {model.updated_utc}, on {trained} "
+                f"({model.n_train} training rows, {model.n_retrains} retrains)."
+            )
+        if self.unavailable is not None:
+            lines.append(f"Retrain unavailable: {self.unavailable}.")
+        return "\n".join(lines)
+
+    def refresh(self) -> None:
+        """Refresh the lock of a long session; a lost lock makes the session read-only."""
+        from tether.project.lock import LockError  # noqa: PLC0415
+
+        if self._writer is None:
+            return
+        try:
+            self._writer.refresh()
+        except (LockError, OSError) as exc:
+            self.close()
+            self.unavailable = f"the model's lock was lost: {exc}"
+
+    def close(self) -> None:
+        """Release the model file's lock, if this session holds it."""
+        self._writer = None
+        self._stack.close()
+
+
+def open_model_sessions(
+    project_path: str | Path,
+    condition_ids: Iterable[str],
+    *,
+    writable: bool,
+    read_only_reason: str | None = None,
+    trusted: set[str] | None = None,
+) -> dict[str, ModelSession]:
+    """Open the model of each of ``condition_ids`` that the project's ``/models`` names.
+
+    A condition with no reference gets the model at [`default_model_path`][] when that file
+    exists, else no model. A condition whose reference cannot be read gets no model and no
+    retrain, and ``problem`` says why: a file found beside the project does not take its
+    place. ``trusted`` is shared with every session ([`ModelSession`][]). Reads the project
+    and the model files; writes only lock files.
+    """
+    from tether.project.model_artifact import read_model_reference  # noqa: PLC0415
+
+    shared: set[str] = set() if trusted is None else trusted
+    sessions: dict[str, ModelSession] = {}
+    for cid in dict.fromkeys(str(c) for c in condition_ids):
+        try:
+            reference = read_model_reference(project_path, cid)
+        except (OSError, ValueError) as exc:  # one condition's record; the others still load
+            broken = ModelSession(
+                cid,
+                default_model_path(project_path, cid),
+                writable=False,
+                read_only_reason="the project's model reference cannot be read",
+                trusted=shared,
+            )
+            broken.problem = f"the model reference of condition {cid} cannot be read: {exc}"
+            sessions[cid] = broken
+            continue
+        path = (
+            Path(reference.artifact_path)
+            if reference is not None
+            else default_model_path(project_path, cid)
+        )
+        sessions[cid] = ModelSession.open(
+            cid, path, writable=writable, read_only_reason=read_only_reason, trusted=shared
+        )
+    return sessions
+
+
+@dataclass(frozen=True, eq=False)
+class RetrainRead:
+    """What [`read_retrain`][] read, for [`fit_retrain`][].
+
+    Attributes
+    ----------
+    condition_id:
+        The condition of the model.
+    parent:
+        The model on disk that the fit retrains, or ``None`` for the first fit.
+    training:
+        The training rows, or ``None`` when ``reason`` is set.
+    video_id:
+        The movie whose labels the retrain folds in.
+    reason:
+        Why no fit can run, else ``None``.
+    """
+
+    condition_id: str
+    parent: PortableRankerModel | None = None
+    training: ConditionTrainingSet | None = None
+    video_id: str | None = None
+    reason: str | None = None
+
+
+def read_retrain(session: ModelSession, project: Any, *, video_id: str | None) -> RetrainRead:
+    """Read what a retrain of ``session``'s model fits on, on the thread that writes the project.
+
+    Takes the model file's lock if it is free, rewrites the ``/labels`` weights of the open
+    ``project`` (a [`Project`][tether.project.core.Project] handle that holds the project's
+    lock) by the decay law, and reads the condition's training rows from every project the
+    model records. A model file that the session does not trust ([`ModelSession`][]) is not
+    unpickled. No exception for a retrain that cannot run: the result then carries the
+    ``reason``, for example how many labels a first fit still needs.
+    """
+    from tether.ml.persistence import PortableModelError  # noqa: PLC0415
+    from tether.project.condition_model import (  # noqa: PLC0415
+        SourceProjectUnavailableError,
+        condition_training_for,
+    )
+    from tether.project.gbranking import FeatureCacheIncompleteError  # noqa: PLC0415
+    from tether.project.lock import LockError  # noqa: PLC0415
+    from tether.project.model_artifact import artifact_sha256  # noqa: PLC0415
+    from tether.project.weighting import recompute_label_weights  # noqa: PLC0415
+
+    cid = session.condition_id
+    untrusted = RetrainRead(cid, reason=session._untrusted_text())
+    try:
+        if not session.trusts(artifact_sha256(session.path)):
+            return untrusted
+    except OSError as exc:
+        return RetrainRead(cid, reason=str(exc))
+    if not session._take_lock():
+        return RetrainRead(cid, reason=session.unavailable or "the model's lock is not held")
+    assert session._writer is not None
+    if not session.trusts(session._writer.base_sha256):  # it changed before the lock was taken
+        return untrusted
+    try:
+        parent = session._writer.load()
+    except (LockError, OSError, PortableModelError) as exc:
+        return RetrainRead(cid, reason=str(exc))
+    if parent is not None and parent.condition_id != cid:
+        return RetrainRead(cid, reason=f"{session.path} is the model of another condition")
+    try:
+        # This session's own project lock, not only "no other writer": a lock that another
+        # writer took and released since is refused, as the other curation writes do (§5.4).
+        project._assert_held_lock()
+        recompute_label_weights(project)
+        training = condition_training_for(parent, project, condition_id=cid)
+    except (
+        OSError,
+        KeyError,
+        FeatureCacheIncompleteError,
+        SourceProjectUnavailableError,
+        ValueError,
+        LockError,
+    ) as exc:
+        return RetrainRead(cid, parent=parent, reason=str(exc).strip("'\""))
+    good, bad = training.n_good, training.n_train - training.n_good
+    if good < _MIN_EACH_CLASS or bad < _MIN_EACH_CLASS:
+        return RetrainRead(
+            cid,
+            parent=parent,
+            reason=(
+                f"a fit needs at least {_MIN_EACH_CLASS} accepted and {_MIN_EACH_CLASS} "
+                f"rejected label of condition {cid}; it has {good} accepted and {bad} rejected"
+            ),
+        )
+    return RetrainRead(cid, parent=parent, training=training, video_id=video_id)
+
+
+def fit_retrain(read: RetrainRead, *, cancel: Any = None, progress: Any = None) -> Any:
+    """Fit the model on ``read``; opens no file, so it can run on a background thread.
+
+    ``cancel`` and ``progress`` are the [`CancelToken`][tether.gui.tasks.CancelToken] and the
+    [`ProgressReport`][tether.gui.tasks.ProgressReport] of a background task, or ``None``. A
+    cancel before the fit ends discards it: the work raises the token's ``TaskCancelled``.
+    """
+    from tether.project.condition_model import fit_condition_training  # noqa: PLC0415
+
+    if read.training is None:
+        raise ValueError(read.reason or "nothing to fit")
+    if progress is not None:
+        progress.report(0, 1)
+    if cancel is not None:
+        cancel.raise_if_cancelled()
+    model = fit_condition_training(read.parent, read.training, video_id=read.video_id)
+    if cancel is not None:
+        cancel.raise_if_cancelled()
+    if progress is not None:
+        progress.report(1, 1)
+    return model
+
+
+class ModelNotRecordedError(RuntimeError):
+    """The model file was saved, and the project's ``/models`` reference was not (#640).
+
+    The session uses the saved model. The reference still names the earlier version until a
+    later save or **Load model…** records it again.
+
+    Attributes
+    ----------
+    sha256:
+        The SHA-256 of the file that was written.
+    """
+
+    def __init__(self, path: Path, sha256: str, cause: BaseException) -> None:
+        self.sha256 = sha256
+        super().__init__(
+            f"the model was saved to {path}, but the project does not record it: {cause}"
+        )
+
+
+def save_retrain(session: ModelSession, model: PortableRankerModel, project: Any) -> str:
+    """Save ``model`` under the session's lock and record it in ``project``'s ``/models``.
+
+    Returns the SHA-256 of the file written, which the session then trusts. Raises what
+    [`ModelWriter.save`][tether.project.model_artifact.ModelWriter.save] raises when the
+    file on disk is unchanged; ``ModelNotRecordedError`` when the file was saved but the
+    reference was not; ``RuntimeError`` when the session does not hold the lock.
+    """
+    writer = session._writer
+    if writer is None:
+        raise RuntimeError(session.unavailable or "the model's lock is not held")
+    before = writer.base_sha256
+    try:
+        digest = writer.save(model, project=project)
+    except Exception as exc:
+        if writer.base_sha256 == before:
+            raise  # nothing was written
+        digest = str(writer.base_sha256)  # the file is the new model; its record failed
+        _adopt(session, model, digest)
+        raise ModelNotRecordedError(session.path, digest, exc) from exc
+    _adopt(session, model, digest)
+    return digest
+
+
+def _adopt(session: ModelSession, model: PortableRankerModel, digest: str) -> None:
+    session._trusted.add(digest)  # this program wrote it
+    session.model = model
+    session.sha256 = digest
+    session.problem = None
+
+
+def model_scores(model: PortableRankerModel, read: PresortRead) -> dict[int, float]:
+    """``P(good)`` of each featured ``/molecules`` row of ``model``'s condition; opens no file.
+
+    Raises
+    ------
+    ValueError
+        The project stores other feature columns than the model was trained on.
+    """
+    import numpy as np  # noqa: PLC0415
+
+    if tuple(read.feature_names) != tuple(model.feature_names):
+        raise ValueError(
+            f"the model was trained on the features {tuple(model.feature_names)}, and the "
+            f"project stores {tuple(read.feature_names)}"
+        )
+    rows = [
+        row
+        for row in sorted(read.features_by_row)
+        if read.condition_of_row.get(row) == model.condition_id
+    ]
+    if not rows:
+        return {}
+    X = np.asarray([read.features_by_row[r] for r in rows], dtype=np.float64)
+    values = np.asarray(model.score(X), dtype=np.float64).tolist()
+    return {row: float(s) for row, s in zip(rows, values, strict=True)}
+
+
+def combined_fit(
+    read: PresortRead, base: PresortFit | None, scores: Mapping[int, float]
+) -> PresortFit:
+    """Return the pre-sort of ``base`` with ``scores`` in place of the rows they name.
+
+    ``scores`` are the rows that a condition's model scores ([`model_scores`][]). The rank of
+    every scored row is its place in one ranking of all of them, best first, with ties broken
+    on the ``molecule_id`` ([`rank_by_score`][tether.ml.ranking.rank_by_score]); a pre-sort
+    compares ranks inside a movie only.
+    """
+    from tether.ml.ranking import rank_by_score  # noqa: PLC0415
+
+    merged = dict(base.score_by_row) if base is not None and base.reason is None else {}
+    merged.update(scores)
+    id_of_row = {row: mid for mid, row in read.row_of_id.items()}
+    rows = [row for row in sorted(merged) if row in id_of_row]
+    ranked = rank_by_score([id_of_row[r] for r in rows], [merged[r] for r in rows]).molecule_ids
+    rank_by_row = {read.row_of_id[mid]: place for place, mid in enumerate(ranked)}
+    return PresortFit(
+        rank_by_row=rank_by_row,
+        score_by_row={r: merged[r] for r in rows},
+        n_train=0 if base is None else base.n_train,
+        n_good=0 if base is None else base.n_good,
+    )
+
+
+def remember_model(session: ModelSession, project: Any) -> None:
+    """Record ``session``'s loaded model in ``project``'s ``/models``, so the next open loads it.
+
+    A write to the open ``project`` (a writable [`Project`][tether.project.core.Project]
+    handle) only: the model file is not changed. Raises what
+    [`record_model_reference`][tether.project.model_artifact.record_model_reference] raises.
+    """
+    from tether.project.model_artifact import record_model_reference  # noqa: PLC0415
+
+    if session.model is None:
+        raise ValueError(session.problem or "no model is loaded")
+    record_model_reference(project, session.model, session.path)
 
 
 # --- "find traces like these" (#641) ------------------------------------------------------

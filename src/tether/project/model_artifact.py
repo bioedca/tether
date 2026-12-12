@@ -424,8 +424,26 @@ def read_model_references(project: ProjectRef) -> dict[str, ModelReference]:
 
 
 def read_model_reference(project: ProjectRef, condition_id: str) -> ModelReference | None:
-    """Return one condition's model reference, or ``None`` if the project records none."""
-    return read_model_references(project).get(_require_safe_condition_id(condition_id))
+    """Return one condition's model reference, or ``None`` if the project records none.
+
+    Reads that condition's ``/models`` group only, so a malformed reference of another
+    condition does not hide this one (#640).
+
+    Raises
+    ------
+    ValueError
+        The condition's ``/models`` group lacks a reference field.
+    """
+    import h5py  # noqa: PLC0415
+
+    name = _require_safe_condition_id(condition_id)
+    with h5py.File(_project_path(project), "r") as f:
+        if _MODELS not in f:
+            return None
+        item = f[_MODELS].get(name)
+        if not isinstance(item, h5py.Group):
+            return None
+        return _reference_from_group(name, item)
 
 
 class ModelWriter:
@@ -467,7 +485,7 @@ class ModelWriter:
         ModelArtifactConflictError
             The file is no longer the version the session opened.
         """
-        from tether.ml.persistence import load_model  # noqa: PLC0415
+        from tether.ml.persistence import ModelDigestMismatchError, load_model  # noqa: PLC0415
 
         with self._session_lock:
             found = artifact_sha256(self.path)
@@ -476,7 +494,13 @@ class ModelWriter:
             if found is None:
                 return None
             if self._current is None:
-                self._current = load_model(self.path)
+                # Unpickle the bytes of the version just checked, never a later one (#640).
+                try:
+                    self._current = load_model(self.path, expected_sha256=found)
+                except ModelDigestMismatchError as exc:
+                    raise ModelArtifactConflictError(
+                        self.path, self.base_sha256, exc.found_sha256
+                    ) from exc
             return self._current
 
     def save(

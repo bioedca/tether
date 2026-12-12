@@ -86,6 +86,12 @@ to the application.
   this extraction against Deep-LASI. The application previews each stage and shows the detected
   spots and the control-point residuals on the movie before it extracts
   ([how-to](docs/how-to/extract-traces.md#extract-in-the-application)).
+- **Quality ranker.** A ranker for each condition learns from your accepts and rejects. When a
+  project opens, it sorts each movie's traces, best first, and shows each score and feature
+  value. At the end of a movie, it retrains on the labels so far. It saves the condition's model
+  file for the next movie and the next project. It only sorts and ranks traces, and it never
+  drops a trace by itself
+  ([how-to](docs/how-to/curate-traces.md#keep-the-conditions-model)).
 - **Trace ⇄ movie round trip.** Select a trace, or press Enter, and the movie panel shows its
   own movie centered on its spot. Click a donor or acceptor spot and the list selects its trace,
   across all the movies of the project
@@ -104,7 +110,7 @@ to the application.
 ### From Python today; planned for the application
 
 Each of these runs from a short script in the Python that comes with Tether. Where an entry
-links a how-to guide, that guide shows the script. The quality ranker has no how-to guide yet.
+links a how-to guide, that guide shows the script.
 `tether batch` also runs the corrections and the whole-project fit with their default settings.
 
 - **Corrections.** Native per-channel Bayesian photobleach detection → leakage α → γ →
@@ -113,10 +119,6 @@ links a how-to guide, that guide shows the script. The quality ranker has no how
   ratio is not defined there. For apparent E, that is a frame with zero total intensity
   ([how-to](docs/how-to/apply-corrections.md)). The application gets it with the
   [trace curation section (M16)](https://github.com/bioedca/tether/milestone/18).
-- **Quality ranker.** A ranker for each condition learns from your accepts and rejects, and it
-  orders traces for review. It retrains incrementally. It only sorts and ranks traces, and it
-  never drops a trace by itself. The application gets it with [#639](https://github.com/bioedca/tether/issues/639) and
-  [#640](https://github.com/bioedca/tether/issues/640) (M16).
 
 ### Not in Tether yet
 

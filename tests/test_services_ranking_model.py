@@ -1,0 +1,551 @@
+# SPDX-FileCopyrightText: 2026 The Tether Authors <bioedca@u.northwestern.edu>
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""The condition's model behind the application's Ranker dock (#640, PRD §7.5, UC3).
+
+Qt-free. The rules under test:
+
+1. ``read_retrain``, ``fit_retrain`` and ``save_retrain`` give the model of the library
+   functions for the same labels and seeds, and record it in the project's ``/models``.
+2. ``read_retrain`` rewrites the ``/labels`` weights by the decay law before it reads.
+3. A retrain with too few labels says how many it needs, and fits nothing.
+4. A session that does not hold the model's lock cannot save, and says who holds it.
+5. ``model_scores`` scores only the model's condition, and ``combined_fit`` ranks every
+   scored row and drops none.
+6. ``default_model_path`` names a file beside the project that a file system can hold.
+"""
+
+from __future__ import annotations
+
+import pickle
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+pytest.importorskip("h5py")
+pytest.importorskip("sklearn")
+
+from test_services_ranking import ranked_store  # noqa: E402
+from tether.services import ranking  # noqa: E402
+
+
+def _condition(path) -> str:
+    from tether.imaging.extract import read_molecules
+
+    value = read_molecules(path)["condition_id"][0]
+    return value.decode() if isinstance(value, bytes) else str(value)
+
+
+def _held(project):
+    project.acquire_lock()
+    return project
+
+
+def test_the_three_parts_give_the_library_model(tmp_path) -> None:
+    from tether.project.condition_model import train_condition_model
+    from tether.project.model_artifact import read_model_reference
+
+    project, _ = ranked_store(tmp_path)
+    cid = _condition(project.path)
+    session = ranking.ModelSession.open(cid, ranking.default_model_path(project.path, cid))
+    try:
+        read = ranking.read_retrain(session, _held(project), video_id="mov-1")
+        assert read.reason is None and read.parent is None
+        model = ranking.fit_retrain(read)
+        ranking.save_retrain(session, model, project)
+    finally:
+        session.close()
+        project.release_lock()
+    library = train_condition_model(project.path, condition_id=cid, video_id="mov-1")
+    assert pickle.dumps(model.ranker, protocol=5) == pickle.dumps(library.ranker, protocol=5)
+    reference = read_model_reference(project.path, cid)
+    assert reference is not None and reference.is_current()
+    assert Path(reference.artifact_path) == session.path
+
+
+def test_the_read_rewrites_the_label_weights(tmp_path, monkeypatch) -> None:
+    from tether.project import weighting
+
+    project, _ = ranked_store(tmp_path)
+    cid = _condition(project.path)
+    calls = []
+    real = weighting.recompute_label_weights
+    monkeypatch.setattr(
+        weighting, "recompute_label_weights", lambda p, **kw: calls.append(p) or real(p, **kw)
+    )
+    session = ranking.ModelSession.open(cid, tmp_path / "m.tethermodel")
+    try:
+        assert ranking.read_retrain(session, _held(project), video_id=None).reason is None
+    finally:
+        session.close()
+        project.release_lock()
+    assert calls == [project]
+
+
+def test_too_few_labels_fit_nothing_and_say_how_many(tmp_path) -> None:
+    project, _ = ranked_store(tmp_path, one_class=True)
+    cid = _condition(project.path)
+    session = ranking.ModelSession.open(cid, tmp_path / "m.tethermodel")
+    try:
+        read = ranking.read_retrain(session, _held(project), video_id=None)
+    finally:
+        session.close()
+        project.release_lock()
+    assert read.training is None
+    assert "at least 1 accepted and 1 rejected" in read.reason
+    assert "12 accepted and 0 rejected" in read.reason
+    with pytest.raises(ValueError, match="at least 1"):
+        ranking.fit_retrain(read)
+    assert not (tmp_path / "m.tethermodel").exists()
+
+
+def test_a_session_without_the_lock_cannot_save(tmp_path) -> None:
+    from tether.project.condition_model import train_condition_model
+    from tether.project.lock import LockIdentity
+    from tether.project.model_artifact import artifact_sha256, model_writer
+
+    project, _ = ranked_store(tmp_path)
+    cid = _condition(project.path)
+    path = tmp_path / "m.tethermodel"
+    model = train_condition_model(project.path, condition_id=cid)
+    with model_writer(path) as writer:
+        writer.save(model)
+    saved = artifact_sha256(path)
+    with model_writer(path, identity=LockIdentity(host="lab-2", user="other", pid=1)):
+        session = ranking.ModelSession.open(cid, path, trust_file=True)
+        try:
+            assert session.model is not None and not session.owner
+            assert "other@lab-2 holds the model's lock" in session.unavailable
+            read = ranking.read_retrain(session, _held(project), video_id=None)
+            assert "other@lab-2" in read.reason
+            with pytest.raises(RuntimeError, match="other@lab-2"):
+                ranking.save_retrain(session, model, project)
+        finally:
+            session.close()
+            project.release_lock()
+    assert artifact_sha256(path) == saved
+
+
+def test_a_file_of_another_condition_is_not_used(tmp_path) -> None:
+    from tether.project.condition_model import train_condition_model
+    from tether.project.model_artifact import model_writer
+
+    project, _ = ranked_store(tmp_path)
+    cid = _condition(project.path)
+    path = tmp_path / "m.tethermodel"
+    with model_writer(path) as writer:
+        writer.save(train_condition_model(project.path, condition_id=cid))
+    session = ranking.ModelSession.open("another", path, trust_file=True)
+    session.close()
+    assert session.model is None
+    assert "is the model of condition" in session.problem
+
+
+def test_model_scores_and_the_combined_fit(tmp_path) -> None:
+    from tether.project.condition_model import train_condition_model
+
+    project, _ = ranked_store(tmp_path)
+    cid = _condition(project.path)
+    read = ranking.read_presort(project.path)
+    model = train_condition_model(project.path, condition_id=cid)
+    scores = ranking.model_scores(model, read)
+    assert set(scores) == set(read.features_by_row)
+    X = np.asarray([read.features_by_row[r] for r in sorted(scores)])
+    np.testing.assert_array_equal([scores[r] for r in sorted(scores)], model.score(X))
+
+    fit = ranking.combined_fit(read, None, scores)
+    assert sorted(fit.rank_by_row.values()) == list(range(len(scores)))
+    best = sorted(scores, key=fit.rank_by_row.__getitem__)
+    assert [scores[r] for r in best] == sorted(scores.values(), reverse=True)
+
+    other = ranking.PresortRead(
+        feature_names=read.feature_names,
+        features_by_row=read.features_by_row,
+        row_of_id=read.row_of_id,
+        condition_of_row=dict.fromkeys(read.condition_of_row, "another"),
+    )
+    assert ranking.model_scores(model, other) == {}
+    renamed = ranking.PresortRead(feature_names=("x",), features_by_row={0: (1.0,)})
+    with pytest.raises(ValueError, match="trained on the features"):
+        ranking.model_scores(model, renamed)
+
+
+@pytest.mark.parametrize(
+    ("condition", "name"),
+    [
+        ("cond-A", "cond-A.tethermodel"),
+        ("a/b:c", "a_b_c.tethermodel"),
+        ("..", "condition.tethermodel"),
+    ],
+)
+def test_the_default_model_path_is_beside_the_project(tmp_path, condition, name) -> None:
+    path = ranking.default_model_path(tmp_path / "p.tether", condition)
+    assert path == tmp_path.absolute() / name
+
+
+# --- 7. the refusals of a session say why --------------------------------------------------
+
+
+def _saved_model(project, path: Path):
+    from tether.project.condition_model import train_condition_model
+    from tether.project.model_artifact import model_writer
+
+    with model_writer(path) as writer:
+        writer.save(train_condition_model(project.path, condition_id=_condition(project.path)))
+
+
+def test_a_read_only_session_loads_and_cannot_save(tmp_path) -> None:
+    project, _ = ranked_store(tmp_path)
+    path = tmp_path / "m.tethermodel"
+    _saved_model(project, path)
+    session = ranking.ModelSession.open(
+        _condition(project.path),
+        path,
+        writable=False,
+        read_only_reason="opened for browsing",
+        trust_file=True,
+    )
+    assert session.model is not None and not session.owner
+    assert session.unavailable == "opened for browsing"
+    assert "Retrain unavailable: opened for browsing." in session.summary()
+    read = ranking.read_retrain(session, project, video_id=None)
+    assert read.reason == "opened for browsing"
+    with pytest.raises(ValueError, match="no model is loaded"):
+        ranking.remember_model(
+            ranking.ModelSession("c", tmp_path / "none", writable=False, read_only_reason=None),
+            project,
+        )
+
+
+def test_a_lock_that_cannot_be_taken_or_kept_says_why(tmp_path, monkeypatch) -> None:
+    from tether.project import lock, model_artifact
+
+    project, _ = ranked_store(tmp_path)
+    path = tmp_path / "m.tethermodel"
+    _saved_model(project, path)
+    cid = _condition(project.path)
+
+    def refused(*args, **kwargs):
+        raise OSError("read-only share")
+
+    monkeypatch.setattr(model_artifact, "model_writer", refused)
+    session = ranking.ModelSession.open(cid, path, trust_file=True)
+    assert "cannot be taken: read-only share" in session.unavailable
+    assert session.model is not None  # loaded without the lock
+    monkeypatch.undo()
+
+    session = ranking.ModelSession.open(cid, path, trust_file=True)
+    try:
+        assert session.owner
+
+        def lost(*args, **kwargs):
+            raise lock.LockedError(None, path=path)
+
+        monkeypatch.setattr(lock, "refresh", lost)
+        session.refresh()
+        assert not session.owner and "the model's lock was lost" in session.unavailable
+    finally:
+        session.close()
+    corrupt = lock.LockedError(None, corrupt=True)
+    assert ranking._owner_text(corrupt) == "another session holds the model's lock"
+
+
+def test_a_file_changed_since_the_open_is_not_retrained(tmp_path) -> None:
+    from tether.ml.persistence import save_model
+    from tether.project.condition_model import train_condition_model
+    from tether.project.model_artifact import artifact_sha256
+
+    project, _ = ranked_store(tmp_path)
+    cid = _condition(project.path)
+    path = tmp_path / "m.tethermodel"
+    _saved_model(project, path)
+    session = ranking.ModelSession.open(cid, path, trust_file=True)
+    try:
+        save_model(train_condition_model(project.path, condition_id=cid), path)  # no lock
+        read = ranking.read_retrain(session, _held(project), video_id=None)
+        assert read.training is None and "Load model" in read.reason  # a version never chosen
+        session._trusted.add(artifact_sha256(path))  # even a trusted version: the lock saw it
+        read = ranking.read_retrain(session, project, video_id=None)
+    finally:
+        session.close()
+        project.release_lock()
+    assert read.training is None and "changed after this writer opened it" in read.reason
+
+
+def test_a_project_with_no_features_is_not_retrained(tmp_path) -> None:
+    project, _ = ranked_store(tmp_path, features=False)
+    cid = _condition(project.path)
+    session = ranking.ModelSession.open(cid, tmp_path / "m.tethermodel")
+    try:
+        read = ranking.read_retrain(session, _held(project), video_id=None)
+    finally:
+        session.close()
+        project.release_lock()
+    assert read.training is None and read.reason
+
+
+def test_a_folder_is_not_a_model_file_and_bad_references_are_skipped(tmp_path) -> None:
+    folder = tmp_path / "c.tethermodel"
+    folder.mkdir()
+    session = ranking.ModelSession.open("c", folder)
+    assert session.model is None and "is not a file" in session.problem
+    not_a_project = tmp_path / "p.tether"
+    not_a_project.write_bytes(b"not hdf5")
+    sessions = ranking.open_model_sessions(not_a_project, ["c"], writable=True)
+    assert sessions["c"].path == folder and sessions["c"].model is None
+    assert "model reference of condition c cannot be read" in sessions["c"].problem
+    assert sessions["c"].unavailable == "the project's model reference cannot be read"
+
+
+def test_a_missing_source_project_is_a_refusal(tmp_path) -> None:
+    import shutil
+
+    from tether.project import Project
+    from tether.project.condition_model import train_condition_model
+    from tether.project.model_artifact import model_writer
+
+    first, _ = ranked_store(tmp_path, name="day1.tether")
+    cid = _condition(first.path)
+    path = tmp_path / "m.tethermodel"
+    with model_writer(path) as writer:
+        writer.save(train_condition_model(first.path, condition_id=cid))
+    copy = tmp_path / "copy"
+    copy.mkdir()
+    moved = Path(shutil.copy(first.path, copy / "day1.tether"))
+    Path(first.path).unlink()  # the model records day1.tether where it was
+    project = Project.open(moved)
+    session = ranking.ModelSession.open(cid, path, trust_file=True)
+    try:
+        read = ranking.read_retrain(session, _held(project), video_id=None)
+    finally:
+        session.close()
+        project.release_lock()
+    assert read.training is None and "does not exist" in read.reason
+
+
+# --- 8. a model file is unpickled only when it is trusted (CodeRabbit, PR 1889) --------------
+
+
+def test_an_untrusted_file_is_not_unpickled_and_takes_no_lock(tmp_path, monkeypatch) -> None:
+    from tether.ml import persistence
+    from tether.project.model_artifact import artifact_sha256
+
+    project, _ = ranked_store(tmp_path)
+    cid = _condition(project.path)
+    path = tmp_path / "m.tethermodel"
+    _saved_model(project, path)
+    digest = artifact_sha256(path)
+
+    def no_unpickle(payload):
+        raise AssertionError("an untrusted model file was unpickled")
+
+    real = persistence._unpickle_ranker
+    monkeypatch.setattr(persistence, "_unpickle_ranker", no_unpickle)
+    sessions = ranking.open_model_sessions(project.path, [cid], writable=True)
+    session = ranking.ModelSession.open(cid, path)
+    try:
+        assert sessions[cid].model is None and sessions[cid].problem is None  # no file beside it
+        assert session.model is None and session.sha256 is None and not session.owner
+        assert "Load model" in session.problem and "can run code" in session.problem
+        assert "Load model" in session.unavailable
+        assert "is not loaded" in session.summary()
+        read = ranking.read_retrain(session, _held(project), video_id=None)
+        assert read.training is None and "Load model" in read.reason
+    finally:
+        session.close()
+        project.release_lock()
+    monkeypatch.setattr(persistence, "_unpickle_ranker", real)
+    for trust in ({"trust_file": True}, {"trusted": {digest}}):
+        opened = ranking.ModelSession.open(cid, path, **trust)
+        try:
+            assert opened.model is not None and opened.sha256 == digest and opened.owner
+        finally:
+            opened.close()
+
+
+def test_load_model_unpickles_only_the_expected_version(tmp_path, monkeypatch) -> None:
+    from tether.ml import persistence
+    from tether.project.model_artifact import artifact_sha256
+
+    project, _ = ranked_store(tmp_path)
+    path = tmp_path / "m.tethermodel"
+    _saved_model(project, path)
+    digest = artifact_sha256(path)
+    assert persistence.load_model(path, expected_sha256=digest).condition_id
+
+    def no_unpickle(payload):
+        raise AssertionError("a model of another version was unpickled")
+
+    monkeypatch.setattr(persistence, "_unpickle_ranker", no_unpickle)
+    with pytest.raises(persistence.ModelDigestMismatchError, match="nothing was unpickled") as err:
+        persistence.load_model(path, expected_sha256="0" * 64)
+    assert err.value.found_sha256 == digest
+    with pytest.raises(FileNotFoundError):
+        persistence.load_model(tmp_path / "gone.tethermodel", expected_sha256=digest)
+
+
+def test_a_malformed_reference_hides_only_its_own_condition(tmp_path) -> None:
+    import h5py
+
+    from tether.project.model_artifact import artifact_sha256, read_model_reference
+
+    project, _ = ranked_store(tmp_path)
+    cid = _condition(project.path)
+    path = tmp_path / "m.tethermodel"
+    _saved_model(project, path)
+    session = ranking.ModelSession.open(cid, path, trust_file=True)
+    try:
+        ranking.remember_model(session, _held(project))
+    finally:
+        session.close()
+        project.release_lock()
+    with h5py.File(project.path, "r+") as f:
+        f["models"].create_group("other").attrs["condition_id"] = "other"  # no other field
+    assert read_model_reference(project.path, cid) is not None
+    with pytest.raises(ValueError, match="missing"):
+        read_model_reference(project.path, "other")
+    beside = ranking.default_model_path(project.path, "other")
+    _saved_model(project, beside)  # a file beside the project must not take its place
+    sessions = ranking.open_model_sessions(
+        project.path, [cid, "other"], writable=True, trusted={artifact_sha256(path)}
+    )
+    try:
+        assert sessions[cid].path == path and sessions[cid].model is not None
+        other = sessions["other"]
+        assert other.model is None and not other.owner
+        assert "model reference of condition other cannot be read" in other.problem
+        assert ranking.read_retrain(other, project, video_id=None).training is None
+    finally:
+        for opened in sessions.values():
+            opened.close()
+
+
+def test_the_retrain_needs_this_sessions_own_project_lock(tmp_path, monkeypatch) -> None:
+    from tether.project import weighting
+
+    project, _ = ranked_store(tmp_path)
+    cid = _condition(project.path)
+    calls = []
+    monkeypatch.setattr(weighting, "recompute_label_weights", lambda p, **kw: calls.append(p))
+    session = ranking.ModelSession.open(cid, tmp_path / "m.tethermodel")
+    try:
+        read = ranking.read_retrain(session, project, video_id=None)  # no lock held
+    finally:
+        session.close()
+    assert read.training is None and read.reason
+    assert calls == []  # the /labels weights were not rewritten
+
+
+def test_a_saved_model_whose_record_failed_is_used_and_trusted(tmp_path, monkeypatch) -> None:
+    from tether.project import lock, model_artifact
+    from tether.project.model_artifact import artifact_sha256
+
+    project, _ = ranked_store(tmp_path)
+    cid = _condition(project.path)
+    trusted: set[str] = set()
+    session = ranking.ModelSession.open(cid, tmp_path / "m.tethermodel", trusted=trusted)
+    try:
+        read = ranking.read_retrain(session, _held(project), video_id=None)
+        model = ranking.fit_retrain(read)
+
+        def refused(*args, **kwargs):
+            raise lock.LockedError(None, path=project.path)
+
+        monkeypatch.setattr(model_artifact, "record_model_reference", refused)
+        with pytest.raises(ranking.ModelNotRecordedError, match="does not record it") as err:
+            ranking.save_retrain(session, model, project)
+    finally:
+        session.close()
+        project.release_lock()
+    digest = artifact_sha256(session.path)
+    assert err.value.sha256 == digest == session.sha256
+    assert session.model is model and digest in trusted
+
+
+def _second_hash_differs(monkeypatch):
+    """Make the second hash of a model file differ: the file "changed" between two reads."""
+    from tether.project import model_artifact
+
+    real = model_artifact.artifact_sha256
+    calls = []
+
+    def hashed(path):
+        calls.append(path)
+        return "0" * 64 if len(calls) == 2 else real(path)
+
+    monkeypatch.setattr(model_artifact, "artifact_sha256", hashed)
+
+
+def test_a_file_that_changes_or_cannot_be_hashed_is_not_loaded(tmp_path, monkeypatch) -> None:
+    from tether.project import model_artifact
+
+    project, _ = ranked_store(tmp_path)
+    cid = _condition(project.path)
+    path = tmp_path / "m.tethermodel"
+    _saved_model(project, path)
+
+    _second_hash_differs(monkeypatch)
+    session = ranking.ModelSession.open(cid, path, trust_file=True)
+    assert session.model is None and not session.owner
+    assert "changed while it was opened" in session.problem
+    monkeypatch.undo()
+
+    def unreadable(path):
+        raise OSError("share gone")
+
+    monkeypatch.setattr(model_artifact, "artifact_sha256", unreadable)
+    session = ranking.ModelSession.open(cid, path, trust_file=True)
+    assert session.model is None and "share gone" in session.problem
+    read = ranking.read_retrain(session, project, video_id=None)
+    assert read.training is None and "share gone" in read.reason
+    monkeypatch.setattr(model_artifact, "artifact_sha256", lambda path: None)  # gone since
+    session = ranking.ModelSession.open(cid, path, trust_file=True)
+    assert session.model is None and session.problem is None
+
+
+def test_the_retrain_rechecks_the_version_under_the_lock(tmp_path, monkeypatch) -> None:
+    from tether.project.lock import LockIdentity
+    from tether.project.model_artifact import artifact_sha256, model_writer
+
+    project, _ = ranked_store(tmp_path)
+    cid = _condition(project.path)
+    path = tmp_path / "m.tethermodel"
+    _saved_model(project, path)
+    digest = artifact_sha256(path)
+    with model_writer(path, identity=LockIdentity(host="lab-2", user="other", pid=1)):
+        session = ranking.ModelSession.open(cid, path, trusted={digest})
+    assert session.model is not None and not session.owner  # the other session has left
+    _second_hash_differs(monkeypatch)
+    try:
+        read = ranking.read_retrain(session, _held(project), video_id=None)
+    finally:
+        session.close()
+        project.release_lock()
+    assert read.training is None and "Load model" in read.reason
+
+    other = ranking.ModelSession("another", path, writable=True, read_only_reason=None)
+    other._trusted.add(digest)
+    monkeypatch.undo()
+    try:
+        read = ranking.read_retrain(other, project, video_id=None)
+    finally:
+        other.close()
+    assert "is the model of another condition" in read.reason
+
+
+def test_a_save_refused_before_the_write_changes_nothing(tmp_path) -> None:
+    from tether.project.lock import LockedError, LockIdentity, steal_lock
+
+    project, _ = ranked_store(tmp_path)
+    cid = _condition(project.path)
+    session = ranking.ModelSession.open(cid, tmp_path / "m.tethermodel")
+    try:
+        read = ranking.read_retrain(session, _held(project), video_id=None)
+        model = ranking.fit_retrain(read)
+        steal_lock(session.path, identity=LockIdentity(host="lab-2", user="other", pid=1))
+        with pytest.raises(LockedError):
+            ranking.save_retrain(session, model, project)
+    finally:
+        session.close()
+        project.release_lock()
+    assert session.model is None and not session.path.exists()
