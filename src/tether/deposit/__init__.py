@@ -9,6 +9,8 @@ that the caller selects, and only in a deposit that the user starts.
 * [`tether.deposit.zenodo`][] is the client: it makes or continues a draft, uploads the
   files of a package (ADR-0166), compares the checksum of each file, reconciles after a
   stop, sets the metadata and publishes.
+* [`tether.deposit.metadata`][] is the deposit metadata record (#955): its check against
+  the rules of the deposit API, its ``metadata`` object for the API and its JSON file.
 
 The subpackage imports no Qt module and no package outside the standard library.
 """
