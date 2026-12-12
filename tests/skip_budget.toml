@@ -25,7 +25,7 @@
 # --- The jobs: one table for each check name -----------------------------------------------
 
 [jobs."test (ubuntu-latest)"]
-# 13241: the tests in this leg's report of CI run 49010555676, of main's tree at d3ddd8d (#1902).
+# 13241: the tests in this leg's report of CI run 49023342238, of main at d3ddd8d (#1902).
 min_collected = 13241
 # Each of the three legs is three higher since #1013 added three Python-Markdown parity tests.
 # 28 since #1354 added the two cmd.exe round-trip tests that run only on Windows (test_recipe.py).
@@ -35,7 +35,7 @@ min_collected = 13241
 max_skipped = 31
 
 [jobs."test (macos-latest)"]
-# 13241: the tests in this leg's report of CI run 49010555676, of main's tree at d3ddd8d (#1902).
+# 13241: the tests in this leg's report of CI run 49023342238, of main at d3ddd8d (#1902).
 min_collected = 13241
 # 56 since #357 added eight shell round-trip tests behind needs_gl (test_shell_movie_panel.py).
 # 62: main's 61 plus the ND2 movie-panel test of #1388 behind the same gate (test_movie_panel.py).
@@ -50,7 +50,7 @@ min_collected = 13241
 max_skipped = 83
 
 [jobs."test (windows-latest)"]
-# 13241: the tests in this leg's report of CI run 49010555676, of main's tree at d3ddd8d (#1902).
+# 13241: the tests in this leg's report of CI run 49023342238, of main at d3ddd8d (#1902).
 min_collected = 13241
 # main's 53, plus two source-registry tests that replace an open file (#1356).
 # 66: plus the eleven composition-save lock tests of #1543, which are POSIX only.
