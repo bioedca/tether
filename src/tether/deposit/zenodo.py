@@ -1,0 +1,823 @@
+# SPDX-FileCopyrightText: 2026 The Tether Authors <bioedca@u.northwestern.edu>
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""The Zenodo client: draft, upload, checksum check, reconcile, publish (#953, ADR-0169).
+
+[`ZenodoClient`][] sends the files of a package (ADR-0166) to a draft of the user's own
+Zenodo account, through the deposit API that Zenodo documents (REST API version
+[`API_VERSION`][], read on [`API_READ_ON`][]). One setting, ``site``, selects the sandbox
+or the production site ([`SITES`][]).
+
+* **A draft is bound to its manifest.** [`ZenodoClient.create_draft`][] and
+  [`ZenodoClient.open_draft`][] send ``manifest.json`` first. A draft that already holds
+  another ``manifest.json`` is refused, and [`Draft`][] records the SHA-256 of the manifest.
+* **Each file is checked.** The client reads each file of the package one time as it
+  sends it. The SHA-256 must be the one that the manifest gives, and the MD5 and the size
+  must be the ones that Zenodo gives for its copy.
+* **A retry is file-level reconciliation.** [`ZenodoClient.reconcile`][] lists the files
+  of the draft as complete, not complete, missing or extra. [`ZenodoClient.upload`][]
+  keeps each complete file, deletes the copy of a file that is not complete, and sends
+  each such file again from its start. No resume inside a file is assumed.
+* **Only [`ZenodoClient.publish`][] publishes.** It needs the deposit id and the package,
+  and it publishes only a draft that holds each file of the package complete and no other
+  file. It then reads the record again and raises [`NotPublished`][] if it is not
+  published. A retry, a reconnection and a cancel never publish and never delete a draft.
+
+**The token.** The client reads the personal access token from the variable
+[`TOKEN_VARIABLE`][] only. It sends the token in the ``Authorization`` header, only to the
+host of the selected site, and it follows no redirect. No log line, error text, report or
+returned value holds it.
+
+The module imports no Qt module and no package outside the standard library.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import http.client
+import json
+import logging
+import os
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from dataclasses import asdict, dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+from tether.project.package import MANIFEST_NAME, README_NAME, read_manifest
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Iterator, Mapping, Sequence
+
+    from tether.project.jobs import CancelToken
+
+__all__ = [
+    "API_READ_ON",
+    "API_SOURCE",
+    "API_VERSION",
+    "SITES",
+    "TOKEN_VARIABLE",
+    "USER_AGENT",
+    "DepositError",
+    "Draft",
+    "NotPublished",
+    "Publication",
+    "Reconciliation",
+    "RemoteFile",
+    "TokenMissing",
+    "ZenodoClient",
+    "read_token",
+]
+
+#: The base URL of each Zenodo site. The sandbox gives test DOIs (prefix 10.5072) and can be
+#: cleaned at any time; it needs its own account and token.
+SITES = {"sandbox": "https://sandbox.zenodo.org", "production": "https://zenodo.org"}
+#: The one variable that the client reads the token from.
+TOKEN_VARIABLE = "ZENODO_TOKEN"
+#: The version of the deposit API that the client uses, as Zenodo documents it.
+API_VERSION = "1.0"
+#: Where the client's requests and answers were read: the documentation and its last change.
+API_SOURCE = (
+    "https://developers.zenodo.org/ (REST API version 1.0; last dated change 2017-10-04), "
+    "read through Context7 (/websites/developers_zenodo)"
+)
+#: The date (ISO 8601) the documentation was read.
+API_READ_ON = "2026-12-12"
+#: The ``User-Agent`` of each request. Zenodo asks each client to name itself.
+USER_AGENT = "Tether (+https://github.com/bioedca/tether)"
+
+_DEPOSITIONS = "/api/deposit/depositions"
+_TIMEOUT_S = 60.0
+_ATTEMPTS = 3
+_PUBLISH_READS = 5
+_CHUNK = 1 << 20
+_MAX_ANSWER = 16 << 20
+#: The HTTP codes after which the same request is sent again.
+_TRANSIENT = frozenset({408, 429, 500, 502, 503, 504})
+
+_log = logging.getLogger(__name__)
+
+
+class DepositError(RuntimeError):
+    """A deposit step failed. ``status`` is the HTTP code of Zenodo's answer, or ``None``."""
+
+    def __init__(self, message: str, *, status: int | None = None) -> None:
+        self.status = status
+        super().__init__(message)
+
+
+class TokenMissing(DepositError):  # noqa: N818 - the name says what is wrong
+    """The variable [`TOKEN_VARIABLE`][] is not set."""
+
+
+class NotPublished(DepositError):  # noqa: N818 - the name says what is wrong
+    """Zenodo does not show the record as published."""
+
+
+class _Transient(DepositError):
+    """A request failed on the network or with a transient code after each of its tries.
+
+    ``wait`` is the number of seconds that Zenodo's ``Retry-After`` asked for, or ``None``.
+    """
+
+    def __init__(self, message: str, *, wait: float | None = None) -> None:
+        self.wait = wait
+        super().__init__(message)
+
+
+class _Token:
+    """The personal access token. Its text form never holds the value."""
+
+    __slots__ = ("_value",)
+
+    def __init__(self, value: str) -> None:
+        self._value = value
+
+    def header(self) -> str:
+        return f"Bearer {self._value}"
+
+    def __repr__(self) -> str:
+        return "<Zenodo token>"
+
+    __str__ = __repr__
+
+
+def read_token() -> str:
+    """Return the token in [`TOKEN_VARIABLE`][].
+
+    Raises
+    ------
+    TokenMissing
+        If the variable is not set or is empty. The message names the variable.
+    """
+    value = os.environ.get(TOKEN_VARIABLE, "").strip()
+    if not value:
+        raise TokenMissing(
+            f"No Zenodo token: set the variable {TOKEN_VARIABLE} to a personal access token "
+            "of your Zenodo account, with the scopes deposit:write and deposit:actions."
+        )
+    return value
+
+
+@dataclass(frozen=True)
+class RemoteFile:
+    """One file of a draft as Zenodo lists it: its name, size and MD5, and its file id."""
+
+    key: str
+    size: int
+    md5: str
+    file_id: str
+
+
+@dataclass(frozen=True)
+class Draft:
+    """A draft on Zenodo and the package that it is bound to.
+
+    ``manifest_sha256`` is the SHA-256 of the ``manifest.json`` of the package.
+    [`to_dict`][tether.deposit.zenodo.Draft.to_dict] gives what a caller keeps to continue
+    the draft later; it holds no token.
+    """
+
+    site: str
+    deposit_id: int
+    bucket: str
+    manifest_sha256: str
+
+    def to_dict(self) -> dict[str, Any]:
+        """Return the site, the deposit id and the SHA-256 of the manifest."""
+        return {
+            "site": self.site,
+            "deposit_id": self.deposit_id,
+            "manifest_sha256": self.manifest_sha256,
+        }
+
+
+@dataclass(frozen=True)
+class Reconciliation:
+    """The files of a draft compared with the files of its package.
+
+    ``complete`` names each file whose copy has the size and the MD5 of the file of the
+    package, ``incomplete`` each file whose copy does not, and ``missing`` each file with no
+    copy. ``extra`` names each file of the draft that is not in the package. Each name is the
+    path of the file in the package, in the order that the client sends the files.
+    """
+
+    deposit_id: int
+    complete: tuple[str, ...]
+    incomplete: tuple[str, ...]
+    missing: tuple[str, ...]
+    extra: tuple[str, ...]
+
+    @property
+    def whole(self) -> bool:
+        """Whether the draft holds each file of the package complete, and no other file."""
+        return not (self.incomplete or self.missing or self.extra)
+
+    def to_dict(self) -> dict[str, Any]:
+        """Return the comparison as a report writes it."""
+        lists = {k: list(v) if isinstance(v, tuple) else v for k, v in asdict(self).items()}
+        return lists | {"whole": self.whole}
+
+
+@dataclass(frozen=True)
+class Publication:
+    """A published record, as Zenodo shows it after [`ZenodoClient.publish`][].
+
+    ``version`` is the version text of the record's metadata (``""`` when it has none).
+    ``manifest_sha256`` is the SHA-256 of the ``manifest.json`` that was published.
+    """
+
+    site: str
+    deposit_id: int
+    record_id: int
+    doi: str
+    concept_doi: str
+    record_url: str
+    version: str
+    manifest_sha256: str
+    checked_utc: str
+
+    def to_dict(self) -> dict[str, Any]:
+        """Return the record as a report writes it."""
+        return asdict(self)
+
+
+@dataclass(frozen=True)
+class _Local:
+    """One file of the package: its name in the draft, its path, size and manifest SHA-256.
+
+    ``sha256`` is ``""`` for ``manifest.json`` and ``README.txt``, which the manifest does
+    not list.
+    """
+
+    key: str
+    path: Path
+    size: int
+    sha256: str
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Follow no redirect: the token must not go to a host that the site did not name."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: ANN001, ANN201
+        return None
+
+
+def _default_opener() -> urllib.request.OpenerDirector:
+    # build_opener keeps the default ProxyHandler (the proxy variables) and the default
+    # HTTPS handler (certificate and host-name checks on).
+    return urllib.request.build_opener(_NoRedirect())
+
+
+def _sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        while block := handle.read(_CHUNK):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def _package_files(package: Path) -> list[_Local]:
+    """List the files of ``package`` in the order the client sends them.
+
+    ``manifest.json`` is first, then the entries of the manifest in path order, then
+    ``README.txt``. Each name in the draft is the path of the file in the package.
+    """
+    manifest = read_manifest(package)
+    files = [_Local(MANIFEST_NAME, package / MANIFEST_NAME, 0, "")]
+    files += [
+        _Local(e.path, package.joinpath(*e.path.split("/")), e.size, e.sha256)
+        for e in sorted(manifest.entries, key=lambda e: e.path)
+    ]
+    files.append(_Local(README_NAME, package / README_NAME, 0, ""))
+    out = []
+    for local in files:
+        try:
+            size = local.path.stat().st_size
+        except OSError as exc:
+            raise DepositError(f"{local.key} of the package cannot be read: {exc}") from exc
+        if local.sha256 and size != local.size:
+            raise DepositError(
+                f"{local.key} has {size} bytes; the manifest gives {local.size}. "
+                "The package changed after it was written."
+            )
+        out.append(_Local(local.key, local.path, size, local.sha256))
+    return out
+
+
+class ZenodoClient:
+    """A client of the Zenodo deposit API for one site.
+
+    ``site`` is ``"sandbox"`` or ``"production"``. The token is read from
+    [`TOKEN_VARIABLE`][] when the client is made. ``attempts`` is how many times one request
+    is sent when the network fails or Zenodo answers with a transient code (408, 429 or 5xx);
+    ``sleep`` waits between them (the ``Retry-After`` of the answer, or 1, 2, 4 ... seconds).
+    ``opener`` is for tests: an object with ``open(request, timeout)`` as
+    ``urllib.request.OpenerDirector`` has.
+
+    Raises
+    ------
+    TokenMissing
+        If [`TOKEN_VARIABLE`][] is not set.
+    ValueError
+        If ``site`` is not a key of [`SITES`][].
+    """
+
+    def __init__(
+        self,
+        site: str,
+        *,
+        timeout: float = _TIMEOUT_S,
+        attempts: int = _ATTEMPTS,
+        opener: Any = None,
+        sleep: Callable[[float], None] = time.sleep,
+    ) -> None:
+        if site not in SITES:
+            raise ValueError(f"site must be one of {sorted(SITES)}, not {site!r}")
+        if attempts < 1:
+            raise ValueError("attempts must be 1 or more")
+        self.site = site
+        self.base = SITES[site]
+        self._host = urllib.parse.urlsplit(self.base).hostname
+        self._token = _Token(read_token())
+        self._timeout = timeout
+        self._attempts = attempts
+        self._opener = opener if opener is not None else _default_opener()
+        self._sleep = sleep
+        self._md5: dict[tuple[str, int, int], str] = {}
+
+    def __repr__(self) -> str:
+        """Name the site only: the text form never holds the token."""
+        return f"ZenodoClient(site={self.site!r})"
+
+    # -- requests -------------------------------------------------------------------------
+
+    def _url(self, url_or_path: str) -> str:
+        """Return the full URL, refusing a link to another host than the site's."""
+        url = url_or_path if "://" in url_or_path else self.base + url_or_path
+        parts = urllib.parse.urlsplit(url)
+        if (
+            parts.scheme != "https"
+            or parts.hostname != self._host
+            or parts.port is not None
+            or parts.username is not None
+        ):
+            raise DepositError(
+                f"Zenodo gave a link to another site: {parts.scheme}://{parts.netloc}"
+            )
+        return url
+
+    def _send(
+        self,
+        method: str,
+        url_or_path: str,
+        *,
+        payload: object = None,
+        body: Callable[[], Iterator[bytes]] | None = None,
+        size: int = 0,
+        ok: Sequence[int] = (200,),
+        attempts: int | None = None,
+    ) -> Any:
+        """Send one request, again on a transient failure, and return the JSON answer.
+
+        ``body`` makes a new iterator of the bytes to send for each attempt, of ``size``
+        bytes. A code that is not in ``ok`` and is not transient raises at once.
+        ``attempts`` overrides the client's number of tries for this request.
+        """
+        tries = self._attempts if attempts is None else attempts
+        url = self._url(url_or_path)
+        headers = {
+            "Accept": "application/json",
+            "Authorization": self._token.header(),
+            "User-Agent": USER_AGENT,
+        }
+        last = ""
+        for attempt in range(1, tries + 1):
+            data: object = None
+            if payload is not None:
+                data = json.dumps(payload).encode("utf-8")
+                headers["Content-Type"] = "application/json"
+            elif body is not None:
+                data = body()
+                headers["Content-Type"] = "application/octet-stream"
+                headers["Content-Length"] = str(size)
+            request = urllib.request.Request(url, data=data, headers=headers, method=method)
+            asked: float | None = None
+            try:
+                with self._opener.open(request, timeout=self._timeout) as answer:
+                    status = int(getattr(answer, "status", 0))
+                    text = answer.read(_MAX_ANSWER + 1)
+            except urllib.error.HTTPError as exc:
+                status, text = exc.code, _read_error(exc)
+                asked = _retry_after(exc.headers)
+            except (OSError, http.client.HTTPException) as exc:
+                status, text = 0, b""
+                last = f"{type(exc).__name__}: {exc}"
+            _log.info("%s %s -> %s (attempt %d)", method, url, status or last, attempt)
+            if status in ok:
+                return _json(text, method, url) if text else None
+            if status:
+                last = _describe(status, text)
+                if status not in _TRANSIENT:
+                    raise DepositError(f"Zenodo refused {method} {url}: {last}", status=status)
+            if attempt < tries:
+                self._sleep(float(2 ** (attempt - 1)) if asked is None else asked)
+        raise _Transient(
+            f"{method} {url} failed {tries} time(s); the last failure: {last}. "
+            "The draft is kept: reconcile it and upload again.",
+            wait=asked,
+        )
+
+    # -- drafts ---------------------------------------------------------------------------
+
+    def _deposition(self, deposit_id: int) -> dict[str, Any]:
+        found = self._send("GET", f"{_DEPOSITIONS}/{int(deposit_id)}")
+        if not isinstance(found, dict):
+            raise DepositError(f"Zenodo gave no deposit for the id {deposit_id}")
+        return found
+
+    def _editable(self, found: Mapping[str, Any]) -> str:
+        """Return the bucket link of a draft; refuse a published deposit."""
+        if found.get("submitted") or found.get("state") == "done":
+            raise DepositError(
+                f"Deposit {found.get('id')} is published. Tether uploads only to a draft."
+            )
+        bucket = (found.get("links") or {}).get("bucket")
+        if not isinstance(bucket, str) or not bucket:
+            raise DepositError(f"Deposit {found.get('id')} has no file bucket")
+        return self._url(bucket)
+
+    def create_draft(self, package: str | os.PathLike[str]) -> Draft:
+        """Make a new draft and bind it to ``package``: send its ``manifest.json`` first."""
+        files = _package_files(Path(package))
+        found = self._send("POST", _DEPOSITIONS, payload={}, ok=(201,))
+        if not isinstance(found, dict) or not isinstance(found.get("id"), int):
+            raise DepositError("Zenodo made a draft but gave no deposit id")
+        draft = Draft(self.site, found["id"], self._editable(found), _sha256(files[0].path))
+        try:
+            self._put(draft, files[0], None, None)
+        except DepositError as exc:
+            raise DepositError(
+                f"Zenodo made the draft {draft.deposit_id}, but its {MANIFEST_NAME} was not "
+                f"sent: {exc} Continue the draft with its id.",
+                status=exc.status,
+            ) from exc
+        return draft
+
+    def open_draft(self, deposit_id: int, package: str | os.PathLike[str]) -> Draft:
+        """Continue the draft ``deposit_id`` for ``package``.
+
+        A draft with no ``manifest.json`` gets the one of the package. A draft whose
+        ``manifest.json`` has another size or MD5 holds another package and is refused, and
+        so is a published deposit.
+        """
+        return self._draft(deposit_id, package, bind=True)
+
+    def set_metadata(self, draft: Draft, metadata: Mapping[str, Any]) -> None:
+        """Set the metadata of the draft (#955) to ``metadata``, the deposit metadata record."""
+        self._send(
+            "PUT", f"{_DEPOSITIONS}/{draft.deposit_id}", payload={"metadata": dict(metadata)}
+        )
+
+    # -- files ----------------------------------------------------------------------------
+
+    def _remote(self, deposit_id: int) -> dict[str, RemoteFile]:
+        """Return the files of the draft by name."""
+        listed = self._send("GET", f"{_DEPOSITIONS}/{int(deposit_id)}/files")
+        if not isinstance(listed, list):
+            raise DepositError(f"Zenodo gave no list of the files of deposit {deposit_id}")
+        files = {}
+        for item in listed:
+            try:
+                key, size = str(item["filename"]), int(item["filesize"])
+                files[key] = RemoteFile(key, size, _md5_of(item["checksum"]), str(item["id"]))
+            except (KeyError, TypeError, ValueError) as exc:
+                raise DepositError(f"Zenodo listed a file with no name or size: {exc}") from exc
+        return files
+
+    def _local_md5(self, local: _Local, cancel: CancelToken | None) -> str:
+        """Return the MD5 of a file of the package; check its SHA-256 in the same read."""
+        stat = local.path.stat()
+        key = (str(local.path), stat.st_size, stat.st_mtime_ns)
+        if key not in self._md5:
+            md5, sha = hashlib.md5(usedforsecurity=False), hashlib.sha256()
+            with local.path.open("rb") as handle:
+                while block := handle.read(_CHUNK):
+                    if cancel is not None:
+                        cancel.raise_if_cancelled()
+                    md5.update(block)
+                    sha.update(block)
+            _same_as_manifest(local, sha.hexdigest())
+            self._md5[key] = md5.hexdigest()
+        return self._md5[key]
+
+    def _compare(
+        self, deposit_id: int, files: Sequence[_Local], cancel: CancelToken | None
+    ) -> tuple[Reconciliation, dict[str, RemoteFile]]:
+        remote = self._remote(deposit_id)
+        complete, incomplete, missing = [], [], []
+        for local in files:
+            copy = remote.get(local.key)
+            if copy is None:
+                missing.append(local.key)
+            elif copy.size == local.size and copy.md5 == self._local_md5(local, cancel):
+                complete.append(local.key)
+            else:
+                incomplete.append(local.key)
+        names = {f.key for f in files}
+        extra = sorted(k for k in remote if k not in names)
+        found = Reconciliation(
+            deposit_id, tuple(complete), tuple(incomplete), tuple(missing), tuple(extra)
+        )
+        return found, remote
+
+    def reconcile(
+        self,
+        draft: Draft,
+        package: str | os.PathLike[str],
+        *,
+        cancel: CancelToken | None = None,
+    ) -> Reconciliation:
+        """Compare the files of the draft with the files of ``package``. Nothing is changed."""
+        files = _package_files(Path(package))
+        _bound(draft, files)
+        return self._compare(draft.deposit_id, files, cancel)[0]
+
+    def upload(
+        self,
+        draft: Draft,
+        package: str | os.PathLike[str],
+        *,
+        cancel: CancelToken | None = None,
+        progress: Callable[[int, int], None] | None = None,
+    ) -> Reconciliation:
+        """Send each file of ``package`` that the draft does not hold complete.
+
+        A complete file is kept and not sent again. The copy of a file that is not complete
+        is deleted, and the file is sent again from its start. A file of the draft that is
+        not in the package is kept and named in ``extra``. ``cancel`` is asked between the
+        blocks of each file; a cancel leaves the draft as it is. ``progress(sent, total)``
+        counts the bytes sent of the files that are sent. The result is the reconciliation
+        after the upload.
+
+        Raises
+        ------
+        DepositError
+            If a file cannot be sent after ``attempts`` tries, Zenodo refuses a request, or
+            a file of the package is not the one its manifest gives. The draft is kept.
+        """
+        files = _package_files(Path(package))
+        _bound(draft, files)
+        self._editable(self._deposition(draft.deposit_id))
+        state, remote = self._compare(draft.deposit_id, files, cancel)
+        pending = set(state.incomplete) | set(state.missing)
+        todo = [f for f in files if f.key in pending]
+        total, sent = sum(f.size for f in todo), 0
+        for local in todo:
+            if local.key in remote:
+                self._delete(draft, remote[local.key])
+            base = sent
+
+            def advance(n: int, base: int = base) -> None:
+                if progress is not None:
+                    progress(base + n, total)
+
+            self._put(draft, local, cancel, advance)
+            sent = base + local.size
+        return self._compare(draft.deposit_id, files, cancel)[0]
+
+    def _delete(self, draft: Draft, copy: RemoteFile) -> None:
+        """Delete one file of the draft: the copy of a file that is not complete."""
+        path = f"{_DEPOSITIONS}/{draft.deposit_id}/files/{urllib.parse.quote(copy.file_id)}"
+        self._send("DELETE", path, ok=(204,))
+
+    def _drop(self, draft: Draft, key: str) -> None:
+        """Delete the copy of ``key`` in the draft, if there is one, before it is sent again."""
+        copy = self._remote(draft.deposit_id).get(key)
+        if copy is not None:
+            self._delete(draft, copy)
+
+    def _put(
+        self,
+        draft: Draft,
+        local: _Local,
+        cancel: CancelToken | None,
+        advance: Callable[[int], None] | None,
+    ) -> None:
+        """Send one file to the bucket and compare Zenodo's size and MD5 with the file's."""
+        url = f"{draft.bucket}/{urllib.parse.quote(local.key, safe='/')}"
+        read: dict[str, str] = {}
+
+        def chunks() -> Iterator[bytes]:
+            md5, sha, done = hashlib.md5(usedforsecurity=False), hashlib.sha256(), 0
+            with local.path.open("rb") as handle:
+                while block := handle.read(_CHUNK):
+                    if cancel is not None:
+                        cancel.raise_if_cancelled()
+                    md5.update(block)
+                    sha.update(block)
+                    done += len(block)
+                    if advance is not None:
+                        advance(done)
+                    yield block
+            read.update(md5=md5.hexdigest(), sha256=sha.hexdigest(), size=str(done))
+
+        for attempt in range(1, self._attempts + 1):
+            read.clear()
+            try:
+                answer = self._send(
+                    "PUT", url, body=chunks, size=local.size, ok=(200, 201), attempts=1
+                )
+            except _Transient as exc:
+                if attempt == self._attempts:
+                    raise
+                _log.info("%s was not sent (%s); it is sent again from its start", local.key, exc)
+                self._sleep(float(2 ** (attempt - 1)) if exc.wait is None else exc.wait)
+                self._drop(draft, local.key)
+                continue
+            if read.get("size") != str(local.size):
+                raise DepositError(f"{local.key} changed while it was sent")
+            _same_as_manifest(local, read["sha256"])
+            try:
+                size, md5 = int(answer["size"]), _md5_of(answer["checksum"])
+            except (KeyError, TypeError, ValueError) as exc:
+                raise DepositError(f"Zenodo gave no size or checksum for {local.key}") from exc
+            if size == local.size and md5 == read["md5"]:
+                return
+            _log.info("%s: Zenodo's copy differs; it is sent again", local.key)
+            self._drop(draft, local.key)
+            if attempt < self._attempts:
+                self._sleep(float(2 ** (attempt - 1)))
+        raise DepositError(
+            f"Zenodo's copy of {local.key} did not have its size and MD5 after "
+            f"{self._attempts} tries. The draft is kept: upload again."
+        )
+
+    # -- publication ----------------------------------------------------------------------
+
+    def publish(self, deposit_id: int, package: str | os.PathLike[str]) -> Publication:
+        """Publish the draft ``deposit_id``. A published record cannot be deleted.
+
+        This is the only function of Tether that publishes. It publishes only when the draft
+        is bound to ``package`` and holds each of its files complete and no other file. It
+        then reads the record again.
+
+        Raises
+        ------
+        DepositError
+            If the draft is not whole, is bound to another package or is published.
+            Nothing is published then.
+        NotPublished
+            If Zenodo does not show the record as published after the request.
+        """
+        draft = self._draft(deposit_id, package, bind=False)
+        state = self.reconcile(draft, package)
+        if not state.whole:
+            raise DepositError(
+                f"Deposit {deposit_id} is not published: it is not complete. "
+                f"Not complete: {list(state.incomplete)}; missing: {list(state.missing)}; "
+                f"not in the package: {list(state.extra)}."
+            )
+        # The one request of Tether that publishes. It is sent one time and never again by
+        # itself: after a failure, the reads below tell whether Zenodo published the record.
+        refused: DepositError | None = None
+        try:
+            self._send(
+                "POST",
+                f"{_DEPOSITIONS}/{draft.deposit_id}/actions/publish",
+                ok=(200, 201, 202),
+                attempts=1,
+            )
+        except _Transient as exc:
+            refused = exc
+        last: DepositError | None = None
+        for read in range(1, _PUBLISH_READS + 1):
+            try:
+                return self.read_publication(draft.deposit_id, draft.manifest_sha256)
+            except DepositError as exc:
+                last = exc
+                if refused is not None:
+                    break
+                if read < _PUBLISH_READS:
+                    self._sleep(float(2 ** (read - 1)))
+        if refused is not None:
+            raise DepositError(
+                f"The request to publish deposit {deposit_id} failed ({refused}), and Zenodo "
+                "does not show the record as published. The draft is kept."
+            ) from refused
+        raise NotPublished(
+            f"Tether asked Zenodo to publish deposit {deposit_id}, but it could not confirm "
+            f"the publication: {last} Read the record again later with read_publication."
+        ) from last
+
+    def _draft(self, deposit_id: int, package: str | os.PathLike[str], *, bind: bool) -> Draft:
+        """Return the draft ``deposit_id`` of ``package``; ``bind`` sends a missing manifest."""
+        files = _package_files(Path(package))
+        found = self._deposition(deposit_id)
+        draft = Draft(self.site, int(deposit_id), self._editable(found), _sha256(files[0].path))
+        remote = self._remote(draft.deposit_id).get(MANIFEST_NAME)
+        if remote is None and bind:
+            self._put(draft, files[0], None, None)
+        elif (
+            remote is None
+            or remote.size != files[0].size
+            or remote.md5 != self._local_md5(files[0], None)
+        ):
+            raise DepositError(
+                f"Deposit {deposit_id} holds another package: its {MANIFEST_NAME} is missing "
+                "or is not the one of this package. If the first upload of that file stopped, "
+                "delete it in the draft on Zenodo and open the draft again."
+            )
+        return draft
+
+    def read_publication(self, deposit_id: int, manifest_sha256: str = "") -> Publication:
+        """Read the record ``deposit_id`` and return it if Zenodo shows it as published.
+
+        Raises
+        ------
+        NotPublished
+            If the deposit is not submitted, its state is not ``done`` or it has no DOI.
+        """
+        found = self._deposition(deposit_id)
+        doi = found.get("doi")
+        if not (found.get("submitted") is True and found.get("state") == "done" and doi):
+            raise NotPublished(
+                f"Deposit {deposit_id} is not published on {self.site}: Zenodo shows the "
+                f"state {found.get('state')!r}. Read it again later; nothing was deleted."
+            )
+        metadata = found.get("metadata") or {}
+        return Publication(
+            site=self.site,
+            deposit_id=int(deposit_id),
+            record_id=int(found.get("record_id") or deposit_id),
+            doi=str(doi),
+            concept_doi=str(found.get("conceptdoi") or ""),
+            record_url=str(found.get("record_url") or (found.get("links") or {}).get("html", "")),
+            version=str(metadata.get("version") or ""),
+            manifest_sha256=manifest_sha256,
+            checked_utc=datetime.now(UTC).isoformat(),
+        )
+
+
+def _bound(draft: Draft, files: Sequence[_Local]) -> None:
+    if _sha256(files[0].path) != draft.manifest_sha256:
+        raise DepositError(
+            f"The {MANIFEST_NAME} of the package is not the one that deposit "
+            f"{draft.deposit_id} is bound to."
+        )
+
+
+def _same_as_manifest(local: _Local, sha256: str) -> None:
+    if local.sha256 and sha256 != local.sha256:
+        raise DepositError(
+            f"{local.key} is not the file that the manifest gives (another SHA-256). "
+            "The package changed after it was written: write it again."
+        )
+
+
+def _md5_of(checksum: object) -> str:
+    """Return the hex MD5 of a Zenodo checksum: ``md5:<hex>`` or the bare hex."""
+    text = str(checksum)
+    return text.split(":", 1)[1] if text.startswith("md5:") else text
+
+
+def _json(text: bytes, method: str, url: str) -> Any:
+    if len(text) > _MAX_ANSWER:
+        raise DepositError(f"Zenodo's answer to {method} {url} is too long")
+    try:
+        return json.loads(text.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError) as exc:
+        raise DepositError(f"Zenodo's answer to {method} {url} is not JSON") from exc
+
+
+def _read_error(exc: urllib.error.HTTPError) -> bytes:
+    try:
+        return exc.read(_MAX_ANSWER)
+    except (OSError, http.client.HTTPException):
+        return b""
+
+
+def _retry_after(headers: Any) -> float | None:
+    """Return the seconds that ``Retry-After`` asks for, at most 60, or ``None``."""
+    try:
+        return min(60.0, max(0.0, float(headers.get("Retry-After"))))
+    except (AttributeError, TypeError, ValueError):
+        return None
+
+
+def _describe(status: int, text: bytes) -> str:
+    """Return Zenodo's error answer as text: the code, the message and each field error."""
+    try:
+        data = json.loads(text.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        data = None
+    if not isinstance(data, dict):
+        return f"HTTP {status}"
+    parts = [f"HTTP {status}: {data.get('message', '')}".rstrip(": ")]
+    for error in data.get("errors") or []:
+        if isinstance(error, dict):
+            field = f"{error['field']}: " if error.get("field") else ""
+            parts.append(f"{field}{error.get('message', '')}")
+    return "; ".join(parts)

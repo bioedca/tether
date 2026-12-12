@@ -1,0 +1,504 @@
+# SPDX-FileCopyrightText: 2026 The Tether Authors <bioedca@u.northwestern.edu>
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""The Zenodo client on recorded answers only (#953, ADR-0169).
+
+Each test replays one scenario of ``tests/fixtures/deposit/zenodo-answers.json``: the replay
+checks each request that the client sends against the next recorded one and gives its
+recorded answer. No test opens a socket. The token of the tests is searched for in each log
+line, error text and result.
+"""
+
+from __future__ import annotations
+
+import ast
+import email.message
+import hashlib
+import io
+import json
+import logging
+import socket
+import urllib.error
+from pathlib import Path
+
+import pytest
+
+from tether.deposit import zenodo
+from tether.deposit.zenodo import (
+    TOKEN_VARIABLE,
+    USER_AGENT,
+    DepositError,
+    Draft,
+    NotPublished,
+    TokenMissing,
+    ZenodoClient,
+)
+from tether.project.jobs import CancelToken, JobCancelled
+from tether.project.package import Manifest, ManifestEntry
+
+_REPO = Path(__file__).resolve().parents[1]
+_ANSWERS = _REPO / "tests" / "fixtures" / "deposit" / "zenodo-answers.json"
+_TOKEN = "-".join(("tether", "test", "value", "953"))
+_DEPOSIT = 1021
+_FILES = {
+    "projects/0123456789ab/demo.tether": ("project", b"a project file\n" * 40),
+    "movies/abcdefabcdef/run 01.tif": ("movie", bytes(range(256)) * 16),
+    "maps/fedcbafedcba/pair.tmap": ("map", b"a map file\n"),
+}
+_ORDER = (
+    "manifest.json",
+    "maps/fedcbafedcba/pair.tmap",
+    "movies/abcdefabcdef/run 01.tif",
+    "projects/0123456789ab/demo.tether",
+    "README.txt",
+)
+_METADATA = {
+    "upload_type": "dataset",
+    "title": "A test package",
+    "description": "A package of the tests.",
+    "creators": [{"name": "Tester, A."}],
+    "access_right": "open",
+    "license": "cc-by-4.0",
+    "version": "1",
+}
+
+
+def _package(root: Path) -> Path:
+    """Write a small package of three files, its manifest and its README."""
+    package = root / "package"
+    entries = []
+    for path, (kind, data) in _FILES.items():
+        target = package / path
+        target.parent.mkdir(parents=True)
+        target.write_bytes(data)
+        digest = hashlib.sha256(data).hexdigest()
+        entries.append(ManifestEntry(path, kind, len(data), digest, ()))
+    readme = "The files of a test package.\n"
+    manifest = Manifest(1, "2026-12-12T05:00:00+00:00", "0.0.test", readme, tuple(entries))
+    (package / "manifest.json").write_text(manifest.to_json(), encoding="utf-8", newline="\n")
+    (package / "README.txt").write_text(readme, encoding="utf-8", newline="\n")
+    return package
+
+
+class _Answer:
+    def __init__(self, status: int, body: bytes) -> None:
+        self.status = status
+        self._body = io.BytesIO(body)
+
+    def read(self, n: int = -1) -> bytes:
+        return self._body.read(n)
+
+    def __enter__(self) -> _Answer:
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        return None
+
+
+class _Replay:
+    """An opener that checks each request against a recorded scenario and gives its answer."""
+
+    def __init__(self, scenario: str, package: Path) -> None:
+        doc = json.loads(_ANSWERS.read_text(encoding="utf-8"))
+        self.site = doc["site"]
+        self.package = package
+        self.resources = doc["resources"]
+        self.exchanges = list(doc["scenarios"][scenario])
+        self.sent: list[tuple[str, str]] = []
+
+    def _fill(self, value: object) -> object:
+        """Put the size and the MD5 of each package file into a recorded value."""
+        if isinstance(value, dict):
+            if set(value) == {"$resource"}:
+                return self._fill(self.resources[value["$resource"]])
+            return {k: self._fill(v) for k, v in value.items()}
+        if isinstance(value, list):
+            return [self._fill(v) for v in value]
+        if isinstance(value, str) and value.startswith("{size:") and value.endswith("}"):
+            return (self.package / value[6:-1]).stat().st_size
+        if isinstance(value, str) and "{md5:" in value:
+            start = value.index("{md5:")
+            end = value.index("}", start)
+            data = (self.package / value[start + 5 : end]).read_bytes()
+            return value[:start] + hashlib.md5(data).hexdigest() + value[end + 1 :]
+        return value
+
+    def open(self, request: object, timeout: float) -> _Answer:
+        assert self.exchanges, f"an extra request: {request.get_method()} {request.full_url}"
+        recorded = self.exchanges.pop(0)
+        want, answer = recorded["request"], recorded["response"]
+        method, url = request.get_method(), request.full_url
+        self.sent.append((method, url))
+        assert (method, url) == (want["method"], self.site + want["url"])
+        assert request.get_header("Authorization") == f"Bearer {_TOKEN}"
+        assert request.get_header("User-agent") == USER_AGENT
+        assert timeout > 0
+        data = request.data
+        if data is not None and not isinstance(data, bytes):
+            chunks = iter(data)
+            data = next(chunks, b"") if want.get("stop") else b"".join(chunks)
+        if "json" in want:
+            assert json.loads(data) == want["json"]
+        if "file" in want and not want.get("stop"):
+            assert data == (self.package / want["file"]).read_bytes()
+            assert request.get_header("Content-length") == str(len(data))
+        if "error" in answer:
+            raise {"ConnectionResetError": ConnectionResetError, "TimeoutError": TimeoutError}[
+                answer["error"]
+            ]("the connection stopped")
+        body = json.dumps(self._fill(answer["json"])).encode() if "json" in answer else b""
+        if answer["status"] >= 300:
+            headers = email.message.Message()
+            for name, value in answer.get("headers", {}).items():
+                headers[name] = value
+            raise urllib.error.HTTPError(url, answer["status"], "error", headers, io.BytesIO(body))
+        return _Answer(answer["status"], body)
+
+
+@pytest.fixture(autouse=True)
+def _no_network(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Fail any socket connection: the tests use recorded answers only."""
+
+    def refuse(*args: object, **kwargs: object) -> None:
+        raise AssertionError("a test of the Zenodo client tried to use the network")
+
+    monkeypatch.setattr(socket, "create_connection", refuse)
+    monkeypatch.setattr(socket.socket, "connect", refuse)
+
+
+@pytest.fixture
+def token(monkeypatch: pytest.MonkeyPatch) -> str:
+    monkeypatch.setenv(TOKEN_VARIABLE, _TOKEN)
+    return _TOKEN
+
+
+def _client(
+    scenario: str, package: Path, *, attempts: int = 3
+) -> tuple[ZenodoClient, _Replay, list[float]]:
+    replay = _Replay(scenario, package)
+    waits: list[float] = []
+    client = ZenodoClient("sandbox", opener=replay, attempts=attempts, sleep=waits.append)
+    return client, replay, waits
+
+
+def _draft(package: Path) -> Draft:
+    digest = hashlib.sha256((package / "manifest.json").read_bytes()).hexdigest()
+    bucket = "https://sandbox.zenodo.org/api/files/5b3e0f4e-7c1d-4b8a-9f2e-0a1b2c3d4e5f"
+    return Draft("sandbox", _DEPOSIT, bucket, digest)
+
+
+def _puts(replay: _Replay) -> list[str]:
+    return [
+        url.rsplit("5b3e0f4e-7c1d-4b8a-9f2e-0a1b2c3d4e5f/", 1)[1]
+        for m, url in replay.sent
+        if m == "PUT" and "/api/files/" in url
+    ]
+
+
+def _never_publishes_or_deletes_a_draft(replay: _Replay) -> None:
+    for method, url in replay.sent:
+        assert "/actions/" not in url, url
+        if method == "DELETE":
+            assert "/files/" in url, url
+
+
+def test_a_new_draft_takes_the_package_and_is_published(tmp_path: Path, token: str) -> None:
+    package = _package(tmp_path)
+    client, replay, _ = _client("new-draft-to-publication", package)
+    seen: list[tuple[int, int]] = []
+
+    draft = client.create_draft(package)
+    assert _puts(replay) == ["manifest.json"]  # the draft is bound before any other file
+    state = client.upload(draft, package, progress=lambda s, t: seen.append((s, t)))
+    client.set_metadata(draft, _METADATA)
+    published = client.publish(_DEPOSIT, package)
+
+    assert draft.deposit_id == _DEPOSIT
+    assert draft.to_dict() == {
+        "site": "sandbox",
+        "deposit_id": _DEPOSIT,
+        "manifest_sha256": hashlib.sha256((package / "manifest.json").read_bytes()).hexdigest(),
+    }
+    assert state.complete == _ORDER and state.whole
+    assert [p.replace("%20", " ") for p in _puts(replay)][:5] == list(_ORDER)
+    total = sum((package / k).stat().st_size for k in _ORDER[1:])
+    assert seen[-1] == (total, total)
+    assert published.doi == "10.5072/zenodo.1021"
+    assert published.concept_doi == "10.5072/zenodo.1020"
+    assert published.record_url == "https://sandbox.zenodo.org/records/1021"
+    assert published.version == "1"
+    assert published.manifest_sha256 == draft.manifest_sha256
+    assert [u for _, u in replay.sent if u.endswith("/actions/publish")] == [
+        "https://sandbox.zenodo.org/api/deposit/depositions/1021/actions/publish"
+    ]
+    assert not replay.exchanges
+
+
+def test_an_upload_keeps_verified_files_and_sends_a_broken_one_from_its_start(
+    tmp_path: Path, token: str
+) -> None:
+    package = _package(tmp_path)
+    client, replay, _ = _client("resume-after-stop", package)
+
+    draft = client.open_draft(_DEPOSIT, package)
+    before = client.reconcile(draft, package)
+    after = client.upload(draft, package)
+
+    assert before.complete == ("manifest.json", "maps/fedcbafedcba/pair.tmap")
+    # A short copy and a copy of the right size with another MD5 are both not complete.
+    assert before.incomplete == (
+        "movies/abcdefabcdef/run 01.tif",
+        "projects/0123456789ab/demo.tether",
+    )
+    assert before.missing == ("README.txt",)
+    assert not before.whole
+    # The complete files are not sent again; the broken copy is deleted and the whole file
+    # is sent (the replay compares each body with the file).
+    assert _puts(replay) == [
+        "movies/abcdefabcdef/run%2001.tif",
+        "projects/0123456789ab/demo.tether",
+        "README.txt",
+    ]
+    deleted = [u for m, u in replay.sent if m == "DELETE"]
+    files = "https://sandbox.zenodo.org/api/deposit/depositions/1021/files/"
+    assert deleted == [
+        files + "0f1e2d3c-0003-4000-8000-00000000000c",
+        files + "0f1e2d3c-0004-4000-8000-00000000000d",
+    ]
+    assert after.complete == _ORDER and after.whole
+    _never_publishes_or_deletes_a_draft(replay)
+    assert not replay.exchanges
+
+
+def test_a_disconnection_keeps_the_draft_and_reconcile_lists_each_file(
+    tmp_path: Path, token: str
+) -> None:
+    package = _package(tmp_path)
+    client, replay, waits = _client("disconnect", package, attempts=2)
+    draft = _draft(package)
+
+    with pytest.raises(DepositError, match="The draft is kept"):
+        client.upload(draft, package)
+    state = client.reconcile(draft, package)
+
+    assert waits == [1.0]
+    assert state.complete == ("manifest.json",)
+    assert state.incomplete == ("maps/fedcbafedcba/pair.tmap",)
+    assert state.missing == (
+        "movies/abcdefabcdef/run 01.tif",
+        "projects/0123456789ab/demo.tether",
+        "README.txt",
+    )
+    assert state.to_dict()["whole"] is False
+    _never_publishes_or_deletes_a_draft(replay)
+    assert not replay.exchanges
+
+
+def test_a_transient_answer_and_a_wrong_copy_are_sent_again(tmp_path: Path, token: str) -> None:
+    package = _package(tmp_path)
+    client, replay, waits = _client("transient-and-bad-copy", package)
+
+    state = client.upload(_draft(package), package)
+
+    assert state.whole
+    assert waits == [0.0, 1.0, 0.0]  # Retry-After of the 503, the wrong copy, the 429
+    assert _puts(replay).count("maps/fedcbafedcba/pair.tmap") == 2
+    _never_publishes_or_deletes_a_draft(replay)
+    assert not replay.exchanges
+
+
+def test_publish_checks_the_record_and_raises_when_it_is_not_published(
+    tmp_path: Path, token: str
+) -> None:
+    package = _package(tmp_path)
+    client, replay, waits = _client("publish-not-confirmed", package)
+
+    with pytest.raises(NotPublished, match="could not confirm"):
+        client.publish(_DEPOSIT, package)
+
+    assert len(waits) == 4
+    assert [u for _, u in replay.sent].count(
+        "https://sandbox.zenodo.org/api/deposit/depositions/1021/actions/publish"
+    ) == 1
+    assert not replay.exchanges
+
+
+def test_publish_refuses_a_draft_that_is_not_complete(tmp_path: Path, token: str) -> None:
+    package = _package(tmp_path)
+    client, replay, _ = _client("publish-incomplete", package)
+
+    with pytest.raises(DepositError, match="is not published: it is not complete"):
+        client.publish(_DEPOSIT, package)
+
+    _never_publishes_or_deletes_a_draft(replay)
+    assert not replay.exchanges
+
+
+def test_a_lost_publish_answer_is_not_sent_again(tmp_path: Path, token: str) -> None:
+    package = _package(tmp_path)
+    client, replay, _ = _client("publish-request-lost", package)
+
+    published = client.publish(_DEPOSIT, package)
+
+    assert published.doi == "10.5072/zenodo.1021"
+    assert sum(u.endswith("/actions/publish") for _, u in replay.sent) == 1
+    assert not replay.exchanges
+
+
+def test_a_published_deposit_or_another_package_is_not_opened(tmp_path: Path, token: str) -> None:
+    package = _package(tmp_path)
+    client, replay, _ = _client("published-deposit", package)
+    with pytest.raises(DepositError, match="is published"):
+        client.open_draft(_DEPOSIT, package)
+    assert not replay.exchanges
+
+    client, replay, _ = _client("other-package", package)
+    with pytest.raises(DepositError, match="holds another package"):
+        client.open_draft(_DEPOSIT, package)
+    assert not replay.exchanges
+
+
+def test_a_refusal_is_not_sent_again_and_names_zenodos_reason(tmp_path: Path, token: str) -> None:
+    package = _package(tmp_path)
+    client, replay, waits = _client("refused-token", package)
+    with pytest.raises(DepositError, match="HTTP 401: The server could not verify") as caught:
+        client.create_draft(package)
+    assert caught.value.status == 401
+    assert waits == []
+    assert not replay.exchanges
+
+    client, replay, _ = _client("invalid-metadata", package)
+    with pytest.raises(DepositError, match="metadata.title: Missing data"):
+        client.set_metadata(_draft(package), {"upload_type": "dataset"})
+    assert not replay.exchanges
+
+
+def test_a_link_to_another_host_gets_no_request(tmp_path: Path, token: str) -> None:
+    package = _package(tmp_path)
+    client, replay, _ = _client("foreign-link", package)
+    with pytest.raises(DepositError, match="link to another site: https://files.example.org"):
+        client.create_draft(package)
+    assert all(url.startswith("https://sandbox.zenodo.org/") for _, url in replay.sent)
+    assert not replay.exchanges
+
+
+def test_a_cancel_stops_the_upload_and_keeps_the_draft(tmp_path: Path, token: str) -> None:
+    package = _package(tmp_path)
+    client, replay, _ = _client("resume-after-stop", package)
+    draft = client.open_draft(_DEPOSIT, package)
+    client.reconcile(draft, package)
+    cancel = CancelToken()
+
+    def stop_after_first_file(sent: int, total: int) -> None:
+        cancel.cancel()
+
+    with pytest.raises(JobCancelled):
+        client.upload(draft, package, cancel=cancel, progress=stop_after_first_file)
+
+    _never_publishes_or_deletes_a_draft(replay)
+
+
+def test_a_changed_package_file_is_refused(tmp_path: Path, token: str) -> None:
+    package = _package(tmp_path)
+    (package / "maps/fedcbafedcba/pair.tmap").write_bytes(b"another map\n")
+    client, _, _ = _client("resume-after-stop", package)
+    with pytest.raises(DepositError, match="The package changed after it was written"):
+        client.open_draft(_DEPOSIT, package)
+
+
+def test_a_draft_bound_to_another_manifest_gets_no_request(tmp_path: Path, token: str) -> None:
+    package = _package(tmp_path)
+    client, replay, _ = _client("resume-after-stop", package)
+    other = Draft("sandbox", _DEPOSIT, _draft(package).bucket, "0" * 64)
+    with pytest.raises(DepositError, match="is not the one that deposit 1021 is bound to"):
+        client.upload(other, package)
+    with pytest.raises(DepositError, match="is not the one that deposit 1021 is bound to"):
+        client.reconcile(other, package)
+    assert replay.sent == []
+
+
+def test_the_token_is_in_no_log_error_or_result(
+    tmp_path: Path, token: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    package = _package(tmp_path)
+    outputs: list[str] = []
+    for scenario, attempts in (
+        ("new-draft-to-publication", 3),
+        ("disconnect", 2),
+        ("publish-not-confirmed", 3),
+        ("refused-token", 3),
+        ("foreign-link", 3),
+    ):
+        client, _, _ = _client(scenario, package, attempts=attempts)
+        outputs.append(repr(client))
+        try:
+            if scenario == "new-draft-to-publication":
+                draft = client.create_draft(package)
+                outputs.append(json.dumps(client.upload(draft, package).to_dict()))
+                client.set_metadata(draft, _METADATA)
+                outputs.append(json.dumps(client.publish(_DEPOSIT, package).to_dict()))
+                outputs.append(repr(draft) + json.dumps(draft.to_dict()))
+            elif scenario == "disconnect":
+                client.upload(_draft(package), package)
+            elif scenario == "publish-not-confirmed":
+                client.publish(_DEPOSIT, package)
+            else:
+                client.create_draft(package)
+        except DepositError as exc:
+            outputs.append(f"{exc!s} {exc!r} {exc.__cause__!r}")
+    outputs.append(caplog.text)
+    assert caplog.text and len(outputs) > 6
+    for text in outputs:
+        assert _TOKEN not in text
+    assert _TOKEN not in repr(zenodo._Token(_TOKEN))
+
+
+def test_the_recordings_hold_no_token() -> None:
+    text = _ANSWERS.read_text(encoding="utf-8")
+    assert "Bearer" not in text
+    assert "Authorization" not in text
+    assert "access_token" not in text
+    assert _TOKEN not in text
+
+
+def test_the_token_comes_from_its_variable_only(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv(TOKEN_VARIABLE, raising=False)
+    with pytest.raises(TokenMissing, match=TOKEN_VARIABLE):
+        ZenodoClient("sandbox", opener=object())
+    monkeypatch.setenv(TOKEN_VARIABLE, "  ")
+    with pytest.raises(TokenMissing, match=TOKEN_VARIABLE):
+        zenodo.read_token()
+    monkeypatch.setenv(TOKEN_VARIABLE, _TOKEN)
+    assert zenodo.read_token() == _TOKEN
+    with pytest.raises(ValueError, match="site must be one of"):
+        ZenodoClient("zenodo.org", opener=object())
+
+
+def test_the_default_opener_follows_no_redirect() -> None:
+    opener = zenodo._default_opener()
+    handlers = [h for h in opener.handlers if isinstance(h, urllib.request.HTTPRedirectHandler)]
+    assert len(handlers) == 1 and isinstance(handlers[0], zenodo._NoRedirect)
+    assert handlers[0].redirect_request(None, None, 302, "Found", {}, "https://a.example/") is None
+
+
+def test_only_publish_sends_the_publish_request() -> None:
+    """The publish path is named in one function, and no request discards or edits."""
+    source = (_REPO / "src" / "tether" / "deposit" / "zenodo.py").read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    holders = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.FunctionDef):
+            for inner in ast.walk(node):
+                if isinstance(inner, ast.Constant) and isinstance(inner.value, str):
+                    if "actions/publish" in inner.value:
+                        holders.add(node.name)
+                    assert "actions/discard" not in inner.value
+                    assert "actions/edit" not in inner.value
+                    assert "actions/newversion" not in inner.value
+    assert holders == {"publish"}
+    others = [
+        p
+        for p in (_REPO / "src" / "tether").rglob("*.py")
+        if "actions/publish" in p.read_text(encoding="utf-8") and p.name != "zenodo.py"
+    ]
+    assert others == []
