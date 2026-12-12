@@ -51,6 +51,8 @@ It needs no write access to `bioedca/tether`.
 
 ::: tether.services.maps
 
+::: tether.services.merge_curation
+
 ::: tether.services.movie_import
 
 ::: tether.services.movie_locations
