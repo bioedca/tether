@@ -20,6 +20,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+import shutil
 from pathlib import Path
 
 import pytest
@@ -157,6 +159,36 @@ def test_a_write_needs_the_writer_lock(tmp_path: Path) -> None:
     assert dp.read_deposits(proj.path) == ()
 
 
+@pytest.mark.parametrize("at_call", [1, 2, 3, 4, 5])
+def test_a_write_that_another_writer_overtakes_is_never_reported_as_stored(
+    project: Project, monkeypatch: pytest.MonkeyPatch, at_call: int
+) -> None:
+    # Another writer replaces the project file during the write, as a guarded publish does
+    # (review of PR 1991). The write then either fails, or the project file that stands
+    # after it holds the row: it never reports a row that the project does not hold.
+    dp.record_draft(project, _draft(101))
+    path = project.path
+    check = project._assert_writable
+    calls: list[int] = []
+
+    def overtaken() -> None:
+        calls.append(1)
+        if len(calls) == at_call:
+            other = path.with_name("other-writer.tether")
+            shutil.copy2(path, other)
+            os.replace(other, path)
+        check()
+
+    monkeypatch.setattr(project, "_assert_writable", overtaken)
+    try:
+        stored = dp.record_draft(project, _draft(102))
+    except lock.LockError:
+        assert [r.deposit_id for r in dp.read_deposits(path)] == [101]
+    else:
+        assert [r.deposit_id for r in dp.read_deposits(path)] == [101, 102]
+        assert dp.find_deposit(path, 102, site="production") == stored
+
+
 # --- a publication ----------------------------------------------------------------------------
 
 
@@ -188,12 +220,16 @@ def test_a_publication_with_no_draft_row_is_stored_too(project: Project) -> None
     assert dp.read_deposits(project.path) == (record,)
 
 
-def test_a_publication_with_no_date_takes_the_date_of_the_record(project: Project) -> None:
-    record = dp.record_publication(project, _publication(), title=TITLE, creators=AUTHORS)
-    assert record.publication_date == record.published_utc[:10]
-    # The same publication stored again with no date changes nothing.
-    again = dp.record_publication(project, _publication(), title=TITLE, creators=AUTHORS)
-    assert again == record
+def test_a_publication_needs_the_date_that_the_record_published(project: Project) -> None:
+    # The date is what the record published (ADR-0166): the date of the call never stands
+    # in, because a later read of a record can be on another day (review of PR 1991).
+    with pytest.raises(TypeError, match="publication_date"):
+        dp.record_publication(project, _publication(), title=TITLE, creators=AUTHORS)  # type: ignore[call-arg]
+    with pytest.raises(dp.DepositRecordError, match="YYYY-MM-DD"):
+        dp.record_publication(
+            project, _publication(), title=TITLE, creators=AUTHORS, publication_date=""
+        )
+    assert dp.read_deposits(project.path) == ()
 
 
 def test_a_published_record_never_changes(project: Project) -> None:
@@ -255,7 +291,11 @@ def test_a_draft_with_a_bad_value_is_refused(
 def test_a_publication_with_a_bad_value_is_refused(
     project: Project, kwargs: dict[str, object], message: str
 ) -> None:
-    values: dict[str, object] = {"title": TITLE, "creators": AUTHORS} | kwargs
+    values: dict[str, object] = {
+        "title": TITLE,
+        "creators": AUTHORS,
+        "publication_date": "2026-12-12",
+    } | kwargs
     with pytest.raises(dp.DepositRecordError, match=message):
         dp.record_publication(project, _publication(), **values)  # type: ignore[arg-type]
     assert dp.read_deposits(project.path) == ()
@@ -266,7 +306,11 @@ def test_a_publication_without_a_doi_is_refused(project: Project) -> None:
 
     with pytest.raises(dp.DepositRecordError, match="no DOI"):
         dp.record_publication(
-            project, replace(_publication(), doi=""), title=TITLE, creators=AUTHORS
+            project,
+            replace(_publication(), doi=""),
+            title=TITLE,
+            creators=AUTHORS,
+            publication_date="2026-12-12",
         )
 
 

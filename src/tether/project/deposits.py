@@ -27,9 +27,10 @@ found by its site and its deposit id:
 the DataCite Metadata Schema 4.4: *Creator (PublicationYear): Title. Version. Publisher.
 (resourceTypeGeneral). Identifier*, with the DOI as a ``https://doi.org/`` link.
 
-Every write needs the single-writer lock (PRD §7.10). The first write into a store stamped
-before 6 adds the table and stamps the file 6, after a backup of the file as it was (PRD
-§5.4, ADR-0136). A read opens the project read-only, and a store with no table has no
+Every write needs the single-writer lock (PRD §7.10), and each is one guarded write: a
+staged copy that one atomic replace publishes (ADR-0112). The first write into a store
+stamped before 6 adds the table and stamps the file 6, after a backup of the file as it was
+(PRD §5.4, ADR-0136). A read opens the project read-only, and a store with no table has no
 record.
 
 The module imports no Qt module and no network code.
@@ -292,30 +293,26 @@ def _app_version() -> str:
 
 
 def _write(project: Project, change: Callable[[Any], None]) -> None:
-    """Run ``change(table)`` on ``/deposits/table`` under the writer lock.
+    """Run ``change(table)`` on ``/deposits/table`` in one guarded write under the writer lock.
 
-    A store stamped before 6 first gains the table through a guarded write that backs the
-    file up as it was (PRD §5.4).
+    The change is made on a staged copy of the project, which one atomic replace publishes
+    after a last check of the lock and of the file's identity (ADR-0112). So a writer that
+    lost the project, or whose file another writer replaced, stores nothing and raises: a
+    write never reports a row that the project does not hold. A store stamped before 6
+    gains the table in the same write, after a backup of the file as it was (PRD §5.4).
     """
     import h5py  # noqa: PLC0415
 
-    from tether.io.schema import (  # noqa: PLC0415
-        DEPOSITS_SINCE,
-        read_schema_version,
-        upgrade_skeleton,
-    )
+    from tether.io.schema import upgrade_skeleton  # noqa: PLC0415
     from tether.project._guarded_publish import guarded_project_write  # noqa: PLC0415
 
-    check = project._assert_writable
-    check()
-    if read_schema_version(project.path) < DEPOSITS_SINCE:
-        with (
-            guarded_project_write(project.path, write_guard=check, label="deposits") as staged,
-            h5py.File(staged, "r+") as f,
-        ):
-            upgrade_skeleton(f)
-    with h5py.File(project.path, "r+") as f:
-        check()
+    with (
+        guarded_project_write(
+            project.path, write_guard=project._assert_writable, label="deposits"
+        ) as staged,
+        h5py.File(staged, "r+") as f,
+    ):
+        upgrade_skeleton(f)
         change(f[_GROUP][_TABLE])
 
 
@@ -365,8 +362,10 @@ def record_draft(project: Project, draft: _Draft) -> DepositRecord:
     DepositRecordError
         If a value of the draft is not valid, if the project holds this deposit bound to
         another manifest, or if it holds it as published.
-    tether.project.lock.LockedError
-        If this handle does not hold the project's writer lock.
+    tether.project.lock.LockError
+        If this handle does not hold the project's writer lock
+        ([`LockedError`][tether.project.lock.LockedError]), or if another writer replaced
+        the project file during the write. The project then holds no change.
     """
     deposit_id = _checked_ids(draft.site, draft.deposit_id, draft.manifest_sha256)
     new = DepositRecord(
@@ -395,14 +394,14 @@ def record_publication(
     *,
     title: str,
     creators: Sequence[str],
-    publication_date: str = "",
+    publication_date: str,
 ) -> DepositRecord:
     """Store a record that Tether read as published, and the citation data it published.
 
     ``publication`` is what [`tether.deposit.zenodo.ZenodoClient.publish`][] or
     ``read_publication`` returns. ``title``, ``creators`` (names in the form ``Family name,
     Given names``) and ``publication_date`` (``YYYY-MM-DD``) are the values of the metadata
-    that the record published; with no date, the UTC date of this call stands in. The draft
+    that the record published. The date of this call never stands in for the date. The draft
     row of the same deposit becomes published, and the time of the draft stays. Storing the
     same publication again changes nothing.
 
@@ -411,8 +410,10 @@ def record_publication(
     DepositRecordError
         If a value is not valid or missing, if the project holds this deposit bound to
         another manifest, or if it holds it as published with other values.
-    tether.project.lock.LockedError
-        If this handle does not hold the project's writer lock.
+    tether.project.lock.LockError
+        If this handle does not hold the project's writer lock
+        ([`LockedError`][tether.project.lock.LockedError]), or if another writer replaced
+        the project file during the write. The project then holds no change.
     """
     deposit_id = _checked_ids(publication.site, publication.deposit_id, publication.manifest_sha256)
     names = _checked_publication(publication, title, creators, publication_date)
@@ -428,7 +429,7 @@ def record_publication(
         record_url=publication.record_url,
         title=title.strip(),
         creators=names,
-        publication_date=publication_date or now[:10],
+        publication_date=publication_date,
         created_utc=now,
         published_utc=now,
         app_version=_app_version(),
@@ -439,7 +440,7 @@ def record_publication(
             raise DepositRecordError(_other_manifest(old))
         if old.is_draft:
             return replace(new, created_utc=old.created_utc)
-        if _same_publication(old, new, dated=bool(publication_date)):
+        if _same_publication(old, new):
             return None
         raise DepositRecordError(
             f"Deposit {deposit_id} on {old.site} is stored as published with other values; "
@@ -449,11 +450,18 @@ def record_publication(
     return _store(project, new, decide)
 
 
-def _same_publication(old: DepositRecord, new: DepositRecord, *, dated: bool) -> bool:
-    """Whether ``new`` is the published row ``old``; the date counts only when one was given."""
-    keys = ("doi", "concept_doi", "record_version", "record_url", "title", "creators")
-    same = all(getattr(old, key) == getattr(new, key) for key in keys)
-    return same and (not dated or old.publication_date == new.publication_date)
+def _same_publication(old: DepositRecord, new: DepositRecord) -> bool:
+    """Whether ``new`` is the published row ``old``."""
+    keys = (
+        "doi",
+        "concept_doi",
+        "record_version",
+        "record_url",
+        "title",
+        "creators",
+        "publication_date",
+    )
+    return all(getattr(old, key) == getattr(new, key) for key in keys)
 
 
 def _checked_publication(
@@ -470,15 +478,14 @@ def _checked_publication(
     names = tuple(str(name).strip() for name in creators)
     if not names or not all(names):
         raise DepositRecordError("A published record needs the name of each of its creators.")
-    if publication_date:
-        try:
-            if not _DATE.fullmatch(publication_date):
-                raise ValueError(publication_date)
-            date.fromisoformat(publication_date)
-        except ValueError:
-            raise DepositRecordError(
-                f"The publication date must be YYYY-MM-DD, not {publication_date!r}."
-            ) from None
+    try:
+        if not isinstance(publication_date, str) or not _DATE.fullmatch(publication_date):
+            raise ValueError(publication_date)
+        date.fromisoformat(publication_date)
+    except ValueError:
+        raise DepositRecordError(
+            f"The publication date must be YYYY-MM-DD, not {publication_date!r}."
+        ) from None
     return names
 
 
