@@ -251,6 +251,8 @@ def test_a_seed_whose_first_fit_cannot_run_is_recorded_by_the_next_retrain(
     assert not default_model_path(path, cond_b).exists()
     assert _seed_rows(path, cond_b)
 
+    _open(qtbot, shell, path)  # a reload of the same project keeps the seed's record
+    b_row = _select_condition(shell, path, cond_b)
     shell.molecule_list.setCurrentRow(shell._list_row(b_row))
     qtbot.keyClick(shell.molecule_list, QtCore.Qt.Key.Key_Backspace)  # the second class
     assert shell.finish_movie()  # the open movie is of condition B
@@ -261,6 +263,28 @@ def test_a_seed_whose_first_fit_cannot_run_is_recorded_by_the_next_retrain(
     assert saved.seed is not None
     assert saved.seed.source_condition == cond_a and saved.seed.override is True
     assert not shell._pending_seeds  # recorded once
+
+
+def test_a_seed_is_refused_for_a_condition_that_has_a_model(qtbot, shell, tmp_path) -> None:
+    """Load model… of another condition cannot seed a condition with a model (CodeRabbit)."""
+    from pyqtgraph.Qt import QtCore
+
+    from tether.services.ranking import default_model_path
+
+    path, _, cond_b, model_path = _store(tmp_path, fret_b=0.5)
+    _open(qtbot, shell, path)
+    _select_condition(shell, path, cond_b)
+    _seed(qtbot, shell, shell.seed_from_file(model_path))  # B has a model now
+    saved = default_model_path(path, cond_b)
+    before = (len(_seed_rows(path, cond_b)), saved.read_bytes())
+
+    _select_condition(shell, path, cond_b)
+    assert shell.load_model_file(model_path) is False  # the advisory, not a load
+    dialog = shell.seed_dialog
+    assert dialog is not None
+    qtbot.mouseClick(dialog.seed_button, QtCore.Qt.MouseButton.LeftButton)
+    qtbot.waitUntil(lambda: not shell.ranker_busy, timeout=20000)
+    assert (len(_seed_rows(path, cond_b)), saved.read_bytes()) == before
 
 
 # --- 3. an unflagged seed: no warning -------------------------------------------------------

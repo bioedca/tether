@@ -584,13 +584,14 @@ def test_the_list_counts_of_a_condition() -> None:
     states = [
         MoleculeState(0, "k0", "m", ACCEPTED),
         MoleculeState(1, "k1", "m", UNDECIDED),
-        MoleculeState(2, "k1", "m", REJECTED),  # a key decided on one of its rows
+        MoleculeState(2, "k1", "m", REJECTED),  # a key decided on another of its rows
         MoleculeState(3, "k3", "m", UNDECIDED),
         MoleculeState(4, "k4", "m", REJECTED),
         None,
     ]
     conditions = {0: "b", 1: "b", 2: "b", 3: "b", 4: "a"}
-    assert condition_counts(states, conditions, "b") == (2, {"k3"})
+    # One entry for each undecided row, as the fit takes one training row for each.
+    assert condition_counts(states, conditions, "b") == (2, ("k1", "k3"))
 
 
 def test_prior_keys_follow_the_latest_provisional_event(tmp_path) -> None:
@@ -663,4 +664,64 @@ def test_a_label_that_waits_for_review_is_not_counted(tmp_path) -> None:
         MoleculeState(3, "k3", "m", UNDECIDED),  # waits for review
     ]
     conditions = dict.fromkeys(range(4), "b")
-    assert condition_counts(states, conditions, "b", frozenset({1, 3})) == (1, {"k2"})
+    assert condition_counts(states, conditions, "b", frozenset({1, 3})) == (1, ("k2",))
+
+
+def test_a_failed_row_write_gives_the_label_table_back_its_length(tmp_path, monkeypatch) -> None:
+    """A write that fails after the resize leaves no blank rows (CodeRabbit review of #1984)."""
+    import h5py
+
+    from tether.project.labels import (
+        LABEL_SOURCE_CROSS_CONDITION,
+        append_provisional_labels,
+        read_labels,
+    )
+
+    project, _, cond_b, _ = _store(tmp_path)
+    path = Path(project.path)
+    before = len(read_labels(path))
+    k0, k1 = _keys_of(path, cond_b)[:2]
+    original = h5py.Dataset.__setitem__
+
+    def fail(self, key, value):
+        if self.name == "/labels/table":
+            raise OSError("disk full")
+        return original(self, key, value)
+
+    monkeypatch.setattr(h5py.Dataset, "__setitem__", fail)
+    with pytest.raises(OSError, match="disk full"):
+        append_provisional_labels(
+            path, {k0: 1, k1: -1}, source=LABEL_SOURCE_CROSS_CONDITION, weight=0.3
+        )
+    monkeypatch.setattr(h5py.Dataset, "__setitem__", original)
+    assert len(read_labels(path)) == before
+
+
+def test_a_failed_restore_says_the_label_table_is_uncertain(tmp_path, monkeypatch) -> None:
+    import h5py
+
+    from tether.project.labels import LABEL_SOURCE_CROSS_CONDITION, append_provisional_labels
+
+    project, _, cond_b, _ = _store(tmp_path)
+    path = Path(project.path)
+    (k0,) = _keys_of(path, cond_b)[:1]
+    setitem, resize = h5py.Dataset.__setitem__, h5py.Dataset.resize
+    calls = []
+
+    def fail_set(self, key, value):
+        if self.name == "/labels/table":
+            raise OSError("disk full")
+        return setitem(self, key, value)
+
+    def fail_second_resize(self, size, axis=None):
+        if self.name == "/labels/table":
+            calls.append(size)
+            if len(calls) > 1:
+                raise OSError("no restore")
+        return resize(self, size) if axis is None else resize(self, size, axis)
+
+    monkeypatch.setattr(h5py.Dataset, "__setitem__", fail_set)
+    monkeypatch.setattr(h5py.Dataset, "resize", fail_second_resize)
+    with pytest.raises(OSError, match="uncertain") as info:
+        append_provisional_labels(path, {k0: 1}, source=LABEL_SOURCE_CROSS_CONDITION, weight=0.3)
+    assert "disk full" in str(info.value.__cause__)

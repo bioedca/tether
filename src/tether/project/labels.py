@@ -406,7 +406,7 @@ def append_provisional_labels(
     provisional label is a prior that lives only in ``/labels`` and never sets
     ``curation_label``, so the rows are appended with one resize of the table and nothing
     else in the file changes. Every key is checked before anything is written; a refused call
-    writes nothing.
+    writes nothing, and a write that fails after the resize gives the table back its length.
 
     Parameters
     ----------
@@ -490,7 +490,17 @@ def append_provisional_labels(
         labels_table = f[_LABELS][TABLE]
         n0 = labels_table.shape[0]
         labels_table.resize((n0 + len(coded),))
-        labels_table[n0:] = rows
+        try:
+            labels_table[n0:] = rows
+        except BaseException as exc:  # a failed assignment must not leave blank rows
+            try:
+                labels_table.resize((n0,))
+            except Exception as restore:  # noqa: BLE001 - report both, keep the first
+                raise OSError(
+                    f"the provisional labels were not written, and /labels could not be "
+                    f"restored to {n0} rows: {restore}; the state of /labels is uncertain"
+                ) from exc
+            raise
     return len(coded)
 
 

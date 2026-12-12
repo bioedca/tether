@@ -871,7 +871,8 @@ class TetherShell:
         self._prior_keys: dict[str, frozenset[str]] = {}
         self._seed_dialog: Any | None = None
         # The record of each seed written in this run whose model is not saved yet: the next
-        # Retrain model of that condition records it (#644).
+        # Retrain model of that condition in that project records it (#644). A reload of the
+        # same project keeps it; Close project drops it.
         self._pending_seeds: dict[str, Any] = {}
         self._open_movie: str | None = None
         self._retrain_movie: str | None = None
@@ -2904,7 +2905,6 @@ class TetherShell:
             self._threshold_dialog = None
         self._close_seed_dialog()
         self._prior_keys = {}
-        self._pending_seeds = {}
         box = self._file_order_box
         box.blockSignals(True)
         box.setChecked(False)
@@ -3253,7 +3253,8 @@ class TetherShell:
         n_human, undecided = condition_counts(
             self._molecule_view.states, read.condition_of_row, cid, pending
         )
-        n_seed = len(undecided & self._prior_keys.get(cid, frozenset()))
+        priors = self._prior_keys.get(cid, frozenset())
+        n_seed = sum(1 for key in undecided if key in priors)  # one for each training row
         weight = seed_weight_now(
             model, self._project_path, open_n_human=n_human, open_n_seed=n_seed
         )
@@ -3324,7 +3325,7 @@ class TetherShell:
             self._retrain_refused(reason)
             return False
         # A seed whose first fit did not finish is recorded by the fit that uses its labels.
-        seed = self._pending_seeds.get(cid) if session.model is None else None
+        seed = self._pending_seed(cid) if session.model is None else None
         read = read_retrain(session, self._curation_project, video_id=movie, seed=seed)
         if read.reason is not None:
             self._retrain_refused(read.reason)
@@ -3351,6 +3352,14 @@ class TetherShell:
         self._show_condition_model(self._molecule_list.currentRow())
         return True
 
+    def _pending_seed(self, cid: str) -> Any | None:
+        """The record of a seed of ``cid`` in the open project whose model is not saved yet."""
+        record = self._pending_seeds.get(cid)
+        if record is None or self._project_path is None:
+            return None
+        same = Path(record.project) == Path(self._project_path).absolute()
+        return record if same else None
+
     def cancel_retrain(self) -> bool:
         """Ask a running retrain to stop; the saved model stays as it is."""
         return self._rank_tasks.cancel()
@@ -3368,7 +3377,7 @@ class TetherShell:
         level = Level.WARNING
         kept = (
             " The seed labels stay; Retrain model fits on them and records the seed."
-            if cid in self._pending_seeds
+            if self._pending_seed(cid) is not None
             else ""
         )
         if outcome.state is TaskState.CANCELLED:
@@ -3394,7 +3403,8 @@ class TetherShell:
             if session.model is outcome.value:
                 level = Level.WARNING if note else Level.INFO
                 self._retrain_movie = None
-                seeded = self._pending_seeds.pop(cid, None) is not None
+                seeded = self._pending_seed(cid) is not None
+                self._pending_seeds.pop(cid, None)
                 done = (
                     f"seeded from condition {outcome.value.seed.source_condition}"
                     if (kind == "seed" or seeded) and outcome.value.seed is not None
@@ -3663,7 +3673,7 @@ class TetherShell:
         session = self._model_sessions.get(cid)
         reason = (
             "the project has no such condition" if session is None else None
-        ) or self._model_actions(session)["retrain"]
+        ) or self._model_actions(session)["seed"]
         if reason is not None:
             self._status(f"{verb} unavailable: {reason}", Level.WARNING)
             return False
@@ -6460,6 +6470,7 @@ class TetherShell:
         self._close_manual_factor_dialog()
         self._failure_declined = None
         self._project_path = None
+        self._pending_seeds = {}
         self._analysis_section.set_project(None)
         self._import_page.set_project(None, None)
         self._readiness = None

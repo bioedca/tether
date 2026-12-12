@@ -599,25 +599,24 @@ def condition_counts(
     condition_of_row: dict[int, str],
     condition_id: str,
     pending: frozenset[int] = frozenset(),
-) -> tuple[int, set[str]]:
-    """Count the open project's human-labeled rows of a condition, and list its undecided keys.
+) -> tuple[int, tuple[str, ...]]:
+    """Count the open project's human-labeled rows of a condition, and list its undecided rows.
 
     ``states`` are the list's [`MoleculeState`][tether.services.curation.MoleculeState]s.
     Returns the number of the condition's ``/molecules`` rows that are accepted or rejected
-    (the decay law's ``n_human``, ADR-0036) and the keys of its rows that are undecided. A row
-    in ``pending`` ([`pending_rows`][]) is in neither, because it does not train.
+    (the decay law's ``n_human``, ADR-0036) and the ``molecule_key`` of each of its rows that
+    is undecided, one entry for each row, as the fit takes one training row for each. A row in
+    ``pending`` ([`pending_rows`][]) is in neither, because it does not train.
     """
     from tether.services.curation import UNDECIDED  # noqa: PLC0415
 
     n_human = 0
-    undecided: set[str] = set()
-    decided: set[str] = set()
+    undecided: list[str] = []
     for state in states:
         if state is None or state.row in pending or condition_of_row.get(state.row) != condition_id:
             continue
         if state.curation == UNDECIDED:
-            undecided.add(state.molecule_key)
+            undecided.append(state.molecule_key)
         else:
             n_human += 1
-            decided.add(state.molecule_key)
-    return n_human, undecided - decided
+    return n_human, tuple(undecided)
