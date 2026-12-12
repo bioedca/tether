@@ -231,6 +231,38 @@ def test_a_flagged_seed_is_used_only_after_the_override(qtbot, shell, tmp_path) 
     assert all(curation_label_of(path, k) == 0 for k in keys)  # a prior never labels
 
 
+def test_a_seed_whose_first_fit_cannot_run_is_recorded_by_the_next_retrain(
+    qtbot, shell, tmp_path
+) -> None:
+    """The seed record waits for the fit that uses its labels (Codex review of #1984)."""
+    from pyqtgraph.Qt import QtCore
+
+    from tether.ml.persistence import load_model
+    from tether.services.ranking import default_model_path
+
+    path, cond_a, cond_b, model_path = _store(tmp_path, fret_b=0.8)
+    _open(qtbot, shell, path)
+    b_row = _select_condition(shell, path, cond_b)
+    dialog = shell.seed_from_file(model_path)
+    dialog.override_box.setChecked(True)
+    _seed(qtbot, shell, dialog)  # every seed label is an accept: no first fit
+    offer = shell.ranker_panel.offer_text
+    assert "not fitted" in offer and "records the seed" in offer, offer
+    assert not default_model_path(path, cond_b).exists()
+    assert _seed_rows(path, cond_b)
+
+    shell.molecule_list.setCurrentRow(shell._list_row(b_row))
+    qtbot.keyClick(shell.molecule_list, QtCore.Qt.Key.Key_Backspace)  # the second class
+    assert shell.finish_movie()  # the open movie is of condition B
+    assert shell.retrain_model(), shell.ranker_panel.offer_text
+    qtbot.waitUntil(lambda: not shell.ranker_busy, timeout=20000)
+    assert "seeded from condition" in shell.ranker_panel.offer_text, shell.ranker_panel.offer_text
+    saved = load_model(default_model_path(path, cond_b))
+    assert saved.seed is not None
+    assert saved.seed.source_condition == cond_a and saved.seed.override is True
+    assert not shell._pending_seeds  # recorded once
+
+
 # --- 3. an unflagged seed: no warning -------------------------------------------------------
 
 

@@ -610,3 +610,57 @@ def test_prior_keys_follow_the_latest_provisional_event(tmp_path) -> None:
     append_provisional_labels(path, {k1: 0, k2: 1}, source=LABEL_SOURCE_DEEPLASI, weight=0.3)
     assert prior_keys(path) == {cond_b: frozenset({k0, k2})}
     assert cond_a not in prior_keys(path)
+
+
+def _hold_for_review(path: Path, keys: list[str]) -> list[int]:
+    """Mark the rows of ``keys`` as carried labels that wait for review; return the rows."""
+    import h5py
+
+    from tether.imaging.extract import read_molecules
+    from tether.io import generations
+
+    molecules = read_molecules(path)
+    rows = [i for i, k in enumerate(molecules["molecule_key"]) if _text(k) in keys]
+    ids = [_text(molecules["molecule_id"][i]) for i in rows]
+    with h5py.File(path, "r+") as f:
+        generations.append_label_reviews(f, dict.fromkeys(ids, generations.PENDING_LABEL_REVIEW))
+    return rows
+
+
+def test_a_label_that_waits_for_review_is_not_counted(tmp_path) -> None:
+    """The decay law's n_human counts only labels that train (Codex review of #1984)."""
+    from tether.ml.weighting import seed_weight
+    from tether.services.curation import ACCEPTED, REJECTED, UNDECIDED, MoleculeState
+    from tether.services.ranking_seed import (
+        condition_counts,
+        pending_rows,
+        read_seed_source,
+        seed_advisory,
+        write_seed_held,
+    )
+
+    project, _, cond_b, model_path = _store(tmp_path)
+    path = Path(project.path)
+    assert pending_rows(path) == frozenset()
+    keys = _keys_of(path, cond_b)
+    project.reject(keys[0])
+    project.accept(keys[1])  # a carried label that waits for review: it does not train
+    rows = _hold_for_review(path, [keys[1]])
+    assert pending_rows(path) == frozenset(rows)
+
+    held = _held(project)
+    source = read_seed_source(model_path)
+    written = write_seed_held(
+        held, source, cond_b, seed_advisory(source.model, path, cond_b), override=False, by="c"
+    )
+    assert written.n_human == 1 and written.weight == seed_weight(1)
+    held.release_lock()
+
+    states = [
+        MoleculeState(0, "k0", "m", REJECTED),
+        MoleculeState(1, "k1", "m", ACCEPTED),  # waits for review
+        MoleculeState(2, "k2", "m", UNDECIDED),
+        MoleculeState(3, "k3", "m", UNDECIDED),  # waits for review
+    ]
+    conditions = dict.fromkeys(range(4), "b")
+    assert condition_counts(states, conditions, "b", frozenset({1, 3})) == (1, {"k2"})

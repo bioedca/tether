@@ -277,6 +277,11 @@ Then the application fits the model of the new condition and saves it. The fit u
 labels and your labels. Each seed label has the weight w₀ / (1 + n), where n is the number of
 your labels of the condition.
 
+The fit cannot always run at once. For example, all the seed labels can be accepts, and the
+condition then has no reject. The seed labels stay in the label log. Give the labels that the
+fit needs, then select **Retrain model**. That fit records the seed, as the first fit does. Do
+this before you close the project: a model fitted after that does not record the seed.
+
 The **Ranker** dock then marks the model "Seeded from" the other condition. It states the
 weight of each seed label now, and of all of them together. The weight changes with each label
 that you give. The mark stays while the seed labels together weigh at least one human label.

@@ -72,6 +72,7 @@ __all__ = [
     "SeedWrite",
     "advisory_text",
     "condition_counts",
+    "pending_rows",
     "prior_keys",
     "read_seed_source",
     "seed_advisory",
@@ -335,6 +336,7 @@ def write_seed_held(
     write raises [`CommandFailed`][]; the batch is one write, so nothing is half written.
     """
     from tether.imaging.extract import read_molecules  # noqa: PLC0415
+    from tether.io.generations import pending_label_ids  # noqa: PLC0415
     from tether.ml.persistence import SeedRecord  # noqa: PLC0415
     from tether.ml.weighting import seed_weight  # noqa: PLC0415
     from tether.project.features import feature_matrix  # noqa: PLC0415
@@ -345,7 +347,10 @@ def write_seed_held(
         append_provisional_labels,
         default_labeler,
     )
-    from tether.project.weighting import human_counts_by_condition  # noqa: PLC0415
+    from tether.project.weighting import (  # noqa: PLC0415
+        human_counts_by_condition,
+        training_curation_codes,
+    )
 
     target = str(target_condition)
     if source.condition_id == target:
@@ -366,6 +371,7 @@ def write_seed_held(
         project._assert_held_lock()
         stored = feature_matrix(path)
         molecules = read_molecules(path)
+        pending = pending_label_ids(path)
     except (OSError, KeyError, ValueError) as exc:
         raise CommandFailed(f"cannot read {path.name}: {str(exc).strip(chr(39))}") from exc
     except Exception as exc:  # noqa: BLE001 - a lock the session lost refuses the write
@@ -408,9 +414,12 @@ def write_seed_held(
         key: CurationLabel.ACCEPT if score > SEED_ACCEPT_ABOVE else CurationLabel.REJECT
         for key, score in zip(keys, scores.tolist(), strict=True)
     }
-    n_human = human_counts_by_condition(molecules["condition_id"], molecules["curation_label"]).get(
-        target, 0
+    # The decay law's n_human counts the labels that train: a carried label that waits for
+    # review is held out, as the fit and recompute_label_weights hold it out.
+    eligible = training_curation_codes(
+        molecules["molecule_id"], molecules["curation_label"], pending
     )
+    n_human = human_counts_by_condition(molecules["condition_id"], eligible).get(target, 0)
     weight = seed_weight(int(n_human), w0=w0)
     timestamp = _utc_now_iso()
     try:
@@ -565,14 +574,38 @@ def seed_summary(model: PortableRankerModel, weight: SeedWeight) -> str:
     )
 
 
+def pending_rows(project_path: str | Path) -> frozenset[int]:
+    """Return the ``/molecules`` rows whose carried label waits for review: none of them trains.
+
+    A re-extraction carries a label forward pending review; the fit and the decay law hold
+    such a row out (``training_curation_codes`` in ``tether.project.weighting``). Read-only.
+    """
+    from tether.imaging.extract import read_molecules  # noqa: PLC0415
+    from tether.io.generations import pending_label_ids  # noqa: PLC0415
+
+    pending = pending_label_ids(project_path)
+    if not pending:
+        return frozenset()
+    ids = read_molecules(project_path)["molecule_id"]
+    return frozenset(
+        i
+        for i, mid in enumerate(ids)
+        if (mid.decode() if isinstance(mid, bytes) else str(mid)) in pending
+    )
+
+
 def condition_counts(
-    states: Iterable[Any], condition_of_row: dict[int, str], condition_id: str
+    states: Iterable[Any],
+    condition_of_row: dict[int, str],
+    condition_id: str,
+    pending: frozenset[int] = frozenset(),
 ) -> tuple[int, set[str]]:
     """Count the open project's human-labeled rows of a condition, and list its undecided keys.
 
     ``states`` are the list's [`MoleculeState`][tether.services.curation.MoleculeState]s.
     Returns the number of the condition's ``/molecules`` rows that are accepted or rejected
-    (the decay law's ``n_human``, ADR-0036) and the keys of its rows that are undecided.
+    (the decay law's ``n_human``, ADR-0036) and the keys of its rows that are undecided. A row
+    in ``pending`` ([`pending_rows`][]) is in neither, because it does not train.
     """
     from tether.services.curation import UNDECIDED  # noqa: PLC0415
 
@@ -580,7 +613,7 @@ def condition_counts(
     undecided: set[str] = set()
     decided: set[str] = set()
     for state in states:
-        if state is None or condition_of_row.get(state.row) != condition_id:
+        if state is None or state.row in pending or condition_of_row.get(state.row) != condition_id:
             continue
         if state.curation == UNDECIDED:
             undecided.add(state.molecule_key)

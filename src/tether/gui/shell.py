@@ -870,6 +870,9 @@ class TetherShell:
         # and the open "Seed from another condition…" dialog (#644).
         self._prior_keys: dict[str, frozenset[str]] = {}
         self._seed_dialog: Any | None = None
+        # The record of each seed written in this run whose model is not saved yet: the next
+        # Retrain model of that condition records it (#644).
+        self._pending_seeds: dict[str, Any] = {}
         self._open_movie: str | None = None
         self._retrain_movie: str | None = None
         self._ordering_list = False
@@ -2901,6 +2904,7 @@ class TetherShell:
             self._threshold_dialog = None
         self._close_seed_dialog()
         self._prior_keys = {}
+        self._pending_seeds = {}
         box = self._file_order_box
         box.blockSignals(True)
         box.setChecked(False)
@@ -3230,15 +3234,24 @@ class TetherShell:
 
     def _seed_text(self, session: Any) -> str:
         """The seed lines of the model area: the mark and the current weight (#644)."""
-        from tether.services.ranking_seed import condition_counts, seed_summary, seed_weight_now
+        from tether.services.ranking_seed import (
+            condition_counts,
+            pending_rows,
+            seed_summary,
+            seed_weight_now,
+        )
 
         model = None if session is None else session.model
         read = self._presort_read
         if model is None or model.seed is None or read is None or self._project_path is None:
             return ""
         cid = session.condition_id
+        try:  # a carried label that waits for review does not train, so it is not counted
+            pending = pending_rows(self._project_path)
+        except Exception:  # noqa: BLE001 - the area then counts every row, as the list does
+            pending = frozenset()
         n_human, undecided = condition_counts(
-            self._molecule_view.states, read.condition_of_row, cid
+            self._molecule_view.states, read.condition_of_row, cid, pending
         )
         n_seed = len(undecided & self._prior_keys.get(cid, frozenset()))
         weight = seed_weight_now(
@@ -3310,7 +3323,9 @@ class TetherShell:
         if reason is not None:
             self._retrain_refused(reason)
             return False
-        read = read_retrain(session, self._curation_project, video_id=movie)
+        # A seed whose first fit did not finish is recorded by the fit that uses its labels.
+        seed = self._pending_seeds.get(cid) if session.model is None else None
+        read = read_retrain(session, self._curation_project, video_id=movie, seed=seed)
         if read.reason is not None:
             self._retrain_refused(read.reason)
             return False
@@ -3351,11 +3366,16 @@ class TetherShell:
             return  # a retrain for a project that is gone: never saved
         session = self._model_sessions.get(cid)
         level = Level.WARNING
+        kept = (
+            " The seed labels stay; Retrain model fits on them and records the seed."
+            if cid in self._pending_seeds
+            else ""
+        )
         if outcome.state is TaskState.CANCELLED:
-            text = "Retrain cancelled. The saved model is unchanged."
+            text = f"Retrain cancelled. The saved model is unchanged.{kept}"
             level = Level.INFO
         elif outcome.state is not TaskState.DONE:
-            text = f"Retrain failed: {outcome.error}. The saved model is unchanged."
+            text = f"Retrain failed: {outcome.error}. The saved model is unchanged.{kept}"
         elif session is None or self._curation_project is None:
             text = "The retrained model was not saved: the project is open read-only."
         elif (writing := self._model_write_blocked()) is not None:
@@ -3374,9 +3394,10 @@ class TetherShell:
             if session.model is outcome.value:
                 level = Level.WARNING if note else Level.INFO
                 self._retrain_movie = None
+                seeded = self._pending_seeds.pop(cid, None) is not None
                 done = (
                     f"seeded from condition {outcome.value.seed.source_condition}"
-                    if kind == "seed" and outcome.value.seed is not None
+                    if (kind == "seed" or seeded) and outcome.value.seed is not None
                     else "retrained"
                 )
                 text = (
@@ -3669,6 +3690,7 @@ class TetherShell:
         except Exception as exc:  # noqa: BLE001 - keep the GUI alive; a lost lock refuses
             self._status(f"{verb} failed: {exc}", Level.WARNING)
             return False
+        self._pending_seeds[cid] = written.record
         if self._project_path is not None:
             self._read_prior_keys(self._project_path)
         done = (
@@ -3701,11 +3723,12 @@ class TetherShell:
     def _seed_unfitted(self, text: str) -> None:
         """Say that the seed labels are written and the model is not fitted yet (#644).
 
-        The labels stay as provisional priors: the next **Retrain model** fits on them.
+        The labels stay as provisional priors: the next **Retrain model** of this run fits on
+        them and records the seed.
         """
         from tether.gui.messages import Level
 
-        text += ". Retrain model fits on them when it can."
+        text += ". Retrain model fits on them when it can, and records the seed."
         if self._ranker_panel is not None:
             self._ranker_panel.set_offer(text)
         self._status(f"Ranker: {text}", Level.WARNING)
