@@ -125,26 +125,12 @@ refuses to build without a signature on it that GitHub verified. That signature 
        its own personal access token, with the scopes `deposit:write` and `deposit:actions`.
     2. Write a small package of test data with no private data. Use `write_package` of
        `tether.project.package` at the commit that you will tag.
-    3. Set the variable `ZENODO_TOKEN` to the sandbox token. Then run these lines with Tether
-       at the same commit:
-
-        ```python
-        from tether.deposit.zenodo import ZenodoClient
-
-        client = ZenodoClient("sandbox")
-        draft = client.create_draft("PACKAGE")
-        print(client.upload(draft, "PACKAGE"))
-        client.set_metadata(draft, {
-            "upload_type": "dataset",
-            "title": "Tether sandbox deposit check",
-            "description": "A test of the deposit client before a release.",
-            "creators": [{"name": "Family, Given"}],
-            "access_right": "open",
-            "license": "cc-by-4.0",
-        })
-        print(client.publish(draft.deposit_id, "PACKAGE"))
-        ```
-
+    3. Set the variable `ZENODO_TOKEN` to the sandbox token. Then use Python with Tether at
+       the same commit. Make the client `ZenodoClient("sandbox")` of
+       `tether.deposit.zenodo`. Call `create_draft` and then `upload` with the folder of the
+       package. Call `set_metadata` with the upload type `dataset`, a title, a description,
+       one creator, the access right `open` and the license `cc-by-4.0`. Then call `publish`
+       with the deposit id of the draft and the folder of the package.
     4. Check the record on the sandbox. Each file of the package is there, under its path in
        the package. The DOI starts with `10.5072`.
     5. Write one row in the [record of sandbox deposits](#record-of-sandbox-deposits). The row
@@ -298,7 +284,7 @@ The install-page update above comes after the tag. The read for the next release
 
 Step 4 of [Cutting a release](#cutting-a-release) writes a row in this table. Each row records
 one deposit on the Zenodo sandbox before a release tag. The client and its API version are in
-ADR-0169.
+[ADR-0169](adr/0169-a-standard-library-client-deposits-a-package-on-zenodo-and-only-publish-publishes.md).
 
 | Release | Date | Person | Commit | Deposit id | DOI | Result |
 |---|---|---|---|---|---|---|
