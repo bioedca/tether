@@ -214,7 +214,8 @@ zero.
   has landed since the hand-off. Every run joins one queue (`queue: max`), so none replaces
   another and the last event of a burst is still shown. A failed write leaves its time in the
   Actions cache for the next run. Without the timer, the run after the hand-off sleeps out what is
-  left of the interval, as before.
+  left of the interval, as before. To see the wait at work, run the workflow by hand with
+  `hand_off` ticked: it hands off at once, and its rewrite follows about 10 minutes later.
 - **CodeRabbit credits need the `CODERABBIT_API_KEY` Actions secret**, set by the maintainer from
   a key whose role can read Subscription and Billing. Without it the line says the secret is
   missing. A refusal shows CodeRabbit's own short code and nothing else from its answer.

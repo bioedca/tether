@@ -43,6 +43,12 @@ on:
     # Every 30 minutes, off the hour, which is when most scheduled jobs start. Now the fallback.
     - cron: "7,37 * * * *"
   workflow_dispatch:
+    inputs:
+      hand_off:
+        # To see the wait work: this run hands off as a run inside the interval does (#1910).
+        description: Hand off to the wait timer instead of rewriting at once
+        type: boolean
+        default: false
   issue_comment:
     types: [created]
   workflow_run:
@@ -115,6 +121,7 @@ jobs:
           TETHER_GREPTILE_BUDGET: ${{ vars.GREPTILE_BUDGET }}
           TETHER_GREPTILE_BUDGET_SINCE: ${{ vars.GREPTILE_BUDGET_SINCE }}
           TETHER_DASHBOARD_FAILED: review-dashboard-state/failed-at
+          TETHER_DASHBOARD_HAND_OFF: ${{ inputs.hand_off }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: python .agents/bin/review_dashboard.py
 

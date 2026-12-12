@@ -76,6 +76,9 @@ MIN_INTERVAL = timedelta(minutes=10)
 FAILED_ENV = "TETHER_DASHBOARD_FAILED"
 #: For `--after-wait`: the `rewritten` stamp the deferring run saw, or `none` when it saw none.
 SEEN_ENV = "TETHER_DASHBOARD_SEEN"
+#: `true` on a run by hand that asked to hand off even outside the interval, to show the wait timer
+#: at work (the workflow's `hand_off` input); any other run ignores it.
+HAND_OFF_ENV = "TETHER_DASHBOARD_HAND_OFF"
 #: The merge queue's state is its refs: `refs/merge-queue/pr-N` for each queued pull request and
 #: `refs/merge-queue/pending/pr-N` while a merge or a removal is under way. A join creates one, and
 #: a removal or a merge deletes it, so a `merge-queue` run that leaves them as the last rewrite read
@@ -603,7 +606,11 @@ def main(argv: list[str] | None = None) -> int:
             print(f"a rewrite landed since the deferral ({seen} to {stamp(issue)}): nothing to do")
             return 0
         wait = wait_for_interval(issue, now, failed)
-        if wait and not args.after_wait:
+        asked = (
+            os.environ.get(HAND_OFF_ENV) == "true"
+            and os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch"
+        )
+        if (wait or asked) and not args.after_wait:
             set_output("deferred", "true")
             set_output("seen", stamp(issue))
             print(

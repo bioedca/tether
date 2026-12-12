@@ -346,7 +346,15 @@ def test_the_workflow_runs_on_state_changes_with_the_schedule_kept() -> None:
     # `on:` reads as True under YAML 1.1.
     assert workflow[True] == {
         "schedule": [{"cron": "7,37 * * * *"}],
-        "workflow_dispatch": None,
+        "workflow_dispatch": {
+            "inputs": {
+                "hand_off": {
+                    "description": "Hand off to the wait timer instead of rewriting at once",
+                    "type": "boolean",
+                    "default": False,
+                }
+            }
+        },
         "issue_comment": {"types": ["created"]},
         "workflow_run": {"workflows": ["merge-queue"], "types": ["completed"]},
     }, "no trigger that runs pull-request code: no pull_request*, no push to a queue ref"
@@ -385,6 +393,7 @@ def test_the_workflow_runs_on_state_changes_with_the_schedule_kept() -> None:
         assert step["run"] == f"python .agents/bin/review_dashboard.py{command}"
         assert step["env"]["CODERABBIT_API_KEY"] == "${{ secrets.CODERABBIT_API_KEY }}"
         assert step["env"][dash.FAILED_ENV] == "review-dashboard-state/failed-at"
+        assert dash.HAND_OFF_ENV not in step["env"] or each is job
         cached = [s for s in steps if str(s.get("uses", "")).startswith("actions/cache/")]
         restore, save = cached
         assert steps.index(restore) < steps.index(step) < steps.index(save)
@@ -393,6 +402,7 @@ def test_the_workflow_runs_on_state_changes_with_the_schedule_kept() -> None:
         assert restore["with"]["path"] == save["with"]["path"] == "review-dashboard-state"
         assert "failure()" in save["if"] and "steps.rewrite.outcome == 'failure'" in save["if"]
     assert later["steps"][-2]["env"][dash.SEEN_ENV] == "${{ needs.review-dashboard.outputs.seen }}"
+    assert job["steps"][-2]["env"][dash.HAND_OFF_ENV] == "${{ inputs.hand_off }}"
     assert job["outputs"] == {
         "deferred": "${{ steps.rewrite.outputs.deferred }}",
         "seen": "${{ steps.rewrite.outputs.seen }}",
@@ -581,6 +591,41 @@ def test_a_run_inside_the_interval_hands_off_without_sleeping_or_reading(
         "deferred": "true",
         "seen": f"{recent:%Y-%m-%dT%H:%M:%SZ}",
     }
+
+
+@pytest.mark.parametrize(
+    ("event", "asked", "hands_off"),
+    [
+        ("workflow_dispatch", "true", True),
+        ("workflow_dispatch", "false", False),
+        ("workflow_dispatch", "", False),
+        ("schedule", "true", False),  # only a run by hand can ask
+        ("issue_comment", "true", False),
+    ],
+)
+def test_a_run_by_hand_can_ask_to_hand_off_to_show_the_wait(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, event: str, asked: str, hands_off: bool
+) -> None:
+    # Long past the interval, so only the input can make the run hand off (#1910).
+    old = datetime.now(UTC).replace(microsecond=0) - timedelta(hours=1)
+    issue = {
+        "number": 4,
+        "body": dash.render(_inputs(now=old)),
+        "updated_at": f"{old:%Y-%m-%dT%H:%M:%SZ}",
+    }
+    written: list[str] = []
+    _stub_reads(monkeypatch, issue, written)
+    monkeypatch.setattr(dash, "read_queue_state", lambda: None)
+    monkeypatch.setattr(dash.time, "sleep", _never)
+    monkeypatch.setenv("GITHUB_EVENT_NAME", event)
+    monkeypatch.setenv(dash.HAND_OFF_ENV, asked)
+    monkeypatch.setenv("GITHUB_OUTPUT", str(tmp_path / "out"))
+    monkeypatch.delenv(dash.FAILED_ENV, raising=False)
+    assert dash.main([]) == 0
+    assert (_outputs(tmp_path / "out").get("deferred") == "true") is hands_off
+    assert bool(written) is not hands_off, "a hand-off reads and writes nothing"
+    if hands_off:
+        assert _outputs(tmp_path / "out")["seen"] == f"{old:%Y-%m-%dT%H:%M:%SZ}"
 
 
 def _after_wait(
