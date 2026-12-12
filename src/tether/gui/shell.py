@@ -866,6 +866,14 @@ class TetherShell:
         # The SHA-256 of each model file version this program may unpickle: one the user
         # chose with Load model… or one a retrain saved. Kept for this run of the program only.
         self._trusted_models: set[str] = set()
+        # The molecules of each condition that carry a provisional prior in the open project,
+        # and the open "Seed from another condition…" dialog (#644).
+        self._prior_keys: dict[str, frozenset[str]] = {}
+        self._seed_dialog: Any | None = None
+        # The record of each seed written in this run whose model is not saved yet: the next
+        # Retrain model of that condition in that project records it (#644). A reload of the
+        # same project keeps it; Close project drops it.
+        self._pending_seeds: dict[str, Any] = {}
         self._open_movie: str | None = None
         self._retrain_movie: str | None = None
         self._ordering_list = False
@@ -2895,6 +2903,8 @@ class TetherShell:
         if self._threshold_dialog is not None:
             self._threshold_dialog.dialog.close()
             self._threshold_dialog = None
+        self._close_seed_dialog()
+        self._prior_keys = {}
         box = self._file_order_box
         box.blockSignals(True)
         box.setChecked(False)
@@ -2918,6 +2928,7 @@ class TetherShell:
         self._ranker_panel.button("load").clicked.connect(self._load_model_dialog)
         self._ranker_panel.button("finish").clicked.connect(self.finish_movie)
         self._ranker_panel.button("retrain").clicked.connect(self.retrain_model)
+        self._ranker_panel.button("seed").clicked.connect(self._seed_model_dialog)
         self._ranker_dock = self._attach_section_dock(
             CURATE_SECTION, "Ranker", self._ranker_panel.widget, DockArea.RIGHT
         )
@@ -3139,6 +3150,16 @@ class TetherShell:
         for session in self._model_sessions.values():
             if session.problem is not None:
                 self._status(f"Ranker: {session.problem}", Level.WARNING)
+        self._read_prior_keys(path)
+
+    def _read_prior_keys(self, path: Path) -> None:
+        """Read which molecules carry a provisional prior, for the seed weight (#644)."""
+        from tether.services.ranking_seed import prior_keys
+
+        try:
+            self._prior_keys = prior_keys(path)
+        except Exception:  # noqa: BLE001 - the model area then counts no prior in this project
+            self._prior_keys = {}
 
     def _close_model_sessions(self, *, keep: bool = False) -> None:
         """Release each model file's lock; ``keep`` keeps the models for the pre-sort."""
@@ -3166,17 +3187,23 @@ class TetherShell:
         busy = "the ranker is busy" if self._rank_tasks.busy else None
         if session is None:
             none = "no molecule of a condition is selected"
-            return {"load": none, "finish": none, "retrain": none}
+            return {"load": none, "finish": none, "retrain": none, "seed": none}
         read_only = (
             None
             if self._curation_project is not None
             else self._curation_read_only_reason or "the project is open read-only"
         )
         writing = self._model_write_blocked()
+        has_model = (
+            f"condition {session.condition_id} has a model; a seed is for a condition with none"
+            if session.model is not None
+            else None
+        )
         return {
             "load": busy or writing,
             "finish": None if self._open_movie is not None else "no movie is open",
             "retrain": busy or read_only or writing or session.unavailable,
+            "seed": busy or read_only or writing or has_model or session.unavailable,
         }
 
     def _model_write_blocked(self) -> str | None:
@@ -3200,8 +3227,38 @@ class TetherShell:
             return
         cid = self._condition_of_row(row)
         session = self._model_sessions.get(cid) if cid is not None else None
-        panel.set_condition_model("" if session is None else session.summary())
+        text = "" if session is None else session.summary()
+        seed = self._seed_text(session)
+        panel.set_condition_model(f"{text}\n{seed}" if seed else text)
         panel.set_actions(self._model_actions(session))
+
+    def _seed_text(self, session: Any) -> str:
+        """The seed lines of the model area: the mark and the current weight (#644)."""
+        from tether.services.ranking_seed import (
+            condition_counts,
+            pending_rows,
+            seed_summary,
+            seed_weight_now,
+        )
+
+        model = None if session is None else session.model
+        read = self._presort_read
+        if model is None or model.seed is None or read is None or self._project_path is None:
+            return ""
+        cid = session.condition_id
+        try:  # a carried label that waits for review does not train, so it is not counted
+            pending = pending_rows(self._project_path)
+        except Exception:  # noqa: BLE001 - the area then counts every row, as the list does
+            pending = frozenset()
+        n_human, undecided = condition_counts(
+            self._molecule_view.states, read.condition_of_row, cid, pending
+        )
+        priors = self._prior_keys.get(cid, frozenset())
+        n_seed = sum(1 for key in undecided if key in priors)  # one for each training row
+        weight = seed_weight_now(
+            model, self._project_path, open_n_human=n_human, open_n_seed=n_seed
+        )
+        return seed_summary(model, weight)
 
     def _at_movie(self, movie: str | None) -> None:
         """A selection in another movie ends the movie before it: offer to retrain (#640)."""
@@ -3267,7 +3324,9 @@ class TetherShell:
         if reason is not None:
             self._retrain_refused(reason)
             return False
-        read = read_retrain(session, self._curation_project, video_id=movie)
+        # A seed whose first fit did not finish is recorded by the fit that uses its labels.
+        seed = self._pending_seed(cid) if session.model is None else None
+        read = read_retrain(session, self._curation_project, video_id=movie, seed=seed)
         if read.reason is not None:
             self._retrain_refused(read.reason)
             return False
@@ -3293,6 +3352,14 @@ class TetherShell:
         self._show_condition_model(self._molecule_list.currentRow())
         return True
 
+    def _pending_seed(self, cid: str) -> Any | None:
+        """The record of a seed of ``cid`` in the open project whose model is not saved yet."""
+        record = self._pending_seeds.get(cid)
+        if record is None or self._project_path is None:
+            return None
+        same = Path(record.project) == Path(self._project_path).absolute()
+        return record if same else None
+
     def cancel_retrain(self) -> bool:
         """Ask a running retrain to stop; the saved model stays as it is."""
         return self._rank_tasks.cancel()
@@ -3303,16 +3370,21 @@ class TetherShell:
         from tether.gui.tasks import TaskState
         from tether.services.ranking import ModelNotRecordedError, save_retrain
 
-        _, token, cid = outcome.context
+        kind, token, cid = outcome.context
         if token != self._presort_token:
             return  # a retrain for a project that is gone: never saved
         session = self._model_sessions.get(cid)
         level = Level.WARNING
+        kept = (
+            " The seed labels stay; Retrain model fits on them and records the seed."
+            if self._pending_seed(cid) is not None
+            else ""
+        )
         if outcome.state is TaskState.CANCELLED:
-            text = "Retrain cancelled. The saved model is unchanged."
+            text = f"Retrain cancelled. The saved model is unchanged.{kept}"
             level = Level.INFO
         elif outcome.state is not TaskState.DONE:
-            text = f"Retrain failed: {outcome.error}. The saved model is unchanged."
+            text = f"Retrain failed: {outcome.error}. The saved model is unchanged.{kept}"
         elif session is None or self._curation_project is None:
             text = "The retrained model was not saved: the project is open read-only."
         elif (writing := self._model_write_blocked()) is not None:
@@ -3331,8 +3403,15 @@ class TetherShell:
             if session.model is outcome.value:
                 level = Level.WARNING if note else Level.INFO
                 self._retrain_movie = None
+                seeded = self._pending_seed(cid) is not None
+                self._pending_seeds.pop(cid, None)
+                done = (
+                    f"seeded from condition {outcome.value.seed.source_condition}"
+                    if (kind == "seed" or seeded) and outcome.value.seed is not None
+                    else "retrained"
+                )
                 text = (
-                    f"Model of condition {cid} retrained and saved to {session.path}. The next "
+                    f"Model of condition {cid} {done} and saved to {session.path}. The next "
                     f"movies are sorted by it; the movie that is open keeps its order.{note}"
                 )
                 self._resort_by_model(cid)
@@ -3408,6 +3487,8 @@ class TetherShell:
         if cid is None or reason is not None:
             self._status(f"Load model unavailable: {reason}", Level.WARNING)
             return False
+        if self._foreign_model(path, cid):
+            return False
         writable = self._curation_project is not None
         old = self._model_sessions.get(cid)
         if old is not None:
@@ -3457,6 +3538,212 @@ class TetherShell:
         self._show_condition_model(self._molecule_list.currentRow())
         return True
 
+    # --- seed a condition's model from another condition (#644) -------------
+
+    @property
+    def seed_dialog(self) -> Any | None:
+        """The open **Seed from another condition…** dialog, or ``None`` (#644)."""
+        return self._seed_dialog
+
+    def _close_seed_dialog(self) -> None:
+        if self._seed_dialog is not None:
+            dialog, self._seed_dialog = self._seed_dialog, None
+            dialog.dialog.close()
+
+    def _foreign_model(self, path: str | Path, cid: str) -> bool:
+        """Show the drift advisory when **Load model…** chose another condition's model.
+
+        Returns whether the file is of another condition than ``cid``: the load then does not
+        go on, and the seed dialog shows instead, as **Seed from another condition…** shows it
+        (#644). A file that cannot be read is left to the load, which says why.
+        """
+        from tether.services import RequestRefused
+        from tether.services.ranking_seed import read_seed_source
+
+        try:
+            source = read_seed_source(path)
+        except RequestRefused:
+            return False
+        if source.condition_id == cid:
+            return False
+        self._trusted_models.add(source.sha256)  # chosen with Load model…
+        self._open_seed_dialog(source, cid)
+        return True
+
+    def _seed_model_dialog(self) -> None:  # pragma: no cover - interactive file dialog
+        """Ranker dock: pick the model of another condition to seed the selected condition."""
+        from pyqtgraph.Qt import QtWidgets
+
+        start = "" if self._project_path is None else str(self._project_path.parent)
+        path, _ = QtWidgets.QFileDialog.getOpenFileName(
+            self._window,
+            "Seed from another condition",
+            start,
+            "Tether model (*.tethermodel);;All files (*)",
+        )
+        if path:
+            self.seed_from_file(path)
+
+    def seed_from_file(self, path: str | Path) -> Any | None:
+        """Show the drift advisory of a seed of the selected condition from ``path`` (#644).
+
+        ``path`` is the model file of another condition that the curator chose: choosing it
+        is the decision to trust that version (ADR-0035). The advisory is computed between
+        the file's condition and the selected molecule's condition
+        ([`seed_advisory`][tether.services.ranking_seed.seed_advisory]) and shown in a
+        [`SeedDialog`][tether.gui.seed_dialog.SeedDialog]; its **Seed** calls
+        [`apply_seed`][]. A file of the selected condition is loaded as **Load model…** loads
+        it. Returns the dialog, or ``None`` with a status message when the seed is not
+        available or the file cannot be read.
+        """
+        from tether.gui.messages import Level
+        from tether.services import RequestRefused
+        from tether.services.ranking_seed import read_seed_source
+
+        cid = self._condition_of_row(self._molecule_list.currentRow())
+        reason = self._model_actions(self._model_sessions.get(cid))["seed"]
+        if cid is None or reason is not None:
+            self._status(f"Seed unavailable: {reason}", Level.WARNING)
+            return None
+        try:
+            source = read_seed_source(path)
+        except RequestRefused as exc:
+            self._status(f"Seed refused: {exc}", Level.WARNING)
+            return None
+        if source.condition_id == cid:
+            self.load_model_file(path)
+            return None
+        self._trusted_models.add(source.sha256)
+        return self._open_seed_dialog(source, cid)
+
+    def _open_seed_dialog(self, source: Any, cid: str) -> Any | None:
+        from tether.gui.seed_dialog import SeedDialog
+        from tether.services.ranking_seed import seed_advisory
+
+        if self._project_path is None:
+            return None
+        advisory = seed_advisory(source.model, self._project_path, cid)
+        self._close_seed_dialog()
+        dialog = SeedDialog(source, advisory, parent=self._window)
+        self._seed_dialog = dialog
+
+        def accepted() -> None:
+            self._seed_dialog = None
+            self.apply_seed(dialog)
+
+        def rejected() -> None:
+            if self._seed_dialog is dialog:
+                self._seed_dialog = None
+            self._status(f"Ranker: seed of condition {cid} cancelled; nothing was written")
+
+        dialog.dialog.accepted.connect(accepted)
+        dialog.dialog.rejected.connect(rejected)
+        dialog.dialog.open()
+        verdict = (
+            "the drift check flagged it"
+            if advisory.report is not None and advisory.report.drifted
+            else "the drift check could not run"
+            if advisory.report is None
+            else "the drift check found no drift"
+        )
+        self._status(
+            f"Ranker: seed of condition {cid} from condition {source.condition_id}: {verdict}"
+        )
+        return dialog
+
+    def apply_seed(self, dialog: Any) -> bool:
+        """Write the seed of ``dialog`` and fit the condition's model on it (#644, PRD §7.5).
+
+        A flagged seed is written only with the dialog's override, and the model records it.
+        The seed labels go to ``/labels`` under the session's lock
+        ([`write_seed_held`][tether.services.ranking_seed.write_seed_held]); then the
+        condition's model is fitted on the ranker's worker, as **Retrain model** fits it, and
+        saved with the seed's record. Refused, with a status message: a read-only project,
+        idealization running, a flagged seed with no override, or nothing to seed. Returns
+        whether the fit started.
+        """
+        from tether.gui.messages import Level
+        from tether.services import CommandFailed, RequestRefused
+        from tether.services.ranking import fit_retrain, read_retrain
+        from tether.services.ranking_seed import write_seed_held
+
+        verb = "Seed"
+        advisory = dialog.advisory
+        cid = advisory.target_condition
+        session = self._model_sessions.get(cid)
+        reason = (
+            "the project has no such condition" if session is None else None
+        ) or self._model_actions(session)["seed"]
+        if reason is not None:
+            self._status(f"{verb} unavailable: {reason}", Level.WARNING)
+            return False
+        writable = self._writable_project(verb)
+        if writable is None:
+            return False
+        project, nonce = writable
+        try:
+            self._guard_session_write(project, nonce)
+            written = write_seed_held(
+                project,
+                dialog.source,
+                cid,
+                advisory,
+                override=dialog.override,
+                **({} if self._curator_name is None else {"by": self._curator_name}),
+            )
+        except RequestRefused as exc:
+            self._status(f"{verb} refused: {exc}", Level.WARNING)
+            return False
+        except CommandFailed as exc:
+            self._status(f"{verb} failed: {exc}", Level.WARNING)
+            return False
+        except Exception as exc:  # noqa: BLE001 - keep the GUI alive; a lost lock refuses
+            self._status(f"{verb} failed: {exc}", Level.WARNING)
+            return False
+        self._pending_seeds[cid] = written.record
+        if self._project_path is not None:
+            self._read_prior_keys(self._project_path)
+        done = (
+            f"{written.n_labels} seed labels of condition {cid} written ({written.n_accept} "
+            f"accept, {written.n_reject} reject) at weight {written.weight:.4g}"
+        )
+        read = read_retrain(session, project, video_id=None, seed=written.record)
+        if read.reason is not None:
+            self._seed_unfitted(f"{done}, and the model was not fitted: {read.reason}")
+            return False
+        started = self._rank_tasks.start(
+            fit_retrain,
+            read,
+            context=("seed", self._presort_token, cid),
+            label="Fitting the seeded model",
+            on_finished=self._on_retrain_finished,
+            cancellable=True,
+            reports_progress=True,
+        )
+        if started is None:
+            self._seed_unfitted(f"{done}, and the model was not fitted: the ranker is busy")
+            return False
+        text = f"{done}. Fitting the model of condition {cid} on them."
+        if self._ranker_panel is not None:
+            self._ranker_panel.set_offer(text)
+        self._status(f"Ranker: {text}")
+        self._show_condition_model(self._molecule_list.currentRow())
+        return True
+
+    def _seed_unfitted(self, text: str) -> None:
+        """Say that the seed labels are written and the model is not fitted yet (#644).
+
+        The labels stay as provisional priors: the next **Retrain model** of this run fits on
+        them and records the seed.
+        """
+        from tether.gui.messages import Level
+
+        text += ". Retrain model fits on them when it can, and records the seed."
+        if self._ranker_panel is not None:
+            self._ranker_panel.set_offer(text)
+        self._status(f"Ranker: {text}", Level.WARNING)
+        self._show_condition_model(self._molecule_list.currentRow())
+
     def _movie_name(self, movie_id: str) -> str:
         """The name of the project movie ``movie_id``; the id when the project has no such row."""
         names = {movie.movie_id: movie.name for movie in self._project_movies}
@@ -3504,6 +3791,8 @@ class TetherShell:
         self._show_reject_reason()
         self._show_tags()
         self._sync_similar_rows()
+        # The seed weight of the model area follows the human labels (#644).
+        self._show_condition_model(self._molecule_list.currentRow())
 
     def _on_molecule_filter_changed(self) -> None:
         """After a new filter: keep a shown selection, and say how many rows it shows."""
@@ -5373,6 +5662,8 @@ class TetherShell:
         self._failure_declined = None
         # The project being replaced keeps the molecule it shows now (#628).
         self._remember_position()
+        if not reusing_session:  # another project, or this one opened anew: as Close project
+            self._pending_seeds = {}
         self._project_path = Path(proj_path)
         self._analysis_section.set_project(self._project_path)
         self._import_page.set_project(self._project_path, self._curation_project)
@@ -6181,6 +6472,7 @@ class TetherShell:
         self._close_manual_factor_dialog()
         self._failure_declined = None
         self._project_path = None
+        self._pending_seeds = {}
         self._analysis_section.set_project(None)
         self._import_page.set_project(None, None)
         self._readiness = None
@@ -9397,6 +9689,7 @@ class TetherShell:
         if self._threshold_dialog is not None:
             self._threshold_dialog.dialog.close()
             self._threshold_dialog = None
+        self._close_seed_dialog()
         # The correction summary is its own top-level window: it would outlive the shell.
         if self._correction_summary is not None:
             self._correction_summary.close()

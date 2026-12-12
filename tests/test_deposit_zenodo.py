@@ -22,7 +22,7 @@ from pathlib import Path
 
 import pytest
 
-from tether.deposit import zenodo
+from tether.deposit import token_store, zenodo
 from tether.deposit.zenodo import (
     TOKEN_VARIABLE,
     USER_AGENT,
@@ -164,6 +164,12 @@ def _no_network(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(socket, "create_connection", refuse)
     monkeypatch.setattr(socket.socket, "connect", refuse)
+
+
+@pytest.fixture(autouse=True)
+def _no_credential_store(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No test reaches the credential store of the computer that runs it (#954)."""
+    monkeypatch.setattr(token_store, "_STORES", ())
 
 
 @pytest.fixture
@@ -664,15 +670,16 @@ def test_the_recordings_hold_no_token() -> None:
     assert _TOKEN not in text
 
 
-def test_the_token_comes_from_its_variable_only(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_token_comes_from_its_variable_or_the_store(monkeypatch: pytest.MonkeyPatch) -> None:
+    """With no credential store (as on a CI machine), the variable is the only source."""
     monkeypatch.delenv(TOKEN_VARIABLE, raising=False)
     with pytest.raises(TokenMissing, match=TOKEN_VARIABLE):
         ZenodoClient("sandbox", opener=object())
     monkeypatch.setenv(TOKEN_VARIABLE, "  ")
     with pytest.raises(TokenMissing, match=TOKEN_VARIABLE):
-        zenodo.read_token()
+        token_store.read_token("sandbox")
     monkeypatch.setenv(TOKEN_VARIABLE, _TOKEN)
-    assert zenodo.read_token() == _TOKEN
+    assert token_store.read_token("sandbox") == _TOKEN
     with pytest.raises(ValueError, match="site must be one of"):
         ZenodoClient("zenodo.org", opener=object())
 

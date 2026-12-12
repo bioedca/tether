@@ -89,6 +89,8 @@ It needs no write access to `bioedca/tether`.
 
 ::: tether.gui.sections
 
+::: tether.gui.seed_dialog
+
 ::: tether.gui.similar_panel
 
 ::: tether.gui.shell

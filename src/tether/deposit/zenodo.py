@@ -22,10 +22,11 @@ or the production site ([`SITES`][]).
   file. It then reads the record again and raises [`NotPublished`][] if it is not
   published. A retry, a reconnection and a cancel never publish and never delete a draft.
 
-**The token.** The client reads the personal access token from the variable
-[`TOKEN_VARIABLE`][] only. It sends the token in the ``Authorization`` header, only to the
-host of the selected site, and it follows no redirect. No log line, error text, report or
-returned value holds it.
+**The token.** The client reads the personal access token of its site through
+[`read_token`][tether.deposit.token_store.read_token]: the variable [`TOKEN_VARIABLE`][]
+when it is set, else the credential store of the operating system (#954). It sends the
+token in the ``Authorization`` header, only to the host of the selected site, and it
+follows no redirect. No log line, error text, report or returned value holds it.
 
 The module imports no Qt module and no package outside the standard library.
 """
@@ -68,13 +69,13 @@ __all__ = [
     "RemoteFile",
     "TokenMissing",
     "ZenodoClient",
-    "read_token",
 ]
 
 #: The base URL of each Zenodo site. The sandbox gives test DOIs (prefix 10.5072) and can be
 #: cleaned at any time; it needs its own account and token.
 SITES = {"sandbox": "https://sandbox.zenodo.org", "production": "https://zenodo.org"}
-#: The one variable that the client reads the token from.
+#: The variable that holds the token. When it is set, it is used in place of the credential
+#: store, for either site.
 TOKEN_VARIABLE = "ZENODO_TOKEN"
 #: The version of the deposit API that the client uses, as Zenodo documents it.
 API_VERSION = "1.0"
@@ -109,7 +110,7 @@ class DepositError(RuntimeError):
 
 
 class TokenMissing(DepositError):  # noqa: N818 - the name says what is wrong
-    """The variable [`TOKEN_VARIABLE`][] is not set or does not hold a usable token."""
+    """No usable token: neither the variable nor the credential store gives one."""
 
 
 class NotPublished(DepositError):  # noqa: N818 - the name says what is wrong
@@ -144,32 +145,6 @@ class _Token:
         return "<Zenodo token>"
 
     __str__ = __repr__
-
-
-def read_token() -> str:
-    """Return the token in [`TOKEN_VARIABLE`][].
-
-    Raises
-    ------
-    TokenMissing
-        If the variable is not set or is empty, or if it holds a character that a token
-        does not hold: a space, a line break, a control character or a character that is
-        not ASCII. Such a character can make the HTTP library put the whole header, with
-        the token, in its error. The message names the variable and never holds the value.
-    """
-    value = os.environ.get(TOKEN_VARIABLE, "").strip()
-    if not value:
-        raise TokenMissing(
-            f"No Zenodo token: set the variable {TOKEN_VARIABLE} to a personal access token "
-            "of your Zenodo account, with the scopes deposit:write and deposit:actions."
-        )
-    if not all("!" <= char <= "~" for char in value):
-        raise TokenMissing(
-            f"The variable {TOKEN_VARIABLE} holds a character that a Zenodo token does not "
-            "hold (a space, a line break, a control character or a character that is not "
-            "ASCII). Copy the token again and set the variable to the token only."
-        )
-    return value
 
 
 @dataclass(frozen=True)
@@ -322,17 +297,21 @@ def _package_files(package: Path) -> list[_Local]:
 class ZenodoClient:
     """A client of the Zenodo deposit API for one site.
 
-    ``site`` is ``"sandbox"`` or ``"production"``. The token is read from
-    [`TOKEN_VARIABLE`][] when the client is made. ``attempts`` is how many times one request
-    is sent when the network fails or Zenodo answers with a transient code (408, 429 or 5xx);
-    ``sleep`` waits between them (the ``Retry-After`` of the answer, or 1, 2, 4 ... seconds).
+    ``site`` is ``"sandbox"`` or ``"production"``. The token of the site is read through
+    [`read_token`][tether.deposit.token_store.read_token] when the client is made.
+    ``attempts`` is how many times one request is sent when the network fails or Zenodo
+    answers with a transient code (408, 429 or 5xx); ``sleep`` waits between them (the
+    ``Retry-After`` of the answer, or 1, 2, 4 ... seconds).
     ``opener`` is for tests: an object with ``open(request, timeout)`` as
     ``urllib.request.OpenerDirector`` has.
 
     Raises
     ------
     TokenMissing
-        If [`TOKEN_VARIABLE`][] is not set or does not hold a usable token.
+        If neither [`TOKEN_VARIABLE`][] nor the credential store gives a usable token.
+    CredentialStoreError
+        If the variable is not set and the credential store refused to give the token
+        ([`CredentialStoreError`][tether.deposit.token_store.CredentialStoreError]).
     ValueError
         If ``site`` is not a key of [`SITES`][].
     """
@@ -353,7 +332,10 @@ class ZenodoClient:
         self.site = site
         self.base = SITES[site]
         self._host = urllib.parse.urlsplit(self.base).hostname
-        self._token = _Token(read_token())
+        # Imported here: the token store imports this module for SITES and the errors.
+        from tether.deposit.token_store import read_token  # noqa: PLC0415
+
+        self._token = _Token(read_token(site))
         self._timeout = timeout
         self._attempts = attempts
         self._opener = opener if opener is not None else _default_opener()

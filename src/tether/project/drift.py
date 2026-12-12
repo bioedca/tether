@@ -13,9 +13,9 @@ Read-only over the M0-frozen ``/features`` + ``/molecules``: no group, dataset, 
 change (``schema-guard`` holds), and nothing is persisted or mutated.
 
 Cross-file seeding. Comparing conditions that live in **different** ``.tether`` files (seeding from
-another experiment) is the seeding PR's job; it composes the same primitives — call
-[`condition_feature_matrices`][] on each file and pass the two matrices to
-[`tether.ml.drift.condition_drift`][] (which is store- and file-agnostic).
+another experiment) is [`cross_project_drift`][]: it reads the source condition's rows from each
+of its projects, the target condition's from the open project, and passes the two matrices to
+[`tether.ml.drift.condition_drift`][] (which is store- and file-agnostic; #644).
 """
 
 from __future__ import annotations
@@ -28,6 +28,7 @@ import numpy as np
 from tether.ml.drift import DEFAULT_DRIFT_ALPHA, condition_drift
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
     from os import PathLike
 
     from tether.ml.drift import DriftReport
@@ -36,7 +37,7 @@ if TYPE_CHECKING:
 
     ProjectRef = Project | str | PathLike[str]
 
-__all__ = ["condition_feature_matrices", "cross_condition_drift"]
+__all__ = ["condition_feature_matrices", "cross_condition_drift", "cross_project_drift"]
 
 
 def _project_path(project: ProjectRef) -> Path:
@@ -159,3 +160,57 @@ def cross_condition_drift(
     src = stored.matrix[groups[source_condition]]
     tgt = stored.matrix[groups[target_condition]]
     return condition_drift(src, tgt, stored.feature_names, alpha=alpha)
+
+
+def cross_project_drift(
+    source_projects: Sequence[ProjectRef],
+    source_condition: str,
+    target_project: ProjectRef,
+    target_condition: str,
+    *,
+    alpha: float = DEFAULT_DRIFT_ALPHA,
+) -> DriftReport:
+    """Advisory drift between a condition in some projects and a condition in another (#644).
+
+    The cross-file form of [`cross_condition_drift`][], for a seed from a model of another
+    experiment: the source sample is every featured molecule of ``source_condition`` in each
+    of ``source_projects`` (the projects a model records), stacked in their order; the target
+    sample is every featured molecule of ``target_condition`` in ``target_project``. One read
+    of each file, read-only; the two matrices go to [`tether.ml.drift.condition_drift`][].
+
+    Raises
+    ------
+    KeyError
+        A project has no ``/features/table``, or neither sample has a featured molecule of its
+        condition.
+    ValueError
+        ``source_projects`` is empty, two projects store different feature columns, a store is
+        inconsistent, or drift is undefined (propagated from
+        [`tether.ml.drift.condition_drift`][]).
+    """
+    if not source_projects:
+        raise ValueError("a cross-project drift needs at least one source project")
+    stored, groups = _grouped(target_project)
+    if target_condition not in groups:
+        raise KeyError(
+            f"condition {target_condition!r} has no featured molecules in "
+            f"{_project_path(target_project).name}"
+        )
+    target = stored.matrix[groups[target_condition]]
+    parts: list[np.ndarray] = []
+    for project in source_projects:
+        src_stored, src_groups = _grouped(project)
+        if tuple(src_stored.feature_names) != tuple(stored.feature_names):
+            raise ValueError(
+                f"{_project_path(project).name} stores the feature columns "
+                f"{tuple(src_stored.feature_names)}, and {_project_path(target_project).name} "
+                f"stores {tuple(stored.feature_names)}; recompute the features of both"
+            )
+        if source_condition in src_groups:
+            parts.append(src_stored.matrix[src_groups[source_condition]])
+    if not parts:
+        raise KeyError(
+            f"condition {source_condition!r} has no featured molecules in the source projects"
+        )
+    source = np.vstack(parts)
+    return condition_drift(source, target, stored.feature_names, alpha=alpha)
