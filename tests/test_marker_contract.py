@@ -187,13 +187,21 @@ def _mark_aliases(tree: ast.AST) -> tuple[set[str], set[str]]:
     are all real ways to apply a marker, and a detector that knew only ``pytest.mark.<x>`` let
     ``@mark.sidecar`` escape both the contract and the job (#750, finding DCS-F3).
     """
+    return _mark_aliases_among(list(ast.walk(tree)))
+
+
+def _mark_aliases_among(nodes: list[ast.AST]) -> tuple[set[str], set[str]]:
+    """:func:`_mark_aliases` over the nodes of one ``ast.walk``, in its order.
+
+    A caller that needs the nodes anyway walks the tree once instead of three times (#1906).
+    """
     modules, marks = {"pytest"}, set()
-    for node in ast.walk(tree):
+    for node in nodes:
         if isinstance(node, ast.Import):
             modules |= {a.asname for a in node.names if a.name == "pytest" and a.asname}
         elif isinstance(node, ast.ImportFrom) and node.module == "pytest" and not node.level:
             marks |= {a.asname or a.name for a in node.names if a.name == "mark"}
-    for node in ast.walk(tree):
+    for node in nodes:
         if isinstance(node, ast.Assign) and _is_mark_namespace(node.value, modules, set()):
             marks |= {target.id for target in node.targets if isinstance(target, ast.Name)}
     return modules, marks
@@ -233,11 +241,11 @@ def _applied_markers(source: str) -> frozenset[str]:
     text gives: an edited file is a new key, never a stale hit. The set holds exactly the
     attribute names :func:`_applies_marker` matches, so ``marker in`` it is the same verdict.
     """
-    tree = ast.parse(source)
-    modules, marks = _mark_aliases(tree)
+    nodes = list(ast.walk(ast.parse(source)))
+    modules, marks = _mark_aliases_among(nodes)
     return frozenset(
         sub.attr
-        for sub in ast.walk(tree)
+        for sub in nodes
         if isinstance(sub, ast.Attribute) and _is_mark_namespace(sub.value, modules, marks)
     )
 
