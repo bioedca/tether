@@ -159,7 +159,7 @@ def test_a_project_never_closed_here_opens_at_its_first_molecule(launch, tmp_pat
 def test_the_layout_is_restored_and_reset_layout_returns_the_default(
     launch, prefs, tmp_path
 ) -> None:
-    from pyqtgraph.Qt import QtCore
+    from pyqtgraph.Qt import QtCore, QtWidgets
 
     from tether.gui import preferences
 
@@ -172,7 +172,17 @@ def test_the_layout_is_restored_and_reset_layout_returns_the_default(
     default_size = first.window.size()
     assert first.window.dockWidgetArea(first.browser_dock) == left
     first.window.addDockWidget(right, first.browser_dock)
-    first.window.resize(default_size.width() + 120, default_size.height() + 80)
+    # restoreGeometry shrinks a window that does not fit the screen with its frame, its
+    # title bar and 2 px, so the new size must fit. The offscreen screen of CI is 800 px.
+    title = first.window.style().pixelMetric(
+        QtWidgets.QStyle.PixelMetric.PM_TitleBarHeight, None, first.window
+    )
+    frame = first.window.frameGeometry().size() - first.window.size()
+    room = first.window.screen().availableGeometry().size() - frame - QtCore.QSize(3, 3 + title)
+    width = min(default_size.width() + 120, room.width())
+    height = min(default_size.height() + 80, room.height())
+    assert width > default_size.width() and height > default_size.height()
+    first.window.resize(width, height)
     wanted = first.window.size()
     first.close()
 

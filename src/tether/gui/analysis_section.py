@@ -234,6 +234,8 @@ class AnalysisSection:
         self._corrected_refusal: str | None = _UNREAD_STATE_TEXT
         self._efficiency_callbacks: list[Callable[[str], object]] = []
         self._efficiency_gate: Any | None = None
+        # The Curate section's Exclude rejected toggle turned off (#643): draw rejected too.
+        self._include_rejected = False
 
         self._widget = QtWidgets.QWidget()
         self._widget.setObjectName("analysis-section")
@@ -602,6 +604,23 @@ class AnalysisSection:
         self._sync_efficiency_box()
         self.refresh(announce=False)
 
+    @property
+    def include_rejected(self) -> bool:
+        """Whether the plot draws the molecules that curation rejected too (#643)."""
+        return self._include_rejected
+
+    def set_include_rejected(self, include: bool) -> None:
+        """Draw the rejected molecules too, or leave them out, and draw again (#643).
+
+        The shell's **Exclude rejected** box calls it with the opposite of its state. Off
+        (``False``) is the default of every population function (PRD §7.5).
+        """
+        include = bool(include)
+        if include == self._include_rejected:
+            return
+        self._include_rejected = include
+        self.refresh(announce=False)
+
     def set_corrected_refusal(self, refusal: str | None) -> None:
         """Say whether the correction state allows the corrected view (#362).
 
@@ -886,6 +905,7 @@ class AnalysisSection:
                 states=states,
                 frame_times=self._read_frame_times() if spec.time_keyword else None,
                 efficiency=self.efficiency,
+                include_rejected=self._include_rejected,
             )
         except Exception as exc:  # noqa: BLE001 - keep the GUI alive, show the cause
             outcome = PlotOutcome(spec.id, missing=f"{spec.title} cannot be drawn: {exc}")

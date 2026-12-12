@@ -107,6 +107,8 @@ It needs no write access to `bioedca/tether`.
 
 ::: tether.gui.theme
 
+::: tether.gui.threshold_reject
+
 ::: tether.gui.trace_dock
 
 ::: tether.gui.undo
