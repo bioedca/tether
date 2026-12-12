@@ -103,6 +103,7 @@ class CurationAction(StrEnum):
     PREV = "prev"  # inherited: Left / Up
     NEXT_UNDECIDED = "next_undecided"  # Tether-only: U — the next undecided molecule (#630)
     FIND_SIMILAR = "find_similar"  # Tether-only: F — the traces like the selected one (#641)
+    NEXT_RECOMMENDED = "next_recommended"  # Tether-only: N — the next badged trace (#642)
     ASSIGN_CATEGORY = "assign_category"  # inherited: 1-9 (arg = integer class)
     CLEAR_CATEGORY = "clear_category"  # inherited: 0 -> uncategorized
     WINDOW_START_DEC = "window_start_dec"  # inherited: - (pre_list)
@@ -174,6 +175,7 @@ _ACTION_TEXT: dict[CurationAction, str] = {
     CurationAction.PREV: "Previous trace",
     CurationAction.NEXT_UNDECIDED: "Next undecided trace",
     CurationAction.FIND_SIMILAR: "Find similar traces",
+    CurationAction.NEXT_RECOMMENDED: "Go to recommended trace",
     CurationAction.CLEAR_CATEGORY: "Clear category (uncategorized)",
     CurationAction.WINDOW_START_DEC: "Analysis-window start −1",
     CurationAction.WINDOW_START_INC: "Analysis-window start +1",
@@ -218,6 +220,7 @@ class CurationHandlers:
     unreject: Callable[[], Any] | None = None
     next_undecided: Callable[[], Any] | None = None
     find_similar: Callable[[], Any] | None = None
+    next_recommended: Callable[[], Any] | None = None
 
 
 class CurationController:
@@ -270,6 +273,8 @@ class CurationController:
             _call(h.next_undecided)
         elif a is CurationAction.FIND_SIMILAR:
             _call(h.find_similar)
+        elif a is CurationAction.NEXT_RECOMMENDED:
+            _call(h.next_recommended)
         elif a is CurationAction.ASSIGN_CATEGORY:
             _call(h.assign_category, command.arg)
         elif a is CurationAction.CLEAR_CATEGORY:
@@ -461,6 +466,8 @@ class Keymap:
         bind(k.Key_U, Command(CurationAction.NEXT_UNDECIDED))
         # The molecules most like the selected one, in a list of their own (#641).
         bind(k.Key_F, Command(CurationAction.FIND_SIMILAR))
+        # The next trace with the active-learning "recommended next" badge (#642).
+        bind(k.Key_N, Command(CurationAction.NEXT_RECOMMENDED))
 
         # Inherited categories: 1-9 assign classes 1-9; 0 clears to uncategorized.
         for slot, key in enumerate(

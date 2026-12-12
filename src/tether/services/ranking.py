@@ -26,6 +26,11 @@ after the scored rows of its movie, in file order.
 [`FEATURE_DISPLAY`][] names each feature and its unit, from the ``/features/table`` reference
 (``docs/reference/tether-format.md``).
 
+[`recommended_rows`][] gives the "recommended next" badges of one movie (#642, PRD §7.5):
+its undecided rows that the active-learning loop
+([`recommend_batch`][tether.ml.active.recommend_batch]) would have a curator label first. It
+reads the scores the pre-sort already holds, so it opens no file, and it never reorders.
+
 [`similar_traces`][] is the read behind "Find similar" (#641, PRD §7.5 "find traces like
 these"): the molecules nearest one molecule in feature space, inside its movie or its
 condition. It writes nothing either.
@@ -101,6 +106,7 @@ __all__ = [
     "open_model_sessions",
     "presorted_rows",
     "read_presort",
+    "recommended_rows",
     "read_retrain",
     "remember_model",
     "save_retrain",
@@ -352,6 +358,39 @@ def feature_values(names: Iterable[str], vector: Sequence[float]) -> tuple[Featu
         label, unit = FEATURE_DISPLAY.get(name, (name, ""))
         out.append(FeatureValue(name=name, label=label, unit=unit, value=float(value)))
     return tuple(out)
+
+
+def recommended_rows(
+    read: PresortRead,
+    score_by_row: Mapping[int, float],
+    rows: Iterable[int],
+    decided: Iterable[int],
+    *,
+    count: int | None = None,
+) -> tuple[int, ...]:
+    """Return the ``/molecules`` rows of a movie to badge "recommended next"; opens no file.
+
+    ``rows`` are the movie's ``/molecules`` rows and ``decided`` those a curator has accepted
+    or rejected. The result is the rows of
+    [`recommend_batch`][tether.ml.active.recommend_batch] over the ``molecule_id`` and the
+    ``score_by_row`` score of each of ``rows``, most informative first. A row with no score
+    is never badged, and ``count`` is
+    [`DEFAULT_RECOMMEND_COUNT`][tether.ml.active.DEFAULT_RECOMMEND_COUNT] unless given.
+    """
+    from tether.ml.active import recommend_batch  # noqa: PLC0415
+
+    id_of_row = {row: mid for mid, row in read.row_of_id.items()}
+    own = [r for r in dict.fromkeys(rows) if r in id_of_row]
+    if not own:
+        return ()
+    done = set(decided)
+    badges = recommend_batch(
+        [id_of_row[r] for r in own],
+        [score_by_row.get(r, math.nan) for r in own],
+        curated=[r in done for r in own],
+        count=count,
+    )
+    return tuple(read.row_of_id[b.molecule_id] for b in badges)
 
 
 # --- the condition's model: load, retrain, save (#640) --------------------------------------
