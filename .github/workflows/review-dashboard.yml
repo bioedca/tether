@@ -26,12 +26,16 @@
 # the pull request's merge commit, which is pull-request code). A submitted review shows on the
 # next comment or scheduled run.
 #
-# Bursts coalesce: the job's concurrency group holds one running and one waiting run, a newer event
-# replaces the waiting one, and a run started by an event first waits until 10 minutes have passed
-# since the last rewrite (review_dashboard.py, MIN_INTERVAL). So the issue is rewritten at most
-# once every 10 minutes from events, inside GITHUB_TOKEN's shared hourly budget, and the last event
-# of a burst is still shown. A run whose write fails holds the group for the interval before it
-# fails, so the next one waits as it would have after a write.
+# Bursts coalesce, and no runner sleeps for it (#1910). A run started by an event reads nothing until
+# 10 minutes have passed since the last rewrite (review_dashboard.py, MIN_INTERVAL), and any run
+# waits as long after a failed write. Inside the interval the review-dashboard job ends at once
+# and hands off to review-dashboard-wait, which names the environment review-dashboard-interval:
+# its wait timer, which the maintainer set (docs/agents/sprints.md), is held by GitHub with no
+# runner. Then review-dashboard-later rewrites, unless a rewrite landed after the hand-off, whose
+# reads already came after the event. Both jobs share one concurrency group that queues every run (queue: max),
+# so no run is replaced and the last event of a burst is still shown. So the issue is rewritten at
+# most once every 10 minutes from events, inside GITHUB_TOKEN's shared hourly budget. A failed
+# write saves its time to the Actions cache, which the next run restores before it decides.
 name: review-dashboard
 
 on:
@@ -62,20 +66,94 @@ jobs:
       (github.event.workflow_run.conclusion != 'skipped' &&
       needs.queue-moved.outputs.moved != 'false')) }}
     concurrency:
-      # Two runs would both open the issue when none exists yet. Never cancel a write mid-way. On
-      # the job, not the workflow, so a skipped run never replaces a waiting one.
+      # Two runs would both open the issue when none exists yet. Never cancel a write mid-way, and
+      # never replace a queued run: each one decides for its own event. On the job, not the
+      # workflow, so a skipped run never joins the queue.
       group: review-dashboard
       cancel-in-progress: false
+      queue: max
     runs-on: ubuntu-latest
-    # Up to 10 minutes of waiting for the interval, then the reads, then after a failed write 10
-    # minutes holding the group.
-    timeout-minutes: 40
+    # The reads alone: inside the interval this job hands off at once and sleeps nothing.
+    timeout-minutes: 25
     # Least privilege, stated per scope:
     #   contents: read        fetch the queue refs (review-queue/*, review-slot/*) and read the
     #                         merge queue's (merge-queue/*); nothing pushes
     #   issues: write         open, rewrite and pin the dashboard issue; read the charters
     #   pull-requests: read   the open pull requests and their bodies
     #   checks: read          each open head's CodeRabbit check run
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: read
+      checks: read
+    outputs:
+      deferred: ${{ steps.rewrite.outputs.deferred }}
+      seen: ${{ steps.rewrite.outputs.seen }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Restore the time of the last failed write
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: review-dashboard-state
+          key: review-dashboard-failed-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: review-dashboard-failed-
+
+      - name: Rewrite the dashboard, or hand off inside the interval
+        id: rewrite
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CODERABBIT_API_KEY: ${{ secrets.CODERABBIT_API_KEY }}
+          # The maintainer's Greptile budget (#1800). Mapped even when unset, as empty, so the
+          # dashboard copies "none" and greptile_usage.py never asks the variables API from here.
+          TETHER_GREPTILE_BUDGET: ${{ vars.GREPTILE_BUDGET }}
+          TETHER_GREPTILE_BUDGET_SINCE: ${{ vars.GREPTILE_BUDGET_SINCE }}
+          TETHER_DASHBOARD_FAILED: review-dashboard-state/failed-at
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: python .agents/bin/review_dashboard.py
+
+      - name: Save the time of this failed write
+        if: ${{ failure() && steps.rewrite.outcome == 'failure' && hashFiles('review-dashboard-state/failed-at') != '' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: review-dashboard-state
+          key: review-dashboard-failed-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
+
+  review-dashboard-wait:
+    name: review-dashboard-wait
+    needs: review-dashboard
+    # Only a run that handed off inside the interval.
+    if: ${{ needs.review-dashboard.outputs.deferred == 'true' }}
+    # The wait timer holds this job, with no runner, for the interval (#1910). It is outside the
+    # group, so a run waiting out its timer never holds up the runs queued behind it. Nothing is
+    # deployed and the environment holds no secret, so no deployment record is made.
+    environment:
+      name: review-dashboard-interval
+      deployment: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions: {}
+    steps:
+      - name: The interval has passed
+        run: echo "the wait timer of review-dashboard-interval has run out"
+
+  review-dashboard-later:
+    name: review-dashboard-later
+    needs: [review-dashboard, review-dashboard-wait]
+    concurrency:
+      group: review-dashboard
+      cancel-in-progress: false
+      queue: max
+    runs-on: ubuntu-latest
+    # The reads, and, where the timer is shorter than what is left or not set, the rest of the
+    # interval slept as before #1910.
+    timeout-minutes: 40
     permissions:
       contents: read
       issues: write
@@ -90,16 +168,31 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Rewrite the dashboard
+      - name: Restore the time of the last failed write
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: review-dashboard-state
+          key: review-dashboard-failed-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: review-dashboard-failed-
+
+      - name: Rewrite the dashboard unless a rewrite landed since the hand-off
+        id: rewrite
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           CODERABBIT_API_KEY: ${{ secrets.CODERABBIT_API_KEY }}
-          # The maintainer's Greptile budget (#1800). Mapped even when unset, as empty, so the
-          # dashboard copies "none" and greptile_usage.py never asks the variables API from here.
           TETHER_GREPTILE_BUDGET: ${{ vars.GREPTILE_BUDGET }}
           TETHER_GREPTILE_BUDGET_SINCE: ${{ vars.GREPTILE_BUDGET_SINCE }}
+          TETHER_DASHBOARD_FAILED: review-dashboard-state/failed-at
+          TETHER_DASHBOARD_SEEN: ${{ needs.review-dashboard.outputs.seen }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: python .agents/bin/review_dashboard.py
+        run: python .agents/bin/review_dashboard.py --after-wait
+
+      - name: Save the time of this failed write
+        if: ${{ failure() && steps.rewrite.outcome == 'failure' && hashFiles('review-dashboard-state/failed-at') != '' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: review-dashboard-state
+          key: review-dashboard-failed-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
 
   queue-moved:
     name: queue-moved
@@ -134,9 +227,9 @@ jobs:
 
   report:
     # A failed scheduled run opens or updates one issue, and the next pass says so (#697). The
-    # called workflow decides the event (never a pull request). It watches both jobs; a job that
+    # called workflow decides the event (never a pull request). It watches every job; a job that
     # hit its own timeout reports `cancelled` (#759).
-    needs: [review-dashboard, queue-moved]
+    needs: [review-dashboard, review-dashboard-wait, review-dashboard-later, queue-moved]
     if: ${{ !cancelled() }}
     permissions:
       actions: read

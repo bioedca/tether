@@ -359,15 +359,50 @@ def test_the_workflow_runs_on_state_changes_with_the_schedule_kept() -> None:
         "checks": "read",
     }
     assert "github.event.issue.pull_request" in job["if"]
-    assert job["concurrency"] == {"group": "review-dashboard", "cancel-in-progress": False}
-    assert "concurrency" not in workflow, "a skipped run must not replace a waiting one"
-    (checkout,) = [s for s in job["steps"] if str(s.get("uses", "")).startswith("actions/checkout")]
-    assert checkout["with"] == {"persist-credentials": False}, "main's code, never a PR ref"
-    (step,) = [s for s in job["steps"] if s.get("run")]
-    assert step["run"] == "python .agents/bin/review_dashboard.py"
-    assert step["env"]["CODERABBIT_API_KEY"] == "${{ secrets.CODERABBIT_API_KEY }}"
-    # The wait, the reads, and after a failed write the hold.
-    assert job["timeout-minutes"] * 60 > 2 * dash.MIN_INTERVAL.total_seconds() + 15 * 60
+    assert "concurrency" not in workflow, "a skipped run must not join the queue"
+    wait = workflow["jobs"]["review-dashboard-wait"]
+    assert wait["needs"] == "review-dashboard"
+    assert wait["if"] == "${{ needs.review-dashboard.outputs.deferred == 'true' }}"
+    # GitHub holds the wait timer with no runner, and nothing is deployed (#1910). Outside the
+    # group, so a run waiting out its timer holds up no run queued behind it.
+    assert wait["environment"] == {"name": "review-dashboard-interval", "deployment": False}
+    assert "concurrency" not in wait and wait["permissions"] == {}
+    assert wait["timeout-minutes"] <= 3
+    later = workflow["jobs"]["review-dashboard-later"]
+    assert later["permissions"] == job["permissions"]
+    assert later["needs"] == ["review-dashboard", "review-dashboard-wait"]
+    assert "environment" not in later and "if" not in later
+    for each, command in ((job, ""), (later, " --after-wait")):
+        # One group for every write, and no queued run is ever replaced: each decides for itself.
+        assert each["concurrency"] == {
+            "group": "review-dashboard",
+            "cancel-in-progress": False,
+            "queue": "max",
+        }
+        steps = each["steps"]
+        (checkout,) = [s for s in steps if str(s.get("uses", "")).startswith("actions/checkout")]
+        assert checkout["with"] == {"persist-credentials": False}, "main's code, never a PR ref"
+        (step,) = [s for s in steps if s.get("run")]
+        assert step["run"] == f"python .agents/bin/review_dashboard.py{command}"
+        assert step["env"]["CODERABBIT_API_KEY"] == "${{ secrets.CODERABBIT_API_KEY }}"
+        assert step["env"][dash.FAILED_ENV] == "review-dashboard-state/failed-at"
+        cached = [s for s in steps if str(s.get("uses", "")).startswith("actions/cache/")]
+        restore, save = cached
+        assert steps.index(restore) < steps.index(step) < steps.index(save)
+        assert restore["with"]["restore-keys"] == "review-dashboard-failed-"
+        assert save["with"]["key"].startswith("review-dashboard-failed-")
+        assert restore["with"]["path"] == save["with"]["path"] == "review-dashboard-state"
+        assert "failure()" in save["if"] and "steps.rewrite.outcome == 'failure'" in save["if"]
+    assert later["steps"][-2]["env"][dash.SEEN_ENV] == "${{ needs.review-dashboard.outputs.seen }}"
+    assert job["outputs"] == {
+        "deferred": "${{ steps.rewrite.outputs.deferred }}",
+        "seen": "${{ steps.rewrite.outputs.seen }}",
+    }
+    # The first job only reads (`cr_next_free.py` may take 15 minutes); the second may still sleep
+    # out the interval where the timer did not cover it.
+    assert job["timeout-minutes"] * 60 > 15 * 60
+    assert later["timeout-minutes"] * 60 > dash.MIN_INTERVAL.total_seconds() + 15 * 60
+    assert set(workflow["jobs"]["report"]["needs"]) == set(workflow["jobs"]) - {"report"}
 
 
 def _evaluator():
@@ -480,28 +515,212 @@ def test_an_unknown_write_time_waits_the_whole_interval(monkeypatch: pytest.Monk
     assert dash.fresh(stale) is current
 
 
-def test_a_waiting_run_sleeps_then_reads_the_issue_again(monkeypatch: pytest.MonkeyPatch) -> None:
+def _never(*args, **kwargs):
+    raise AssertionError("nothing may be read, slept or written here")
+
+
+def _outputs(path: Path) -> dict[str, str]:
+    lines = path.read_text("utf-8").splitlines() if path.exists() else []
+    return dict(line.split("=", 1) for line in lines)
+
+
+def test_a_run_inside_the_interval_hands_off_without_sleeping_or_reading(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     monkeypatch.setenv("GITHUB_EVENT_NAME", "issue_comment")
+    monkeypatch.setenv("GITHUB_OUTPUT", str(tmp_path / "out"))
     recent = datetime.now(UTC).replace(microsecond=0) - timedelta(minutes=4)
     body = dash.render(_inputs(now=recent))
-    found, slept, written = [], [], []
-    monkeypatch.setattr(dash, "find_issue", lambda: found.append(1) or {"number": 4, "body": body})
-    refreshed: list[tuple] = []
     current = {"number": 4, "body": body, "updated_at": f"{recent:%Y-%m-%dT%H:%M:%SZ}"}
+    refreshed: list[tuple] = []
+    monkeypatch.setattr(dash, "find_issue", lambda: {"number": 4, "body": body})
     monkeypatch.setattr(dash, "gh", lambda *a, **k: refreshed.append(a) or current)
-    monkeypatch.setattr(dash.time, "sleep", slept.append)
+    for name in ("read_queue_state", "read_queue", "read_charters", "read_greptile"):
+        monkeypatch.setattr(dash, name, _never)
+    monkeypatch.setattr(dash, "publish", _never)
+    monkeypatch.setattr(dash.time, "sleep", _never)
+    assert dash.main([]) == 0
+    assert refreshed == [("repos/bioedca/tether/issues/4",)], "read once by REST, not search"
+    assert _outputs(tmp_path / "out") == {
+        "deferred": "true",
+        "seen": f"{recent:%Y-%m-%dT%H:%M:%SZ}",
+    }
+
+
+def _after_wait(
+    monkeypatch: pytest.MonkeyPatch, current: dict, seen: str, slept: list[float]
+) -> list[str]:
+    written: list[str] = []
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "workflow_run")
+    monkeypatch.setenv(dash.SEEN_ENV, seen)
+    monkeypatch.setattr(dash, "find_issue", lambda: current)
+    monkeypatch.setattr(dash, "gh", lambda *a, **k: current)
     monkeypatch.setattr(dash, "read_queue_state", lambda: None)
     monkeypatch.setattr(dash, "read_queue", lambda: {"lines": []})
     monkeypatch.setattr(dash, "read_charters", lambda: {"charters": []})
-    monkeypatch.setattr(dash, "read_greptile", lambda previous, now: {"carried": previous})
+    monkeypatch.setattr(dash, "read_greptile", lambda previous, now: {"unreadable": "x"})
     monkeypatch.setattr(dash, "read_credits", lambda key: {"unreadable": "x"})
     monkeypatch.setattr(dash, "publish", lambda issue, text: written.append(text) or "rewrote #4")
-    assert dash.main([]) == 0
-    assert len(found) == 2 and len(slept) == 1
-    assert refreshed == [("repos/bioedca/tether/issues/4",)], "read once by REST, not search"
+    monkeypatch.setattr(dash.time, "sleep", slept.append)
+    assert dash.main(["--after-wait"]) == 0
+    return written
+
+
+def test_after_the_wait_timer_a_run_rewrites_unless_a_rewrite_landed_since_the_hand_off(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    now = datetime.now(UTC).replace(microsecond=0)
+    old = now - dash.MIN_INTERVAL - timedelta(minutes=1)
+    seen = f"{old:%Y-%m-%dT%H:%M:%SZ}"
+    unchanged = {"number": 4, "body": dash.render(_inputs(now=old)), "updated_at": seen}
+    slept: list[float] = []
+    # The timer covered the interval and nothing landed since the hand-off: it rewrites at once.
+    written = _after_wait(monkeypatch, unchanged, seen, slept)
+    assert len(written) == 1 and slept == []
+    # A rewrite landed after the hand-off: its reads came after the event, so nothing is read.
+    newer = now - timedelta(minutes=2)
+    landed = {
+        "number": 4,
+        "body": dash.render(_inputs(now=newer)),
+        "updated_at": f"{newer:%Y-%m-%dT%H:%M:%SZ}",
+    }
+    for name in ("read_queue_state", "read_queue", "read_charters", "read_greptile"):
+        monkeypatch.setattr(dash, name, _never)
+    monkeypatch.setenv(dash.SEEN_ENV, seen)
+    monkeypatch.setattr(dash, "find_issue", lambda: landed)
+    monkeypatch.setattr(dash, "gh", lambda *a, **k: landed)
+    monkeypatch.setattr(dash, "publish", _never)
+    monkeypatch.setattr(dash.time, "sleep", _never)
+    assert dash.main(["--after-wait"]) == 0
+
+
+def test_a_timer_shorter_than_the_interval_sleeps_the_rest_as_before(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The environment does not exist yet, or its timer is short: the second job still never
+    # reads inside the interval (the behaviour before #1910).
+    recent = datetime.now(UTC).replace(microsecond=0) - timedelta(minutes=4)
+    seen = f"{recent:%Y-%m-%dT%H:%M:%SZ}"
+    current = {"number": 4, "body": dash.render(_inputs(now=recent)), "updated_at": seen}
+    slept: list[float] = []
+    written = _after_wait(monkeypatch, current, seen, slept)
     expected = (dash.MIN_INTERVAL - timedelta(minutes=4)).total_seconds()
-    assert expected - 5 <= slept[0] <= expected + 5
-    assert written and dash.REWRITTEN.search(written[0]).group(1) > f"{recent:%Y-%m-%dT%H:%M:%SZ}"
+    assert len(slept) == 1 and expected - 5 <= slept[0] <= expected + 5
+    assert written and dash.REWRITTEN.search(written[0]).group(1) > seen
+
+
+class _Store:
+    """The dashboard issue, a clock, and the reads, for a burst of events run end to end."""
+
+    READS = timedelta(minutes=1)
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+        self.clock = NOW
+        self.issue: dict | None = None
+        self.writes: list[tuple[datetime, datetime]] = []  # (reads started, write landed)
+        self.tmp = tmp_path
+        store = self
+
+        class Clock(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return store.clock
+
+        def read_queue_state():
+            store.started = store.clock
+            store.clock += store.READS
+            return None
+
+        def publish(issue, text):
+            store.issue = {
+                "number": 4,
+                "body": text,
+                "updated_at": f"{store.clock:%Y-%m-%dT%H:%M:%SZ}",
+            }
+            store.writes.append((store.started, store.clock))
+            return "rewrote #4"
+
+        monkeypatch.setattr(dash, "datetime", Clock)
+        monkeypatch.setattr(dash, "find_issue", lambda: store.issue and dict(store.issue))
+        monkeypatch.setattr(dash, "gh", lambda *a, **k: store.issue and dict(store.issue))
+        monkeypatch.setattr(dash, "read_queue_state", read_queue_state)
+        monkeypatch.setattr(dash, "read_queue", lambda: {"lines": []})
+        monkeypatch.setattr(dash, "read_charters", lambda: {"charters": []})
+        monkeypatch.setattr(dash, "read_greptile", lambda previous, now: {"unreadable": "x"})
+        monkeypatch.setattr(dash, "read_credits", lambda key: {"unreadable": "x"})
+
+        def sleep(seconds: float) -> None:
+            store.slept.append(seconds)
+            store.clock += timedelta(seconds=seconds)
+
+        self.slept: list[float] = []
+        monkeypatch.setattr(dash, "publish", publish)
+        monkeypatch.setattr(dash.time, "sleep", sleep)
+        monkeypatch.setenv("GITHUB_EVENT_NAME", "issue_comment")
+        monkeypatch.delenv(dash.FAILED_ENV, raising=False)
+        self.monkeypatch = monkeypatch
+
+    def job(self, at: datetime, seen: str | None, n: int) -> dict[str, str]:
+        out = self.tmp / f"out-{n}"
+        self.monkeypatch.setenv("GITHUB_OUTPUT", str(out))
+        self.clock = max(self.clock, at)
+        if seen is None:
+            self.monkeypatch.delenv(dash.SEEN_ENV, raising=False)
+            assert dash.main([]) == 0
+        else:
+            self.monkeypatch.setenv(dash.SEEN_ENV, seen)
+            assert dash.main(["--after-wait"]) == 0
+        return _outputs(out)
+
+
+@pytest.mark.parametrize(
+    "minutes",
+    [
+        (0, 1, 2, 3),
+        (0, 0.5, 4, 9.5, 10.5, 11, 25),
+        (0, 9, 9.9, 10.1, 19, 19.5, 30, 30.2, 41),
+        tuple(range(0, 40, 2)),
+    ],
+)
+def test_a_burst_rewrites_once_an_interval_and_shows_its_last_event(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    minutes: tuple[float, ...],
+) -> None:
+    """Every writing job of the workflow, in the one queue that runs them one at a time.
+
+    The wait timer runs on a job outside the queue, so a hand-off rejoins the queue an interval
+    after it ended (#1910).
+    """
+    store = _Store(monkeypatch, tmp_path)
+    store.issue = {
+        "number": 4,
+        "body": dash.render(_inputs(now=NOW - timedelta(hours=1))),
+        "updated_at": f"{NOW - timedelta(hours=1):%Y-%m-%dT%H:%M:%SZ}",
+    }
+    events = [NOW + timedelta(minutes=m) for m in minutes]
+    # (when it may start, order queued, its hand-off stamp or None for the first job)
+    queue: list[tuple[datetime, int, str | None]] = [(at, i, None) for i, at in enumerate(events)]
+    timer = dash.MIN_INTERVAL
+    n = len(queue)
+    while queue:
+        queue.sort(key=lambda job: (job[0], job[1]))
+        at, _, seen = queue.pop(0)
+        outputs = store.job(at, seen, n)
+        n += 1
+        if outputs.get("deferred") == "true":
+            assert seen is None, "the second job never hands off again"
+            queue.append((store.clock + timer, n, outputs["seen"]))
+    assert store.writes, "the burst was shown"
+    # A 10-minute timer leaves at most the second GitHub's whole-second times are rounded to.
+    assert all(seconds <= 1 for seconds in store.slept), store.slept
+    for (_, landed), (started, _) in zip(store.writes, store.writes[1:], strict=False):
+        assert started - landed >= dash.MIN_INTERVAL, "at most once in an interval"
+    for event in events:
+        shown = [landed for started, landed in store.writes if started >= event]
+        assert shown, f"the event at {event:%H:%M:%S} was never shown"
+        # Within one interval of the event, past the reads themselves and one run ahead of it.
+        assert shown[0] - event <= dash.MIN_INTERVAL + 2 * store.READS, event
 
 
 def test_the_shown_time_is_when_the_reads_were_done(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -638,24 +857,50 @@ def test_any_other_run_rewrites_and_records_the_queue_it_read(
     assert not dash.QUEUE_STATE.search(written[1])
 
 
-def test_a_failed_write_holds_the_group_for_the_interval(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_failed_write_makes_the_next_run_wait_without_holding_a_runner(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    record = tmp_path / "state" / "failed-at"
     written: list[str] = []
-    slept: list[float] = []
     _stub_reads(monkeypatch, {"number": 4, "body": ""}, written)
     monkeypatch.setattr(dash, "read_queue_state", lambda: None)
-    monkeypatch.setattr(dash.time, "sleep", slept.append)
+    monkeypatch.setattr(dash.time, "sleep", _never)
+    monkeypatch.setenv(dash.FAILED_ENV, str(record))
+    monkeypatch.setenv("GITHUB_OUTPUT", str(tmp_path / "out"))
     monkeypatch.delenv("GITHUB_EVENT_NAME", raising=False)
 
     def refuse(issue, text):
         raise dash.Unreadable("HTTP 403")
 
     monkeypatch.setattr(dash, "publish", refuse)
-    assert dash.main([]) == 2
-    assert slept == [dash.MIN_INTERVAL.total_seconds()], "the next run waits as after a write"
-    slept.clear()
-    monkeypatch.setattr(dash, "publish", lambda issue, text: "rewrote #4")
-    assert dash.main([]) == 0
-    assert slept == [], "a write that landed holds nothing"
+    assert dash.main([]) == 2, "the failed write still fails the run, and sleeps nothing"
+    failed = dash.last_failure(str(record))
+    assert failed is not None
+    assert datetime.now(UTC) - failed < timedelta(minutes=1)
+    # The next run, whatever started it, waits before it reads: it hands off at once.
+    for name in ("read_queue", "read_charters", "read_greptile", "read_credits", "publish"):
+        monkeypatch.setattr(dash, name, _never)
+    monkeypatch.setattr(dash, "read_queue_state", _never)
+    for event in ("schedule", "workflow_dispatch", *dash.EVENTS):
+        monkeypatch.setenv("GITHUB_EVENT_NAME", event)
+        (tmp_path / "out").unlink(missing_ok=True)
+        assert dash.main([]) == 0
+        assert _outputs(tmp_path / "out")["deferred"] == "true", event
+    # Once the interval has passed, the record no longer delays anything.
+    later = failed + dash.MIN_INTERVAL + timedelta(seconds=1)
+    assert dash.wait_for_interval(None, later, failed) == timedelta(0)
+    assert dash.wait_for_interval(None, failed, failed) == dash.MIN_INTERVAL
+    assert dash.wait_for_interval(None, failed - timedelta(hours=1), failed) == dash.MIN_INTERVAL
+
+
+def test_the_failure_record_reads_missing_as_none_and_unreadable_as_now(tmp_path: Path) -> None:
+    assert dash.last_failure(None) is None
+    assert dash.last_failure(str(tmp_path / "absent")) is None
+    garbled = tmp_path / "garbled"
+    garbled.write_text("soon\n", "utf-8")
+    assert datetime.now(UTC) - dash.last_failure(str(garbled)) < timedelta(minutes=1)
+    dash.record_failure(str(tmp_path / "made" / "failed-at"), NOW)
+    assert dash.last_failure(str(tmp_path / "made" / "failed-at")) == NOW
 
 
 # The maintainer's Greptile budget (#1800): copied into the body for sessions that cannot read it.
