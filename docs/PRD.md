@@ -1234,8 +1234,11 @@ boundary is explicit: a retry keeps a draft and never publishes it. N5 (§2.2) s
 - **FR-DEPOSIT-2 — The package check.** Before an upload Tether **shall** check that all sources are present and
   verified, and that the package fits the limits that Zenodo documents at the time of the check (storage and file
   count per record); the design read 50 GB and 100 files per record on 2026-11-13, and #952 records the source
-  instead of freezing a number here. When the package does not fit, the user requests more quota or plans complete
-  linked records. Raw data **shall** never be left out silently to fit a limit
+  instead of freezing a number here. Tether **shall not** divide one package over several records: Zenodo asks its
+  users not to divide a data set only to get around its limit (maintainer decision of 2026-12-11). When the package
+  does not fit, the check tells the user to give more storage to the one draft with Zenodo's Manage storage, to put
+  more than 100 files in one ZIP archive that keeps every source, or, when neither works, to keep the package on the
+  computer and ask Zenodo support or use another repository. Raw data **shall** never be left out to fit a limit
   ([#952](https://github.com/bioedca/tether/issues/952)).
 - **FR-DEPOSIT-3 — The account secret (card D3, option A).** The user connects a Zenodo account with a personal
   access token, which Tether keeps in the credential store of the operating system; the command line reads the same
