@@ -362,7 +362,6 @@ def test_the_workflow_runs_on_state_changes_with_the_schedule_kept() -> None:
     assert "concurrency" not in workflow, "a skipped run must not join the queue"
     wait = workflow["jobs"]["review-dashboard-wait"]
     assert wait["needs"] == "review-dashboard"
-    assert wait["if"] == "${{ needs.review-dashboard.outputs.deferred == 'true' }}"
     # GitHub holds the wait timer with no runner, and nothing is deployed (#1910). Outside the
     # group, so a run waiting out its timer holds up no run queued behind it.
     assert wait["environment"] == {"name": "review-dashboard-interval", "deployment": False}
@@ -371,7 +370,7 @@ def test_the_workflow_runs_on_state_changes_with_the_schedule_kept() -> None:
     later = workflow["jobs"]["review-dashboard-later"]
     assert later["permissions"] == job["permissions"]
     assert later["needs"] == ["review-dashboard", "review-dashboard-wait"]
-    assert "environment" not in later and "if" not in later
+    assert "environment" not in later
     for each, command in ((job, ""), (later, " --after-wait")):
         # One group for every write, and no queued run is ever replaced: each decides for itself.
         assert each["concurrency"] == {
@@ -454,6 +453,43 @@ def test_only_a_merge_queue_run_that_moved_the_queue_starts_a_rewrite(
     condition = jobs["review-dashboard"]["if"].replace("cancelled()", "false")
     assert "!false &&" in condition, "past a skipped queue-moved job, as every other event has"
     assert bool(resolve(condition, context)) is rewrites
+
+
+@pytest.mark.parametrize(
+    "event", ["issue_comment", "workflow_run", "schedule", "workflow_dispatch"]
+)
+@pytest.mark.parametrize(
+    ("result", "deferred", "waits"),
+    [
+        ("success", "true", True),
+        ("success", "", False),  # it rewrote, or found nothing to do
+        ("failure", "", False),  # a failed write fails the run; the next run waits
+        ("skipped", "", False),  # a comment on an issue, or a queue that did not move
+    ],
+)
+def test_a_hand_off_reaches_the_wait_and_the_rewrite_past_a_skipped_comparison(
+    event: str, result: str, deferred: str, waits: bool
+) -> None:
+    # queue-moved is skipped on every event but a merge-queue run, and that skip passes down to
+    # any job keeping the implicit success() (Codex on #1987): each job past it says what it needs.
+    jobs = yaml.safe_load((_REPO / ".github/workflows/review-dashboard.yml").read_text("utf-8"))[
+        "jobs"
+    ]
+    resolve = _evaluator()
+    context = {
+        "github.event_name": event,
+        "needs.queue-moved.result": "success" if event == "workflow_run" else "skipped",
+        "needs.review-dashboard.result": result,
+        "needs.review-dashboard.outputs.deferred": deferred,
+    }
+    for name in ("review-dashboard-wait", "review-dashboard-later"):
+        assert "!cancelled() &&" in jobs[name]["if"], f"{name} runs past a skipped ancestor"
+    wait = jobs["review-dashboard-wait"]["if"].replace("cancelled()", "false")
+    assert bool(resolve(wait, context)) is waits
+    later = jobs["review-dashboard-later"]["if"].replace("cancelled()", "false")
+    for timer in ("success", "skipped", "failure", "cancelled"):
+        context["needs.review-dashboard-wait.result"] = timer
+        assert bool(resolve(later, context)) is (timer == "success")
 
 
 def test_the_comparison_runs_outside_the_group_and_writes_nothing() -> None:

@@ -128,8 +128,12 @@ jobs:
   review-dashboard-wait:
     name: review-dashboard-wait
     needs: review-dashboard
-    # Only a run that handed off inside the interval.
-    if: ${{ needs.review-dashboard.outputs.deferred == 'true' }}
+    # Only a run that handed off inside the interval. queue-moved is skipped on most events, and a
+    # skip passes down the chain to every job that keeps the implicit success() (Codex on #1987),
+    # so the condition names the job it needs and nothing above it.
+    if: >-
+      ${{ !cancelled() && needs.review-dashboard.result == 'success' &&
+      needs.review-dashboard.outputs.deferred == 'true' }}
     # The wait timer holds this job, with no runner, for the interval (#1910). It is outside the
     # group, so a run waiting out its timer never holds up the runs queued behind it. Nothing is
     # deployed and the environment holds no secret, so no deployment record is made.
@@ -146,6 +150,8 @@ jobs:
   review-dashboard-later:
     name: review-dashboard-later
     needs: [review-dashboard, review-dashboard-wait]
+    # Past the skipped queue-moved, as above; only once the wait timer has run out.
+    if: ${{ !cancelled() && needs.review-dashboard-wait.result == 'success' }}
     concurrency:
       group: review-dashboard
       cancel-in-progress: false
