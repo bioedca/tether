@@ -18,7 +18,9 @@ marker are ignored -- only real ``pytest.mark.sidecar`` references count.
 from __future__ import annotations
 
 import ast
+import copy
 import fnmatch
+import functools
 import json
 import math
 import os
@@ -45,6 +47,22 @@ from _sidecar_gate import SIDECAR_ENV
 SIDECAR_FILE_GLOB = "test_*sidecar*.py"
 TESTS_DIR = Path(__file__).parent
 SIDECAR_WORKFLOW = Path(__file__).resolve().parents[1] / ".github" / "workflows" / "sidecar.yml"
+
+
+@functools.cache
+def _parsed_yaml(text: str) -> object:
+    return yaml.safe_load(text)
+
+
+def _safe_load(text: str) -> object:
+    """``yaml.safe_load(text)``, parsed once per text for the session (#1906).
+
+    The tests here read the same workflow files again and again, and the pure-Python YAML parser
+    was a large part of this module's time. The cache key is the text itself, so a test reads its
+    file as it does on ``main`` and gets the document that text gives. Each call returns its own
+    deep copy, so a test that changes what it was given changes nothing another test reads.
+    """
+    return copy.deepcopy(_parsed_yaml(text))
 
 
 def _uses_sidecar_marker(source: str) -> bool:
@@ -203,6 +221,27 @@ def _applies_marker(node: ast.AST, marker: str, modules: set[str], marks: set[st
     )
 
 
+@functools.cache
+def _applied_markers(source: str) -> frozenset[str]:
+    """Every ``<marker>`` that *source* applies as ``pytest.mark.<marker>`` in code.
+
+    One parse and one walk of *source* for the session (#1906). The contract tests scan every
+    collectable test module for the ``sidecar``, ``deep``, ``bioformats``, ``workstation`` and
+    ``reference_download`` markers, each test on its own; parsing the same 8 MB and more of test
+    source again for each test and each marker was most of this module's time. The cache key is the
+    source text itself, so a test reads each file as it does on ``main`` and gets the answer that
+    text gives: an edited file is a new key, never a stale hit. The set holds exactly the
+    attribute names :func:`_applies_marker` matches, so ``marker in`` it is the same verdict.
+    """
+    tree = ast.parse(source)
+    modules, marks = _mark_aliases(tree)
+    return frozenset(
+        sub.attr
+        for sub in ast.walk(tree)
+        if isinstance(sub, ast.Attribute) and _is_mark_namespace(sub.value, modules, marks)
+    )
+
+
 def _uses_marker(source: str, marker: str) -> bool:
     """True if *source* applies ``pytest.mark.<marker>`` in code (not in a string/comment).
 
@@ -210,9 +249,7 @@ def _uses_marker(source: str, marker: str) -> bool:
     attribute chain as real syntax (a ``pytestmark`` assignment or a decorator), so docstring or
     comment mentions are ignored -- under any import spelling :func:`_mark_aliases` resolves.
     """
-    tree = ast.parse(source)
-    modules, marks = _mark_aliases(tree)
-    return _applies_marker(tree, marker, modules, marks)
+    return marker in _applied_markers(source)
 
 
 def test_deep_marker_detector_matches_the_sidecar_detector() -> None:
@@ -363,7 +400,7 @@ def _pytest_command_lines(script: str) -> list[str]:
 
 
 def _parsed_job(path: Path, job_id: str) -> dict:
-    job = (yaml.safe_load(path.read_text(encoding="utf-8")).get("jobs") or {}).get(job_id)
+    job = (_safe_load(path.read_text(encoding="utf-8")).get("jobs") or {}).get(job_id)
     assert isinstance(job, dict), f"{path.name} must keep a `{job_id}` job"
     return job
 
@@ -410,7 +447,7 @@ def _markers_other_jobs_select() -> set[str]:
     registered = _registered_markers()
     selected: set[str] = set()
     for path in sorted(WORKFLOWS_DIR.glob("*.yml")):
-        jobs = yaml.safe_load(path.read_text(encoding="utf-8")).get("jobs") or {}
+        jobs = _safe_load(path.read_text(encoding="utf-8")).get("jobs") or {}
         for job_id, job in jobs.items():
             if (path, job_id) == (CI_WORKFLOW, "test") or not _is_live(job):
                 continue
@@ -864,7 +901,7 @@ def test_the_path_filter_translation_follows_github() -> None:
 
 
 def _workflow_triggers(path: Path) -> dict:
-    document = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    document = _safe_load(path.read_text(encoding="utf-8")) or {}
     triggers = document.get("on", document.get(True))  # YAML 1.1 reads a bare `on:` as True
     return triggers if isinstance(triggers, dict) else {}
 
@@ -1411,7 +1448,7 @@ def _job_steps(text: str, job_id: str) -> list[dict]:
     some future unrelated job, attests nothing about the published Release, and a guard that
     accepted one would go green while the publish path had none.
     """
-    workflow = yaml.safe_load(text)
+    workflow = _safe_load(text)
     job = (workflow.get("jobs") or {}).get(job_id)
     assert job is not None, f"the workflow must keep a `{job_id}` job"
     return [step for step in (job.get("steps") or []) if isinstance(step, dict)]
@@ -1831,7 +1868,7 @@ def _steps(text: str) -> list[dict]:
     ``test_issue_forms``, ``test_docs_prd_pointers``, ``test_citation_metadata``,
     the surviving agent suites all import it -- so this costs no dependency.
     """
-    workflow = yaml.safe_load(text)
+    workflow = _safe_load(text)
     return [
         step
         for job in (workflow.get("jobs") or {}).values()
@@ -1961,7 +1998,7 @@ DOCS_GUARD_SCRIPT = "scripts/check_docs_site.py"
 
 
 def _docs_liveness_jobs() -> dict[str, dict]:
-    workflow = yaml.safe_load(DOCS_LIVENESS_WORKFLOW.read_text(encoding="utf-8"))
+    workflow = _safe_load(DOCS_LIVENESS_WORKFLOW.read_text(encoding="utf-8"))
     return {k: v for k, v in (workflow.get("jobs") or {}).items() if isinstance(v, dict)}
 
 
@@ -1998,7 +2035,7 @@ def test_docs_liveness_is_scheduled_daily_and_non_required_by_construction() -> 
     )
 
     def crons(path: Path) -> list[str]:
-        on = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        on = _safe_load(path.read_text(encoding="utf-8")) or {}
         on = on.get("on", on.get(True)) or {}  # YAML 1.1 reads a bare `on:` key as True
         schedule = on.get("schedule") if isinstance(on, dict) else None
         return [str(e["cron"]) for e in (schedule or []) if isinstance(e, dict) and "cron" in e]
@@ -2243,7 +2280,7 @@ def test_release_prerelease_verdict_comes_from_the_parsed_tag() -> None:
     assert re.search(r"\*-\*", text) is None, (
         "the `*-*` hyphen-search glob must not appear anywhere in release.yml (issue #380)"
     )
-    outputs = (yaml.safe_load(text)["jobs"]["verify"].get("outputs")) or {}
+    outputs = (_safe_load(text)["jobs"]["verify"].get("outputs")) or {}
     assert "steps.resolve.outputs.prerelease" in str(outputs.get("prerelease", "")), (
         "the `verify` job must export `prerelease: ${{ steps.resolve.outputs.prerelease }}`"
     )
@@ -3060,7 +3097,7 @@ def _postmerge_declared_contexts() -> set[str]:
     keeps such lines as literal content and pipes them to the script), so a commented-out
     context is absent from BOTH sides of this pin, never just one.
     """
-    workflow = yaml.safe_load(RELEASE_WORKFLOW.read_text(encoding="utf-8"))
+    workflow = _safe_load(RELEASE_WORKFLOW.read_text(encoding="utf-8"))
     declared = (workflow.get("env") or {}).get("REQUIRED_CONTEXTS")
     assert isinstance(declared, str), (
         "release.yml must declare the frozen main-baseline context list as a workflow-level "
@@ -3127,7 +3164,7 @@ def test_postmerge_contexts_bind_to_jobs_that_report_on_main_pushes() -> None:
     """
     produced: dict[str, str] = {}
     for path in sorted((GITHUB_DIR / "workflows").glob("*.y*ml")):
-        workflow = yaml.safe_load(path.read_text(encoding="utf-8"))
+        workflow = _safe_load(path.read_text(encoding="utf-8"))
         if not isinstance(workflow, dict):
             continue
         on_block = workflow.get(True)
@@ -3185,7 +3222,7 @@ def test_release_verify_declares_both_permissions_and_the_step_token() -> None:
     precedent), and ``gh api`` without it dies asking for one.
     """
     text = RELEASE_WORKFLOW.read_text(encoding="utf-8")
-    jobs = yaml.safe_load(text)["jobs"]
+    jobs = _safe_load(text)["jobs"]
     verify_permissions = (jobs["verify"] or {}).get("permissions") or {}
     assert verify_permissions.get("contents") == "read", (
         "jobs.verify.permissions must restate `contents: read` — a job-level permissions "
@@ -3399,10 +3436,8 @@ def _trailing_tag(text: str, step: dict) -> str | None:
 
 
 def _yaml_load(path: Path) -> object:
-    """Parse *path* as YAML. Local import, matching tests/test_adr_index.py's precedent."""
-    import yaml  # provided by the base conda-lock (a mkdocs dependency)
-
-    return yaml.safe_load(path.read_text(encoding="utf-8"))
+    """Parse *path* as YAML, through the session's one parse per text (#1906)."""
+    return _safe_load(path.read_text(encoding="utf-8"))
 
 
 def _workflow_or_action_steps(document: object) -> list[dict]:
@@ -4075,7 +4110,7 @@ def test_the_required_matrix_deselects_reference_download() -> None:
 def test_the_reference_job_materializes_the_lfs_extract_it_rebuilds() -> None:
     """``ebfret_mrec_sessions.hdf5`` is compared with a fresh extraction only if its LFS object
     is there; on a pointer ``fetch.path_for`` skips and the job passes without comparing (#719)."""
-    workflow = yaml.safe_load((WORKFLOWS_DIR / "reference-data.yml").read_text(encoding="utf-8"))
+    workflow = _safe_load((WORKFLOWS_DIR / "reference-data.yml").read_text(encoding="utf-8"))
     steps = workflow["jobs"]["reference-data"]["steps"]
     extract = "tests/fixtures/large/ebfret_mrec_sessions.hdf5"
     (pull,) = [s for s in steps if "git lfs pull" in str(s.get("run", ""))]
@@ -4087,7 +4122,7 @@ def test_the_reference_job_materializes_the_lfs_extract_it_rebuilds() -> None:
 
 
 def test_the_reference_job_downloads_into_its_keyed_cache() -> None:
-    workflow = yaml.safe_load((WORKFLOWS_DIR / "reference-data.yml").read_text(encoding="utf-8"))
+    workflow = _safe_load((WORKFLOWS_DIR / "reference-data.yml").read_text(encoding="utf-8"))
     job = workflow["jobs"]["reference-data"]
     assert job["env"]["TETHER_REFERENCE_DOWNLOAD"] == "1"
     (cache,) = [s for s in job["steps"] if str(s.get("uses", "")).startswith("actions/cache@")]
