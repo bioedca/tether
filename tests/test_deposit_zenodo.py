@@ -146,6 +146,7 @@ class _Replay:
                 answer["error"]
             ]("the connection stopped")
         body = json.dumps(self._fill(answer["json"])).encode() if "json" in answer else b""
+        body = answer["text"].encode() if "text" in answer else body
         if answer["status"] >= 300:
             headers = email.message.Message()
             for name, value in answer.get("headers", {}).items():
@@ -403,6 +404,56 @@ def test_a_changed_package_file_is_refused(tmp_path: Path, token: str) -> None:
     client, _, _ = _client("resume-after-stop", package)
     with pytest.raises(DepositError, match="The package changed after it was written"):
         client.open_draft(_DEPOSIT, package)
+
+
+def test_a_draft_with_no_manifest_is_bound_to_the_package(tmp_path: Path, token: str) -> None:
+    package = _package(tmp_path)
+    client, replay, _ = _client("unbound-draft", package)
+    draft = client.open_draft(_DEPOSIT, package)
+    assert _puts(replay) == ["manifest.json"]
+    assert draft == _draft(package)
+    assert not replay.exchanges
+
+
+def test_a_draft_whose_manifest_is_not_sent_is_named(tmp_path: Path, token: str) -> None:
+    package = _package(tmp_path)
+    client, replay, _ = _client("draft-without-manifest", package)
+    with pytest.raises(DepositError, match="made the draft 1021, but its manifest.json") as caught:
+        client.create_draft(package)
+    assert caught.value.status == 403
+    assert not replay.exchanges
+
+
+def test_a_lost_publish_request_that_did_not_publish_keeps_the_draft(
+    tmp_path: Path, token: str
+) -> None:
+    package = _package(tmp_path)
+    client, replay, waits = _client("publish-request-lost-not-published", package)
+    with pytest.raises(DepositError, match="does not show the record as published. The draft"):
+        client.publish(_DEPOSIT, package)
+    assert waits == []
+    assert sum(u.endswith("/actions/publish") for _, u in replay.sent) == 1
+    assert not replay.exchanges
+
+
+def test_an_answer_that_is_not_json_is_named_by_its_code(tmp_path: Path, token: str) -> None:
+    package = _package(tmp_path)
+    client, replay, waits = _client("bad-gateway", package)
+    with pytest.raises(DepositError, match="failed 3 time.*HTTP 502. The draft is kept"):
+        client.upload(_draft(package), package)
+    assert waits == [1.0, 2.0]
+    assert not replay.exchanges
+
+
+def test_a_missing_package_file_or_a_bad_setting_is_refused(tmp_path: Path, token: str) -> None:
+    package = _package(tmp_path)
+    (package / "README.txt").unlink()
+    client, replay, _ = _client("unbound-draft", package)
+    with pytest.raises(DepositError, match="README.txt of the package cannot be read"):
+        client.create_draft(package)
+    assert replay.sent == []
+    with pytest.raises(ValueError, match="attempts must be 1 or more"):
+        ZenodoClient("sandbox", opener=object(), attempts=0)
 
 
 def test_a_draft_bound_to_another_manifest_gets_no_request(tmp_path: Path, token: str) -> None:
