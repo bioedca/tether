@@ -161,3 +161,8 @@ def test_each_leg_uploads_its_report_and_summarizes_it() -> None:
         assert step["continue-on-error"] is True
         assert "runner.os" not in step["if"]  # all three legs
         assert names.index(step["name"]) > names.index("Run tests")
+
+
+def test_throwaway_1997_a_failing_test_fails_the_step() -> None:
+    """THROWAWAY (#1997): fails on purpose to show the fast exit keeps pytest's status."""
+    assert False, "deliberate failure for #1997; reverted before review"
