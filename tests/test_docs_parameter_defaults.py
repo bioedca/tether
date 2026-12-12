@@ -1477,6 +1477,8 @@ _CONSTANT_BACKED_SURFACES = [
     ("tether.project.condition_model", "train_condition_model", "w0", "DEFAULT_SEED_WEIGHT"),
     ("tether.project.condition_model", "retrain_condition_model", "w0", "DEFAULT_SEED_WEIGHT"),
     ("tether.project.condition_model", "condition_training_for", "w0", "DEFAULT_SEED_WEIGHT"),
+    ("tether.services.ranking_seed", "write_seed_held", "w0", "DEFAULT_SEED_WEIGHT"),
+    ("tether.services.ranking_seed", "seed_weight_now", "w0", "DEFAULT_SEED_WEIGHT"),
     # Every remaining (surface, keyword) pair a constant-naming row's **Set via** cell
     # spells whose signature default is a name (#442). ``idealize_molecules.timeout`` is
     # also pinned by ``tests/test_idealize_timeout_default.py`` (#222); it is re-bound here
@@ -1579,6 +1581,7 @@ _CONSTANT_BACKED_SURFACES = [
     ("tether.ml.deep.model", "train_classifier", "seed", "DEFAULT_SPLIT_SEED"),
     ("tether.project.deep_dataset", "build_deep_dataset", "channels", "DEFAULT_DEEP_CHANNELS"),
     ("tether.project.drift", "cross_condition_drift", "alpha", "DEFAULT_DRIFT_ALPHA"),
+    ("tether.project.drift", "cross_project_drift", "alpha", "DEFAULT_DRIFT_ALPHA"),
     ("tether.project.gamma", "compute_gamma", "ceiling", "GAMMA_CEILING"),
     ("tether.project.gamma", "compute_gamma", "half_window", "DEFAULT_GAMMA_HALF_WINDOW"),
     (
@@ -1808,6 +1811,8 @@ tether.project.deep_dataset
     build_deep_dataset window_length DEFAULT_WINDOW_LENGTH
 tether.project.idealize
     reidealize timeout DEFAULT_SIDECAR_TIMEOUT
+tether.services.ranking_seed
+    seed_advisory alpha DEFAULT_DRIFT_ALPHA
 """
 
 

@@ -75,6 +75,8 @@ from typing import TYPE_CHECKING
 from tether.io.schema import LABELS_DTYPE, TABLE
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
     import numpy as np
 
 __all__ = [
@@ -93,6 +95,7 @@ __all__ = [
     "RESTORE_EVENT",
     "CurationLabel",
     "accept",
+    "append_provisional_labels",
     "check_note",
     "curation_filter_mask",
     "curation_label_of",
@@ -384,6 +387,111 @@ def set_curation_label(
                 append_label_reviews(f, reviews)
 
     return label_row[0].copy()
+
+
+def append_provisional_labels(
+    path: str | Path,
+    labels: Mapping[str, CurationLabel | int],
+    *,
+    source: str,
+    weight: float,
+    labeler: str | None = None,
+    source_file: str | None = None,
+    timestamp: str | None = None,
+) -> int:
+    """Append one provisional ``/labels`` row for each molecule of ``labels``, in one write.
+
+    The batch form of [`set_curation_label`][] for the provisional sources only
+    ([`PROVISIONAL_LABEL_SOURCES`][]), such as the cold-start seed of a condition (#644): a
+    provisional label is a prior that lives only in ``/labels`` and never sets
+    ``curation_label``, so the rows are appended with one resize of the table and nothing
+    else in the file changes. Every key is checked before anything is written; a refused call
+    writes nothing.
+
+    Parameters
+    ----------
+    path:
+        The ``.tether`` project (opened ``r+``).
+    labels:
+        ``molecule_key -> label`` ([`CurationLabel`][] or its int value), in the row order to
+        append.
+    source:
+        One of [`PROVISIONAL_LABEL_SOURCES`][].
+    weight:
+        The effective training weight of every row (the decay law's ``w₀ / (1 + n_human)``,
+        §7.5); a retrain recomputes it ([`tether.project.weighting`][]).
+    labeler, source_file, timestamp:
+        As [`set_curation_label`][], shared by every row.
+
+    Returns
+    -------
+    int
+        The number of rows appended.
+
+    Raises
+    ------
+    KeyError
+        A key that no ``/molecules`` row carries.
+    ValueError
+        ``source`` is not provisional, a label is not a [`CurationLabel`][], ``weight`` is
+        not finite and non-negative, ``timestamp`` is not an offset-aware ISO-8601 string, or
+        a key maps to more than one ``condition_id``.
+    """
+    import h5py  # noqa: PLC0415
+    import numpy as np  # noqa: PLC0415
+
+    if source not in PROVISIONAL_LABEL_SOURCES:
+        raise ValueError(
+            f"source must be one of {sorted(PROVISIONAL_LABEL_SOURCES)}, got {source!r}"
+        )
+    coded = {str(key): CurationLabel(value) for key, value in labels.items()}
+    weight = float(weight)
+    if not (math.isfinite(weight) and weight >= 0.0):
+        raise ValueError(f"weight must be finite and >= 0, got {weight}")
+    labeler = labeler if labeler is not None else default_labeler()
+    timestamp = timestamp if timestamp is not None else _utc_now_iso()
+    try:
+        parsed_ts = datetime.fromisoformat(timestamp)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"timestamp must be an ISO-8601 string, got {timestamp!r}") from exc
+    if parsed_ts.tzinfo is None:
+        raise ValueError(f"timestamp must include an explicit UTC offset, got {timestamp!r}")
+    path = Path(path)
+    source_file = source_file if source_file is not None else path.name
+    if not coded:
+        return 0
+
+    from tether.project import correction_states as cs  # noqa: PLC0415
+
+    with cs._transition_lock(path), h5py.File(path, "r+") as f:
+        mol_table = f[_MOLECULES][TABLE]
+        conditions: dict[str, set[str]] = {}
+        for key, cond in zip(
+            mol_table["molecule_key"][:], mol_table["condition_id"][:], strict=True
+        ):
+            conditions.setdefault(_to_str(key), set()).add(_to_str(cond))
+        for key in coded:
+            if key not in conditions:
+                raise KeyError(f"no molecule with molecule_key {key!r} in {path.name}")
+            if len(conditions[key]) > 1:
+                raise ValueError(
+                    f"molecule_key {key!r} maps to multiple condition_ids "
+                    f"{sorted(conditions[key])}; cannot log an unambiguously-scoped label"
+                )
+        rows = np.zeros(len(coded), dtype=LABELS_DTYPE)
+        rows["molecule_key"] = list(coded)
+        rows["labeler"] = labeler
+        rows["timestamp"] = timestamp
+        rows["source_file"] = source_file
+        rows["source"] = source
+        rows["weight"] = weight
+        rows["label_value"] = [int(v) for v in coded.values()]
+        rows["condition_id"] = [next(iter(conditions[key])) for key in coded]
+        labels_table = f[_LABELS][TABLE]
+        n0 = labels_table.shape[0]
+        labels_table.resize((n0 + len(coded),))
+        labels_table[n0:] = rows
+    return len(coded)
 
 
 def accept(path: str | Path, molecule_key: str, **provenance: object) -> np.ndarray:

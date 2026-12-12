@@ -881,7 +881,7 @@ order in which you see the molecules, not the population that enters an analysis
 | `l2_regularization`<br>`RankerHyperparams` in `tether.ml.gbranker` | `1.0` | dimensionless | Guards against overfitting a small sample. | as above | **no** (note 3) |
 | `early_stopping`<br>`RankerHyperparams` in `tether.ml.gbranker` | `False` | boolean | Off by design. Enabling it would take an internal validation split from a label set that is already small, and the fit would then depend on that split. | as above | **no** (note 3) |
 | `random_state`<br>`RankerHyperparams` in `tether.ml.gbranker` | `0` | seed | Fixes the histogram-binning subsample so that a ranking is reproducible. | as above | **no** (note 3) |
-| `alpha` (drift advisory)<br>`DEFAULT_DRIFT_ALPHA` in `tether.ml.drift` | `0.05` | family-wise probability | Family-wise significance of the per-feature two-sample test that warns when a model trained on one condition is applied to a visibly different one (note 4). | `cross_condition_drift(alpha=…)` — no CLI flag, no GUI control | **no** |
+| `alpha` (drift advisory)<br>`DEFAULT_DRIFT_ALPHA` in `tether.ml.drift` | `0.05` | family-wise probability | Family-wise significance of the per-feature two-sample test that warns when a model trained on one condition is applied to a visibly different one (note 4). | `cross_condition_drift(alpha=…)`, `cross_project_drift(alpha=…)` — no CLI flag, no GUI control (note 4) | **no**; a seeded model's `manifest.json` records it (note 4) |
 | `ship_bar_pts`<br>`DEFAULT_SHIP_BAR_PTS` in `tether.ml.prequential` | `10.0` | percentage points of precision-at-k | The uplift over file order, median across videos, at which the prequential evaluation calls the ranker worth using (note 5). | `ranker_prequential_uplift(ship_bar_pts=…)`, `ranker_leave_one_video_out_uplift(ship_bar_pts=…)` — no CLI flag, no GUI control | **no** |
 
 **Notes**
@@ -908,7 +908,7 @@ order in which you see the molecules, not the population that enters an analysis
     - `train_condition_model` and `retrain_condition_model` take it for a condition that spans
       projects. They count `n_human` over every project that they read (ADR-0077).
       `condition_training_for`, the read step of both, takes it too. The **Retrain model**
-      action of the application uses the default.
+      and **Seed from another condition…** actions of the application use the default.
     - The Set via cell is not an index of the API. `w0` is the same keyword, with the same default,
       on every public function of the layer below: `tether.ml.weighting`,
       `tether.project.gbranking` and `tether.project.active`. If you call one of those directly, it
@@ -933,7 +933,10 @@ order in which you see the molecules, not the population that enters an analysis
    or `warm_start_retrain` in `tether.ml.persistence`, written out by `save_model`. Without that
    path, a non-default `hyperparams` is recoverable only from your own notes.
 4. The test is Bonferroni-corrected across the features that are actually tested. The report is
-   **advisory**, and nothing is blocked. A larger value gives more warnings.
+   **advisory**, and nothing is blocked. A larger value gives more warnings. The
+   **Seed from another condition…** dialog of the application uses the default. A model seeded
+   there records the level in the `seed` record of its `manifest.json`, with the verdict and
+   whether you overrode it.
 5. The leave-one-video-out evaluation reports against the same value. It is a reporting threshold
    on an evaluation, and it does not change a ranking.
 
