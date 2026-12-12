@@ -271,6 +271,7 @@ class PlotOutcome:
     staleness: tuple[SeriesStaleness, ...] = ()
     warnings: tuple[str, ...] = ()
     frame_times: tuple[SeriesFrameTime, ...] = ()
+    include_rejected: bool = False
 
     @property
     def drawn(self) -> bool:
@@ -286,11 +287,14 @@ class PlotOutcome:
         drawn over stale fits says so in its provenance file. For a plot with a time axis
         or a rate ([`TIME_PLOTS`][]), each series record also carries ``frame_time``: the
         ``dt`` it was drawn with, its unit and its source ([`SeriesFrameTime.record`][],
-        #376). Empty for any other plot. Pass it as the ``parameters`` of
+        #376). A plot drawn with rejected molecules records ``include_rejected: true``
+        (#643); the default, rejected left out, records nothing. Empty for any other plot.
+        Pass it as the ``parameters`` of
         [`export_figure`][tether.analysis.plot_export.export_figure].
         """
+        rejected: dict[str, Any] = {"include_rejected": True} if self.include_rejected else {}
         if not self.staleness and not self.frame_times:
-            return {}
+            return rejected
         count = max(len(self.staleness), len(self.frame_times))
         series: list[dict[str, Any]] = [{} for _ in range(count)]
         for record, entry in zip(series, self.staleness, strict=False):
@@ -300,7 +304,7 @@ class PlotOutcome:
         parameters: dict[str, Any] = {"series": series}
         if self.staleness:
             parameters = {"model_name": self.staleness[0].model_name, **parameters}
-        return parameters
+        return {**parameters, **rejected}
 
 
 def _analysis() -> Any:
@@ -323,9 +327,19 @@ def _time(keyword: str | None, dt: float | None) -> dict[str, float]:
 def _call(name: str, time_keyword: str | None = None) -> Callable[..., Any]:
     """Compute one series with the population function ``name`` (no model, no state)."""
 
-    def compute(project: Any, selection: Any, *, dt: float | None = None, **_: Any) -> Any:
+    def compute(
+        project: Any,
+        selection: Any,
+        *,
+        dt: float | None = None,
+        include_rejected: bool = False,
+        **_: Any,
+    ) -> Any:
         return getattr(_analysis(), name)(
-            project, molecule_keys=selection, **_time(time_keyword, dt)
+            project,
+            molecule_keys=selection,
+            include_rejected=include_rejected,
+            **_time(time_keyword, dt),
         )
 
     return compute
@@ -334,8 +348,20 @@ def _call(name: str, time_keyword: str | None = None) -> Callable[..., Any]:
 def _call_efficiency(name: str) -> Callable[..., Any]:
     """Compute one series with the population function ``name`` in apparent or corrected E."""
 
-    def compute(project: Any, selection: Any, *, efficiency: str = "apparent", **_: Any) -> Any:
-        return getattr(_analysis(), name)(project, molecule_keys=selection, efficiency=efficiency)
+    def compute(
+        project: Any,
+        selection: Any,
+        *,
+        efficiency: str = "apparent",
+        include_rejected: bool = False,
+        **_: Any,
+    ) -> Any:
+        return getattr(_analysis(), name)(
+            project,
+            molecule_keys=selection,
+            efficiency=efficiency,
+            include_rejected=include_rejected,
+        )
 
     return compute
 
@@ -350,6 +376,7 @@ def _call_model(name: str, time_keyword: str | None = None) -> Callable[..., Any
         model_name: str,
         include_stale: bool,
         dt: float | None = None,
+        include_rejected: bool = False,
         **_: Any,
     ) -> Any:
         return getattr(_analysis(), name)(
@@ -357,6 +384,7 @@ def _call_model(name: str, time_keyword: str | None = None) -> Callable[..., Any
             model_name,
             molecule_keys=selection,
             include_stale=include_stale,
+            include_rejected=include_rejected,
             **_time(time_keyword, dt),
         )
 
@@ -371,6 +399,7 @@ def _dwell(
     state: int,
     include_stale: bool,
     dt: float | None = None,
+    include_rejected: bool = False,
     **_: Any,
 ) -> Any:
     return _analysis().population_dwell_times(
@@ -379,6 +408,7 @@ def _dwell(
         state=state,
         molecule_keys=selection,
         include_stale=include_stale,
+        include_rejected=include_rejected,
         **_time("dt", dt),
     )[state]
 
@@ -391,6 +421,7 @@ def _transition_prob(
     init_state: int,
     final_state: int,
     include_stale: bool,
+    include_rejected: bool = False,
     **_: Any,
 ) -> Any:
     return _analysis().population_transition_prob_histogram(
@@ -400,6 +431,7 @@ def _transition_prob(
         final_state,
         molecule_keys=selection,
         include_stale=include_stale,
+        include_rejected=include_rejected,
     )
 
 
@@ -430,13 +462,25 @@ def _text(value: object) -> str:
 
 
 def _gaussian_overlay(
-    project: Any, selection: Any, *, model_name: str, include_stale: bool, **_: Any
+    project: Any,
+    selection: Any,
+    *,
+    model_name: str,
+    include_stale: bool,
+    include_rejected: bool = False,
+    **_: Any,
 ) -> Any:
     analysis = _analysis()
     keys = selection if include_stale else _without_stale(project, model_name, selection)
-    histogram = analysis.population_apparent_e_histogram(project, molecule_keys=keys)
+    histogram = analysis.population_apparent_e_histogram(
+        project, molecule_keys=keys, include_rejected=include_rejected
+    )
     overlay = analysis.population_model_gaussian_overlay(
-        project, model_name, molecule_keys=selection, include_stale=include_stale
+        project,
+        model_name,
+        molecule_keys=selection,
+        include_stale=include_stale,
+        include_rejected=include_rejected,
     )
     return histogram, overlay
 
@@ -673,12 +717,17 @@ def _missing_model(spec: PlotSpec, models: Sequence[str], model_name: str | None
 
 
 def _staleness(
-    project: str | PathLike[str], model_name: str, series: Sequence[PlotSeries]
+    project: str | PathLike[str],
+    model_name: str,
+    series: Sequence[PlotSeries],
+    *,
+    include_rejected: bool = False,
 ) -> tuple[SeriesStaleness, ...]:
     """Count the stale fits of each series in ``model_name`` (the badge, ADR-0124).
 
     A molecule counts when the series selects it, curation does not reject it (the
-    default of every population function, §7.5) and ``Project.stale_idealization_keys``
+    default of every population function, §7.5; ``include_rejected`` counts rejected
+    molecules too, #643) and ``Project.stale_idealization_keys``
     names its key. The key-level granularity is the population functions' own: a
     ``molecule_key`` with any stale row is left out whole (ADR-0029). The count is of
     ``/molecules`` rows, not of keys, so two accepted rows that share a stale key (§7.10)
@@ -699,7 +748,7 @@ def _staleness(
             continue
         if accepted is None:
             molecules = read_molecules(proj.path)
-            keep = curation_filter_mask(molecules)
+            keep = curation_filter_mask(molecules, include_rejected=include_rejected)
             accepted = [_text(k) for k in molecules["molecule_key"][keep]]
         keys = resolve_selection(entry.selection, proj)
         chosen = None if keys is None else set(keys)
@@ -749,11 +798,14 @@ def _series_movies(
     project: str | PathLike[str],
     series: Sequence[PlotSeries],
     model_name: str | None,
+    *,
+    include_rejected: bool = False,
 ) -> list[tuple[str, ...]]:
     """Return the movies each series reads: its selected, accepted (and fresh) molecules'.
 
     A molecule counts when the series selects it and curation does not reject it (the
-    default of every population function, §7.5). A plot that reads a model counts only the
+    default of every population function, §7.5; ``include_rejected`` counts rejected
+    molecules too, #643). A plot that reads a model counts only the
     molecules the model was fitted on — the rows its ``molecule_ids`` name, the join the
     model-derived population functions read — and leaves out those whose fit is stale unless
     the series includes them, with the population functions' one freshness rule
@@ -770,7 +822,7 @@ def _series_movies(
 
     proj = Project.open(project)
     molecules = read_molecules(proj.path)
-    keep = curation_filter_mask(molecules)
+    keep = curation_filter_mask(molecules, include_rejected=include_rejected)
     if model_name is not None:
         from tether.project.idealize import read_idealization  # noqa: PLC0415
 
@@ -806,6 +858,8 @@ def _resolve_frame_times(
     series: Sequence[PlotSeries],
     model_name: str | None,
     frame_times: Mapping[str, float | None] | None,
+    *,
+    include_rejected: bool = False,
 ) -> tuple[tuple[SeriesFrameTime, ...], str | None]:
     """Resolve each series' ``dt`` from its movies' frame times, or say why it cannot be.
 
@@ -817,7 +871,8 @@ def _resolve_frame_times(
     if frame_times is None:
         return tuple(SeriesFrameTime(e.label, None, (), given=False) for e in series), None
     resolved: list[SeriesFrameTime] = []
-    for entry, movie_ids in zip(series, _series_movies(project, series, model_name), strict=True):
+    movies = _series_movies(project, series, model_name, include_rejected=include_rejected)
+    for entry, movie_ids in zip(series, movies, strict=True):
         values = {movie: frame_times.get(movie) for movie in movie_ids}
         distinct = set(values.values())
         if len(distinct) > 1:
@@ -906,8 +961,15 @@ def compose_plot(
     states: Mapping[str, int] | None = None,
     frame_times: Mapping[str, float | None] | None = None,
     efficiency: str = "apparent",
+    include_rejected: bool = False,
 ) -> PlotOutcome:
     """Draw the plot ``plot_id`` over ``series``, or say what it needs first.
+
+    ``include_rejected`` draws the molecules that curation rejected too: the Curate
+    section's "Exclude rejected" toggle turned off (#643). It is passed to each population
+    function, to the stale-fit count and to the movies of each series, and an export
+    records it ([`PlotOutcome.export_parameters`][]). The default, ``False``, leaves
+    rejected molecules out, as every population function does (§7.5).
 
     ``efficiency`` is the FRET efficiency to draw, ``"apparent"`` (the default) or
     ``"corrected"`` (#362). Corrected E is drawn only by a plot of [`EFFICIENCY_PLOTS`][] and
@@ -967,7 +1029,7 @@ def compose_plot(
             if missing is not None:
                 return PlotOutcome(plot_id, missing=missing)
         try:
-            staleness = _staleness(project, model_name, series)
+            staleness = _staleness(project, model_name, series, include_rejected=include_rejected)
         except (ValueError, KeyError) as exc:
             reason = exc.args[0] if exc.args else type(exc).__name__
             return PlotOutcome(plot_id, missing=f"{spec.title} cannot be drawn: {reason}")
@@ -977,7 +1039,12 @@ def compose_plot(
     if spec.time_keyword is not None:
         try:
             resolved, refusal = _resolve_frame_times(
-                spec, project, series, model_name if spec.needs_model else None, frame_times
+                spec,
+                project,
+                series,
+                model_name if spec.needs_model else None,
+                frame_times,
+                include_rejected=include_rejected,
             )
         except (ValueError, KeyError) as exc:
             reason = exc.args[0] if exc.args else type(exc).__name__
@@ -991,6 +1058,8 @@ def compose_plot(
         extra: dict[str, Any] = {"include_stale": entry.include_stale} if spec.needs_model else {}
         if dt is not None:
             extra["dt"] = dt
+        if include_rejected:
+            extra["include_rejected"] = True
         try:
             results.append(
                 (entry.label, spec.compute(project, entry.selection, **options, **extra))
@@ -1018,4 +1087,5 @@ def compose_plot(
         staleness=staleness,
         warnings=warnings,
         frame_times=resolved,
+        include_rejected=include_rejected,
     )
