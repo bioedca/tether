@@ -899,6 +899,8 @@ def test_preview_and_extract_stay_in_view_before_and_after_a_run(
     qtbot.waitExposed(window)
     assert (window.width(), window.height()) == size
     page = shell.extraction
+    # The fake viewer stands in for napari, so the test needs no OpenGL (see the module note).
+    monkeypatch.setattr(page, "_panel_factory", _FakePanel)
     buttons = (page._preview_button, page._extract_button)
     assert all(_in_view(button, window) for button in buttons)
 
@@ -906,6 +908,7 @@ def test_preview_and_extract_stay_in_view_before_and_after_a_run(
     page.set_movie(_write_movie(tmp_path / "movie.tif"))
     assert page.preview() is True
     _wait(qtbot, page)
+    assert isinstance(page.panel, _FakePanel)
     monkeypatch.setattr(
         services,
         "run",
