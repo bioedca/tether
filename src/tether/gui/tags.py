@@ -19,6 +19,10 @@ and say why. A tag is independent of accept, reject and category, and is not a t
 label for the ranker. The field is a text-entry widget, so the bare curation keys do not
 act while it has the focus (PRD §7.3). Like the dock, the row imports Qt only when it is
 built.
+
+``Enter`` in the field adds the tag and stops there (#1963): [`keep_enter`][] keeps it from
+reaching the default button of a dialog that hosts the row, such as **Close** of the
+Conditions dialog. The other editors with a text field use the same function.
 """
 
 from __future__ import annotations
@@ -37,6 +41,7 @@ __all__ = [
     "NO_TAGS_TEXT",
     "PIPELINE_TAG_TIP",
     "TagPanel",
+    "keep_enter",
 ]
 
 #: What the row shows while the shown molecule or condition has no tag.
@@ -50,6 +55,32 @@ PIPELINE_TAG_TIP = "Written by the pipeline: it records how the molecule was mad
 
 #: Why the controls are off when the owner gives no reason of its own.
 _NOT_WRITABLE_TEXT = "Not available: the project cannot be written now."
+
+
+def keep_enter(field: QtWidgets.QLineEdit) -> Any:
+    """Let ``Enter`` in ``field`` do what the field does, and nothing else (#1963).
+
+    A ``QLineEdit`` emits ``returnPressed`` and then passes the key on, so in a dialog the
+    key also presses the default button: **Close** shut an editor before its name was added.
+    This filter gives the key to the field and then consumes it. Return the filter; it is a
+    child of ``field``, and the caller keeps the reference so the filter lives as long.
+    """
+    from pyqtgraph.Qt import QtCore, QtWidgets
+
+    # ``QKeyEvent.key()`` is an ``int`` and a ``Qt.Key`` member does not hash equal to one.
+    enter = {QtCore.Qt.Key.Key_Return.value, QtCore.Qt.Key.Key_Enter.value}
+
+    class _KeepEnter(QtCore.QObject):
+        def eventFilter(self, watched: Any, event: Any) -> bool:  # noqa: N802 (Qt override)
+            if event.type() == QtCore.QEvent.Type.KeyPress and int(event.key()) in enter:
+                QtWidgets.QLineEdit.keyPressEvent(watched, event)
+                event.accept()
+                return True
+            return False
+
+    guard = _KeepEnter(field)
+    field.installEventFilter(guard)
+    return guard
 
 
 class TagPanel:
@@ -96,6 +127,7 @@ class TagPanel:
         self._completer.setCaseSensitivity(QtCore.Qt.CaseSensitivity.CaseInsensitive)
         self._field.setCompleter(self._completer)
         self._field.returnPressed.connect(self._add)
+        self._enter_guard = keep_enter(self._field)
         self._title.setBuddy(self._field)
         row.addWidget(self._title)
         row.addWidget(self._chips, 1)

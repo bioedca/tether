@@ -28,6 +28,7 @@ from __future__ import annotations
 import math
 from typing import TYPE_CHECKING, Any
 
+from tether.gui.tags import keep_enter
 from tether.services.curation import choosable_reject_reasons, reject_reason_meanings
 
 if TYPE_CHECKING:
@@ -112,6 +113,9 @@ class RejectReasonPanel:
         self._note.setAccessibleName("Note of the reject reason")
         self._note.setPlaceholderText("Note (the reason 'other' needs one)")
         self._note.returnPressed.connect(self._apply)
+        # Enter applies once and stops here: it never presses Set reason or a host's
+        # default button as well (#1963).
+        self._enter_guard = keep_enter(self._note)
         self._button = QtWidgets.QPushButton("Set reason")
         self._button.setToolTip(
             "Give the reject of this molecule the chosen reason; Edit → Undo takes it back"

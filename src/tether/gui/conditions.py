@@ -301,6 +301,10 @@ class ConditionValidationDialog:
         )
         self._correct_button.clicked.connect(self._prompt_correction)
         buttons.rejected.connect(self._dialog.reject)
+        # No button is the default: Enter in the tag field pressed "Confirm provisional
+        # (materialize)" before, and Enter elsewhere could close the dialog (#1963).
+        for button in buttons.buttons():
+            button.setAutoDefault(False)
         layout.addWidget(buttons)
 
         self.refresh()

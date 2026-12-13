@@ -16,7 +16,9 @@ functions next to it) and returns a [`CategoryEdit`][]. The editor then shows th
 the project now holds and the result message.
 
 The name field is a text entry, so the bare curation keys type there (§7.3), and the
-dialog is outside the scope of the curation event filter anyway.
+dialog is outside the scope of the curation event filter anyway. ``Enter`` in the field
+adds the typed name, and the dialog stays open with the field empty for the next name. No
+button of the dialog is the default, so ``Enter`` never closes it (#1963).
 
 Removing a category that molecules use first asks, and states the count
 ([`removal_question`][]). The library's rule applies: those molecules keep the name as
@@ -105,6 +107,8 @@ class CategoryEditor:
     ) -> None:
         from pyqtgraph.Qt import QtCore, QtWidgets
 
+        from tether.gui.tags import keep_enter
+
         self._names: tuple[str, ...] = tuple(names)
         self._usage = usage
         self._add = add
@@ -139,6 +143,10 @@ class CategoryEditor:
         # The bare curation keys type here (PRD §7.3 text-entry exemption).
         self._name_field.setProperty("tetherTextEntry", True)
         self._name_field.textChanged.connect(lambda _text: self._sync_buttons())
+        # Enter adds the name and stops in the field (#1963). A name already in the list
+        # goes to the library too, which refuses it and says why.
+        self._name_field.returnPressed.connect(self.add)
+        self._enter_guard = keep_enter(self._name_field)
         layout.addWidget(self._name_field)
 
         row = QtWidgets.QHBoxLayout()
@@ -164,6 +172,8 @@ class CategoryEditor:
         layout.addWidget(self._message)
 
         close = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.StandardButton.Close)
+        # Close is not the default button: Enter closed the dialog before (#1963).
+        close.button(QtWidgets.QDialogButtonBox.StandardButton.Close).setAutoDefault(False)
         close.rejected.connect(self._dialog.reject)
         layout.addWidget(close)
         self._show_names(select=0 if self._names else None)
