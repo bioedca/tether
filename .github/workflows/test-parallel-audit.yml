@@ -19,9 +19,6 @@
 name: test-parallel-audit
 
 on:
-  # TEMPORARY (#1903 grooming): lets the draft run the audit before the file is on main. Removed
-  # before review is requested; the merged workflow has workflow_dispatch only.
-  pull_request:
   workflow_dispatch:
     inputs:
       runs:
@@ -32,9 +29,10 @@ on:
 permissions:
   contents: read
 
+# A second dispatch on the same branch waits for the first instead of cancelling it.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   audit:
@@ -46,8 +44,8 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
         mode: [serial, workers]
-        # The worker count #1904 plans: one per core of the standard runner (4 on Linux and
-        # Windows, 3 on the arm64 macOS runner).
+        # One worker per core of the standard runner (4 on Linux and Windows, 3 on the arm64
+        # macOS runner), the counts the lane C plan gives #1904.
         include:
           - os: ubuntu-latest
             workers: 4
