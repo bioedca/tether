@@ -31,7 +31,28 @@ The details table shows each value of the movie, and where the value came from:
 
 The table shows the reader, the shape and the pixel type of the file. It also shows the
 frame time, the pixel size and the channel names. A file that no reader opens stays out of
-the list, and the message under the panel gives the reason.
+the list. The message under the panel lists each such file on its own line, with the reason.
+Select **Details** to see the words of the reader for each file.
+
+### If a movie is not added
+
+Tether reads a movie in place, one frame at a time, and never loads the whole file. For a
+TIFF, that needs an uncompressed file that keeps its frames one after another. Some
+acquisition programs keep each frame in a separate piece of the file, or compress the
+frames. The message then says *Tether cannot read how this file stores its frames*.
+
+To make a copy that Tether reads:
+
+1. In Fiji, select **File > Open** and open the movie.
+2. Select **File > Save As > Tiff…** and give the copy a new name.
+3. In Tether, add the copy with **Add movies…**.
+
+Fiji saves a stack as an uncompressed TIFF with its frames in one block. The copy holds the
+same pixel values as the original file.
+
+**Calibration > Make channel map…** accepts such a file as the bead file. A channel map reads
+only a few frames of the bead slide, so Tether can read those frames one at a time. Add
+movies reads every frame of a movie, so it needs the copy.
 
 ## 2. Pair two camera files
 
