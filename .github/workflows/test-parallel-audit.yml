@@ -91,6 +91,9 @@ jobs:
         env:
           TETHER_COVERAGE_BASE_REF: ${{ runner.os == 'Linux' && 'origin/main' || '' }}
           TETHER_DOCSTRING_BASE_REF: ${{ runner.os == 'Linux' && 'origin/main' || '' }}
+          # As in ci.yml (#1997): macOS and Windows end right after pytest's summary. Under workers
+          # this also shows whether the hook holds in the controller and each worker (#1904).
+          TETHER_PYTEST_FAST_EXIT: ${{ runner.os != 'Linux' && '1' || '' }}
           MODE: ${{ matrix.mode }}
           WORKERS: ${{ matrix.workers }}
           RUNS: ${{ inputs.runs || 3 }}
