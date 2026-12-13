@@ -39,6 +39,8 @@ It needs no write access to `bioedca/tether`.
 
 ::: tether.services.deeplasi
 
+::: tether.services.deposit
+
 ::: tether.services.exports
 
 ::: tether.services.extract
@@ -60,6 +62,8 @@ It needs no write access to `bioedca/tether`.
 ::: tether.services.movies
 
 ::: tether.services.notices
+
+::: tether.services.package
 
 ::: tether.services.plots
 

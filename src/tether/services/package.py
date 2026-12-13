@@ -1,0 +1,227 @@
+# SPDX-FileCopyrightText: 2026 The Tether Authors <bioedca@u.northwestern.edu>
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""The commands of ``tether package``: write, check and verify a deposit package (#958).
+
+Three registered service commands (ADR-0100) put the package of FR-DEPOSIT-1 and -2 on the
+command line, and a recipe step can name each:
+
+* ``package create`` plans the package of one or more projects and writes it into a new
+  folder ([`plan_package`][tether.project.package.plan_package],
+  [`write_package`][tether.project.package.write_package]). A plan that is not complete is
+  refused before anything is written.
+* ``package check`` is the check of #952 before a package is written or uploaded
+  ([`check_package`][tether.project.package_check.check_package]), with its JSON report.
+* ``package verify`` reads a written package again and lists each problem
+  ([`verify_package`][tether.project.package.verify_package]).
+
+No command writes a project, and none sends a request to a network. The core is imported
+only when a command runs.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import hashlib
+from pathlib import Path
+from typing import TYPE_CHECKING, ClassVar
+
+from tether.services.base import CommandFailed, Request, RequestRefused
+
+if TYPE_CHECKING:
+    from tether.project.package_check import PackageCheck
+
+__all__ = [
+    "PACKAGE_CHECK",
+    "PACKAGE_CREATE",
+    "PACKAGE_VERIFY",
+    "PackageCheckRequest",
+    "PackageCheckResult",
+    "PackageCreateRequest",
+    "PackageCreateResult",
+    "PackageVerifyRequest",
+    "PackageVerifyResult",
+    "run_check",
+    "run_create",
+    "run_verify",
+]
+
+PACKAGE_CREATE = "package create"
+PACKAGE_CHECK = "package check"
+PACKAGE_VERIFY = "package verify"
+
+#: What reading a project or a map file can raise; ``PackageError`` is a ``ValueError``.
+_READ_ERRORS = (OSError, KeyError, ValueError)
+
+
+@dataclasses.dataclass(frozen=True, kw_only=True)
+class PackageCreateRequest(Request):
+    """Write the package of ``projects`` into the new folder ``output``.
+
+    ``map_files`` are the map files that the calibrations of the projects used: a project
+    records only the name and the checksum of a map file (ADR-0146).
+    """
+
+    COMMAND: ClassVar[str] = PACKAGE_CREATE
+    PATH_FIELDS: ClassVar[tuple[str, ...]] = ("projects", "output", "map_files")
+
+    projects: tuple[str, ...]
+    output: str
+    map_files: tuple[str, ...] = ()
+
+
+@dataclasses.dataclass(frozen=True)
+class PackageCreateResult:
+    """The written package: its folder, the SHA-256 of its manifest, its files and bytes.
+
+    ``files`` and ``size`` count each file of the package, ``manifest.json`` and
+    ``README.txt`` included.
+    """
+
+    output: Path
+    manifest_sha256: str
+    files: int
+    size: int
+
+
+@dataclasses.dataclass(frozen=True, kw_only=True)
+class PackageCheckRequest(Request):
+    """Check the package of ``projects`` (#952); ``report`` is a path for the JSON report."""
+
+    COMMAND: ClassVar[str] = PACKAGE_CHECK
+    PATH_FIELDS: ClassVar[tuple[str, ...]] = ("projects", "map_files", "report")
+
+    projects: tuple[str, ...]
+    map_files: tuple[str, ...] = ()
+    report: str | None = None
+
+
+@dataclasses.dataclass(frozen=True)
+class PackageCheckResult:
+    """The result of the check, and the JSON report it wrote (``None`` when none)."""
+
+    check: PackageCheck
+    report: Path | None = None
+
+    def problem(self) -> str:
+        """Return why a source stops the package, or ``""`` when every source is verified."""
+        c = self.check
+        if c.sources_ok:
+            return ""
+        return (
+            f"{len(c.missing)} missing, {len(c.unverified)} without a recorded checksum, "
+            f"{len(c.wrong_checksum)} with another checksum"
+        )
+
+
+@dataclasses.dataclass(frozen=True, kw_only=True)
+class PackageVerifyRequest(Request):
+    """Read the written package folder ``package`` again and list each problem."""
+
+    COMMAND: ClassVar[str] = PACKAGE_VERIFY
+    PATH_FIELDS: ClassVar[tuple[str, ...]] = ("package",)
+
+    package: str
+
+
+@dataclasses.dataclass(frozen=True)
+class PackageVerifyResult:
+    """The problems of the package; an empty tuple means the package is whole."""
+
+    package: Path
+    manifest_sha256: str
+    problems: tuple[str, ...]
+
+    def problem(self) -> str:
+        """Return the number of problems as text, or ``""`` when the package is whole."""
+        return f"{len(self.problems)} problem(s) in the package" if self.problems else ""
+
+
+def _sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        while block := handle.read(1 << 20):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def run_create(request: PackageCreateRequest) -> PackageCreateResult:
+    """Plan and write the package; refuse a plan that is not complete or an existing folder."""
+    from tether.project.package import (  # noqa: PLC0415
+        MANIFEST_NAME,
+        README_NAME,
+        PackageError,
+        plan_package,
+        write_package,
+    )
+
+    output = Path(request.output)
+    if output.exists():
+        raise RequestRefused(f"{output} exists; a package is written into a new folder")
+    try:
+        plan = plan_package(request.projects, map_files=request.map_files)
+    except PackageError as exc:
+        raise RequestRefused(str(exc)) from exc
+    except _READ_ERRORS as exc:
+        raise CommandFailed(f"the projects could not be read: {exc}") from exc
+    if not plan.complete:
+        raise RequestRefused(
+            "\n".join(
+                [
+                    "the package is not complete, so nothing was written "
+                    "(tether package check gives the report):",
+                    *(f"  missing: {m}" for m in plan.missing),
+                    *(f"  no recorded checksum: {u}" for u in plan.unverified),
+                ]
+            )
+        )
+    try:
+        manifest = write_package(plan, output)
+    except FileExistsError as exc:
+        raise RequestRefused(f"{output} exists; a package is written into a new folder") from exc
+    except PackageError as exc:
+        raise CommandFailed(f"the package was not written: {exc}") from exc
+    except OSError as exc:
+        raise CommandFailed(f"the package was not written: {exc}") from exc
+    shared = (output / MANIFEST_NAME).stat().st_size + (output / README_NAME).stat().st_size
+    return PackageCreateResult(
+        output=output,
+        manifest_sha256=_sha256(output / MANIFEST_NAME),
+        files=len(manifest.entries) + 2,
+        size=sum(e.size for e in manifest.entries) + shared,
+    )
+
+
+def run_check(request: PackageCheckRequest) -> PackageCheckResult:
+    """Check the package of the projects and write the JSON report when one is asked for."""
+    from tether.project.package import PackageError  # noqa: PLC0415
+    from tether.project.package_check import check_package  # noqa: PLC0415
+
+    try:
+        check = check_package(request.projects, map_files=request.map_files)
+    except PackageError as exc:
+        raise RequestRefused(str(exc)) from exc
+    except _READ_ERRORS as exc:
+        raise CommandFailed(f"the projects could not be read: {exc}") from exc
+    report = None
+    if request.report is not None:
+        report = Path(request.report)
+        try:
+            check.write_report(report)
+        except OSError as exc:
+            raise CommandFailed(f"the report {report} could not be written: {exc}") from exc
+    return PackageCheckResult(check=check, report=report)
+
+
+def run_verify(request: PackageVerifyRequest) -> PackageVerifyResult:
+    """Read the package again and return each problem; a read, nothing is written."""
+    from tether.project.package import MANIFEST_NAME, PackageError, verify_package  # noqa: PLC0415
+
+    package = Path(request.package)
+    try:
+        problems = verify_package(package)
+        digest = _sha256(package / MANIFEST_NAME)
+    except PackageError as exc:
+        raise RequestRefused(f"{package} is not a package that this Tether reads: {exc}") from exc
+    except OSError as exc:
+        raise CommandFailed(f"the package {package} could not be read: {exc}") from exc
+    return PackageVerifyResult(package=package, manifest_sha256=digest, problems=problems)

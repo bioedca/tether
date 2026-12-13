@@ -66,6 +66,7 @@ __all__ = [
     "NotPublished",
     "Publication",
     "Reconciliation",
+    "RemoteDeposit",
     "RemoteFile",
     "TokenMissing",
     "ZenodoClient",
@@ -213,6 +214,10 @@ class Publication:
 
     ``version`` is the version text of the record's metadata (``""`` when it has none).
     ``manifest_sha256`` is the SHA-256 of the ``manifest.json`` that was published.
+    ``title``, ``creators`` (each name as ``Family name, Given names``) and
+    ``publication_date`` (``YYYY-MM-DD``) are the values that the record published, which
+    [`record_publication`][tether.project.deposits.record_publication] stores for its
+    citation (#958); each is empty when the record does not give it.
     """
 
     site: str
@@ -224,10 +229,45 @@ class Publication:
     version: str
     manifest_sha256: str
     checked_utc: str
+    title: str = ""
+    creators: tuple[str, ...] = ()
+    publication_date: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         """Return the record as a report writes it."""
         return asdict(self)
+
+
+@dataclass(frozen=True)
+class RemoteDeposit:
+    """A deposit as Zenodo shows it now: its state, its metadata and its files (#958).
+
+    ``metadata`` is the ``metadata`` object of the deposit API, as Zenodo gives it.
+    ``files`` are the files of the deposit, as [`RemoteFile`][]. A read: nothing changes.
+    """
+
+    site: str
+    deposit_id: int
+    state: str
+    submitted: bool
+    metadata: Mapping[str, Any]
+    files: tuple[RemoteFile, ...]
+
+    @property
+    def published(self) -> bool:
+        """Whether Zenodo shows the deposit as published (submitted and in state ``done``)."""
+        return self.submitted and self.state == "done"
+
+    def to_dict(self) -> dict[str, Any]:
+        """Return the deposit as a report writes it."""
+        return {
+            "site": self.site,
+            "deposit_id": self.deposit_id,
+            "state": self.state,
+            "published": self.published,
+            "metadata": dict(self.metadata),
+            "files": [asdict(f) for f in self.files],
+        }
 
 
 @dataclass(frozen=True)
@@ -793,6 +833,7 @@ class ZenodoClient:
                 f"state {found.get('state')!r}. Read it again later; nothing was deleted."
             )
         metadata = found.get("metadata") or {}
+        creators = metadata.get("creators") or ()
         return Publication(
             site=self.site,
             deposit_id=int(deposit_id),
@@ -803,6 +844,40 @@ class ZenodoClient:
             version=str(metadata.get("version") or ""),
             manifest_sha256=manifest_sha256,
             checked_utc=datetime.now(UTC).isoformat(),
+            title=str(metadata.get("title") or ""),
+            creators=tuple(str(c.get("name") or "") for c in creators if isinstance(c, dict)),
+            publication_date=str(metadata.get("publication_date") or ""),
+        )
+
+    def read_draft(self, deposit_id: int, package: str | os.PathLike[str]) -> Draft:
+        """Return the draft ``deposit_id`` of ``package`` with no change to it (#958).
+
+        As [`open_draft`][tether.deposit.zenodo.ZenodoClient.open_draft], but a draft with
+        no ``manifest.json`` is refused too, since this read sends nothing.
+
+        Raises
+        ------
+        DepositError
+            If the deposit is published, or if its ``manifest.json`` is missing or is not the
+            one of ``package``.
+        """
+        return self._draft(deposit_id, package, bind=False)
+
+    def read_deposit(self, deposit_id: int) -> RemoteDeposit:
+        """Read the deposit ``deposit_id``: its state, its metadata and its files (#958).
+
+        A read of a draft or of a published record. Nothing changes.
+        """
+        found = self._deposition(deposit_id)
+        files = self._remote(deposit_id)
+        metadata = found.get("metadata")
+        return RemoteDeposit(
+            site=self.site,
+            deposit_id=int(deposit_id),
+            state=str(found.get("state") or ""),
+            submitted=found.get("submitted") is True,
+            metadata=dict(metadata) if isinstance(metadata, dict) else {},
+            files=tuple(files.values()),
         )
 
 

@@ -1,0 +1,319 @@
+# SPDX-FileCopyrightText: 2026 The Tether Authors <bioedca@u.northwestern.edu>
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""The service commands of ``tether deposit`` and the publication (#958).
+
+The order of the steps, the writer lock, the notices of #955 and what each failure leaves
+behind. A stand-in client replaces the Zenodo client here: ``tests/test_cli_deposit.py`` runs
+the real client on recorded answers. No test reaches a network (card D4).
+"""
+
+from __future__ import annotations
+
+import hashlib
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+pytest.importorskip("h5py")
+
+from test_deposit_zenodo import _package  # noqa: E402, PLC2701
+from tether.deposit.metadata import (  # noqa: E402
+    PUBLIC_METADATA_NOTICE,
+    Author,
+    DepositMetadata,
+    write_metadata_file,  # noqa: E402
+)
+from tether.deposit.zenodo import (  # noqa: E402
+    DepositError,
+    Draft,
+    NotPublished,
+    Publication,
+    Reconciliation,
+    RemoteDeposit,
+)
+from tether.project import Project, lock  # noqa: E402
+from tether.project.core import Project as CoreProject  # noqa: E402
+from tether.project.deposits import read_deposits, record_draft  # noqa: E402
+from tether.services import CommandFailed, RequestRefused, request_from_text  # noqa: E402
+from tether.services import deposit as service  # noqa: E402
+from tether.services.base import request_to_text  # noqa: E402
+
+_ID = 77
+
+
+def _sha(package: Path) -> str:
+    return hashlib.sha256((package / "manifest.json").read_bytes()).hexdigest()
+
+
+class _Client:
+    """A stand-in for the Zenodo client that records each call and checks the lock."""
+
+    def __init__(self, site: str, project: Path, **how: Any) -> None:
+        self.site = site
+        self.project = project
+        self.how = how
+        self.calls: list[str] = []
+
+    def _locked(self) -> bool:
+        return lock.read_lock(self.project) is not None
+
+    def _draft(self, deposit_id: int, package: Path) -> Draft:
+        return Draft(self.site, deposit_id, "https://bucket", _sha(Path(package)))
+
+    def create_draft(self, package: Path) -> Draft:
+        self.calls.append(f"create locked={self._locked()}")
+        return self._draft(_ID, package)
+
+    def open_draft(self, deposit_id: int, package: Path) -> Draft:
+        self.calls.append(f"open {deposit_id} locked={self._locked()}")
+        return self._draft(deposit_id, package)
+
+    def read_draft(self, deposit_id: int, package: Path) -> Draft:
+        self.calls.append(f"read {deposit_id} locked={self._locked()}")
+        return self._draft(deposit_id, package)
+
+    def set_metadata(self, draft: Draft, metadata: dict) -> None:
+        self.calls.append(f"metadata {draft.deposit_id} {metadata['access_right']}")
+        if self.how.get("metadata_fails"):
+            raise DepositError("Zenodo refused PUT: 400")
+
+    def read_deposit(self, deposit_id: int) -> RemoteDeposit:
+        self.calls.append(f"read_deposit {deposit_id}")
+        if self.how.get("read_fails"):
+            raise DepositError("Zenodo refused GET: 404")
+        access = self.how.get("access", "open")
+        published = self.how.get("published", False)
+        state = "done" if published else "inprogress"
+        return RemoteDeposit(self.site, deposit_id, state, published, {"access_right": access}, ())
+
+    def _state(self, deposit_id: int) -> Reconciliation:
+        missing = ("a.tif",) if self.how.get("not_whole") else ()
+        return Reconciliation(deposit_id, ("manifest.json",), (), missing, ())
+
+    def upload(self, draft: Draft, package: Path, *, progress: Any = None) -> Reconciliation:
+        self.calls.append(f"upload {draft.deposit_id} locked={self._locked()}")
+        if progress is not None:
+            progress(1, 2)
+            progress(2, 2)
+        return self._state(draft.deposit_id)
+
+    def reconcile(self, draft: Draft, package: Path) -> Reconciliation:
+        self.calls.append(f"reconcile {draft.deposit_id} locked={self._locked()}")
+        return self._state(draft.deposit_id)
+
+    def publish(self, deposit_id: int, package: Path) -> Publication:
+        self.calls.append(f"publish {deposit_id} locked={self._locked()}")
+        if "publish_error" in self.how:
+            raise self.how["publish_error"]
+        return self.read_publication(deposit_id, _sha(Path(package)))
+
+    def read_publication(self, deposit_id: int, manifest_sha256: str = "") -> Publication:
+        return Publication(
+            self.site, deposit_id, deposit_id, f"10.5072/zenodo.{deposit_id}",
+            "10.5072/zenodo.1", f"https://sandbox.zenodo.org/records/{deposit_id}", "1",
+            manifest_sha256, "2026-12-13T00:00:00+00:00", "A test package", ("Tester, A.",),
+            self.how.get("date", "2026-12-13"),
+        )  # fmt: skip
+
+
+@pytest.fixture
+def setup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    package = _package(tmp_path)
+    project = Path(Project.create(tmp_path / "p.tether").path)
+    clients: list[_Client] = []
+    how: dict[str, Any] = {}
+
+    def make(site: str) -> _Client:
+        client = _Client(site, project, **how)
+        clients.append(client)
+        return client
+
+    monkeypatch.setattr(service, "_client", make)
+    return project, package, clients, how
+
+
+def _metadata(tmp_path: Path, **change: object) -> str:
+    fields: dict[str, object] = {
+        "title": "A test package",
+        "description": "A package of the tests.",
+        "authors": (Author("Tester, A."),),
+        "licence": "cc-by-4.0",
+    }
+    fields.update(change)
+    return str(write_metadata_file(DepositMetadata(**fields), tmp_path / "metadata.json"))
+
+
+def _with_draft(project: Path, package: Path, deposit_id: int = _ID) -> None:
+    held = Project.open(project)
+    held.acquire_lock()
+    try:
+        record_draft(held, Draft("sandbox", deposit_id, "https://bucket", _sha(package)))
+    finally:
+        held.release_lock()
+
+
+def test_each_request_has_one_text_form() -> None:
+    requests = [
+        service.DepositDraftRequest(project="p.tether", package="pkg", metadata="m.json"),
+        service.DepositUploadRequest(project="p.tether", package="pkg", deposit_id=5),
+        service.DepositReconcileRequest(project="p.tether", package="pkg", sandbox=True),
+        service.DepositStatusRequest(project="p.tether"),
+    ]
+    for request in requests:
+        assert request_from_text(request_to_text(request)) == request
+        assert "token" not in request_to_text(request)
+    assert requests[0].writes_project() and not requests[2].writes_project()
+
+
+def test_draft_records_the_draft_under_the_lock_before_its_metadata(setup, tmp_path) -> None:
+    project, package, clients, how = setup
+    meta = _metadata(tmp_path, access="restricted", access_conditions="Ask the lab.")
+    request = service.DepositDraftRequest(
+        project=str(project), package=str(package), metadata=meta, sandbox=True
+    )
+    result = service.run_draft(request)
+    assert (result.site, result.deposit_id, result.made) == ("sandbox", _ID, True)
+    assert result.notices == (PUBLIC_METADATA_NOTICE,)
+    assert clients[0].calls == ["create locked=True", f"metadata {_ID} restricted"]
+    assert lock.read_lock(project) is None  # released
+    # A second run continues the draft that the project holds for the package.
+    again = service.run_draft(request)
+    assert not again.made and clients[1].calls[0] == f"open {_ID} locked=True"
+    assert len(read_deposits(project)) == 1
+
+
+def test_a_refused_metadata_leaves_the_draft_recorded(setup, tmp_path) -> None:
+    project, package, clients, how = setup
+    how["metadata_fails"] = True
+    request = service.DepositDraftRequest(
+        project=str(project), package=str(package), metadata=_metadata(tmp_path), sandbox=True
+    )
+    with pytest.raises(CommandFailed, match="recorded in the project, but its metadata was not"):
+        service.run_draft(request)
+    (row,) = read_deposits(project)
+    assert row.deposit_id == _ID and row.is_draft
+
+
+def test_upload_holds_the_lock_and_refreshes_it(setup, monkeypatch) -> None:
+    project, package, clients, how = setup
+    _with_draft(project, package)
+    how["access"] = "embargoed"
+    refreshed: list[int] = []
+    real = CoreProject.refresh_lock
+
+    def count(self: CoreProject) -> Any:
+        refreshed.append(1)
+        return real(self)
+
+    monkeypatch.setattr(CoreProject, "refresh_lock", count)
+    monkeypatch.setattr(service, "_REFRESH_S", 0.0)
+    seen: list[tuple[int, int]] = []
+    request = service.DepositUploadRequest(project=str(project), package=str(package), sandbox=True)
+    result = service.run_upload(request, progress=lambda s, t: seen.append((s, t)))
+    assert result.notices == (PUBLIC_METADATA_NOTICE,) and not result.problem()
+    assert clients[0].calls == [
+        f"read_deposit {_ID}",
+        f"open {_ID} locked=True",
+        f"upload {_ID} locked=True",
+    ]
+    assert seen == [(1, 2), (2, 2)] and len(refreshed) == 2
+    assert lock.read_lock(project) is None
+
+
+def test_an_upload_or_publication_waits_for_no_other_writer(setup) -> None:
+    """A lock that another writer holds is refused before any request is sent."""
+    project, package, clients, how = setup
+    _with_draft(project, package)
+    other = lock.LockIdentity(host="another-computer", user="someone", pid=1)
+    lock.acquire(project, identity=other)
+    try:
+        request = service.DepositUploadRequest(
+            project=str(project), package=str(package), sandbox=True
+        )
+        with pytest.raises(CommandFailed, match="cannot take the lock"):
+            service.run_upload(request)
+        with pytest.raises(CommandFailed, match="cannot take the lock"):
+            service.publish(str(project), str(package), _ID, sandbox=True)
+    finally:
+        lock.steal_lock(project, identity=lock.local_identity())
+        lock.release(project, lock.read_lock(project))
+    assert all(c.calls == [] for c in clients)
+
+
+def test_reconcile_reads_with_no_lock_and_names_a_draft_that_is_not_whole(setup) -> None:
+    project, package, clients, how = setup
+    _with_draft(project, package)
+    how["not_whole"] = True
+    request = service.DepositReconcileRequest(
+        project=str(project), package=str(package), sandbox=True
+    )
+    result = service.run_reconcile(request)
+    assert result.problem() == (
+        "the draft is not whole: 0 not complete, 1 missing, 0 not in the package"
+    )
+    assert clients[0].calls == [f"read {_ID} locked=False", f"reconcile {_ID} locked=False"]
+
+
+def test_a_draft_of_the_project_is_needed_on_its_site(setup) -> None:
+    project, package, clients, how = setup
+    request = service.DepositUploadRequest(project=str(project), package=str(package), sandbox=True)
+    with pytest.raises(RequestRefused, match="holds no draft of this package on the sandbox"):
+        service.run_upload(request)
+    _with_draft(project, package)
+    production = service.DepositUploadRequest(project=str(project), package=str(package))
+    with pytest.raises(RequestRefused, match="on the production site"):
+        service.run_upload(production)
+    with pytest.raises(RequestRefused, match="is not a package"):
+        service.publish(str(project), str(project.parent), _ID, sandbox=True)
+    assert clients == []
+
+
+def test_a_publication_that_is_not_confirmed_is_never_sent_again(setup) -> None:
+    project, package, clients, how = setup
+    _with_draft(project, package)
+    how["publish_error"] = NotPublished("The answer was lost.")
+    with pytest.raises(CommandFailed) as caught:
+        service.publish(str(project), str(package), _ID, sandbox=True)
+    text = str(caught.value)
+    assert f"tether deposit status {project} --deposit-id {_ID} --sandbox later" in text
+    assert "Do not publish it again before that" in text
+    assert read_deposits(project)[0].is_draft
+    how["publish_error"] = DepositError("Deposit 77 is not published: it is not complete.")
+    with pytest.raises(CommandFailed, match="nothing was published"):
+        service.publish(str(project), str(package), _ID, sandbox=True)
+    assert [c.calls for c in clients] == [[f"publish {_ID} locked=True"]] * 2
+
+
+def test_a_publication_is_stored_with_its_citation_data(setup) -> None:
+    project, package, clients, how = setup
+    _with_draft(project, package)
+    result = service.publish(str(project), str(package), _ID, sandbox=True)
+    assert result.site == "sandbox" and result.record.state == "published"
+    assert result.record.publication_date == "2026-12-13"
+    with pytest.raises(RequestRefused, match="is published"):
+        service.publish(str(project), str(package), _ID, sandbox=True)
+
+
+def test_a_publication_the_project_cannot_store_is_named_with_its_doi(setup) -> None:
+    project, package, clients, how = setup
+    _with_draft(project, package)
+    how["date"] = ""  # a record with no publication date cannot be stored
+    with pytest.raises(CommandFailed) as caught:
+        service.publish(str(project), str(package), _ID, sandbox=True)
+    text = str(caught.value)
+    assert f"Zenodo published deposit {_ID} on the sandbox site (10.5072/zenodo.{_ID})" in text
+    assert "tether deposit status" in text and read_deposits(project)[0].is_draft
+
+
+def test_status_names_a_deposit_it_cannot_read_and_reads_the_others(setup) -> None:
+    project, package, clients, how = setup
+    _with_draft(project, package)
+    _with_draft(project, package, 78)
+    how["read_fails"] = True
+    result = service.run_status(service.DepositStatusRequest(project=str(project), sandbox=True))
+    assert [s.record.deposit_id for s in result.deposits] == [_ID, 78]
+    assert all("404" in s.error for s in result.deposits)
+    assert result.problem() == "2 deposit(s) could not be read or stored"
+    empty = service.run_status(service.DepositStatusRequest(project=str(project)))
+    assert empty.deposits == () and not empty.problem() and len(clients) == 1

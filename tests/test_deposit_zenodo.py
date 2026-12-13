@@ -234,6 +234,10 @@ def test_a_new_draft_takes_the_package_and_is_published(tmp_path: Path, token: s
     assert published.record_url == "https://sandbox.zenodo.org/records/1021"
     assert published.version == "1"
     assert published.manifest_sha256 == draft.manifest_sha256
+    # The citation data that the record published, which the project stores (#958).
+    assert published.title == "A test package"
+    assert published.creators == ("Tester, A.",)
+    assert published.publication_date == "2026-12-12"
     assert [u for _, u in replay.sent if u.endswith("/actions/publish")] == [
         "https://sandbox.zenodo.org/api/deposit/depositions/1021/actions/publish"
     ]
@@ -477,6 +481,34 @@ def test_a_draft_with_no_manifest_is_bound_to_the_package(tmp_path: Path, token:
     draft = client.open_draft(_DEPOSIT, package)
     assert _puts(replay) == ["manifest.json"]
     assert draft == _draft(package)
+    assert not replay.exchanges
+
+
+def test_a_read_of_a_draft_sends_no_manifest(tmp_path: Path, token: str) -> None:
+    """``read_draft`` refuses a draft with no manifest.json and sends nothing (#958)."""
+    package = _package(tmp_path)
+    client, replay, _ = _client("unbound-draft", package)
+    with pytest.raises(DepositError, match="another package"):
+        client.read_draft(_DEPOSIT, package)
+    assert _puts(replay) == []
+    assert [m for m, _ in replay.sent] == ["GET", "GET"]
+
+
+def test_a_read_of_a_deposit_gives_its_state_metadata_and_files(tmp_path: Path, token: str) -> None:
+    """``read_deposit`` reads a published record, or a draft, and changes nothing (#958)."""
+    package = _package(tmp_path)
+    client, replay, _ = _client("cli-status-published", package)
+    found = client.read_deposit(_DEPOSIT)
+    assert found.published and found.state == "done" and found.site == "sandbox"
+    assert found.metadata["title"] == "A test package"
+    assert [f.key for f in found.files] == ["manifest.json", *sorted(_FILES), "README.txt"]
+    report = found.to_dict()
+    assert report["published"] is True and len(report["files"]) == len(_ORDER)
+    assert [m for m, _ in replay.sent] == ["GET", "GET"]
+    client, replay, _ = _client("cli-status-draft", package)
+    draft = client.read_deposit(_DEPOSIT)
+    assert not draft.published and draft.state == "inprogress"
+    assert [f.key for f in draft.files] == ["manifest.json"]
     assert not replay.exchanges
 
 

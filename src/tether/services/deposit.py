@@ -1,0 +1,686 @@
+# SPDX-FileCopyrightText: 2026 The Tether Authors <bioedca@u.northwestern.edu>
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""The commands of ``tether deposit``: a Zenodo draft of a package, its files and its state (#958).
+
+Four registered service commands (ADR-0100) put the deposit of FR-DEPOSIT on the command
+line, and a recipe step can name each:
+
+* ``deposit draft`` makes a draft for a package, or continues the draft that the project
+  holds for it, records it in the project ([`record_draft`][tether.project.deposits.record_draft])
+  and sets its metadata from a metadata file of #955.
+* ``deposit upload`` sends each file of the package that the draft does not hold complete
+  ([`ZenodoClient.upload`][tether.deposit.zenodo.ZenodoClient.upload]).
+* ``deposit reconcile`` compares the files of the draft with the files of the package. It
+  changes nothing.
+* ``deposit status`` reads each deposit of the project on Zenodo. When Zenodo shows a draft
+  of the project as published, it stores the publication in the project: this is the read
+  again after a lost answer that ADR-0169 asks for.
+
+[`publish`][] publishes a draft. It is not a registered command, so no recipe can name it
+and no request text holds it. Only ``tether deposit publish``, with the deposit id, calls it.
+
+**The site.** Each request has ``sandbox``: ``True`` sends to the sandbox site, which is a
+test and never a publication, and ``False`` to the production site. Each result names its
+site.
+
+**The draft of a package.** The project holds each draft in ``/deposits/table`` (#957),
+bound to the SHA-256 of the ``manifest.json`` of its package. ``upload``, ``reconcile`` and
+``publish`` send only to a draft that the project holds, bound to the package that the
+request names. Without a deposit id, ``upload`` and ``reconcile`` use the latest such draft.
+
+**One at a time.** ``draft``, ``upload``, ``publish`` and the store of ``status`` hold the
+writer lock of the project for the whole command. So only one upload or publication of a
+draft of the project runs at a time, as ADR-0169 needs before a publication. A recipe step
+runs each command as a stored job of one part (#899), and the files of the draft are the
+checkpoint: after a stop, the next upload sends only the files that are not complete.
+
+**The token.** The client reads it with [`read_token`][tether.deposit.token_store.read_token]
+(#954). No request, result or message holds it.
+
+The core and the client are imported only when a command runs.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import hashlib
+import time
+from collections.abc import Callable  # noqa: TC003 - get_type_hints reads run_upload
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, ClassVar
+
+from tether.services.base import CommandFailed, Request, RequestRefused
+
+if TYPE_CHECKING:
+    from tether.deposit.zenodo import Publication, Reconciliation, RemoteDeposit, ZenodoClient
+    from tether.project.core import Project
+    from tether.project.deposits import DepositRecord
+
+__all__ = [
+    "DEPOSIT_DRAFT",
+    "DEPOSIT_RECONCILE",
+    "DEPOSIT_STATUS",
+    "DEPOSIT_UPLOAD",
+    "DepositDraftRequest",
+    "DepositDraftResult",
+    "DepositPublishResult",
+    "DepositReconcileRequest",
+    "DepositReconcileResult",
+    "DepositState",
+    "DepositStatusRequest",
+    "DepositStatusResult",
+    "DepositUploadRequest",
+    "DepositUploadResult",
+    "publish",
+    "run_draft",
+    "run_reconcile",
+    "run_status",
+    "run_upload",
+    "site_name",
+]
+
+DEPOSIT_DRAFT = "deposit draft"
+DEPOSIT_UPLOAD = "deposit upload"
+DEPOSIT_RECONCILE = "deposit reconcile"
+DEPOSIT_STATUS = "deposit status"
+
+#: The access rights whose files are closed; the metadata of such a record stays public.
+_CLOSED = ("embargoed", "restricted")
+#: Seconds between two refreshes of the writer lock during an upload (the lock goes stale
+#: after the timeout of PRD §11.2, and a stale lock can be stolen).
+_REFRESH_S = 60.0
+
+
+def site_name(sandbox: bool) -> str:  # noqa: FBT001 - the field of each request
+    """Return the site of a request: ``"sandbox"`` or ``"production"``."""
+    return "sandbox" if sandbox else "production"
+
+
+# --- requests and results ---------------------------------------------------------------------
+
+
+@dataclasses.dataclass(frozen=True, kw_only=True)
+class DepositDraftRequest(Request):
+    """Make or continue the draft of ``package`` for ``project`` and set its metadata.
+
+    ``metadata`` is a metadata file of #955
+    ([`read_metadata_file`][tether.deposit.metadata.read_metadata_file]). With ``deposit_id``,
+    the command continues that draft; without it, the latest draft that
+    the project holds for the package on the site, or a new draft when it holds none.
+    """
+
+    COMMAND: ClassVar[str] = DEPOSIT_DRAFT
+    PATH_FIELDS: ClassVar[tuple[str, ...]] = ("project", "package", "metadata")
+    PROJECT_FIELD: ClassVar[str | None] = "project"
+
+    project: str
+    package: str
+    metadata: str
+    deposit_id: int | None = None
+    sandbox: bool = False
+
+
+@dataclasses.dataclass(frozen=True)
+class DepositDraftResult:
+    """The draft: its site, its deposit id and the SHA-256 of the manifest it is bound to.
+
+    ``made`` is ``True`` when the command made the draft, ``False`` when it continued one.
+    ``notices`` are the notices of the metadata check (#955) to show to the user.
+    """
+
+    site: str
+    deposit_id: int
+    manifest_sha256: str
+    made: bool
+    notices: tuple[str, ...] = ()
+
+    def to_dict(self) -> dict[str, Any]:
+        """Return the result as a report writes it."""
+        return dataclasses.asdict(self) | {"notices": list(self.notices)}
+
+
+@dataclasses.dataclass(frozen=True, kw_only=True)
+class DepositUploadRequest(Request):
+    """Send each file of ``package`` that the draft does not hold complete.
+
+    The draft is ``deposit_id``, or the latest draft that ``project`` holds for the package
+    on the site.
+    """
+
+    COMMAND: ClassVar[str] = DEPOSIT_UPLOAD
+    PATH_FIELDS: ClassVar[tuple[str, ...]] = ("project", "package")
+    PROJECT_FIELD: ClassVar[str | None] = "project"
+
+    project: str
+    package: str
+    deposit_id: int | None = None
+    sandbox: bool = False
+
+
+@dataclasses.dataclass(frozen=True)
+class DepositUploadResult:
+    """The files of the draft after the upload, and the notices to show to the user."""
+
+    site: str
+    deposit_id: int
+    reconciliation: Reconciliation
+    notices: tuple[str, ...] = ()
+
+    def problem(self) -> str:
+        """Return why the draft is not whole after the upload, or ``""`` when it is."""
+        return _not_whole(self.reconciliation)
+
+    def to_dict(self) -> dict[str, Any]:
+        """Return the result as a report writes it."""
+        return {
+            "site": self.site,
+            "deposit_id": self.deposit_id,
+            "reconciliation": self.reconciliation.to_dict(),
+            "notices": list(self.notices),
+        }
+
+
+@dataclasses.dataclass(frozen=True, kw_only=True)
+class DepositReconcileRequest(Request):
+    """Compare the files of the draft with the files of ``package``. Nothing changes."""
+
+    COMMAND: ClassVar[str] = DEPOSIT_RECONCILE
+    PATH_FIELDS: ClassVar[tuple[str, ...]] = ("project", "package")
+    PROJECT_FIELD: ClassVar[str | None] = "project"
+
+    project: str
+    package: str
+    deposit_id: int | None = None
+    sandbox: bool = False
+
+    def writes_project(self) -> bool:
+        """Return ``False``: a read, so a recipe run stores no job and takes no lock (#1755)."""
+        return False
+
+
+@dataclasses.dataclass(frozen=True)
+class DepositReconcileResult:
+    """The files of the draft compared with the files of the package."""
+
+    site: str
+    deposit_id: int
+    reconciliation: Reconciliation
+
+    def problem(self) -> str:
+        """Return why the draft is not whole, or ``""`` when it is."""
+        return _not_whole(self.reconciliation)
+
+    def to_dict(self) -> dict[str, Any]:
+        """Return the result as a report writes it."""
+        return {
+            "site": self.site,
+            "deposit_id": self.deposit_id,
+            "reconciliation": self.reconciliation.to_dict(),
+        }
+
+
+@dataclasses.dataclass(frozen=True, kw_only=True)
+class DepositStatusRequest(Request):
+    """Read the deposits of ``project`` on the site: each, or only ``deposit_id``."""
+
+    COMMAND: ClassVar[str] = DEPOSIT_STATUS
+    PATH_FIELDS: ClassVar[tuple[str, ...]] = ("project",)
+    PROJECT_FIELD: ClassVar[str | None] = "project"
+
+    project: str
+    deposit_id: int | None = None
+    sandbox: bool = False
+
+
+@dataclasses.dataclass(frozen=True)
+class DepositState:
+    """One deposit of the project: its row, and what Zenodo shows of it now.
+
+    ``remote`` is ``None`` for a published row, which never changes and needs no request.
+    ``stored`` is ``True`` when this command stored the publication that Zenodo showed.
+    ``error`` says why Zenodo could not be read, or the publication not stored (``""`` when
+    nothing failed).
+    """
+
+    record: DepositRecord
+    remote: RemoteDeposit | None = None
+    stored: bool = False
+    error: str = ""
+
+    def to_dict(self) -> dict[str, Any]:
+        """Return the state as a report writes it."""
+        return {
+            "record": self.record.to_dict(),
+            "remote": self.remote.to_dict() if self.remote is not None else None,
+            "stored": self.stored,
+            "error": self.error,
+        }
+
+
+@dataclasses.dataclass(frozen=True)
+class DepositStatusResult:
+    """The deposits of the project on the site, in the order the project stored them."""
+
+    site: str
+    deposits: tuple[DepositState, ...]
+
+    def problem(self) -> str:
+        """Return how many deposits could not be read or stored, or ``""``."""
+        failed = sum(1 for d in self.deposits if d.error)
+        return f"{failed} deposit(s) could not be read or stored" if failed else ""
+
+    def to_dict(self) -> dict[str, Any]:
+        """Return the result as a report writes it."""
+        return {"site": self.site, "deposits": [d.to_dict() for d in self.deposits]}
+
+
+@dataclasses.dataclass(frozen=True)
+class DepositPublishResult:
+    """The publication, and the row that the project stored for it."""
+
+    site: str
+    record: DepositRecord
+    publication: Publication
+
+    def to_dict(self) -> dict[str, Any]:
+        """Return the result as a report writes it."""
+        return {
+            "site": self.site,
+            "record": self.record.to_dict(),
+            "publication": self.publication.to_dict(),
+        }
+
+
+def _not_whole(state: Reconciliation) -> str:
+    if state.whole:
+        return ""
+    return (
+        f"the draft is not whole: {len(state.incomplete)} not complete, "
+        f"{len(state.missing)} missing, {len(state.extra)} not in the package"
+    )
+
+
+# --- shared steps -----------------------------------------------------------------------------
+
+
+def _client(site: str) -> ZenodoClient:
+    """Return a client of ``site``; the tests replace this function with a recorded opener."""
+    from tether.deposit.zenodo import ZenodoClient  # noqa: PLC0415
+
+    return ZenodoClient(site)
+
+
+def _connect(site: str) -> ZenodoClient:
+    """Return a client of ``site``, or refuse when the token is missing (never named)."""
+    from tether.deposit.token_store import CredentialStoreError  # noqa: PLC0415
+    from tether.deposit.zenodo import TokenMissing  # noqa: PLC0415
+
+    try:
+        return _client(site)
+    except TokenMissing as exc:
+        raise RequestRefused(str(exc)) from exc
+    except CredentialStoreError as exc:
+        raise CommandFailed(str(exc)) from exc
+
+
+def _open(path: str) -> Project:
+    from tether.project.core import Project  # noqa: PLC0415
+
+    try:
+        return Project.open(path)
+    except (OSError, ValueError) as exc:
+        raise RequestRefused(f"cannot open {path}: {exc}") from exc
+
+
+def _rows(project: Project, site: str) -> list[DepositRecord]:
+    """Return the deposit rows of the project on ``site``."""
+    from tether.project.deposits import read_deposits  # noqa: PLC0415
+
+    try:
+        rows = read_deposits(project.path)
+    except (OSError, KeyError, ValueError) as exc:
+        raise RequestRefused(f"cannot read the deposits of {project.path}: {exc}") from exc
+    return [r for r in rows if r.site == site]
+
+
+def _manifest_sha256(package: Path) -> str:
+    """Return the SHA-256 of the ``manifest.json`` of ``package``."""
+    from tether.project.package import MANIFEST_NAME  # noqa: PLC0415
+
+    try:
+        data = (package / MANIFEST_NAME).read_bytes()
+    except OSError as exc:
+        raise RequestRefused(
+            f"{package} is not a package: its {MANIFEST_NAME} cannot be read: {exc}"
+        ) from exc
+    return hashlib.sha256(data).hexdigest()
+
+
+def _draft_of(rows: list[DepositRecord], deposit_id: int | None, sha: str, site: str) -> int:
+    """Return the deposit id of the draft of the package that the project holds on ``site``.
+
+    With ``deposit_id``, that deposit must be a draft of the project bound to the package.
+    Without it, the latest such draft is used.
+    """
+    if deposit_id is None:
+        drafts = [r for r in rows if r.is_draft and r.manifest_sha256 == sha]
+        if not drafts:
+            raise RequestRefused(
+                f"the project holds no draft of this package on the {site} site; "
+                "make one with tether deposit draft"
+            )
+        return drafts[-1].deposit_id
+    row = next((r for r in rows if r.deposit_id == deposit_id), None)
+    if row is None:
+        raise RequestRefused(
+            f"deposit {deposit_id} is not a draft of this project on the {site} site; "
+            f"tether deposit draft --deposit-id {deposit_id} records a draft in the project"
+        )
+    if not row.is_draft:
+        raise RequestRefused(
+            f"deposit {deposit_id} on the {site} site is published ({row.doi}); a published "
+            "record never changes"
+        )
+    if row.manifest_sha256 != sha:
+        raise RequestRefused(
+            f"deposit {deposit_id} on the {site} site is bound to another package: the "
+            f"project records the manifest SHA-256 {row.manifest_sha256}"
+        )
+    return deposit_id
+
+
+def _locked(project: Project, work: Callable[[Project, Callable[[], None]], Any]) -> Any:
+    """Run ``work(project, guard)`` under the project's writer lock, then release it.
+
+    ``guard`` checks that the lock taken here is still this command's. A lock that is
+    already there is refused before any request to Zenodo, this process's own included, as
+    the commands of the correction pages refuse it (#1770).
+    """
+    from tether.deposit.zenodo import DepositError  # noqa: PLC0415
+    from tether.project import lock  # noqa: PLC0415
+
+    me = lock.local_identity()
+    try:
+        held = lock.acquire(project.path, identity=me, allow_existing_owner=False)
+    except lock.LockedError as exc:
+        if exc.owner is not None and exc.owner.identity == me:
+            raise CommandFailed(
+                f"the lock of {project.path} carries this process's identity, so another "
+                "handle holds it or one left it behind; release it first"
+            ) from exc
+        raise CommandFailed(f"cannot take the lock of {project.path}: {exc}") from exc
+    except (lock.LockError, OSError) as exc:
+        raise CommandFailed(f"cannot take the lock of {project.path}: {exc}") from exc
+    project._held_lock = held  # the handle releases it, nonce-checked, below
+    try:
+        nonce = project._assert_held_lock()
+
+        def guard() -> None:
+            project._assert_held_lock(expected_nonce=nonce)
+
+        try:
+            return work(project, guard)
+        except DepositError as exc:
+            raise CommandFailed(str(exc)) from exc
+        except (lock.LockError, OSError, ValueError) as exc:
+            raise CommandFailed(str(exc)) from exc
+    finally:
+        project.release_lock()
+
+
+def _access_notices(access: object) -> tuple[str, ...]:
+    """Return the notice of #955 when the files of the record are embargoed or restricted."""
+    from tether.deposit.metadata import PUBLIC_METADATA_NOTICE  # noqa: PLC0415
+
+    return (PUBLIC_METADATA_NOTICE,) if access in _CLOSED else ()
+
+
+# --- the commands -----------------------------------------------------------------------------
+
+
+def run_draft(request: DepositDraftRequest) -> DepositDraftResult:
+    """Make or continue the draft, record it in the project, then set its metadata.
+
+    The metadata file is checked before any request: a file with an error sends nothing.
+    The draft is recorded before its metadata is sent, so a draft that Zenodo made is never
+    left out of the project when the metadata fails.
+    """
+    from tether.deposit.metadata import (  # noqa: PLC0415
+        check_metadata,
+        read_metadata_file,
+        to_zenodo,
+    )
+    from tether.project.deposits import DepositRecordError, record_draft  # noqa: PLC0415
+
+    site = site_name(request.sandbox)
+    try:
+        record = read_metadata_file(request.metadata)
+    except ValueError as exc:
+        raise RequestRefused(str(exc)) from exc
+    check = check_metadata(record)
+    if not check.ok:
+        raise RequestRefused(
+            "\n".join(
+                [
+                    f"the metadata file {request.metadata} has errors, so nothing was sent:",
+                    *(f"  {error}" for error in check.errors),
+                ]
+            )
+        )
+    metadata = to_zenodo(record)
+    package = Path(request.package)
+    sha = _manifest_sha256(package)
+    project = _open(request.project)
+    rows = _rows(project, site)
+    deposit_id = request.deposit_id
+    if deposit_id is None:
+        drafts = [r for r in rows if r.is_draft and r.manifest_sha256 == sha]
+        deposit_id = drafts[-1].deposit_id if drafts else None
+    else:
+        row = next((r for r in rows if r.deposit_id == deposit_id), None)
+        if row is not None:
+            _draft_of(rows, deposit_id, sha, site)  # refuses a published row or another package
+    client = _connect(site)
+
+    def work(held: Project, guard: Callable[[], None]) -> DepositDraftResult:
+        made = deposit_id is None
+        guard()
+        draft = client.create_draft(package) if made else client.open_draft(deposit_id, package)
+        try:
+            record_draft(held, draft)
+        except (DepositRecordError, OSError, RuntimeError) as exc:
+            raise CommandFailed(
+                f"Zenodo holds the draft {draft.deposit_id} on the {site} site, but the project "
+                f"could not record it: {exc}. Record it with tether deposit draft "
+                f"--deposit-id {draft.deposit_id}"
+            ) from exc
+        try:
+            client.set_metadata(draft, metadata)
+        except RuntimeError as exc:
+            raise CommandFailed(
+                f"the draft {draft.deposit_id} on the {site} site is recorded in the project, "
+                f"but its metadata was not set: {exc} Run tether deposit draft again to set it"
+            ) from exc
+        return DepositDraftResult(
+            site, draft.deposit_id, draft.manifest_sha256, made, check.notices
+        )
+
+    return _locked(project, work)
+
+
+def run_upload(
+    request: DepositUploadRequest,
+    *,
+    progress: Callable[[int, int], None] | None = None,
+) -> DepositUploadResult:
+    """Send each file of the package that the draft does not hold complete.
+
+    ``progress(sent, total)`` counts the bytes sent. The writer lock of the project is held
+    for the whole upload and refreshed while files are sent; a lock that another writer
+    takes stops the upload, and the draft keeps the files that were sent complete.
+    """
+    site = site_name(request.sandbox)
+    package = Path(request.package)
+    sha = _manifest_sha256(package)
+    project = _open(request.project)
+    deposit_id = _draft_of(_rows(project, site), request.deposit_id, sha, site)
+    client = _connect(site)
+
+    def work(held: Project, guard: Callable[[], None]) -> DepositUploadResult:
+        remote = client.read_deposit(deposit_id)
+        draft = client.open_draft(deposit_id, package)
+        last = [time.monotonic()]
+
+        def step(sent: int, total: int) -> None:
+            if time.monotonic() - last[0] >= _REFRESH_S:
+                held.refresh_lock()  # a stolen lock raises LockedError and stops the upload
+                last[0] = time.monotonic()
+            if progress is not None:
+                progress(sent, total)
+
+        guard()
+        state = client.upload(draft, package, progress=step)
+        notices = _access_notices(remote.metadata.get("access_right"))
+        return DepositUploadResult(site, deposit_id, state, notices)
+
+    return _locked(project, work)
+
+
+def run_reconcile(request: DepositReconcileRequest) -> DepositReconcileResult:
+    """Compare the files of the draft with the files of the package; a read with no lock."""
+    from tether.deposit.zenodo import DepositError  # noqa: PLC0415
+
+    site = site_name(request.sandbox)
+    package = Path(request.package)
+    sha = _manifest_sha256(package)
+    project = _open(request.project)
+    deposit_id = _draft_of(_rows(project, site), request.deposit_id, sha, site)
+    client = _connect(site)
+    try:
+        draft = client.read_draft(deposit_id, package)
+        state = client.reconcile(draft, package)
+    except DepositError as exc:
+        raise CommandFailed(str(exc)) from exc
+    return DepositReconcileResult(site, deposit_id, state)
+
+
+def run_status(request: DepositStatusRequest) -> DepositStatusResult:
+    """Read each deposit of the project on the site, and store a publication Zenodo shows.
+
+    A published row needs no request: a published record never changes. A draft row is read
+    on Zenodo; when Zenodo shows it as published, its publication is stored in the project
+    under the writer lock. A deposit that cannot be read is named in its ``error``, and the
+    other deposits are still read.
+    """
+    from tether.deposit.zenodo import DepositError  # noqa: PLC0415
+
+    site = site_name(request.sandbox)
+    project = _open(request.project)
+    rows = _rows(project, site)
+    if request.deposit_id is not None:
+        rows = [r for r in rows if r.deposit_id == request.deposit_id]
+        if not rows:
+            raise RequestRefused(
+                f"the project holds no deposit {request.deposit_id} on the {site} site"
+            )
+    client = _connect(site) if any(r.is_draft for r in rows) else None
+    states: list[DepositState] = []
+    for row in rows:
+        if client is None or not row.is_draft:
+            states.append(DepositState(row))
+            continue
+        try:
+            remote = client.read_deposit(row.deposit_id)
+        except DepositError as exc:
+            states.append(DepositState(row, error=str(exc)))
+            continue
+        if not remote.published:
+            states.append(DepositState(row, remote))
+            continue
+        try:
+            stored = _store_publication(
+                project, client.read_publication(row.deposit_id, row.manifest_sha256)
+            )
+        except (DepositError, CommandFailed) as exc:
+            error = f"Zenodo shows the deposit as published, but it was not stored: {exc}"
+            states.append(DepositState(row, remote, error=error))
+            continue
+        states.append(DepositState(stored, remote, stored=True))
+    return DepositStatusResult(site, tuple(states))
+
+
+def _store_publication(project: Project, publication: Publication) -> DepositRecord:
+    """Store ``publication`` in the project under the writer lock; return the stored row."""
+    from tether.project.deposits import record_publication  # noqa: PLC0415
+
+    def work(held: Project, guard: Callable[[], None]) -> DepositRecord:
+        guard()
+        return record_publication(
+            held,
+            publication,
+            title=publication.title,
+            creators=publication.creators,
+            publication_date=publication.publication_date,
+        )
+
+    return _locked(project, work)
+
+
+def publish(
+    project: str, package: str, deposit_id: int, *, sandbox: bool = False
+) -> DepositPublishResult:
+    """Publish the draft ``deposit_id`` of ``project``. A publication cannot be undone.
+
+    Not a registered command: no recipe can name it. The project must hold ``deposit_id`` as
+    a draft on the site, bound to ``package``; else nothing is sent. The writer lock of the
+    project is held from the check to the store, so no upload of the project runs meanwhile.
+
+    Raises
+    ------
+    RequestRefused
+        If the deposit is not a draft of the project for ``package`` on the site, or the
+        token is missing. Nothing is sent.
+    CommandFailed
+        If Zenodo refused or did not confirm the publication, or if the project could not
+        store it. The message says what to do next; it never asks to publish again.
+    """
+    from tether.deposit.zenodo import DepositError, NotPublished  # noqa: PLC0415
+    from tether.project.deposits import DepositRecordError, record_publication  # noqa: PLC0415
+
+    site = site_name(sandbox)
+    folder = Path(package)
+    sha = _manifest_sha256(folder)
+    opened = _open(project)
+    _draft_of(_rows(opened, site), deposit_id, sha, site)
+    client = _connect(site)
+    later = f"tether deposit status {project} --deposit-id {deposit_id}" + (
+        " --sandbox" if sandbox else ""
+    )
+
+    def work(held: Project, guard: Callable[[], None]) -> DepositPublishResult:
+        guard()
+        try:
+            publication = client.publish(deposit_id, folder)
+        except NotPublished as exc:
+            raise CommandFailed(
+                f"{exc} Run {later} later: it stores the record when Zenodo shows it as "
+                "published. Do not publish it again before that."
+            ) from exc
+        except DepositError as exc:
+            raise CommandFailed(f"nothing was published: {exc}") from exc
+        try:
+            stored = record_publication(
+                held,
+                publication,
+                title=publication.title,
+                creators=publication.creators,
+                publication_date=publication.publication_date,
+            )
+        except (DepositRecordError, OSError, RuntimeError) as exc:
+            raise CommandFailed(
+                f"Zenodo published deposit {deposit_id} on the {site} site ({publication.doi}), "
+                f"but the project could not store it: {exc}. Run {later} to store it"
+            ) from exc
+        return DepositPublishResult(site, stored, publication)
+
+    return _locked(opened, work)
