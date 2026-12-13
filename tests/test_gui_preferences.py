@@ -435,3 +435,95 @@ def test_a_lock_held_by_another_instance_fails_the_write_and_dies_with_it(
     assert preferences._lock_path(prefs).exists()
     set_curator_name("after", prefs)
     assert curator_name(prefs) == "after"
+
+
+# --- where a save dialog starts (#1945) ---------------------------------------------------
+
+
+def _folders(prefs: Path | None, tmp_path: Path, project: Path | None = None):
+    documents = tmp_path / "Documents"
+    documents.mkdir(exist_ok=True)
+    return preferences.DialogFolders(
+        prefs, project=lambda: project, documents=lambda: documents
+    ), documents
+
+
+def test_a_save_dialog_starts_in_the_open_projects_folder(prefs: Path, tmp_path: Path) -> None:
+    project = tmp_path / "lab" / "run.tether"
+    folders, _ = _folders(prefs, tmp_path, project)
+    preferences.record_last_folder("channel_map", tmp_path / "elsewhere" / "map.npz", prefs)
+    preferences.set_work_folder(tmp_path, prefs)
+    # The project's folder wins over every remembered folder, for every kind of file.
+    for kind in preferences.FOLDER_KINDS:
+        assert folders.start(kind) == project.parent
+    assert folders.suggest("channel_map", "beads.npz") == str(project.parent / "beads.npz")
+
+
+def test_without_a_project_the_last_folder_of_the_kind_then_the_work_folder(
+    prefs: Path, tmp_path: Path
+) -> None:
+    folders, documents = _folders(prefs, tmp_path)
+    assert folders.start("project") == documents  # nothing set: the documents folder
+    work = tmp_path / "work"
+    work.mkdir()
+    preferences.set_work_folder(work, prefs)
+    assert preferences.work_folder(prefs) == work
+    assert folders.start("project") == work
+    results = tmp_path / "results"
+    results.mkdir()
+    folders.remember("project", results / "first.tether")
+    assert preferences.last_folder("project", prefs) == results
+    assert folders.start("project") == results
+    # Each kind of file has its own last folder.
+    assert folders.start("channel_map") == work
+    # A remembered folder that is gone is passed over, and so is a work folder that is gone.
+    results.rmdir()
+    assert folders.start("project") == work
+    work.rmdir()
+    assert folders.start("project") == documents
+    preferences.set_work_folder(None, prefs)
+    assert preferences.work_folder(prefs) is None
+
+
+def test_a_folders_object_without_a_file_remembers_nothing(tmp_path: Path) -> None:
+    folders, documents = _folders(None, tmp_path)
+    folders.remember("project", tmp_path / "x.tether")
+    assert folders.start("project") == documents
+    assert folders.suggest("recipe") == str(documents)
+
+
+def test_the_folders_refuse_what_they_cannot_store(prefs: Path, tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="kind of file"):
+        preferences.record_last_folder("movie", tmp_path / "m.tif", prefs)
+    with pytest.raises(ValueError, match="absolute"):
+        preferences.record_last_folder("project", "relative/x.tether", prefs)
+    with pytest.raises(ValueError, match="absolute"):
+        preferences.set_work_folder("relative", prefs)
+    assert not prefs.exists()
+    # A failed remember is ignored: a start folder never fails a save.
+    folders, _ = _folders(prefs, tmp_path)
+    folders.remember("movie", tmp_path / "m.tif")
+    assert not prefs.exists()
+
+
+def test_a_bad_stored_folder_reads_as_unset_and_other_keys_still_read(prefs: Path) -> None:
+    prefs.parent.mkdir(parents=True)
+    prefs.write_text(
+        json.dumps(
+            {
+                "schema": 1,
+                "curator_name": "kept",
+                "work_folder": "relative/path",
+                "last_folders": {"project": 3, "movie": "/abs", "recipe": "also/relative"},
+            }
+        ),
+        encoding="utf-8",
+    )
+    assert preferences.work_folder(prefs) is None
+    assert all(preferences.last_folder(kind, prefs) is None for kind in preferences.FOLDER_KINDS)
+    assert curator_name(prefs) == "kept"
+    # A write keeps the other keys, and drops only the bad folders.
+    preferences.record_last_folder("recipe", prefs.parent / "r.json", prefs)
+    stored = json.loads(prefs.read_text(encoding="utf-8"))
+    assert stored["last_folders"] == {"recipe": str(prefs.parent)}
+    assert stored["curator_name"] == "kept"
