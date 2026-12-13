@@ -15,7 +15,9 @@ Headless ``pytest-qt`` tests (``QT_QPA_PLATFORM=offscreen``). The section builds
   whose molecules are missing and leave it out, and refuse a file of another version (#1438);
 * a model-derived plot badges each series that left stale fits out, the opt-out of one series
   draws them and says so, and the model-Gaussian overlay over stale fits shows a warning
-  above the figure (#375).
+  above the figure (#375);
+* each plot of the registry declares whether it reads E, and the apparent-E banner heads
+  exactly the plots that do: the state-number and cross-correlation plots carry none (#1977).
 """
 
 from __future__ import annotations
@@ -661,3 +663,44 @@ def test_a_saved_opt_out_opens_again_with_the_same_numbers(
     assert _row_texts(section) == rows
     section.layers.setCurrentRow(0)
     assert section.stale_box.isChecked()
+
+
+# --- the apparent-E banner follows each plot's declaration (#1977) ------------------------
+
+#: Two plots that draw no value of E, named in #1977: the banner must not head either.
+_PLOTS_WITHOUT_E = ("population_state_number", "population_cross_correlation")
+
+
+def _banner_shows(section) -> bool:
+    from pyqtgraph.Qt import QtWidgets
+
+    banner = section.widget.findChild(QtWidgets.QWidget, "analysis-apparent-e-warning")
+    assert banner is not None
+    return banner.isVisibleTo(section.widget)
+
+
+def test_the_plots_of_1977_declare_that_they_read_no_e() -> None:
+    from tether.services.plots import APPARENT_E_PLOTS
+
+    assert {spec.id for spec in PLOTS} >= set(_PLOTS_WITHOUT_E)
+    assert not set(_PLOTS_WITHOUT_E) & APPARENT_E_PLOTS
+
+
+@pytest.mark.parametrize("plot_id", [spec.id for spec in PLOTS])
+def test_the_apparent_e_banner_follows_the_plots_declaration(section, modelled, plot_id) -> None:
+    from tether.services.plots import APPARENT_E_PLOTS
+
+    path, keys = modelled
+    reads_e = plot_id in APPARENT_E_PLOTS
+    section.set_project(path)
+    section.add_series(_saved(path, "all", keys))
+    # Come to the plot from one that shows the opposite, through the plot list, so that a
+    # banner left over from the previous plot, or one not raised for this plot, fails.
+    start = "population_state_number" if reads_e else "population_apparent_e_histogram"
+    combo = section.plot_combo
+    combo.setCurrentIndex(combo.findData(start))
+    assert _banner_shows(section) is not reads_e
+    combo.setCurrentIndex(combo.findData(plot_id))
+    assert section.plot_id == plot_id
+    assert _banner_shows(section) is reads_e
+    assert (section.apparent_e_warning_text is not None) is reads_e
