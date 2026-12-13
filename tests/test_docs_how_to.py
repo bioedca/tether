@@ -136,6 +136,8 @@ _SHOWN_COMMANDS = {
     "label",
     "finish-review",
     "correct",
+    "package",
+    "deposit",
 }
 
 
