@@ -171,7 +171,9 @@ jobs:
             wait "$sampler" || true
             echo "::notice title=audit $MODE run $run (${RUNNER_OS})::pytest exit $rc, $(cat "$report.seconds") s; $(cat "$report.memory.txt")"
           done
-          exit "$status"
+          # The status is the last command's, not an `exit`: under `bash -el` on the Linux runner an
+          # explicit `exit 0` ended the step with 1 (audit run 49064673055, job 150924082308).
+          [ "$status" -eq 0 ]
       - name: Summarize the test times
         if: ${{ !cancelled() && (steps.pytest.outcome == 'success' || steps.pytest.outcome == 'failure') }}
         continue-on-error: true
