@@ -159,15 +159,17 @@ jobs:
           PY
             sampler=$!
             started=$(date +%s)
+            rc=0
             if [ "$MODE" = "serial" ]; then
-              $XVFB pytest -v -m "not large and not sidecar and not deep and not bioformats and not workstation and not reference_download" --junitxml="$report" || status=1
+              $XVFB pytest -v -m "not large and not sidecar and not deep and not bioformats and not workstation and not reference_download" --junitxml="$report" || rc=$?
             else
-              $XVFB pytest -v -m "not large and not sidecar and not deep and not bioformats and not workstation and not reference_download" -n "$WORKERS" --dist load --max-worker-restart 0 --junitxml="$report" || status=1
+              $XVFB pytest -v -m "not large and not sidecar and not deep and not bioformats and not workstation and not reference_download" -n "$WORKERS" --dist load --max-worker-restart 0 --junitxml="$report" || rc=$?
             fi
             echo "$(( $(date +%s) - started ))" > "$report.seconds"
+            if [ "$rc" -ne 0 ]; then status=1; fi
             touch "$report.done"
             wait "$sampler" || true
-            echo "::notice title=audit $MODE run $run (${RUNNER_OS})::pytest $(cat "$report.seconds") s; $(cat "$report.memory.txt")"
+            echo "::notice title=audit $MODE run $run (${RUNNER_OS})::pytest exit $rc, $(cat "$report.seconds") s; $(cat "$report.memory.txt")"
           done
           exit "$status"
       - name: Summarize the test times
