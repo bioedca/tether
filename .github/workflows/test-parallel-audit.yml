@@ -104,7 +104,7 @@ jobs:
           for run in $(seq 1 "$RUNS"); do
             report="$RUNNER_TEMP/audit/$MODE-$run.xml"
             python - "$report" "$report.memory.json" <<'PY' &
-          import json, sys, time
+          import json, os, sys, time
           from pathlib import Path
 
           import psutil
@@ -116,6 +116,9 @@ jobs:
 
 
           def matches(proc):
+              # The sampler's own command line names the report too; it is not part of the run.
+              if proc.pid == os.getpid():
+                  return False
               try:
                   return report in " ".join(proc.cmdline())
               except psutil.Error:
