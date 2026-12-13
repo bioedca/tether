@@ -197,9 +197,9 @@ each stage first. Open it with **View → Section → Prepare**, or press Ctrl+1
 
 1. Choose the movie with **Choose…** beside **Movie**. The dialog lists every movie container
    that extraction reads, and **Preview** reads the movie the same way as **Extract…**. The
-   line under **Movie** gives the file name, the number of frames, the frame size, the bit
-   depth and the frame time, or "frame time not given". A movie that no reader opens shows
-   the reason on that line instead. A movie that extraction refuses gives the same message on
+   line under **Movie** gives the file name and the number of frames. It also gives the frame
+   size, the bit depth and the frame time, or "frame time not given". A movie that no reader
+   opens shows the reason on that line instead. A movie that extraction refuses gives the same message on
    **Preview** and **Extract…**, beside the two buttons. **Use in extraction** in the
    **Import** dock fills the same **Movie** and the same layout rows.
 2. Choose the registration: a native fit, a saved channel map file (`.npz`), or a Deep-LASI
