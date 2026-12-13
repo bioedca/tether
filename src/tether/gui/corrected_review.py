@@ -81,7 +81,7 @@ AGAIN_TEXT = "Calculate again"
 APPLY_HELP = "Applies the approved α and γ."
 FINISH_HELP = "Stores a review snapshot."
 CHANGED_HELP = "Records changed calibration evidence."
-AGAIN_HELP = "Calculates α and γ again."
+AGAIN_HELP = "Returns to Factor review for a new approval."
 
 #: Each correction state of G03 in plain words, and what to do next in it (#1969).
 STATE_WORDS: dict[str, tuple[str, str]] = {
