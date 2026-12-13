@@ -902,7 +902,7 @@ def _make_dialog_class() -> type:  # noqa: C901 - one window, one builder
             self.reopen = QtWidgets.QCheckBox("Reopen the last project at start")
             self.reopen.setObjectName("preferences-reopen-last")
             self.reopen.setAccessibleName("Reopen the last project at start")
-            self.reopen.toggled.connect(self._shell.set_reopen_last_project)
+            self.reopen.toggled.connect(self._set_reopen)
 
             self.theme = combo("preferences-theme", _THEME_LABELS)
             self.theme.setAccessibleName("Theme")
@@ -939,7 +939,7 @@ def _make_dialog_class() -> type:  # noqa: C901 - one window, one builder
             self.shortcuts.setObjectName("preferences-shortcuts")
             self.shortcuts.setAccessibleName("Edit keyboard shortcuts")
             self.shortcuts.setAutoDefault(False)
-            self.shortcuts.clicked.connect(self._shell.show_keymap_editor)
+            self.shortcuts.clicked.connect(self._edit_shortcuts)
 
             form = QtWidgets.QFormLayout()
             for text, field in (
@@ -1013,6 +1013,18 @@ def _make_dialog_class() -> type:  # noqa: C901 - one window, one builder
 
         def _update_action(self) -> Any | None:
             return self._shell.window.findChild(QtGui.QAction, _UPDATE_ACTION_NAME)
+
+        def _set_reopen(self, on: bool) -> None:
+            # A write that fails puts the menu action back to the stored answer; show that too,
+            # so the window never shows a setting the next launch will not use.
+            self._shell.set_reopen_last_project(on)
+            check(self.reopen, self._shell.reopen_last_action.isChecked())
+
+        def _edit_shortcuts(self) -> None:
+            # This window is modal to the main window, so a sibling editor opened while it
+            # shows could not take input: close it first, then open the editor.
+            self.accept()
+            self._shell.show_keymap_editor()
 
         def _set_update_check(self, on: bool) -> None:
             action = self._update_action()

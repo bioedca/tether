@@ -801,3 +801,49 @@ def test_the_window_is_usable_by_keyboard_and_names_each_control(
         # Escape closes the window.
         qtbot.keyClick(dialog, QtCore.Qt.Key.Key_Escape)
         assert not dialog.isVisible()
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_a_failed_reopen_write_shows_the_stored_answer_in_the_window(
+    qtbot, session_theme, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tether.gui.shell import TetherShell
+
+    prefs_file = tmp_path / "p.json"
+    with TetherShell(preferences_file=prefs_file) as shell:
+        qtbot.addWidget(shell.window)
+        dialog = _open(shell, qtbot)
+        assert dialog.reopen.isChecked()
+
+        def refuse(on: bool, preferences_file: Path | None = None) -> Path:
+            raise PermissionError("read-only folder")
+
+        monkeypatch.setattr(preferences, "set_reopen_last_project", refuse)
+        dialog.reopen.setChecked(False)
+        # The next launch still reopens, so the window and the menu both say so.
+        assert shell.reopen_last_action.isChecked()
+        assert dialog.reopen.isChecked()
+        assert preferences.reopen_last_project(prefs_file) is True
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_edit_keyboard_shortcuts_opens_an_editor_that_takes_input(
+    qtbot, session_theme, tmp_path: Path
+) -> None:
+    from pyqtgraph.Qt import QtCore, QtWidgets
+
+    from tether.gui.shell import TetherShell
+
+    with TetherShell(preferences_file=tmp_path / "p.json") as shell:
+        qtbot.addWidget(shell.window)
+        shell.window.show()
+        dialog = _open(shell, qtbot)
+        qtbot.mouseClick(dialog.shortcuts, QtCore.Qt.MouseButton.LeftButton)
+        editor = shell._keymap_editor.dialog
+        qtbot.waitUntil(editor.isVisible, timeout=2000)
+        # Preferences closed first, so no modal window is left to block the editor.
+        assert not dialog.isVisible()
+        qtbot.waitUntil(lambda: QtWidgets.QApplication.activeModalWidget() is None, timeout=2000)
+        editor.close()
