@@ -685,3 +685,17 @@ def test_a_file_no_reader_opens_gives_its_reason_and_no_storage_remedy(page, qtb
     assert first == "1 file(s) not added:" and second.startswith("• junk.tif: ")
     assert "What to do" not in page.message and page.guide_link.isHidden()
     assert page.lines[-1] == "Not added: 1 file(s), listed on the Import panel."
+
+
+@needs_qt
+def test_the_storage_remedy_names_only_the_files_it_fixes(page, qtbot, tmp_path) -> None:
+    junk = tmp_path / "junk.tif"
+    junk.write_bytes(b"not a movie")
+    _add(page, qtbot, junk, _write_paged_movie(tmp_path / "paged.tif"))
+    lines = page.message.splitlines()
+    assert lines[0] == "2 file(s) not added:" and lines[1].startswith("• junk.tif: ")
+    why, todo = lines[3:]
+    assert why.endswith("The frames of paged.tif are compressed, or kept in separate pieces.")
+    assert todo.startswith("What to do: open paged.tif in Fiji and save a copy with ")
+    assert "junk.tif" not in why + todo
+    assert not page.guide_link.isHidden()

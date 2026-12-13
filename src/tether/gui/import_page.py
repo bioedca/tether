@@ -59,14 +59,16 @@ _GUIDE_SECTION = "#if-a-movie-is-not-added"
 # frames are not one block. An uncompressed copy of such a file opens (#1940).
 _NOT_MAPPABLE = "is not memory-mappable"
 
+# Each names only the files refused for how they store their frames ({names}), so a file
+# refused for another reason in the same batch is not given this remedy.
 _STORAGE_WHY = (
     "Why: Tether reads a movie in place, one frame at a time, without loading the whole "
-    "file. That needs an uncompressed TIFF that keeps its frames one after another. These "
-    "files are compressed, or keep their frames in separate pieces."
+    "file. That needs an uncompressed TIFF that keeps its frames one after another. The "
+    "frames of {names} are compressed, or kept in separate pieces."
 )
 _STORAGE_TODO = (
-    "What to do: open each file in Fiji and save a copy with File > Save As > Tiff…, under "
-    "a new name. Then add the copy. The guide Import movies shows the steps."
+    "What to do: open {names} in Fiji and save a copy{each} with File > Save As > Tiff…, "
+    "under a new name. Then add the copy. The guide Import movies shows the steps."
 )
 
 
@@ -106,6 +108,7 @@ class Refusal:
     holds.
     """
 
+    name: str
     line: str
     detail: str
     storage: bool = False
@@ -120,8 +123,8 @@ def _refusal(path: Path, exc: RequestRefused) -> Refusal:
     detail = " <- ".join([str(exc), *causes[1:]])
     if causes and _NOT_MAPPABLE in causes[0]:
         line = f"{path.name}: Tether cannot read how this file stores its frames."
-        return Refusal(line, detail, storage=True)
-    return Refusal(str(exc), detail)
+        return Refusal(path.name, line, detail, storage=True)
+    return Refusal(path.name, str(exc), detail)
 
 
 def _read_movies(paths: Sequence[Path]) -> tuple[list[tuple[Any, Any]], list[Refusal]]:
@@ -146,8 +149,11 @@ def refusal_text(added: int, refused: Sequence[Refusal]) -> str:
     if refused:
         lines.append(f"{len(refused)} file(s) not added:")
         lines += [f"• {r.line}" for r in refused]
-    if any(r.storage for r in refused):
-        lines += [_STORAGE_WHY, _STORAGE_TODO]
+    storage = [r.name for r in refused if r.storage]
+    if storage:
+        names = ", ".join(storage)
+        each = " of each" if len(storage) > 1 else ""
+        lines += [_STORAGE_WHY.format(names=names), _STORAGE_TODO.format(names=names, each=each)]
     return "\n".join(lines) or "No movie added."
 
 
