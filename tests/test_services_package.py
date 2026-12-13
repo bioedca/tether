@@ -140,6 +140,28 @@ def test_the_report_never_replaces_an_input_that_looks_like_a_report(
         assert target.read_bytes() == text
 
 
+def test_the_report_never_replaces_a_frame_file_of_a_source_with_no_checksum(
+    tmp_path: Path,
+) -> None:
+    """The frame files of a ``.vsi`` source that the package leaves out are inputs too."""
+    import h5py  # noqa: PLC0415
+
+    text = b'{"format": "tether-package-check"}\n'
+    folder = tmp_path / "work"
+    project = _project(folder)
+    (folder / "Movie.vsi").write_bytes(b"vsi header")
+    frame = folder / "_Movie_" / "stack1" / "frame_t.ets"
+    frame.parent.mkdir(parents=True)
+    frame.write_bytes(text)
+    with h5py.File(project.path, "r+") as f:
+        table = f["movies"]["table"][:]
+        table["uri"][0], table["sha256"][0] = "Movie.vsi", ""
+        f["movies"]["table"][:] = table
+    with pytest.raises(RequestRefused, match="is a file that the check reads"):
+        service.run_check(PackageCheckRequest(projects=(str(project.path),), report=str(frame)))
+    assert frame.read_bytes() == text
+
+
 def test_the_digest_of_verify_is_of_the_manifest_that_it_checks(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

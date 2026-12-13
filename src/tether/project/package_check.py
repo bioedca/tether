@@ -147,8 +147,8 @@ class PackageCheck:
     ``files`` count the files that were found, ``manifest.json`` and ``README.txt``
     included. ``inputs`` holds each file of the plan that the check found: the projects, the
     sources (a source that shares its entry with another one, and a source with no recorded
-    checksum, included) and the map files. It is not in the report; a writer of the report
-    uses it to refuse to replace an input.
+    checksum with its frame files, included) and the map files. It is not in the report; a
+    writer of the report uses it to refuse to replace an input.
     """
 
     checked_utc: str
