@@ -51,7 +51,7 @@ Fiji saves a stack as an uncompressed TIFF with its frames in one block. The cop
 same pixel values as the original file.
 
 **Calibration > Make channel map…** accepts such a file as the bead file. A channel map reads
-only a few frames of the bead slide, so Tether can read those frames one at a time. Add
+only a few frames of the bead slide. Tether reads those frames one at a time. Add
 movies reads every frame of a movie, so it needs the copy.
 
 ## 2. Pair two camera files
