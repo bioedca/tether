@@ -9334,14 +9334,15 @@ class TetherShell:
         project cannot be read (#1964).
         """
         from tether.gui.category_editor import CategorySource
-        from tether.project.conditions import read_condition_keys
-        from tether.services.curation import category_names
+        from tether.services.curation import category_names, condition_tags
 
         path = self._project_path
         if path is None:
             return ()
         try:
-            others = [cid for cid in read_condition_keys(path) if cid != condition_id]
+            # The read-only service command that reads every /conditions row, keyed by
+            # condition_id in row order; only its keys are used here.
+            others = [cid for cid in condition_tags(path) if cid != condition_id]
             lists = [(cid, category_names(path, cid)) for cid in others]
         except Exception:  # noqa: BLE001 - nothing read, so nothing to offer
             return ()

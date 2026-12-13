@@ -643,7 +643,7 @@ project's photobleach detection
 ### Edit the categories of a condition
 
 Each condition has its own list of categories. Tether gives no categories of its own: you
-make the list, or start it from a starter set or from another condition. To change it, select a molecule of that condition. Then click
+make the list. To change it, select a molecule of that condition. Then click
 **Categories…** in the panel on the left, or choose **Curation → Categories…**. The window
 shows the list of the selected molecule's condition, with the number key of each name. When
 the project has several conditions, select a molecule of the other condition to edit its
@@ -666,10 +666,10 @@ list.
 A condition with no category can start its list in one step. These two buttons are available
 only while the list is empty:
 
-- **Use a starter set**: adds *static*, *dynamic*, *aggregate* and *other* as the keys **1**
-  to **4**. Rename them as you need.
+- **Use a starter set**: adds *static*, *dynamic*, *aggregate* and *other* as the number keys
+  1 to 4. Rename them as you need.
 - **Copy from…**: choose another condition of the project. Its names go into this list in the
-  same order, so each name has the same number key in both conditions.
+  same order. Each name then has the same number key in both conditions.
 
 Each one writes the whole list at once. Neither changes the category of a molecule. When the
 condition already has a category, the window says why the button is not available.
