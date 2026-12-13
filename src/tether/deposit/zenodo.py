@@ -776,8 +776,9 @@ class ZenodoClient:
 
         ``manifest_sha256`` is the SHA-256 of the manifest that the caller checked: a package
         whose manifest has another one is refused before any request. ``cancel`` is asked
-        between the blocks of each file read. ``confirm()`` is called just before the publish
-        request: an exception from it stops the publication, and nothing is sent (#958).
+        between the blocks of each file read. ``confirm()`` is called after the last read of
+        the draft, just before the publish request: an exception from it stops the
+        publication, and nothing is sent (#958).
 
         The deposit API takes no condition with the publish request, so Zenodo publishes the
         draft as it is when the request arrives. The check holds only if nothing else
@@ -811,9 +812,9 @@ class ZenodoClient:
                 f"Not complete: {list(state.incomplete)}; missing: {list(state.missing)}; "
                 f"not in the package: {list(state.extra)}."
             )
-        if confirm is not None:
-            confirm()
         self._unchanged(draft, found, remote)
+        if confirm is not None:
+            confirm()  # last, after the reads: nothing but the request comes after it
         # The one request of Tether that publishes. It is sent one time and never again by
         # itself: after a failure, the reads below tell whether Zenodo published the record.
         refused: DepositError | None = None

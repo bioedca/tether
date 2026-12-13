@@ -690,7 +690,8 @@ def test_publish_refuses_a_draft_that_changed_during_the_check(
 
 
 def test_a_confirm_that_raises_sends_no_publish_request(tmp_path: Path, token: str) -> None:
-    """``confirm`` runs after the check: an exception from it stops the publication."""
+    """``confirm`` runs after the last read of the draft: an exception from it stops the
+    publication, and only the publish request would have come after it."""
     package = _package(tmp_path)
     client, replay, _ = _client("publish-request-lost", package)
     asked: list[int] = []
@@ -701,7 +702,8 @@ def test_a_confirm_that_raises_sends_no_publish_request(tmp_path: Path, token: s
 
     with pytest.raises(RuntimeError, match="another writer"):
         client.publish(_DEPOSIT, package, confirm=lock_lost)
-    assert asked == [3]
+    assert asked == [5]  # the draft, its files, the check, then the draft read again
+    assert [r["request"]["method"] for r in replay.exchanges][:1] == ["POST"]
     _never_publishes_or_deletes_a_draft(replay)
 
 

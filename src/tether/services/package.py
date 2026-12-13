@@ -23,12 +23,15 @@ from __future__ import annotations
 import dataclasses
 import hashlib
 import json
+import os
 from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar
 
 from tether.services.base import CommandFailed, Request, RequestRefused
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
+
     from tether.project.package_check import PackageCheck
 
 __all__ = [
@@ -194,16 +197,27 @@ def run_create(request: PackageCreateRequest) -> PackageCreateResult:
     )
 
 
-def _refuse_report_over(report: Path) -> None:
+def _refuse_report_over(report: Path, inputs: Iterable[str | os.PathLike[str]]) -> None:
     """Refuse a report path that is a file other than an earlier report of the check (#958).
 
-    The report goes to a new file or over an earlier report. Any other file, a project,
-    source or map file of the check under any of its names included, is never replaced.
+    The report goes to a new file or over an earlier report. A file of ``inputs`` under any
+    of its names (a link or a hard link included) is never replaced, even when its text
+    looks like a report, and neither is any other file.
     """
     from tether.project.package_check import REPORT_FORMAT  # noqa: PLC0415
 
     if not report.exists():
         return
+    for each in inputs:
+        try:
+            same = os.path.samefile(report, each)
+        except OSError:
+            continue  # an input that is not there is not the report
+        if same:
+            raise RequestRefused(
+                f"{report} is a file that the check reads; the report is never written over "
+                "an input of the check"
+            )
     try:
         earlier = (
             report.is_file()
@@ -225,7 +239,7 @@ def run_check(request: PackageCheckRequest) -> PackageCheckResult:
     from tether.project.package_check import check_package  # noqa: PLC0415
 
     if request.report is not None:
-        _refuse_report_over(Path(request.report))
+        _refuse_report_over(Path(request.report), (*request.projects, *request.map_files))
     try:
         check = check_package(request.projects, map_files=request.map_files)
     except PackageError as exc:
@@ -235,7 +249,9 @@ def run_check(request: PackageCheckRequest) -> PackageCheckResult:
     report = None
     if request.report is not None:
         report = Path(request.report)
-        _refuse_report_over(report)  # again: the check can take a long time
+        # Again, with each file that the check found: a source or a frame file is an input
+        # too, and the check can take a long time.
+        _refuse_report_over(report, check.inputs)
         try:
             check.write_report(report)
         except OSError as exc:

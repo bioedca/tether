@@ -9,6 +9,7 @@ command line is tested in ``tests/test_cli_deposit.py``.
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -91,9 +92,14 @@ def test_the_report_never_replaces_a_file_that_is_not_an_earlier_report(tmp_path
     movie = tmp_path / "work" / "movie.tif"
     note = tmp_path / "note.json"
     note.write_text('{"format": "something else"}', encoding="utf-8")
-    for target in (project.path, movie, note, tmp_path / "work"):
+    for target, why in (
+        (project.path, "is a file that the check reads"),
+        (movie, "is not a report of tether package check"),
+        (note, "is not a report of tether package check"),
+        (tmp_path / "work", "is not a report of tether package check"),
+    ):
         before = target.read_bytes() if target.is_file() else None
-        with pytest.raises(RequestRefused, match="is not a report of tether package check"):
+        with pytest.raises(RequestRefused, match=why):
             service.run_check(
                 PackageCheckRequest(projects=(str(project.path),), report=str(target))
             )
@@ -104,7 +110,28 @@ def test_the_report_never_replaces_a_file_that_is_not_an_earlier_report(tmp_path
     service.run_check(request)
     first = report.read_bytes()
     assert service.run_check(request).report == report  # an earlier report is written again
+    gone = tmp_path / "gone.tether"  # an input that is not there is not the report
+    with pytest.raises(CommandFailed, match="gone.tether"):
+        service.run_check(PackageCheckRequest(projects=(str(gone),), report=str(report)))
     assert json.loads(first)["format"] == json.loads(report.read_bytes())["format"]
+
+
+def test_the_report_never_replaces_an_input_that_looks_like_a_report(tmp_path: Path) -> None:
+    """A source whose text is a report, or another name of it, is still an input (#958)."""
+    text = b'{"format": "tether-package-check"}\n'
+    project = _project(tmp_path / "work", movie=text)
+    movie = tmp_path / "work" / "movie.tif"
+    alias = tmp_path / "alias.json"
+    try:
+        os.link(movie, alias)
+    except OSError:
+        alias = movie  # this file system has no hard link: the source itself
+    for target in (movie, alias):
+        with pytest.raises(RequestRefused, match="is a file that the check reads"):
+            service.run_check(
+                PackageCheckRequest(projects=(str(project.path),), report=str(target))
+            )
+        assert target.read_bytes() == text
 
 
 def test_the_digest_of_verify_is_of_the_manifest_that_it_checks(
