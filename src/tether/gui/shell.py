@@ -722,6 +722,12 @@ class CheatSheetOverlay:
             self._table.setItem(row, 1, QtWidgets.QTableWidgetItem(description))
         self._table.resizeColumnsToContents()
 
+    def set_note(self, note: str) -> None:
+        """Replace the note line under the rows, such as the advance preference (#1923)."""
+        self._note = note
+        if self._note_label is not None:
+            self._note_label.setText(note)
+
     def show(self) -> None:
         self.refresh()
         self._dialog.show()
@@ -830,7 +836,7 @@ class TetherShell:
         handoff: HandoffSeam | None = None,
         overlap: OverlapSeam | None = None,
         conditions: Project | None = None,
-        advance_after_curation: bool = True,
+        advance_after_curation: bool | None = None,
         preferences_file: Path | None = None,
         keymap_file: Path | None = None,
     ) -> None:
@@ -891,8 +897,12 @@ class TetherShell:
         self._similar_away = False
         self._current_index = -1
         # "Advance after accept or reject" (#631): a stored accept or reject selects
-        # the next listed molecule. On by default; the settings store (#330) will
-        # carry the preference, until then the caller passes it here.
+        # the next listed molecule. On by default; a value passed here wins, else the
+        # preferences file carries it (#1923, Edit -> Preferences...).
+        if advance_after_curation is None:
+            advance_after_curation = preferences_file is None or preferences.advance_after_curation(
+                preferences_file
+            )
         self._advance_after_curation = bool(advance_after_curation)
         # The writable project behind Space/Backspace/Delete. It is set only by a
         # successful load_project call: synthetic/demo traces and a bare shell must
@@ -1035,6 +1045,14 @@ class TetherShell:
         self._curator_name: str | None = (
             None if preferences_file is None else preferences.curator_name(preferences_file)
         )
+        # How much detail the window shows, Simple or Expert (#1923): one object with the
+        # level and its changed signal, which each page that follows it reads (``detail``).
+        self._detail = preferences.DetailLevel(
+            preferences.DEFAULT_DETAIL_LEVEL
+            if preferences_file is None
+            else preferences.detail_level(preferences_file)
+        )
+        self._preferences_dialog: Any | None = None
 
         self._window = QtWidgets.QMainWindow()
         self._window.setWindowTitle(_APP_NAME)
@@ -1505,6 +1523,14 @@ class TetherShell:
         self._act_redo.setShortcuts([QtGui.QKeySequence(key) for key in _redo_keys()])
         self._act_redo.triggered.connect(self.redo)
         self._sync_undo_actions()
+        # Edit -> Preferences... (#1923): every setting in one window. On macOS Qt moves it
+        # to the application menu by its role; the menu entries of each setting stay.
+        self._edit_menu.addSeparator()
+        self._act_preferences = self._edit_menu.addAction("&Preferences…")
+        self._act_preferences.setObjectName("preferences")
+        self._act_preferences.setMenuRole(QtGui.QAction.MenuRole.PreferencesRole)
+        _set_standard_shortcuts(self._act_preferences, std.Preferences, "Ctrl+,")
+        self._act_preferences.triggered.connect(self.show_preferences)
 
         # The shipped cheat-sheet: it lists the keys that act in the current section (#342).
         self._cheatsheet = CheatSheetOverlay(
@@ -1534,8 +1560,8 @@ class TetherShell:
                 self._section_menus[spec.id].append(section_menu)
         self._sync_section_menus()
 
-        # View menu: View -> Theme -> System / Light / Dark (#675). The choice lasts
-        # for the session until the settings store (#330) can keep it.
+        # View menu: View -> Theme -> System / Light / Dark (#675). The choice is kept in
+        # the preferences file (#1923) and create_shell applies it at the next start.
         self._view_menu = self._window.menuBar().addMenu("&View")
         self._theme_menu = self._view_menu.addMenu("&Theme")
         self._theme_group = QtGui.QActionGroup(self._window)
@@ -1545,7 +1571,7 @@ class TetherShell:
             action.setCheckable(True)
             action.setData(value)
             self._theme_group.addAction(action)
-            action.triggered.connect(lambda _checked=False, v=value: theme.set_mode(v))
+            action.triggered.connect(lambda _checked=False, v=value: self.set_theme_mode(v))
             self._theme_actions[value] = action
         self._theme_menu.aboutToShow.connect(self._sync_theme_menu)
         self._sync_theme_menu()
@@ -2666,6 +2692,19 @@ class TetherShell:
     def trace_colors_actions(self) -> dict[str, Any]:
         """The checkable **View → Trace colors** actions, by palette (``safe``/``classic``)."""
         return dict(self._trace_colors_actions)
+
+    def set_theme_mode(self, mode: str) -> bool:
+        """Show the window in the theme ``mode`` now and keep it for later starts (#1923).
+
+        ``mode`` is ``system``, ``light`` or ``dark``, as **View → Theme** offers. The window
+        changes at once; if the preferences file cannot be written, the choice still holds for
+        this session and the messages say it was not kept. Return whether it was stored.
+        """
+        from tether.gui import theme
+
+        theme.set_mode(mode)
+        self._sync_theme_menu()
+        return self._remember(lambda: preferences.set_theme_mode(mode, self._preferences_file))
 
     def set_trace_colors(self, name: str) -> None:
         """Draw the traces in the palette ``name`` now and keep the choice for later starts.
@@ -5172,6 +5211,53 @@ class TetherShell:
     def _labeler_kwargs(self) -> dict[str, str]:
         """``labeler=`` for a project write when a curator name is set; else the project's own."""
         return {} if self._curator_name is None else {"labeler": self._curator_name}
+
+    @property
+    def stored_curator_name(self) -> str | None:
+        """The curator name set for new labels, or ``None`` when the login name is used."""
+        return self._curator_name
+
+    # --- the detail level and the Preferences window (#1923) ---------------------------
+
+    @property
+    def detail(self) -> Any:
+        """The detail level, Simple or Expert, that a page follows (#1923).
+
+        A [`DetailLevel`][tether.gui.preferences.DetailLevel]: read ``detail.level``
+        (``"simple"`` or ``"expert"``) or ``detail.expert`` when the page is built, and connect
+        ``detail.changed`` to follow a change with no restart. Change it with
+        [`set_detail_level`][]; the object itself stores nothing.
+        """
+        return self._detail
+
+    @property
+    def detail_level(self) -> str:
+        """The current detail level: ``"simple"`` (the default) or ``"expert"``."""
+        return str(self._detail.level)
+
+    def set_detail_level(self, level: str) -> bool:
+        """Make ``level`` (``"simple"`` or ``"expert"``) current and keep it for later starts.
+
+        ``detail.changed`` is emitted once when the level changes. If the preferences file
+        cannot be written, the level still holds for this session. Return whether it was
+        stored. Raises `ValueError` for a value that is not a detail level.
+        """
+        self._detail.set_level(level)
+        return self._remember(lambda: preferences.set_detail_level(level, self._preferences_file))
+
+    @property
+    def preferences_action(self) -> Any:
+        """The **Edit → Preferences…** action (the application menu on macOS)."""
+        return self._act_preferences
+
+    def show_preferences(self) -> Any:
+        """Open the Preferences window, showing the values in effect now; return it."""
+        if self._preferences_dialog is None:
+            self._preferences_dialog = preferences.PreferencesDialog(self)
+        self._preferences_dialog.open()
+        self._preferences_dialog.raise_()
+        self._preferences_dialog.activateWindow()
+        return self._preferences_dialog
 
     @property
     def curator_label(self) -> QtWidgets.QLabel:
@@ -8527,9 +8613,22 @@ class TetherShell:
     def advance_after_curation(self) -> bool:
         """Whether a stored accept or reject selects the next listed molecule.
 
-        Set once by the ``advance_after_curation`` constructor argument, on by default.
+        The ``advance_after_curation`` constructor argument, else the preferences file, on by
+        default; [`set_advance_after_curation`][] changes it.
         """
         return self._advance_after_curation
+
+    def set_advance_after_curation(self, on: bool) -> bool:
+        """Turn on or off the move to the next molecule after a stored accept or reject.
+
+        It takes effect at once, the cheat-sheet says so, and it is kept for later starts.
+        Return whether it was stored.
+        """
+        self._advance_after_curation = bool(on)
+        self._cheatsheet.set_note(self._advance_note())
+        return self._remember(
+            lambda: preferences.set_advance_after_curation(on, self._preferences_file)
+        )
 
     def _advance_note(self) -> str:
         """The cheat-sheet line that states the advance-after-curation preference."""
