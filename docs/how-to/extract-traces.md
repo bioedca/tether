@@ -196,20 +196,25 @@ The **Prepare** section of the application window does the same extraction, with
 each stage first. Open it with **View → Section → Prepare**, or press Ctrl+1.
 
 1. Choose the movie with **Choose…** beside **Movie**. The dialog lists every movie container
-   that extraction reads, and **Preview** reads the movie the same way as **Extract…**. A
-   movie that extraction refuses gives the same message on both, under the form.
+   that extraction reads, and **Preview** reads the movie the same way as **Extract…**. The
+   line under **Movie** gives the file name, the number of frames, the frame size, the bit
+   depth and the frame time, or "frame time not given". A movie that no reader opens shows
+   the reason on that line instead. A movie that extraction refuses gives the same message on
+   **Preview** and **Extract…**, beside the two buttons. **Use in extraction** in the
+   **Import** dock fills the same **Movie** and the same layout rows.
 2. Choose the registration: a native fit, a saved channel map file (`.npz`), or a Deep-LASI
    `.tmap`. A map file or a `.tmap` needs its file in **Map file**. **Preview** and
    **Extract…** run the same [reuse check](../cli.md#reuse-a-map-file) on a map file. A map
-   made at another pixel size is refused on both, with the same message under the form. The
+   made at another pixel size is refused on both, with the same message beside the buttons. The
    page has no optics field, so the check does not compare the optics. Use
    `tether extract --optics` for that.
 3. Set the options. There is one row for each field of an
    [extraction profile](../cli.md#extraction-profiles), with the same name and the same default. A value that
-   Tether refuses shows its reason under the form, and nothing starts.
-4. Click **Preview**. The stage table gives the outcome of each stage: `ok`, `over-gate`,
-   `skipped` or `failed`. A failed stage gives its reason, and the stages after it are
-   `not run`. Nothing is written.
+   Tether refuses shows its reason beside **Preview** and **Extract…**, and nothing starts.
+4. Click **Preview**. **Preview** and **Extract…** stay at the foot of the page, however far
+   you scroll. Before a preview, every stage of the stage table is `not run yet`. The preview
+   gives the outcome of each stage: `ok`, `over-gate`, `skipped` or `failed`. A failed stage
+   gives its reason, and the stages after it are `not run`. Nothing is written.
 5. Look at the movie viewer. **Detected spots** shows the spots of each half (donor green,
    acceptor red). **Control-point residuals** shows the control points in the acceptor half.
    Green is where the fit puts each donor control point. Red is the acceptor spot of its pair.
