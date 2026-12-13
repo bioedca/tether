@@ -19,6 +19,9 @@
 name: test-parallel-audit
 
 on:
+  # TEMPORARY (#1903 grooming): lets the draft run the audit before the file is on main. Removed
+  # before review is requested; the merged workflow has workflow_dispatch only.
+  pull_request:
   workflow_dispatch:
     inputs:
       runs:
