@@ -1,5 +1,5 @@
 ---
-description: "Deposit a Tether dataset on Zenodo with the command line, or choose the files by hand. Check what a project file reveals, then describe, license and cite the dataset."
+description: "Deposit a Tether dataset on Zenodo with the command line, or by hand. Check what a project file reveals, then describe, license and cite the dataset."
 ---
 
 # Share and deposit a dataset
