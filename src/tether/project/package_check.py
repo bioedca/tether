@@ -146,8 +146,9 @@ class PackageCheck:
     ``wrong_checksum`` each file that is not the one its project records. ``size`` and
     ``files`` count the files that were found, ``manifest.json`` and ``README.txt``
     included. ``inputs`` holds each file of the plan that the check found: the projects, the
-    sources (a source that shares its entry with another one included) and the map files.
-    It is not in the report; a writer of the report uses it to refuse to replace an input.
+    sources (a source that shares its entry with another one, and a source with no recorded
+    checksum, included) and the map files. It is not in the report; a writer of the report
+    uses it to refuse to replace an input.
     """
 
     checked_utc: str
@@ -357,5 +358,8 @@ def check_package(
         size=sum(f.size for f in plan.files) + shared_bytes(plan),
         files=len(plan.files) + _SHARED_FILES,
         limits=limits,
-        inputs=tuple(f.source for f in (*plan.files, *plan.duplicates)),
+        inputs=(
+            *(f.source for f in (*plan.files, *plan.duplicates)),
+            *plan.unverified_sources,
+        ),
     )

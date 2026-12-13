@@ -153,6 +153,7 @@ class PackagePlan:
     ``duplicates`` holds each other file whose entry in the package is a file of ``files``:
     two sources with one recorded checksum and one name enter the package once, and the
     check of [`tether.project.package_check`][] reads each of them all the same (#958).
+    ``unverified_sources`` holds the file of each source in ``unverified``.
     """
 
     files: tuple[PlannedFile, ...]
@@ -160,6 +161,7 @@ class PackagePlan:
     unverified: tuple[str, ...] = ()
     missing_sources: tuple[MissingSource, ...] = ()
     duplicates: tuple[PlannedFile, ...] = ()
+    unverified_sources: tuple[Path, ...] = ()
 
     @property
     def complete(self) -> bool:
@@ -303,6 +305,7 @@ def plan_package(
     missing_sources: list[MissingSource] = []
     found_at = {key: Path(value).absolute() for key, value in (located or {}).items()}
     duplicates: list[PlannedFile] = []
+    unverified_sources: list[Path] = []
 
     def add(planned: PlannedFile) -> None:
         held = files.get(planned.path)
@@ -335,10 +338,12 @@ def plan_package(
                 continue
             if not identity:
                 unverified.append(f"{label} has no recorded checksum; calculate it first")
+                unverified_sources.append(local)
                 continue
             if not _SHA256.fullmatch(identity):
                 # The checksum names a folder of the package, so it must be one (CWE-22).
                 unverified.append(f"{label} records a checksum that is not a SHA-256")
+                unverified_sources.append(local)
                 continue
             link = {"rel": "source", "project": project, "source_id": record.source_id}
             if record.derived_from:
@@ -379,6 +384,7 @@ def plan_package(
         tuple(dict.fromkeys(unverified)),
         tuple(missing_sources),
         tuple(duplicates),
+        tuple(dict.fromkeys(unverified_sources)),
     )
 
 

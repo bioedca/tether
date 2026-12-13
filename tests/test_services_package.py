@@ -116,10 +116,16 @@ def test_the_report_never_replaces_a_file_that_is_not_an_earlier_report(tmp_path
     assert json.loads(first)["format"] == json.loads(report.read_bytes())["format"]
 
 
-def test_the_report_never_replaces_an_input_that_looks_like_a_report(tmp_path: Path) -> None:
-    """A source whose text is a report, or another name of it, is still an input (#958)."""
+@pytest.mark.parametrize("recorded", ["*", ""], ids=["checksum", "no-checksum"])
+def test_the_report_never_replaces_an_input_that_looks_like_a_report(
+    tmp_path: Path, recorded: str
+) -> None:
+    """A source whose text is a report, or another name of it, is still an input (#958).
+
+    Also a source whose project records no checksum, which the package leaves out.
+    """
     text = b'{"format": "tether-package-check"}\n'
-    project = _project(tmp_path / "work", movie=text)
+    project = _project(tmp_path / "work", movie=text, sha=recorded)
     movie = tmp_path / "work" / "movie.tif"
     alias = tmp_path / "alias.json"
     try:
