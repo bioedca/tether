@@ -17,6 +17,8 @@ pytest.importorskip("numpy")
 pytest.importorskip("h5py")
 
 from test_package_check import _project  # noqa: E402, PLC2701
+from tether.project import package as package_module  # noqa: E402
+from tether.project.package import PackageError  # noqa: E402
 from tether.services import (  # noqa: E402
     CommandFailed,
     PackageCheckRequest,
@@ -85,4 +87,62 @@ def test_check_writes_its_report_and_names_a_wrong_checksum(tmp_path: Path) -> N
 
 def test_verify_refuses_a_folder_that_is_not_a_package(tmp_path: Path) -> None:
     with pytest.raises(RequestRefused, match="is not a package that this Tether reads"):
+        service.run_verify(PackageVerifyRequest(package=str(tmp_path)))
+
+
+def test_a_map_of_no_calibration_is_refused_and_an_unreadable_project_fails(tmp_path: Path) -> None:
+    project = _project(tmp_path / "work")
+    stray = tmp_path / "stray.map"
+    stray.write_bytes(b"not the map of any calibration")
+    projects = (str(project.path),)
+    with pytest.raises(RequestRefused, match="the map of no calibration"):
+        service.run_create(
+            PackageCreateRequest(
+                projects=projects, output=str(tmp_path / "pkg"), map_files=(str(stray),)
+            )
+        )
+    with pytest.raises(RequestRefused, match="the map of no calibration"):
+        service.run_check(PackageCheckRequest(projects=projects, map_files=(str(stray),)))
+    none = (str(tmp_path / "none.tether"),)
+    with pytest.raises(CommandFailed, match="the projects could not be read"):
+        service.run_create(PackageCreateRequest(projects=none, output=str(tmp_path / "pkg")))
+    with pytest.raises(CommandFailed, match="the projects could not be read"):
+        service.run_check(PackageCheckRequest(projects=none))
+    assert not (tmp_path / "pkg").exists()
+
+
+@pytest.mark.parametrize(
+    ("error", "refused", "text"),
+    [
+        (FileExistsError("pkg"), RequestRefused, "written into a new folder"),
+        (
+            PackageError("a source changed since its project recorded it:"),
+            CommandFailed,
+            "not written",
+        ),
+        (OSError("disk full"), CommandFailed, "not written: disk full"),
+    ],
+)
+def test_a_package_that_cannot_be_written_is_named(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, error: Exception, refused: type, text: str
+) -> None:
+    project = _project(tmp_path / "work")
+
+    def stop(*args: object, **kwargs: object) -> None:
+        raise error
+
+    monkeypatch.setattr(package_module, "write_package", stop)
+    request = PackageCreateRequest(projects=(str(project.path),), output=str(tmp_path / "pkg"))
+    with pytest.raises(refused, match=text):
+        service.run_create(request)
+
+
+def test_a_package_that_cannot_be_read_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def unreadable(*args: object, **kwargs: object) -> None:
+        raise OSError("the disk is gone")
+
+    monkeypatch.setattr(package_module, "verify_package", unreadable)
+    with pytest.raises(CommandFailed, match="could not be read: the disk is gone"):
         service.run_verify(PackageVerifyRequest(package=str(tmp_path)))

@@ -10,6 +10,7 @@ the real client on recorded answers. No test reaches a network (card D4).
 from __future__ import annotations
 
 import hashlib
+import json
 from pathlib import Path
 from typing import Any
 
@@ -24,6 +25,7 @@ from tether.deposit.metadata import (  # noqa: E402
     DepositMetadata,
     write_metadata_file,  # noqa: E402
 )
+from tether.deposit.token_store import CredentialStoreError  # noqa: E402
 from tether.deposit.zenodo import (  # noqa: E402
     DepositError,
     Draft,
@@ -32,7 +34,7 @@ from tether.deposit.zenodo import (  # noqa: E402
     Reconciliation,
     RemoteDeposit,
 )
-from tether.project import Project, lock  # noqa: E402
+from tether.project import Project, deposits, lock  # noqa: E402
 from tether.project.core import Project as CoreProject  # noqa: E402
 from tether.project.deposits import read_deposits, record_draft  # noqa: E402
 from tether.services import CommandFailed, RequestRefused, request_from_text  # noqa: E402
@@ -71,6 +73,8 @@ class _Client:
 
     def read_draft(self, deposit_id: int, package: Path) -> Draft:
         self.calls.append(f"read {deposit_id} locked={self._locked()}")
+        if self.how.get("read_fails"):
+            raise DepositError("Zenodo refused GET: 404")
         return self._draft(deposit_id, package)
 
     def set_metadata(self, draft: Draft, metadata: dict) -> None:
@@ -93,6 +97,8 @@ class _Client:
 
     def upload(self, draft: Draft, package: Path, *, progress: Any = None) -> Reconciliation:
         self.calls.append(f"upload {draft.deposit_id} locked={self._locked()}")
+        if "upload_error" in self.how:
+            raise self.how["upload_error"]
         if progress is not None:
             progress(1, 2)
             progress(2, 2)
@@ -317,3 +323,150 @@ def test_status_names_a_deposit_it_cannot_read_and_reads_the_others(setup) -> No
     assert result.problem() == "2 deposit(s) could not be read or stored"
     empty = service.run_status(service.DepositStatusRequest(project=str(project)))
     assert empty.deposits == () and not empty.problem() and len(clients) == 1
+
+
+def test_each_result_has_a_report_form(setup, tmp_path) -> None:
+    project, package, clients, how = setup
+    draft = service.run_draft(
+        service.DepositDraftRequest(
+            project=str(project), package=str(package), metadata=_metadata(tmp_path), sandbox=True
+        )
+    )
+    assert draft.to_dict() == {
+        "site": "sandbox",
+        "deposit_id": _ID,
+        "manifest_sha256": _sha(package),
+        "made": True,
+        "notices": [],
+    }
+    upload = service.run_upload(
+        service.DepositUploadRequest(project=str(project), package=str(package), sandbox=True)
+    )
+    assert upload.to_dict()["reconciliation"]["whole"] is True
+    published = service.publish(str(project), str(package), _ID, sandbox=True).to_dict()
+    assert published["record"]["state"] == "published"
+    assert published["record"]["publication"] is False  # a sandbox record is never one
+    assert published["publication"]["doi"] == f"10.5072/zenodo.{_ID}"
+    for report in (draft.to_dict(), upload.to_dict(), published):
+        json.dumps(report)  # each report is JSON as it is
+
+
+def test_a_draft_continues_by_its_id_and_a_bad_metadata_file_sends_nothing(setup, tmp_path) -> None:
+    project, package, clients, how = setup
+    _with_draft(project, package)
+    request = service.DepositDraftRequest(
+        project=str(project),
+        package=str(package),
+        metadata=_metadata(tmp_path),
+        deposit_id=_ID,
+        sandbox=True,
+    )
+    assert not service.run_draft(request).made
+    assert clients[0].calls[0] == f"open {_ID} locked=True"
+    broken = tmp_path / "broken.json"
+    broken.write_text("{", encoding="utf-8")
+    with pytest.raises(RequestRefused, match="cannot read the metadata file"):
+        service.run_draft(
+            service.DepositDraftRequest(
+                project=str(project), package=str(package), metadata=str(broken), sandbox=True
+            )
+        )
+    assert len(clients) == 1
+
+
+def test_a_draft_that_the_project_cannot_record_is_named(setup, tmp_path, monkeypatch) -> None:
+    project, package, clients, how = setup
+
+    def refuse(*args: Any, **kwargs: Any) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(deposits, "record_draft", refuse)
+    request = service.DepositDraftRequest(
+        project=str(project), package=str(package), metadata=_metadata(tmp_path), sandbox=True
+    )
+    with pytest.raises(CommandFailed, match=f"Zenodo holds the draft {_ID} on the sandbox site"):
+        service.run_draft(request)
+    assert clients[0].calls == ["create locked=True"]  # no metadata for an unrecorded draft
+    assert lock.read_lock(project) is None
+
+
+def test_a_project_or_store_that_cannot_be_read_is_named(setup, tmp_path, monkeypatch) -> None:
+    project, package, clients, how = setup
+    missing = service.DepositStatusRequest(project=str(tmp_path / "none.tether"))
+    with pytest.raises(RequestRefused, match="cannot open"):
+        service.run_status(missing)
+
+    def unreadable(path: Any) -> None:
+        raise ValueError("the table is damaged")
+
+    monkeypatch.setattr(deposits, "read_deposits", unreadable)
+    with pytest.raises(RequestRefused, match="cannot read the deposits of"):
+        service.run_status(service.DepositStatusRequest(project=str(project)))
+    monkeypatch.undo()
+
+    def locked_store(site: str) -> None:
+        raise CredentialStoreError("the credential store is locked")
+
+    _with_draft(project, package)
+    monkeypatch.setattr(service, "_client", locked_store)
+    request = service.DepositReconcileRequest(
+        project=str(project), package=str(package), sandbox=True
+    )
+    with pytest.raises(CommandFailed, match="the credential store is locked"):
+        service.run_reconcile(request)
+
+
+def test_a_lock_that_cannot_be_taken_is_named(setup, monkeypatch) -> None:
+    project, package, clients, how = setup
+    _with_draft(project, package)
+    request = service.DepositUploadRequest(project=str(project), package=str(package), sandbox=True)
+    held = lock.acquire(project, identity=lock.local_identity())
+    try:
+        with pytest.raises(CommandFailed, match="carries this process's identity"):
+            service.run_upload(request)
+    finally:
+        lock.release(project, held)
+
+    def broken(*args: Any, **kwargs: Any) -> None:
+        raise OSError("the lock file cannot be written")
+
+    monkeypatch.setattr(lock, "acquire", broken)
+    with pytest.raises(CommandFailed, match="cannot take the lock of"):
+        service.run_upload(request)
+    assert [c.calls for c in clients] == [[], []]  # no request without the lock
+
+
+@pytest.mark.parametrize(
+    "error", [DepositError("Zenodo refused PUT: 500"), OSError("the file cannot be read")]
+)
+def test_an_upload_that_stops_is_a_failure_and_releases_the_lock(setup, error) -> None:
+    project, package, clients, how = setup
+    _with_draft(project, package)
+    how["upload_error"] = error
+    request = service.DepositUploadRequest(project=str(project), package=str(package), sandbox=True)
+    with pytest.raises(CommandFailed, match=str(error)):
+        service.run_upload(request)
+    assert lock.read_lock(project) is None
+    assert read_deposits(project)[0].is_draft
+
+
+def test_a_draft_that_cannot_be_read_is_a_failure(setup) -> None:
+    project, package, clients, how = setup
+    _with_draft(project, package)
+    how["read_fails"] = True
+    request = service.DepositReconcileRequest(
+        project=str(project), package=str(package), sandbox=True
+    )
+    with pytest.raises(CommandFailed, match="404"):
+        service.run_reconcile(request)
+
+
+def test_status_names_a_publication_it_cannot_store(setup) -> None:
+    project, package, clients, how = setup
+    _with_draft(project, package)
+    how.update(published=True, date="")  # a record with no publication date cannot be stored
+    result = service.run_status(service.DepositStatusRequest(project=str(project), sandbox=True))
+    (state,) = result.deposits
+    assert state.error.startswith("Zenodo shows the deposit as published, but it was not stored")
+    assert not state.stored and read_deposits(project)[0].is_draft
+    assert result.problem() == "1 deposit(s) could not be read or stored"
