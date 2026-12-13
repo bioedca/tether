@@ -568,30 +568,35 @@ def test_the_sidecar_tests_fail_rather_than_skip_where_the_job_requires_them() -
     assert output.count(message) >= counts["failed"], output
 
 
-def test_the_required_matrix_runs_every_test_but_the_tier_markers() -> None:
-    """The one command that gates every merge, pinned (DCS-F2).
+#: The worker options that end each command of the required matrix (#1904, ADR-0170): a stated
+#: number of pytest-xdist workers, the ``load`` distribution, and no restart of a crashed worker,
+#: so a worker that dies fails the leg. They change how the tests are scheduled and nothing about
+#: which tests run; ``--collect-only``, ``-k`` or anything else after them fails the pin.
+_MATRIX_WORKERS = r" -n [1-9][0-9]* --dist load --max-worker-restart 0"
 
-    On each platform the ``test`` job runs ``pytest -v -m "not A and not B ..."`` over the whole
-    tree -- no path argument, no option but a JUnit report, nothing after it -- and the
-    markers it excludes are
-    exactly the tiers another workflow selects with ``-m``. So a new exclusion (``and not gui``)
-    or a typo (``not largge``, which excludes nothing) fails here, and so does a tier that the
-    matrix stops excluding.
-    """
-    job = _parsed_job(CI_WORKFLOW, "test")
+
+def _assert_the_required_matrix(path: Path) -> None:
+    """The pin of the required matrix's command, read from the workflow at *path*."""
+    job = _parsed_job(path, "test")
     assert (job.get("strategy") or {}).get("matrix", {}).get("os") == REQUIRED_MATRIX_OS, job
-    step = _the_pytest_step(CI_WORKFLOW, "test")
+    step = _the_pytest_step(path, "test")
     lines = _command_lines(step["run"])
     # The Linux leg alone runs the same command under `coverage run -m` (#724, ADR-0072).
-    linux = r'xvfb-run -a coverage run -m pytest -v -m "([^"]+)"(' + _JUNIT_REPORT + ")"
+    linux = (
+        r'xvfb-run -a coverage run -m pytest -v -m "([^"]+)"('
+        + _JUNIT_REPORT
+        + ")("
+        + _MATRIX_WORKERS
+        + ")"
+    )
     match = re.fullmatch(linux, lines[1]) if len(lines) > 1 else None
     assert match, f"the matrix step must keep its Linux/other two-line form: {lines}"
-    expression, report = match.groups()
+    expression, report, workers = match.groups()
     assert lines == [
         'if [ "${RUNNER_OS}" = "Linux" ]; then',
-        f'xvfb-run -a coverage run -m pytest -v -m "{expression}"{report}',
+        f'xvfb-run -a coverage run -m pytest -v -m "{expression}"{report}{workers}',
         "else",
-        f'pytest -v -m "{expression}"{report}',
+        f'pytest -v -m "{expression}"{report}{workers}',
         "fi",
     ], f"the matrix script must be exactly the two pytest commands and nothing else: {lines}"
     terms = expression.split(" and ")
@@ -608,6 +613,61 @@ def test_the_required_matrix_runs_every_test_but_the_tier_markers() -> None:
         f"the matrix must exclude exactly the tiers another job runs; excluded and run nowhere: "
         f"{sorted(excluded - homes)}; run elsewhere but not excluded: {sorted(homes - excluded)}"
     )
+
+
+def test_the_required_matrix_runs_every_test_but_the_tier_markers() -> None:
+    """The one command that gates every merge, pinned (DCS-F2).
+
+    On each platform the ``test`` job runs ``pytest -v -m "not A and not B ..."`` over the whole
+    tree -- no path argument, no option but a JUnit report and the worker options, nothing after
+    them -- and the markers it excludes are
+    exactly the tiers another workflow selects with ``-m``. So a new exclusion (``and not gui``)
+    or a typo (``not largge``, which excludes nothing) fails here, and so does a tier that the
+    matrix stops excluding.
+    """
+    _assert_the_required_matrix(CI_WORKFLOW)
+
+
+_WORKERS_IN_CI = " -n 3 --dist load --max-worker-restart 0"
+_REPORT_IN_CI = ' --junitxml="$RUNNER_TEMP/pytest-junit.xml"'
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "count"),
+    [
+        # A worker run that only collects: every test "passes" and none runs.
+        (_WORKERS_IN_CI, _WORKERS_IN_CI + " --collect-only", -1),
+        (_WORKERS_IN_CI, _WORKERS_IN_CI + " --collect-only", 1),
+        (_REPORT_IN_CI + " -n 3", _REPORT_IN_CI + " --collect-only -n 3", -1),
+        (_WORKERS_IN_CI, _WORKERS_IN_CI + " -k not_slow", -1),
+        (_WORKERS_IN_CI, _WORKERS_IN_CI + " || true", -1),
+        # The worker options themselves.
+        (" -n 3 ", " -n 0 ", -1),
+        (" -n 3 ", " -n auto ", -1),
+        ("--dist load", "--dist loadfile", -1),
+        ("--max-worker-restart 0", "--max-worker-restart 2", -1),
+        (_WORKERS_IN_CI, "", 1),
+        # The marker expression: a tier dropped, a test excluded, a typo.
+        (" and not reference_download", "", -1),
+        ('-m "not large and', '-m "not gui and not large and', -1),
+        ("not sidecar", "not sidcar", -1),
+    ],
+)
+def test_the_matrix_pin_fails_on_a_changed_command(
+    tmp_path: Path, old: str, new: str, count: int
+) -> None:
+    """The pin fails on each edit of the matrix command that could change what runs (#1904).
+
+    Each case edits the real ``ci.yml`` (*count* -1: every match; 1: the Linux line only) and
+    checks the copy: collecting under workers, narrowing, swallowing the status, other worker
+    options, and a changed marker expression all fail.
+    """
+    text = CI_WORKFLOW.read_text(encoding="utf-8")
+    assert old in text, old
+    edited = tmp_path / "ci.yml"
+    edited.write_text(text.replace(old, new, count), encoding="utf-8")
+    with pytest.raises(AssertionError):
+        _assert_the_required_matrix(edited)
 
 
 def test_marker_typos_fail_collection() -> None:
