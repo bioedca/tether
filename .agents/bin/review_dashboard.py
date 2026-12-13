@@ -18,9 +18,17 @@ it) when there is none. The body shows:
 
 Each source is read on its own. One that cannot be read shows `unreadable` and why on its own
 line, and the rest still renders: an unknown is never shown as zero. The run fails only when the
-issue itself cannot be written, and then holds the job's concurrency group for `MIN_INTERVAL`
-first. A run started by an event waits until `MIN_INTERVAL` has passed since the last rewrite, so a
-burst of events rewrites the issue at most once per interval. A finished `merge-queue` run that
+issue itself cannot be written, and then records when, so the next run waits before it reads.
+
+A run started by an event reads nothing until `MIN_INTERVAL` has passed since the last rewrite, so a
+burst of events rewrites the issue at most once per interval; any run waits the same after a failed
+write. It does not sleep on a runner to wait (#1910). Inside the interval it ends at once with
+`deferred=true`, and the workflow's second job, `--after-wait`, starts after the wait timer of the
+`review-dashboard-interval` environment, which GitHub holds with no runner. That job rewrites unless
+a rewrite landed after the deferral, whose reads already came after the event. Both jobs share one
+concurrency group that queues every run, so the last event of a burst is never dropped. Where the
+timer is shorter than what is left (or not set), the second job sleeps the rest, as before #1910.
+A finished `merge-queue` run that
 joined, removed and merged nothing rewrites nothing: `--queue-moved` tells the workflow so before
 its job can join the concurrency group, where it would replace a waiting run that had something to
 show (#1697).
@@ -56,13 +64,22 @@ TITLE = "Review dashboard"
 MARKER = "<!-- tether-review-dashboard -->"
 #: The second line of the body: when the reads behind it were done, to the second.
 REWRITTEN = re.compile(r"<!-- rewritten (\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ) -->")
-#: The events that start a run on a state change (#1695). Such a run waits until this long after
-#: the issue's `updated_at`, which GitHub sets when the last write lands, as REST reads it; when
-#: that cannot be read it waits the whole interval. The job's concurrency group keeps one run
-#: waiting and replaces an older waiting run with a newer one, so the last event of a burst is
-#: still the one shown.
+#: The events that start a run on a state change (#1695). Such a run reads nothing until this long
+#: after the issue's `updated_at`, which GitHub sets when the last write lands, as REST reads it;
+#: when that cannot be read it waits the whole interval. Every run, whatever started it, also
+#: waits this long after a failed write (#1697).
 EVENTS = ("issue_comment", "workflow_run")
 MIN_INTERVAL = timedelta(minutes=10)
+#: Where a failed write records its time, as `%Y-%m-%dT%H:%M:%SZ`. The workflow restores the file
+#: from the Actions cache before a run and saves it after a failed write, so a failure is seen by
+#: the next run even while the failed run is still reporting; unset, no failure is known.
+FAILED_ENV = "TETHER_DASHBOARD_FAILED"
+#: For `--after-wait`: the `rewritten` stamp the deferring run saw, `none` when it saw none, or
+#: `unknown` when REST could not read the issue then.
+SEEN_ENV = "TETHER_DASHBOARD_SEEN"
+#: `true` on a run by hand that asked to hand off even outside the interval, to show the wait timer
+#: at work (the workflow's `hand_off` input); any other run ignores it.
+HAND_OFF_ENV = "TETHER_DASHBOARD_HAND_OFF"
 #: The merge queue's state is its refs: `refs/merge-queue/pr-N` for each queued pull request and
 #: `refs/merge-queue/pending/pr-N` while a merge or a removal is under way. A join creates one, and
 #: a removal or a merge deletes it, so a `merge-queue` run that leaves them as the last rewrite read
@@ -479,18 +496,69 @@ def publish(issue: dict | None, body: str) -> str:
     return f"opened #{made['number']}"
 
 
-def wait_for_interval(issue: dict | None, now: datetime) -> timedelta:
-    """How long a run started by an event waits before reading, so bursts coalesce (#1695)."""
-    if os.environ.get("GITHUB_EVENT_NAME") not in EVENTS:
-        return timedelta(0)
-    if not issue:
-        return timedelta(0)
-    try:
-        landed = datetime.fromisoformat(issue["updated_at"].replace("Z", "+00:00"))
-    except (KeyError, AttributeError, ValueError):
-        return MIN_INTERVAL  # when the last write landed is unknown: wait the whole interval
-    left = landed + timedelta(seconds=1) + MIN_INTERVAL - now  # GitHub reports whole seconds
+def wait_for_interval(
+    issue: dict | None, now: datetime, failed: datetime | None = None
+) -> timedelta:
+    """How long a run waits before it reads, so bursts coalesce (#1695) and a failed write is not
+    followed by every read at once (#1697). A run started by an event waits out the interval from
+    the last write that landed; any run waits it out from the last failed write."""
+    left = timedelta(0)
+    if failed is not None:
+        left = failed + timedelta(seconds=1) + MIN_INTERVAL - now
+    if os.environ.get("GITHUB_EVENT_NAME") in EVENTS and issue:
+        try:
+            landed = datetime.fromisoformat(issue["updated_at"].replace("Z", "+00:00"))
+        except (KeyError, AttributeError, ValueError):
+            return MIN_INTERVAL  # when the last write landed is unknown: wait the whole interval
+        left = max(left, landed + timedelta(seconds=1) + MIN_INTERVAL - now)  # whole seconds
     return min(max(left, timedelta(0)), MIN_INTERVAL)
+
+
+def last_failure(path: str | None) -> datetime | None:
+    """When the last write failed, from `FAILED_ENV`'s file; None when no failure is recorded.
+
+    A record that cannot be read is a failure now, so the run waits rather than reads."""
+    if not path or not Path(path).is_file():
+        return None
+    try:
+        text = Path(path).read_text("utf-8").strip()
+        return datetime.strptime(text, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
+    except (OSError, ValueError):
+        return datetime.now(UTC).replace(microsecond=0)
+
+
+def record_failure(path: str | None, now: datetime) -> None:
+    if not path:
+        return
+    try:
+        Path(path).parent.mkdir(parents=True, exist_ok=True)
+        Path(path).write_text(f"{now:%Y-%m-%dT%H:%M:%SZ}\n", "utf-8")
+    except OSError as exc:
+        print(f"warning: the failed write could not be recorded ({exc})", file=sys.stderr)
+
+
+def stamp(issue: dict | None) -> str:
+    """The issue's `rewritten` stamp, which only this script's own writes change; `none` without."""
+    found = REWRITTEN.search((issue or {}).get("body") or "")
+    return found.group(1) if found else "none"
+
+
+#: A stamp that was not read by REST: a search result can lag the last write, so it proves nothing.
+UNKNOWN = "unknown"
+
+
+def read(issue: dict | None) -> str:
+    """`stamp(issue)` where REST read the issue (`fresh` keeps `updated_at` only then), else
+    `UNKNOWN`, so a lagging search result is never taken for a rewrite since the hand-off."""
+    return stamp(issue) if issue and "updated_at" in issue else UNKNOWN
+
+
+def set_output(name: str, value: str) -> None:
+    """A step output for the workflow (`GITHUB_OUTPUT`); nothing outside a workflow."""
+    path = os.environ.get("GITHUB_OUTPUT")
+    if path:
+        with open(path, "a", encoding="utf-8") as out:
+            out.write(f"{name}={value}\n")
 
 
 def fresh(issue: dict | None) -> dict | None:
@@ -516,6 +584,12 @@ def main(argv: list[str] | None = None) -> int:
         help="print moved=false when the merge queue's refs are as the last rewrite read them, "
         "else moved=true; write nothing",
     )
+    parser.add_argument(
+        "--after-wait",
+        action="store_true",
+        help="the run after the environment's wait timer: rewrite unless a rewrite landed since "
+        f"the deferral whose stamp {SEEN_ENV} names; sleep any part of the interval still left",
+    )
     args = parser.parse_args(argv)
     if args.queue_moved:
         try:
@@ -524,24 +598,47 @@ def main(argv: list[str] | None = None) -> int:
             issue = None
         print(f"moved={'false' if queue_unchanged(issue) else 'true'}")
         return 0
-    issue = None
-    for attempt in range(2):
-        now = datetime.now(UTC).replace(microsecond=0)
-        try:
-            issue = find_issue()
-        except Unreadable as exc:
-            if not args.dry_run:
+    now = datetime.now(UTC).replace(microsecond=0)
+    try:
+        issue = find_issue()
+    except Unreadable as exc:
+        if not args.dry_run:
+            print(f"error: the dashboard issue could not be found ({exc})", file=sys.stderr)
+            return 2
+        issue = None
+    failed_path = os.environ.get(FAILED_ENV)
+    if not args.dry_run:
+        failed = last_failure(failed_path)
+        issue = fresh(issue)
+        seen = os.environ.get(SEEN_ENV)
+        current = read(issue)
+        if args.after_wait and UNKNOWN not in (seen, current) and seen and current != seen:
+            # A rewrite landed after the deferral, and its reads came after it: already shown.
+            print(f"a rewrite landed since the deferral ({seen} to {current}): nothing to do")
+            return 0
+        wait = wait_for_interval(issue, now, failed)
+        asked = (
+            os.environ.get(HAND_OFF_ENV) == "true"
+            and os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch"
+        )
+        if (wait or asked) and not args.after_wait:
+            set_output("deferred", "true")
+            set_output("seen", read(issue))
+            print(
+                f"deferred: {int(wait.total_seconds())} s of the interval left; the wait timer runs"
+            )
+            return 0
+        if wait:
+            # The environment's wait timer is shorter than what is left, or not set.
+            print(
+                f"waiting {int(wait.total_seconds())} s: the wait timer did not cover the interval"
+            )
+            time.sleep(wait.total_seconds())
+            try:
+                issue = find_issue()
+            except Unreadable as exc:
                 print(f"error: the dashboard issue could not be found ({exc})", file=sys.stderr)
                 return 2
-            issue = None
-        if args.dry_run or attempt or os.environ.get("GITHUB_EVENT_NAME") not in EVENTS:
-            break
-        issue = fresh(issue)
-        wait = wait_for_interval(issue, now)
-        if not wait:
-            break
-        print(f"waiting {int(wait.total_seconds())} s: the last rewrite was under the interval")
-        time.sleep(wait.total_seconds())
     previous = GREPTILE_SECTION.search((issue or {}).get("body") or "")
     queue_state = read_queue_state()  # before the reads, so a later change rewrites again
     queue = read_queue()
@@ -566,11 +663,13 @@ def main(argv: list[str] | None = None) -> int:
         print(publish(issue, body))
     except (Unreadable, KeyError, TypeError) as exc:
         print(f"error: the dashboard issue could not be written ({exc})", file=sys.stderr)
-        # `updated_at` still names the last write that landed, so the next run an event starts
-        # would read every source again at once. It waits for this job's concurrency group, so
-        # holding the group for the interval delays it as a write would have (#1697).
-        print(f"holding the group {MIN_INTERVAL.seconds} s so the next run waits", file=sys.stderr)
-        time.sleep(MIN_INTERVAL.total_seconds())
+        # `updated_at` still names the last write that landed, so the next run would read every
+        # source again at once. The record makes it wait as it would have after a write (#1697),
+        # with no runner held for it (#1910).
+        # When it failed, not when the body was stamped: a slow failure counts from its end (Codex
+        # on #1987).
+        record_failure(failed_path, datetime.now(UTC).replace(microsecond=0))
+        print("recorded the failure so the next run waits the interval", file=sys.stderr)
         return 2
     return 0
 

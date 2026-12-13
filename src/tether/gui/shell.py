@@ -856,6 +856,11 @@ class TetherShell:
         self._presort_fit: Any = None
         # The gates of the threshold reject (#643): the button and the menu action.
         self._threshold_gates: list[Any] = []
+        # The "recommended next" badges (#642): the /molecules rows badged for the movie
+        # ``_recommend_movie``, set when that movie opens and kept for its pass.
+        self._recommended: tuple[int, ...] = ()
+        self._recommend_movie: str | None = None
+        self._recommend_gates: list[Any] = []
         self._presort_token = 0
         self._ranker_panel: Any | None = None
         self._ranker_dock: Any | None = None
@@ -2527,6 +2532,13 @@ class TetherShell:
         self._act_find_similar = menu.addAction("Find &similar traces")
         self._act_find_similar.triggered.connect(lambda: self.find_similar())
         self.require(self._act_find_similar, "traces")
+        # The active-learning cue (#642): it selects a badged row and never reorders the
+        # list either. Its key is the curation key N.
+        self._act_go_recommended = menu.addAction("Go to &recommended")
+        self._act_go_recommended.triggered.connect(self.select_next_recommended)
+        self._recommend_gates.append(
+            self.require(self._act_go_recommended, "traces", rule=self._recommend_unavailable)
+        )
         menu.addSeparator()
         # Synchronized scrubbing (#366): on unless the user turns it off here.
         self._act_link_frames = menu.addAction("&Link trace and movie frames")
@@ -2896,6 +2908,10 @@ class TetherShell:
         self._rank_tasks.abandon()
         self._presort_read = None
         self._presort_fit = None
+        self._recommended = ()
+        self._recommend_movie = None
+        for gate in self._recommend_gates:
+            gate.recheck()
         self._close_model_sessions()
         self._open_movie = None
         self._retrain_movie = None
@@ -3020,6 +3036,7 @@ class TetherShell:
         for gate in self._threshold_gates:
             gate.recheck()
         self._apply_list_order(self._file_order() if self._file_order_box.isChecked() else None)
+        self._badge_recommended(self._open_movie)
         parts = []
         if used:
             parts.append("Pre-sorted by the model of condition " + ", ".join(used) + ".")
@@ -3087,7 +3104,7 @@ class TetherShell:
             [by_store[row][1] for row in order],
             [scores.get(row) for row in order],
         )
-        view.sync_header(-1)
+        self._show_recommended()
         self._wire_roundtrip()
         if selected is not None:
             self._molecule_list.setCurrentRow(self._list_row(selected))
@@ -3266,8 +3283,89 @@ class TetherShell:
             return
         previous = self._open_movie
         self._open_movie = movie
+        if movie != previous:
+            self._badge_recommended(movie)
         if previous is not None and movie != previous:
             self._offer_retrain(previous)
+
+    # --- the active-learning "recommended next" badge (#642) -----------------
+
+    @property
+    def recommended_store_rows(self) -> tuple[int, ...]:
+        """The ``/molecules`` rows with the "recommended next" badge, most informative first."""
+        return self._recommended
+
+    def _recommend_unavailable(self) -> str | None:
+        """Why **Go to recommended** is off: no model has scored the list (#642)."""
+        if self._presort_fit is not None:
+            return None
+        return "Not available: no ranker model has scored this list, so nothing is recommended."
+
+    def _badge_recommended(self, movie: str | None) -> None:
+        """Badge the most informative undecided rows of ``movie``, once, as it opens (#642).
+
+        PRD §7.5: the badges are set at the video boundary only. A labeled row keeps its
+        badge, shown as done, and the list order never changes.
+        """
+        from tether.services.ranking import recommended_rows
+
+        read, fit = self._presort_read, self._presort_fit
+        self._recommend_movie = movie if fit is not None else None
+        self._recommended = ()
+        if read is not None and fit is not None and movie is not None:
+            view = self._molecule_view
+            pairs = zip(self._store_rows, self._traces, strict=True)
+            rows = [r for r, t in pairs if t.movie_id == movie]
+            decided = [
+                self._store_rows[i]
+                for i, state in enumerate(view.states)
+                if state is not None and state.curation != UNDECIDED
+            ]
+            self._recommended = recommended_rows(read, fit.score_by_row, rows, decided)
+        self._show_recommended()
+        for gate in self._recommend_gates:
+            gate.recheck()
+
+    def _show_recommended(self) -> None:
+        """Show the badges on the list rows of their ``/molecules`` rows."""
+        view = self._molecule_view
+        view.set_recommended((self._list_row(r) for r in self._recommended), self._recommend_movie)
+        view.sync_header(self._molecule_list.currentRow())
+
+    def select_next_recommended(self) -> int | None:
+        """Select the next badged, undecided molecule (**Go to recommended**, key ``N``, #642).
+
+        Returns its row. A navigation action: the list order never changes (§7.5). After the
+        last row the search goes on from the top. The status says why nothing is selected: no
+        model, no badge left, or a filter that hides the badged rows.
+        """
+        from tether.gui.messages import Level
+
+        reason = self._recommend_unavailable()
+        if reason is not None:
+            self._status(f"Go to recommended: {reason}", Level.WARNING)
+            return None
+        view = self._molecule_view
+        row, wrapped = view.next_recommended(self._molecule_list.currentRow())
+        if row is None:
+            hidden = sum(
+                1
+                for i in view.recommended_rows
+                if (state := view.state(i)) is not None
+                and state.curation == UNDECIDED
+                and not view.shown(i)
+            )
+            if hidden:
+                self._status(f"No recommended molecule is shown; the filter hides {hidden}")
+            else:
+                self._status(
+                    "No recommended molecule is left in this movie; the next movie gets its own"
+                )
+            return None
+        self._molecule_list.setCurrentRow(row)
+        if wrapped:
+            self._status(f"{self.status_message} (from the top of the list)")
+        return row
 
     def finish_movie(self) -> bool:
         """Say that the open movie is done: the Ranker dock offers to retrain (#640)."""
@@ -7837,6 +7935,7 @@ class TetherShell:
             prev=lambda: self._step(-1),
             next_undecided=self.select_next_undecided,
             find_similar=self.find_similar,
+            next_recommended=self.select_next_recommended,
             assign_category=self._assign_category,
             clear_category=self._clear_category,
             window_start=lambda delta: self._nudge_window(0, delta),
