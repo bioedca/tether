@@ -1,5 +1,5 @@
 ---
-description: "The generated API reference of tether.deposit: the Zenodo client that uploads and publishes a package, and the store of the Zenodo token."
+description: "The generated API reference of tether.deposit: the Zenodo client, the store of the Zenodo token and the deposit metadata record."
 ---
 
 # Deposit API (`tether.deposit`)
@@ -13,6 +13,11 @@ variable `ZENODO_TOKEN` when the variable is set. Else it reads the token of tha
 credential store of your computer, where `store_token` keeps it. Only `ZenodoClient.publish`
 publishes a record, and a published record cannot be deleted.
 
+The metadata record holds the authors, the title, the licence, the funding, the access and the
+related records of a deposit. Its check names the field of each error. Tether applies no
+licence by default. An embargo or restricted access closes only the files, and the metadata
+stays public.
+
 ::: tether.deposit
     options:
       show_root_heading: false
@@ -21,3 +26,5 @@ publishes a record, and a published record cannot be deleted.
 ::: tether.deposit.zenodo
 
 ::: tether.deposit.token_store
+
+::: tether.deposit.metadata
