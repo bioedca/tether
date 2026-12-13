@@ -20,3 +20,7 @@ client of `tether.deposit.zenodo` (#953, ADR-0169). No test and no CI job reache
   deposit `NAME` of `resources`.
 - **Scenarios.** Each scenario is the list of requests that the client sends, in order, each
   with its answer. A request with `"stop": true` sends one block and then loses its connection.
+- **The commands.** The scenarios whose names start with `cli-` are the requests that the
+  commands `tether deposit draft`, `upload`, `reconcile`, `status` and `publish` send (#958).
+  `tests/test_cli_deposit.py` replays them. Each was put together from the exchanges of
+  `new-draft-to-publication`, in the order that the command sends its requests.

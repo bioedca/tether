@@ -145,7 +145,10 @@ class PackageCheck:
     ``unverified`` names each source whose project records no checksum, and
     ``wrong_checksum`` each file that is not the one its project records. ``size`` and
     ``files`` count the files that were found, ``manifest.json`` and ``README.txt``
-    included.
+    included. ``inputs`` holds each file of the plan that the check found: the projects, the
+    sources (a source that shares its entry with another one, and a source with no recorded
+    checksum with its frame files, included) and the map files. It is not in the report; a
+    writer of the report uses it to refuse to replace an input.
     """
 
     checked_utc: str
@@ -156,6 +159,7 @@ class PackageCheck:
     size: int
     files: int
     limits: RecordLimits
+    inputs: tuple[Path, ...] = ()
 
     @property
     def sources_ok(self) -> bool:
@@ -289,7 +293,8 @@ def check_package(
     and ``located`` (a source id and the file found again for it). Each source of the plan
     is then read once with the link-again step of #638,
     [`check_relocated`][tether.services.movie_locations.check_relocated], against the
-    checksum that its project records. The size and the number of files are compared with
+    checksum that its project records; a source that shares its entry with another one
+    (``PackagePlan.duplicates``) is read too. The size and the number of files are compared with
     ``limits``. Nothing is written, and the package is never divided.
 
     ``cancel`` is asked before the plan and between the blocks of every read, the plan's
@@ -318,11 +323,15 @@ def check_package(
         parent = _parent(planned)
         if parent in read_size:
             read_size[parent] += planned.size
-    total = sum(read_size.values())
+    # A source with the recorded checksum and the name of another enters the package once,
+    # but each of them is read: an intact copy never hides a changed one (#958).
+    reads = [(f, read_size[f.path]) for f in sources]
+    reads += [(f, f.size) for f in plan.duplicates if f.kind in _SOURCE_KINDS]
+    total = sum(size for _, size in reads)
     done = 0
     missing = list(plan.missing)
     wrong: list[str] = []
-    for planned in sources:
+    for planned, size in reads:
         base = done
 
         def report(read: int, _size: int, base: int = base) -> None:
@@ -337,7 +346,7 @@ def check_package(
             wrong.append(f"{_label(planned)}: {planned.source} changed while it was read")
         except OSError as exc:
             missing.append(f"{_label(planned)}: {planned.source} cannot be read ({exc})")
-        done = base + read_size[planned.path]
+        done = base + size
     if cancel is not None:
         cancel.raise_if_cancelled()
     return PackageCheck(
@@ -349,4 +358,8 @@ def check_package(
         size=sum(f.size for f in plan.files) + shared_bytes(plan),
         files=len(plan.files) + _SHARED_FILES,
         limits=limits,
+        inputs=(
+            *(f.source for f in (*plan.files, *plan.duplicates)),
+            *plan.unverified_sources,
+        ),
     )

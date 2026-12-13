@@ -157,13 +157,46 @@ def test_an_invalid_recipe_is_refused_with_the_step_and_the_reason(tmp_path, tex
         rc.read_recipe(_write(tmp_path, text))
 
 
-@pytest.mark.parametrize("command", ["publish", "deposit-publish"])
+@pytest.mark.parametrize("command", ["publish", "deposit-publish", "deposit publish"])
 def test_a_recipe_with_a_publish_step_is_refused(tmp_path, capsys, command) -> None:
-    path = _write(tmp_path, _recipe(_step(), {"command": command, "version": 1, "fields": {}}))
+    """``tether deposit publish`` (#958) and any other publish step: a recipe never publishes."""
+    fields = {"project": "p.tether", "package": "pkg", "deposit_id": 1021}
+    path = _write(tmp_path, _recipe(_step(), {"command": command, "version": 1, "fields": fields}))
     assert main(["run", str(path)]) == 2
     err = capsys.readouterr().err
     assert "step 2: a recipe can never publish (card B3)" in err
     assert not (tmp_path / "m.tether").exists()
+
+
+def test_the_registered_deposit_commands_are_not_publish() -> None:
+    """The deposit forms a recipe may name make, upload and read a draft; none publishes."""
+    from tether.services.registry import COMMANDS
+
+    names = {c.name for c in COMMANDS if c.name.startswith(("deposit", "package"))}
+    assert names == {
+        "package create",
+        "package check",
+        "package verify",
+        "deposit draft",
+        "deposit upload",
+        "deposit reconcile",
+        "deposit status",
+    }
+
+
+def test_a_package_or_deposit_problem_fails_its_step() -> None:
+    """A source with another checksum, or a draft that is not whole, fails the step (#958)."""
+    from tether.deposit.zenodo import Reconciliation
+    from tether.services.deposit import DepositReconcileResult, DepositUploadResult
+    from tether.services.package import PackageVerifyResult
+
+    whole = Reconciliation(1021, ("manifest.json",), (), (), ())
+    broken = Reconciliation(1021, ("manifest.json",), (), ("a.tif",), ())
+    assert rc._result_outcome(DepositUploadResult("sandbox", 1021, whole)) == ("", False)
+    failed, deferred = rc._result_outcome(DepositReconcileResult("sandbox", 1021, broken))
+    assert "not whole" in failed and "1 missing" in failed and not deferred
+    bad = PackageVerifyResult(Path("pkg"), "0" * 64, ("a.tif: another SHA-256",))
+    assert rc._result_outcome(bad) == ("1 problem(s) in the package", False)
 
 
 def test_a_recipe_cannot_approve_for_a_person(tmp_path) -> None:

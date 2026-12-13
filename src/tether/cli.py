@@ -19,7 +19,9 @@ for ``tether extract --map`` — see [`tether.cli_maps`][]; ``tether hand-off`` 
 gives its reject another — see [`tether.services.curation`][]; ``tether calibration-changed``
 and ``tether calculate-again`` lead back from a stale correction version — see
 [`tether.services.correction_events`][]; ``tether correct`` runs the correction pass and the
-actions of the correction pages — see [`tether.cli_correct`][]. Their subcommands are made
+actions of the correction pages — see [`tether.cli_correct`][]; ``tether package`` writes,
+checks and verifies a deposit package, and ``tether deposit`` makes, uploads and publishes its
+Zenodo deposit — see [`tether.cli_deposit`][]. Their subcommands are made
 from [`tether.services.registry.COMMANDS`][], and [`unrouted_commands`][] names any
 registered command that has no route here. ``tether info`` prints a read-only summary of
 what a project holds — see [`tether.project.summary`][]. ``tether metadata`` shows and
@@ -81,6 +83,33 @@ from tether.cli_deeplasi import (
     add_deeplasi_import_parser,
     deeplasi_import_request,
     run_deeplasi_import,
+)
+from tether.cli_deposit import (
+    DEPOSIT_ROUTE,
+    PACKAGE_ROUTE,
+    add_deposit_draft_parser,
+    add_deposit_publish_parser,
+    add_deposit_reconcile_parser,
+    add_deposit_status_parser,
+    add_deposit_upload_parser,
+    add_package_check_parser,
+    add_package_create_parser,
+    add_package_verify_parser,
+    deposit_draft_request,
+    deposit_reconcile_request,
+    deposit_status_request,
+    deposit_upload_request,
+    package_check_request,
+    package_create_request,
+    package_verify_request,
+    run_deposit_draft,
+    run_deposit_publish,
+    run_deposit_reconcile,
+    run_deposit_status,
+    run_deposit_upload,
+    run_package_check,
+    run_package_create,
+    run_package_verify,
 )
 from tether.cli_export import add_export_parser, run_export
 from tether.cli_handoff import (
@@ -207,6 +236,7 @@ def build_parser() -> argparse.ArgumentParser:
         # in the test that names it (unrouted_commands).
         _ROUTES[entry.name].add_parser(subparsers, entry.summary)
     add_correct_show_parser(subparsers)
+    add_deposit_publish_parser(subparsers)
     _add_run_parser(subparsers)
     _add_info_parser(subparsers)
     _add_metadata_parser(subparsers)
@@ -2334,6 +2364,15 @@ _ROUTES: dict[str, _Route] = {
         add_deeplasi_import_parser, deeplasi_import_request, run_deeplasi_import
     ),
     "label reject": _Route(_add_label_reject_parser, _label_reject_request, _run_label_reject),
+    "package create": _Route(add_package_create_parser, package_create_request, run_package_create),
+    "package check": _Route(add_package_check_parser, package_check_request, run_package_check),
+    "package verify": _Route(add_package_verify_parser, package_verify_request, run_package_verify),
+    "deposit draft": _Route(add_deposit_draft_parser, deposit_draft_request, run_deposit_draft),
+    "deposit upload": _Route(add_deposit_upload_parser, deposit_upload_request, run_deposit_upload),
+    "deposit reconcile": _Route(
+        add_deposit_reconcile_parser, deposit_reconcile_request, run_deposit_reconcile
+    ),
+    "deposit status": _Route(add_deposit_status_parser, deposit_status_request, run_deposit_status),
 }
 
 
@@ -2720,12 +2759,16 @@ def main(argv: Sequence[str] | None = None) -> int:
         getattr(args, MAP_ROUTE, None)
         or getattr(args, LABEL_ROUTE, None)
         or getattr(args, CORRECT_ROUTE, None)
+        or getattr(args, PACKAGE_ROUTE, None)
+        or getattr(args, DEPOSIT_ROUTE, None)
         or command
     )
     if route is not None:
         return route.invoke(args)
     if command == "correct":  # the one form with no registered command
         return run_correct_show(args)
+    if command == "deposit":  # publish: no registered command, so no recipe publishes
+        return run_deposit_publish(args)
     if command == "run":
         return _run_recipe(args)
     if command == "info":

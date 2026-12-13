@@ -66,6 +66,7 @@ __all__ = [
     "NotPublished",
     "Publication",
     "Reconciliation",
+    "RemoteDeposit",
     "RemoteFile",
     "TokenMissing",
     "ZenodoClient",
@@ -213,6 +214,10 @@ class Publication:
 
     ``version`` is the version text of the record's metadata (``""`` when it has none).
     ``manifest_sha256`` is the SHA-256 of the ``manifest.json`` that was published.
+    ``title``, ``creators`` (each name as ``Family name, Given names``) and
+    ``publication_date`` (``YYYY-MM-DD``) are the values that the record published, which
+    [`record_publication`][tether.project.deposits.record_publication] stores for its
+    citation (#958); each is empty when the record does not give it.
     """
 
     site: str
@@ -224,6 +229,9 @@ class Publication:
     version: str
     manifest_sha256: str
     checked_utc: str
+    title: str = ""
+    creators: tuple[str, ...] = ()
+    publication_date: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         """Return the record as a report writes it."""
@@ -231,11 +239,44 @@ class Publication:
 
 
 @dataclass(frozen=True)
-class _Local:
-    """One file of the package: its name in the draft, its path, size and manifest SHA-256.
+class RemoteDeposit:
+    """A deposit as Zenodo shows it now: its state, its metadata and its files (#958).
 
-    ``sha256`` is ``""`` for ``manifest.json`` and ``README.txt``, which the manifest does
-    not list.
+    ``metadata`` is the ``metadata`` object of the deposit API, as Zenodo gives it.
+    ``files`` are the files of the deposit, as [`RemoteFile`][]. A read: nothing changes.
+    """
+
+    site: str
+    deposit_id: int
+    state: str
+    submitted: bool
+    metadata: Mapping[str, Any]
+    files: tuple[RemoteFile, ...]
+
+    @property
+    def published(self) -> bool:
+        """Whether Zenodo shows the deposit as published (submitted and in state ``done``)."""
+        return self.submitted and self.state == "done"
+
+    def to_dict(self) -> dict[str, Any]:
+        """Return the deposit as a report writes it."""
+        return {
+            "site": self.site,
+            "deposit_id": self.deposit_id,
+            "state": self.state,
+            "published": self.published,
+            "metadata": dict(self.metadata),
+            "files": [asdict(f) for f in self.files],
+        }
+
+
+@dataclass(frozen=True)
+class _Local:
+    """One file of the package: its name in the draft, its path, size and SHA-256.
+
+    ``sha256`` is the SHA-256 that the file must have: the one that the manifest gives for an
+    entry, the one of the bytes read for ``manifest.json``, and the one of the README text of
+    the manifest for ``README.txt`` (#958).
     """
 
     key: str
@@ -278,9 +319,21 @@ def _package_files(package: Path) -> list[_Local]:
         _Local(e.path, package.joinpath(*e.path.split("/")), e.size, e.sha256)
         for e in sorted(manifest.entries, key=lambda e: e.path)
     ]
-    files.append(_Local(README_NAME, package / README_NAME, 0, ""))
+    # The README is the text of the manifest, as verify_package checks it: an upload or a
+    # publication checks its bytes as it checks each entry (#958).
+    readme = manifest.readme.encode("utf-8")
+    files.append(
+        _Local(README_NAME, package / README_NAME, len(readme), hashlib.sha256(readme).hexdigest())
+    )
+    root = package.resolve()
     out = []
     for local in files:
+        # A link, or a file through a link out of the package, is not a file of the package
+        # (verify_package refuses it too): its bytes could come from anywhere (#958).
+        if local.path.is_symlink() or not local.path.resolve().is_relative_to(root):
+            raise DepositError(
+                f"{local.key} is a link, not a file of the package. Write the package again."
+            )
         try:
             size = local.path.stat().st_size
         except OSError as exc:
@@ -579,6 +632,9 @@ class ZenodoClient:
         counts the bytes sent of the files that are sent. The result is the reconciliation
         after the upload.
 
+        Each file to send is checked against its SHA-256 before the first byte is sent, so a
+        file that is not the one of the manifest is never sent.
+
         Raises
         ------
         DepositError
@@ -597,6 +653,11 @@ class ZenodoClient:
             raise DepositError(_other_package(draft.deposit_id))
         pending = set(state.incomplete) | set(state.missing)
         todo = [f for f in files if f.key in pending]
+        # Each file to send is read and checked against its SHA-256 before any byte of any
+        # file is sent: a file that changed after the package was written never reaches the
+        # draft (#958). The read is kept, so the reconciliation after the upload reuses it.
+        for local in todo:
+            self._local_md5(local, cancel)
         total, sent = sum(f.size for f in todo), 0
         for local in todo:
             if cancel is not None:
@@ -698,36 +759,62 @@ class ZenodoClient:
 
     # -- publication ----------------------------------------------------------------------
 
-    def publish(self, deposit_id: int, package: str | os.PathLike[str]) -> Publication:
+    def publish(
+        self,
+        deposit_id: int,
+        package: str | os.PathLike[str],
+        *,
+        manifest_sha256: str | None = None,
+        cancel: CancelToken | None = None,
+        confirm: Callable[[], None] | None = None,
+    ) -> Publication:
         """Publish the draft ``deposit_id``. A published record cannot be deleted.
 
         This is the only function of Tether that publishes. It publishes only when the draft
         is bound to ``package`` and holds each of its files complete and no other file. It
         then reads the record again.
 
+        ``manifest_sha256`` is the SHA-256 of the manifest that the caller checked: a package
+        whose manifest has another one is refused before any request. ``cancel`` is asked
+        between the blocks of each file read. ``confirm()`` is called after the last read of
+        the draft, just before the publish request: an exception from it stops the
+        publication, and nothing is sent (#958).
+
         The deposit API takes no condition with the publish request, so Zenodo publishes the
         draft as it is when the request arrives. The check holds only if nothing else
         changes the draft between the check and the request: one upload or publication of a
         draft at a time, and no change of it on the Zenodo website meanwhile (ADR-0169).
+        Just before the request, the client reads the draft again, and a draft whose
+        metadata or files changed during the check is not published (#958).
 
         Raises
         ------
         DepositError
-            If the draft is not whole, is bound to another package or is published, or if
-            Zenodo refuses the request. Nothing is published then.
+            If the draft is not whole, is bound to another package or is published, if the
+            manifest is not the one of ``manifest_sha256``, if the draft changed during the
+            check, or if Zenodo refuses the request. Nothing is published then.
         NotPublished
             If Zenodo does not show the record as published after the request, also when
             the answer to the request was lost. The record can still become published:
             read it again later with ``read_publication`` before anything else.
         """
-        draft = self._draft(deposit_id, package, bind=False)
-        state = self.reconcile(draft, package)
+        files = _package_files(Path(package))
+        if manifest_sha256 is not None and files[0].sha256 != manifest_sha256:
+            raise DepositError(
+                f"The {MANIFEST_NAME} of the package is not the one that was checked: the "
+                f"package changed. Deposit {deposit_id} is not published."
+            )
+        draft, found = self._read_draft(deposit_id, files, bind=False)
+        state, remote = self._compare(draft.deposit_id, files, cancel)
         if not state.whole:
             raise DepositError(
                 f"Deposit {deposit_id} is not published: it is not complete. "
                 f"Not complete: {list(state.incomplete)}; missing: {list(state.missing)}; "
                 f"not in the package: {list(state.extra)}."
             )
+        self._unchanged(draft, found, remote)
+        if confirm is not None:
+            confirm()  # last, after the reads: nothing but the request comes after it
         # The one request of Tether that publishes. It is sent one time and never again by
         # itself: after a failure, the reads below tell whether Zenodo published the record.
         refused: DepositError | None = None
@@ -763,7 +850,12 @@ class ZenodoClient:
 
     def _draft(self, deposit_id: int, package: str | os.PathLike[str], *, bind: bool) -> Draft:
         """Return the draft ``deposit_id`` of ``package``; ``bind`` sends a missing manifest."""
-        files = _package_files(Path(package))
+        return self._read_draft(deposit_id, _package_files(Path(package)), bind=bind)[0]
+
+    def _read_draft(
+        self, deposit_id: int, files: Sequence[_Local], *, bind: bool
+    ) -> tuple[Draft, dict[str, Any]]:
+        """Return the draft ``deposit_id`` of the package ``files`` and the deposit as read."""
         found = self._deposition(deposit_id)
         draft = Draft(self.site, int(deposit_id), self._editable(found), files[0].sha256)
         remote = self._remote(draft.deposit_id).get(MANIFEST_NAME)
@@ -775,7 +867,45 @@ class ZenodoClient:
             or remote.md5 != self._local_md5(files[0], None)
         ):
             raise DepositError(_other_package(deposit_id))
-        return draft
+        return draft, found
+
+    def _unchanged(
+        self, draft: Draft, found: Mapping[str, Any], remote: Mapping[str, RemoteFile]
+    ) -> None:
+        """Refuse a draft whose metadata or files changed since ``found`` and ``remote`` (#958)."""
+        again = self._deposition(draft.deposit_id)
+        self._editable(again)
+        if again.get("metadata") != found.get("metadata") or self._remote(draft.deposit_id) != dict(
+            remote
+        ):
+            raise DepositError(
+                f"Deposit {draft.deposit_id} changed while Tether checked it: its metadata or "
+                "its files are not the ones that were read. It is not published. Check the "
+                "draft again, then publish it."
+            )
+
+    def check_publication(
+        self,
+        deposit_id: int,
+        package: str | os.PathLike[str],
+        *,
+        cancel: CancelToken | None = None,
+    ) -> Reconciliation:
+        """Compare the files of the record ``deposit_id`` with the files of ``package`` (#958).
+
+        A read, as [`reconcile`][tether.deposit.zenodo.ZenodoClient.reconcile] is for a
+        draft, that also reads a published record. The record holds the package when the
+        result is whole: its ``manifest.json`` and each other file have the size and the MD5
+        of the file of the package, and it holds no other file. Nothing changes.
+
+        Raises
+        ------
+        DepositError
+            If a file of the package is not the one its manifest gives, or Zenodo refuses
+            the request.
+        """
+        files = _package_files(Path(package))
+        return self._compare(int(deposit_id), files, cancel)[0]
 
     def read_publication(self, deposit_id: int, manifest_sha256: str = "") -> Publication:
         """Read the record ``deposit_id`` and return it if Zenodo shows it as published.
@@ -793,6 +923,7 @@ class ZenodoClient:
                 f"state {found.get('state')!r}. Read it again later; nothing was deleted."
             )
         metadata = found.get("metadata") or {}
+        creators = metadata.get("creators") or ()
         return Publication(
             site=self.site,
             deposit_id=int(deposit_id),
@@ -803,6 +934,40 @@ class ZenodoClient:
             version=str(metadata.get("version") or ""),
             manifest_sha256=manifest_sha256,
             checked_utc=datetime.now(UTC).isoformat(),
+            title=str(metadata.get("title") or ""),
+            creators=tuple(str(c.get("name") or "") for c in creators if isinstance(c, dict)),
+            publication_date=str(metadata.get("publication_date") or ""),
+        )
+
+    def read_draft(self, deposit_id: int, package: str | os.PathLike[str]) -> Draft:
+        """Return the draft ``deposit_id`` of ``package`` with no change to it (#958).
+
+        As [`open_draft`][tether.deposit.zenodo.ZenodoClient.open_draft], but a draft with
+        no ``manifest.json`` is refused too, since this read sends nothing.
+
+        Raises
+        ------
+        DepositError
+            If the deposit is published, or if its ``manifest.json`` is missing or is not the
+            one of ``package``.
+        """
+        return self._draft(deposit_id, package, bind=False)
+
+    def read_deposit(self, deposit_id: int) -> RemoteDeposit:
+        """Read the deposit ``deposit_id``: its state, its metadata and its files (#958).
+
+        A read of a draft or of a published record. Nothing changes.
+        """
+        found = self._deposition(deposit_id)
+        files = self._remote(deposit_id)
+        metadata = found.get("metadata")
+        return RemoteDeposit(
+            site=self.site,
+            deposit_id=int(deposit_id),
+            state=str(found.get("state") or ""),
+            submitted=found.get("submitted") is True,
+            metadata=dict(metadata) if isinstance(metadata, dict) else {},
+            files=tuple(files.values()),
         )
 
 
