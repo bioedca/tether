@@ -150,12 +150,16 @@ class PackagePlan:
     """The files of a package and the reasons it cannot be written yet ([`plan_package`][]).
 
     ``missing_sources`` holds one [`MissingSource`][] for each source in ``missing``.
+    ``duplicates`` holds each other file whose entry in the package is a file of ``files``:
+    two sources with one recorded checksum and one name enter the package once, and the
+    check of [`tether.project.package_check`][] reads each of them all the same (#958).
     """
 
     files: tuple[PlannedFile, ...]
     missing: tuple[str, ...] = ()
     unverified: tuple[str, ...] = ()
     missing_sources: tuple[MissingSource, ...] = ()
+    duplicates: tuple[PlannedFile, ...] = ()
 
     @property
     def complete(self) -> bool:
@@ -298,9 +302,13 @@ def plan_package(
     unverified: list[str] = []
     missing_sources: list[MissingSource] = []
     found_at = {key: Path(value).absolute() for key, value in (located or {}).items()}
+    duplicates: list[PlannedFile] = []
 
     def add(planned: PlannedFile) -> None:
         held = files.get(planned.path)
+        if held is not None and held.source != planned.source:
+            # One entry stands for both files; the check reads the other one too (#958).
+            duplicates.append(held)
         both = planned.links if held is None else (*held.links, *planned.links)
         links = tuple({_link_key(link): link for link in both}.values())
         files[planned.path] = PlannedFile(
@@ -370,6 +378,7 @@ def plan_package(
         tuple(missing),
         tuple(dict.fromkeys(unverified)),
         tuple(missing_sources),
+        tuple(duplicates),
     )
 
 
@@ -578,6 +587,7 @@ def verify_package(
     package: str | os.PathLike[str],
     *,
     cancel: CancelToken | None = None,
+    data: bytes | None = None,
 ) -> tuple[str, ...]:
     """Check each file and each link of the package folder ``package``; return the problems.
 
@@ -592,6 +602,8 @@ def verify_package(
     this map file. An empty result means the package is whole. A read: nothing is written.
 
     ``cancel`` is asked between blocks of each read, the frame files of a ``.vsi`` included.
+    ``data`` is the bytes of ``manifest.json`` when the caller has read them already, as for
+    [`read_manifest`][]: the check is then the check of the manifest of those bytes (#958).
 
     Raises
     ------
@@ -606,7 +618,7 @@ def verify_package(
             cancel.raise_if_cancelled()
 
     package = Path(package)
-    manifest = read_manifest(package)
+    manifest = read_manifest(package, data=data)
     problems: list[str] = []
     root = package.resolve()
 

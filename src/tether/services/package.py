@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import dataclasses
 import hashlib
+import json
 from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar
 
@@ -51,6 +52,8 @@ PACKAGE_VERIFY = "package verify"
 
 #: What reading a project or a map file can raise; ``PackageError`` is a ``ValueError``.
 _READ_ERRORS = (OSError, KeyError, ValueError)
+#: The largest file that can be an earlier report: a report holds no data, only names.
+_REPORT_MAX = 16 << 20
 
 
 @dataclasses.dataclass(frozen=True, kw_only=True)
@@ -191,11 +194,38 @@ def run_create(request: PackageCreateRequest) -> PackageCreateResult:
     )
 
 
+def _refuse_report_over(report: Path) -> None:
+    """Refuse a report path that is a file other than an earlier report of the check (#958).
+
+    The report goes to a new file or over an earlier report. Any other file, a project,
+    source or map file of the check under any of its names included, is never replaced.
+    """
+    from tether.project.package_check import REPORT_FORMAT  # noqa: PLC0415
+
+    if not report.exists():
+        return
+    try:
+        earlier = (
+            report.is_file()
+            and report.stat().st_size <= _REPORT_MAX
+            and json.loads(report.read_bytes()).get("format") == REPORT_FORMAT
+        )
+    except (OSError, ValueError, AttributeError):
+        earlier = False
+    if not earlier:
+        raise RequestRefused(
+            f"{report} exists and is not a report of tether package check; the report is "
+            "written to a new file or over an earlier report"
+        )
+
+
 def run_check(request: PackageCheckRequest) -> PackageCheckResult:
     """Check the package of the projects and write the JSON report when one is asked for."""
     from tether.project.package import PackageError  # noqa: PLC0415
     from tether.project.package_check import check_package  # noqa: PLC0415
 
+    if request.report is not None:
+        _refuse_report_over(Path(request.report))
     try:
         check = check_package(request.projects, map_files=request.map_files)
     except PackageError as exc:
@@ -205,6 +235,7 @@ def run_check(request: PackageCheckRequest) -> PackageCheckResult:
     report = None
     if request.report is not None:
         report = Path(request.report)
+        _refuse_report_over(report)  # again: the check can take a long time
         try:
             check.write_report(report)
         except OSError as exc:
@@ -218,10 +249,19 @@ def run_verify(request: PackageVerifyRequest) -> PackageVerifyResult:
 
     package = Path(request.package)
     try:
-        problems = verify_package(package)
-        digest = _sha256(package / MANIFEST_NAME)
+        # One read of the manifest: the check and the digest are of the same bytes (#958).
+        data = (package / MANIFEST_NAME).read_bytes()
+    except FileNotFoundError as exc:
+        raise RequestRefused(
+            f"{package} is not a package that this Tether reads: it has no {MANIFEST_NAME}"
+        ) from exc
+    except OSError as exc:
+        raise CommandFailed(f"the package {package} could not be read: {exc}") from exc
+    try:
+        problems = verify_package(package, data=data)
     except PackageError as exc:
         raise RequestRefused(f"{package} is not a package that this Tether reads: {exc}") from exc
     except OSError as exc:
         raise CommandFailed(f"the package {package} could not be read: {exc}") from exc
+    digest = hashlib.sha256(data).hexdigest()
     return PackageVerifyResult(package=package, manifest_sha256=digest, problems=problems)

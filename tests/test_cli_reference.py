@@ -91,7 +91,7 @@ _EXPECTED_OPTION_COUNTS = {
     "deposit draft": 3,
     "deposit upload": 2,
     "deposit reconcile": 3,
-    "deposit status": 3,
+    "deposit status": 4,
     "deposit publish": 1,
 }
 

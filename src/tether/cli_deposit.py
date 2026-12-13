@@ -543,13 +543,20 @@ def add_deposit_status_parser(subparsers: argparse._SubParsersAction, summary: s
         "status",
         summary,
         "Print each deposit of the project on the site. A draft is read on Zenodo; when "
-        "Zenodo shows it as published, the project stores the publication. Exit codes: 0 "
-        "read, 1 a deposit could not be read or its publication could not be stored, 2 "
-        "refused.",
+        "Zenodo shows it as published and --package gives its package, the files of the "
+        "record are checked against the package and the project stores the publication. "
+        "Exit codes: 0 read, 1 a deposit could not be read or its publication could not be "
+        "checked or stored, 2 refused.",
         package=False,
     )
     status.add_argument(
         "--deposit-id", type=_positive, metavar="ID", help="print only this deposit"
+    )
+    status.add_argument(
+        "--package",
+        metavar="PACKAGE",
+        help="the package folder of a draft that Zenodo shows as published: its files are "
+        "checked against the record before the publication is stored",
     )
     status.add_argument("--sandbox", action="store_true", help=_SANDBOX_HELP)
     status.add_argument("--json", action="store_true", help="print the result as JSON")
@@ -558,7 +565,10 @@ def add_deposit_status_parser(subparsers: argparse._SubParsersAction, summary: s
 def deposit_status_request(args: argparse.Namespace) -> DepositStatusRequest:
     """Build the ``deposit status`` request from the parsed arguments."""
     return DepositStatusRequest(
-        project=args.project, deposit_id=args.deposit_id, sandbox=args.sandbox
+        project=args.project,
+        deposit_id=args.deposit_id,
+        package=args.package,
+        sandbox=args.sandbox,
     )
 
 

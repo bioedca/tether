@@ -90,6 +90,25 @@ def test_the_check_lists_each_missing_source_and_each_wrong_checksum(tmp_path) -
     assert relink.sha256 == _sha(_MOVIE)
 
 
+def test_an_intact_copy_never_hides_a_changed_one(tmp_path) -> None:
+    """Two sources with one recorded checksum and one name share an entry; each is read."""
+    changed = bytearray(_MOVIE)
+    changed[0] ^= 1  # the same size, another SHA-256
+    bad = _project(tmp_path / "bad", name="bad.tether", movie=bytes(changed), sha=_sha(_MOVIE))
+    good = _project(tmp_path / "good", name="good.tether")
+    for order in ([bad.path, good.path], [good.path, bad.path]):
+        check = C.check_package(order)
+        assert not check.sources_ok and not check.ready, order
+        (wrong,) = check.wrong_checksum
+        assert "bad.tether" in wrong and "another checksum" in wrong
+    seen: list[tuple[int, int]] = []
+    whole = C.check_package(
+        [good.path, _project(tmp_path / "copy", name="copy.tether").path],
+        progress=lambda d, t: seen.append((d, t)),
+    )
+    assert whole.ready and seen[-1] == (2 * len(_MOVIE), 2 * len(_MOVIE))
+
+
 def test_a_missing_source_is_found_again_with_the_relink_step(tmp_path, monkeypatch) -> None:
     from tether.services import movie_locations
 

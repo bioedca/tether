@@ -213,7 +213,7 @@ def test_status_stores_a_publication_that_zenodo_shows(
     _with_draft(project, package)
     site = _Site(monkeypatch, package, "cli-status-published")
 
-    assert main(["deposit", "status", str(project), "--sandbox"]) == 0
+    assert main(["deposit", "status", str(project), "--sandbox", "--package", str(package)]) == 0
     out = capsys.readouterr().out
     assert out.startswith("Site: sandbox")
     assert f"Deposit {_DEPOSIT}: published (stored now): 10.5072/zenodo.{_DEPOSIT}" in out

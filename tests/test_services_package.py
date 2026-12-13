@@ -85,8 +85,60 @@ def test_check_writes_its_report_and_names_a_wrong_checksum(tmp_path: Path) -> N
         )
 
 
+def test_the_report_never_replaces_a_file_that_is_not_an_earlier_report(tmp_path: Path) -> None:
+    """A report path that names a project, a source or any other file is refused (#958)."""
+    project = _project(tmp_path / "work")
+    movie = tmp_path / "work" / "movie.tif"
+    note = tmp_path / "note.json"
+    note.write_text('{"format": "something else"}', encoding="utf-8")
+    for target in (project.path, movie, note, tmp_path / "work"):
+        before = target.read_bytes() if target.is_file() else None
+        with pytest.raises(RequestRefused, match="is not a report of tether package check"):
+            service.run_check(
+                PackageCheckRequest(projects=(str(project.path),), report=str(target))
+            )
+        if before is not None:
+            assert target.read_bytes() == before
+    report = tmp_path / "report.json"
+    request = PackageCheckRequest(projects=(str(project.path),), report=str(report))
+    service.run_check(request)
+    first = report.read_bytes()
+    assert service.run_check(request).report == report  # an earlier report is written again
+    assert json.loads(first)["format"] == json.loads(report.read_bytes())["format"]
+
+
+def test_the_digest_of_verify_is_of_the_manifest_that_it_checks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The manifest is read once: its check and its SHA-256 are of the same bytes (#958)."""
+    project = _project(tmp_path / "work")
+    out = tmp_path / "pkg"
+    created = service.run_create(
+        PackageCreateRequest(projects=(str(project.path),), output=str(out))
+    )
+    seen: list[bytes | None] = []
+    real = package_module.verify_package
+
+    def spy(package: object, **kwargs: object) -> tuple[str, ...]:
+        seen.append(kwargs.get("data"))  # type: ignore[arg-type]
+        (out / "manifest.json").write_text("{}", encoding="utf-8")  # a change after the read
+        return real(package, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(package_module, "verify_package", spy)
+    result = service.run_verify(PackageVerifyRequest(package=str(out)))
+    assert result.problems == () and result.manifest_sha256 == created.manifest_sha256
+    assert seen and seen[0] is not None
+
+
 def test_verify_refuses_a_folder_that_is_not_a_package(tmp_path: Path) -> None:
+    with pytest.raises(RequestRefused, match="it has no manifest.json"):
+        service.run_verify(PackageVerifyRequest(package=str(tmp_path)))
+    (tmp_path / "manifest.json").write_text("not a manifest", encoding="utf-8")
     with pytest.raises(RequestRefused, match="is not a package that this Tether reads"):
+        service.run_verify(PackageVerifyRequest(package=str(tmp_path)))
+    (tmp_path / "manifest.json").unlink()
+    (tmp_path / "manifest.json").mkdir()  # a folder in place of the file cannot be read
+    with pytest.raises(CommandFailed, match="could not be read"):
         service.run_verify(PackageVerifyRequest(package=str(tmp_path)))
 
 
@@ -143,6 +195,7 @@ def test_a_package_that_cannot_be_read_fails(
     def unreadable(*args: object, **kwargs: object) -> None:
         raise OSError("the disk is gone")
 
+    (tmp_path / "manifest.json").write_text("{}", encoding="utf-8")
     monkeypatch.setattr(package_module, "verify_package", unreadable)
     with pytest.raises(CommandFailed, match="could not be read: the disk is gone"):
         service.run_verify(PackageVerifyRequest(package=str(tmp_path)))

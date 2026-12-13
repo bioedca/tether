@@ -112,6 +112,35 @@ def test_one_movie_of_two_projects_is_one_entry_with_two_links(tmp_path) -> None
     assert P.verify_package(out) == ()
 
 
+def test_a_movie_of_two_projects_from_two_files_is_named_as_a_duplicate(tmp_path) -> None:
+    """One entry stands for two copies; the plan names the other copy, so a check reads it."""
+    first = _project(tmp_path / "a", name="one.tether")
+    second = _project(tmp_path / "b", name="two.tether")
+    plan = P.plan_package([first.path, second.path])
+    (movie,) = [f for f in plan.files if f.kind == "movie"]
+    (other,) = plan.duplicates
+    assert {movie.source, other.source} == {
+        (tmp_path / "a" / "movie.tif").absolute(),
+        (tmp_path / "b" / "movie.tif").absolute(),
+    }
+    assert other.path == movie.path
+    assert P.plan_package([first.path]).duplicates == ()
+
+
+def test_verify_checks_the_manifest_of_the_bytes_given(tmp_path) -> None:
+    """``data`` is the manifest that is checked, whatever the file on disk holds now (#958)."""
+    project = _project(tmp_path / "work")
+    out, manifest = _write(tmp_path, [project.path])
+    data = (out / P.MANIFEST_NAME).read_bytes()
+    (movie,) = [e for e in manifest.entries if e.kind == "movie"]
+    other = data.replace(movie.sha256.encode(), b"f" * 64)
+    assert P.verify_package(out, data=data) == ()
+    assert any(
+        f"{movie.path} has another size or checksum" in p for p in P.verify_package(out, data=other)
+    )
+    assert P.verify_package(out) == ()  # the file on disk is not changed
+
+
 def test_a_missing_movie_or_an_unknown_checksum_writes_nothing(tmp_path) -> None:
     gone = _project(tmp_path / "gone")
     (tmp_path / "gone" / "movie.tif").unlink()

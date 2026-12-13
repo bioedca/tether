@@ -95,24 +95,46 @@ class _Client:
         missing = ("a.tif",) if self.how.get("not_whole") else ()
         return Reconciliation(deposit_id, ("manifest.json",), (), missing, ())
 
-    def upload(self, draft: Draft, package: Path, *, progress: Any = None) -> Reconciliation:
+    def upload(
+        self, draft: Draft, package: Path, *, cancel: Any = None, progress: Any = None
+    ) -> Reconciliation:
         self.calls.append(f"upload {draft.deposit_id} locked={self._locked()}")
         if "upload_error" in self.how:
             raise self.how["upload_error"]
-        if progress is not None:
-            progress(1, 2)
-            progress(2, 2)
+        for sent in (1, 2):  # the client asks the token between the blocks it reads and sends
+            cancel.raise_if_cancelled()
+            if progress is not None:
+                progress(sent, 2)
         return self._state(draft.deposit_id)
 
     def reconcile(self, draft: Draft, package: Path) -> Reconciliation:
         self.calls.append(f"reconcile {draft.deposit_id} locked={self._locked()}")
         return self._state(draft.deposit_id)
 
-    def publish(self, deposit_id: int, package: Path) -> Publication:
+    def publish(
+        self,
+        deposit_id: int,
+        package: Path,
+        *,
+        manifest_sha256: str | None = None,
+        cancel: Any = None,
+        confirm: Any = None,
+    ) -> Publication:
+        assert manifest_sha256 == _sha(Path(package))  # the manifest that the service checked
+        cancel.raise_if_cancelled()  # the check of the files
+        if "before_request" in self.how:
+            self.how["before_request"]()
+        confirm()
         self.calls.append(f"publish {deposit_id} locked={self._locked()}")
         if "publish_error" in self.how:
             raise self.how["publish_error"]
         return self.read_publication(deposit_id, _sha(Path(package)))
+
+    def check_publication(self, deposit_id: int, package: Path) -> Reconciliation:
+        self.calls.append(f"check_publication {deposit_id} locked={self._locked()}")
+        if "check_error" in self.how:
+            raise self.how["check_error"]
+        return self._state(deposit_id)
 
     def read_publication(self, deposit_id: int, manifest_sha256: str = "") -> Publication:
         return Publication(
@@ -223,7 +245,7 @@ def test_upload_holds_the_lock_and_refreshes_it(setup, monkeypatch) -> None:
         f"open {_ID} locked=True",
         f"upload {_ID} locked=True",
     ]
-    assert seen == [(1, 2), (2, 2)] and len(refreshed) == 2
+    assert seen == [(1, 2), (2, 2)] and len(refreshed) == 2  # one for each block asked
     assert lock.read_lock(project) is None
 
 
@@ -282,7 +304,8 @@ def test_a_publication_that_is_not_confirmed_is_never_sent_again(setup) -> None:
     with pytest.raises(CommandFailed) as caught:
         service.publish(str(project), str(package), _ID, sandbox=True)
     text = str(caught.value)
-    assert f"tether deposit status {project} --deposit-id {_ID} --sandbox later" in text
+    later = f"tether deposit status {project} --package {package} --deposit-id {_ID} --sandbox"
+    assert f"{later} later" in text
     assert "Do not publish it again before that" in text
     assert read_deposits(project)[0].is_draft
     how["publish_error"] = DepositError("Deposit 77 is not published: it is not complete.")
@@ -465,8 +488,82 @@ def test_status_names_a_publication_it_cannot_store(setup) -> None:
     project, package, clients, how = setup
     _with_draft(project, package)
     how.update(published=True, date="")  # a record with no publication date cannot be stored
-    result = service.run_status(service.DepositStatusRequest(project=str(project), sandbox=True))
+    request = service.DepositStatusRequest(project=str(project), package=str(package), sandbox=True)
+    result = service.run_status(request)
     (state,) = result.deposits
     assert state.error.startswith("Zenodo shows the deposit as published, but it was not stored")
     assert not state.stored and read_deposits(project)[0].is_draft
     assert result.problem() == "1 deposit(s) could not be read or stored"
+
+
+def test_a_publication_stops_when_another_writer_takes_the_lock(setup, monkeypatch) -> None:
+    """The lock is checked just before the publish request: a stolen lock sends nothing."""
+    project, package, clients, how = setup
+    _with_draft(project, package)
+    other = lock.LockIdentity(host="another-computer", user="someone", pid=1)
+
+    def steal() -> None:  # another writer takes the lock while the files are checked
+        lock.steal_lock(project, identity=other)
+
+    how["before_request"] = steal
+    try:
+        with pytest.raises(CommandFailed, match="nothing was published: the lock of"):
+            service.publish(str(project), str(package), _ID, sandbox=True)
+    finally:
+        lock.steal_lock(project, identity=lock.local_identity())
+        lock.release(project, lock.read_lock(project))
+    assert clients[0].calls == []  # no publish request
+    assert read_deposits(project)[0].is_draft
+
+
+def test_a_publication_refreshes_the_lock_while_the_files_are_checked(setup, monkeypatch) -> None:
+    project, package, clients, how = setup
+    _with_draft(project, package)
+    refreshed: list[int] = []
+    real = CoreProject.refresh_lock
+
+    def count(self: CoreProject) -> Any:
+        refreshed.append(1)
+        return real(self)
+
+    monkeypatch.setattr(CoreProject, "refresh_lock", count)
+    monkeypatch.setattr(service, "_REFRESH_S", 0.0)
+    service.publish(str(project), str(package), _ID, sandbox=True)
+    assert len(refreshed) == 1 and clients[0].calls == [f"publish {_ID} locked=True"]
+
+
+def test_status_stores_a_publication_only_with_its_package(setup, tmp_path) -> None:
+    project, package, clients, how = setup
+    _with_draft(project, package)
+    how["published"] = True
+    alone = service.run_status(service.DepositStatusRequest(project=str(project), sandbox=True))
+    (state,) = alone.deposits
+    assert "give the package of the deposit with --package" in state.error
+    assert not state.stored and read_deposits(project)[0].is_draft
+    other = _package(tmp_path / "other")
+    manifest = other / "manifest.json"  # another manifest: another package
+    manifest.write_text(manifest.read_text().replace("05:00:00", "06:00:00"), newline="\n")
+    wrong = service.run_status(
+        service.DepositStatusRequest(project=str(project), package=str(other), sandbox=True)
+    )
+    assert "is not the package that the project records for it" in wrong.deposits[0].error
+    how["not_whole"] = True
+    changed = service.run_status(
+        service.DepositStatusRequest(project=str(project), package=str(package), sandbox=True)
+    )
+    assert "the record does not hold the files of" in changed.deposits[0].error
+    assert "0 not complete, 1 missing" in changed.deposits[0].error
+    assert read_deposits(project)[0].is_draft
+    how["not_whole"] = False
+    how["check_error"] = DepositError("Zenodo refused GET: 503")
+    unread = service.run_status(
+        service.DepositStatusRequest(project=str(project), package=str(package), sandbox=True)
+    )
+    assert unread.deposits[0].error.endswith("not stored: Zenodo refused GET: 503")
+    assert read_deposits(project)[0].is_draft
+    del how["check_error"]
+    stored = service.run_status(
+        service.DepositStatusRequest(project=str(project), package=str(package), sandbox=True)
+    )
+    assert stored.deposits[0].stored and stored.deposits[0].record.state == "published"
+    assert clients[-1].calls == [f"read_deposit {_ID}", f"check_publication {_ID} locked=False"]

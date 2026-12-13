@@ -3568,18 +3568,24 @@ tether deposit reconcile [-h] [--deposit-id ID] [--sandbox] [--json] project pac
 ## `tether deposit status`
 
 Print each deposit of the project on the site. A published row needs no request, because a
-published record never changes. Tether reads each draft on Zenodo. When Zenodo shows a draft as
-published, Tether stores the publication in the project. This is how the project gets a
+published record never changes. Tether reads each draft on Zenodo. This is how the project gets a
 publication whose answer was lost.
 
+When Zenodo shows a draft as published, give its package with `--package`. Tether then compares
+each file of the record with the file of the package, by size and MD5, as `tether deposit
+reconcile` does for a draft. It stores the publication only when the record holds the package and
+no other file. Without the package, Tether stores nothing, because the draft could have changed on
+the Zenodo website before it was published.
+
 ```text
-tether deposit status [-h] [--deposit-id ID] [--sandbox] [--json] project
+tether deposit status [-h] [--deposit-id ID] [--package PACKAGE] [--sandbox] [--json] project
 ```
 
 | Argument | Default | Meaning |
 |---|---|---|
 | `project` | required | The `.tether` project. |
 | `--deposit-id ID` | none | Print only this deposit. |
+| `--package PACKAGE` | none | The package folder of a draft that Zenodo shows as published. |
 | `--sandbox` | off | Read the deposits of the sandbox site. |
 | `--json` | off | Print one JSON object: the site, and for each deposit its row, what Zenodo shows and any error. |
 
@@ -3589,8 +3595,8 @@ deposit state of the project.
 **Exit codes:**
 
 - `0`: Tether read each deposit.
-- `1`: a deposit could not be read, or its publication could not be stored. Tether still reads
-  the other deposits.
+- `1`: a deposit could not be read, or its publication could not be checked or stored. Tether
+  still reads the other deposits.
 - `2`: bad command-line arguments, a missing token, or a deposit id that the project does not
   hold.
 
@@ -3600,7 +3606,10 @@ Publish a draft of the project. **A publication cannot be undone.** No recipe ca
 form.
 
 The deposit id is the confirmation. The project must hold it as a draft on the site, bound to
-the package. The draft must hold each file of the package complete, and no other file. Then
+the package. The draft must hold each file of the package complete, and no other file.
+
+Just before the request, Tether reads the draft again. A draft whose metadata or files changed during
+the check is not published, and neither is one whose project lock another writer took. Then
 Tether sends one publish request and reads the record again. It stores the record in the
 project with its DOI and its citation data.
 
@@ -3617,7 +3626,7 @@ tether deposit publish [-h] [--sandbox] project package deposit_id
 
 Tether never sends the publish request again by itself. If the answer is lost, Tether reads the
 record again a few times. If Zenodo does not show it as published, the form exits `1`. Then run
-`tether deposit status` later, and do not publish again before that.
+`tether deposit status` with `--package` later, and do not publish again before that.
 
 **Exit codes:**
 
