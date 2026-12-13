@@ -283,6 +283,11 @@ jobs:
           TETHER_COVERAGE_BASE_REF: ${{ runner.os == 'Linux' && 'origin/main' || '' }}
           # The same fetched main holds the docstring allowlist that may not grow (#611).
           TETHER_DOCSTRING_BASE_REF: ${{ runner.os == 'Linux' && 'origin/main' || '' }}
+          # After pytest has written its report and its summary, the interpreter's teardown of
+          # the session's heap took 6.5 minutes on macOS and 1.5 on Windows (#1997). This ends
+          # the process with pytest's exit status at that point (tests/conftest.py). Not on
+          # Linux, where coverage saves its data at exit.
+          TETHER_PYTEST_FAST_EXIT: ${{ runner.os != 'Linux' && '1' || '' }}
         run: |
           if [ "${RUNNER_OS}" = "Linux" ]; then
             xvfb-run -a coverage run -m pytest -v -m "not large and not sidecar and not deep and not bioformats and not workstation and not reference_download" --junitxml="$RUNNER_TEMP/pytest-junit.xml"
