@@ -6,9 +6,10 @@ A curator marks a molecule or a condition with free tags such as ``revisit``,
 ``figure 2 candidate`` or ``odd baseline``. [`TagPanel`][] shows the tags of the shown
 molecule (or of the selected condition) and edits them:
 
-- each tag is a button; a click removes the tag;
-- a text field adds a tag on ``Enter``, and completes from the tags the project already
-  uses ([`TagPanel.set_completions`][]);
+- each tag is a button next to the row's label; a click removes the tag;
+- a text field, wide enough for a tag of [`TAG_FIELD_CHARS`][] characters, adds a tag on
+  ``Enter``, and completes from the tags the project already uses
+  ([`TagPanel.set_completions`][]);
 - the two tags the pipeline writes ([`pipeline_tags`][tether.services.curation.pipeline_tags])
   are shown, but their buttons are off: a curator cannot remove them.
 
@@ -40,7 +41,9 @@ __all__ = [
     "NOTHING_SHOWN_TEXT",
     "NO_TAGS_TEXT",
     "PIPELINE_TAG_TIP",
+    "TAG_FIELD_CHARS",
     "TagPanel",
+    "fit_text",
     "keep_enter",
 ]
 
@@ -55,6 +58,26 @@ PIPELINE_TAG_TIP = "Written by the pipeline: it records how the molecule was mad
 
 #: Why the controls are off when the owner gives no reason of its own.
 _NOT_WRITABLE_TEXT = "Not available: the project cannot be written now."
+
+#: How many characters the tag field shows whole (#1965): a tag such as
+#: ``low-confidence-registration`` fits with room to spare.
+TAG_FIELD_CHARS = 30
+
+
+def fit_text(field: QtWidgets.QLineEdit, *texts: str) -> int:
+    """Make ``field`` at least wide enough to show each of ``texts`` whole (#1965).
+
+    A ``QLineEdit`` in a row with a stretch is squeezed to a few characters, which cuts its
+    placeholder at the edge. The width is measured in the field's own font: the text's
+    advance plus the frame and margins the field adds around its text, which is what Qt's
+    ``sizeHint`` adds to its 17 ``x`` characters, plus one pixel for the cursor after the
+    last character. Return the minimum width set.
+    """
+    metrics = field.fontMetrics()
+    chrome = field.sizeHint().width() - 17 * metrics.horizontalAdvance("x")
+    width = max(metrics.horizontalAdvance(text) for text in texts) + chrome + 1
+    field.setMinimumWidth(width)
+    return width
 
 
 def keep_enter(field: QtWidgets.QLineEdit) -> Any:
@@ -115,6 +138,9 @@ class TagPanel:
         self._empty = QtWidgets.QLabel(NO_TAGS_TEXT)
         self._empty.setAccessibleName("No tags")
         self._chip_row.addWidget(self._empty)
+        # The tags keep their own width and sit next to the label (#1965); the stretch
+        # after them takes the rest of the row.
+        self._chip_row.addStretch(1)
         self._field = QtWidgets.QLineEdit()
         self._field.setAccessibleName("Add a tag")
         self._field.setPlaceholderText("Add a tag (Enter)")
@@ -126,6 +152,7 @@ class TagPanel:
         self._completer = QtWidgets.QCompleter(self._model, self._field)
         self._completer.setCaseSensitivity(QtCore.Qt.CaseSensitivity.CaseInsensitive)
         self._field.setCompleter(self._completer)
+        fit_text(self._field, "x" * TAG_FIELD_CHARS, self._field.placeholderText())
         self._field.returnPressed.connect(self._add)
         self._enter_guard = keep_enter(self._field)
         self._title.setBuddy(self._field)
@@ -254,7 +281,7 @@ class TagPanel:
             # In a dialog, Enter in the field must never press a tag button and remove it.
             button.setAutoDefault(False)
             button.clicked.connect(lambda _checked=False, t=tag: self._remove(t))
-            self._chip_row.addWidget(button)
+            self._chip_row.insertWidget(self._chip_row.count() - 1, button)
             self._buttons[tag] = button
         self._empty.setVisible(self._tags is not None and not self._tags)
         self._sync_enabled()
