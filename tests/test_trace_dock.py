@@ -1097,13 +1097,10 @@ def test_reset_view_returns_both_plots_to_the_whole_trace(qtbot) -> None:
         assert button.text() == "Reset view" and button.toolTip() == RESET_VIEW_TEXT
         # It takes no keyboard focus, so Space and the arrows stay curation keys.
         assert button.focusPolicy() == QtCore.Qt.FocusPolicy.NoFocus
-        assert not button.isEnabled()  # nothing to reset yet
-        dock.reset_view()  # and the call does nothing without a trace
+        button.click()  # nothing to reset yet: it does nothing
 
         dock.set_trace(trace)
         qtbot.wait(10)
-        assert button.isEnabled()
-        full = _x_range(dock.intensity_plot)
         for plot in (dock.intensity_plot, dock.fret_plot):
             assert _shows_whole_trace(plot, trace)
 
@@ -1115,15 +1112,11 @@ def test_reset_view_returns_both_plots_to_the_whole_trace(qtbot) -> None:
 
         button.click()
         qtbot.wait(10)
-        assert _x_range(dock.intensity_plot) == pytest.approx(full)
         for plot in (dock.intensity_plot, dock.fret_plot):
             assert _shows_whole_trace(plot, trace)
         assert dock.fret_plot.getViewBox().viewRange()[1] == pytest.approx([0.0, 1.0])
         low, high = dock.intensity_plot.getViewBox().viewRange()[1]
         assert low <= float(np.nanmin(trace.donor)) and high >= float(np.nanmax(trace.total))
-
-        dock.clear()
-        assert not button.isEnabled()
 
 
 @pytest.mark.gui

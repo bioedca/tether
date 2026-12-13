@@ -647,7 +647,6 @@ class TraceDock:
         self._reset_view_button.setObjectName("trace-reset-view")
         self._reset_view_button.setFocusPolicy(QtCore.Qt.FocusPolicy.NoFocus)
         self._reset_view_button.setToolTip(RESET_VIEW_TEXT)
-        self._reset_view_button.setEnabled(False)  # until a trace shows
         self._reset_view_button.clicked.connect(self.reset_view)
         toggles.addWidget(self._reset_view_button)
         vbox.addLayout(toggles)
@@ -959,7 +958,7 @@ class TraceDock:
 
     @property
     def reset_view_button(self) -> QtWidgets.QPushButton:
-        """The **Reset view** button (#1957); enabled while a trace shows."""
+        """The **Reset view** button (#1957); without a trace it does nothing."""
         return self._reset_view_button
 
     @property
@@ -1276,7 +1275,6 @@ class TraceDock:
         last = trace.n_frames - 1
         self._cursor_frame = 0 if self._cursor_frame is None else min(self._cursor_frame, last)
         self._render()
-        self._reset_view_button.setEnabled(True)
         if not self._keep_zoom:
             self.reset_view()
 
@@ -1513,7 +1511,6 @@ class TraceDock:
         self._set_crosscorr_axis_label()
         self._render_efficiency()
         self._remove_bars()
-        self._reset_view_button.setEnabled(False)
 
     def set_idealization(self, idealized: np.ndarray) -> None:
         """Draw the idealized FRET **step overlay** over the FRET panel (§7.4).
