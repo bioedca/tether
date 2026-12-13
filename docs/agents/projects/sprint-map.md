@@ -19,7 +19,10 @@ done, and its three follow-ups joined A3 and B3. Changed on 2026-12-12 on the ma
 a chat session (#1900): lane C, for CI and test speed, runs as a third lane beside lanes A and B,
 with sprints C1 and C2 and the hot spot H4. Changed on 2026-12-12 on the maintainer's word in a
 chat session (#1981): lane D, for GUI usability, runs as a fourth lane, with Sprint D1, and
-lanes A and D share the hot spot H1 file by file. Fences are checked file by file, so a row is a
+lanes A and D share the hot spot H1 file by file. Changed on 2026-12-12 on the maintainer's
+answer to the desk card `a3-place-followups` (#2002): A3 was marked done, #1763 was recorded in A3
+as the maintainer moved it there from B3 on 2026-12-10, and A3's 18 follow-ups joined A4, A5 and
+C2. Fences are checked file by file, so a row is a
 starting point: each wave's coordinators propose the final charters, and A3, A5 and B4 may each
 split once.
 
@@ -46,9 +49,9 @@ exception: lanes A and D share it file by file.
 | 0 | **S0 Projects kit** (solo), done when #1676 closes | — | — | — |
 | 1 | **A1 GUI ready fixes and service routing**, done on 2026-12-06 when charter #1702 closed, all 11 of its issues merged: #1504 first, then #1656 #1463 #1505 #1668 #1669 #1670. Also the Sprint 0 follow-ups, in agent-layer and CI files that no other sprint touches: #1694 first, then #1695 (merged on 2026-12-04) #1697 #1688 #1686 | **B1 Import and geometry** (held H2), done on 2026-12-06 when charter #1703 closed, all six of its issues merged: #1662 #1619 #1609 #1436 #1671 #1667. Not in its charter: #1417, which closed on 2026-12-05 before it, and #1501 #1502 and the umbrella #914, which now have their own places below | — | — |
 | 2 | **A2 Corrections in the app** (held H2 for #1496's CLI route), done on 2026-12-10 when charter #1739 closed, all 47 of its issues merged: #361 #362 #364 #365 #930 #931 #933 #926 #929 #1496 #604 #619 (sign-off). Also the wave 1 follow-ups that need H2: #1704 #1730 #1727, then #1729 after #1730. Also the 31 follow-ups the charter added in versions 3 to 10: #1755 #1757 #1758 #1761 #1765 #1768 #1769 #1770 #1771 #1772 #1773 #1774 #1775 #1776 #1777 #1778 #1784 #1785 #1786 #1787 #1788 #1791 #1795 #1796 #1803 #1804 #1809 #1820 #1822 #1828 #1840. Not in its charter: #1800, the Greptile budget variables, merged under its own desk cards, and #1807, closed as won't-fix on the desk | **B2 Docs site build** (held H3), done on 2026-12-09 when charter #1740 closed, all ten of its issues merged: #1545 #1546 #1547 #1548 #186 #1561. Also the wave 1 follow-ups in files that no other sprint of the wave touches: #1720 #1722 #1723 #1731 | — | — |
-| 3 | **A3 Ranker curation**: #634 #637 #639 #640 #641 #642 #643 #644. Also the B2 follow-up in agent-layer files that no other sprint touches: #1767. Also the A2 follow-ups, macOS test flakes in H1: #1833 #1825 | **B3 Deposit core** (holds H2): #951 #952 #953 #954 #955 #957 (schema, desk approval) #958 #959 #1516 #1666 #656. Also the wave 1 follow-ups that need H2 or a decision of the maintainer: #1721 #1725 #1726. Also the B2 follow-ups in files that no sprint of wave 3 holds: #1744 first, then #1759 #1762, and #1834. Also the A2 follow-up in the published provenance schema: #1763 | **C1 CI and test speed**, charter #1917: #1901 #1910 first, then #1902 #1906 #1907, then #1903, then #1904, then #1905 #1908 #1909. Runs beside waves 3 and 4 | **D1 GUI usability**, charter #1982: #1923 to #1960 and #1962 to #1980. First its twelve Prepare-page issues, #1940 #1942 #1943 #1944 #1945 #1946 #1947 #1948 #1949 #1950 #1951 #1952; then a charter change hands `extraction.py`, `import_page.py` and `calibration.py` to A4. Runs beside waves 3 and 4 |
-| 4 | **A4 Extraction section GUI**: #351 #352 #354 #645 #917 #1437 #603 | **B4 Analysis and fits core** (holds H2): #934 #937 #938 #939 #941 #943 #944 #946 #947 #659 | C1, while it runs. Then **C2 GUI test speed and the time budget**: #1911 first, then #1912 #1913 #1914 #1916, then #1915. Its charter names exact GUI test files that the lane A and lane D sprints of its wave do not hold | D1, while it runs |
-| 5 | **A5 Analysis and deposit GUI**: #377 #662 #935 #940 #942 #945 #1313 #956 #605 | **B5 Docs site design** (holds H3): #1553 to #1560, #1567 to #1572, #1602 #591 #608. Also the B2 follow-ups in the docs build, page front matter and H3: #1766 #1831 #1835 | — | — |
+| 3 | **A3 Ranker curation**, done on 2026-12-13 when charter #1850 closed, all 12 of its issues settled and 11 of them merged: #634 #637 #639 #640 #641 #642 #643 #644. Also the A2 follow-ups, macOS test flakes in H1: #1833 #1825. Also the A2 follow-up that edits the files of #634, moved here from B3 by the maintainer: #1763. Also the B2 follow-up in agent-layer files that no other sprint touches, #1767, closed on the desk as done by the budget variables of #1800 | **B3 Deposit core** (holds H2): #951 #952 #953 #954 #955 #957 (schema, desk approval) #958 #959 #1516 #1666 #656. Also the wave 1 follow-ups that need H2 or a decision of the maintainer: #1721 #1725 #1726. Also the B2 follow-ups in files that no sprint of wave 3 holds: #1744 first, then #1759 #1762, and #1834 | **C1 CI and test speed**, charter #1917: #1901 #1910 first, then #1902 #1906 #1907, then #1903, then #1904, then #1905 #1908 #1909. Runs beside waves 3 and 4 | **D1 GUI usability**, charter #1982: #1923 to #1960 and #1962 to #1980. First its twelve Prepare-page issues, #1940 #1942 #1943 #1944 #1945 #1946 #1947 #1948 #1949 #1950 #1951 #1952; then a charter change hands `extraction.py`, `import_page.py` and `calibration.py` to A4. Runs beside waves 3 and 4 |
+| 4 | **A4 Extraction section GUI**: #351 #352 #354 #645 #917 #1437 #603. Also the A3 follow-ups in project files that B3 holds in wave 3: #1869 #1871 #1872 #1891 | **B4 Analysis and fits core** (holds H2): #934 #937 #938 #939 #941 #943 #944 #946 #947 #659 | C1, while it runs. Then **C2 GUI test speed and the time budget**: #1911 first, then #1912 #1913 #1914 #1916, then #1915. Also the A3 follow-up in GUI test time on macOS: #1886. Its charter names exact GUI test files that the lane A and lane D sprints of its wave do not hold | D1, while it runs |
+| 5 | **A5 Analysis and deposit GUI**: #377 #662 #935 #940 #942 #945 #1313 #956 #605. Also the A3 follow-ups in GUI modules that D1 holds through wave 4: #1870 #1883 #1884 #1885 #1892 #1893 #1894 #1895 #1897 #1898 #1920 #1992 #1994 | **B5 Docs site design** (holds H3): #1553 to #1560, #1567 to #1572, #1602 #591 #608. Also the B2 follow-ups in the docs build, page front matter and H3: #1766 #1831 #1835 | — | — |
 | 6 | **A6 Demo videos** (needs the GUI stable): #1576 to #1597 | **B6 tMAVEN modelers parity**: #936 #948 #949 #950 (scientific, sign-off). Also #1502 (holds H2), after #1437 | — | — |
 | 7 | **R Release acceptance** (solo, maintainer in the loop): #170 #180 #197 #538 #665 #900 #1440 #1441 #1443 #1100 #1244 #1433 #1114 | — | — | — |
 
@@ -86,12 +89,26 @@ exception: lanes A and D share it file by file.
   because no sprint of wave 3 edits `docs/compatibility.md`.
 - #1767 sits in A3 because `greptile_usage.py` and its tests are agent-layer files that no other
   sprint touches, as A1 took the Sprint 0 follow-ups.
-- #1763 sits in B3 because it adds the table export's provenance sidecar in `export.py` and the
-  published provenance schema. B2 held `export.py` in wave 2 and has released it. B3 is the
-  provenance and deposit sprint of wave 3, and no other sprint of the wave edits that schema.
+- #1763 sits in A3. The map put it in B3 first, because it adds the table export's provenance
+  sidecar in `export.py` and the published provenance schema. The maintainer moved it to A3 on
+  2026-12-10 in a chat session, because it and #634 edit the same three files:
+  `src/tether/project/export.py`, `docs/reference/exports.md` and `tests/test_export_tables.py`.
 - #1825 and #1833 sit in A3 because they are macOS test flakes in GUI modules (H1), which lane A
   holds in wave 3. A3 takes #1833 first, beside #1825, because #1828's fix (PR #1839) found a
   likely shared cause.
+- #1869 sits in A4 because it edits `extract.py`, which B3 holds in wave 3. A4 is the extraction
+  sprint of wave 4, and no other sprint of wave 4 holds its files. Its fix amends ADR-0165
+  (decision 8).
+- #1871 and #1891 sit in A4 because each needs `lock.py`, which B3 holds in wave 3. No other
+  sprint of wave 4 holds their files, and none of them is in D1's fence.
+- #1872 sits in A4 because it edits `export.py` and its tests, which are not in D1's fence and
+  which no other sprint of wave 4 holds. Its grooming must settle the ADR question.
+- #1886 sits in C2 because it is GUI test time on the macOS runner. Lane C holds the `test` job
+  (H4), C1 holds `tests/conftest.py`, and C2 is the GUI test speed sprint.
+- #1870 #1883 #1884 #1885 #1892 #1893 #1894 #1895 #1897 #1898 #1920 #1992 and #1994 sit in A5
+  because each needs `shell.py` or another GUI module in D1's fence (#1884 needs only
+  `curation.py`). D1 holds those modules through wave 4, so A5 is the next lane A sprint that can
+  hold them.
 - #1766 #1831 and #1835 sit in B5 because B5 holds H3 next: #1766 is in the docs build, #1835 in
   `scripts/brand/**`, and #1831 adds front matter to the guide pages, as #1567 does.
 - #1502 sits in B6 because it waits for #1437 (A4) and needs H2, which no sprint holds in wave 6.
