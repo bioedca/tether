@@ -510,3 +510,35 @@ def test_no_menu_is_named_legacy(shell) -> None:
     assert "Legacy" not in titles
     assert "Import" in titles
     assert shell.legacy_menu.title() == "&Import"
+
+
+# --- Reset view of the trace plots (#1957) ------------------------------------
+
+
+def test_the_reset_view_key_and_menu_item_show_the_whole_trace(shell, qtbot, tmp_path) -> None:
+    from pyqtgraph.Qt import QtCore
+
+    from tether.gui.curation import Command, CurationAction
+
+    project = _store(tmp_path)
+    assert shell.load_project(project.path) is not None
+    shell.molecule_list.setCurrentRow(0)
+    # A curation key (Home by default), listed in the keymap and the Curation menu.
+    assert shell.keymap.chords_for(Command(CurationAction.RESET_VIEW)) == [
+        (int(QtCore.Qt.Key.Key_Home.value), 0)
+    ]
+    action = shell._act_reset_view
+    assert action.text() == "Reset trace &view" and action.isEnabled()
+    dock = shell.trace_dock
+    full = dock.intensity_plot.getViewBox().viewRange()[0]
+
+    for reset in (
+        lambda: qtbot.keyClick(shell.molecule_list, QtCore.Qt.Key.Key_Home),
+        action.trigger,
+    ):
+        dock.fret_plot.getViewBox().scaleBy(x=0.2, y=0.5)
+        assert dock.intensity_plot.getViewBox().viewRange()[0] != pytest.approx(full)
+        reset()
+        assert dock.intensity_plot.getViewBox().viewRange()[0] == pytest.approx(full)
+        assert dock.fret_plot.getViewBox().viewRange()[1] == pytest.approx([0.0, 1.0])
+    assert shell.molecule_list.currentRow() == 0  # Home did not move the list
