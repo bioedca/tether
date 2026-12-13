@@ -68,13 +68,23 @@ def fit_text(field: QtWidgets.QLineEdit, *texts: str) -> int:
     """Make ``field`` at least wide enough to show each of ``texts`` whole (#1965).
 
     A ``QLineEdit`` in a row with a stretch is squeezed to a few characters, which cuts its
-    placeholder at the edge. The width is measured in the field's own font: the text's
-    advance plus the frame and margins the field adds around its text, which is what Qt's
-    ``sizeHint`` adds to its 17 ``x`` characters, plus one pixel for the cursor after the
-    last character. Return the minimum width set.
+    placeholder at the edge. The width is measured as ``QLineEdit`` paints: the text's
+    advance in the field's font, plus what the style takes around the contents rectangle
+    (``SE_LineEditContents``), the field's text margins, the 2-pixel margin on each side,
+    and one pixel for the cursor after the last character. Return the minimum width set.
     """
+    from pyqtgraph.Qt import QtCore, QtWidgets
+
+    option = QtWidgets.QStyleOptionFrame()
+    field.initStyleOption(option)
+    probe = 1000
+    option.rect = QtCore.QRect(0, 0, probe, field.sizeHint().height())
+    contents = field.style().subElementRect(
+        QtWidgets.QStyle.SubElement.SE_LineEditContents, option, field
+    )
+    margins = field.textMargins()
+    chrome = probe - contents.width() + margins.left() + margins.right() + 4
     metrics = field.fontMetrics()
-    chrome = field.sizeHint().width() - 17 * metrics.horizontalAdvance("x")
     width = max(metrics.horizontalAdvance(text) for text in texts) + chrome + 1
     field.setMinimumWidth(width)
     return width
