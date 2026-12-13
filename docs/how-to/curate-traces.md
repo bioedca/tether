@@ -921,10 +921,12 @@ computer:
 
 **Edit → Preferences…** shows these settings in one window, with the trace colors and the
 update check. On macOS the item is in the application menu, **Tether**. A change
-takes effect at once. The menu items that change a setting, such as **View → Theme** and
-**File → Curator name…**, still work and show the same value. **Detail level** is **Simple**
-or **Expert**, and Simple is the default. Expert is for more options and the full
-identifiers. In this version the application keeps the setting, but no page changes with it yet.
+takes effect at once. The menu items of each setting still work, for example **View → Theme**.
+They show the same value as the window.
+
+**Detail level** is **Simple** or **Expert**, and Simple is the default. Expert is for more
+options and the full identifiers. In this version the application keeps the setting, but no
+page changes with it yet.
 
 When you start the application without a project, it opens the top project of
 **File → Open recent** again. Then it shows the section of the next step that `tether status`
