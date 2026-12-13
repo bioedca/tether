@@ -103,6 +103,13 @@ _SAMPLE_ARGV: dict[str, list[str]] = {
     "return-leg": ["return-leg", "p.tether", "ret.hdf5"],
     "deeplasi-import": ["deeplasi-import", "folder", "-o", "out.tether"],
     "label reject": ["label", "reject", "p.tether", "--molecule", "m1", "--reason", "artifact"],
+    "package create": ["package", "create", "p.tether", "-o", "pkg"],
+    "package check": ["package", "check", "p.tether"],
+    "package verify": ["package", "verify", "pkg"],
+    "deposit draft": ["deposit", "draft", "p.tether", "pkg", "--metadata", "m.json"],
+    "deposit upload": ["deposit", "upload", "p.tether", "pkg"],
+    "deposit reconcile": ["deposit", "reconcile", "p.tether", "pkg"],
+    "deposit status": ["deposit", "status", "p.tether"],
 }
 _SAMPLE_REQUIRED: dict[str, dict[str, Any]] = {
     "extract": {"movie": "movie.tif", "output": "out.tether"},
@@ -150,6 +157,13 @@ _SAMPLE_REQUIRED: dict[str, dict[str, Any]] = {
     "return-leg": {"project": "p.tether", "smd": "ret.hdf5"},
     "deeplasi-import": {"folder": "folder", "output": "out.tether"},
     "label reject": {"project": "p.tether", "molecule": "m1", "reason": "artifact"},
+    "package create": {"projects": ("p.tether",), "output": "pkg"},
+    "package check": {"projects": ("p.tether",)},
+    "package verify": {"package": "pkg"},
+    "deposit draft": {"project": "p.tether", "package": "pkg", "metadata": "m.json"},
+    "deposit upload": {"project": "p.tether", "package": "pkg"},
+    "deposit reconcile": {"project": "p.tether", "package": "pkg"},
+    "deposit status": {"project": "p.tether"},
 }
 
 
@@ -184,6 +198,13 @@ def test_the_registry_names_each_command_once_with_its_types() -> None:
         "return-leg",
         "deeplasi-import",
         "label reject",
+        "package create",
+        "package check",
+        "package verify",
+        "deposit draft",
+        "deposit upload",
+        "deposit reconcile",
+        "deposit status",
     ]
     assert len(set(names)) == len(names)
     for entry in services.COMMANDS:
