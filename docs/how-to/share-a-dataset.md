@@ -1,5 +1,5 @@
 ---
-description: "Choose the files to deposit, check what a project file reveals, then describe, license and cite a Tether dataset so that others can find and reuse it."
+description: "Deposit a Tether dataset on Zenodo with the command line, or by hand. Check what a project file reveals, then describe, license and cite the dataset."
 ---
 
 # Share and deposit a dataset
@@ -13,17 +13,182 @@ interoperable, reusable) are the usual checklist. This page assumes that you can
 lines of Python and that you know your own sample and instrument. It does not assume that you
 have used a data repository before.
 
+The page gives two ways:
+
+- [Deposit on Zenodo with the command line](#deposit-on-zenodo-with-the-command-line). The
+  commands `tether package` and `tether deposit` copy the files and send them to Zenodo.
+- [Deposit by hand](#deposit-by-hand). You make each file and put it in any repository. Its
+  steps also tell you how to check, describe and cite the data for either way.
+
 ## Before you start
 
 - The project file, here called `tutorial.tether`. Change the name to the name of your own
-  project file. The steps on this page read the project file and never change it.
+  project file. The steps on this page read the project file. Only `tether deposit` changes
+  it: the project records each draft and each published record.
 - The Python that came with Tether. [Export results](export-results.md#before-you-start)
-  shows where it is. Run all the Python blocks on this page in one session, in this order,
-  because a later block uses a name that an earlier block defines.
+  shows where it is. Run the Python blocks of [Deposit by hand](#deposit-by-hand) in one
+  session, in their order. A later block uses a name that an earlier block defines.
 - The raw movies that the project was made from.
 - The output of `tether --version` from the computer that made the results.
+- For the command line: an account on Zenodo, `https://zenodo.org`, and an account on its
+  test site, `https://sandbox.zenodo.org`. The test site needs its own account.
 
-## 1. Decide what to deposit
+## Deposit on Zenodo with the command line
+
+The commands copy the projects, their source movies and their map files into one folder, the
+*package*. Then they send the package to your Zenodo account. Zenodo gives the published record
+a DOI. The [`tether package`](../cli.md#tether-package) and
+[`tether deposit`](../cli.md#tether-deposit) references give each option.
+
+Each project goes into the package as a byte-for-byte copy. So the package keeps the curator
+names and the movie paths that the project records. Before you start, run the function
+`show_identity` of [step 3](#3-check-what-the-files-reveal) on each project.
+
+### Write the description of the record
+
+Tether sends the description of the record from a metadata file. Write it as JSON, for
+example in `metadata.json`:
+
+```json
+{
+  "format": "tether-deposit-metadata",
+  "version": 1,
+  "title": "Single-molecule FRET traces of the tutorial construct",
+  "description": "Sample, instrument and analysis: see the README template of step 4.",
+  "authors": [
+    {
+      "name": "Family name, Given names",
+      "affiliation": "Your institution",
+      "orcid": "0000-0002-1825-0097"
+    }
+  ],
+  "licence": "cc-by-4.0",
+  "access": "open",
+  "keywords": ["smFRET"]
+}
+```
+
+- Give each author as "Family name, Given names". The affiliation and the ORCID iD are
+  optional.
+- Select a licence. Tether applies no licence by default, and it refuses an open record with
+  no licence.
+- Write the details of the [README template](#4-describe-the-data) in the description.
+- Set `access` to `open`, `embargoed` or `restricted`. An embargo or restricted access closes
+  only the files. The title, the authors and the description stay public.
+
+The [deposit API reference](../api/deposit.md) gives each field, also the funding and the
+related records.
+
+### Write the package
+
+Check the sources first. Tether compares each source movie with the checksum that the project
+records. It also compares the size of the package with the limits of one Zenodo record:
+
+```bash
+tether package check tutorial.tether
+```
+
+With exit code `3`, the output names each source that is missing or changed. Then write the
+package into a new folder, and read it again:
+
+```bash
+tether package create tutorial.tether -o tutorial-package
+tether package verify tutorial-package
+```
+
+Exit code `0` of the last command means that the package is whole. Give each map file that a
+calibration of the project used with `--map`, in the first two commands. Do not change the
+folder after this step. A changed file stops the upload.
+
+### Keep your Zenodo token
+
+Tether needs a personal access token of your Zenodo account. In your Zenodo account, open
+**Applications** and make a new personal access token. Select the scopes `deposit:write` and
+`deposit:actions`. Make a second token in your account on the test site.
+
+Keep each token in the credential store of your computer. Run these lines one time for each
+site, in the Python that came with Tether. Paste the token when Python asks for it:
+
+```python
+from getpass import getpass
+
+from tether.deposit.token_store import store_token
+
+print(store_token("sandbox", getpass("Zenodo sandbox token: ")))
+```
+
+The line prints the name of the store, for example `the macOS Keychain`. Use `"production"`
+for the token of `zenodo.org`. Tether never writes the token to a file. On a computer with no
+credential store, set the variable `ZENODO_TOKEN` to the token instead. When the variable is
+set, Tether uses it for either site. The
+[privacy policy](../privacy.md#a-deposit-on-zenodo) says where Tether keeps the token and how
+to remove it.
+
+### Test the deposit on the sandbox
+
+**A publication cannot be undone.** So make the whole deposit on the test site first, with
+`--sandbox`. A sandbox record is a test. Its DOI does not resolve, and Tether gives no citation
+for it.
+
+Make the draft. Tether sends `manifest.json` first, then the metadata:
+
+```bash
+tether deposit draft tutorial.tether tutorial-package --metadata metadata.json --sandbox
+```
+
+The output gives the deposit id of the draft, for example `1021`. The project records the
+draft. Then send the files:
+
+```bash
+tether deposit upload tutorial.tether tutorial-package --sandbox
+```
+
+If the upload stops, run the same command again. Tether then sends only the files that are not
+complete.
+
+Read the draft in your account on the test site. Check the title, the authors, the licence and
+the files. Then publish the draft with its deposit id:
+
+```bash
+tether deposit publish tutorial.tether tutorial-package 1021 --sandbox
+```
+
+The output gives the test DOI and the address of the record.
+
+### Publish on Zenodo
+
+Make the draft and send the files again, without `--sandbox`:
+
+```bash
+tether deposit draft tutorial.tether tutorial-package --metadata metadata.json
+tether deposit upload tutorial.tether tutorial-package
+```
+
+Read the draft in your Zenodo account, as on the test site. Then publish it with the deposit id
+that the draft command gave. **This cannot be undone.** Zenodo keeps the record and its files,
+and the DOI is permanent:
+
+```bash
+tether deposit publish tutorial.tether tutorial-package 123456
+```
+
+The output gives the DOI and the citation, and the project records them. Cite the DOI as
+[step 6](#6-cite-both-ways) shows. Then write the statement of
+[step 7](#7-write-the-data-availability-statement).
+
+If the answer to the publish request is lost, the command exits with code `1`. Do not publish
+again. Later, run this command. It stores the record when Zenodo shows it as published:
+
+```bash
+tether deposit status tutorial.tether --package tutorial-package
+```
+
+## Deposit by hand
+
+Use this way for a repository other than Zenodo, or to select each file yourself. Steps 3, 4, 6
+and 7 apply to a deposit with the command line too.
+
+### 1. Decide what to deposit
 
 Put these files in one folder for the deposit:
 
@@ -56,7 +221,7 @@ results with the donor and acceptor intensities, the background intensities and 
 correction factors. Store all the parameters and settings of the analysis. The subset below
 keeps the raw and background trace layers for this reason.
 
-## 2. Make the deposit files
+### 2. Make the deposit files
 
 A project imported from a Deep-LASI `.txt` file or a tMAVEN SMD file has no image crops. Tether
 cannot export a subset of such a project, so the subset step below stops with an error. For
@@ -87,7 +252,7 @@ molecules of the subset. `include_raw=True` keeps the raw and background trace l
 subset. [Export results](export-results.md) gives the other options and the Deep-LASI trace
 export.
 
-## 3. Check what the files reveal
+### 3. Check what the files reveal
 
 Do this check before you make a file public. A project file stores two kinds of personal or
 local data:
@@ -171,7 +336,7 @@ computer.
 Copy the SHA-256 value of each movie into the README. A reader can then check that a deposited
 movie is the movie that the project was made from.
 
-## 4. Describe the data
+### 4. Describe the data
 
 Put a `README.md` file in the deposit folder. Start from this template and fill in each line:
 
@@ -215,7 +380,7 @@ column and its units. Link the readers who open the `.tether` file directly to t
 [project file format](../reference/tether-format.md). It describes each group and field, and
 it shows how to open the file with `h5py`.
 
-## 5. Choose a repository and a license
+### 5. Choose a repository and a license
 
 Use a repository that gives the deposit a DOI. Zenodo is one example. Give the deposit an
 explicit open license. Creative Commons Attribution 4.0 (CC BY 4.0) is one example. Any
@@ -224,7 +389,7 @@ repository that issues a DOI and any explicit open license will do.
 Check the requirements of your funder and your journal first. If they name a repository or a
 license, use that one.
 
-## 6. Cite both ways
+### 6. Cite both ways
 
 1. In the paper, cite the DOI of the dataset.
 2. In the dataset description, cite the DOI of the Tether version that made the results.
@@ -232,7 +397,7 @@ license, use that one.
 3. In the paper, also cite Tether and the methods that you used, as
    [Citing Tether](../citing.md) shows.
 
-## 7. Write the data availability statement
+### 7. Write the data availability statement
 
 Change each value in italics to your own:
 
