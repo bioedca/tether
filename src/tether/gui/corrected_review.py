@@ -21,7 +21,7 @@ holds its controls:
 * [`review_stale_warning`][] — the same label's text in CORRECTED_REVIEW while a version the
   review depends on is stale: what to click next (#1840);
 * [`CorrectedReviewPage`][] — the page: that text, **Apply version** with its
-  warning, **Finish review**, **Mark stale** and **Calculate again**, each with a line under
+  warning, **Finish review**, **Mark stale** and **Calculate again**, each with a line beside
   it that says what it does. The window gates
   each button with its requirement and the rule of
   [`apply_refusal`][tether.services.correction_versions.apply_refusal],
