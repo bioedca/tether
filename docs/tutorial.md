@@ -119,8 +119,8 @@ On some systems, Tether cannot show the movie panel, for example where OpenGL is
 available. Then the status-bar line above ends with `; movie panel unavailable:` and the
 reason. Then skip the movie part of step 5.
 
-The next line in the status bar replaces the warning, and **Dismiss** stays at the right end of
-the status bar until you click it. If you see it, click **Dismiss**. Then go on to step 5.
+The next line in the status bar replaces the warning. **Dismiss** stays at the right end of the
+status bar until you click it. If you see it, click **Dismiss**. Then go on to step 5.
 
 ## 5. Look at each trace
 
