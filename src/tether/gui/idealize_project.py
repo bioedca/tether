@@ -521,7 +521,9 @@ class IdealizeProjectDialog:
     **Run** calls *on_run* with the choice; the window then shows the running fit here
     ([`start_running`][tether.gui.idealize_project.IdealizeProjectDialog.start_running]): its
     stage and count, the elapsed time and **Cancel**. The dialog ends with the summary, or
-    with what a cancelled or failed fit kept, and **Show in Analyze**. Without *on_run*,
+    with what a cancelled or failed fit kept, and **Show in Analyze**, which calls
+    *on_show_analyze* with the name of the model the fit wrote (``None`` when it wrote
+    none), so Analyze opens on that model. Without *on_run*,
     **Run** accepts the dialog. Closing the dialog while the fit runs leaves the fit running.
     """
 
@@ -533,7 +535,7 @@ class IdealizeProjectDialog:
         rejected: Mapping[str | None, int] | None = None,
         sidecar_python: str | os.PathLike[str] | None = None,
         on_run: Callable[[ProjectFit], object] | None = None,
-        on_show_analyze: Callable[[], object] | None = None,
+        on_show_analyze: Callable[[str | None], object] | None = None,
         parent: QtWidgets.QWidget | None = None,
     ) -> None:
         from pyqtgraph.Qt import QtCore, QtWidgets
@@ -551,6 +553,7 @@ class IdealizeProjectDialog:
             self._sidecar_problem = _sidecar_problem(self._sidecar)
         self._on_run = on_run
         self._on_show_analyze = on_show_analyze
+        self._written_model: str | None = None
         self._progress: FitProgress | None = None
         self._cancel: Callable[[], object] | None = None
         self._state = "choose"
@@ -883,7 +886,9 @@ class IdealizeProjectDialog:
         self, fit: ProjectFit, result: IdealizeResult, skipped: Mapping[str, int]
     ) -> None:
         """End with the summary of a fit that stored its model ([`fit_summary`][])."""
-        self._end(fit_summary(fit, result, skipped), analyze=stored_model(result) is not None)
+        stored = stored_model(result)
+        self._written_model = None if stored is None else stored.model_name
+        self._end(fit_summary(fit, result, skipped), analyze=stored is not None)
 
     def show_cancelled(self, models: Sequence[str]) -> None:
         """End with what a cancelled fit kept."""
@@ -954,7 +959,7 @@ class IdealizeProjectDialog:
 
     def _show_in_analyze(self) -> None:
         if self._on_show_analyze is not None:
-            self._on_show_analyze()
+            self._on_show_analyze(self._written_model)
         self._dialog.accept()
 
     def _sync(self, *_args: object) -> None:

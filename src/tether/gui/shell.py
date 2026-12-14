@@ -5720,6 +5720,7 @@ class TetherShell:
                 if prior_epoch_lost:
                     self._lock_refresh_timer.stop()
                     self._reject_active_conditions_dialog()
+                    self._drop_idealize_choice()
                     self._curation_project = None
                     self._session_project = None
                     self._claimed_project_key = None
@@ -5738,6 +5739,8 @@ class TetherShell:
                     )
                 return None
 
+        if project is not self._curation_project:
+            self._drop_idealize_choice()
         self._curation_project = project if writable else None
         self._session_project = session_project
         self._claimed_project_key = claimed_key if session_project is not None else None
@@ -6273,6 +6276,7 @@ class TetherShell:
             self._lock_refresh_timer.stop()
             self._close_model_sessions(keep=True)
             self._reject_active_conditions_dialog()
+            self._drop_idealize_choice()
             self._curation_project = None
             self._set_read_only_reason(f"session lock lost: {exc}")
             self._import_page.set_project(self._project_path, None)
@@ -6560,6 +6564,7 @@ class TetherShell:
         name = self._project_path.name
         self._remember_position()
         self._reject_active_conditions_dialog()
+        self._drop_idealize_choice()
         self._close_generation_page()
         self._lock_refresh_timer.stop()
         self._curation_project = None
@@ -9687,8 +9692,8 @@ class TetherShell:
             exclude_rejected=self._exclude_rejected,
             rejected=rejected,
             sidecar_python=located_sidecar(),
-            on_run=self.idealize_project,
-            on_show_analyze=lambda: self.set_section(ANALYZE_SECTION),
+            on_run=lambda fit: self._idealize_from_dialog(project, fit),
+            on_show_analyze=self._show_idealized_in_analyze,
             parent=self._window,
         )
         self._idealize_dialog = dialog
@@ -9704,6 +9709,43 @@ class TetherShell:
         dialog.dialog.setModal(False)
         dialog.dialog.show()
         return dialog
+
+    def _idealize_from_dialog(self, project: Any, fit: Any) -> bool:
+        """Run the dialog's *fit* only on the *project* the dialog read (#1971 review).
+
+        The dialog is modeless, so another project can open behind it; its choices then
+        describe a project that is not the open one, and the fit is refused.
+        """
+        if self._curation_project is not project:
+            self._drop_idealize_choice()
+            self._status(
+                "Idealize project unavailable: the open project changed since the dialog "
+                "opened; open Idealize project… again"
+            )
+            return False
+        return self.idealize_project(fit)
+
+    def _drop_idealize_choice(self) -> None:
+        """Close an "Idealize project…" dialog that has not started its fit.
+
+        Its facts and choices are those of the project it read, so it goes when that
+        project closes, loses its lock or gives way to another (#1971 review). A dialog
+        whose fit runs stays: the fit holds the project until it ends.
+        """
+        dialog = self._idealize_dialog
+        if dialog is None or dialog.running:
+            return
+        self._idealize_dialog = None
+        with suppress(RuntimeError):
+            dialog.dialog.close()
+
+    def _show_idealized_in_analyze(self, model_name: str | None) -> None:
+        """Open Analyze with *model_name*, the model the fit wrote, chosen (#1971 review)."""
+        self.set_section(ANALYZE_SECTION)
+        if model_name is None:
+            return
+        with suppress(KeyError):
+            self._analysis_section.set_model(model_name)
 
     def idealize_project(self, fit: Any) -> bool:
         """Start the whole-project fit *fit* (#625).

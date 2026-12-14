@@ -615,6 +615,53 @@ def test_refit_stale_only_from_the_dialog(shell, qtbot, tmp_path, sidecar) -> No
 
 @pytest.mark.gui
 @_needs_qt
+def test_show_in_analyze_chooses_the_model_the_fit_wrote(shell, qtbot, tmp_path, sidecar):
+    """Analyze opens on the new model, not on the one chosen there before (#1971 review)."""
+    project, _keys = _stale_store(tmp_path, stale=[False, False, False])
+    assert shell.load_project(project.path) is not None
+    section = shell.analysis_section
+    section.set_model("vbconhmm")
+    dialog = shell.show_idealize_dialog()
+    dialog.set_choice(_fit(method="ebhmm"))
+    dialog.ok_button.click()
+    qtbot.waitUntil(lambda: not shell.is_idealizing, timeout=10_000)
+    assert dialog.state == "done" and "Model ebhmm" in dialog.summary
+    assert section.model_name == "vbconhmm"  # the choice stands until the button
+    dialog.analyze_button.click()
+    assert shell.section == "analyze"
+    assert section.model_name == "ebhmm"
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_a_dialog_left_open_never_fits_another_project(shell, qtbot, tmp_path, sidecar):
+    """A modeless dialog goes with its project, and never fits the next one (#1971 review)."""
+    from tether.project.idealize import list_idealizations
+
+    (tmp_path / "a").mkdir()
+    (tmp_path / "b").mkdir()
+    first, _ = _store(tmp_path / "a")
+    second, _ = _store(tmp_path / "b")
+    assert shell.load_project(first.path) is not None
+    dialog = shell.show_idealize_dialog()
+    assert dialog is not None and dialog.dialog.isVisible()
+    assert shell.load_project(second.path) is not None
+    # Its facts are those of the first project: it closes when the second opens.
+    assert not dialog.dialog.isVisible() and shell.idealize_dialog is None
+    # A Run that reaches it anyway fits nothing.
+    dialog.ok_button.click()
+    assert not shell.is_idealizing and sidecar.calls == []
+    assert "the open project changed" in shell.status_message
+    assert list_idealizations(second) == [] and list_idealizations(first) == []
+    # Closing the project closes a dialog opened on it as well.
+    dialog = shell.show_idealize_dialog()
+    assert dialog is not None and dialog.dialog.isVisible()
+    assert shell.close_project()
+    assert not dialog.dialog.isVisible() and shell.idealize_dialog is None
+
+
+@pytest.mark.gui
+@_needs_qt
 def test_a_missing_sidecar_is_named_before_a_fit_starts(shell, tmp_path, monkeypatch) -> None:
     from tether.gui.about import docs_page_url
     from tether.gui.idealize_project import SIDECAR_MISSING
