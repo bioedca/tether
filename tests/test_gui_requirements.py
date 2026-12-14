@@ -143,26 +143,51 @@ def test_an_unknown_requirement_is_refused() -> None:
 # --- the helper in the shell -----------------------------------------------------------------
 
 
-#: The states (G03) in which each correction control's command is allowed, as the services
-#: refuse it: ``correction_pass_refusal``, ``apply_refusal``, ``finish_review_refusal``,
-#: ``calibration_changed_refusal`` and ``calculate_again_refusal`` (#1966).
-_STATES_OF = {
-    "apply-correction-version": {"CALIBRATION_APPROVED"},
-    "finish-review": {"CORRECTED_REVIEW"},
-    "calibration-changed": {"CORRECTED_REVIEW"},
-    "calculate-again": {"CALIBRATION_STALE"},
-}
+def _allowed_states(refusal, monkeypatch) -> set[str]:
+    """The correction states in which the service ``refusal`` does not refuse by its state.
+
+    Each state is read from a stub (#1966): a refusal that does not start "the correction
+    state is", no refusal, or a read past the state check (the stub path holds no file)
+    means the state is allowed.
+    """
+    from types import SimpleNamespace
+
+    from tether.project import correction_states as cs
+
+    allowed = set()
+    for state in cs.CorrectionState:
+        status = SimpleNamespace(state=state)
+        monkeypatch.setattr(cs, "read_correction_state", lambda _path, s=status: s)
+        monkeypatch.setattr(cs, "_snapshot", lambda _path, _scope, s=status: (s, ()))
+        monkeypatch.setattr(cs, "_dependencies_current", lambda _path, _rows: (False, "stale"))
+        try:
+            why = refusal("no-such.tether")
+        except Exception:  # noqa: BLE001 - it read past the state check
+            why = None
+        if why is None or not why.startswith("the correction state is "):
+            allowed.add(state.value)
+    return allowed
 
 
-def test_each_state_requirement_has_the_states_of_its_service() -> None:
-    from tether.project.correction_states import CorrectionState
+def test_each_state_requirement_has_the_states_of_its_service(monkeypatch) -> None:
+    from tether.services.correction_events import (
+        calculate_again_refusal,
+        calibration_changed_refusal,
+    )
+    from tether.services.correction_versions import apply_refusal
     from tether.services.corrections import PASS_STATES
+    from tether.services.review import finish_review_refusal
 
-    assert {key: set(r.states) for key, r in STATE_REQUIREMENTS.items()} == {
-        "correction-pass": set(PASS_STATES),
-        **_STATES_OF,
+    services = {
+        "apply-correction-version": apply_refusal,
+        "finish-review": finish_review_refusal,
+        "calibration-changed": calibration_changed_refusal,
+        "calculate-again": calculate_again_refusal,
     }
-    assert set().union(*_STATES_OF.values()) <= {state.value for state in CorrectionState}
+    assert set(STATE_REQUIREMENTS) == {"correction-pass", *services}
+    assert STATE_REQUIREMENTS["correction-pass"].states == PASS_STATES
+    for key, refusal in services.items():
+        assert set(STATE_REQUIREMENTS[key].states) == _allowed_states(refusal, monkeypatch), key
 
 
 @pytest.mark.parametrize("control", list(STATE_REQUIREMENTS))
