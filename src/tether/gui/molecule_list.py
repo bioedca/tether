@@ -784,11 +784,12 @@ class MoleculeListView:
             action.toggled.connect(lambda on, key=column.key: self._on_column_toggled(key, on))
             self._columns_menu.addAction(action)
             self._column_actions[column.key] = action
-        self._columns_button = QtWidgets.QToolButton()
-        self._columns_button.setText("Columns")
+        # Push buttons, not tool buttons: the curation keymap leaves Space and Enter to a
+        # focused QPushButton (#832), so a press of either opens the menu or shows the
+        # stored order and never accepts a molecule or jumps to the movie.
+        self._columns_button = QtWidgets.QPushButton("Columns")
         self._columns_button.setAccessibleName("Columns")
         self._columns_button.setToolTip("Choose the columns the molecule table shows")
-        self._columns_button.setPopupMode(QtWidgets.QToolButton.ToolButtonPopupMode.InstantPopup)
         self._columns_button.setMenu(self._columns_menu)
         row.addWidget(self._columns_button)
         self._toolbar = bar
@@ -803,8 +804,7 @@ class MoleculeListView:
         self._order_label.setTextFormat(QtCore.Qt.TextFormat.PlainText)
         self._order_label.setWordWrap(True)
         order_row.addWidget(self._order_label, stretch=1)
-        self._ranker_button = QtWidgets.QToolButton()
-        self._ranker_button.setText("Ranker order")
+        self._ranker_button = QtWidgets.QPushButton("Ranker order")
         self._ranker_button.setAccessibleName("Ranker order")
         self._ranker_button.setToolTip(
             "Show the molecules in their stored order again: the ranker's order, or file "
@@ -853,12 +853,12 @@ class MoleculeListView:
 
     @property
     def columns_button(self) -> Any:
-        """The **Columns** ``QToolButton``, whose menu shows and hides the columns."""
+        """The **Columns** ``QPushButton``, whose menu shows and hides the columns."""
         return self._columns_button
 
     @property
     def ranker_order_button(self) -> Any:
-        """The **Ranker order** ``QToolButton``; the shell turns it on while a column sorts."""
+        """The **Ranker order** ``QPushButton``; the shell turns it on while a column sorts."""
         return self._ranker_button
 
     @property
@@ -1085,12 +1085,12 @@ class MoleculeListView:
         )
 
     def column_widths(self) -> dict[str, int]:
-        """Return the width of each shown column, in pixels."""
-        return {
-            COLUMNS[i].key: self._table.columnWidth(i)
-            for i in range(len(COLUMNS))
-            if not self._table.isColumnHidden(i)
-        }
+        """Return the width of each column, in pixels: a hidden column keeps its last width."""
+        widths = dict(self._hidden_widths)
+        for i, column in enumerate(COLUMNS):
+            if not self._table.isColumnHidden(i):
+                widths[column.key] = self._table.columnWidth(i)
+        return widths
 
     def set_columns_shown(self, keys: Iterable[str]) -> None:
         """Show the columns ``keys`` and hide the others; the name column always shows."""
@@ -1107,6 +1107,10 @@ class MoleculeListView:
         if stored is not None:
             shown = {key for key in stored.shown if key in _COLUMN_INDEX} | {"name"}
             widths = stored.widths
+        # A stored width of a hidden column is kept, so the next store does not drop it.
+        self._hidden_widths = {
+            key: width for key, width in widths.items() if key in _COLUMN_INDEX and key not in shown
+        }
         for column in COLUMNS:
             index = _COLUMN_INDEX[column.key]
             width = widths.get(column.key, _DEFAULT_WIDTHS.get(column.key, 64))
@@ -1118,6 +1122,10 @@ class MoleculeListView:
         index = _COLUMN_INDEX[key]
         if self._table.isColumnHidden(index) == (not on):
             return
+        if on:
+            self._hidden_widths.pop(key, None)
+        elif not self._restoring and self._table.columnWidth(index) > 0:
+            self._hidden_widths[key] = self._table.columnWidth(index)
         self._table.setColumnHidden(index, not on)
         if self._table.columnWidth(index) == 0:
             self._table.resizeColumnToContents(index)

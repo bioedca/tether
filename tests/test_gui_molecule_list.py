@@ -1030,3 +1030,88 @@ def test_a_window_edit_and_its_undo_update_the_window_values(shell, qtbot, tmp_p
     shell.undo()
     assert _cell(shell, 0, "window") == "12"
     assert _cell(shell, 0, "mean_e") == before
+
+
+@pytest.mark.gui
+@_needs_qt
+@pytest.mark.parametrize("key", ["Key_Space", "Key_Return", "Key_Enter"])
+@pytest.mark.parametrize("button", ["columns_button", "ranker_order_button"])
+def test_a_focused_list_button_keeps_its_keys_and_never_curates(
+    shell, qtbot, tmp_path, monkeypatch, button, key
+) -> None:
+    """Space and Enter on **Columns** or **Ranker order** press the button (#832, #1928)."""
+    from pyqtgraph.Qt import QtCore, QtWidgets
+
+    from tether.gui.curation import CurationController
+
+    project, keys = _store(tmp_path, n=4)
+    assert shell.load_project(project.path) is not None
+    view = shell.molecule_view
+    shell.molecule_list.setCurrentRow(1)
+    view.sort_by("mean_e", descending=True)
+    dispatched: list[object] = []
+    monkeypatch.setattr(
+        CurationController, "dispatch", lambda self, command: dispatched.append(command)
+    )
+    opened: list[bool] = []
+    menu = view.columns_button.menu()
+
+    def close_the_menu() -> None:
+        opened.append(QtWidgets.QApplication.activePopupWidget() is menu)
+        menu.close()
+
+    menu.aboutToShow.connect(lambda: QtCore.QTimer.singleShot(0, close_the_menu))
+    widget = getattr(view, button)
+    assert widget.isEnabled()
+    widget.setFocus()
+
+    qtbot.keyClick(widget, getattr(QtCore.Qt.Key, key))
+    if button == "columns_button":
+        qtbot.waitUntil(lambda: bool(opened), timeout=3000)
+
+    assert dispatched == []
+    assert project.curation_label(keys[1]) == 0
+    if button == "columns_button":
+        assert opened == [True]
+        assert view.sort_key == ("mean_e", True)
+    else:
+        assert opened == []
+        assert view.sort_key is None
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_a_hidden_column_keeps_its_width_for_the_next_launch(qapp, qtbot, tmp_path) -> None:
+    from tether.gui import preferences
+    from tether.gui.molecule_list import COLUMNS
+    from tether.gui.shell import TetherShell
+
+    tags = next(i for i, column in enumerate(COLUMNS) if column.key == "tags")
+    prefs = tmp_path / "preferences.json"
+    first = TetherShell(preferences_file=prefs)
+    qtbot.addWidget(first.window)
+    first.molecule_list.setColumnWidth(tags, 150)
+    qtbot.waitUntil(
+        lambda: (
+            (preferences.molecule_columns(prefs) or preferences.StoredColumns((), {})).widths.get(
+                "tags"
+            )
+            == 150
+        ),
+        timeout=3000,
+    )
+    first.molecule_view.set_columns_shown(("name", "decision", "score"))
+    stored = preferences.molecule_columns(prefs)
+    assert stored.shown == ("name", "decision", "score")
+    assert stored.widths["tags"] == 150
+    first.close()
+
+    second = TetherShell(preferences_file=prefs)
+    qtbot.addWidget(second.window)
+    try:
+        assert second.molecule_list.isColumnHidden(tags)
+        second.molecule_view.set_columns_shown(("name", "decision", "tags", "score"))
+        assert second.molecule_list.columnWidth(tags) == 150
+        assert preferences.molecule_columns(prefs).widths["tags"] == 150
+    finally:
+        second.close()
