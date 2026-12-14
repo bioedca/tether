@@ -218,7 +218,8 @@ each stage first. Open it with **View → Section → Prepare**, or press Ctrl+1
    preview runs, a busy mark and **Cancel** show beside the buttons. **Preview** and
    **Extract…** stay disabled until the preview ends, so a second click starts nothing.
    **Cancel** frees the page at once. The status bar then says `Preview cancelled`, and
-   nothing of that preview is shown.
+   nothing of that preview is shown. Its work still runs to its end in the background. A
+   preview or an extraction that you start next waits for it.
 5. Look at the movie viewer. **Detected spots** shows the spots of each half (donor green,
    acceptor red). **Control-point residuals** shows the control points in the acceptor half.
    Green is where the fit puts each donor control point. Red is the acceptor spot of its pair.
@@ -245,8 +246,8 @@ has one line on what it means:
   molecules instead.` Each line also says what its rule keeps:
     - `partner-in-both`: `A donor spot is a molecule only when an acceptor spot is found
       where the map puts it.`
-    - `donor-anchored`: `Every donor spot in the frame is a molecule, with an acceptor spot
-      found or not.`
+    - `donor-anchored`: `Every donor spot whose window fits in both halves is a molecule,
+      with an acceptor spot found or not.`
 
 When the residual of the fit is over `rms_gate`, the `register` stage is `over-gate`. A note
 under the panel then gives the residual and the gate. It says what that means:

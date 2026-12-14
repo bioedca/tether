@@ -30,7 +30,9 @@ Deep-LASI ``.tmap``), sets the extraction options, and then:
   and shows the preview traces of the molecules the user selects, before the run.
 * While a preview runs, the action bar shows a busy mark with **Cancel**, and **Preview**
   and **Extract…** are disabled, so a second click starts no second run (#1948). **Cancel**
-  frees the page at once; the preview's work ends on its worker and nothing of it is shown.
+  frees the page at once and nothing of that preview is shown. Its work still runs to its
+  end on the worker and then closes its movie, so a preview or an extraction started
+  meanwhile waits for it.
   The **Preview result** panel then gives the spots of each channel, the control-point pairs
   and the molecule count of both colocalization rules, the rule in use named, each with one
   line of explanation ([`preview_result_lines`][]). An over-gate registration adds what the
@@ -133,7 +135,8 @@ RULE_TEXTS = {
         "A donor spot is a molecule only when an acceptor spot is found where the map puts it."
     ),
     "donor-anchored": (
-        "Every donor spot in the frame is a molecule, with an acceptor spot found or not."
+        "Every donor spot whose window fits in both halves is a molecule, with an acceptor "
+        "spot found or not."
     ),
 }
 #: What an over-gate registration means, and the two choices the user has.
@@ -782,7 +785,9 @@ class ExtractionSection:
         """Cancel the running preview, as its **Cancel** does; return whether one ran (#1948).
 
         The page is free at once: its buttons come back and nothing of the preview is shown.
-        The work stops on its worker when the stage it runs returns, and closes its movie.
+        The service runs the preview's stages with no cancel token, so the work runs to its
+        end on the worker and then closes its movie; a preview or an extraction started
+        meanwhile waits for it on the page's one worker.
         """
         task = self._tasks.active
         if task is None or not task.cancellable:  # only a preview is cancellable
@@ -1057,7 +1062,7 @@ class ExtractionSection:
         The last preview is cleared too: its stages hold views of the movie's frames, so
         keeping it would keep the movie's memory map or temporary copy (#1415).
         """
-        self._tasks.cancel()  # a preview then closes its movie when its stage returns
+        self._tasks.cancel()  # a preview then closes its movie when its work returns
         self._tasks.abandon()
         self._tasks.shutdown()
         self._summary_timer.stop()
