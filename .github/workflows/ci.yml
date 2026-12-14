@@ -300,7 +300,7 @@ jobs:
         # results go to one JUnit report, which the skip budget and the test times read.
         run: |
           if [ "${RUNNER_OS}" = "Linux" ]; then
-            xvfb-run -a coverage run -m pytest -v -m "not large and not sidecar and not deep and not bioformats and not workstation and not reference_download" --junitxml="$RUNNER_TEMP/pytest-junit.xml"
+            xvfb-run -a coverage run -m pytest -v -m "not large and not sidecar and not deep and not bioformats and not workstation and not reference_download" --junitxml="$RUNNER_TEMP/pytest-junit.xml" -n 3 --dist load --max-worker-restart 0
           else
             pytest -v -m "not large and not sidecar and not deep and not bioformats and not workstation and not reference_download" --junitxml="$RUNNER_TEMP/pytest-junit.xml" -n 3 --dist load --max-worker-restart 0
           fi
