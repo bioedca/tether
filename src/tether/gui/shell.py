@@ -5559,6 +5559,9 @@ class TetherShell:
         if self._fitted_sections is None or not self._window.isVisible():
             return
         self._fitted_sections.add(section_id)
+        # The docks of a section that just showed still have the sizes they had hidden:
+        # lay the window out now, so each width read below is the one it shows with.
+        self._window.layout().activate()
         sides = {
             getattr(QtCore.Qt.DockWidgetArea, side.qt_name)
             for side in (DockArea.LEFT, DockArea.RIGHT)

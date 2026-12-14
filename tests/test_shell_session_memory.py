@@ -575,8 +575,14 @@ def test_no_dock_of_the_default_layout_is_narrower_than_its_controls(
     for section in [spec.id for spec in shell.sections.visible_sections()]:
         shell.set_section(section)
         _settle(qapp)
+        page = shell.window.centralWidget()
+        seen = {
+            "window": shell.window.width(),
+            "page": (page.width(), page.minimumSizeHint().width()),
+            **{d.objectName(): (d.width(), _needed_width(shell, d)) for d in _shown_docks(shell)},
+        }
         for dock in _shown_docks(shell):
-            assert dock.width() >= _needed_width(shell, dock), (section, dock.objectName())
+            assert dock.width() >= _needed_width(shell, dock), (section, dock.objectName(), seen)
 
 
 # --- curator name -----------------------------------------------------------------------------
