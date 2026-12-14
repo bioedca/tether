@@ -663,6 +663,17 @@ list.
   is no longer in the list, so no number key gives it again. To change it, select the molecule
   and press **0** or a number key. The names after the removed one move up by one number key.
 
+A condition with no category can start its list in one step. These two buttons are available
+only while the list is empty:
+
+- **Use a starter set**: adds *static*, *dynamic*, *aggregate* and *other* as the number keys
+  1 to 4. Rename them as you need.
+- **Copy from…**: choose another condition of the project. Its names go into this list in the
+  same order. Each name then has the same number key in both conditions.
+
+Each one writes the whole list at once. Neither changes the category of a molecule. When the
+condition already has a category, the window says why the button is not available.
+
 Two names in one list cannot be the same. A name that is already in the list is refused,
 and the window says why. The changes save to the project at once. They are not available
 when the project is read-only.
