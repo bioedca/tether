@@ -114,12 +114,12 @@ Gray shading covers the frames outside the analysis window, on both time plots. 
 in the donor or acceptor color marks where that channel first bleaches. These frames come from
 the project's photobleach detection. A molecule it has not run on shows no dotted line.
 
-A hatched band with solid edges on the top plot marks the calibration window. Its frames hold the
-bleach step that is the gamma evidence. The legend names it **Calibration window**. It is not
-the analysis window, which has dashed lines on the FRET plot. When the calibration window is the
-whole trace, no band shows and the legend reads **Calibration window: whole trace**. Clear the
-**Calibration band** box above the plots to hide the band. The application remembers this choice
-on this computer.
+The calibration window is the part of the trace whose bleach step is the gamma evidence. A
+hatched band with solid edges marks it on the top plot, and the legend names it
+**Calibration window**. It is not the analysis window, which has dashed lines on the FRET plot.
+When the calibration window is the whole trace, no band shows and the legend reads
+**Calibration window: whole trace**. To hide the band, clear the **Calibration band** box at the
+right end of the legend. The application remembers this choice on this computer.
 
 Press **G** to hide or show the grid of the plots.
 

@@ -50,7 +50,8 @@ the project's photobleach pass stores it in ``/molecules.bleach_frames``
 own mark, a band in the acceptor colour.
 
 **Calibration band** (#1958). The legend names the calibration window's band
-(**Calibration window**), and the **Calibration band** box above the plots hides and shows it
+(**Calibration window**), and the **Calibration band** box at the right end of the legend
+hides and shows it
 ([`TraceDock.set_calibration_band_shown`][]); the shell stores that choice in the preferences
 file. The band is hatched and has solid edges, so it differs from the analysis window's dashed
 lines and grey shade by more than colour. A calibration window that covers the whole trace
@@ -653,7 +654,9 @@ class TraceDock:
         toggles.addWidget(mode_label)
         toggles.addWidget(self._intensity_combo)
         # The calibration band's view option (#1958). Like the boxes above, it takes no
-        # keyboard focus, so Space stays a curation key; the shell stores the choice.
+        # keyboard focus, so Space stays a curation key; the shell stores the choice. It sits
+        # at the right end of the legend strip, beside the entry it hides, because one more
+        # box in this row would widen the window past an 800-pixel screen.
         self._calibration_shown = True
         self._calibration_callbacks: list[Callable[[bool], object]] = []
         self._calibration_checkbox = QtWidgets.QCheckBox("Calibration band")
@@ -662,7 +665,6 @@ class TraceDock:
         self._calibration_checkbox.setFocusPolicy(QtCore.Qt.FocusPolicy.NoFocus)
         self._calibration_checkbox.setToolTip(CALIBRATION_BAND_TEXT)
         self._calibration_checkbox.toggled.connect(self._on_calibration_checkbox_toggled)
-        toggles.addWidget(self._calibration_checkbox)
         toggles.addStretch(1)
         # The way back from a zoom or a pan (#1957). Like the boxes, neither control takes
         # keyboard focus, so Space and the arrow keys stay curation keys.
@@ -723,6 +725,7 @@ class TraceDock:
         legend_row.addWidget(calibration_entry)
         self._legend_entries["calibration"] = calibration_entry
         legend_row.addStretch(1)
+        legend_row.addWidget(self._calibration_checkbox)
         vbox.addWidget(self._legend)
 
         self._graphics = pg.GraphicsLayoutWidget()
@@ -970,11 +973,12 @@ class TraceDock:
 
     def _draw_calibration_swatch(self, active: theme.Theme) -> None:
         """Draw the calibration entry's swatch as the band looks: hatched, with solid edges."""
-        from pyqtgraph.Qt import QtCore, QtGui
+        from pyqtgraph.Qt import QtGui
 
         height = 3 * _LEGEND_SWATCH_THICKNESS
         pixmap = QtGui.QPixmap(_LEGEND_SWATCH_LENGTH, height)
-        pixmap.fill(QtCore.Qt.GlobalColor.transparent)
+        # Transparent outside the hatch lines: the acceptor colour at opacity 0.
+        pixmap.fill(QtGui.QColor(*theme.rgba(active.trace("acceptor"), 0)))
         painter = QtGui.QPainter(pixmap)
         try:
             painter.fillRect(pixmap.rect(), self._calibration_brush(active))
