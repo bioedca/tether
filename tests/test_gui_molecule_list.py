@@ -216,13 +216,10 @@ def test_the_header_counts_are_the_store_counts(shell, qtbot, tmp_path) -> None:
 
 @_needs_qt
 def test_the_header_counts_the_movie_of_the_selected_row(qapp) -> None:
-    from pyqtgraph.Qt import QtWidgets
-
     from tether.gui.molecule_list import MoleculeListView
     from tether.services.curation import ACCEPTED, REJECTED, UNDECIDED, MoleculeState
 
-    lst = QtWidgets.QListWidget()
-    view = MoleculeListView(lst, movie_name=lambda movie_id: movie_id.upper())
+    view = MoleculeListView(movie_name=lambda movie_id: movie_id.upper())
     try:
         states = [
             MoleculeState(0, "a", "m1", ACCEPTED),
@@ -242,6 +239,7 @@ def test_the_header_counts_the_movie_of_the_selected_row(qapp) -> None:
         assert view.header_text(0) == ""
     finally:
         view.close()
+        view.table.deleteLater()
 
 
 # --- 5. the filter -------------------------------------------------------------------------
@@ -554,3 +552,460 @@ def test_with_no_project_the_filter_and_next_undecided_name_the_missing_step(she
         assert control.toolTip() == NO_PROJECT_TEXT
     assert shell.select_next_undecided() is None
     assert shell.status_message == "No undecided molecule is left"
+
+
+# --- 9. the table: columns, sort, order, Go to molecule (#1928) ----------------------------
+
+
+def _cell(shell, row: int, key: str) -> str:
+    """The text of the cell of list row ``row`` in the column ``key``, as the table draws it."""
+    from pyqtgraph.Qt import QtCore
+
+    from tether.gui.molecule_list import COLUMNS
+
+    table = shell.molecule_list
+    column = [c.key for c in COLUMNS].index(key)
+    index = table.model().index(table.table_row(row), column)
+    return table.model().data(index, QtCore.Qt.ItemDataRole.DisplayRole)
+
+
+def _table_names(shell) -> list[str]:
+    """The names of the shown rows, top to bottom, as the table shows them."""
+    view = shell.molecule_view
+    return [_cell(shell, row, "name") for row in view.shown_order() if view.shown(row)]
+
+
+def test_trace_values_read_the_window_and_the_bleach_frames() -> None:
+    from tether.gui.molecule_list import TraceValues, trace_values
+    from tether.gui.trace_dock import TraceView
+
+    donor = np.array([100.0, 300.0, 200.0, 0.0, 50.0])
+    acceptor = np.array([100.0, 100.0, 200.0, 0.0, 50.0])
+    whole = trace_values(TraceView(donor=donor, acceptor=acceptor))
+    # E = A / (D + A) frame by frame; the frame where D + A is 0 has no E and is left out.
+    assert whole.mean_e == pytest.approx(np.mean([0.5, 0.25, 0.5, 0.5]))
+    assert whole.total_intensity == pytest.approx(np.mean(donor + acceptor))
+    assert whole.window == 5
+    assert whole.bleach is None  # no photobleach pass: no bleach frame
+
+    windowed = trace_values(
+        TraceView(donor=donor, acceptor=acceptor, analysis_window=(1, 3), bleach_frames=(4, 2))
+    )
+    assert windowed == TraceValues(
+        mean_e=pytest.approx(np.mean([0.25, 0.5])),
+        total_intensity=pytest.approx(np.mean([400.0, 400.0])),
+        window=2,
+        bleach=2,
+    )
+    # A frame at the end of the trace means the dye does not bleach within it.
+    none = trace_values(TraceView(donor=donor, acceptor=acceptor, bleach_frames=(5, 5)))
+    assert none.bleach is None
+    dark = trace_values(TraceView(donor=np.zeros(3), acceptor=np.zeros(3)))
+    assert dark.mean_e is None and dark.total_intensity == 0.0
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_the_table_shows_every_column_and_empty_cells_where_no_value_exists(
+    shell, tmp_path
+) -> None:
+    from tether.gui.molecule_list import COLUMNS, trace_values
+    from tether.project.molecule_edits import add_molecule_tag
+
+    project, keys = _store(tmp_path, n=4)
+    project.sync_conditions()
+    (condition_id,) = project.molecules_by_condition()
+    project.set_category_list(condition_id, ["docked"])
+    project.accept(keys[0])
+    project.set_category(keys[1], "docked")
+    add_molecule_tag(project.path, keys[1], "revisit")
+    add_molecule_tag(project.path, keys[1], "edge")
+    assert shell.load_project(project.path) is not None
+    view = shell.molecule_view
+    view.set_columns_shown(c.key for c in COLUMNS)
+    assert view.shown_columns() == tuple(c.key for c in COLUMNS)
+    header = shell.molecule_list.model()
+    from pyqtgraph.Qt import QtCore
+
+    titles = [
+        header.headerData(i, QtCore.Qt.Orientation.Horizontal, QtCore.Qt.ItemDataRole.DisplayRole)
+        for i in range(len(COLUMNS))
+    ]
+    assert titles == [
+        "Name",
+        "Decision",
+        "Category",
+        "Tags",
+        "Mean E",
+        "Total intensity",
+        "Window",
+        "Bleach frame",
+        "States",
+        "Score",
+    ]
+
+    assert _cell(shell, 0, "name") == "mol-0"
+    assert _cell(shell, 0, "decision") == "Accepted"
+    assert _cell(shell, 1, "decision") == "Undecided"
+    assert _cell(shell, 1, "category") == "docked"
+    assert _cell(shell, 1, "tags") == "revisit, edge"
+    trace = shell._traces[2]
+    values = trace_values(trace)
+    assert _cell(shell, 2, "mean_e") == f"{values.mean_e:.3f}"
+    assert _cell(shell, 2, "total_intensity") == f"{values.total_intensity:.4g}"
+    assert _cell(shell, 2, "window") == str(values.window)
+    # The values that do not exist here are empty cells, never a zero: no category, no
+    # tags, no photobleach pass, no idealization, no ranker score.
+    for key in ("category", "tags", "bleach", "states", "score"):
+        assert _cell(shell, 2, key) == "", key
+    # The number of states shows once the shell gives it.
+    view.set_state_counts({2: 3})
+    assert _cell(shell, 2, "states") == "3"
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_a_click_on_a_header_sorts_the_view_and_a_second_click_reverses_it(
+    shell, qtbot, tmp_path
+) -> None:
+    from pyqtgraph.Qt import QtCore
+
+    from tether.gui.molecule_list import COLUMNS
+
+    project, keys = _store(tmp_path, n=6)
+    assert shell.load_project(project.path) is not None
+    view = shell.molecule_view
+    header = shell.molecule_list.horizontalHeader()
+    column = [c.key for c in COLUMNS].index("mean_e")
+
+    def click() -> None:
+        x = header.sectionViewportPosition(column) + 5
+        qtbot.mouseClick(
+            header.viewport(), QtCore.Qt.MouseButton.LeftButton, pos=QtCore.QPoint(x, 5)
+        )
+
+    means = [view.values(row).mean_e for row in range(6)]
+    click()
+    assert view.sort_key == ("mean_e", False)
+    assert view.shown_order() == sorted(range(6), key=lambda r: means[r])
+    assert header.sortIndicatorSection() == column
+    assert header.sortIndicatorOrder() == QtCore.Qt.SortOrder.AscendingOrder
+    assert view.order_text() == "sorted by Mean E, low to high"
+    assert view.order_bar.isVisibleTo(shell.window)
+    assert shell.status_message == (
+        "Molecule list sorted by Mean E, low to high; Next and Previous follow this order"
+    )
+    click()
+    assert view.sort_key == ("mean_e", True)
+    assert view.shown_order() == sorted(range(6), key=lambda r: -means[r])
+    assert header.sortIndicatorOrder() == QtCore.Qt.SortOrder.DescendingOrder
+
+    assert view.ranker_order_button.isEnabled()
+    view.ranker_order_button.click()
+    assert view.sort_key is None
+    assert view.shown_order() == list(range(6))
+    assert not view.ranker_order_button.isEnabled()
+    assert not view.order_bar.isVisibleTo(shell.window)
+    assert header.sortIndicatorSection() == -1
+    assert shell.status_message == (
+        "Molecule list in file order; Next and Previous follow this order"
+    )
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_an_empty_cell_sorts_last_and_ties_keep_the_stored_order(qapp) -> None:
+    from tether.gui.molecule_list import MoleculeListView
+    from tether.services.curation import UNDECIDED, MoleculeState
+
+    view = MoleculeListView()
+    try:
+        names = ["mol-10", "mol-2", "mol-3", "mol-1"]
+        states = [MoleculeState(i, f"k{i}", "m", UNDECIDED) for i in range(4)]
+        view.populate(names, states, [0.5, None, 0.5, 0.9])
+        view.sort_by("score")
+        assert view.shown_order() == [0, 2, 3, 1]  # the tie keeps 0 before 2; None last
+        view.sort_by("score", descending=True)
+        assert view.shown_order() == [3, 0, 2, 1]  # None still last
+        view.sort_by("name")
+        assert view.shown_order() == [3, 1, 2, 0]  # mol-2 before mol-10
+    finally:
+        view.close()
+        view.table.deleteLater()
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_sorting_never_changes_the_stored_order_or_the_store(shell, qtbot, tmp_path) -> None:
+    import hashlib
+
+    pytest.importorskip("sklearn")
+    from test_services_ranking import ranked_store
+    from tether.project.labels import curation_labels
+
+    project, _ = ranked_store(tmp_path, movies=2, per_movie=12, labeled=4)
+    assert shell.load_project(project.path) is not None
+    qtbot.waitUntil(lambda: not shell.ranker_busy, timeout=20000)
+    view = shell.molecule_view
+
+    def snapshot():
+        fit = shell._presort_fit
+        return (
+            hashlib.sha256(open(project.path, "rb").read()).hexdigest(),
+            curation_labels(project.path),
+            shell.list_store_rows,
+            dict(fit.rank_by_row),
+            dict(fit.score_by_row),
+            shell.recommended_store_rows,
+            view.recommended_rows,
+            sorted(shell.model_sessions),
+            view.scores,
+        )
+
+    before = snapshot()
+    assert shell._presort_fit is not None
+    assert view.order_text() == "in ranker order"
+    for key in ("score", "mean_e", "decision", "name"):
+        view.sort_by(key, descending=True)
+        assert view.sort_key == (key, True)
+        assert snapshot() == before
+    view.reset_order()
+    assert view.shown_order() == list(range(len(shell._traces)))
+    assert snapshot() == before
+    assert view.order_text() == "in ranker order"
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_next_and_previous_follow_the_shown_order_and_the_status_names_it(
+    shell, qtbot, tmp_path
+) -> None:
+    from tether.gui.curation import Command, CurationAction
+
+    project, keys = _store(tmp_path, n=5)
+    assert shell.load_project(project.path) is not None
+    view = shell.molecule_view
+    view.sort_by("name", descending=True)  # mol-4, mol-3, ..., mol-0
+    shell.molecule_list.setCurrentRow(4)
+    assert shell.status_message == "Molecule mol-4 (1/5, sorted by Name, Z to A)"
+
+    shell.controller.dispatch(Command(CurationAction.NEXT))
+    assert shell.molecule_list.currentRow() == 3
+    assert shell.status_message == "Molecule mol-3 (2/5, sorted by Name, Z to A)"
+    shell.controller.dispatch(Command(CurationAction.PREV))
+    assert shell.molecule_list.currentRow() == 4
+    # The arrow keys of the table walk the same order.
+    _press(qtbot, shell, "Key_Down")
+    assert shell.molecule_list.currentRow() == 3
+
+    # The advance after a decision goes to the next shown row in this order, too.
+    assert shell.advance_after_curation
+    shell.controller.dispatch(Command(CurationAction.ACCEPT))
+    assert shell.molecule_list.currentRow() == 2
+    # "Next undecided" searches in this order and wraps to the top of it.
+    shell.molecule_list.setCurrentRow(0)
+    assert shell.select_next_undecided() == 4
+
+    view.reset_order()
+    shell.molecule_list.setCurrentRow(1)
+    assert shell.status_message == "Molecule mol-1 (2/5)"
+    shell.controller.dispatch(Command(CurationAction.NEXT))
+    assert shell.molecule_list.currentRow() == 2
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_the_filter_and_the_state_marks_work_in_a_sorted_table(shell, qtbot, tmp_path) -> None:
+    from tether.gui.molecule_list import STATE_SHAPES
+
+    project, keys = _store(tmp_path, n=6)
+    project.accept(keys[1])
+    project.accept(keys[4])
+    project.reject(keys[2])
+    assert shell.load_project(project.path) is not None
+    view = shell.molecule_view
+    view.sort_by("name", descending=True)
+    view.set_filter("accepted")
+    assert _table_names(shell) == ["mol-4", "mol-1"]
+    assert _shown_rows(shell) == [1, 4]
+    shell.molecule_list.setCurrentRow(4)
+    _press(qtbot, shell, "Key_Down")
+    assert shell.molecule_list.currentRow() == 1
+    _press(qtbot, shell, "Key_Down")  # the last shown row in this order: it stays
+    assert shell.molecule_list.currentRow() == 1
+
+    view.set_filter("all")
+    # Each row keeps the mark of its state (#617): one icon per state, shape differs.
+    icons = {view.state(r).curation: shell.molecule_list.item(r).icon() for r in range(6)}
+    assert len(icons) == 3 and all(not icon.isNull() for icon in icons.values())
+    assert len(set(STATE_SHAPES.values())) == 3
+    # A decision in a sorted table updates its row where it stands: the table does not shift.
+    order = view.shown_order()
+    shell.molecule_list.setCurrentRow(0)
+    _press(qtbot, shell, "Key_Space")
+    assert _cell(shell, 0, "decision") == "Accepted"
+    assert view.shown_order() == order
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_go_to_molecule_takes_a_number_or_a_name(shell, qtbot, tmp_path) -> None:
+    from pyqtgraph.Qt import QtCore
+
+    project, keys = _store(tmp_path, n=12)
+    project.accept(keys[11])
+    assert shell.load_project(project.path) is not None
+    field = shell.molecule_view.go_to_field
+    assert field.isEnabled()
+
+    field.setText("7")
+    qtbot.keyClick(field, QtCore.Qt.Key.Key_Return)
+    assert shell.molecule_list.currentRow() == 7
+    assert shell.go_to_molecule("MOL-3") == 3  # a name, whatever its case
+    assert shell.go_to_molecule("mol-1") == 1  # an exact name before a part of one
+
+    # A molecule the filter hides is shown by showing all molecules first.
+    shell.molecule_view.set_filter("undecided")
+    assert not shell.molecule_view.shown(11)
+    assert shell.go_to_molecule("11") == 11
+    assert shell.molecule_view.filter_key == "all"
+    assert shell.status_message.endswith("; the filter now shows all molecules")
+
+    assert shell.go_to_molecule("mol-99") is None
+    assert shell.status_message == "Go to molecule: no molecule is named 'mol-99'"
+    assert shell.molecule_list.currentRow() == 11
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_the_shown_columns_and_their_widths_are_kept_for_the_next_launch(
+    qapp, qtbot, tmp_path
+) -> None:
+    from tether.gui import preferences
+    from tether.gui.molecule_list import DEFAULT_COLUMNS
+    from tether.gui.shell import TetherShell
+
+    prefs = tmp_path / "preferences.json"
+    first = TetherShell(preferences_file=prefs)
+    qtbot.addWidget(first.window)
+    view = first.molecule_view
+    assert view.shown_columns() == DEFAULT_COLUMNS
+    assert preferences.molecule_columns(prefs) is None  # nothing stored until a change
+
+    actions = {a.text(): a for a in view.columns_button.menu().actions()}
+    assert not actions["Name"].isEnabled()  # the name column always shows
+    actions["Bleach frame"].trigger()
+    actions["Tags"].trigger()
+    first.molecule_list.setColumnWidth(2, 140)  # Category
+    qtbot.waitUntil(lambda: (preferences.molecule_columns(prefs) or [()])[0] != (), timeout=3000)
+    qtbot.waitUntil(
+        lambda: preferences.molecule_columns(prefs).widths.get("category") == 140, timeout=3000
+    )
+    stored = preferences.molecule_columns(prefs)
+    assert stored.shown == ("name", "decision", "category", "mean_e", "bleach", "score")
+    first.close()
+
+    second = TetherShell(preferences_file=prefs)
+    qtbot.addWidget(second.window)
+    try:
+        assert second.molecule_view.shown_columns() == stored.shown
+        assert second.molecule_list.columnWidth(2) == 140
+    finally:
+        second.close()
+
+
+def test_the_stored_columns_read_each_value_on_its_own(tmp_path) -> None:
+    import json
+
+    from tether.gui import preferences
+
+    prefs = tmp_path / "preferences.json"
+    assert preferences.molecule_columns(prefs) is None
+    preferences.record_molecule_columns(["name", "score", "name"], {"score": 90}, prefs)
+    assert preferences.molecule_columns(prefs) == preferences.StoredColumns(
+        ("name", "score"), {"score": 90}
+    )
+    with pytest.raises(ValueError):
+        preferences.record_molecule_columns(["name"], {"name": 0}, prefs)
+    with pytest.raises(ValueError):
+        preferences.record_molecule_columns([""], {}, prefs)
+
+    data = json.loads(prefs.read_text(encoding="utf-8"))
+    data["molecule_columns"] = {"shown": ["name", "tags"], "widths": {"tags": True, "name": 5}}
+    prefs.write_text(json.dumps(data), encoding="utf-8")
+    assert preferences.molecule_columns(prefs) == preferences.StoredColumns(
+        ("name", "tags"), {"name": 5}
+    )
+    data["molecule_columns"] = {"shown": "name"}
+    prefs.write_text(json.dumps(data), encoding="utf-8")
+    assert preferences.molecule_columns(prefs) is None
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_five_thousand_molecules_read_no_file_and_compute_values_lazily(shell, monkeypatch) -> None:
+    import h5py
+
+    import tether.gui.molecule_list as molecule_list
+    from tether.gui.trace_dock import TraceView
+    from tether.project.perf import PER_TRACE_LATENCY_BUDGET_S, min_runtime
+    from tether.services.curation import CURATION_STATES, MoleculeState
+
+    n = 5000
+    rng = np.random.default_rng(11)
+    traces = [
+        TraceView(
+            donor=rng.uniform(400, 800, 200),
+            acceptor=rng.uniform(200, 600, 200),
+            molecule_key=f"k{i}",
+        )
+        for i in range(n)
+    ]
+    states = [
+        MoleculeState(i, f"k{i}", f"movie-{i % 10}", CURATION_STATES[i % 3], f"c{i % 4}")
+        for i in range(n)
+    ]
+    shell.window.show()
+    shell.set_section("curate")
+    shell.window.resize(1400, 1000)  # a table tall enough to draw some rows
+    shell.molecule_view.set_columns_shown(["name", "mean_e"])  # a value column in view
+    computed: list[int] = []
+    real = molecule_list.trace_values
+    monkeypatch.setattr(
+        molecule_list, "trace_values", lambda trace: computed.append(1) or real(trace)
+    )
+    opened: list[object] = []
+    real_file = h5py.File
+    monkeypatch.setattr(h5py, "File", lambda *a, **k: opened.append(a) or real_file(*a, **k))
+
+    shell.set_molecules(traces, states)
+    table = shell.molecule_list
+    table.viewport().grab()
+    for row in range(0, n, 997):  # scroll through the table
+        table.setCurrentRow(row)
+        table.viewport().grab()
+    shown_rows = table.viewport().height() // table.verticalHeader().defaultSectionSize() + 2
+    # Only the rows drawn are computed, each once.
+    assert 0 < len(computed) <= 6 * shown_rows
+    assert opened == []
+
+    # A sort by a value is one batch: every value once, and a second sort computes none.
+    computed.clear()
+    sorted_once = min_runtime(lambda: shell.molecule_view.sort_by("mean_e"), repeats=1)
+    assert len(computed) <= n
+    computed.clear()
+    again = min_runtime(lambda: shell.molecule_view.sort_by("mean_e", descending=True), repeats=3)
+    assert computed == []
+    assert opened == []
+    assert sorted_once < 10 * PER_TRACE_LATENCY_BUDGET_S, f"a sort took {sorted_once:.3f} s"
+    assert again < 10 * PER_TRACE_LATENCY_BUDGET_S, f"a sort took {again:.3f} s"
+    # One step in the sorted table stays within the budget of one render and navigate.
+    cursor = {"row": 0}
+
+    def step() -> None:
+        cursor["row"] = shell.molecule_view.shown_from(cursor["row"], 1) or 0
+        table.setCurrentRow(cursor["row"])
+        table.viewport().grab()
+
+    per_step = min_runtime(step, repeats=12)
+    assert per_step < PER_TRACE_LATENCY_BUDGET_S, f"one step took {per_step * 1000:.1f} ms"

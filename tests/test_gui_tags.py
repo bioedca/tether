@@ -126,12 +126,9 @@ def test_the_completions_leave_out_the_pipeline_tags(panel) -> None:
 @pytest.mark.gui
 @_needs_qt
 def test_the_list_offers_one_filter_for_each_tag(qapp) -> None:
-    from pyqtgraph.Qt import QtWidgets
-
     from tether.gui.molecule_list import TAG_FILTER_PREFIX, MoleculeListView
 
-    widget = QtWidgets.QListWidget()
-    view = MoleculeListView(widget)
+    view = MoleculeListView()
     try:
         view.populate(["a", "b", "c"], [_state(0, "revisit"), _state(1), _state(2, "Alpha")])
         tag_keys = [k for k in view.filter_keys() if k.startswith(TAG_FILTER_PREFIX)]
@@ -146,7 +143,7 @@ def test_the_list_offers_one_filter_for_each_tag(qapp) -> None:
         assert view.filter_key == "all"
     finally:
         view.close()
-        widget.deleteLater()
+        view.table.deleteLater()
 
 
 # --- the Conditions dialog ------------------------------------------------------------
