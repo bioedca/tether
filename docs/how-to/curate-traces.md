@@ -42,11 +42,14 @@ A dropped file of a different type does not open, and the status bar says why.
 whose file was moved or deleted shows grayed out, with its path. **Recent projects** on the
 start page shows the same list. If you have not opened a project yet, it says so.
 
-The start page also has **New project from a movie**, which opens the **Prepare** section
-and asks for the movies ([Import movies](import-movies.md)). **Import existing analysis**
-opens the wizard that **Import → Deep-LASI bundle…** in **Prepare** opens. Each entry has one
-line under it that says what it does. Press Tab to move to an entry, and Enter or Space to
-select it.
+The start page also has these entries:
+
+- **New project from a movie** opens the **Prepare** section and asks for the movies
+  ([Import movies](import-movies.md)).
+- **Import existing analysis** opens the Deep-LASI wizard of **Import → Deep-LASI bundle…**.
+
+Each entry has one line under it that says what it does. Press Tab to move to an entry.
+Press Enter or Space to select it.
 
 When the project opens, the status bar at the bottom of the application window names it and its molecule
 count:
