@@ -189,12 +189,15 @@ def test_two_spellings_of_one_project_share_one_identity(tmp_path: Path) -> None
 
 
 def test_layout_round_trips_and_clears(prefs: Path) -> None:
-    record_layout(b"\x00geo\xff", b"\x01state", prefs, section_hidden=["b", "a", "a"])
+    record_layout(
+        b"\x00geo\xff", b"\x01state", prefs, section_hidden=["b", "a", "a"], docks=["d", "c"]
+    )
     layout = stored_layout(prefs)
     assert layout is not None
     assert layout.geometry == b"\x00geo\xff"
     assert layout.state == b"\x01state"
     assert layout.section_hidden == ("a", "b")
+    assert layout.docks == ("c", "d")
     clear_layout(prefs)
     assert stored_layout(prefs) is None
 
