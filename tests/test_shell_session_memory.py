@@ -789,9 +789,10 @@ def test_a_failed_preferences_write_is_a_status_message_not_an_error(
     assert shell.project_path == path
     assert shell.set_curator_name("Ana")
     assert shell.curator_name == "Ana"
-    # The success message of the same action does not hide the failed save: the error
-    # stays in the status bar until dismissed (#627), and the success line stays
-    # information rather than carrying the error along.
+    # The success message of the same action does not lose the failed save: the error
+    # stays held until dismissed (#627), and Show error opens it while the later line
+    # covers it (#1925). The success line stays information rather than carrying the
+    # error along.
     sticky = shell.messages.sticky
     assert sticky is not None and sticky.level is Level.ERROR
     assert sticky.text == "Could not save preferences: read-only home"
@@ -799,8 +800,10 @@ def test_a_failed_preferences_write_is_a_status_message_not_an_error(
     assert shell.messages.latest.level is Level.INFO
     shell.reset_layout()
     assert shell.messages.sticky is not None
-    assert "Could not save preferences: read-only home" in shell.window.statusBar().currentMessage()
+    assert shell.window.statusBar().currentMessage() == shell.status_message
     assert "Could not save preferences" not in shell.status_message
+    assert shell.messages.show_button.text().startswith("Show ")
+    assert shell.messages.show_button.text().endswith(("error", "errors"))
     shell.close()  # the layout and position saves fail quietly too
 
 

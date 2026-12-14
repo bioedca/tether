@@ -151,7 +151,7 @@ def test_a_later_line_replaces_a_held_warning_which_stays_reachable(shell) -> No
     shell._status("Open project failed: no such file")
     shell._status("Molecule mol-2 (3/3)")
     assert bar.currentMessage() == "Molecule mol-2 (3/3)"
-    assert center.show_button.text() == "Show 2 warnings"
+    assert center.show_button.text() == "Show 2 warnings and errors"
     assert [m.text for m in center.held] == [warned, "Open project failed: no such file"]
     center.dismiss_button.click()
     assert center.sticky is None and center.held == []
@@ -159,10 +159,18 @@ def test_a_later_line_replaces_a_held_warning_which_stays_reachable(shell) -> No
     assert bar.currentMessage() == "Molecule mol-2 (3/3)"
 
 
-def test_a_held_error_is_named_on_show(shell) -> None:
+def test_show_names_what_is_held(shell) -> None:
     shell._status("Hand-off failed: disk full")
     shell._status("Molecule mol-1 (2/3)")
     assert shell.messages.show_button.text() == "Show error"
+    shell._status("Open project failed: no such file")
+    shell._status("Molecule mol-2 (3/3)")
+    assert shell.messages.show_button.text() == "Show 2 errors"
+    shell.messages.acknowledge()
+    shell._status("Idealize unavailable: wait for idealization to finish")
+    shell._status("Drop refused: drop one .tether project file at a time")
+    shell._status("Molecule mol-1 (2/3)")
+    assert shell.messages.show_button.text() == "Show 2 warnings"
 
 
 def _shown_window(qtbot, width: int):

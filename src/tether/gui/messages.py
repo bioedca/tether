@@ -407,9 +407,7 @@ class MessageCenter:
         latest = self.latest
         covered = held and latest is not self._held[-1]
         if covered:
-            noun = "error" if self._held[-1].level is Level.ERROR else "warning"
-            count = len(self._held)
-            self._show.setText(f"Show {noun}" if count == 1 else f"Show {count} warnings")
+            self._show.setText(_show_text(self._held))
         self._show.setVisible(covered)
         self._dismiss.setVisible(held)
         self._action_button.setVisible(self._action is not None)
@@ -660,6 +658,15 @@ class MessagesPanel:
             self._messages.pop(0)
             self._items.pop(0)
         self._table.scrollToItem(item)
+
+
+def _show_text(held: Sequence[Message]) -> str:
+    """Return the label of **Show warning** for the ``held`` messages."""
+    levels = {message.level for message in held}
+    noun = "warning" if levels == {Level.WARNING} else "error" if levels == {Level.ERROR} else ""
+    if len(held) == 1:
+        return f"Show {noun}"
+    return f"Show {len(held)} {noun}s" if noun else f"Show {len(held)} warnings and errors"
 
 
 #: The column of the Messages panel that holds the text of a message or of a detail.
