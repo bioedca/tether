@@ -659,8 +659,8 @@ project's photobleach detection
 ([Estimate the factors with a script](apply-corrections.md#estimate-the-factors-with-a-script)).
 
 After the window, the FRET plot draws E faint. After both dyes bleach, E is a ratio of two
-values near zero, and these frames would otherwise fill the plot with spikes. Only the E inside
-the window sets the range when you auto-scale the FRET plot.
+values near zero. Drawn at full contrast, these frames fill the plot with spikes. When you
+auto-scale the FRET plot, only the E inside the window sets the range.
 
 ### Mark the photobleach point of every molecule
 
@@ -669,16 +669,15 @@ To do what **P** does for each molecule of a movie at once:
 1. Select a molecule of the movie.
 2. Choose **Curation → Mark photobleach for all molecules**.
 
-Tether runs the same detection as **P** on each molecule of the movie and ends its analysis
-window at the bleach. A molecule whose window you set already is skipped, so your windows stay.
+Tether runs the detection of **P** on each molecule of the movie. It ends each analysis window
+at the bleach. A molecule whose window you set already is skipped, so your windows stay.
 The status bar gives the counts, for example
 `Photobleach marked for movie movie-1: 52 windows set, 3 skipped (window already set), 10 not found`.
-A molecule is *not found* when its trace has no bleach step after the window start: its window
+A molecule is *not found* when its trace has no bleach step after the window start. Its window
 does not change.
 
-To take back the whole action, choose **Edit → Undo**. One undo gives every window back. The
-command line runs the same action with
-[`tether mark-photobleach`](../cli.md#tether-mark-photobleach).
+To take back the whole action, choose **Edit → Undo**. One undo gives every window back. On the
+command line, [`tether mark-photobleach`](../cli.md#tether-mark-photobleach) does the same.
 
 ### Edit the categories of a condition
 

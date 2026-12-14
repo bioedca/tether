@@ -2612,7 +2612,7 @@ tether mark-photobleach [-h] [--movie ID] [--by NAME] project
 | `--by NAME` | your login name | The name of the curator that the window edits are written for. |
 
 For each molecule, Tether finds the first frame where the summed donor and acceptor intensity
-bleaches, with the detector of the **P** key, and ends the window there. The window start does
+bleaches. It uses the detector of the **P** key and ends the window there. The window start does
 not move. No new detection rule or threshold is used, and no stored E value changes.
 
 - A molecule whose window is narrower than its trace already is skipped. A curator or an earlier
