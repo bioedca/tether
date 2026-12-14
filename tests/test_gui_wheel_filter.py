@@ -134,8 +134,17 @@ def test_a_focused_box_keeps_the_wheel(import_page, qtbot) -> None:
 def test_the_wheel_no_longer_gives_a_box_focus(import_page) -> None:
     from pyqtgraph.Qt import QtCore, QtWidgets
 
-    layout = _named(import_page.widget, QtWidgets.QComboBox, "Channel layout")
-    assert layout.focusPolicy() == QtCore.Qt.FocusPolicy.StrongFocus
+    # The style decides the policy (macOS gives a combo box Tab focus only); the filter
+    # takes the wheel out of it and leaves the rest.
+    wheel = QtCore.Qt.FocusPolicy.WheelFocus
+    strong = QtCore.Qt.FocusPolicy.StrongFocus
+    dock = import_page.widget
+    for box in (
+        _named(dock, QtWidgets.QComboBox, "Channel layout"),
+        _named(dock, QtWidgets.QDoubleSpinBox, "Frame time in seconds"),
+    ):
+        assert box.focusPolicy() != wheel
+        assert box.focusPolicy().value & strong.value == box.focusPolicy().value
 
 
 def test_an_unfocused_slider_keeps_its_value_and_scrolls_the_area(qtbot, guard) -> None:
