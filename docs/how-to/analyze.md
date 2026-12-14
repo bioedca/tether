@@ -71,8 +71,8 @@ plot left out, and the reason:
 All molecules: 398 molecule(s), accepted and undecided; the plot draws 373 of 398: 25 have no fit in the model 'vbconhmm'.
 ```
 
-Point to a series in **Layers** to see its population line as a tooltip. The status bar names
-the plot and how many molecules went into each series when you change the plot or a series.
+Point to a series in **Layers** to see its population line as a tooltip. The status bar also
+names the plot and the count of each series.
 
 Rejected molecules are left out, and the population line says how many. Choose
 **Transition-density plot (B1)** or **Dwell-time survival (B2)** in **Plot** to see the other
