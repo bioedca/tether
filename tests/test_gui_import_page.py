@@ -58,6 +58,19 @@ def _project_with_moved_movie(tmp_path):
     return project, movie
 
 
+def _write_paged_movie(path, frames: int = _FRAMES):
+    """A movie whose frames are separate pages with a directory between each, uncompressed.
+
+    That is how the MetaMorph files of the public Papylio example data set keep their frames
+    (#1940): every value is there, but not as one block the reader can map in place.
+    """
+    data = np.random.default_rng(1940).integers(0, 1000, size=(frames, _H, _W), dtype="uint16")
+    with tifffile.TiffWriter(path) as writer:
+        for frame in data:
+            writer.write(frame, photometric="minisblack", metadata=None, description="frame")
+    return path
+
+
 # --- the Qt-free steps ------------------------------------------------------------------
 
 
@@ -270,6 +283,7 @@ def page(qtbot):
     built = ImportPage(status=lines.append, use_movie=lambda p, t: used.append((p, t)))
     qtbot.addWidget(built.widget)
     built.used = used  # type: ignore[attr-defined]
+    built.lines = lines  # type: ignore[attr-defined]
     yield built
     built.close()
 
@@ -626,3 +640,62 @@ def test_an_add_that_adds_nothing_keeps_the_draft(page, qtbot, tmp_path) -> None
     assert "Added 0" not in page.message and "junk.tif" in page.message
     assert page.view.frame.shape == (_W, _H)  # the draft, not the saved layout
     assert page.entries[0].applied is False
+
+
+@needs_qt
+def test_a_movie_the_reader_cannot_map_is_refused_in_plain_words_with_what_to_do(
+    page, qtbot, tmp_path
+) -> None:
+    from tether.gui.import_page import IMPORT_GUIDE
+
+    paged = [_write_paged_movie(tmp_path / f"ssHJ1_{i}.tif") for i in (1, 2)]
+    _add(page, qtbot, *paged, _write_movie(tmp_path / "good.tif"))
+    assert [e.name for e in page.entries] == ["good.tif"]
+    lines = page.message.splitlines()
+    # What: one line for each file, whole, in plain words.
+    assert lines[:4] == [
+        "Added 1 movie(s).",
+        "2 file(s) not added:",
+        "• ssHJ1_1.tif: Tether cannot read how this file stores its frames.",
+        "• ssHJ1_2.tif: Tether cannot read how this file stores its frames.",
+    ]
+    # Why, then what to do: the remedy that exists, and the guide that shows it.
+    assert lines[4].startswith("Why: ") and "uncompressed TIFF" in lines[4]
+    assert lines[5].startswith("What to do: ") and "File > Save As > Tiff" in lines[5]
+    assert not page.guide_link.isHidden()
+    assert IMPORT_GUIDE.removeprefix("docs/").removesuffix(".md") in page.guide_link.text()
+    assert "memory-mappable" not in page.message
+    # The technical cause is under Details, and the status bar gets one short line.
+    assert page.message_details.count("is not memory-mappable") == 2
+    assert page.lines[-1] == "Added 1 movie(s). Not added: 2 file(s), listed on the Import panel."
+    # A saved copy whose frames are one block is added.
+    with tifffile.TiffFile(paged[0]) as tif:
+        tifffile.imwrite(tmp_path / "copy.tif", tif.asarray(), photometric="minisblack")
+    _add(page, qtbot, tmp_path / "copy.tif")
+    assert page.message == "Added 1 movie(s)."
+    assert page.guide_link.isHidden() and page.message_details == ""
+
+
+@needs_qt
+def test_a_file_no_reader_opens_gives_its_reason_and_no_storage_remedy(page, qtbot, tmp_path):
+    junk = tmp_path / "junk.tif"
+    junk.write_bytes(b"not a movie")
+    _add(page, qtbot, junk)
+    first, second = page.message.splitlines()
+    assert first == "1 file(s) not added:" and second.startswith("• junk.tif: ")
+    assert "What to do" not in page.message and page.guide_link.isHidden()
+    assert page.lines[-1] == "Not added: 1 file(s), listed on the Import panel."
+
+
+@needs_qt
+def test_the_storage_remedy_names_only_the_files_it_fixes(page, qtbot, tmp_path) -> None:
+    junk = tmp_path / "junk.tif"
+    junk.write_bytes(b"not a movie")
+    _add(page, qtbot, junk, _write_paged_movie(tmp_path / "paged.tif"))
+    lines = page.message.splitlines()
+    assert lines[0] == "2 file(s) not added:" and lines[1].startswith("• junk.tif: ")
+    why, todo = lines[3:]
+    assert why.endswith("The frames of paged.tif are compressed, or kept in separate pieces.")
+    assert todo.startswith("What to do: open paged.tif in Fiji and save a copy with ")
+    assert "junk.tif" not in why + todo
+    assert not page.guide_link.isHidden()
