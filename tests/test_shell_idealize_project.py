@@ -489,6 +489,9 @@ def test_the_i_key_opens_the_dialog_and_fits_the_project(shell, qtbot, tmp_path,
         # The dialog stays, and shows the running fit (#1971).
         assert shell.idealize_dialog is dialog and dialog.running
         assert dialog.dialog.isVisible() and dialog.ok_button.isHidden()
+        # Modeless: the window can be browsed while the dialog shows the fit.
+        assert dialog.dialog.windowModality() == QtCore.Qt.WindowModality.NonModal
+        assert not dialog.dialog.isModal()
         assert not dialog.cancel_fit_button.isHidden()
         assert shell.is_idealizing
         assert shell.status_message == "Idealizing project (consensus VB-HMM)…"
@@ -832,3 +835,22 @@ def test_a_located_sidecar_that_does_not_start_can_be_replaced_or_forgotten(
     assert again.forget_button.isHidden() and not again.locate_button.isHidden()
     assert not again.install_guide.isHidden()
     assert again.choice() == _fit()
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_a_window_modal_dialog_turns_modeless_when_its_fit_starts(qapp, qtbot) -> None:
+    """Whoever opened it, the dialog does not block the window while the fit runs."""
+    from pyqtgraph.Qt import QtCore, QtWidgets
+
+    from tether.gui.idealize_project import FitProgress, IdealizeProjectDialog
+
+    window = QtWidgets.QWidget()
+    qtbot.addWidget(window)
+    dialog = IdealizeProjectDialog(_facts(), parent=window)
+    dialog.dialog.open()  # window-modal
+    assert dialog.dialog.windowModality() == QtCore.Qt.WindowModality.WindowModal
+    dialog.start_running(FitProgress(_fit()), cancel=lambda: None)
+    assert dialog.dialog.windowModality() == QtCore.Qt.WindowModality.NonModal
+    assert dialog.dialog.isVisible() and dialog.running
+    dialog.dialog.close()

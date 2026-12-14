@@ -858,10 +858,22 @@ class IdealizeProjectDialog:
         self._sync()
 
     def start_running(self, progress: FitProgress, cancel: Callable[[], object]) -> None:
-        """Show the running fit: its stage and count, the elapsed time and **Cancel**."""
+        """Show the running fit: its stage and count, the elapsed time and **Cancel**.
+
+        The dialog is modeless from here, so the window stays usable while the fit runs.
+        """
+        from pyqtgraph.Qt import QtCore
+
         self._progress = progress
         self._cancel = cancel
         self._state = "running"
+        if self._dialog.windowModality() != QtCore.Qt.WindowModality.NonModal:
+            # The window stays usable while the fit runs; Qt applies a new modality on show.
+            shown = self._dialog.isVisible()
+            self._dialog.hide()
+            self._dialog.setWindowModality(QtCore.Qt.WindowModality.NonModal)
+            if shown:
+                self._dialog.show()
         self._fit_cancel.setEnabled(True)
         self._show_state()
         self.show_progress()

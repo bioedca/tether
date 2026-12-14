@@ -9699,7 +9699,10 @@ class TetherShell:
                 self._idealize_dialog = None
 
         dialog.dialog.finished.connect(closed)
-        dialog.dialog.open()
+        # Modeless, not open(): open() is window-modal, and the dialog stays while the fit
+        # runs, which must leave the window usable (#1971).
+        dialog.dialog.setModal(False)
+        dialog.dialog.show()
         return dialog
 
     def idealize_project(self, fit: Any) -> bool:
