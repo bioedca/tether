@@ -62,6 +62,12 @@ at least as thick as its line ([`TraceDock.legend`][]). It sits outside every da
 cannot be dragged, so it never covers a trace and a drag on a plot always pans or zooms the plot.
 The total's entry shows only while the total is drawn.
 
+**Reset view** (#1957). A zoom or a pan of the time plots is undone by the **Reset view**
+button above them or its curation key (**Home** by default), which return both plots to the
+whole trace ([`TraceDock.reset_view`][]). Selecting another molecule does the same unless the
+**Keep zoom** box is on. The intensity plot shows its own time-axis values whenever its time
+range differs from the FRET plot's, so the top plot is never read off an axis that is not its own.
+
 **Lazy Qt import.** As in [`tether.gui.movie_panel`][], pyqtgraph and its Qt
 binding are imported lazily inside [`TraceDock.__init__`][], so importing this
 module (and using the Qt-free [`TraceView`][] value object) costs no Qt — the
@@ -99,8 +105,10 @@ __all__ = [
     "DEFAULT_CROSSCORR_MAX_LAG",
     "IDEALIZATION_HIDDEN_TEXT",
     "INTENSITY_MODE_LABELS",
+    "KEEP_ZOOM_TEXT",
     "NO_CORRECTION_TEXT",
     "OUTSIDE_WINDOW_TEXT",
+    "RESET_VIEW_TEXT",
     "UNREAD_STATE_TEXT",
     "Efficiency",
     "IntensityMode",
@@ -157,6 +165,9 @@ UNREAD_STATE_TEXT = "corrected E needs an approved correction, and no correction
 #: What the grey shade on the time-series panels marks (#364).
 OUTSIDE_WINDOW_TEXT = "Outside the analysis window: frames the analysis does not read (grey shade)"
 _BLEACH_TEXT = "{channel} first-bleach frame, as the project's photobleach pass stored it"
+#: The tooltips of the zoom controls above the plots (#1957).
+RESET_VIEW_TEXT = "Show the whole trace in the intensity and FRET plots again"
+KEEP_ZOOM_TEXT = "Keep the zoom of the plots when you select another molecule"
 _INTENSITY_LABELS: dict[IntensityMode, tuple[str, str]] = {
     "raw": ("Intensity", "a.u."),
     "relative": ("Relative intensity", ""),
@@ -623,6 +634,21 @@ class TraceDock:
         toggles.addWidget(mode_label)
         toggles.addWidget(self._intensity_combo)
         toggles.addStretch(1)
+        # The way back from a zoom or a pan (#1957). Like the boxes, neither control takes
+        # keyboard focus, so Space and the arrow keys stay curation keys.
+        self._keep_zoom = False
+        self._keep_zoom_checkbox = QtWidgets.QCheckBox("Keep zoom")
+        self._keep_zoom_checkbox.setObjectName("trace-keep-zoom")
+        self._keep_zoom_checkbox.setFocusPolicy(QtCore.Qt.FocusPolicy.NoFocus)
+        self._keep_zoom_checkbox.setToolTip(KEEP_ZOOM_TEXT)
+        self._keep_zoom_checkbox.toggled.connect(self.set_keep_zoom)
+        toggles.addWidget(self._keep_zoom_checkbox)
+        self._reset_view_button = QtWidgets.QPushButton("Reset view")
+        self._reset_view_button.setObjectName("trace-reset-view")
+        self._reset_view_button.setFocusPolicy(QtCore.Qt.FocusPolicy.NoFocus)
+        self._reset_view_button.setToolTip(RESET_VIEW_TEXT)
+        self._reset_view_button.clicked.connect(self.reset_view)
+        toggles.addWidget(self._reset_view_button)
         vbox.addLayout(toggles)
 
         # The legend (#1955): a strip of its own above the plots, outside every data area, so
@@ -801,6 +827,12 @@ class TraceDock:
             line.sigPositionChanged.connect(self._on_cursor_dragged)
         self._crosscorr_curve = self._crosscorr_plot.plot([], [])
         self._set_crosscorr_axis_label()
+        # The intensity plot's time-axis values show while its time range is not the FRET
+        # plot's (#1957): the x-link lines the two up by pixels, so their ranges differ
+        # whenever their left axes differ in width.
+        self._intensity_time_values = False
+        for plot in (self._intensity_plot, self._fret_plot):
+            plot.getViewBox().sigXRangeChanged.connect(self._sync_time_values)
 
         # Marginal-histogram bar items (created lazily; replaced on each update). The
         # intensity marginal is the total in ND-Raw, and the donor beside the acceptor
@@ -923,6 +955,26 @@ class TraceDock:
     def tags(self) -> TagPanel:
         """The row under the reject reason that shows and edits the free tags (#634)."""
         return self._tags
+
+    @property
+    def reset_view_button(self) -> QtWidgets.QPushButton:
+        """The **Reset view** button (#1957); without a trace it does nothing."""
+        return self._reset_view_button
+
+    @property
+    def keep_zoom_checkbox(self) -> QtWidgets.QCheckBox:
+        """The **Keep zoom** box (#1957): on, a new molecule keeps the zoom."""
+        return self._keep_zoom_checkbox
+
+    @property
+    def keep_zoom(self) -> bool:
+        """Whether a new molecule keeps the zoom of the time plots (#1957)."""
+        return self._keep_zoom
+
+    @property
+    def intensity_time_values(self) -> bool:
+        """Whether the intensity plot shows its own time-axis values (#1957)."""
+        return self._intensity_time_values
 
     @property
     def time_checkbox(self) -> QtWidgets.QCheckBox:
@@ -1223,6 +1275,8 @@ class TraceDock:
         last = trace.n_frames - 1
         self._cursor_frame = 0 if self._cursor_frame is None else min(self._cursor_frame, last)
         self._render()
+        if not self._keep_zoom:
+            self.reset_view()
 
     def set_frame_time(self, frame_time: float | None) -> None:
         """Give the shown trace a new ``frame_time`` and re-render (#1517).
@@ -1303,6 +1357,28 @@ class TraceDock:
         self._intensity_plot.enableAutoRange(axis="y", enable=True)
         if self._trace is not None:
             self._render()
+
+    def reset_view(self) -> None:
+        """Return the intensity and FRET plots to the whole trace (#1957).
+
+        The time axis and the intensity axis range themselves on the trace again, as on a
+        first show, and the FRET axis goes back to ``0-1``. The **Reset view** button and its
+        curation key call this. Without a trace it does nothing.
+        """
+        if self._trace is None:
+            return
+        view = self._intensity_plot.getViewBox()
+        view.enableAutoRange(x=True, y=True)
+        view.updateAutoRange()
+        self._fret_plot.setYRange(*_FRET_RANGE, padding=0)
+        self._sync_time_values()
+
+    def set_keep_zoom(self, keep: bool) -> None:
+        """Keep the zoom when another molecule shows (``True``), or show its whole trace."""
+        self._keep_zoom = bool(keep)
+        blocker = self._keep_zoom_checkbox.blockSignals(True)
+        self._keep_zoom_checkbox.setChecked(self._keep_zoom)
+        self._keep_zoom_checkbox.blockSignals(blocker)
 
     def set_grid(self, visible: bool) -> None:
         """Show or hide the grid of the intensity, FRET and cross-correlation plots (#364)."""
@@ -1476,6 +1552,18 @@ class TraceDock:
         mode = self._intensity_combo.itemData(index)
         if mode in INTENSITY_MODE_LABELS and mode != self._intensity_mode:
             self.set_intensity_mode(mode)
+
+    def _sync_time_values(self, *_: object) -> None:
+        """Show the intensity plot's time-axis values while its range is not the FRET plot's."""
+        (left, right), (f_left, f_right) = (
+            self._intensity_plot.getViewBox().viewRange()[0],
+            self._fret_plot.getViewBox().viewRange()[0],
+        )
+        tolerance = 1e-6 * max(abs(right - left), abs(f_right - f_left), 1e-12)
+        show = abs(left - f_left) > tolerance or abs(right - f_right) > tolerance
+        if show != self._intensity_time_values:
+            self._intensity_time_values = show
+            self._intensity_plot.getAxis("bottom").setStyle(showValues=show)
 
     def _apply_grid(self) -> None:
         for plot in (self._intensity_plot, self._fret_plot, self._crosscorr_plot):

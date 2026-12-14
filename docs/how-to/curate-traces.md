@@ -116,6 +116,12 @@ the project's photobleach detection. A molecule it has not run on shows no dotte
 
 Press **G** to hide or show the grid of the plots.
 
+The mouse wheel zooms a plot and a drag pans it. To see the whole trace again, click
+**Reset view** above the plots. The Home key and **Curation → Reset trace view** do the same.
+The intensity and FRET plots go back to the whole trace, and the FRET axis to 0 to 1. A new
+molecule also shows its whole trace, unless the **Keep zoom** box is on. While the two time
+plots show different time ranges, the intensity plot shows its own time values too.
+
 1. Press **Right arrow** or **Down arrow** for the next molecule.
 2. Press **Left arrow** or **Up arrow** for the previous one.
 3. Or click a name in the list.

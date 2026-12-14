@@ -1063,3 +1063,151 @@ def test_dock_legend_names_the_total_only_while_it_is_drawn(qtbot) -> None:
         assert not dock.total_curve.isVisible() and not total.isVisible()
         dock.set_intensity_mode("raw")
         assert dock.total_curve.isVisible() and total.isVisible()
+
+
+# --- Reset view and Keep zoom (#1957) ----------------------------------------
+
+
+def _x_range(plot) -> tuple[float, float]:
+    left, right = plot.getViewBox().viewRange()[0]
+    return float(left), float(right)
+
+
+def _shows_whole_trace(plot, trace: TraceView) -> bool:
+    x = trace.time_axis("seconds")
+    left, right = _x_range(plot)
+    return left <= float(x[0]) and right >= float(x[-1])
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_reset_view_returns_both_plots_to_the_whole_trace(qtbot) -> None:
+    from pyqtgraph.Qt import QtCore
+
+    from tether.gui.trace_dock import RESET_VIEW_TEXT, TraceDock
+
+    smd = read_smd(FIXTURE)
+    trace = trace_from_smd(smd.raw, 0, frame_time=0.1)
+    with TraceDock() as dock:
+        qtbot.addWidget(dock.widget)
+        dock.widget.resize(900, 640)
+        dock.widget.show()
+        qtbot.waitExposed(dock.widget)
+        button = dock.reset_view_button
+        assert button.text() == "Reset view" and button.toolTip() == RESET_VIEW_TEXT
+        # It takes no keyboard focus, so Space and the arrows stay curation keys.
+        assert button.focusPolicy() == QtCore.Qt.FocusPolicy.NoFocus
+        button.click()  # nothing to reset yet: it does nothing
+
+        dock.set_trace(trace)
+        qtbot.wait(10)
+        for plot in (dock.intensity_plot, dock.fret_plot):
+            assert _shows_whole_trace(plot, trace)
+
+        # A stray wheel zoom on the FRET plot, in time and in E, and one on the intensity.
+        dock.fret_plot.getViewBox().scaleBy(x=0.2, y=0.5)
+        dock.intensity_plot.getViewBox().scaleBy(y=0.1)
+        for plot in (dock.intensity_plot, dock.fret_plot):
+            assert not _shows_whole_trace(plot, trace)
+
+        button.click()
+        qtbot.wait(10)
+        for plot in (dock.intensity_plot, dock.fret_plot):
+            assert _shows_whole_trace(plot, trace)
+        assert dock.fret_plot.getViewBox().viewRange()[1] == pytest.approx([0.0, 1.0])
+        low, high = dock.intensity_plot.getViewBox().viewRange()[1]
+        assert low <= float(np.nanmin(trace.donor)) and high >= float(np.nanmax(trace.total))
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_a_new_molecule_shows_its_whole_trace_unless_keep_zoom_is_on(qtbot) -> None:
+    from pyqtgraph.Qt import QtCore
+
+    from tether.gui.trace_dock import KEEP_ZOOM_TEXT, TraceDock
+
+    smd = read_smd(FIXTURE)
+    first, second, third = (trace_from_smd(smd.raw, m, frame_time=0.1) for m in (0, 1, 2))
+    with TraceDock() as dock:
+        qtbot.addWidget(dock.widget)
+        dock.widget.resize(900, 640)
+        dock.widget.show()
+        qtbot.waitExposed(dock.widget)
+        box = dock.keep_zoom_checkbox
+        assert box.text() == "Keep zoom" and box.toolTip() == KEEP_ZOOM_TEXT
+        assert box.focusPolicy() == QtCore.Qt.FocusPolicy.NoFocus
+        assert not dock.keep_zoom and not box.isChecked()  # off by default
+
+        dock.set_trace(first)
+        dock.fret_plot.getViewBox().scaleBy(x=0.2)
+        dock.set_trace(second)
+        qtbot.wait(10)
+        for plot in (dock.intensity_plot, dock.fret_plot):
+            assert _shows_whole_trace(plot, second)
+
+        box.click()  # a click turns it on
+        assert dock.keep_zoom
+        dock.fret_plot.getViewBox().scaleBy(x=0.2)
+        zoomed = _x_range(dock.intensity_plot)
+        dock.set_trace(third)
+        qtbot.wait(10)
+        assert _x_range(dock.intensity_plot) == pytest.approx(zoomed)
+        assert not _shows_whole_trace(dock.intensity_plot, third)
+
+        dock.set_keep_zoom(False)  # a call moves the box too
+        assert not box.isChecked() and not dock.keep_zoom
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_unequal_time_ranges_put_time_values_on_both_plots(qtbot) -> None:
+    from tether.gui.trace_dock import TraceDock
+
+    smd = read_smd(FIXTURE)
+    with TraceDock() as dock:
+        qtbot.addWidget(dock.widget)
+        dock.set_trace(trace_from_smd(smd.raw, 0, frame_time=0.1))
+        intensity_axis = dock.intensity_plot.getAxis("bottom")
+        fret_axis = dock.fret_plot.getAxis("bottom")
+
+        # Equal ranges: the FRET plot's axis below serves both, as before.
+        assert _x_range(dock.intensity_plot) == pytest.approx(_x_range(dock.fret_plot))
+        assert not dock.intensity_time_values
+        assert not intensity_axis.style["showValues"] and fret_axis.style["showValues"]
+
+        # The intensity plot moves while the FRET plot does not follow: the ranges differ.
+        fret_view = dock.fret_plot.getViewBox()
+        fret_view.blockLink(True)
+        try:
+            dock.intensity_plot.setXRange(20.0, 60.0, padding=0)
+        finally:
+            fret_view.blockLink(False)
+        assert _x_range(dock.intensity_plot) != pytest.approx(_x_range(dock.fret_plot))
+        assert dock.intensity_time_values
+        assert intensity_axis.style["showValues"] and fret_axis.style["showValues"]
+
+        dock.reset_view()  # equal again: the values go back to the plot below
+        assert _x_range(dock.intensity_plot) == pytest.approx(_x_range(dock.fret_plot))
+        assert not dock.intensity_time_values and not intensity_axis.style["showValues"]
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_pixel_aligned_plots_with_unequal_ranges_label_both_time_axes(qtbot) -> None:
+    from tether.gui.trace_dock import TraceDock
+
+    smd = read_smd(FIXTURE)
+    with TraceDock() as dock:
+        qtbot.addWidget(dock.widget)
+        dock.widget.resize(900, 640)
+        dock.widget.show()
+        qtbot.waitExposed(dock.widget)
+        dock.set_trace(trace_from_smd(smd.raw, 0, frame_time=0.1))
+        qtbot.wait(10)
+        # Shown, the x-link lines the plots up by pixels; left axes of different widths
+        # then give the two plots different time ranges, and the top plot its own values.
+        widths = {plot.getAxis("left").width() for plot in (dock.intensity_plot, dock.fret_plot)}
+        unequal = _x_range(dock.intensity_plot) != pytest.approx(_x_range(dock.fret_plot))
+        assert unequal == (len(widths) == 2)
+        assert dock.intensity_time_values == unequal
+        assert dock.intensity_plot.getAxis("bottom").style["showValues"] == unequal
