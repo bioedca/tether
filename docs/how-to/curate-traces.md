@@ -944,8 +944,13 @@ If the project or its next step cannot be read, the start page shows. The status
 why. To start on the start page, clear **File → Reopen last project at start**. A project that
 you name at start, or open from your file manager, opens in place of the last project.
 
-**View → Reset layout** puts the window and its panels back in their first positions. It also
-forgets the saved positions.
+**View → Reset layout** puts the window and its panels back in their first positions and sizes.
+A maximized window gets its first size again. It also forgets the saved positions.
+
+If the saved positions cannot be used, the window opens with its first positions. This occurs
+when the positions come from another version of Tether, name a panel that this version does not
+have, or put the window off every screen. The **Messages** panel then shows one line that tells
+you why.
 
 The application writes none of this into the `.tether` file, so a project you share carries
 none of it. It keeps it in a file named `preferences.json` in your own settings folder:

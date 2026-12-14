@@ -477,6 +477,10 @@ class StoredLayout(NamedTuple):
     Qt's state cannot tell such a dock from one the user closed, and the shell (#341) hides
     every dock of a section that is not showing; these docks count as shown on restore.
     """
+    docks: tuple[str, ...] = ()
+    """The object names of every dock the state places, so a dock that no longer exists
+    is found before Qt is given the state (#1933). Empty in a layout stored before it.
+    """
 
 
 def stored_layout(preferences_file: Path | None = None) -> StoredLayout | None:
@@ -487,9 +491,13 @@ def stored_layout(preferences_file: Path | None = None) -> StoredLayout | None:
     geometry, state = _decode(value.get("geometry")), _decode(value.get("state"))
     if geometry is None or state is None:
         return None
-    hidden = value.get("section_hidden", [])
-    names = tuple(n for n in hidden if isinstance(n, str)) if isinstance(hidden, list) else ()
-    return StoredLayout(geometry, state, names)
+    return StoredLayout(
+        geometry, state, _names(value.get("section_hidden")), _names(value.get("docks"))
+    )
+
+
+def _names(value: object) -> tuple[str, ...]:
+    return tuple(n for n in value if isinstance(n, str)) if isinstance(value, list) else ()
 
 
 def record_layout(
@@ -498,16 +506,19 @@ def record_layout(
     preferences_file: Path | None = None,
     *,
     section_hidden: Iterable[str] = (),
+    docks: Iterable[str] = (),
 ) -> Path:
     """Store the main window's ``saveGeometry`` and ``saveState`` bytes.
 
     ``section_hidden`` names the docks hidden only because their section was not current
-    ([`StoredLayout.section_hidden`][]).
+    ([`StoredLayout.section_hidden`][]), and ``docks`` every dock the state places
+    ([`StoredLayout.docks`][]).
     """
     encoded = {
         "geometry": base64.b64encode(bytes(geometry)).decode("ascii"),
         "state": base64.b64encode(bytes(state)).decode("ascii"),
         "section_hidden": sorted({str(name) for name in section_hidden}),
+        "docks": sorted({str(name) for name in docks}),
     }
 
     def mutate(data: dict[str, Any]) -> None:
