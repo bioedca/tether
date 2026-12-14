@@ -1038,3 +1038,149 @@ def test_a_filter_that_shows_no_molecule_unlinks_the_frames(section_shell, tmp_p
     assert shell.frame_link.linked
     _drag_cursor(shell, 5)
     assert panel.current_frame == 5
+
+
+# --- napari's own controls are hidden at the Simple level (#1949) ------------------------
+
+
+def _napari_windows(root) -> list:
+    from qtpy.QtWidgets import QMainWindow
+
+    return [w for w in root.findChildren(QMainWindow) if type(w).__module__.startswith("napari")]
+
+
+@needs_napari
+@needs_gl
+def test_the_curate_movie_dock_shows_no_napari_menu_layer_control_or_hint(
+    section_shell, tmp_path
+) -> None:
+    shell = _open(section_shell, _store(tmp_path))
+    panel = shell.movie_panel
+    dock = shell.movie_dock
+    window = panel.qt_window
+    qt_viewer = panel.viewer.window._qt_viewer
+
+    assert not panel.expert
+    assert window.menuBar().isHidden()
+    assert window.statusBar().isHidden()
+    for napari_dock in (
+        qt_viewer.dockLayerList,
+        qt_viewer.dockLayerControls,
+        qt_viewer.dockConsole,
+    ):
+        assert not napari_dock.isVisibleTo(dock), napari_dock.objectName()
+    # The panel's own bar stays: a contrast control and fit to view.
+    assert panel.toolbar.isVisibleTo(dock)
+    assert panel.contrast_slider.isVisibleTo(dock)
+    assert panel.fit_button.isVisibleTo(dock)
+    assert not panel.layer_controls_button.isVisibleTo(dock)
+
+
+@needs_napari
+@needs_gl
+def test_on_the_simple_movie_canvas_a_curation_key_is_the_shells_and_not_naparis(
+    section_shell, tmp_path, qtbot
+) -> None:
+    from pyqtgraph.Qt import QtCore, QtGui
+
+    shell = _open(section_shell, _store(tmp_path))
+    panel = shell.movie_panel
+    names = [layer.name for layer in panel.layers]
+    canvas = panel.viewer.window._qt_viewer.canvas.native
+    panel.layers.selection.active = panel.donor_layer
+
+    donor = np.asarray(panel.donor_layer.data).copy()
+    panel.donor_layer.selected_data = set(range(len(donor)))
+
+    # Delete is napari's "delete the selected points" key: on the canvas napari does not get it.
+    qtbot.keyClick(canvas, QtCore.Qt.Key.Key_Delete)
+    assert [layer.name for layer in panel.layers] == names
+    np.testing.assert_array_equal(panel.donor_layer.data, donor)
+
+    # Delete is also the reject key. The shell's filter sits on the application, so it sees
+    # the key before the panel's filter on the canvas does, and takes it there (#356).
+    key = QtGui.QKeyEvent(
+        QtCore.QEvent.Type.KeyPress, QtCore.Qt.Key.Key_Delete, QtCore.Qt.KeyboardModifier.NoModifier
+    )
+    assert shell._event_filter.filter_event(canvas, key, focus_widget=canvas)
+    assert shell.status_message.startswith("Rejected ")
+    np.testing.assert_array_equal(panel.donor_layer.data, donor)
+
+
+@needs_napari
+@needs_gl
+def test_the_import_dock_holds_no_napari_viewer(section_shell) -> None:
+    shell = section_shell("prepare")
+    page = shell.import_page
+    assert page is not None
+    # The Import dock's frame view is Tether's own plot, so it has no napari control to hide.
+    assert _napari_windows(page.widget) == []
+
+
+def _extraction_preview(section_shell, tmp_path, qtbot):
+    """The Prepare page of a shell after a preview of a synthetic movie, with its real viewer."""
+    import test_gui_extraction as t
+
+    shell = section_shell("prepare")
+    page = shell.extraction
+    page.set_movie(t._write_movie(tmp_path / "movie.tif"))
+    assert page.preview() is True
+    qtbot.waitUntil(lambda: not page.busy, timeout=60_000)
+    assert page.panel is not None, page.error_label.text()
+    return shell, page
+
+
+@needs_napari
+@needs_gl
+def test_the_extraction_viewer_is_simple_and_its_selector_names_the_colours_drawn(
+    section_shell, tmp_path, qtbot
+) -> None:
+    from tether.gui import theme
+    from tether.gui.movie_panel import NapariMoviePanel
+
+    theme.set_trace_palette("safe")
+    try:
+        shell, page = _extraction_preview(section_shell, tmp_path, qtbot)
+        panel = page.panel
+        assert isinstance(panel, NapariMoviePanel)
+        assert not panel.expert
+        assert panel.qt_window.menuBar().isHidden()
+        qt_viewer = panel.viewer.window._qt_viewer
+        assert qt_viewer.dockLayerList.isHidden()
+        assert qt_viewer.dockLayerControls.isHidden()
+        assert panel.qt_window.statusBar().isHidden()
+        assert not panel.donor_layer.editable
+
+        combo = page._view_combo
+        texts = [combo.itemText(i) for i in range(combo.count())]
+        assert texts[0] == "Detected spots (green: donor, magenta: acceptor)"
+        # The acceptor colour named is the one drawn: the safe palette's, not classic red.
+        acceptor = theme.current().trace("acceptor")
+        assert acceptor == theme.TRACE_PALETTES["safe"][theme.current().name]["acceptor"]
+
+        theme.set_trace_palette("classic")
+        texts = [combo.itemText(i) for i in range(combo.count())]
+        assert texts[0] == "Detected spots (green: donor, red: acceptor)"
+        assert all("red" in text for text in texts)
+
+        page.set_expert(True)
+        assert panel.expert
+        assert panel.layer_controls_button.isVisibleTo(panel.toolbar)
+        page.set_expert(False)
+        assert not panel.expert
+    finally:
+        theme.set_trace_palette(theme.DEFAULT_TRACE_PALETTE)
+
+
+def test_every_trace_palette_has_its_colours_in_words() -> None:
+    # A palette that joins TRACE_PALETTES without words would show bare view names.
+    from tether.gui import extraction as ex
+    from tether.gui import theme
+
+    assert set(ex.COLOUR_WORDS) == set(theme.TRACE_PALETTES)
+    for palette in theme.TRACE_PALETTES:
+        for name in ex.VIEW_NAMES.values():
+            label = ex.view_label(name, palette)
+            assert label.startswith(f"{name} (")
+            assert ex.COLOUR_WORDS[palette]["acceptor"] in label
+    assert ex.view_label("Detected spots", "no such palette") == "Detected spots"
