@@ -699,3 +699,78 @@ def test_the_storage_remedy_names_only_the_files_it_fixes(page, qtbot, tmp_path)
     assert todo.startswith("What to do: open paged.tif in Fiji and save a copy with ")
     assert "junk.tif" not in why + todo
     assert not page.guide_link.isHidden()
+
+
+# --- Apply on several movies, and the last layout as the start of a new one (#1942) ---------
+
+
+def _rectangles() -> mi.LayoutChoice:
+    return mi.LayoutChoice(
+        kind="rectangles", donor=None, donor_rect=(1, 1, _H, _W // 2), acceptor_rect=(1, 33, _H, _W)
+    )
+
+
+@needs_qt
+def test_apply_sets_the_layout_of_each_selected_movie_and_names_the_count(
+    page, qtbot, tmp_path
+) -> None:
+    _add(page, qtbot, *(_write_movie(tmp_path / f"{n}.tif", seed=i) for i, n in enumerate("abc")))
+    page.movie_list.selectAll()
+    page.set_layout(mi.LayoutChoice(kind="top-bottom", donor="bottom"), "flip h")
+    assert page.apply()
+    for entry in page.entries:
+        assert entry.applied
+        assert (entry.layout, entry.frame_steps) == (
+            mi.LayoutChoice(kind="top-bottom", donor="bottom"),
+            "flip h",
+        )
+    assert page.message == "Applied to 3 of 3 selected movies."
+    assert page.lines[-1] == "Applied to 3 of 3 selected movies."
+    assert page.movie_list.item(0).text() == "a.tif"  # no longer marked not applied
+
+
+@needs_qt
+def test_a_movie_that_refuses_the_layout_is_named_and_the_others_are_applied(
+    page, qtbot, tmp_path
+) -> None:
+    small = tmp_path / "small.tif"
+    tifffile.imwrite(small, np.zeros((_FRAMES, _H // 2, _W // 2), dtype="uint16"))
+    _add(page, qtbot, _write_movie(tmp_path / "a.tif"), small, _write_movie(tmp_path / "b.tif"))
+    page.movie_list.selectAll()
+    page.set_layout(_rectangles())
+    assert page.apply()
+    assert [e.applied for e in page.entries] == [True, False, True]
+    assert page.entries[1].layout == mi.LayoutChoice()  # kept what it had
+    first, refused = page.message.splitlines()
+    assert first == "Applied to 2 of 3 selected movies."
+    assert refused.startswith("Not applied to small.tif: channel layout")
+    assert page.lines[-1].endswith("Not applied: 1, listed on the Import panel.")
+    page.movie_list.clearSelection()
+    page.movie_list.item(1).setSelected(True)
+    assert not page.apply()  # the one that does not fit, alone, keeps the draft to correct
+    assert page.message.startswith("Not applied: channel layout")
+    assert page.draft() == (_rectangles(), "")
+
+
+@needs_qt
+def test_a_movie_with_no_layout_starts_from_the_last_applied_and_one_with_its_own(
+    page, qtbot, tmp_path
+) -> None:
+    _add(page, qtbot, *(_write_movie(tmp_path / f"{n}.tif", seed=i) for i, n in enumerate("abc")))
+    top_bottom = mi.LayoutChoice(kind="top-bottom", donor="bottom")
+    page.movie_list.setCurrentRow(0)
+    page.set_layout(top_bottom)
+    assert page.apply()
+    page.movie_list.setCurrentRow(1)
+    assert page.draft() == (top_bottom, "")  # not reset to side-by-side and left
+    assert not page.entries[1].applied
+    assert page._view_note.text().startswith("Preview, not applied yet.")
+    right = mi.LayoutChoice(kind="side-by-side", donor="right")
+    page.set_layout(right, "flip h")
+    assert page.apply()
+    page.movie_list.setCurrentRow(0)
+    assert page.draft() == (top_bottom, "")  # its own layout
+    assert page._view_note.text().startswith("Applied.")
+    page.movie_list.setCurrentRow(2)
+    assert page.draft() == (right, "flip h")  # the last one applied
+    assert page.entries[2].applied is False

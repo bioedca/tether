@@ -16,7 +16,9 @@ user:
   differ;
 * **sets the channel layout** (#908) and the **frame steps** (#1435), and exchanges the
   donor and the acceptor. Each change shows at once on the frame view, as two outlined
-  rectangles on the first frame, and is kept for the movie only on **Apply**;
+  rectangles on the first frame, and is kept only on **Apply**, which applies it to every
+  selected movie and names the count and each movie that refused it (#1942). A movie with
+  no layout of its own shows the layout last applied, marked as not applied yet;
 * **saves a recipe** (#899) with one ``extract`` step for each applied movie, or **uses a
   movie in the extraction page** beside it, which receives the movie and its layout;
 * on the open project, **links a missing source again** (#912) and **gives a missing frame
@@ -215,6 +217,9 @@ class ImportPage:
         self._project: Project | None = None
         self._sources: tuple[mi.ProjectSource, ...] = ()
         self._frame_times: tuple[mi.FrameTime, ...] = ()
+        # The layout and frame steps last applied in this session: the start of a movie
+        # that has none of its own (#1942).
+        self._last_applied: tuple[mi.LayoutChoice, str] | None = None
         self._loading = False
         self._build()
 
@@ -638,26 +643,65 @@ class ImportPage:
         return True
 
     def apply(self) -> bool:
-        """Keep the draft layout and frame steps for the selected movie, once they fit it."""
-        entry = self._current()
-        if entry is None:
+        """Keep the draft layout and frame steps for each selected movie that it fits.
+
+        With no movie selected, the current one is used. A movie the draft does not fit
+        (another frame size) keeps what it had and is named with its reason, and the others
+        are still applied (#1942). Returns whether any movie was applied.
+        """
+        rows = self._selected_rows() or (
+            [self._movie_list.currentRow()] if self._current() is not None else []
+        )
+        if not rows:
             self._say("Not applied: select a movie first")
             return False
         try:
             layout, steps = self.draft()
-            view = mi.frame_view(self._frames[entry.donor.path], layout, steps, pair=entry.is_pair)
         except RequestRefused as exc:
             self._say(f"Not applied: {exc}")
             return False
-        row = self._movie_list.currentRow()
-        self._entries[row] = dataclasses.replace(
-            entry, layout=layout, frame_steps=steps, applied=True
+        applied: list[int] = []
+        warned: list[tuple[str, str]] = []
+        refused: list[tuple[str, str]] = []
+        for row in rows:
+            entry = self._entries[row]
+            try:
+                view = mi.frame_view(
+                    self._frames[entry.donor.path], layout, steps, pair=entry.is_pair
+                )
+            except RequestRefused as exc:
+                refused.append((entry.name, str(exc)))
+                continue
+            self._entries[row] = dataclasses.replace(
+                entry, layout=layout, frame_steps=steps, applied=True
+            )
+            applied.append(row)
+            if view.warning:
+                warned.append((entry.name, view.warning))
+        if len(rows) == 1:
+            if refused:  # the draft stays in the form, to be corrected
+                self._say(f"Not applied: {refused[0][1]}")
+                return False
+            self._finish_apply(layout, steps, applied)
+            name = self._entries[applied[0]].name
+            self._say(f"Applied to {name}" + (f". Warning: {warned[0][1]}" if warned else ""))
+            return True
+        if applied:
+            self._finish_apply(layout, steps, applied)
+        lines = [f"Applied to {len(applied)} of {len(rows)} selected movies."]
+        lines += [f"Not applied to {name}: {reason}" for name, reason in refused]
+        lines += [f"Warning for {name}: {warning}" for name, warning in warned]
+        status = lines[0] + (
+            f" Not applied: {len(refused)}, listed on the Import panel." if refused else ""
         )
-        self._refresh_list(row)
-        self._say(
-            f"Applied to {entry.name}" + (f". Warning: {view.warning}" if view.warning else "")
-        )
-        return True
+        self._say("\n".join(lines), status=status)
+        return bool(applied)
+
+    def _finish_apply(self, layout: mi.LayoutChoice, steps: str, applied: list[int]) -> None:
+        """Remember the applied layout, and show the list again on a movie that has it."""
+        self._last_applied = (layout, steps)
+        current = self._movie_list.currentRow()
+        self._refresh_list(current if current in applied else applied[0])
 
     def _fill_donor_positions(self) -> None:
         kind = str(self._kind_combo.currentData())
@@ -740,6 +784,11 @@ class ImportPage:
         self._show_details(entry)
         if entry is None:
             self._draft_changed()
+            return
+        if self._last_applied is not None and not _has_layout(entry):
+            # A movie with no layout of its own starts from the last one applied; the
+            # frame view marks it as not applied yet (#1942).
+            self.set_layout(*self._last_applied)
             return
         self.set_layout(entry.layout, entry.frame_steps)
 
@@ -1046,6 +1095,11 @@ class ImportPage:
         """Forget a running read or link without applying it, and stop the worker."""
         self._tasks.abandon()
         self._tasks.shutdown()
+
+
+def _has_layout(entry: ImportEntry) -> bool:
+    """Whether ``entry`` has a layout of its own: applied, or kept from an earlier apply."""
+    return entry.applied or (entry.layout, entry.frame_steps) != (mi.LayoutChoice(), "")
 
 
 def _table(headers: Sequence[str], name: str) -> Any:
