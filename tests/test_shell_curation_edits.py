@@ -651,3 +651,115 @@ def test_a_saved_window_whose_reread_fails_is_reported_as_saved(
     assert _window(project, keys[0]) == (11, 50)
     assert shell.status_message.startswith("Analysis window saved for")
     assert "could not reread it: disk went away" in shell.status_message
+
+
+# --- Finish curation (#1927, ADR-0171) -------------------------------------------------------
+
+
+def _finishes(project):
+    from tether.project import curation_finishes as cf
+
+    return cf.read_curation_finishes(project.path)
+
+
+def test_finish_curation_asks_about_the_undecided_and_records_the_answer(
+    shell, tmp_path, monkeypatch
+) -> None:
+    from tether.project import curation_finishes as cf
+
+    project, _keys = _loaded(shell, tmp_path)
+    assert shell.set_curator_name("A. Curator")
+    assert shell.readiness.stage("curation").state.value == "not_started"
+    asked = []
+    monkeypatch.setattr(
+        shell, "ask_undecided", lambda name, n: asked.append((name, n)) or "leave_out"
+    )
+
+    assert shell.finish_curation()
+    assert asked == [("mov-1", 3)]
+    (finish,) = _finishes(project)
+    assert finish.undecided is cf.Undecided.LEAVE_OUT and finish.by.name == "A. Curator"
+    assert finish.n_undecided == 3 and finish.at
+    assert shell.readiness.stage("curation").state.value == "ready"
+    assert shell.readiness.next_step.stage != "curation"
+    assert "accept or reject the undecided" not in shell.next_step_text
+
+
+def test_a_cancelled_question_writes_nothing(shell, tmp_path, monkeypatch) -> None:
+    project, _keys = _loaded(shell, tmp_path)
+    monkeypatch.setattr(shell, "ask_undecided", lambda name, n: None)
+    assert not shell.finish_curation()
+    assert _finishes(project) == []
+    assert shell.status_message == "Finish curation cancelled: the curation of mov-1 stays open"
+
+
+def test_with_no_undecided_molecule_the_finish_asks_nothing(
+    shell, qtbot, tmp_path, monkeypatch
+) -> None:
+    from tether.project import curation_finishes as cf
+
+    project, keys = _loaded(shell, tmp_path)
+    for row in range(len(keys)):
+        shell.molecule_list.setCurrentRow(row)
+        _press(qtbot, shell, "Key_Space")
+
+    def never(name, n):
+        raise AssertionError("no question without undecided molecules")
+
+    monkeypatch.setattr(shell, "ask_undecided", never)
+    assert shell.finish_curation()
+    (finish,) = _finishes(project)
+    assert finish.undecided is cf.Undecided.NONE
+
+
+def test_a_later_decision_and_reopen_return_the_movie_to_curation(
+    shell, qtbot, tmp_path, monkeypatch
+) -> None:
+    from tether.project import curation_finishes as cf
+
+    project, _keys = _loaded(shell, tmp_path)
+    monkeypatch.setattr(shell, "ask_undecided", lambda name, n: "keep")
+    assert shell.finish_curation()
+    assert cf.finishes_in_force(project.path)
+
+    _press(qtbot, shell, "Key_Space")  # accept the selected molecule
+    assert cf.finishes_in_force(project.path) == {}
+    assert shell.refresh_readiness().stage("curation").state.value != "ready"
+
+    assert not shell.reopen_curation()
+    assert (
+        shell.status_message == "Reopen curation unavailable: the curation of mov-1 is not finished"
+    )
+    assert shell.finish_curation()
+    assert shell.reopen_curation()
+    assert shell.status_message == "Curation of mov-1 is open again"
+    assert _finishes(project)[-1].event is cf.FinishEvent.REOPEN
+    assert shell.readiness.stage("curation").state.value != "ready"
+
+
+def test_finish_curation_with_no_movie_open_is_refused(shell) -> None:
+    assert not shell.finish_curation()
+    assert shell.status_message == "Finish curation unavailable: no movie is open"
+    assert not shell.reopen_curation()
+
+
+def test_the_curation_menu_has_finish_and_reopen(shell) -> None:
+    finish, reopen = shell._act_finish_curation, shell._act_reopen_curation
+    assert (finish.text(), reopen.text()) == ("F&inish curation…", "Reo&pen curation")
+    menu = finish.parent()
+    assert finish in menu.actions() and reopen in menu.actions()
+
+
+def test_the_question_names_the_count_and_offers_leave_out_keep_and_cancel(qapp) -> None:
+    from tether.gui.shell import undecided_question
+
+    box, choices = undecided_question(None, "movie_01.tif", 25)
+    assert box.text() == "Finish the curation of movie_01.tif?"
+    assert box.informativeText().startswith(
+        "25 molecules of movie_01.tif are undecided. Leave them out of idealization and plots, "
+        "or keep them?"
+    )
+    assert sorted(choices.values()) == ["keep", "leave_out"]
+    assert {b.text() for b in choices} == {"Leave them out", "Keep them"}
+    assert box.defaultButton() not in choices
+    box.deleteLater()

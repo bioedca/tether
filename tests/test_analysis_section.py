@@ -17,7 +17,9 @@ Headless ``pytest-qt`` tests (``QT_QPA_PLATFORM=offscreen``). The section builds
   draws them and says so, and the model-Gaussian overlay over stale fits shows a warning
   above the figure (#375);
 * each plot of the registry declares whether it reads E, and the apparent-E banner heads
-  exactly the plots that do: the state-number and cross-correlation plots carry none (#1977).
+  exactly the plots that do: the state-number and cross-correlation plots carry none (#1977);
+* after **Finish curation**, each layer draws without the undecided molecules a finish leaves
+  out and states the rule in words, and a layer with nothing to say reads as before (#1927).
 """
 
 from __future__ import annotations
@@ -741,3 +743,72 @@ def test_the_apparent_e_banner_follows_the_plots_declaration(section, modelled, 
     assert section.plot_id == plot_id
     assert _banner_shows(section) is reads_e
     assert (section.apparent_e_warning_text is not None) is reads_e
+
+
+# --- a finished curation (#1927, ADR-0171) ---------------------------------------------------
+
+
+def _finish(path, movie: str, undecided) -> None:
+    from tether.project import Project
+    from tether.project import curation_finishes as cf
+    from tether.project.correction_states import Actor
+
+    project = Project(path)
+    with project.write_lock():
+        cf.finish_curation(project, movie, undecided, Actor.person("A. Curator"))
+
+
+def test_a_finish_that_leaves_undecided_out_draws_without_them_and_says_so(
+    section, modelled
+) -> None:
+    import h5py
+
+    from tether.project import curation_finishes as cf
+
+    path, keys = modelled
+    with h5py.File(path, "r+") as f:  # one accepted, three undecided
+        table = f["molecules"]["table"][:]
+        table["curation_label"][0] = 1
+        f["molecules"]["table"][:] = table
+    section.set_project(path)
+    section.set_plot("population_apparent_e_histogram")
+    section.add_series(PlotSeries(ALL_MOLECULES, None))
+    section.add_series(_saved(path, "first two", keys[:2]))
+    layers = section.layers
+    assert [layers.item(i).text() for i in range(2)] == [ALL_MOLECULES, "first two"]
+    assert section.outcome.results[0][1].n_molecules == 4
+
+    _finish(path, "mov-1", cf.Undecided.LEAVE_OUT)
+    section.refresh()
+    assert [layers.item(i).text() for i in range(2)] == [
+        f"{ALL_MOLECULES} — accepted only; 3 undecided left out",
+        "first two — accepted only; 1 undecided left out",
+    ]
+    assert [r.n_molecules for _, r in section.outcome.results] == [1, 1]
+    # The stored layers keep their molecules: the rule applies when they are drawn.
+    assert section.series[0].selection is None
+    assert set(section.series[1].selection.molecule_keys) == set(keys[:2])
+
+
+def test_a_finish_that_keeps_undecided_draws_them_and_says_so(section, modelled) -> None:
+    from tether.project import curation_finishes as cf
+
+    path, _keys = modelled
+    section.set_project(path)
+    section.set_plot("population_apparent_e_histogram")
+    section.add_series(PlotSeries(ALL_MOLECULES, None))
+    _finish(path, "mov-1", cf.Undecided.KEEP)
+    section.refresh()
+    assert section.layers.item(0).text() == (
+        f"{ALL_MOLECULES} — accepted and undecided; 4 undecided kept"
+    )
+    assert section.outcome.results[0][1].n_molecules == 4
+
+
+def test_the_rule_series_without_a_finish_are_the_series_themselves(modelled) -> None:
+    from tether.gui.analysis_section import undecided_rule_series
+
+    path, _keys = modelled
+    series = [PlotSeries(ALL_MOLECULES, None)]
+    assert undecided_rule_series(path, series) == (series, {})
+    assert undecided_rule_series(None, series) == (series, {})

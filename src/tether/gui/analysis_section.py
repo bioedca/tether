@@ -81,6 +81,13 @@ function or the renderer — and never a placeholder result. A refusal that come
 stale fits were counted keeps each row's badge (#1485): a series whose molecules are all
 stale still says why the overlay has no fresh window for it.
 
+**A finished curation** (#1927, ADR-0171). When **Finish curation** recorded that a movie's
+undecided molecules are left out or kept, each layer that holds some of them states the rule
+beside its name, for example "All molecules — accepted only; 25 undecided left out", and a
+layer is drawn without the undecided molecules a finish leaves out
+([`undecided_rule_series`][]). The layer list itself, and so a saved composition, keeps its
+molecules.
+
 **Lazy imports.** Qt is imported in [`AnalysisSection.__init__`][] and Matplotlib's Qt
 canvas on the first draw, so importing this module costs neither. Constructing an
 [`AnalysisSection`][] needs a live ``QApplication``.
@@ -117,7 +124,7 @@ from tether.services.plots import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping
+    from collections.abc import Callable, Mapping, Sequence
     from os import PathLike
 
     from matplotlib.figure import Figure
@@ -130,6 +137,7 @@ __all__ = [
     "SAVE_COMPOSITION_TIP",
     "SAVE_COMPOSITION_TITLE",
     "AnalysisSection",
+    "undecided_rule_series",
 ]
 
 #: Why *Remove* is off while a project is open: no series of the layer list is selected.
@@ -196,6 +204,40 @@ def _n_molecules(result: Any) -> int | None:
     return None if n is None else int(n)
 
 
+def undecided_rule_series(
+    project: str | PathLike[str] | None, series: Sequence[PlotSeries]
+) -> tuple[list[PlotSeries], dict[str, str]]:
+    """Return the series to draw under the finished curation, and each one's rule in words.
+
+    **Finish curation** (#1927, ADR-0171) records, for each movie, whether its undecided
+    molecules are left out of plots or kept. Like the **Exclude rejected** filter, the rule
+    applies when a layer is drawn: a series that holds undecided molecules a finish leaves
+    out is drawn without them, and its layer row states the rule, for example "accepted
+    only; 25 undecided left out". With no finish in force that leaves out or keeps an
+    undecided molecule, the series come back as they are and no row says anything. The
+    stored layers never change, so a saved composition keeps the molecules it names.
+    """
+    from tether.services.curation_finish import layer_rules  # noqa: PLC0415
+
+    drawn = list(series)
+    if project is None or not drawn:
+        return drawn, {}
+    try:
+        rules = layer_rules(project, [entry.selection for entry in drawn])
+    except Exception:  # noqa: BLE001 - an unreadable record leaves the layers as they are
+        return drawn, {}
+    if rules is None:
+        return drawn, {}
+    words: dict[str, str] = {}
+    for index, (entry, (keys, rule)) in enumerate(zip(drawn, rules, strict=True)):
+        if not (rule.left_out or rule.kept):
+            continue
+        words[entry.label] = rule.text(undecided_join=True)
+        if rule.left_out:
+            drawn[index] = replace(entry, selection=keys)
+    return drawn, words
+
+
 def _drawn_message(outcome: PlotOutcome) -> str:
     """Return the status line after a draw: the plot, then each series with its N if known.
 
@@ -246,6 +288,8 @@ class AnalysisSection:
         self._guide_url = about.docs_page_url(APPARENT_E_GUIDE)
         self._project: Path | None = None
         self._series: list[PlotSeries] = []
+        # The words of each layer's undecided rule at the last draw (#1927).
+        self._rule_words: dict[str, str] = {}
         self._outcome: PlotOutcome = PlotOutcome(PLOTS[0].id, missing="")
         self._canvas: Any | None = None
         self._closed = False
@@ -927,10 +971,11 @@ class AnalysisSection:
         spec = plot_spec(self.plot_id)
         states = {name: box.value() for name, box in self._state_boxes.items()}
         try:
+            series, self._rule_words = undecided_rule_series(self._project, self._series)
             outcome = compose_plot(
                 self._project,
                 spec.id,
-                self._series,
+                series,
                 model_name=self.model_name,
                 states=states,
                 frame_times=self._read_frame_times() if spec.time_keyword else None,
@@ -1046,14 +1091,15 @@ class AnalysisSection:
         self._stale_box.blockSignals(blocker)
 
     def _sync_layer_texts(self) -> None:
-        """Write each layer row: the series' name, then its stale badge when it has one."""
+        """Write each layer row: the name, the rule of a finished curation, the stale badge."""
         badges = {entry.label: entry.badge() for entry in self._outcome.staleness}
         for row, series in enumerate(self._series):
             item = self._layers.item(row)
             if item is None:
                 continue
-            badge = badges.get(series.label)
-            item.setText(series.label if badge is None else f"{series.label} — {badge}")
+            # The rule of a finished curation, then the stale badge (#1927, #375).
+            extras = [self._rule_words.get(series.label), badges.get(series.label)]
+            item.setText(" — ".join([series.label, *(e for e in extras if e is not None)]))
 
     def _on_stale_clicked(self, checked: bool) -> None:
         row = self._layers.currentRow()

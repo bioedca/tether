@@ -66,6 +66,21 @@ survival (B2)** in **Plot** to see the other two plots over the same series. If 
 no fit yet, the section says so in place of the figure. To save a plot as a figure, use the
 script below. **View → Section → Curate and correct** takes you back to the traces.
 
+### Undecided molecules after a finished curation
+
+Undecided molecules are drawn, as accepted ones are, until you
+[finish the curation](curate-traces.md#6-finish-the-curation-of-a-movie) of their movie. A
+finish can leave them out. Then no layer draws them, and each layer that holds them says so in
+**Layers**, for example:
+
+```text
+All molecules — accepted only; 25 undecided left out
+```
+
+A finish that keeps them reads `accepted and undecided; 25 undecided kept`. The layer itself does
+not change, so a saved composition still names its molecules. A later decision on a molecule of
+the movie returns the movie to curation. Its undecided molecules are then drawn again.
+
 ### Stale fits
 
 A fit is *stale* for a molecule when the molecule's inputs changed after the fit. A new α or γ
