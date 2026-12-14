@@ -921,3 +921,145 @@ def test_dock_marks_the_calibration_window_apart_from_the_analysis_window(qtbot)
         assert dock.calibration_window is None and not dock.calibration_band.isVisible()
     with pytest.raises(ValueError, match="calibration_window"):
         TraceView(donor=np.ones(10), acceptor=np.ones(10), calibration_window=(4, 11))
+
+
+# --- the legend strip (#1955) -------------------------------------------------
+
+
+def _global_rect(widget):
+    """``widget``'s rectangle in global screen coordinates."""
+    from pyqtgraph.Qt import QtCore
+
+    return QtCore.QRect(widget.mapToGlobal(QtCore.QPoint(0, 0)), widget.size())
+
+
+def _data_rect(dock, plot):
+    """The data area (view box) of ``plot`` in global screen coordinates."""
+    view = dock.graphics
+    rect = view.mapFromScene(plot.getViewBox().sceneBoundingRect()).boundingRect()
+    return rect.translated(view.viewport().mapToGlobal(rect.topLeft()) - rect.topLeft())
+
+
+def _drag(view, start, end) -> None:
+    """Press the left button at ``start`` on ``view``'s viewport, move to ``end``, release."""
+    from pyqtgraph.Qt import QtCore, QtGui, QtWidgets
+
+    viewport = view.viewport()
+    left = QtCore.Qt.MouseButton.LeftButton
+    none = QtCore.Qt.MouseButton.NoButton
+    modifiers = QtCore.Qt.KeyboardModifier.NoModifier
+    steps = [
+        (QtCore.QEvent.Type.MouseButtonPress, start, left, left),
+        *(
+            (QtCore.QEvent.Type.MouseMove, start + (end - start) * (i / 10), none, left)
+            for i in range(1, 11)
+        ),
+        (QtCore.QEvent.Type.MouseButtonRelease, end, left, none),
+    ]
+    for kind, point, button, buttons in steps:
+        local = QtCore.QPointF(point)
+        event = QtGui.QMouseEvent(
+            kind, local, QtCore.QPointF(viewport.mapToGlobal(local)), button, buttons, modifiers
+        )
+        QtWidgets.QApplication.sendEvent(viewport, event)
+
+
+@pytest.mark.gui
+@_needs_qt
+@pytest.mark.parametrize("size", [(520, 380), (900, 640), (1600, 1000)])
+def test_dock_legend_never_intersects_a_data_area(qtbot, size) -> None:
+    from tether.gui.trace_dock import TraceDock
+
+    smd = read_smd(FIXTURE)
+    with TraceDock() as dock:
+        qtbot.addWidget(dock.widget)
+        dock.widget.resize(*size)
+        dock.widget.show()
+        qtbot.waitExposed(dock.widget)
+        for molecule in (0, 1):  # a later molecule keeps the same legend
+            dock.set_trace(trace_from_smd(smd.raw, molecule, frame_time=0.1))
+            qtbot.wait(10)
+            # The plot itself carries no pyqtgraph legend: nothing can be drawn over the data.
+            assert dock.intensity_plot.legend is None
+            legend = _global_rect(dock.legend)
+            assert dock.legend.isVisible() and not legend.isEmpty()
+            for plot in (
+                dock.intensity_plot,
+                dock.intensity_histogram,
+                dock.fret_plot,
+                dock.fret_histogram,
+                dock.crosscorr_plot,
+            ):
+                data = _data_rect(dock, plot)
+                assert not data.isEmpty()
+                assert not legend.intersects(data), (size, plot, legend, data)
+            # A strip above the plots, not beside or under them.
+            assert legend.bottom() < _data_rect(dock, dock.intensity_plot).top()
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_dock_drag_from_the_top_right_of_the_data_area_pans_the_plot(qtbot) -> None:
+    from pyqtgraph.Qt import QtCore
+
+    from tether.gui.trace_dock import TraceDock
+
+    smd = read_smd(FIXTURE)
+    with TraceDock() as dock:
+        qtbot.addWidget(dock.widget)
+        dock.widget.resize(900, 640)
+        dock.widget.show()
+        qtbot.waitExposed(dock.widget)
+        dock.set_trace(trace_from_smd(smd.raw, 0, frame_time=0.1))
+        qtbot.wait(10)
+        view = dock.graphics
+        box = view.mapFromScene(dock.intensity_plot.getViewBox().sceneBoundingRect()).boundingRect()
+        # Where the old legend sat: just inside the top-right corner of the data area.
+        start = QtCore.QPointF(box.right() - 15, box.top() + 15)
+        before = dock.intensity_plot.getViewBox().viewRange()[0]
+        _drag(view, start, start - QtCore.QPointF(150, 0))
+        after = dock.intensity_plot.getViewBox().viewRange()[0]
+        assert after[0] > before[0] and after[1] > before[1]  # panned right along time
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_dock_legend_swatches_are_as_thick_as_their_curves(qtbot) -> None:
+    from pyqtgraph.Qt import QtGui, QtWidgets
+
+    from tether.gui.trace_dock import TraceDock
+
+    with TraceDock() as dock:
+        qtbot.addWidget(dock.widget)
+        dock.set_trace(TraceView(donor=np.ones(20), acceptor=np.ones(20)))
+        for token, curve in (
+            ("donor", dock.donor_curve),
+            ("acceptor", dock.acceptor_curve),
+            ("total", dock.total_curve),
+        ):
+            swatch = dock.legend.findChild(QtWidgets.QLabel, f"trace-legend-{token}-swatch")
+            assert swatch is not None
+            image = swatch.pixmap().toImage()
+            pen = curve.opts["pen"]
+            assert image.height() >= pen.widthF()
+            assert image.height() < image.width()  # a bar, not a square
+            assert QtGui.QColor(image.pixel(0, 0)) == pen.color()
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_dock_legend_names_the_total_only_while_it_is_drawn(qtbot) -> None:
+    from pyqtgraph.Qt import QtWidgets
+
+    from tether.gui.trace_dock import TraceDock
+
+    with TraceDock() as dock:
+        qtbot.addWidget(dock.widget)
+        dock.widget.show()
+        dock.set_trace(TraceView(donor=np.ones(20), acceptor=np.ones(20)))
+        total = dock.legend.findChild(QtWidgets.QWidget, "trace-legend-total")
+        assert total is not None and total.isVisible()
+        dock.set_intensity_mode("relative")  # no total curve outside ND-Raw
+        assert not dock.total_curve.isVisible() and not total.isVisible()
+        dock.set_intensity_mode("raw")
+        assert dock.total_curve.isVisible() and total.isVisible()

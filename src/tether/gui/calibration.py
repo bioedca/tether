@@ -19,6 +19,10 @@ result is applied on the main thread when the command finishes. One such command
 at a time, and the menu refuses another until it has finished. The mapping page with
 the spots, the pairs and the residual overlay is #917.
 
+A bead video whose frames are compressed or in separate pages makes a map, because the map
+reads its frames one at a time, while **Add movies…** refuses such a movie, which it reads in
+place; the guide *Import movies* states the difference and how to save a copy (#1940).
+
 The ``*_dialog`` methods only ask for paths; the headless methods they call are what
 the ``pytest-qt`` tests drive.
 """

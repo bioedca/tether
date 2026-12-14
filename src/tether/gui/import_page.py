@@ -7,7 +7,10 @@ user:
 
 * **adds movies** with **Add movies…** or by a drop of files on the page. Each movie is read
   once on the background worker, and the page shows its reader, its shape, its pixel type
-  and each metadata value with its origin (from the file, from you, or unknown);
+  and each metadata value with its origin (from the file, from you, or unknown). A file
+  that is not added is one line of the message under the page, with what to do when the
+  file only stores its frames in a way the in-place reader cannot read (#1940), and the
+  reader's own words under **Details**;
 * **pairs two movies** as the donor and the acceptor files of one acquisition (#909). The
   pair is refused when the frame count, the frame time, the pixel type or the frame size
   differ;
@@ -41,12 +44,32 @@ if TYPE_CHECKING:
     from tether.gui.tasks import TaskOutcome
     from tether.project.core import Project
 
-__all__ = ["ImportEntry", "ImportPage"]
+__all__ = ["IMPORT_GUIDE", "ImportEntry", "ImportPage", "Refusal", "refusal_text"]
 
 #: The interval of the main-thread poll of a running read or link, in ms.
 _POLL_MS = 50
 
 _RECIPE_FILTER = "Tether recipe (*.json);;All files (*)"
+
+#: The guide, and its section, that says how to save a copy Tether reads (#1940).
+IMPORT_GUIDE = "docs/how-to/import-movies.md"
+_GUIDE_SECTION = "#if-a-movie-is-not-added"
+
+# The memory-map refusal of ``tether.io.movie.MovieReader``: a compressed TIFF, or one whose
+# frames are not one block. An uncompressed copy of such a file opens (#1940).
+_NOT_MAPPABLE = "is not memory-mappable"
+
+# Each names only the files refused for how they store their frames ({names}), so a file
+# refused for another reason in the same batch is not given this remedy.
+_STORAGE_WHY = (
+    "Why: Tether reads a movie in place, one frame at a time, without loading the whole "
+    "file. That needs an uncompressed TIFF that keeps its frames one after another. The "
+    "frames of {names} are compressed, or kept in separate pieces."
+)
+_STORAGE_TODO = (
+    "What to do: open {names} in Fiji and save a copy{each} with File > Save As > Tiff…, "
+    "under a new name. Then add the copy. The guide Import movies shows the steps."
+)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -76,16 +99,62 @@ class ImportEntry:
         return f"{self.donor.name} + {self.acceptor.name}"
 
 
-def _read_movies(paths: Sequence[Path]) -> tuple[list[tuple[Any, Any]], list[str]]:
+@dataclasses.dataclass(frozen=True)
+class Refusal:
+    """One file that was not added: the line the page shows, and the reader's words.
+
+    ``storage`` says that the file opens once it is saved again as an uncompressed TIFF
+    whose frames are one block: the reader refused how it stores its frames, not what it
+    holds.
+    """
+
+    name: str
+    line: str
+    detail: str
+    storage: bool = False
+
+
+def _refusal(path: Path, exc: RequestRefused) -> Refusal:
+    causes: list[str] = []
+    cause = exc.__cause__
+    while cause is not None:
+        causes.append(str(cause))
+        cause = cause.__cause__
+    detail = " <- ".join([str(exc), *causes[1:]])
+    if causes and _NOT_MAPPABLE in causes[0]:
+        line = f"{path.name}: Tether cannot read how this file stores its frames."
+        return Refusal(path.name, line, detail, storage=True)
+    return Refusal(path.name, str(exc), detail)
+
+
+def _read_movies(paths: Sequence[Path]) -> tuple[list[tuple[Any, Any]], list[Refusal]]:
     """Describe each movie and read its first frame, from one open of it (worker thread)."""
     found: list[tuple[Any, Any]] = []
-    refused: list[str] = []
+    refused: list[Refusal] = []
     for path in paths:
         try:
             found.append(mi.inspect_movie(path))
         except RequestRefused as exc:
-            refused.append(str(exc))
+            refused.append(_refusal(path, exc))
     return found, refused
+
+
+def refusal_text(added: int, refused: Sequence[Refusal]) -> str:
+    """Return the message of one **Add movies**: what was added, each file refused, what to do.
+
+    Each refused file is one line. When a file was refused only for how it stores its
+    frames, the message says why and what to do, in that order.
+    """
+    lines = [f"Added {added} movie(s)."] if added else []
+    if refused:
+        lines.append(f"{len(refused)} file(s) not added:")
+        lines += [f"• {r.line}" for r in refused]
+    storage = [r.name for r in refused if r.storage]
+    if storage:
+        names = ", ".join(storage)
+        each = " of each" if len(storage) > 1 else ""
+        lines += [_STORAGE_WHY.format(names=names), _STORAGE_TODO.format(names=names, each=each)]
+    return "\n".join(lines) or "No movie added."
 
 
 def _rect_text(rect: tuple[int, ...] | None) -> str:
@@ -307,6 +376,25 @@ class ImportPage:
         self._message.setAccessibleName("Import message")
         self._message.setTextInteractionFlags(QtCore.Qt.TextInteractionFlag.TextSelectableByMouse)
         layout.addWidget(self._message)
+        from tether.gui import about
+
+        self._guide_link = QtWidgets.QLabel(
+            f'<a href="{about.docs_page_url(IMPORT_GUIDE)}{_GUIDE_SECTION}">'
+            "Open the guide Import movies</a>"
+        )
+        self._guide_link.setOpenExternalLinks(True)
+        self._guide_link.setVisible(False)
+        layout.addWidget(self._guide_link)
+        self._details_button = QtWidgets.QPushButton("&Details")
+        self._details_button.setCheckable(True)
+        self._details_button.setVisible(False)
+        self._details = QtWidgets.QPlainTextEdit()
+        self._details.setReadOnly(True)
+        self._details.setAccessibleName("Import message details")
+        self._details.setVisible(False)
+        self._details_button.toggled.connect(self._details.setVisible)
+        layout.addWidget(self._details_button)
+        layout.addWidget(self._details)
         layout.addStretch(1)
         self._kind_changed()
         self._show_project()
@@ -332,6 +420,16 @@ class ImportPage:
     def message(self) -> str:
         """The page's last message: a refusal, a warning or what an action did."""
         return str(self._message.text())
+
+    @property
+    def message_details(self) -> str:
+        """The reader's own words for each file the last **Add movies** refused."""
+        return str(self._details.toPlainText())
+
+    @property
+    def guide_link(self) -> Any:
+        """The link to the guide that the message names (a ``QLabel``), shown with it."""
+        return self._guide_link
 
     @property
     def details(self) -> list[tuple[str, str, str]]:
@@ -403,16 +501,18 @@ class ImportPage:
             self._say(f"Movies not added: {outcome.error}")
             return
         found, refused = outcome.value
+        # The whole message is on the page; the status bar gets one line that fits it.
+        status = f"Added {len(found)} movie(s)." if found else ""
+        if refused:
+            status += f" Not added: {len(refused)} file(s), listed on the Import panel."
+        self._say(refusal_text(len(found), refused), status=status.strip() or None, refused=refused)
         if not found:  # keep the list and the draft as they are (#1528)
-            self._say(" ".join(f"Not added: {r}" for r in refused) or "No movie added.")
             return
         current = None
         for description, frame in found:
             self._frames[description.path] = frame
             current = self._place(description)
         self._refresh_list(current)
-        added = f"Added {len(found)} movie(s)."
-        self._say(" ".join([added, *(f"Not added: {r}" for r in refused)]))
 
     def _place(self, movie: mi.MovieDescription) -> int:
         """Add ``movie``, or replace the entry that already holds its file; return its row.
@@ -927,9 +1027,20 @@ class ImportPage:
         self._say(f"{feature} unavailable: wait for the running read to finish")
         return True
 
-    def _say(self, text: str) -> None:
+    def _say(
+        self, text: str, *, status: str | None = None, refused: Sequence[Refusal] = ()
+    ) -> None:
+        """Show ``text`` under the page and ``status`` (default ``text``) in the status bar.
+
+        The guide link and **Details** show only with the message of the files ``refused``.
+        """
         self._message.setText(text)
-        self._status(text)
+        self._guide_link.setVisible(any(r.storage for r in refused))
+        self._details.setPlainText("\n".join(r.detail for r in refused))
+        self._details_button.setVisible(bool(refused))
+        if not refused:
+            self._details_button.setChecked(False)
+        self._status(text if status is None else status)
 
     def close(self) -> None:
         """Forget a running read or link without applying it, and stop the worker."""

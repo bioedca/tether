@@ -57,6 +57,11 @@ channel min–max scaled over the analysis window, as tMAVEN's ``normalize_minma
 The FRET panel does not change with it. The **G** key shows or hides the grid
 ([`TraceDock.toggle_grid`][]). Both are views: they write nothing to the project.
 
+**Legend** (#1955). A strip above the plots names the intensity curves, each with a swatch
+at least as thick as its line ([`TraceDock.legend`][]). It sits outside every data area and
+cannot be dragged, so it never covers a trace and a drag on a plot always pans or zooms the plot.
+The total's entry shows only while the total is drawn.
+
 **Lazy Qt import.** As in [`tether.gui.movie_panel`][], pyqtgraph and its Qt
 binding are imported lazily inside [`TraceDock.__init__`][], so importing this
 module (and using the Qt-free [`TraceView`][] value object) costs no Qt — the
@@ -160,6 +165,17 @@ _INTENSITY_LABELS: dict[IntensityMode, tuple[str, str]] = {
 _SHADE_ALPHA = 40  # opacity of the out-of-window shade (0-255)
 _GRID_ALPHA = 0.2
 
+#: The legend's entries, left to right: each curve of the intensity panel by its theme token
+#: and the name the legend shows (#1955).
+_LEGEND_ENTRIES: tuple[tuple[str, str], ...] = (
+    ("donor", "Donor"),
+    ("acceptor", "Acceptor"),
+    ("total", "Total"),
+)
+#: A legend swatch, in pixels: a bar this long, and at least this thick or as thick as the
+#: curve it names, whichever is thicker (#1955).
+_LEGEND_SWATCH_LENGTH = 18
+_LEGEND_SWATCH_THICKNESS = 4
 _CROSSCORR_LABEL = "cross-correlation"
 _CROSSCORR_RANGE = (-1.0, 1.0)  # a Pearson-normalized curve lies in [-1, 1]
 
@@ -609,6 +625,33 @@ class TraceDock:
         toggles.addStretch(1)
         vbox.addLayout(toggles)
 
+        # The legend (#1955): a strip of its own above the plots, outside every data area, so
+        # it never covers a trace and a drag that starts on a plot always pans or zooms it. It
+        # is a row of Qt widgets, not a pyqtgraph legend, so nothing can drag it anywhere.
+        # Each swatch is a bar at least as thick as the curve it names (apply_theme draws it).
+        self._legend = QtWidgets.QWidget()
+        self._legend.setObjectName("trace-legend")
+        legend_row = QtWidgets.QHBoxLayout(self._legend)
+        legend_row.setContentsMargins(0, 0, 0, 0)
+        legend_row.setSpacing(12)
+        self._legend_entries: dict[str, QtWidgets.QWidget] = {}
+        self._legend_swatches: dict[str, QtWidgets.QLabel] = {}
+        for token, name in _LEGEND_ENTRIES:
+            entry = QtWidgets.QWidget()
+            entry.setObjectName(f"trace-legend-{token}")
+            entry_row = QtWidgets.QHBoxLayout(entry)
+            entry_row.setContentsMargins(0, 0, 0, 0)
+            entry_row.setSpacing(4)
+            swatch = QtWidgets.QLabel()
+            swatch.setObjectName(f"trace-legend-{token}-swatch")
+            entry_row.addWidget(swatch, 0, QtCore.Qt.AlignmentFlag.AlignVCenter)
+            entry_row.addWidget(QtWidgets.QLabel(name))
+            legend_row.addWidget(entry)
+            self._legend_entries[token] = entry
+            self._legend_swatches[token] = swatch
+        legend_row.addStretch(1)
+        vbox.addWidget(self._legend)
+
         self._graphics = pg.GraphicsLayoutWidget()
         vbox.addWidget(self._graphics)
 
@@ -630,7 +673,6 @@ class TraceDock:
         # "a.u." is dimensionless — suppress pyqtgraph's auto SI prefixing, which
         # would relabel the axis "k a.u." and silently rescale the shown values.
         self._intensity_plot.getAxis("left").enableAutoSIPrefix(False)
-        self._intensity_plot.addLegend(offset=(-10, 10))
         self._intensity_plot.getAxis("bottom").setStyle(showValues=False)  # shared axis below
 
         self._intensity_hist = self._graphics.addPlot(row=0, col=1)
@@ -691,9 +733,10 @@ class TraceDock:
         # --- persistent curves (updated in place by set_trace) ---------------
         # Pens come from the theme in apply_theme, which runs below and on each
         # change of theme.
-        self._donor_curve = self._intensity_plot.plot([], [], name="Donor")
-        self._acceptor_curve = self._intensity_plot.plot([], [], name="Acceptor")
-        self._total_curve = self._intensity_plot.plot([], [], name="Total")
+        # The legend above the plots names them (#1955); the plot itself carries no legend.
+        self._donor_curve = self._intensity_plot.plot([], [])
+        self._acceptor_curve = self._intensity_plot.plot([], [])
+        self._total_curve = self._intensity_plot.plot([], [])
         self._fret_curve = self._fret_plot.plot([], [], connect="finite")
         # Reserved idealization step overlay (empty/hidden until M2 S6).
         self._idealization_curve = self._fret_plot.plot([], [], stepMode="center")
@@ -786,6 +829,7 @@ class TraceDock:
             (self._crosscorr_curve, "total", 1.5),
         ):
             curve.setPen(pg.mkPen(active.trace(token), width=width))
+        self._draw_legend_swatches(active)
         reference = pg.mkPen(active.color("plot-axis"), width=1.0, style=self._dash_line())
         self._crosscorr_zero.setPen(reference)
         self._crosscorr_lag0.setPen(reference)
@@ -814,6 +858,22 @@ class TraceDock:
         if self._acceptor_bars is not None:
             self._acceptor_bars.setOpts(brush=self._bar_brush("acceptor"))
 
+    def _draw_legend_swatches(self, active: theme.Theme) -> None:
+        """Draw each legend swatch as a bar in its curve's colour, at least as thick (#1955)."""
+        from pyqtgraph.Qt import QtGui
+
+        curves = {
+            "donor": self._donor_curve,
+            "acceptor": self._acceptor_curve,
+            "total": self._total_curve,
+        }
+        for token, swatch in self._legend_swatches.items():
+            width = curves[token].opts["pen"].widthF()
+            thickness = max(_LEGEND_SWATCH_THICKNESS, math.ceil(width))
+            pixmap = QtGui.QPixmap(_LEGEND_SWATCH_LENGTH, thickness)
+            pixmap.fill(QtGui.QColor(active.trace(token)))
+            swatch.setPixmap(pixmap)
+
     def _dash_line(self) -> Any:
         from pyqtgraph.Qt import QtCore
 
@@ -839,6 +899,15 @@ class TraceDock:
     def widget(self) -> QtWidgets.QWidget:
         """The embeddable ``QWidget`` (checkbox toggle + plot grid)."""
         return self._widget
+
+    @property
+    def legend(self) -> QtWidgets.QWidget:
+        """The legend strip above the plots: a swatch and a name for each intensity curve (#1955).
+
+        It sits outside every plot's data area and cannot be dragged, so it never covers a
+        trace and never takes a drag meant for a plot.
+        """
+        return self._legend
 
     @property
     def graphics(self) -> pg.GraphicsLayoutWidget:
@@ -1472,6 +1541,7 @@ class TraceDock:
         else:
             self._total_curve.setData(x, total, connect="finite")
         self._total_curve.setVisible(total is not None)
+        self._legend_entries["total"].setVisible(total is not None)
         # One array for the curve and its marginal, so the two never disagree (#362).
         efficiency = self._displayed(trace)
         self._fret_curve.setData(x, efficiency, connect="finite")

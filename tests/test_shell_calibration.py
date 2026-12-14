@@ -322,6 +322,29 @@ def test_closing_abandons_a_running_command(qtbot, monkeypatch, tmp_path) -> Non
     assert messages == ["Making channel map s.npz…"]
 
 
+def test_a_bead_video_in_separate_pages_makes_a_map_that_add_movies_refuses(
+    qtbot, tmp_path
+) -> None:
+    """The difference the guide states (#1940): a map reads a few frames, a movie is mapped."""
+    from tether.gui.calibration import ChannelMapActions
+    from tether.gui.import_page import _read_movies
+
+    beads = tmp_path / "paged_beads.tif"
+    with tifffile.TiffWriter(beads) as writer:  # each frame its own page, as MetaMorph writes
+        for _ in range(3):
+            frame = np.ascontiguousarray(_frame(_BEADS), dtype="uint16")
+            writer.write(frame, photometric="minisblack", metadata=None, description="frame")
+    (refusal,) = _read_movies([beads])[1]
+    assert refusal.storage
+    actions = ChannelMapActions(status=lambda _m: None, open_project=lambda _p: None)
+    try:
+        assert actions.make_map(beads, tmp_path / "paged.npz")
+        _finished(qtbot, actions)
+        assert actions.last_result is not None and actions.map_path == tmp_path / "paged.npz"
+    finally:
+        actions.close()
+
+
 def test_the_map_dialog_starts_in_the_projects_folder_not_the_beads(
     tmp_path, qapp, qtbot, monkeypatch
 ) -> None:
