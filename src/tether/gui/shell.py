@@ -979,6 +979,9 @@ class TetherShell:
         self._overlap_seam = overlap
         self._overlap_dock: Any | None = None
         self._overlap_dock_widget: Any | None = None
+        # The key each molecule name was last written to the message log with (#1934):
+        # the status bar names a molecule as the list does, and the log keeps its key.
+        self._logged_keys: dict[str, str] = {}
         # The embedded napari movie panel (#356, PRD §7.3). It is built when an opened
         # project has a movie whose file can be opened, docked in Curate and correct, and
         # torn down with the project, so a bare shell never builds a napari Viewer. The
@@ -2908,6 +2911,36 @@ class TetherShell:
         """The name a list row shows for ``trace``: its own, else ``mol-<row>``."""
         return trace.name or f"mol-{row}"
 
+    def molecule_name(self, key: str, row: int | None = None) -> str:
+        """The name the molecule list shows for the molecule ``key`` (#1934).
+
+        The status bar, the **Edit** menu's undo and redo entries and the Overlap dock
+        name a molecule by this name, never by its 64-hex key. One molecule can have
+        several list rows (two frame ranges), each with a name of its own, so ``row`` (a
+        list row) gives the name of that row when it shows ``key``; otherwise the first
+        row that shows ``key`` gives it. A key that no row shows is returned as it is.
+        """
+        traces = self._traces
+        if row is not None and 0 <= row < len(traces) and traces[row].molecule_key == key:
+            return self._row_name(self._store_row(row), traces[row])
+        for each, trace in enumerate(traces):
+            if trace.molecule_key == key:
+                return self._row_name(self._store_row(each), trace)
+        return key
+
+    def _logged_name(self, key: str, row: int | None = None) -> str:
+        """[`molecule_name`][] for a message, with the full key kept in the message log.
+
+        The first time a name stands for ``key`` the log gets one line, ``Molecule mol-4
+        has the key …``, so a support request can still quote the key (#1934); later
+        messages about it carry the name alone.
+        """
+        name = self.molecule_name(key, row)
+        if name != key and self._logged_keys.get(name) != key:
+            self._logged_keys[name] = key
+            self._status(f"Molecule {name} has the key {key}")
+        return name
+
     @property
     def molecule_view(self) -> Any:
         """The [`MoleculeListView`][tether.gui.molecule_list.MoleculeListView] (#630)."""
@@ -4384,6 +4417,11 @@ class TetherShell:
         except Exception as exc:  # noqa: BLE001 - keep the GUI alive, report the cause
             self._status(f"Overlap view failed: {exc}")
             return
+        if info is not None:
+            # The seam names the molecule by its key; the dock shows the list's name (#1934).
+            info = dataclasses.replace(
+                info, name=self.molecule_name(trace.molecule_key, self._current_index)
+            )
         dock = self._overlap_dock
         newly_built = dock is None
         if newly_built:
@@ -8250,7 +8288,7 @@ class TetherShell:
             self._status("Un-reject unavailable: selected molecule is not rejected")
             return
 
-        target = trace.name or trace.molecule_key
+        target = self._logged_name(key, row)
         # The press stays one undo step even when it changed nothing, so an undo after it
         # leaves the molecule as it was before the press rather than taking back the
         # reason chosen before it (#1757).
@@ -8308,7 +8346,7 @@ class TetherShell:
         project, row, trace, nonce = selection
         key = trace.molecule_key
         assert key is not None  # _writable_selection requires a project molecule
-        target = trace.name or key
+        target = self._logged_name(key, row)
         before = _read_or_none(lambda: curation_snapshot(project.path, key))
         if before is None:
             self._status(f"{verb} failed: the curation of {target} cannot be read")
@@ -8687,7 +8725,7 @@ class TetherShell:
         project, row, trace, nonce = selection
         key = trace.molecule_key
         assert key is not None  # _writable_selection requires a project molecule
-        target = trace.name or key
+        target = self._logged_name(key, row)
         name = tag.strip()
         write = add_molecule_tag if add else remove_molecule_tag
         try:
@@ -9244,7 +9282,7 @@ class TetherShell:
             self._keep_history_if_unchanged(key, before, read)
             self._status(f"{verb} failed: {exc}")
             return
-        target = trace.name or key
+        target = self._logged_name(key, row)
         self._record_undo(
             CATEGORY,
             key,
@@ -9278,17 +9316,18 @@ class TetherShell:
             self._keep_history_if_unchanged(key, before, read)
             self._status(f"{verb} failed: {exc}")
             return
+        target = self._logged_name(key, row)
         self._record_undo(
             CATEGORY,
             key,
             row,
-            f"category clearing for {trace.name or key}",
+            f"category clearing for {target}",
             before,
             after=_read_or_none(read),
         )
         self._molecule_view.update_rows(self._molecule_view.rows_of_key(key), category="")
         self._after_states_changed()
-        self._status(f"Category cleared for {trace.name or key}")
+        self._status(f"Category cleared for {target}")
 
     # --- the category list of the selected molecule's condition (#633) ----------
 
@@ -9809,21 +9848,21 @@ class TetherShell:
         self._queue_analysis_refresh()
         self._queue_readiness_refresh()
         self._queue_states_refresh()  # a window edit can make the row's fit stale
+        target = self._logged_name(key, row)
         try:
             by_row = self._show_stored_windows(project.path, (key,))
         except Exception as exc:  # noqa: BLE001 - the write stands; say what is not shown
             self._record_undo(WINDOW, key, row, undo_text, None)  # cannot be undone
             self._status(
-                f"Analysis window saved for {trace.name or key}, "
-                f"but the trace view could not reread it: {exc}"
+                f"Analysis window saved for {target}, but the trace view could not reread it: {exc}"
             )
             return
         after = _window_state(tuple(by_row.values()), store_row)
-        description = f"{undo_text} for {trace.name or key}"
+        description = f"{undo_text} for {target}"
         self._record_undo(WINDOW, key, row, description, before, after=after)
         selected = by_row.get(store_row) or next(iter(by_row.values()))
         start, stop = selected.window
-        self._status(f"{done} [{start}, {stop}) for {trace.name or key}")
+        self._status(f"{done} [{start}, {stop}) for {target}")
 
     def _show_stored_windows(
         self, path: str | Path, keys: Iterable[str]
