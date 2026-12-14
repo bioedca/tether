@@ -21,6 +21,8 @@ The page assumes that you can open the application and choose files in a file di
 1. Open the **Prepare** section. The **Import** panel is on the left of the window.
 2. Select **Add movies…** and choose one or more movie files.
    Alternatively, drop the files on the **Import** panel.
+   While no project is open, **New project from a movie** on the start page does steps 1
+   and 2 together.
 3. Select a movie in the list.
 
 The details table shows each value of the movie, and where the value came from:
