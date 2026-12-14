@@ -58,7 +58,10 @@ class _Sidecar:
         self.calls.append((int(nstates), model_type, list(smd.molecule_keys)))
         self.started.set()
         if self.gate is not None:
-            assert self.gate.wait(timeout=10.0), "the test never released the fit"
+            # A guard against a test that never opens the gate, not a time limit of the fit.
+            # On macOS CI a window test can spend more than 10 s with the fit held, and the
+            # dialog that stays open during the fit (#1971) adds to it (#1833).
+            assert self.gate.wait(timeout=60.0), "the test never released the fit"
         n, t = smd.n_molecules, smd.n_frames
         means = np.linspace(0.25, 0.75, nstates) if nstates > 1 else np.array([0.5])
         idealized = np.full((n, t), means[-1])
