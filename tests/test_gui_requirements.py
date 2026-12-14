@@ -330,13 +330,18 @@ def test_movie_add_selection_and_remove_name_what_is_missing(section_shell, tmp_
     assert shell.movie_switcher.count() > 0
     assert shell.movie_switcher.isEnabled() and analysis.add_button.isEnabled()
     assert shell.movie_switcher.toolTip() == "" == analysis.add_button.accessibleDescription()
-    # A project is open and the layer list is empty: Remove says what it needs instead.
+    # A project with molecules opens with its default layer selected (#1973): Remove is on.
+    assert analysis.series_labels == ["All molecules"]
+    assert remove.isEnabled()
+    analysis.layers.setCurrentRow(-1)
+    # No series is selected: Remove says what it needs instead.
     assert not remove.isEnabled()
     assert remove.toolTip() == NO_SERIES_TEXT == remove.accessibleDescription()
     assert not _gate_of(shell, remove).go_action.isVisible()
 
     analysis.add_menu.aboutToShow.emit()
-    analysis.add_menu.actions()[0].trigger()  # All molecules: the new series is selected
+    analysis.add_menu.actions()[0].trigger()  # All molecules: the default layer, selected
+    assert analysis.series_labels == ["All molecules"]
     assert remove.isEnabled()
     assert remove.toolTip() == "" == remove.accessibleDescription()
     analysis.layers.setCurrentRow(-1)
@@ -394,6 +399,7 @@ def test_an_unread_readiness_does_not_close_the_project_for_its_gates(
     analysis = shell.analysis_section
     assert shell.movie_switcher.isEnabled() and analysis.add_button.isEnabled()
     assert shell.movie_switcher.toolTip() == "" == analysis.add_button.toolTip()
+    analysis.layers.setCurrentRow(-1)  # the default layer opened selected (#1973)
     assert analysis.remove_button.toolTip() == NO_SERIES_TEXT
     assert shell.close_project()
     assert analysis.add_button.toolTip() == NO_PROJECT_TEXT

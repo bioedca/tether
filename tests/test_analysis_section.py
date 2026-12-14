@@ -61,6 +61,14 @@ def section(qtbot):
     page.close()
 
 
+def _open(section, path) -> None:
+    """Open ``path`` and take out its default layer, so the test builds its own layer list."""
+    section.set_project(path)
+    if section.series:
+        assert section.series_labels == [ALL_MOLECULES]  # the default layer (#1973)
+        section.remove_series(0)
+
+
 def _saved(path, name, keys):
     from tether.analysis.saved_selection import SavedSelection
 
@@ -86,7 +94,7 @@ def test_every_registry_plot_is_reachable_from_the_plot_list(section) -> None:
 
 def test_two_selections_are_two_named_removable_series(section, modelled) -> None:
     path, keys = modelled
-    section.set_project(path)
+    _open(section, path)
     section.add_series(_saved(path, "early", keys[:2]))
     section.add_series(_saved(path, "late", keys[2:]))
     layers = section.layers
@@ -111,7 +119,7 @@ def test_two_selections_are_two_named_removable_series(section, modelled) -> Non
 
 def test_a_repeated_name_gets_a_distinct_label(section, modelled) -> None:
     path, _keys = modelled
-    section.set_project(path)
+    _open(section, path)
     section.add_series(PlotSeries(ALL_MOLECULES, None))
     section.add_series(PlotSeries(ALL_MOLECULES, None))
     section.add_series(PlotSeries(ALL_MOLECULES, None))
@@ -123,7 +131,7 @@ def test_the_preview_canvas_holds_the_figure_the_renderer_drew(section, modelled
     from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
 
     path, _keys = modelled
-    section.set_project(path)
+    _open(section, path)
     section.set_plot("population_transition_density")
     section.add_series(PlotSeries(ALL_MOLECULES, None))
     canvas = section.canvas
@@ -140,7 +148,7 @@ def test_a_model_plot_without_a_model_shows_what_is_missing(section, tmp_path) -
     project, _keys = build_store_with_channels(
         tmp_path, rng.uniform(1, 2, (2, 20)), rng.uniform(1, 2, (2, 20))
     )
-    section.set_project(project.path)
+    _open(section, project.path)
     section.add_series(PlotSeries(ALL_MOLECULES, None))
     assert section.figure is not None  # the A1 histogram needs no model
     section.set_plot("population_dwell_times")
@@ -154,7 +162,7 @@ def test_a_model_plot_without_a_model_shows_what_is_missing(section, tmp_path) -
 
 def test_the_model_and_states_show_only_for_a_plot_that_reads_them(section, modelled) -> None:
     path, _keys = modelled
-    section.set_project(path)
+    _open(section, path)
     assert section.model_name == MODEL
     boxes = section.state_boxes
     section.set_plot("population_apparent_e_histogram")
@@ -170,7 +178,7 @@ def test_the_model_and_states_show_only_for_a_plot_that_reads_them(section, mode
 
 def test_a_state_box_draws_the_chosen_state(section, modelled) -> None:
     path, _keys = modelled
-    section.set_project(path)
+    _open(section, path)
     section.set_plot("population_dwell_times")
     section.add_series(PlotSeries(ALL_MOLECULES, None))
     assert section.outcome.results[0][1].state == 0
@@ -194,12 +202,18 @@ def test_the_add_menu_offers_all_molecules_and_the_presets(section, modelled) ->
         "By condition",
         "By movie",
         "By source file",
+        "By decision",
+        "By category",
+        "By tag",
     ]
     by_movie = actions[2].menu().actions()
     assert len(by_movie) == 1 and by_movie[0].text().endswith(f"({len(keys)})")
     by_movie[0].trigger()
-    assert len(section.series) == 1
-    assert section.outcome.results[0][1].n_molecules == len(keys)
+    assert len(section.series) == 2  # after the default layer (#1973)
+    assert section.outcome.results[1][1].n_molecules == len(keys)
+    # No molecule has a category or a tag yet: those menus say so.
+    assert [a.text() for a in actions[5].menu().actions()] == ["(none)"]
+    assert [a.text() for a in actions[6].menu().actions()] == ["(none)"]
 
 
 def test_a_new_project_empties_the_layer_list(section, modelled, tmp_path) -> None:
@@ -216,7 +230,7 @@ def test_an_unexpected_failure_is_shown_not_raised(section, modelled, monkeypatc
     from tether.gui import analysis_section
 
     path, _keys = modelled
-    section.set_project(path)
+    _open(section, path)
 
     def broken(*_args, **_kwargs):
         raise RuntimeError("disk went away")
@@ -237,7 +251,7 @@ def test_a_model_written_after_the_project_opened_can_be_chosen(
     path, _keys = modelled
     real = analysis_section.idealization_models
     monkeypatch.setattr(analysis_section, "idealization_models", lambda _project: [])
-    section.set_project(path)
+    _open(section, path)
     section.set_plot("population_dwell_times")
     section.add_series(PlotSeries(ALL_MOLECULES, None))
     assert section.model_combo.count() == 0
@@ -289,7 +303,7 @@ def test_the_successive_frame_cloud_is_drawn_and_exported_with_its_numbers(
     successive = plot_spec("population_successive_frame_cloud")
     assert successive.title != plot_spec("population_raw_fret_cloud").title
     assert "raw" not in successive.title.lower()
-    section.set_project(path)
+    _open(section, path)
     section.set_plot(successive.id)
     assert section.plot_combo.currentText() == successive.title
     section.add_series(PlotSeries(ALL_MOLECULES, None))
@@ -334,7 +348,7 @@ def test_a_saved_composition_opens_again_to_the_same_layer_list(
     path, keys = modelled
     assert section.save_composition(tmp_path / "none.json") is None
     assert section.notice_text == "Open a project to save a composition."
-    section.set_project(path)
+    _open(section, path)
     assert section.save_composition(tmp_path / "none.json") is None
     assert "Add a selection" in section.notice_text
     assert not (tmp_path / "none.json").exists()
@@ -352,7 +366,7 @@ def test_a_saved_composition_opens_again_to_the_same_layer_list(
     saved = [(s.label, s.selection.molecule_keys) for s in section.series]
 
     # Change everything, then open the file again.
-    section.set_project(path)
+    _open(section, path)
     section.set_plot("population_apparent_e_histogram")
     section.add_series(PlotSeries(ALL_MOLECULES, None))
     monkeypatch.setattr(QtWidgets.QFileDialog, "getOpenFileName", lambda *a, **k: (str(out), ""))
@@ -388,7 +402,7 @@ def test_save_and_open_say_what_a_composition_is(
         assert "no data and no image" in tip
 
     path, keys = modelled
-    section.set_project(path)
+    _open(section, path)
     section.add_series(_saved(path, "early", keys[:2]))
     out = tmp_path / "composition.json"
     titles: list[str] = []
@@ -410,12 +424,12 @@ def test_opening_names_missing_molecules_and_draws_nothing_for_them(
     section, modelled, tmp_path
 ) -> None:
     path, keys = modelled
-    section.set_project(path)
+    _open(section, path)
     section.add_series(_saved(path, "kept", keys[:2]))
     section.add_series(_saved(path, "ghost", [keys[2], "no-such-key"]))
     out = tmp_path / "c.json"
     assert section.save_composition(out) is not None
-    section.set_project(path)
+    _open(section, path)
     result = section.open_composition(out)
     assert result is not None
     assert "Left out ghost: 1 of its 2 molecules are not in" in section.notice_text
@@ -428,7 +442,7 @@ def test_a_composition_of_another_project_changes_nothing(section, modelled, tmp
     from _analysis_store import build_store_with_model
 
     path, keys = modelled
-    section.set_project(path)
+    _open(section, path)
     section.add_series(_saved(path, "early", keys[:2]))
     out = tmp_path / "c.json"
     section.save_composition(out)
@@ -437,7 +451,7 @@ def test_a_composition_of_another_project_changes_nothing(section, modelled, tmp
     other, other_keys = build_store_with_model(
         tmp_path / "other", states, np.array([0.25, 0.75]), model_name=MODEL
     )
-    section.set_project(other.path)
+    _open(section, other.path)
     section.add_series(_saved(other.path, "theirs", other_keys))
     section.open_composition(out)
     assert "open that project first" in section.notice_text
@@ -450,7 +464,7 @@ def test_a_file_of_an_unknown_version_is_refused_with_a_message(
     import json
 
     path, keys = modelled
-    section.set_project(path)
+    _open(section, path)
     section.add_series(_saved(path, "early", keys[:2]))
     out = tmp_path / "c.json"
     section.save_composition(out)
@@ -475,7 +489,7 @@ def test_a_composition_with_no_model_draws_with_no_model(section, modelled, tmp_
             path=str(out), project=str(path), plot="population_state_number", series=(series,)
         )
     )
-    section.set_project(path)
+    _open(section, path)
     section.set_model(MODEL)
     section.open_composition(out)
     assert section.plot_id == "population_state_number"
@@ -502,7 +516,7 @@ def test_a_state_the_section_cannot_show_is_refused_not_clamped(
             states=("state=150",),
         )
     )
-    section.set_project(path)
+    _open(section, path)
     section.add_series(_saved(path, "kept", keys))
     assert section.open_composition(out) is None
     assert "cannot show state 150" in section.notice_text
@@ -524,7 +538,7 @@ def test_no_model_stays_no_model_when_the_model_list_changes(
             path=str(out), project=str(path), plot="population_state_number", series=(series,)
         )
     )
-    section.set_project(path)
+    _open(section, path)
     section.open_composition(out)
     assert section.model_name is None
     # A fit writes a second model: the list is rebuilt, and the choice stays empty.
@@ -552,7 +566,7 @@ def test_no_model_stays_no_model_when_a_first_model_is_fitted(
     )
     # The project lists no model when the composition opens …
     monkeypatch.setattr(page, "idealization_models", lambda _p: [])
-    section.set_project(path)
+    _open(section, path)
     section.open_composition(out)
     assert section.model_combo.count() == 0
     # … and a fit then writes the first one: it is listed, not chosen.
@@ -595,7 +609,7 @@ def test_a_series_that_left_stale_fits_out_carries_a_badge(section, stale_modell
     path, keys = stale_modelled
     messages: list[str] = []
     section._status = messages.append
-    section.set_project(path)
+    _open(section, path)
     section.set_plot("population_state_number")
     section.add_series(_saved(path, "early", keys[:2]))
     section.add_series(_saved(path, "fresh", keys[2:3]))
@@ -612,7 +626,7 @@ def test_the_opt_out_of_one_series_draws_its_stale_fits_and_says_so(
     section, stale_modelled
 ) -> None:
     path, keys = stale_modelled
-    section.set_project(path)
+    _open(section, path)
     section.set_plot("population_state_number")
     section.add_series(_saved(path, "early", keys[:2]))
     section.add_series(_saved(path, "late", keys[2:]))
@@ -636,7 +650,7 @@ def test_the_opt_out_of_one_series_draws_its_stale_fits_and_says_so(
 
 def test_the_opt_out_shows_only_for_a_plot_that_reads_a_model(section, stale_modelled) -> None:
     path, keys = stale_modelled
-    section.set_project(path)
+    _open(section, path)
     section.set_plot("population_apparent_e_histogram")
     assert not section.stale_box.isVisibleTo(section.widget)
     section.set_plot("population_transition_density")
@@ -649,7 +663,7 @@ def test_the_opt_out_shows_only_for_a_plot_that_reads_a_model(section, stale_mod
 
 def test_the_overlay_over_stale_fits_shows_a_warning(section, stale_modelled) -> None:
     path, keys = stale_modelled
-    section.set_project(path)
+    _open(section, path)
     section.set_plot("population_model_gaussian_overlay")
     section.add_series(_saved(path, "fresh", [keys[0], keys[2]]))
     assert section.outcome.drawn and section.stale_warning_text is None
@@ -666,7 +680,7 @@ def test_a_refused_overlay_keeps_each_rows_badge(section, stale_modelled) -> Non
     # #1485: the overlay refuses for "stale", whose molecules are all stale, and the
     # rows still say what each series left out.
     path, keys = stale_modelled
-    section.set_project(path)
+    _open(section, path)
     section.set_plot("population_model_gaussian_overlay")
     section.add_series(_saved(path, "fresh", [keys[0], keys[2]]))
     section.add_series(_saved(path, "stale", [keys[1], keys[3]]))
@@ -683,7 +697,7 @@ def test_a_saved_opt_out_opens_again_with_the_same_numbers(
 ) -> None:
     # #1482: the composition file (version 2) keeps each series' include-stale choice.
     path, keys = stale_modelled
-    section.set_project(path)
+    _open(section, path)
     section.set_plot("population_state_number")
     section.add_series(_saved(path, "early", keys[:2]))
     section.add_series(_saved(path, "late", keys[2:]))
@@ -729,7 +743,7 @@ def test_the_apparent_e_banner_follows_the_plots_declaration(section, modelled, 
 
     path, keys = modelled
     reads_e = plot_id in APPARENT_E_PLOTS
-    section.set_project(path)
+    _open(section, path)
     section.add_series(_saved(path, "all", keys))
     # Come to the plot from one that shows the opposite, through the plot list, so that a
     # banner left over from the previous plot, or one not raised for this plot, fails.
@@ -741,3 +755,190 @@ def test_the_apparent_e_banner_follows_the_plots_declaration(section, modelled, 
     assert section.plot_id == plot_id
     assert _banner_shows(section) is reads_e
     assert (section.apparent_e_warning_text is not None) is reads_e
+
+
+# --- the default layer, selections by value, and the population line (#1973) -----------
+
+
+def test_a_project_with_molecules_opens_with_its_plot_drawn(section, modelled) -> None:
+    path, keys = modelled
+    messages: list[str] = []
+    section._status = messages.append
+    section.set_project(path)
+    # No further action: one default layer, and the first plot drawn over it.
+    assert section.series_labels == [ALL_MOLECULES] and section.layers.count() == 1
+    assert section.series[0].selection is None
+    assert section.plot_id == PLOTS[0].id
+    assert section.outcome.drawn and section.canvas.figure is section.figure
+    assert section.outcome.results[0][1].n_molecules == len(keys)
+    assert messages == []  # opening a project keeps its own status-bar message
+    (population,) = section.populations
+    assert (population.selected, population.rejected, population.drawn) == (4, 0, 4)
+    assert section.population_text == (
+        "All molecules: 4 molecule(s), accepted and undecided; the plot draws all 4."
+    )
+    assert section.layers.item(0).toolTip() == section.population_text
+    # All molecules from the menu is that default layer, not a copy of it.
+    section.add_menu.aboutToShow.emit()
+    section.add_menu.actions()[0].trigger()
+    assert section.series_labels == [ALL_MOLECULES]
+    assert messages and messages[-1].startswith(PLOTS[0].title)
+    # Once the layer list is changed, a second All molecules is a series of its own.
+    section.add_series(_saved(section.project, "early", keys[:2]))
+    section.add_series(PlotSeries(ALL_MOLECULES, None))
+    assert section.series_labels == [ALL_MOLECULES, "early", "All molecules (2)"]
+
+
+def test_a_project_with_no_molecules_opens_with_no_layer(section, tmp_path) -> None:
+    from tether.project import Project
+
+    path = tmp_path / "empty.tether"
+    Project.create(path)
+    section.set_project(path)
+    assert section.series == () and section.layers.count() == 0
+    assert "add a selection to the layer list" in section.empty_text
+    assert section.population_text is None
+
+
+@pytest.fixture
+def labelled(modelled):
+    """``modelled`` with one decision, category and tag pattern: what each selection holds.
+
+    Molecule 0 is rejected and 1 accepted; 2 and 3 are undecided. Molecules 1 and 2 are in
+    the category ``bound`` and 3 in ``free``; 0 and 2 carry the tag ``dim``, 3 ``edge``.
+    """
+    from tether.imaging.extract import read_molecules
+    from tether.project import Project
+    from tether.project.conditions import sync_conditions
+    from tether.project.labels import accept, reject
+    from tether.project.molecule_edits import add_molecule_tag
+
+    path, keys = modelled
+    reject(path, keys[0], labeler="test")
+    accept(path, keys[1], labeler="test")
+    sync_conditions(path)  # the category list lives on the /conditions row
+    project = Project.open(path)
+    (cid,) = {c.decode() for c in read_molecules(path)["condition_id"]}
+    project.set_category_list(cid, ["bound", "free"])
+    for key, name in ((keys[1], "bound"), (keys[2], "bound"), (keys[3], "free")):
+        project.set_category(key, name, labeler="test")
+    for key, tag in ((keys[0], "dim"), (keys[2], "dim"), (keys[3], "edge")):
+        add_molecule_tag(path, key, tag, labeler="test")
+    return path, keys
+
+
+def _submenu(section, title) -> list[str]:
+    """Return the item texts of the *Add selection* submenu ``title``."""
+    section.add_menu.aboutToShow.emit()
+    (action,) = [a for a in section.add_menu.actions() if a.text() == title]
+    return [a.text() for a in action.menu().actions()]
+
+
+def _choose(section, title, item) -> None:
+    """Choose ``item`` from the *Add selection* submenu ``title``, as a click would."""
+    section.add_menu.aboutToShow.emit()
+    actions = section.add_menu.actions()  # held: the submenus live while it does
+    (action,) = [a for a in actions if a.text() == title]
+    sub = action.menu()
+    (chosen,) = [a for a in sub.actions() if a.text() == item]
+    chosen.trigger()
+
+
+@pytest.mark.parametrize(
+    ("title", "item", "members"),
+    [
+        ("By decision", "Accepted (1)", [1]),
+        ("By decision", "Undecided (2)", [2, 3]),
+        ("By decision", "Rejected (1)", [0]),
+        ("By category", "bound (2)", [1, 2]),
+        ("By category", "free (1)", [3]),
+        ("By tag", "dim (2)", [0, 2]),
+        ("By tag", "edge (1)", [3]),
+    ],
+)
+def test_a_layer_by_decision_category_or_tag_draws_exactly_its_molecules(
+    section, labelled, title, item, members
+) -> None:
+    path, keys = labelled
+    _open(section, path)
+    section.set_include_rejected(True)  # draw every decision, so N is the selection's
+    _choose(section, title, item)
+    (series,) = section.series
+    assert sorted(series.selection.molecule_keys) == sorted(keys[i] for i in members)
+    assert section.outcome.drawn, section.empty_text
+    assert section.outcome.results[0][1].n_molecules == len(members)
+    (population,) = section.populations
+    assert population.selected == population.n == population.drawn == len(members)
+
+
+def test_the_decision_menu_lists_decisions_in_their_order(section, labelled) -> None:
+    path, _keys = labelled
+    _open(section, path)
+    assert list(_submenu(section, "By decision")) == [
+        "Accepted (1)",
+        "Undecided (2)",
+        "Rejected (1)",
+    ]
+    assert list(_submenu(section, "By category")) == ["bound (2)", "free (1)"]
+    assert list(_submenu(section, "By tag")) == ["dim (2)", "edge (1)"]
+
+
+def test_the_default_layer_names_its_rule_and_the_rejected_it_left_out(section, labelled) -> None:
+    path, _keys = labelled
+    section.set_project(path)
+    assert section.outcome.results[0][1].n_molecules == 3
+    assert section.population_text == (
+        "All molecules: 3 molecule(s), accepted and undecided; 1 rejected left out "
+        "(Exclude rejected is on in Curate and correct); the plot draws all 3."
+    )
+    section.set_include_rejected(True)
+    assert section.population_text == (
+        "All molecules: 4 molecule(s) of every decision "
+        "(Exclude rejected is off in Curate and correct); the plot draws all 4."
+    )
+
+
+def test_a_rejected_layer_says_why_it_draws_nothing(section, labelled) -> None:
+    path, _keys = labelled
+    _open(section, path)
+    _choose(section, "By decision", "Rejected (1)")
+    (population,) = section.populations
+    assert (population.selected, population.rejected, population.n) == (1, 1, 0)
+    assert section.population_text.startswith(
+        "Rejected: 0 molecule(s), accepted and undecided; 1 rejected left out "
+        "(Exclude rejected is on in Curate and correct)"
+    )
+
+
+def test_a_plot_that_draws_fewer_says_how_many_it_left_out_and_why(section, stale_modelled) -> None:
+    path, _keys = stale_modelled
+    section.set_project(path)
+    section.set_plot("population_state_number")
+    section.set_model(MODEL)
+    (population,) = section.populations
+    assert (population.n, population.drawn) == (4, 2)
+    assert population.left_out == ((2, "have a stale fit (left out)"),)
+    assert section.population_text == (
+        "All molecules: 4 molecule(s), accepted and undecided; "
+        "the plot draws 2 of 4: 2 have a stale fit (left out)."
+    )
+    assert section.outcome.results[0][1].n_molecules == 2
+    assert section.layers.item(0).toolTip() == section.population_text
+
+
+def test_a_shortfall_takes_the_named_counts_then_the_plots_own_rule() -> None:
+    from tether.gui.analysis_section import _shortfall
+
+    known = [(25, "have no fit in the model 'm'"), (0, "have a stale fit (left out)")]
+    assert _shortfall("population_transition_density", 57, 32, known) == (
+        (25, "have no fit in the model 'm'"),
+    )
+    assert _shortfall("population_transition_density", 57, 27, known) == (
+        (25, "have no fit in the model 'm'"),
+        (5, "have no transition"),
+    )
+    # Counts that would exceed the shortfall are not shown as its cause.
+    assert _shortfall("population_cross_correlation", 10, 8, known) == (
+        (2, "give this plot nothing to draw"),
+    )
+    assert _shortfall("population_state_number", 4, 4, known) == ()
