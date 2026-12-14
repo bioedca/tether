@@ -2836,8 +2836,9 @@ class TetherShell:
     def status_message(self) -> str:
         """The latest status message (#627).
 
-        The status bar shows it, unless the bar holds an earlier warning or error until the
-        user dismisses it; [`messages`][tether.gui.shell.TetherShell.messages] has both.
+        The status bar shows it, elided when it is too long for the bar (#1925); an earlier
+        warning or error stays held until the user dismisses it, and
+        [`messages`][tether.gui.shell.TetherShell.messages] has both.
         """
         latest = self._messages.latest
         return "" if latest is None else latest.text
@@ -9230,7 +9231,11 @@ class TetherShell:
         name = classes.get(integer_class)
         if name is None:
             count = f"{len(classes)} " + ("category" if len(classes) == 1 else "categories")
-            self._status(f"{verb} unavailable: its condition has {count}")
+            # The warning is held until it is dismissed, so it offers the way out (#1925).
+            self._messages.post(
+                f"{verb} unavailable: its condition has {count}",
+                action=("Add categories…", lambda: self.show_category_editor()),
+            )
             return
 
         def read() -> tuple[tuple[str, str], ...]:
