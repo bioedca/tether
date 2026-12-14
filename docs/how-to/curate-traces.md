@@ -693,32 +693,35 @@ project, choose **Conditions → Conditions…**. The table shows each condition
 molecules, its status and its tags. The status is one of these:
 
 - **named**: the project keeps the details of the condition.
-- **not named yet**: the project does not keep its details yet. Click **Use the names from
-  the file names** to name each of these conditions from the names of its movie files. A
-  condition that its file names cannot name shows as *Unnamed condition 1*, *2* and so on.
-  Name it yourself.
+- **not named yet**: the project does not keep its details yet. To name each of these
+  conditions from its movie file names, click **Use the names from the file names**. When the
+  file names cannot name a condition, it shows as *Unnamed condition 1*, *2* and so on. Name
+  it yourself.
 - **needs checking**: its details changed after it was named. Name it again.
 
-To name a condition yourself, or to change its name, select it and click **Name this
-condition…**. Each field shows its unit beside it: **°C** for the temperature and **mW** for
-the laser power. The concentration has its unit field beside it. Each field lists the values
-that the project uses already. Pick a value from the list, so that one value is not typed in
-two ways, for example `10 mM` and `10mM`. Two ways make two conditions. Leave a number blank if
-it does not apply.
+To name a condition yourself, select it and click **Name this condition…**. You can also
+change a name this way.
+
+Each field shows its unit beside it: **°C** for the temperature and **mW** for the laser
+power. The concentration has its unit field beside it. Each field lists
+the values that the project uses already. Pick a value from the list. Then one value is not
+typed in two ways, for example *10 mM* and *10mM*, which make two conditions. Leave a number
+blank if it does not apply.
 
 Every molecule of the condition takes the new name. If the new details are the details of
-another condition, Tether asks first, and the two conditions become one only when you click
+another condition, Tether asks first. The two conditions become one only when you click
 **Yes**. The project logs each new name, with your curator name.
 
-The project file and the command line use technical terms for the same things:
+The project file and the command line use technical terms for the same things. This list
+gives each word of the window and its technical term:
 
-| In the window | Technical term | What it means |
-|---|---|---|
-| named | `ok` | The molecules' condition id has its row in `/conditions`. |
-| not named yet | `dangling` | No row in `/conditions` has the condition id of the molecules. |
-| needs checking | `inconsistent` | The fields of the row no longer give its condition id. |
-| **Use the names from the file names** | materialize (`sync_conditions`) | Writes a `/conditions` row for each provisional condition id that a file name gives. |
-| **Name this condition…** | re-key (`rekey_condition`) | Moves every molecule to the condition id of the new details, and logs it in `/settings/condition_audit`. |
+- **named** is `ok`: the condition id of the molecules has its row in the conditions table.
+- **not named yet** is `dangling`: no row of the conditions table has that condition id.
+- **needs checking** is `inconsistent`: the fields of the row no longer give its condition id.
+- **Use the names from the file names** is *materialize*: it writes the rows that the file
+  names give.
+- **Name this condition…** is *re-key*: it moves the molecules to the condition id of the new
+  details.
 
 ### Tag a molecule or a condition
 
