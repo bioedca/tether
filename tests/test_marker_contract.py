@@ -4314,3 +4314,15 @@ def test_the_lock_check_verifies_all_four_locks() -> None:
     (diff,) = [line for line in lines if line.startswith("if ! git diff --exit-code")]
     for lock in ("sidecar/conda-lock.yml", "deep/conda-lock.yml", "bioformats/conda-lock.yml"):
         assert f" {lock}" in diff, (lock, diff)
+
+
+def test_drill_1904_a_hung_worker_prints_its_stack() -> None:
+    """THROWAWAY drill (#1904): sleeps past faulthandler_timeout so the worker prints its stack."""
+    import time
+
+    time.sleep(660)
+
+
+def test_drill_1904_a_crashed_worker_fails_the_leg() -> None:
+    """THROWAWAY drill (#1904): the worker dies; --max-worker-restart 0 must fail the leg."""
+    os._exit(3)
