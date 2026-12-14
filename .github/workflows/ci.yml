@@ -343,7 +343,6 @@ jobs:
           coverage combine
           coverage json -o coverage.json
           coverage report > coverage.txt
-          cat coverage.txt
           python scripts/check_coverage_floors.py coverage.json
       - name: Upload coverage report (Linux leg only)
         if: runner.os == 'Linux' && !cancelled()
