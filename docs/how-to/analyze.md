@@ -73,8 +73,8 @@ level, the lowest first, for example `E ≈ 0.35 (state 1)`. The level is the me
 found for the state, in apparent E. The number in brackets is the state's index, which the
 figure title and a saved composition use.
 
-Above the figure, a line gives the number of dwells and of molecules behind the curve of each
-series, and the R² of the fit where a fit is drawn, for example:
+A line above the figure counts the dwells and the molecules behind each series' curve. Where a
+fit is drawn, it also gives the R² of the fit, for example:
 
 ```text
 All molecules: 6 dwells from 3 molecules, single exponential fit R² = 0.182
