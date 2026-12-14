@@ -6,6 +6,10 @@
 chooses one movie and its registration source (a native fit, a saved channel map file or a
 Deep-LASI ``.tmap``), sets the extraction options, and then:
 
+* the line under the movie chooser says what the movie is: its file name, frames, frame
+  size, bit depth and frame time, or why no reader opens it (#1947). The Import dock's
+  **Use in extraction** fills the same chooser and the same layout rows of the form, so the
+  page holds one control for each setting;
 * **Preview** runs every stage of the headless stage preview
   ([`iter_extraction_stages`][tether.project.preview.iter_extraction_stages], #348) on a
   background worker. It reads the movie through the extraction reader, so any movie that
@@ -30,11 +34,16 @@ The options form has one row for each field of
 profile (#349): every field of [`ExtractOptions`][tether.project.extract.ExtractOptions], with
 the channel layout as its four profile fields. A value is checked by the same
 [`ExtractionError`][tether.project.extract.ExtractionError] path as the command line, and the
-error shows under the form; it is never a raw traceback.
+error shows beside **Preview** and **Extract…**; it is never a raw traceback.
+
+**Preview** and **Extract…** sit in a bar under the scrolled content, so they stay in view
+before and after a run (#1947). The stage table shows every stage with no scroll bar of its
+own, and each reads "not run yet" until a preview runs.
 
 The page calls the core only through [`tether.services`][] (ADR-0100): the ``extract``
 command for the run, and the read-only helpers of [`tether.services.preview`][] for the form,
-the preview, the stage rows, the spot views and the donor-side note.
+the preview, the stage rows, the spot views and the donor-side note, and
+[`describe_movie`][tether.services.movie_import.describe_movie] for the summary line.
 
 The module imports no Qt at import time; the class imports it when it is built.
 """
@@ -55,14 +64,17 @@ if TYPE_CHECKING:
     from tether.project.extract import ExtractOptions
     from tether.project.preview import ExtractionPreview
     from tether.services import ExtractResult
+    from tether.services.movie_import import MovieDescription
     from tether.services.preview import PreviewMovie
     from tether.services.profile import ExtractionProfile
 
 __all__ = [
+    "NOT_RUN_YET",
     "REGISTRATION_SOURCES",
     "VIEW_NAMES",
     "ExtractionSection",
     "movie_filter",
+    "movie_summary",
     "preview_overlays",
 ]
 
@@ -77,6 +89,12 @@ _SOURCE_FILTERS = {"map-file": "Channel map (*.npz)", "tmap": "Deep-LASI map (*.
 _TETHER_FILTER = "Tether project (*.tether)"
 #: The interval of the main-thread poll of a running preview or extraction, in ms.
 _POLL_MS = 50
+#: How long the movie field waits for typing to settle before it reads the movie, in ms.
+_SUMMARY_WAIT_MS = 300
+#: The summary line before a movie is chosen.
+_NO_MOVIE = "No movie chosen yet."
+#: The outcome of every stage before a preview ran, or after its inputs were refused (#1947).
+NOT_RUN_YET = "not run yet"
 #: The names of the overlay views of the movie viewer, by the key of ``spot_views``.
 VIEW_NAMES = {
     preview_service.SPOTS: "Detected spots (green: donor, red: acceptor)",
@@ -98,6 +116,27 @@ def movie_filter() -> str:
 
     patterns = " ".join(f"*{suffix}" for suffix in movie_file_suffixes())
     return f"Movie ({patterns});;All files (*)"
+
+
+def movie_summary(movie: MovieDescription) -> str:
+    """Return the one-line summary of a movie that the page shows under its chooser (#1947).
+
+    The file name, the number of frames, the frame size (width × height, in pixels), the bit
+    depth of the pixels, and the frame time, or "not given" when the file does not record it.
+    """
+    import numpy as np
+
+    height, width = movie.frame_shape
+    try:
+        dtype = np.dtype(movie.pixel_type)
+    except TypeError:
+        depth = movie.pixel_type
+    else:
+        kind = {"u": "", "i": " signed", "f": " float"}.get(dtype.kind)
+        depth = movie.pixel_type if kind is None else f"{dtype.itemsize * 8}-bit{kind}"
+    frame_time = "not given" if movie.frame_time is None else f"{movie.frame_time:g} s"
+    frames = "1 frame" if movie.shape[0] == 1 else f"{movie.shape[0]} frames"
+    return f"{movie.name}: {frames}, {width} × {height} px, {depth}, frame time {frame_time}"
 
 
 def preview_overlays(
@@ -168,6 +207,7 @@ class ExtractionSection:
         from pyqtgraph.Qt import QtCore, QtWidgets
 
         from tether.gui import theme
+        from tether.gui.task_service import TaskService
 
         page = self._widget = QtWidgets.QWidget()
         page.setAccessibleName("Prepare section")
@@ -178,7 +218,7 @@ class ExtractionSection:
         page_scroll = QtWidgets.QScrollArea()
         page_scroll.setWidgetResizable(True)
         page_scroll.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
-        page_layout.addWidget(page_scroll)
+        page_layout.addWidget(page_scroll, 1)
         content = QtWidgets.QWidget()
         page_scroll.setWidget(content)
         outer = QtWidgets.QVBoxLayout(content)
@@ -202,6 +242,18 @@ class ExtractionSection:
         self._movie_field = QtWidgets.QLineEdit()
         self._movie_field.setAccessibleName("Movie file")
         movie_form.addRow("Movie", _with_button(self._movie_field, "Choose…", self._choose_movie))
+        # One line under the chooser says what the movie is, or why it cannot be read (#1947).
+        self._summary_label = QtWidgets.QLabel(_NO_MOVIE)
+        self._summary_label.setWordWrap(True)
+        self._summary_label.setAccessibleName("Movie summary")
+        movie_form.addRow(self._summary_label)
+        self._summary_tasks = TaskService(poll_ms=_POLL_MS)
+        # Typing waits for the text to settle before the movie is read.
+        self._summary_timer = QtCore.QTimer(page)
+        self._summary_timer.setSingleShot(True)
+        self._summary_timer.setInterval(_SUMMARY_WAIT_MS)
+        self._summary_timer.timeout.connect(self.refresh_summary)
+        self._movie_field.textChanged.connect(self._summary_timer.start)
         self._source_combo = QtWidgets.QComboBox()
         self._source_combo.setAccessibleName("Registration source")
         for source in REGISTRATION_SOURCES:
@@ -235,19 +287,25 @@ class ExtractionSection:
         scroll.setWidgetResizable(True)
         scroll.setWidget(options_box)
         left_layout.addWidget(scroll, 1)
-        self._error_label = QtWidgets.QLabel()
-        self._error_label.setWordWrap(True)
-        self._error_label.setAccessibleName("Options error")
-        left_layout.addWidget(self._error_label)
-        buttons = QtWidgets.QHBoxLayout()
+        splitter.addWidget(left)
+        # Preview and Extract… sit in a bar under the scrolled content, so they stay in view
+        # whatever the content holds and however far it is scrolled (#1947). The line that
+        # says why an input is refused, or why a preview failed, is in the bar beside them.
+        self._action_bar = QtWidgets.QFrame()
+        self._action_bar.setAccessibleName("Extraction actions")
+        self._action_bar.setFrameShape(QtWidgets.QFrame.Shape.StyledPanel)
+        bar_layout = QtWidgets.QHBoxLayout(self._action_bar)
         self._preview_button = QtWidgets.QPushButton("&Preview")
         self._preview_button.clicked.connect(self.preview)
         self._extract_button = QtWidgets.QPushButton("&Extract…")
         self._extract_button.clicked.connect(self._extract_dialog)
-        buttons.addWidget(self._preview_button)
-        buttons.addWidget(self._extract_button)
-        left_layout.addLayout(buttons)
-        splitter.addWidget(left)
+        self._error_label = QtWidgets.QLabel()
+        self._error_label.setWordWrap(True)
+        self._error_label.setAccessibleName("Options error")
+        bar_layout.addWidget(self._preview_button)
+        bar_layout.addWidget(self._extract_button)
+        bar_layout.addWidget(self._error_label, 1)
+        page_layout.addWidget(self._action_bar)
 
         right = QtWidgets.QWidget()
         right_layout = QtWidgets.QVBoxLayout(right)
@@ -257,6 +315,16 @@ class ExtractionSection:
         self._stage_table.horizontalHeader().setStretchLastSection(True)
         self._stage_table.verticalHeader().setVisible(False)
         self._stage_table.setEditTriggers(QtWidgets.QAbstractItemView.EditTrigger.NoEditTriggers)
+        # Every stage shows, with no scroll bar of the table's own: the table is as tall as
+        # its rows (#1947), and a long detail is cut, whole in its tooltip.
+        header = self._stage_table.horizontalHeader()
+        for column in (0, 1):
+            header.setSectionResizeMode(column, QtWidgets.QHeaderView.ResizeMode.ResizeToContents)
+        for set_policy in (
+            self._stage_table.setVerticalScrollBarPolicy,
+            self._stage_table.setHorizontalScrollBarPolicy,
+        ):
+            set_policy(QtCore.Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         right_layout.addWidget(self._stage_table)
         self._residual_label = QtWidgets.QLabel()
         self._residual_label.setWordWrap(True)
@@ -367,8 +435,23 @@ class ExtractionSection:
         return self._stage_table
 
     @property
+    def summary_label(self) -> Any:
+        """The line under the movie chooser: what the movie is, or why it cannot be read."""
+        return self._summary_label
+
+    @property
+    def action_bar(self) -> Any:
+        """The bar under the scrolled content that holds **Preview** and **Extract…**."""
+        return self._action_bar
+
+    @property
+    def summary_busy(self) -> bool:
+        """Whether the movie of the chooser is being read for its summary line."""
+        return self._summary_tasks.busy
+
+    @property
     def error_label(self) -> Any:
-        """The label under the form that says why the options or the inputs are refused."""
+        """The label beside the buttons that says why the options or the inputs are refused."""
         return self._error_label
 
     @property
@@ -409,8 +492,38 @@ class ExtractionSection:
     # --- inputs -------------------------------------------------------------------
 
     def set_movie(self, path: str | PathLike[str]) -> None:
-        """Set the movie file."""
+        """Set the movie file, and read it for the summary line at once."""
         self._movie_field.setText(str(path))
+        self.refresh_summary()
+
+    def refresh_summary(self) -> None:
+        """Read the movie of the chooser on a worker and show its summary line (#1947).
+
+        The movie is opened once and no pixel is read. A movie that no reader opens shows
+        the reader's refusal on the same line. A read for a movie the chooser no longer
+        holds is not shown.
+        """
+        self._summary_timer.stop()
+        movie = self._movie_field.text().strip()
+        if self._summary_tasks.busy:
+            self._summary_tasks.abandon()
+        if not movie:
+            self._summary_label.setText(_NO_MOVIE)
+            return
+        self._summary_label.setText(f"Reading {Path(movie).name}…")
+        self._summary_tasks.start(
+            _describe_movie, movie, context=movie, on_finished=self._finish_summary
+        )
+
+    def _finish_summary(self, outcome: TaskOutcome) -> None:
+        from tether.gui.tasks import TaskState
+
+        if outcome.context != self._movie_field.text().strip():
+            return  # the chooser holds another movie now; its own read follows
+        if outcome.state is TaskState.DONE:
+            self._summary_label.setText(movie_summary(outcome.value))
+        else:
+            self._summary_label.setText(f"Cannot read this movie: {outcome.error}")
 
     def set_registration(self, source: str, path: str | PathLike[str] | None = None) -> None:
         """Set the registration source (one of [`REGISTRATION_SOURCES`][]) and its file."""
@@ -461,7 +574,7 @@ class ExtractionSection:
         """Return the movie, the options and the registration source of the form, or ``None``.
 
         The inputs of the Apertures and background view (#922), checked as a preview checks
-        them: ``None`` after the label under the form says why they are refused.
+        them: ``None`` after the label beside the buttons says why they are refused.
         """
         inputs = self._read_inputs()
         if inputs is None:
@@ -518,12 +631,21 @@ class ExtractionSection:
         from pyqtgraph.Qt import QtWidgets
 
         rows = preview_service.stage_rows(preview)
-        self._stage_table.setRowCount(len(rows))
+        if preview is None:
+            # Nothing ran: no stage waits on an earlier one, so none says so (#1947).
+            rows = [(name, NOT_RUN_YET, "") for name, _outcome, _detail in rows]
+        table = self._stage_table
+        table.setRowCount(len(rows))
         for row, values in enumerate(rows):
             for column, text in enumerate(values):
                 item = QtWidgets.QTableWidgetItem(text)
                 item.setToolTip(text)
-                self._stage_table.setItem(row, column, item)
+                table.setItem(row, column, item)
+        # As tall as its header and its rows, so every stage shows with no scroll bar.
+        table.resizeRowsToContents()
+        height = table.horizontalHeader().sizeHint().height() + 2 * table.frameWidth()
+        height += sum(table.rowHeight(row) for row in range(table.rowCount()))
+        table.setFixedHeight(height)
 
     def _show_overlays(
         self, reader: PreviewMovie, preview: ExtractionPreview, radius: float
@@ -657,6 +779,9 @@ class ExtractionSection:
         """
         self._tasks.abandon()
         self._tasks.shutdown()
+        self._summary_timer.stop()
+        self._summary_tasks.abandon()
+        self._summary_tasks.shutdown()
         self._apertures.close()
         self._clear_preview()
         if self._panel is not None:
@@ -709,6 +834,13 @@ def _source_kwargs(inputs: _Inputs) -> dict[str, str | None]:
         "tmap": inputs.source_path if inputs.source == "tmap" else None,
         "map_path": inputs.source_path if inputs.source == "map-file" else None,
     }
+
+
+def _describe_movie(movie: str) -> MovieDescription:
+    """Describe the movie at ``movie`` for the summary line (worker thread)."""
+    from tether.services.movie_import import describe_movie
+
+    return describe_movie(movie)
 
 
 def _preview_task(

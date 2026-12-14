@@ -226,3 +226,84 @@ def test_a_condition_with_no_row_cannot_be_tagged(qtbot, tmp_path) -> None:
     dlg.select_condition(cid)
     assert dlg.tags.unavailable_reason() is not None
     assert not dlg.tags.field.isEnabled()
+
+
+# --- #1965: the tags next to their label, and a field wide enough for a long tag ----------
+
+
+def _shown_whole(field, text: str) -> bool:
+    """Whether ``field`` shows ``text`` whole, with no scroll and no elision.
+
+    The width the field draws text in is the one ``QLineEdit`` paints with: its contents
+    rectangle, less its text margins and the 2-pixel margin on each side. A text scrolls once
+    its advance reaches that width (the cursor after it needs a pixel too), and a placeholder
+    is elided once it is wider.
+    """
+    from pyqtgraph.Qt import QtWidgets
+
+    option = QtWidgets.QStyleOptionFrame()
+    field.initStyleOption(option)
+    contents = field.style().subElementRect(
+        QtWidgets.QStyle.SubElement.SE_LineEditContents, option, field
+    )
+    margins = field.textMargins()
+    width = contents.width() - margins.left() - margins.right() - 4
+    return field.fontMetrics().horizontalAdvance(text) < width
+
+
+@pytest.fixture
+def shown_shell(qapp, qtbot, tmp_path):
+    """A shell at the size it gives a fresh window, in Curate, with the first molecule shown."""
+    from _analysis_store import build_store_with_channels
+    from tether.gui.shell import TetherShell
+
+    rng = np.random.default_rng(1965)
+    donor = rng.normal(600.0, 15.0, size=(2, 40))
+    acceptor = rng.normal(400.0, 15.0, size=(2, 40))
+    project, _keys = build_store_with_channels(tmp_path, donor, acceptor, name="tags.tether")
+    shell = TetherShell(advance_after_curation=False)
+    qtbot.addWidget(shell.window)
+    assert shell.load_project(project.path) is not None
+    shell.set_section("curate")
+    shell.window.show()
+    qtbot.waitExposed(shell.window)
+    shell.molecule_list.setCurrentRow(0)
+    yield shell
+    shell.close()
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_at_the_default_layout_a_30_character_tag_is_shown_whole(shown_shell) -> None:
+    from tether.gui.tags import TAG_FIELD_CHARS
+
+    field = shown_shell.trace_dock.tags.field
+    tag = "low-confidence-registration-v2"
+    assert len(tag) == TAG_FIELD_CHARS == 30
+    assert field.isEnabled()
+    assert _shown_whole(field, tag)
+    assert _shown_whole(field, field.placeholderText())
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_the_applied_tags_are_drawn_next_to_the_tags_label(shown_shell, qapp) -> None:
+    from pyqtgraph.Qt import QtCore
+
+    panel = shown_shell.trace_dock.tags
+    panel.show_tags(("revisit", "odd baseline"))
+    qapp.processEvents()
+    row = panel.widget
+    title = panel._title
+    assert title.text() == "Tags:"
+    spacing = row.layout().spacing()
+    left = title.geometry().right() + 1
+    for tag in panel.tags:
+        button = panel.tag_button(tag)
+        # Each tag keeps the width of its text, so its text is not centred in a wide button.
+        assert button.width() == button.sizeHint().width()
+        at = button.mapTo(row, QtCore.QPoint(0, 0)).x()
+        assert at - left <= spacing + 1, (tag, at, left)
+        left = at + button.width()
+    # The stretch after the tags takes the rest of the row, before the field.
+    assert panel.field.mapTo(row, QtCore.QPoint(0, 0)).x() > left + spacing

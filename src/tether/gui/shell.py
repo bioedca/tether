@@ -137,7 +137,7 @@ if TYPE_CHECKING:
     from pyqtgraph.Qt import QtWidgets
 
     from tether.analysis.overlap import OverlapInfo
-    from tether.gui.category_editor import CategoryEdit, CategoryEditor
+    from tether.gui.category_editor import CategoryEdit, CategoryEditor, CategorySource
     from tether.gui.generation_reconcile import GenerationReconcilePage
     from tether.gui.keymap_editor import KeymapEditor
     from tether.gui.reconcile import ReconcileDecision
@@ -2539,6 +2539,11 @@ class TetherShell:
         self._recommend_gates.append(
             self.require(self._act_go_recommended, "traces", rule=self._recommend_unavailable)
         )
+        # The way back from a zoom or a pan of the trace plots (#1957). Its key is the
+        # curation key Home; the trace panel has a Reset view button too.
+        self._act_reset_view = menu.addAction("Reset trace &view")
+        self._act_reset_view.triggered.connect(self._trace_dock.reset_view)
+        self.require(self._act_reset_view, "traces")
         menu.addSeparator()
         # Synchronized scrubbing (#366): on unless the user turns it off here.
         self._act_link_frames = menu.addAction("&Link trace and movie frames")
@@ -7943,6 +7948,7 @@ class TetherShell:
             reset_window=self._reset_window,
             photobleach=self._photobleach,
             grid=self._toggle_grid,
+            reset_view=self._trace_dock.reset_view,
         )
 
     def _curate_current(self, action: CurationAction) -> None:
@@ -9289,6 +9295,69 @@ class TetherShell:
             result.categories, f"Category “{name}” is now category {target_index + 1}"
         )
 
+    def start_category_list(
+        self, names: Sequence[str], action: str, *, condition_id: str | None = None
+    ) -> CategoryEdit:
+        """Write ``names`` as the whole list of a condition with no category (#1964).
+
+        **Use a starter set** and **Copy from…** of the editor; ``action`` names the one
+        that asks, for the message. One
+        [`Project.set_category_list`][tether.project.core.Project.set_category_list] write
+        under the session's lock, so the names take the keys 1 upward in their order. It
+        writes no molecule. Refused, with the reason, when the condition already has a
+        category: the list as stored is read under the lock, so an editor opened before
+        another change cannot replace a list it did not show.
+        """
+        target = self._category_target(action, condition_id)
+        if target is None:
+            return self._category_failed(self.status_message, condition_id, post=False)
+        project, condition_id, nonce = target
+        from tether.services.curation import category_names
+
+        try:
+            current = category_names(project.path, condition_id)
+            if current:
+                noun = "category" if len(current) == 1 else "categories"
+                return self._category_failed(
+                    f"{action} unavailable: this condition already has {len(current)} "
+                    f"{noun}. A list is started only for a condition with no category.",
+                    condition_id,
+                )
+            self._guard_session_write(project, nonce)
+            result = project.set_category_list(condition_id, list(names))
+        except Exception as exc:  # noqa: BLE001 - keep the GUI alive and surface the failure
+            return self._category_failed(f"{action} failed: {exc}", condition_id)
+        count = len(result.categories)
+        noun = "category" if count == 1 else "categories"
+        return self._category_done(
+            result.categories, f"{action}: {count} {noun} added, keys 1 to {count}"
+        )
+
+    def category_sources(self, condition_id: str) -> tuple[CategorySource, ...]:
+        """The other conditions of the project that have a category, for **Copy from…**.
+
+        In the order the project registers them, each with its list. ``()`` when the
+        project cannot be read (#1964).
+        """
+        from tether.gui.category_editor import CategorySource
+        from tether.services.curation import category_names, condition_tags
+
+        path = self._project_path
+        if path is None:
+            return ()
+        try:
+            # The read-only service command that reads every /conditions row, keyed by
+            # condition_id in row order; only its keys are used here.
+            others = [cid for cid in condition_tags(path) if cid != condition_id]
+            lists = [(cid, category_names(path, cid)) for cid in others]
+        except Exception:  # noqa: BLE001 - nothing read, so nothing to offer
+            return ()
+        return tuple(
+            CategorySource(condition=self._condition_text(cid), names=tuple(names))
+            for cid, names in lists
+            if names
+        )
+
     def show_category_editor(self) -> CategoryEditor | None:
         """Open the editor of the list of the selected molecule's condition (#633).
 
@@ -9315,6 +9384,8 @@ class TetherShell:
             rename=lambda old, new: self.rename_category(old, new, condition_id=cid),
             remove=lambda name: self.remove_category(name, condition_id=cid),
             move=lambda name, offset: self.move_category(name, offset, condition_id=cid),
+            start=lambda names, action: self.start_category_list(names, action, condition_id=cid),
+            sources=lambda: self.category_sources(cid),
             parent=self._window,
         )
         self._category_editor = editor
