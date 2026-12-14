@@ -686,6 +686,40 @@ when the project is read-only.
 
 The digits and letters type into the name field of this window. There they never curate.
 
+### Name the conditions
+
+Tether reads the condition of each movie from its file name. To see the conditions of the
+project, choose **Conditions → Conditions…**. The table shows each condition, its number of
+molecules, its status and its tags. The status is one of these:
+
+- **named**: the project keeps the details of the condition.
+- **not named yet**: the project does not keep its details yet. Click **Use the names from
+  the file names** to name each of these conditions from the names of its movie files. A
+  condition that its file names cannot name shows as *Unnamed condition 1*, *2* and so on.
+  Name it yourself.
+- **needs checking**: its details changed after it was named. Name it again.
+
+To name a condition yourself, or to change its name, select it and click **Name this
+condition…**. Each field shows its unit beside it: **°C** for the temperature and **mW** for
+the laser power. The concentration has its unit field beside it. Each field lists the values
+that the project uses already. Pick a value from the list, so that one value is not typed in
+two ways, for example `10 mM` and `10mM`. Two ways make two conditions. Leave a number blank if
+it does not apply.
+
+Every molecule of the condition takes the new name. If the new details are the details of
+another condition, Tether asks first, and the two conditions become one only when you click
+**Yes**. The project logs each new name, with your curator name.
+
+The project file and the command line use technical terms for the same things:
+
+| In the window | Technical term | What it means |
+|---|---|---|
+| named | `ok` | The molecules' condition id has its row in `/conditions`. |
+| not named yet | `dangling` | No row in `/conditions` has the condition id of the molecules. |
+| needs checking | `inconsistent` | The fields of the row no longer give its condition id. |
+| **Use the names from the file names** | materialize (`sync_conditions`) | Writes a `/conditions` row for each provisional condition id that a file name gives. |
+| **Name this condition…** | re-key (`rekey_condition`) | Moves every molecule to the condition id of the new details, and logs it in `/settings/condition_audit`. |
+
 ### Tag a molecule or a condition
 
 A tag is a free label of your own, for example *revisit*, *figure 2 candidate* or
@@ -706,10 +740,10 @@ remove them.
 
 To show only the molecules with a tag, choose **Tag:** and the tag in the box above the list.
 
-To tag a condition, choose **Conditions → Validate conditions…** and select the condition in
-the table. Then use the **Tags of the selected condition:** row in the same way. The **Tags**
-column of the table shows the tags of each condition. A condition needs its condition row
-first. Click **Confirm provisional (materialize)** to make it.
+To tag a condition, choose **Conditions → Conditions…** and select the condition in the
+table. Then use the **Tags of the selected condition:** row in the same way. The **Tags**
+column of the table shows the tags of each condition. A condition must be named first
+([Name the conditions](#name-the-conditions)).
 
 The tags save to the project at once. The tag edit log of the project records each change,
 with your curator name and the time. The molecule-table export has a `tags` column
