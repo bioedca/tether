@@ -101,7 +101,13 @@ The dialog says that Tether cannot find the sidecar, and **Run** stays off. Then
 Tether checks the file before it uses it. A file that cannot be the sidecar's Python is
 refused, and the dialog says why. When the file passes, **Run** turns on. Tether stores the
 file on this computer and uses it for the next fits, also after a restart. The **Install
-guide** link opens [Install Tether](../install.md). If a fit still cannot start the sidecar,
+guide** link opens [Install Tether](../install.md).
+
+A file can pass this check and still not start as the sidecar. An example is the Python of an
+environment without tMAVEN. The fit then fails, and the project is unchanged. While a chosen
+file is in use, the dialog names it and keeps **Locate…**, so you can choose another one.
+**Use the default** forgets the chosen file, and Tether looks for the sidecar where it looks by
+default again. If a fit still cannot start the sidecar,
 see [Idealization cannot find the sidecar
 interpreter](../troubleshooting.md#idealization-cannot-find-the-sidecar-interpreter).
 

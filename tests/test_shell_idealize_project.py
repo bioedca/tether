@@ -678,7 +678,9 @@ def test_locate_refuses_a_path_with_the_reason_and_takes_a_valid_one(
     assert chosen == ["Locate the sidecar's Python"]
     assert checked == [str(interpreter)]
     assert dialog.ok_button.isEnabled() and dialog.reason == ""
-    assert dialog.locate_button.isHidden()
+    assert not dialog.locate_button.isHidden()  # kept, to replace the choice
+    assert not dialog.forget_button.isHidden()
+    assert dialog.install_guide.isHidden()
     assert dialog.located == f"Using {interpreter}. It is stored for the next fits."
     assert dialog.choice() == _fit(sidecar_python=str(interpreter))
     assert sidecar_python() == interpreter
@@ -706,7 +708,9 @@ def test_the_located_sidecar_is_used_at_the_next_start(
 
     monkeypatch.setattr(service, "_probe", probe)
     dialog = shell.show_idealize_dialog()
-    assert dialog.ok_button.isEnabled() and dialog.locate_button.isHidden()
+    assert dialog.ok_button.isEnabled()
+    assert dialog.located == f"Using {interpreter}, chosen with Locate…."
+    assert not dialog.locate_button.isHidden()
     dialog.ok_button.click()
     qtbot.waitUntil(lambda: not shell.is_idealizing, timeout=10_000)
     assert [str(p) for p in probed] == [str(interpreter)]
@@ -792,3 +796,39 @@ def test_a_fixed_state_count_from_the_dialog_is_the_count_stored(
     stored = read_idealization(project, "vbconhmm")
     assert stored.nstates == 3
     assert stored.nstates_selected_by == "fixed"
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_a_located_sidecar_that_does_not_start_can_be_replaced_or_forgotten(
+    shell, qtbot, tmp_path, monkeypatch, sidecar
+) -> None:
+    """A file can pass the check and not start: Locate… and Use the default stay reachable."""
+    from tether.gui.idealize_project import SIDECAR_MISSING
+    from tether.gui.preferences import set_sidecar_python, sidecar_python
+
+    project, _keys = _store(tmp_path)
+    assert shell.load_project(project.path) is not None
+    _missing_until_located(monkeypatch, [])
+    interpreter = _python(tmp_path / "other-env")  # a Python without tMAVEN in it
+    set_sidecar_python(interpreter)
+    monkeypatch.setattr(service, "_probe", lambda _s: ProbeResult(False, "no module tmaven"))
+    dialog = shell.show_idealize_dialog()
+    dialog.ok_button.click()
+    qtbot.waitUntil(lambda: not shell.is_idealizing, timeout=10_000)
+    assert dialog.summary.startswith("The fit failed: the sidecar did not start.")
+    dialog.dialog.close()
+    # The remedy the failure names is there when the dialog opens again.
+    again = shell.show_idealize_dialog()
+    assert again is not dialog
+    assert not again.locate_button.isHidden() and not again.forget_button.isHidden()
+    _assert_plain(again.texts())
+    replacement = _python(tmp_path / "sidecar")
+    assert again.locate(replacement) is None
+    assert sidecar_python() == replacement
+    again.forget_button.click()
+    assert sidecar_python() is None
+    assert again.reason == SIDECAR_MISSING  # the usual search finds none here
+    assert again.forget_button.isHidden() and not again.locate_button.isHidden()
+    assert not again.install_guide.isHidden()
+    assert again.choice() == _fit()

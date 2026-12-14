@@ -514,7 +514,9 @@ class IdealizeProjectDialog:
     choice cannot start ([`fit_refusal`][]), the reason shows and **Run** is disabled.
     When the sidecar cannot be found it says so in plain words, with **Locate…**, which
     stores the interpreter chosen ([`check_sidecar`][]), and a link to the install guide
-    (#1971).
+    (#1971). While a chosen interpreter is in use, the dialog names it and keeps **Locate…**
+    to replace it and **Use the default** to forget it, since a file can pass the check and
+    still not start as the sidecar.
 
     **Run** calls *on_run* with the choice; the window then shows the running fit here
     ([`start_running`][tether.gui.idealize_project.IdealizeProjectDialog.start_running]): its
@@ -542,6 +544,8 @@ class IdealizeProjectDialog:
         self._exclude_rejected = exclude_rejected
         self._rejected_counts = dict(rejected or {})
         self._sidecar: Path | None = None if sidecar_python is None else Path(sidecar_python)
+        # The usual search's answer, which "Use the default" returns to.
+        self._default_problem = facts.sidecar_problem
         self._sidecar_problem = facts.sidecar_problem
         if self._sidecar is not None:
             self._sidecar_problem = _sidecar_problem(self._sidecar)
@@ -613,12 +617,24 @@ class IdealizeProjectDialog:
         self._guide.setObjectName("idealize-project-install-guide")
         self._guide.setTextFormat(QtCore.Qt.TextFormat.RichText)
         self._guide.setOpenExternalLinks(True)
+        self._forget = QtWidgets.QPushButton("Use the default")
+        self._forget.setObjectName("idealize-project-forget-sidecar")
+        self._forget.setToolTip(
+            "Forget the Python chosen with Locate…, and look for the sidecar where Tether "
+            "looks by default."
+        )
+        self._forget.clicked.connect(self.forget_sidecar)
         sidecar_layout.addWidget(self._locate)
+        sidecar_layout.addWidget(self._forget)
         sidecar_layout.addWidget(self._guide)
         sidecar_layout.addStretch(1)
         self._located = QtWidgets.QLabel()
         self._located.setWordWrap(True)
         self._located.setObjectName("idealize-project-located")
+        if self._sidecar is not None:
+            # Shown, with Locate… and Use the default, so a stored choice can be replaced
+            # even when the sidecar it names does not start.
+            self._located.setText(f"Using {self._sidecar}, chosen with Locate….")
 
         # --- the running fit, and its end (#1971) -----------------------------------------
         self._stage = QtWidgets.QLabel()
@@ -683,6 +699,11 @@ class IdealizeProjectDialog:
     def locate_button(self) -> QtWidgets.QPushButton:
         """**Locate…**, shown while the sidecar cannot be found (#1971)."""
         return self._locate
+
+    @property
+    def forget_button(self) -> QtWidgets.QPushButton:
+        """**Use the default**, shown while an interpreter chosen with **Locate…** is in use."""
+        return self._forget
 
     @property
     def install_guide(self) -> QtWidgets.QLabel:
@@ -822,6 +843,20 @@ class IdealizeProjectDialog:
         self._sync()
         return None
 
+    def forget_sidecar(self) -> None:
+        """Forget the interpreter chosen with **Locate…**: the usual search decides again."""
+        from tether.gui.preferences import set_sidecar_python
+
+        try:
+            set_sidecar_python(None)
+        except OSError as exc:
+            self._located.setText(f"The chosen Python could not be forgotten: {exc}")
+            return
+        self._sidecar = None
+        self._sidecar_problem = self._default_problem
+        self._located.setText("Tether looks for the sidecar where it looks by default again.")
+        self._sync()
+
     def start_running(self, progress: FitProgress, cancel: Callable[[], object]) -> None:
         """Show the running fit: its stage and count, the elapsed time and **Cancel**."""
         self._progress = progress
@@ -860,8 +895,12 @@ class IdealizeProjectDialog:
         for widget in (self._choose_page, self._replaces, self._reason, self._ok):
             widget.setVisible(choose)
         missing = choose and self._sidecar_problem is not None
-        for widget in (self._sidecar_row, self._locate, self._guide):
-            widget.setVisible(missing)
+        chosen = choose and self._sidecar is not None
+        # Locate… stays while a chosen Python is in use: it may not start (#1971 review).
+        for widget in (self._sidecar_row, self._locate):
+            widget.setVisible(missing or chosen)
+        self._guide.setVisible(missing)
+        self._forget.setVisible(chosen)
         self._located.setVisible(choose and bool(self._located.text()))
         for widget in (self._stage, self._elapsed, self._fit_cancel):
             widget.setVisible(running)
