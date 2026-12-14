@@ -196,9 +196,9 @@ The **Prepare** section of the application window does the same extraction, with
 each stage first. Open it with **View → Section → Prepare**, or press Ctrl+1.
 
 The mouse wheel scrolls the page. It changes a box only after you click the box or move to it
-with Tab. To zoom the movie viewer or the frame of **Apertures and background**, hold Ctrl
-(Command on macOS) and turn the wheel. The first time that you turn the wheel over an image, a
-hint near it tells you this.
+with Tab. To zoom an image, hold Ctrl (Command on macOS) and turn the wheel. The movie viewer
+and the frame of **Apertures and background** are images. The first time that you turn the
+wheel over an image, a hint near it tells you this.
 
 1. Choose the movie with **Choose…** beside **Movie**. The dialog lists every movie container
    that extraction reads, and **Preview** reads the movie the same way as **Extract…**. The
