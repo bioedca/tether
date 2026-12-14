@@ -33,7 +33,15 @@ def guard(qapp):
     installed = install_wheel_guard(qapp)
     yield installed
     qapp.removeEventFilter(installed)
+    installed.setParent(None)  # out of the application's children at once, so the next is new
     installed.deleteLater()
+
+
+def test_a_second_install_returns_the_one_filter(qapp, guard) -> None:
+    """Each shell installs it; one filter per application keeps the cost of an event flat."""
+    from tether.gui.app import install_wheel_guard
+
+    assert install_wheel_guard(qapp) is guard
 
 
 def _wheel(widget, *, ctrl: bool = False) -> bool:
