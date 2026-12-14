@@ -63,6 +63,33 @@ STATE_TABS: dict[str, str] = {
 }
 
 _NO_PROJECT = "Open a project to review its correction factors."
+#: The widest a column grows for its cells, in pixels; a longer cell is cut short with "…",
+#: and its tooltip holds the whole text. A column is never narrower than its title (#1969).
+_MAX_COLUMN = 120
+
+#: The columns of the Bleedthrough table: a short title that fits a narrow dock, and its
+#: tooltip (#1969).
+_BT_COLUMNS = (
+    ("Condition", "The condition"),
+    ("N", "The number of molecules of the condition"),
+    ("Est. α", "The α that the leakage pass estimated"),
+    ("α", "The stored factor α, with its version"),
+    ("Source", "Where the stored factor α comes from"),
+    ("Ref.", "The reference text of the stored factor α"),
+    ("Status", "Whether the stored factor α is confirmed"),
+)
+#: The columns of the Gamma table, as [`_BT_COLUMNS`][] (#1969).
+_GM_COLUMNS = (
+    ("Molecule", "The molecule key of the contributor"),
+    ("Condition", "The condition of the molecule"),
+    ("Step", "The frame of the bleach step"),
+    ("Before", "The frames of the level window before the step"),
+    ("After", "The frames of the level window after the step"),
+    ("ΔA/ΔD", "The change of the acceptor intensity over that of the donor at the step"),
+    ("γ", "The γ of this trace"),
+    ("Used", "Whether the step is in the estimate, and who excluded it"),
+    ("Reason", "Why the step is excluded"),
+)
 
 
 def format_value(value: float | None, digits: int = 3) -> str:
@@ -72,16 +99,30 @@ def format_value(value: float | None, digits: int = 3) -> str:
     return f"{value:.{digits}g}"
 
 
-def _table(headers: tuple[str, ...]) -> Any:
+def _table(columns: tuple[tuple[str, str], ...]) -> Any:
+    """Return a read-only table with the titles and the title tooltips of ``columns``."""
     from pyqtgraph.Qt import QtWidgets
 
-    table = QtWidgets.QTableWidget(0, len(headers))
-    table.setHorizontalHeaderLabels(list(headers))
+    table = QtWidgets.QTableWidget(0, len(columns))
+    for c, (title, tip) in enumerate(columns):
+        item = QtWidgets.QTableWidgetItem(title)
+        item.setToolTip(tip)
+        table.setHorizontalHeaderItem(c, item)
     table.setEditTriggers(QtWidgets.QAbstractItemView.EditTrigger.NoEditTriggers)
     table.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectionBehavior.SelectRows)
     table.setSelectionMode(QtWidgets.QAbstractItemView.SelectionMode.SingleSelection)
     table.verticalHeader().setVisible(False)
+    _fit_columns(table)
     return table
+
+
+def _fit_columns(table: Any) -> None:
+    """Size each column to its cells, up to [`_MAX_COLUMN`][], and never below its title."""
+    table.resizeColumnsToContents()
+    header = table.horizontalHeader()
+    for c in range(table.columnCount()):
+        width = min(table.columnWidth(c), _MAX_COLUMN)
+        table.setColumnWidth(c, max(width, header.sectionSizeHint(c)))
 
 
 def _fill(table: Any, rows: list[tuple[str, ...]]) -> None:
@@ -90,8 +131,10 @@ def _fill(table: Any, rows: list[tuple[str, ...]]) -> None:
     table.setRowCount(len(rows))
     for r, row in enumerate(rows):
         for c, text in enumerate(row):
-            table.setItem(r, c, QtWidgets.QTableWidgetItem(text))
-    table.resizeColumnsToContents()
+            item = QtWidgets.QTableWidgetItem(text)
+            item.setToolTip(text)
+            table.setItem(r, c, item)
+    _fit_columns(table)
 
 
 def _ask(parent: Any, title: str, text: str) -> bool:  # pragma: no cover - modal dialog
@@ -157,6 +200,8 @@ class FactorReviewDock:
         outer.addWidget(self._stack, 1)
         self._tabs: dict[str, Any] = {}
         self._gates: dict[int, Any] = {}
+        # What each button does: its tooltip while it is enabled (#1969).
+        self._tips: dict[int, str] = {}
         self._build_bleedthrough()
         self._build_gamma()
         self._build_blocked()
@@ -179,6 +224,9 @@ class FactorReviewDock:
         column.addWidget(state)
         save = QtWidgets.QPushButton("Save report…")
         save.setAccessibleName(f"Save the {title.lower()} report")
+        self._tip(
+            save, "Save the report of this page, a JSON file and a PNG image, where you choose."
+        )
         save.clicked.connect(lambda: self._ask_save_report(kind))
         # Each page scrolls, so the dock asks for little room beside the trace view.
         scroll = QtWidgets.QScrollArea()
@@ -198,19 +246,19 @@ class FactorReviewDock:
         from tether.services.correction_evidence import factor_sources
 
         column, self._bt_state, self._bt_save = self._page("bleedthrough", "Bleedthrough")
-        self._bt_table = _table(
-            ("Condition", "Molecules", "Estimated α", "Factor α", "Source", "Reference", "Status")
-        )
+        self._bt_table = _table(_BT_COLUMNS)
         self._bt_table.itemSelectionChanged.connect(self._bt_selected)
         column.addWidget(self._bt_table)
+        # Each label above its field, so a narrow dock gives the field its whole width.
         form = QtWidgets.QFormLayout()
+        form.setRowWrapPolicy(QtWidgets.QFormLayout.RowWrapPolicy.WrapAllRows)
         self._bt_condition = QtWidgets.QComboBox()
-        self._bt_alpha = QtWidgets.QLineEdit()
-        self._bt_alpha.setPlaceholderText("leakage factor α, for example 0.08")
+        self._bt_alpha = self._field("for example 0.08", "The leakage factor α, for example 0.08")
         self._bt_source = QtWidgets.QComboBox()
         self._bt_source.addItems(list(factor_sources()))
-        self._bt_reference = QtWidgets.QLineEdit()
-        self._bt_reference.setPlaceholderText("where the value comes from: a file, a paper")
+        self._bt_reference = self._field(
+            "a file or a paper", "Where the value comes from, for example a file or a paper"
+        )
         form.addRow("Condition", self._bt_condition)
         form.addRow("α", self._bt_alpha)
         form.addRow("Source", self._bt_source)
@@ -218,6 +266,10 @@ class FactorReviewDock:
         column.addLayout(form)
         self._bt_confirm = QtWidgets.QPushButton("Confirm factor")
         self._bt_confirm.setAccessibleName("Confirm the bleedthrough factor")
+        self._tip(
+            self._bt_confirm,
+            "Confirm the α of the form for the chosen condition, with its source and reference.",
+        )
         self._bt_confirm.clicked.connect(lambda: self.confirm_factor())
         self._bt_hint = QtWidgets.QLabel()
         self._bt_hint.setWordWrap(True)
@@ -240,19 +292,7 @@ class FactorReviewDock:
         self._gm_estimate = QtWidgets.QLabel()
         self._gm_estimate.setWordWrap(True)
         column.addWidget(self._gm_estimate)
-        self._gm_table = _table(
-            (
-                "Molecule",
-                "Condition",
-                "Step",
-                "Before",
-                "After",
-                "ΔI_A/ΔI_D",
-                "Trace γ",
-                "Included",
-                "Reason",
-            )
-        )
+        self._gm_table = _table(_GM_COLUMNS)
         self._gm_table.itemSelectionChanged.connect(self._gm_selected)
         column.addWidget(self._gm_table)
         self._gm_graphics = pg.GraphicsLayoutWidget()
@@ -273,26 +313,36 @@ class FactorReviewDock:
             item.hide()
             self._gm_plot.addItem(item)
         column.addWidget(self._gm_graphics)
-        self._gm_reason = QtWidgets.QLineEdit()
-        self._gm_reason.setPlaceholderText("why this step is not evidence, for example: blinks")
+        self._gm_reason = self._field(
+            "for example: blinks", "Why this step is not evidence, for example: blinks"
+        )
         self._gm_reason.setAccessibleName("Reason for the exclusion")
         self._gm_reason.textChanged.connect(lambda _text: self._sync_gamma_controls())
         self._gm_exclude = QtWidgets.QPushButton("Exclude")
         self._gm_exclude.setAccessibleName("Exclude the contributor, with the reason")
+        self._tip(
+            self._gm_exclude, "Leave the selected step out of γ, with the reason typed above."
+        )
         self._gm_exclude.clicked.connect(lambda: self.set_contributor(include=False))
         self._gm_include = QtWidgets.QPushButton("Include")
         self._gm_include.setAccessibleName("Include the contributor again")
+        self._tip(self._gm_include, "Put the selected step back into the estimate of γ.")
         self._gm_include.clicked.connect(lambda: self.set_contributor(include=True))
+        # The reason has a line of its own, so its field is as wide as the dock.
+        column.addWidget(self._gm_reason)
         decide = QtWidgets.QHBoxLayout()
-        decide.addWidget(self._gm_reason, 1)
         decide.addWidget(self._gm_exclude)
         decide.addWidget(self._gm_include)
+        decide.addStretch(1)
         column.addLayout(decide)
         self._gm_decide_hint = QtWidgets.QLabel()
         self._gm_decide_hint.setWordWrap(True)
         column.addWidget(self._gm_decide_hint)
         self._gm_approve = QtWidgets.QPushButton("Approve")
         self._gm_approve.setAccessibleName("Approve the correction factors")
+        self._tip(
+            self._gm_approve, "Freeze the confirmed α and the γ estimate as a correction version."
+        )
         self._gm_approve.clicked.connect(lambda: self.approve())
         actions = QtWidgets.QHBoxLayout()
         actions.addWidget(self._gm_approve)
@@ -302,6 +352,26 @@ class FactorReviewDock:
         self._gm_hint = QtWidgets.QLabel()
         self._gm_hint.setWordWrap(True)
         column.addWidget(self._gm_hint)
+
+    def _tip(self, button: Any, text: str) -> None:
+        """Give ``button`` the one sentence ``text`` on what it does, as its tooltip (#1969).
+
+        While the button is off, its rule's reason takes the tooltip's place.
+        """
+        self._tips[id(button)] = text
+        button.setToolTip(text)
+        button.setAccessibleDescription(text)
+
+    @staticmethod
+    def _field(placeholder: str, tip: str) -> Any:
+        """Return a line edit whose short ``placeholder`` fits a narrow dock, ``tip`` in full."""
+        from pyqtgraph.Qt import QtWidgets
+
+        field = QtWidgets.QLineEdit()
+        field.setPlaceholderText(placeholder)
+        field.setToolTip(tip)
+        field.setAccessibleDescription(tip)
+        return field
 
     def _apply_theme(self) -> None:
         """Colour the trace plot from the active theme (its trace tokens, no fixed colour)."""
@@ -329,9 +399,17 @@ class FactorReviewDock:
         column.addWidget(self._bl_reason)
         self._bl_donor_only = QtWidgets.QPushButton("Load a donor-only sample…")
         self._bl_donor_only.setAccessibleName("New evidence: load a donor-only sample")
+        self._tip(
+            self._bl_donor_only,
+            "Add the movies of a donor-only sample to the Import list of Prepare.",
+        )
         self._bl_donor_only.clicked.connect(lambda: self._load_donor_only())
         self._bl_override = QtWidgets.QPushButton("Enter α and γ…")
         self._bl_override.setAccessibleName("Override: enter a manual α and γ with their source")
+        self._tip(
+            self._bl_override,
+            "Enter your own α and γ, with their source, for a condition whose correction failed.",
+        )
         self._bl_override.clicked.connect(lambda: self._enter_override())
         actions = QtWidgets.QHBoxLayout()
         actions.addWidget(self._bl_donor_only)
@@ -372,9 +450,11 @@ class FactorReviewDock:
         if path is None:
             line = _NO_PROJECT
         else:
-            line = f"Correction state: {state or 'could not be read'}"
+            from tether.gui.corrected_review import state_line
+
+            line = state_line(state)
             if errors:
-                line += f". Some evidence could not be read: {'; '.join(errors)}"
+                line += f" Some evidence could not be read: {'; '.join(errors)}"
         for label in (self._bt_state, self._gm_state, self._bl_state):
             label.setText(line)
         if path != self._form_path:  # another project: no value of the last one stays
@@ -520,7 +600,8 @@ class FactorReviewDock:
             gate.recheck()
         else:
             control.setEnabled(reason is None)
-            control.setToolTip("" if reason is None else f"Unavailable: {reason}")
+            tip = self._tips.get(id(control), "")
+            control.setToolTip(tip if reason is None else f"Unavailable: {reason}")
         return reason
 
     @staticmethod

@@ -116,6 +116,12 @@ the project's photobleach detection. A molecule it has not run on shows no dotte
 
 Press **G** to hide or show the grid of the plots.
 
+The mouse wheel zooms a plot and a drag pans it. To see the whole trace again, click
+**Reset view** above the plots. The Home key and **Curation → Reset trace view** do the same.
+The intensity and FRET plots go back to the whole trace, and the FRET axis to 0 to 1. A new
+molecule also shows its whole trace, unless the **Keep zoom** box is on. While the two time
+plots show different time ranges, the intensity plot shows its own time values too.
+
 1. Press **Right arrow** or **Down arrow** for the next molecule.
 2. Press **Left arrow** or **Up arrow** for the previous one.
 3. Or click a name in the list.
@@ -662,6 +668,17 @@ list.
   first says how many and asks. Those molecules keep the name as their category. But the name
   is no longer in the list, so no number key gives it again. To change it, select the molecule
   and press **0** or a number key. The names after the removed one move up by one number key.
+
+A condition with no category can start its list in one step. These two buttons are available
+only while the list is empty:
+
+- **Use a starter set**: adds *static*, *dynamic*, *aggregate* and *other* as the number keys
+  1 to 4. Rename them as you need.
+- **Copy from…**: choose another condition of the project. Its names go into this list in the
+  same order. Each name then has the same number key in both conditions.
+
+Each one writes the whole list at once. Neither changes the category of a molecule. When the
+condition already has a category, the window says why the button is not available.
 
 Two names in one list cannot be the same. A name that is already in the list is refused,
 and the window says why. The changes save to the project at once. They are not available

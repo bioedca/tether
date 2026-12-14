@@ -16,6 +16,9 @@ shown molecule's reject and lets the curator choose another:
   connects. The shell runs the ``label reject`` service command, so the application and
   ``tether label reject`` write the same rows.
 
+The row has two lines: the reason shown, then the list, the note field (wide enough for
+its placeholder) and **Set reason** (#1965).
+
 The row is presentational: it writes nothing and reads no project. Its controls are
 enabled only while the shown molecule is rejected and the project can be written, and
 **Set reason** only while a code is chosen. In the application the shell's requirement
@@ -28,7 +31,7 @@ from __future__ import annotations
 import math
 from typing import TYPE_CHECKING, Any
 
-from tether.gui.tags import keep_enter
+from tether.gui.tags import fit_text, keep_enter
 from tether.services.curation import choosable_reject_reasons, reject_reason_meanings
 
 if TYPE_CHECKING:
@@ -94,8 +97,14 @@ class RejectReasonPanel:
         self._gates: tuple[Any, ...] = ()
 
         self._widget = QtWidgets.QWidget()
-        row = QtWidgets.QHBoxLayout(self._widget)
-        row.setContentsMargins(0, 0, 0, 0)
+        # Two lines (#1965): the reason shown, then the controls that choose another. On
+        # one line the note field was squeezed until its placeholder was cut.
+        lines = QtWidgets.QVBoxLayout(self._widget)
+        lines.setContentsMargins(0, 0, 0, 0)
+        shown = QtWidgets.QHBoxLayout()
+        row = QtWidgets.QHBoxLayout()
+        lines.addLayout(shown)
+        lines.addLayout(row)
         title = QtWidgets.QLabel("Reject reason:")
         self._current = QtWidgets.QLabel("")
         self._current.setAccessibleName("Reason of the reject")
@@ -112,6 +121,7 @@ class RejectReasonPanel:
         self._note = QtWidgets.QLineEdit()
         self._note.setAccessibleName("Note of the reject reason")
         self._note.setPlaceholderText("Note (the reason 'other' needs one)")
+        fit_text(self._note, self._note.placeholderText())
         self._note.returnPressed.connect(self._apply)
         # Enter applies once and stops here: it never presses Set reason or a host's
         # default button as well (#1963).
@@ -122,8 +132,8 @@ class RejectReasonPanel:
         )
         self._button.clicked.connect(self._apply)
         title.setBuddy(self._box)
-        row.addWidget(title)
-        row.addWidget(self._current, 1)
+        shown.addWidget(title)
+        shown.addWidget(self._current, 1)
         row.addWidget(self._box)
         row.addWidget(self._note, 1)
         row.addWidget(self._button)

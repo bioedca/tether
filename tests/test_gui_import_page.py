@@ -58,6 +58,19 @@ def _project_with_moved_movie(tmp_path):
     return project, movie
 
 
+def _write_paged_movie(path, frames: int = _FRAMES):
+    """A movie whose frames are separate pages with a directory between each, uncompressed.
+
+    That is how the MetaMorph files of the public Papylio example data set keep their frames
+    (#1940): every value is there, but not as one block the reader can map in place.
+    """
+    data = np.random.default_rng(1940).integers(0, 1000, size=(frames, _H, _W), dtype="uint16")
+    with tifffile.TiffWriter(path) as writer:
+        for frame in data:
+            writer.write(frame, photometric="minisblack", metadata=None, description="frame")
+    return path
+
+
 # --- the Qt-free steps ------------------------------------------------------------------
 
 
@@ -270,6 +283,7 @@ def page(qtbot):
     built = ImportPage(status=lines.append, use_movie=lambda p, t: used.append((p, t)))
     qtbot.addWidget(built.widget)
     built.used = used  # type: ignore[attr-defined]
+    built.lines = lines  # type: ignore[attr-defined]
     yield built
     built.close()
 
@@ -626,3 +640,165 @@ def test_an_add_that_adds_nothing_keeps_the_draft(page, qtbot, tmp_path) -> None
     assert "Added 0" not in page.message and "junk.tif" in page.message
     assert page.view.frame.shape == (_W, _H)  # the draft, not the saved layout
     assert page.entries[0].applied is False
+
+
+@needs_qt
+def test_a_movie_the_reader_cannot_map_is_refused_in_plain_words_with_what_to_do(
+    page, qtbot, tmp_path
+) -> None:
+    from tether.gui.import_page import IMPORT_GUIDE
+
+    paged = [_write_paged_movie(tmp_path / f"ssHJ1_{i}.tif") for i in (1, 2)]
+    _add(page, qtbot, *paged, _write_movie(tmp_path / "good.tif"))
+    assert [e.name for e in page.entries] == ["good.tif"]
+    lines = page.message.splitlines()
+    # What: one line for each file, whole, in plain words.
+    assert lines[:4] == [
+        "Added 1 movie(s).",
+        "2 file(s) not added:",
+        "• ssHJ1_1.tif: Tether cannot read how this file stores its frames.",
+        "• ssHJ1_2.tif: Tether cannot read how this file stores its frames.",
+    ]
+    # Why, then what to do: the remedy that exists, and the guide that shows it.
+    assert lines[4].startswith("Why: ") and "uncompressed TIFF" in lines[4]
+    assert lines[5].startswith("What to do: ") and "File > Save As > Tiff" in lines[5]
+    assert not page.guide_link.isHidden()
+    assert IMPORT_GUIDE.removeprefix("docs/").removesuffix(".md") in page.guide_link.text()
+    assert "memory-mappable" not in page.message
+    # The technical cause is under Details, and the status bar gets one short line.
+    assert page.message_details.count("is not memory-mappable") == 2
+    assert page.lines[-1] == "Added 1 movie(s). Not added: 2 file(s), listed on the Import panel."
+    # A saved copy whose frames are one block is added.
+    with tifffile.TiffFile(paged[0]) as tif:
+        tifffile.imwrite(tmp_path / "copy.tif", tif.asarray(), photometric="minisblack")
+    _add(page, qtbot, tmp_path / "copy.tif")
+    assert page.message == "Added 1 movie(s)."
+    assert page.guide_link.isHidden() and page.message_details == ""
+
+
+@needs_qt
+def test_a_file_no_reader_opens_gives_its_reason_and_no_storage_remedy(page, qtbot, tmp_path):
+    junk = tmp_path / "junk.tif"
+    junk.write_bytes(b"not a movie")
+    _add(page, qtbot, junk)
+    first, second = page.message.splitlines()
+    assert first == "1 file(s) not added:" and second.startswith("• junk.tif: ")
+    assert "What to do" not in page.message and page.guide_link.isHidden()
+    assert page.lines[-1] == "Not added: 1 file(s), listed on the Import panel."
+
+
+@needs_qt
+def test_the_storage_remedy_names_only_the_files_it_fixes(page, qtbot, tmp_path) -> None:
+    junk = tmp_path / "junk.tif"
+    junk.write_bytes(b"not a movie")
+    _add(page, qtbot, junk, _write_paged_movie(tmp_path / "paged.tif"))
+    lines = page.message.splitlines()
+    assert lines[0] == "2 file(s) not added:" and lines[1].startswith("• junk.tif: ")
+    why, todo = lines[3:]
+    assert why.endswith("The frames of paged.tif are compressed, or kept in separate pieces.")
+    assert todo.startswith("What to do: open paged.tif in Fiji and save a copy with ")
+    assert "junk.tif" not in why + todo
+    assert not page.guide_link.isHidden()
+
+
+# --- Apply on several movies, and the last layout as the start of a new one (#1942) ---------
+
+
+def _rectangles() -> mi.LayoutChoice:
+    return mi.LayoutChoice(
+        kind="rectangles", donor=None, donor_rect=(1, 1, _H, _W // 2), acceptor_rect=(1, 33, _H, _W)
+    )
+
+
+@needs_qt
+def test_apply_sets_the_layout_of_each_selected_movie_and_names_the_count(
+    page, qtbot, tmp_path
+) -> None:
+    _add(page, qtbot, *(_write_movie(tmp_path / f"{n}.tif", seed=i) for i, n in enumerate("abc")))
+    page.movie_list.selectAll()
+    page.set_layout(mi.LayoutChoice(kind="top-bottom", donor="bottom"), "flip h")
+    assert page.apply()
+    for entry in page.entries:
+        assert entry.applied
+        assert (entry.layout, entry.frame_steps) == (
+            mi.LayoutChoice(kind="top-bottom", donor="bottom"),
+            "flip h",
+        )
+    assert page.message == "Applied to 3 of 3 selected movies."
+    assert page.lines[-1] == "Applied to 3 of 3 selected movies."
+    assert page.movie_list.item(0).text() == "a.tif"  # no longer marked not applied
+
+
+@needs_qt
+def test_a_movie_that_refuses_the_layout_is_named_and_the_others_are_applied(
+    page, qtbot, tmp_path
+) -> None:
+    small = tmp_path / "small.tif"
+    tifffile.imwrite(small, np.zeros((_FRAMES, _H // 2, _W // 2), dtype="uint16"))
+    _add(page, qtbot, _write_movie(tmp_path / "a.tif"), small, _write_movie(tmp_path / "b.tif"))
+    page.movie_list.selectAll()
+    page.set_layout(_rectangles())
+    assert page.apply()
+    assert [e.applied for e in page.entries] == [True, False, True]
+    assert page.entries[1].layout == mi.LayoutChoice()  # kept what it had
+    first, refused = page.message.splitlines()
+    assert first == "Applied to 2 of 3 selected movies."
+    assert refused.startswith("Not applied to small.tif: channel layout")
+    assert page.lines[-1].endswith("Not applied: 1, listed on the Import panel.")
+    page.movie_list.clearSelection()
+    page.movie_list.item(1).setSelected(True)
+    assert not page.apply()  # the one that does not fit, alone, keeps the draft to correct
+    assert page.message.startswith("Not applied: channel layout")
+    assert page.draft() == (_rectangles(), "")
+
+
+@needs_qt
+def test_a_movie_with_no_layout_starts_from_the_last_applied_and_one_with_its_own(
+    page, qtbot, tmp_path
+) -> None:
+    _add(page, qtbot, *(_write_movie(tmp_path / f"{n}.tif", seed=i) for i, n in enumerate("abc")))
+    top_bottom = mi.LayoutChoice(kind="top-bottom", donor="bottom")
+    page.movie_list.setCurrentRow(0)
+    page.set_layout(top_bottom)
+    assert page.apply()
+    page.movie_list.setCurrentRow(1)
+    assert page.draft() == (top_bottom, "")  # not reset to side-by-side and left
+    assert not page.entries[1].applied
+    assert page._view_note.text().startswith("Preview, not applied yet.")
+    right = mi.LayoutChoice(kind="side-by-side", donor="right")
+    page.set_layout(right, "flip h")
+    assert page.apply()
+    page.movie_list.setCurrentRow(0)
+    assert page.draft() == (top_bottom, "")  # its own layout
+    assert page._view_note.text().startswith("Applied.")
+    page.movie_list.setCurrentRow(2)
+    assert page.draft() == (right, "flip h")  # the last one applied
+    assert page.entries[2].applied is False
+
+
+@needs_qt
+def test_a_pair_shown_does_not_give_its_hidden_layout_to_a_selected_single_movie(
+    page, qtbot, tmp_path
+) -> None:
+    _add(
+        page,
+        qtbot,
+        _write_movie(tmp_path / "d.tif"),
+        _write_movie(tmp_path / "a.tif", seed=1),
+        _write_movie(tmp_path / "single.tif", seed=2),
+    )
+    page.movie_list.clearSelection()
+    page.movie_list.item(0).setSelected(True)
+    page.movie_list.item(1).setSelected(True)
+    assert page.pair_selected()
+    page.movie_list.setCurrentRow(1)
+    right = mi.LayoutChoice(kind="side-by-side", donor="right")
+    page.set_layout(right)
+    assert page.apply() and page.entries[1].layout == right
+    page.movie_list.setCurrentRow(0)  # the pair: the layout boxes are hidden
+    page.movie_list.item(1).setSelected(True)
+    page.set_layout(mi.LayoutChoice(), "flip h")
+    assert page.apply()
+    assert page.entries[0].frame_steps == "flip h"
+    assert (page.entries[1].layout, page.entries[1].frame_steps) == (right, "")
+    assert "Not applied to single.tif: the movie pair shown hides the layout boxes" in page.message
