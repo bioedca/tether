@@ -435,11 +435,15 @@ def test_the_command_line_gives_the_same_two_values(tmp_path, capsys) -> None:
     assert (record.frame_time, record.frame_time_origin) == (0.05, "user")
     line = capsys.readouterr().out.splitlines()[1]
     assert line == (f"  condition WT ({condition_id}); frame time 0.05 s, from you, not verified")
-    # Without them, the line names the file name's condition and what stays unavailable.
+    # A condition alone: the line says the frame time is not given and what stays unavailable.
+    named = tmp_path / "named.tether"
+    assert cli.main(["extract", str(movie), "-o", str(named), "--condition", "WT"]) == 0
+    line = capsys.readouterr().out.splitlines()[1]
+    assert "; frame time not given: the time axis is in frames" in line
+    # Neither flag: the output is as it was before #1951.
     plain = tmp_path / "plain.tether"
     assert cli.main(["extract", str(movie), "-o", str(plain)]) == 0
-    line = capsys.readouterr().out.splitlines()[1]
-    assert "(from the file name); frame time not given: the time axis is in frames" in line
+    assert not any("frame time" in x for x in capsys.readouterr().out.splitlines())
 
 
 def test_a_recipe_gives_the_same_two_values(tmp_path) -> None:

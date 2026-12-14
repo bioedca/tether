@@ -672,16 +672,21 @@ tether extract movie.tif -o movie.tether
 
 ```console
 Extracted 412 molecule(s) -> movie.tether
-  condition cond-3f9a1c0b7e21 (from the file name); frame time 0.1 s, from the file
   colocalization: partner-in-both kept 412 (donor-anchored would keep 455)
   donor side: 38 of 40 bleach events agree with the donor side as extracted.
 ```
 
-The second line names the condition of the molecules and the frame time with its origin. With
-`--condition` it names the condition by its name, and with no frame time it says what is not
-available (note 13). The third line names the
-[colocalization rule](#choose-the-colocalization-rule) and what the other rule would keep. The
-fourth line is the [donor-side check](#get-donor-side-right-and-read-the-donor-side-check).
+The second line names the [colocalization rule](#choose-the-colocalization-rule) and what the
+other rule would keep. The third line is the
+[donor-side check](#get-donor-side-right-and-read-the-donor-side-check).
+
+With `--condition` or `--frame-time`, a line after the first names the condition and the frame
+time with its origin. Without a frame time, it says what is not available (note 13):
+
+```console
+Extracted 412 molecule(s) -> movie.tether
+  condition WT (cond-3f9a1c0b7e21); frame time 0.05 s, from you, not verified
+```
 
 When the RMS residual of the registration is over `--rms-gate`, the extraction still succeeds
 and exits 0. A warning goes to stderr. Tether tags the affected molecules

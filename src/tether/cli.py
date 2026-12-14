@@ -784,7 +784,8 @@ def _run_extract(args: argparse.Namespace) -> int:
             print(f"  {rule}: {count}{chosen}")
         return 0
     print(f"Extracted {summary.n_molecules} molecule(s) -> {summary.output_path}")
-    print(f"  {_describe_condition_and_frame_time(summary)}")
+    if request.condition is not None or request.frame_time is not None:
+        print(f"  {_describe_condition_and_frame_time(summary)}")
     print(f"  colocalization: {_describe_rule_counts(summary.colocalization, result.rule_counts)}")
     if request.acceptor_movie is not None:
         print(f"  movie pair: acceptor movie {os.path.basename(request.acceptor_movie)}")
