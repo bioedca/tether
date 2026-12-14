@@ -367,6 +367,43 @@ def test_a_saved_composition_opens_again_to_the_same_layer_list(
     assert [label for label, _ in section.outcome.results] == ["late", "early"]
 
 
+def test_save_and_open_say_what_a_composition_is(
+    section, modelled, tmp_path, monkeypatch, qtbot
+) -> None:
+    """Both buttons and the save dialog say what is saved: no data, no image (#1980)."""
+    from pyqtgraph.Qt import QtCore, QtWidgets
+
+    from tether.gui.analysis_section import OPEN_COMPOSITION_TIP, SAVE_COMPOSITION_TIP
+
+    for button, tip, verb in (
+        (section.save_button, SAVE_COMPOSITION_TIP, "Save"),
+        (section.open_button, OPEN_COMPOSITION_TIP, "Open"),
+    ):
+        assert button.toolTip() == tip
+        assert button.statusTip() == tip
+        assert tip.startswith(verb)
+        assert "the plot, its layer list and its settings" in tip
+        assert "no data and no image" in tip
+
+    path, keys = modelled
+    section.set_project(path)
+    section.add_series(_saved(path, "early", keys[:2]))
+    out = tmp_path / "composition.json"
+    titles: list[str] = []
+
+    def ask(_parent, title, *_args, **_kwargs):
+        titles.append(title)
+        return str(out), ""
+
+    monkeypatch.setattr(QtWidgets.QFileDialog, "getSaveFileName", ask)
+    qtbot.mouseClick(section.save_button, QtCore.Qt.MouseButton.LeftButton)
+    assert out.is_file(), section.notice_text
+    assert len(titles) == 1
+    assert titles[0].startswith("Save composition")
+    assert "its layers and its settings" in titles[0]
+    assert "no data, no image" in titles[0]
+
+
 def test_opening_names_missing_molecules_and_draws_nothing_for_them(
     section, modelled, tmp_path
 ) -> None:
