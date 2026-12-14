@@ -428,18 +428,23 @@ _SKIP_REASONS: dict[str, str] = {
 }
 
 
-def skipped_molecules(project: Project, fit: ProjectFit, result: IdealizeResult) -> dict[str, int]:
+def skipped_molecules(
+    project: Project, fit: ProjectFit, result: IdealizeResult, keys: Sequence[str]
+) -> dict[str, int]:
     """Count the molecules of *fit*'s selection that the stored model left out, by reason.
 
-    The selection is every molecule, or those of the condition. A refit leaves out only the
-    members that a new trace generation moved
+    *keys* are the ``molecule_key`` of every molecule of the project (the window's list). The
+    selection is all of them, or those of the condition. Each is classed by the services'
+    [`accepted_keys`][tether.services.idealize.accepted_keys] and
+    [`rejected_keys`][tether.services.ranking_reject.rejected_keys]. A refit leaves out only
+    the members that a new trace generation moved
     ([`refit_membership`][tether.project.idealize.refit_membership]). A key is counted once.
     """
     if fit.stale_only:
         refit = next((r for r in result.refits if r.model_name == fit.method), None)
         moved = 0 if refit is None else len(refit.moved_keys)
         return {"moved": moved} if moved else {}
-    from tether.imaging.extract import read_molecules
+    from tether.services.ranking_reject import rejected_keys
 
     stored = stored_model(result)
     fitted = set() if stored is None else set(stored.molecule_keys)
@@ -448,16 +453,13 @@ def skipped_molecules(project: Project, fit: ProjectFit, result: IdealizeResult)
         if fit.condition is None
         else set(project.molecules_by_condition().get(fit.condition, ()))
     )
-    molecules = read_molecules(project.path)
+    accepted = set(accepted_keys(project))
+    rejected = set(rejected_keys(project))
     counts: dict[str, int] = {}
-    seen: set[str] = set()
-    for raw, label in zip(molecules["molecule_key"], molecules["curation_label"], strict=True):
-        key = raw.decode() if isinstance(raw, bytes) else str(raw)
-        if key in seen or key in fitted or (members is not None and key not in members):
+    for key in dict.fromkeys(keys):
+        if key in fitted or (members is not None and key not in members):
             continue
-        seen.add(key)
-        value = int(label)
-        reason = "rejected" if value < 0 else "undecided" if value == 0 else "accepted"
+        reason = "rejected" if key in rejected else "accepted" if key in accepted else "undecided"
         counts[reason] = counts.get(reason, 0) + 1
     return counts
 

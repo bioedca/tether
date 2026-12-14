@@ -9797,7 +9797,8 @@ class TetherShell:
         self._status(outcome_message(fit, result))
         if dialog is not None:
             try:
-                skipped = skipped_molecules(self._curation_project, fit, result)
+                keys = [trace.molecule_key for trace in self._traces]
+                skipped = skipped_molecules(self._curation_project, fit, result, keys)
             except Exception:  # noqa: BLE001 - the summary must not hide the result
                 skipped = {}
             dialog.show_finished(fit, result, skipped)
