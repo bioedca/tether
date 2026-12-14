@@ -566,6 +566,16 @@ def test_the_result_panel_counts_the_spots_and_both_rules_naming_the_one_in_use(
     assert page.over_gate_box.isHidden()  # the fit is under its gate
 
 
+def test_the_panel_reads_the_outcomes_the_core_writes() -> None:
+    from tether.project import preview as core
+
+    assert (ex._FAILED, ex._SKIPPED, ex._OVER_GATE) == (
+        core.OUTCOME_FAILED,
+        core.OUTCOME_SKIPPED,
+        core.OUTCOME_OVER_GATE,
+    )
+
+
 def test_an_imported_map_says_it_needs_no_pairs() -> None:
     from tether.project.preview import ExtractionPreview, StageResult
 

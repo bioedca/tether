@@ -145,6 +145,10 @@ OVER_GATE_TEXTS = (
     "later in Tether removes a tagged molecule.",
 )
 
+# The stage outcomes the panel reads, as the stage table shows them; the page reaches the
+# core only through tether.services (ADR-0100), and a test keeps these equal to the core's.
+_FAILED, _SKIPPED, _OVER_GATE = "failed", "skipped", "over-gate"
+
 
 def preview_result_lines(preview: ExtractionPreview) -> list[tuple[str, str, str]]:
     """Return the ``(label, count, explanation)`` lines of the Preview result panel (#1948).
@@ -153,22 +157,20 @@ def preview_result_lines(preview: ExtractionPreview) -> list[tuple[str, str, str
     molecules of both colocalization rules: the rule in use first, named, then what the
     other rule would keep. A line whose stage did not run is left out.
     """
-    from tether.project.preview import OUTCOME_FAILED, OUTCOME_SKIPPED
-
     lines: list[tuple[str, str, str]] = []
     detect = preview.stage("detect")
-    if detect is not None and detect.outcome != OUTCOME_FAILED:
+    if detect is not None and detect.outcome != _FAILED:
         for side in ("donor", "acceptor"):
             count = str(len(detect.outputs[f"{side}_spots"]))
             lines.append((f"{side.capitalize()} spots", count, RESULT_TEXTS[side]))
     pair = preview.stage("pair")
-    if pair is not None and pair.outcome == OUTCOME_SKIPPED:
+    if pair is not None and pair.outcome == _SKIPPED:
         lines.append(("Control-point pairs", "not used", RESULT_TEXTS["no-pairs"]))
     elif pair is not None and "n_pairs" in pair.outputs:
         pairs = str(pair.outputs["n_pairs"])
         lines.append(("Control-point pairs", pairs, RESULT_TEXTS["pairs"]))
     coloc = preview.stage("colocalize")
-    if coloc is not None and coloc.outcome != OUTCOME_FAILED:
+    if coloc is not None and coloc.outcome != _FAILED:
         chosen = coloc.parameters["policy"]
         counts = coloc.outputs["rule_counts"]
         for rule in sorted(counts, key=lambda r: r != chosen):
@@ -184,10 +186,8 @@ def over_gate_text(preview: ExtractionPreview) -> str | None:
     The first sentence gives the residual and the gate of the map; the others are
     [`OVER_GATE_TEXTS`][]. Nothing is chosen for the user.
     """
-    from tether.project.preview import OUTCOME_OVER_GATE
-
     register = preview.stage("register")
-    if register is None or register.outcome != OUTCOME_OVER_GATE:
+    if register is None or register.outcome != _OVER_GATE:
         return None
     reg = register.outputs["registration"]
     first = (

@@ -249,10 +249,14 @@ has one line on what it means:
       found or not.`
 
 When the residual of the fit is over `rms_gate`, the `register` stage is `over-gate`. A note
-under the panel then gives the residual and the gate, and says what that means: `The two
-halves may not line up, so an acceptor may be read beside its spot.` Tether decides nothing
-for you. The note says `Choose one: use a channel map file or a Deep-LASI .tmap in
-Registration, or continue with Extract….`
+under the panel then gives the residual and the gate. It says what that means:
+
+`The two halves may not line up, so an acceptor may be read beside its spot.`
+
+Tether decides nothing for you. The note gives the two choices:
+
+`Choose one: use a channel map file or a Deep-LASI .tmap in Registration, or continue with
+Extract….`
 
 1. To use a channel map, click **Use a channel map file**. **Registration** becomes
    **Channel map file (.npz)**. Choose the file in **Map file**, or choose **Deep-LASI .tmap**
@@ -262,10 +266,12 @@ Registration, or continue with Extract….`
    tagged molecule.` See
    [Registration was flagged low-confidence](../troubleshooting.md#registration-was-flagged-low-confidence).
 
-Click a spot in the movie viewer to read it. The line under the panel gives the channel of
-the nearest detected spot and its position in the frame, in pixels. It also gives the value
-of its pixel in the frame on show. A click farther than `disk_radius` from every spot gives
-`No detected spot within 3 px of the click.` with the `disk_radius` of the form.
+Click a spot in the movie viewer to read it. A line under the panel names the nearest
+detected spot and its channel. It gives the position of the spot in the frame, in pixels. It
+also gives the value of its pixel in the frame on show. A click farther than `disk_radius`
+from every spot says so, with the radius of the form:
+
+`No detected spot within 3 px of the click.`
 
 ### Check the apertures before the run
 
