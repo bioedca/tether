@@ -31,6 +31,7 @@ The command line has these subcommands:
 | [`tether return-leg`](#tether-return-leg) | Reads what the SMD file that tMAVEN saved changes, and writes the changes that you name. |
 | [`tether deeplasi-import`](#tether-deeplasi-import) | Makes a project from a folder of Deep-LASI files, without re-extraction. |
 | [`tether label reject`](#tether-label-reject) | Rejects a molecule with a reason, or gives its reject another reason. |
+| [`tether mark-photobleach`](#tether-mark-photobleach) | Ends the analysis window of each molecule at its photobleach, as the **P** key does. |
 | [`tether info`](#tether-info) | Reads projects and prints a summary. It changes nothing. |
 | [`tether status`](#tether-status) | Reads a project and prints which steps are complete, which are stale and what to do next. |
 | [`tether idealize`](#tether-idealize) | Fits the traces of a project that exists. |
@@ -2594,6 +2595,47 @@ exp.tether: rejected 9f3c2a71 with the reason artifact (drift at 40 s)
 On a molecule that is rejected already with another reason, the line reads
 `exp.tether: the reject of 9f3c2a71 now has the reason artifact (drift at 40 s)` instead.
 
+## `tether mark-photobleach`
+
+End the analysis window of each molecule at its photobleach, as the **P** key of the trace panel
+does for one molecule. **Curation → Mark photobleach for all molecules** in the application runs
+the same command on the molecules of one movie.
+
+```text
+tether mark-photobleach [-h] [--movie ID] [--by NAME] project
+```
+
+| Argument | Default | Meaning |
+|---|---|---|
+| `project` | required | The `.tether` project of the molecules. |
+| `--movie ID` | every molecule | Mark only the molecules of this `movie_id`. |
+| `--by NAME` | your login name | The name of the curator that the window edits are written for. |
+
+For each molecule, Tether finds the first frame where the summed donor and acceptor intensity
+bleaches, with the detector of the **P** key, and ends the window there. The window start does
+not move. No new detection rule or threshold is used, and no stored E value changes.
+
+- A molecule whose window is narrower than its trace already is skipped. A curator or an earlier
+  pass set that window.
+- A molecule with no bleach step after the window start keeps its window.
+
+Each window edit is one row of the molecule edit log, as an edit with **P** is. Tether finds the
+bleach of every molecule before the first write, so a detection that fails writes nothing.
+
+**Exit codes:**
+
+- `0`: Tether wrote the windows, or there was no window to change.
+- `1`: a write failed, for example because the project is locked.
+- `2`: Tether refused the command before any write. It refuses a project that cannot be opened,
+  a movie with no molecule, a blank `--by` and a project with no background-subtracted traces.
+
+### Example — mark one movie
+
+```console
+$ tether mark-photobleach exp.tether --movie movie-0001
+exp.tether: 52 windows set, 3 skipped (window already set), 10 with no photobleach found
+```
+
 ## `tether info`
 
 Print a summary of what one or more projects hold, without the application and without a Python
@@ -3842,6 +3884,7 @@ The table comes from the registry in `tether.services.registry`. A test fails if
 | `tether return-leg` | `tether.services.handoff.ReturnLegRequest` (version 1) | `tether.services.handoff.ReturnLegResult` | read what a tMAVEN return leg changes, and write the changes a person names |
 | `tether deeplasi-import` | `tether.services.deeplasi.DeepLasiImportRequest` (version 1) | `tether.services.deeplasi.DeepLasiImportResult` | import the Deep-LASI acquisitions of a folder into a .tether project |
 | `tether label reject` | `tether.services.curation.LabelRejectRequest` (version 1) | `tether.services.curation.LabelRejectResult` | reject a molecule of a .tether project with a reason, or give its reject another |
+| `tether mark-photobleach` | `tether.services.bleach_windows.MarkPhotobleachRequest` (version 1) | `tether.services.bleach_windows.MarkPhotobleachResult` | end each molecule's analysis window at its photobleach, as the P key does |
 | `tether package create` | `tether.services.package.PackageCreateRequest` (version 1) | `tether.services.package.PackageCreateResult` | write the deposit package of one or more .tether projects into a new folder |
 | `tether package check` | `tether.services.package.PackageCheckRequest` (version 1) | `tether.services.package.PackageCheckResult` | check the sources and the size of a deposit package before it is written |
 | `tether package verify` | `tether.services.package.PackageVerifyRequest` (version 1) | `tether.services.package.PackageVerifyResult` | read a written deposit package again and list each problem |

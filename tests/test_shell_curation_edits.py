@@ -651,3 +651,90 @@ def test_a_saved_window_whose_reread_fails_is_reported_as_saved(
     assert _window(project, keys[0]) == (11, 50)
     assert shell.status_message.startswith("Analysis window saved for")
     assert "could not reread it: disk went away" in shell.status_message
+
+
+# --- Mark photobleach for all molecules (#1959) ----------------------------------------
+
+
+def _bleach_store(tmp_path, name):
+    """Four molecules: 0 and 3 bleach, 1 does not, 2 bleaches inside a window set by hand."""
+    from _analysis_store import build_store_with_channels
+
+    rng = np.random.default_rng(11)
+    donor = rng.normal(600.0, 15.0, size=(4, N_FRAMES))
+    acceptor = rng.normal(400.0, 15.0, size=(4, N_FRAMES))
+    for row, frame in ((0, BLEACH), (2, 25), (3, 48)):
+        donor[row, frame:] = rng.normal(0.0, 15.0, size=N_FRAMES - frame)
+        acceptor[row, frame:] = rng.normal(0.0, 15.0, size=N_FRAMES - frame)
+    windows = [(0, N_FRAMES), (0, N_FRAMES), (0, 50), (0, N_FRAMES)]
+    sub = tmp_path / name
+    sub.mkdir()
+    return build_store_with_channels(sub, donor, acceptor, windows=windows, name="bleach.tether")
+
+
+def test_mark_photobleach_for_all_sets_what_p_sets_and_undoes_in_one_step(
+    shell, qtbot, tmp_path
+) -> None:
+    # The P path: press P on every molecule whose window is the whole trace.
+    by_p, keys = _bleach_store(tmp_path, "p")
+    assert shell.load_project(by_p.path) is not None
+    for row in (0, 1, 3):
+        shell.molecule_list.setCurrentRow(row)
+        _press(qtbot, shell, "Key_P")
+    expected = [_window(by_p, key) for key in keys]
+    assert expected[2] == (0, 50) and expected[1] == (0, N_FRAMES)
+    assert expected[0][1] < N_FRAMES and expected[3][1] < N_FRAMES
+
+    # The bulk path, on the same traces in another project.
+    bulk, bulk_keys = _bleach_store(tmp_path, "bulk")
+    assert bulk_keys == keys
+    assert shell.load_project(bulk.path) is not None
+    shell.molecule_list.setCurrentRow(0)
+    action = shell.mark_photobleach_action
+    assert action.isEnabled()
+    action.trigger()
+    assert [_window(bulk, key) for key in keys] == expected
+    assert "2 windows set, 1 skipped (window already set), 1 not found" in shell.status_message
+    start, stop = expected[0]
+    assert shell.trace_dock.analysis_window == (start, stop)  # the shown molecule is redrawn
+
+    # One undo gives every window back, and one redo sets them again.
+    assert shell.undo_action.text() == "&Undo photobleach mark of 2 molecules of " + (
+        shell._movie_name(shell.molecule_view.state(0).movie_id)
+    )
+    assert shell.undo()
+    assert [_window(bulk, key) for key in keys] == [
+        (0, N_FRAMES),
+        (0, N_FRAMES),
+        (0, 50),
+        (0, N_FRAMES),
+    ]
+    assert shell.redo()
+    assert [_window(bulk, key) for key in keys] == expected
+
+    # Run again: the marked windows are now set, so nothing is written.
+    action.trigger()
+    assert "0 windows set, 3 skipped (window already set), 1 not found" in shell.status_message
+    assert [_window(bulk, key) for key in keys] == expected
+
+
+def test_mark_photobleach_is_a_service_command_of_the_command_line_and_recipes(
+    tmp_path, capsys
+) -> None:
+    from tether.cli import main
+    from tether.services import registry
+    from tether.services.bleach_windows import MarkPhotobleachRequest, run
+
+    entry = registry.command("mark-photobleach")
+    assert entry.run is run
+    text = '{"command": "mark-photobleach", "version": 1, "fields": {"project": "x.tether"}}'
+    assert registry.request_from_text(text) == MarkPhotobleachRequest(project="x.tether")
+
+    project, keys = _bleach_store(tmp_path, "cli")
+    assert main(["mark-photobleach", str(project.path), "--by", "ana"]) == 0
+    out = capsys.readouterr().out
+    assert "2 windows set, 1 skipped (window already set), 1 with no photobleach found" in out
+    assert _window(project, keys[0])[1] < N_FRAMES
+    assert _window(project, keys[2]) == (0, 50)
+    assert main(["mark-photobleach", str(project.path), "--movie", "no-such-movie"]) == 2
+    assert "no molecule of movie 'no-such-movie'" in capsys.readouterr().err

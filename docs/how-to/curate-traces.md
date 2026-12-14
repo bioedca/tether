@@ -658,6 +658,28 @@ status bar says so.
 project's photobleach detection
 ([Estimate the factors with a script](apply-corrections.md#estimate-the-factors-with-a-script)).
 
+After the window, the FRET plot draws E faint. After both dyes bleach, E is a ratio of two
+values near zero, and these frames would otherwise fill the plot with spikes. Only the E inside
+the window sets the range when you auto-scale the FRET plot.
+
+### Mark the photobleach point of every molecule
+
+To do what **P** does for each molecule of a movie at once:
+
+1. Select a molecule of the movie.
+2. Choose **Curation → Mark photobleach for all molecules**.
+
+Tether runs the same detection as **P** on each molecule of the movie and ends its analysis
+window at the bleach. A molecule whose window you set already is skipped, so your windows stay.
+The status bar gives the counts, for example
+`Photobleach marked for movie movie-1: 52 windows set, 3 skipped (window already set), 10 not found`.
+A molecule is *not found* when its trace has no bleach step after the window start: its window
+does not change.
+
+To take back the whole action, choose **Edit → Undo**. One undo gives every window back. The
+command line runs the same action with
+[`tether mark-photobleach`](../cli.md#tether-mark-photobleach).
+
 ### Edit the categories of a condition
 
 Each condition has its own list of categories. Tether gives no categories of its own: you
@@ -786,6 +808,7 @@ on macOS). To do it again, choose **Edit → Redo** or press **Ctrl+Shift+Z**. O
 - The analysis-window keys **-**, **=**, **[**, **]** and **R**, and the photobleach key **P**.
 - A reason you set in the **Reject reason** row.
 - A threshold reject. One undo takes back all of its molecules.
+- **Mark photobleach for all molecules**. One undo gives back all of its windows.
 
 The menu names the action, for example **Undo reject mol-0412**. You can undo several
 actions, one at a time, newest first. After an undo, the list selects the molecule again, so
