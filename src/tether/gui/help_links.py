@@ -360,6 +360,11 @@ def _title_bar_class() -> type:
             row.setSpacing(1)
             self.title = QtWidgets.QLabel(dock.windowTitle())
             self.title.setTextFormat(QtCore.Qt.TextFormat.PlainText)
+            # The title gives way first, as Qt's own bar's does, so the bar never widens the
+            # dock past what its contents need (#931).
+            policy = QtWidgets.QSizePolicy.Policy
+            self.title.setSizePolicy(policy.Ignored, policy.Preferred)
+            self.title.setMinimumWidth(0)
             row.addWidget(self.title, 1)
             self.help = help_button(topic, open_topic, self)
             row.addWidget(self.help)
