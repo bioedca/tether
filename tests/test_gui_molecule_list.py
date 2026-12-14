@@ -1009,3 +1009,24 @@ def test_five_thousand_molecules_read_no_file_and_compute_values_lazily(shell, m
 
     per_step = min_runtime(step, repeats=12)
     assert per_step < PER_TRACE_LATENCY_BUDGET_S, f"one step took {per_step * 1000:.1f} ms"
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_a_window_edit_and_its_undo_update_the_window_values(shell, qtbot, tmp_path) -> None:
+    from tether.gui.molecule_list import trace_values
+
+    project, keys = _store(tmp_path, n=3, t=12)
+    assert shell.load_project(project.path) is not None
+    view = shell.molecule_view
+    shell.molecule_list.setCurrentRow(0)
+    assert _cell(shell, 0, "window") == "12"
+    before = _cell(shell, 0, "mean_e")
+
+    _press(qtbot, shell, "Key_BracketLeft")  # the end of the window, one frame earlier
+    assert _cell(shell, 0, "window") == "11"
+    assert view.values(0) == trace_values(shell._traces[0])
+    assert view.values(0).window == 11
+    shell.undo()
+    assert _cell(shell, 0, "window") == "12"
+    assert _cell(shell, 0, "mean_e") == before

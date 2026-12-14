@@ -947,6 +947,17 @@ class MoleculeListView:
                 self._n_states[row] = None if value is None else int(value)
                 self._table.table_model.row_changed(row)
 
+    def set_trace(self, row: int, trace: Any) -> None:
+        """Give list row ``row`` a new trace, for example with a new analysis window.
+
+        Its values are computed again when the row is next drawn or sorted. The row does not
+        move: a sort is taken when it is asked for.
+        """
+        if 0 <= row < len(self._traces):
+            self._traces[row] = trace
+            self._values[row] = None
+            self._table.table_model.row_changed(row)
+
     def values(self, row: int) -> TraceValues:
         """Return the [`TraceValues`][] of list row ``row``, computed when first asked for."""
         found = self._values[row]

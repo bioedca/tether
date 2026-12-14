@@ -9672,6 +9672,8 @@ class TetherShell:
                 continue
             window = _relative_window(mine.frame_range[0], listed.n_frames, mine.window)
             self._traces[i] = replace(listed, analysis_window=window)
+            # The table's window values follow the new window (#1928).
+            self._molecule_view.set_trace(i, self._traces[i])
             if i == current and self._trace_dock.trace is not None:
                 self._trace_dock.set_analysis_window(window)
         return by_row
