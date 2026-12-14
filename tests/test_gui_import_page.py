@@ -939,3 +939,21 @@ def test_the_frame_view_fits_sets_its_contrast_and_shows_any_frame(page, qtbot, 
     page.auto_contrast()
     low, high = np.percentile(data[3].astype(float), (0.5, 99.5))
     assert page.levels == pytest.approx((low, high))
+
+
+@needs_qt
+def test_the_contrast_fields_keep_the_levels_of_a_floating_point_movie(
+    page, qtbot, tmp_path
+) -> None:
+    movie = tmp_path / "float.tif"
+    data = np.random.default_rng(3).uniform(0.0, 0.01, size=(_FRAMES, _H, _W)).astype("float32")
+    tifffile.imwrite(movie, data, photometric="minisblack")
+    _add(page, qtbot, movie)
+    black, white = page._level_fields
+    low, high = page.levels
+    assert 0.0 < low < high < 0.01
+    # Each field holds its level to a thousandth of the range of values, not to 0.0.
+    assert (black.value(), white.value()) == pytest.approx((low, high), abs=(high - low) * 1e-3)
+    black.setValue(0.002)
+    white.setValue(0.008)
+    assert page.levels == pytest.approx((0.002, 0.008))

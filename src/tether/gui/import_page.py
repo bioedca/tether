@@ -87,6 +87,9 @@ _FRAME_TIME = "Frame time (s)"
 #: The percentiles of the frame's values that automatic contrast maps to black and white.
 _CONTRAST_PERCENTILES = (0.5, 99.5)
 
+#: The most decimals a contrast field shows, for the narrowest range of values.
+_MAX_LEVEL_DECIMALS = 10
+
 _HIDDEN_LAYOUT = (
     "the movie pair shown hides the layout boxes. Select this movie on its own to see and "
     "apply its layout"
@@ -869,6 +872,7 @@ class ImportPage:
         self._drawn_path = self._frame_path
         if first:
             self._levels = _auto_levels(view.frame)
+            self._fit_level_fields(self._levels)
         # pyqtgraph reads an image as [column, row]; the frame is [row, column].
         self._image.setImage(view.frame.T, autoLevels=False, levels=self._levels)
         self._show_levels()
@@ -910,6 +914,20 @@ class ImportPage:
         black, white = (float(f.value()) for f in self._level_fields)
         if self._levels is not None and (black, white) != self._levels:
             self.set_levels(black, white)
+
+    def _fit_level_fields(self, levels: tuple[float, float]) -> None:
+        """Give the contrast fields enough decimals for the values of the movie shown.
+
+        A field rounds what it holds to its decimals, so a floating-point movie whose values
+        lie between 0 and 0.01 needs more than the one decimal of a camera's whole counts.
+        """
+        span = levels[1] - levels[0]
+        decimals = min(_MAX_LEVEL_DECIMALS, max(1, 3 - math.floor(math.log10(span))))
+        for field in self._level_fields:
+            field.blockSignals(True)
+            field.setDecimals(decimals)
+            field.setSingleStep(10.0 ** (math.floor(math.log10(span)) - 1))
+            field.blockSignals(False)
 
     def _show_levels(self) -> None:
         """Show the levels of the frame view in the two contrast fields."""
