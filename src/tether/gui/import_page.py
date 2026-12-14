@@ -73,6 +73,11 @@ _STORAGE_TODO = (
     "under a new name. Then add the copy. The guide Import movies shows the steps."
 )
 
+_HIDDEN_LAYOUT = (
+    "the movie pair shown hides the layout boxes. Select this movie on its own to see and "
+    "apply its layout"
+)
+
 
 @dataclasses.dataclass(frozen=True)
 class ImportEntry:
@@ -663,8 +668,15 @@ class ImportPage:
         applied: list[int] = []
         warned: list[tuple[str, str]] = []
         refused: list[tuple[str, str]] = []
+        # A movie pair hides the layout boxes, so a single movie never takes a layout it
+        # could not see from the draft of a pair.
+        current = self._current()
+        hidden = current is not None and current.is_pair
         for row in rows:
             entry = self._entries[row]
+            if hidden and not entry.is_pair:
+                refused.append((entry.name, _HIDDEN_LAYOUT))
+                continue
             try:
                 view = mi.frame_view(
                     self._frames[entry.donor.path], layout, steps, pair=entry.is_pair

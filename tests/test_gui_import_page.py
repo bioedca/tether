@@ -774,3 +774,31 @@ def test_a_movie_with_no_layout_starts_from_the_last_applied_and_one_with_its_ow
     page.movie_list.setCurrentRow(2)
     assert page.draft() == (right, "flip h")  # the last one applied
     assert page.entries[2].applied is False
+
+
+@needs_qt
+def test_a_pair_shown_does_not_give_its_hidden_layout_to_a_selected_single_movie(
+    page, qtbot, tmp_path
+) -> None:
+    _add(
+        page,
+        qtbot,
+        _write_movie(tmp_path / "d.tif"),
+        _write_movie(tmp_path / "a.tif", seed=1),
+        _write_movie(tmp_path / "single.tif", seed=2),
+    )
+    page.movie_list.clearSelection()
+    page.movie_list.item(0).setSelected(True)
+    page.movie_list.item(1).setSelected(True)
+    assert page.pair_selected()
+    page.movie_list.setCurrentRow(1)
+    right = mi.LayoutChoice(kind="side-by-side", donor="right")
+    page.set_layout(right)
+    assert page.apply() and page.entries[1].layout == right
+    page.movie_list.setCurrentRow(0)  # the pair: the layout boxes are hidden
+    page.movie_list.item(1).setSelected(True)
+    page.set_layout(mi.LayoutChoice(), "flip h")
+    assert page.apply()
+    assert page.entries[0].frame_steps == "flip h"
+    assert (page.entries[1].layout, page.entries[1].frame_steps) == (right, "")
+    assert "Not applied to single.tif: the movie pair shown hides the layout boxes" in page.message
