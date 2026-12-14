@@ -9646,13 +9646,23 @@ class TetherShell:
         """Open "Idealize project…" (``I``, **Idealize** menu, #625); return the dialog.
 
         The dialog ([`IdealizeProjectDialog`][tether.gui.idealize_project.IdealizeProjectDialog])
-        shows non-modal over the window, with the facts of the open project read now; its
-        **Idealize** starts [`idealize_project`][] with the choice. ``None``, with a status
-        message, when no fit can run: no writable project, or a background task running.
+        shows non-modal over the window, with the facts of the open project read now and the
+        sidecar stored with its **Locate…** (#1971); its **Run** starts [`idealize_project`][]
+        with the choice, and the dialog then shows the running fit and its summary. While a
+        fit it started runs, this shows that dialog again. ``None``, with a status message,
+        when no fit can run: no writable project, or a background task running.
         """
-        from tether.gui.idealize_project import IdealizeProjectDialog, read_fit_facts
+        from tether.gui.idealize_project import (
+            IdealizeProjectDialog,
+            located_sidecar,
+            read_fit_facts,
+        )
         from tether.services.ranking_reject import rejected_counts
 
+        if self._idealize_dialog is not None and self._idealize_dialog.running:
+            self._idealize_dialog.dialog.show()
+            self._idealize_dialog.dialog.raise_()
+            return self._idealize_dialog
         reason = self._idealize_unavailable()
         project = self._curation_project
         if reason is not None or project is None:
@@ -9670,19 +9680,19 @@ class TetherShell:
             facts,
             exclude_rejected=self._exclude_rejected,
             rejected=rejected,
+            sidecar_python=located_sidecar(),
+            on_run=self.idealize_project,
+            on_show_analyze=lambda: self.set_section(ANALYZE_SECTION),
             parent=self._window,
         )
         self._idealize_dialog = dialog
 
-        def accepted() -> None:
-            self._idealize_dialog = None
-            self.idealize_project(dialog.choice())
+        def closed() -> None:
+            # Closed while its fit runs, it is kept: the fit ends in it, and I shows it again.
+            if self._idealize_dialog is dialog and not dialog.running:
+                self._idealize_dialog = None
 
-        def rejected() -> None:
-            self._idealize_dialog = None
-
-        dialog.dialog.accepted.connect(accepted)
-        dialog.dialog.rejected.connect(rejected)
+        dialog.dialog.finished.connect(closed)
         dialog.dialog.open()
         return dialog
 
@@ -9695,10 +9705,12 @@ class TetherShell:
         project stays open for browsing while every project write waits for it. The fit
         is the ``idealize`` command on the session's own project handle, bound to the
         exact lock held when it starts. A cancel stops it before its model is written,
-        so the project is unchanged. Returns whether it started; a refusal is a status
-        message and starts nothing.
+        so the project is unchanged. With no interpreter of its own, the fit uses the one
+        stored with **Locate…** (#1971). The open dialog shows the stage, the count and the
+        elapsed time of the fit. Returns whether it started; a refusal is a status message
+        and starts nothing.
         """
-        from tether.gui.idealize_project import METHOD_LABELS
+        from tether.gui.idealize_project import METHOD_LABELS, FitProgress, located_sidecar
 
         reason = self._idealize_unavailable()
         if reason is not None:
@@ -9708,11 +9720,21 @@ class TetherShell:
         fit = dataclasses.replace(
             fit, include_rejected=not fit.stale_only and not self._exclude_rejected
         )
+        if fit.sidecar_python is None:
+            located = located_sidecar()
+            if located is not None:
+                fit = dataclasses.replace(fit, sidecar_python=str(located))
         label = METHOD_LABELS.get(fit.method, fit.method)
         what = f"Refitting the stale {fit.method} model" if fit.stale_only else "Idealizing project"
         self._status(f"{what} ({label})…")
+        tracker = FitProgress(fit)
+        idealizer = self._idealizer
+
+        def work(fit: Any, *, cancel: Any = None, progress: Any = None) -> Any:
+            return idealizer(fit, cancel=cancel, progress=tracker.forward_to(progress))
+
         started = self._tasks.start(
-            self._idealizer,
+            work,
             fit,
             context=fit,
             label=what,
@@ -9721,11 +9743,19 @@ class TetherShell:
             reports_progress=True,
         )
         self._sync_project_write_controls()
+        dialog = self._idealize_dialog
+        if started is not None and dialog is not None:
+            dialog.start_running(tracker, cancel=self._tasks.cancel)
         return started is not None
 
     def _finish_idealize(self, outcome: TaskOutcome) -> None:
         """Apply a finished project fit on the main thread: report it and draw the step line."""
-        from tether.gui.idealize_project import SIDECAR_REMEDY, outcome_message, stored_model
+        from tether.gui.idealize_project import (
+            SIDECAR_REMEDY,
+            outcome_message,
+            skipped_molecules,
+            stored_model,
+        )
         from tether.gui.messages import Level
         from tether.gui.tasks import TaskState
         from tether.services.idealize import SidecarUnavailable
@@ -9736,21 +9766,41 @@ class TetherShell:
         self._sync_project_write_controls()
         if self._curation_project is None:
             self._retry_session_release()
+        dialog = self._idealize_dialog
+        if dialog is not None and not dialog.running:
+            dialog = None
+        elif dialog is not None and not dialog.dialog.isVisible():
+            # Closed while the fit ran: the summary waits in it no longer.
+            self._idealize_dialog = None
+            dialog = None
         if outcome.state is TaskState.CANCELLED:
             self._status("Idealize project cancelled: the project is unchanged")
+            if dialog is not None:
+                dialog.show_cancelled(self._idealization_names())
             return
         if outcome.state is not TaskState.DONE:
             self._refresh_project_lock()
             detail = f"Idealize project failed: {outcome.error}"
+            plain = f"{outcome.error}."
             if isinstance(outcome.error, SidecarUnavailable):
                 detail = f"{detail}. {SIDECAR_REMEDY}"
+                # The probe's detail can name an environment variable: not in the dialog.
+                plain = f"the sidecar did not start. {SIDECAR_REMEDY}"
             self._status(detail, Level.ERROR)
+            if dialog is not None:
+                dialog.show_failed(plain, self._idealization_names())
             return
         result = outcome.value
         self._queue_readiness_refresh()
         self._queue_states_refresh()  # the rows now have a fit
         self._queue_analysis_refresh()  # a model-derived plot may read the new fit
         self._status(outcome_message(fit, result))
+        if dialog is not None:
+            try:
+                skipped = skipped_molecules(self._curation_project, fit, result)
+            except Exception:  # noqa: BLE001 - the summary must not hide the result
+                skipped = {}
+            dialog.show_finished(fit, result, skipped)
         stored = stored_model(result)
         row = self._molecule_list.currentRow()
         key = self._traces[row].molecule_key if 0 <= row < len(self._traces) else None
@@ -9760,6 +9810,16 @@ class TetherShell:
             self._trace_dock.set_idealization(stored.idealized[stored.molecule_keys.index(key)])
         except Exception as exc:  # noqa: BLE001 - a mismatched result must not crash
             self._status(f"Idealize project: the step line of {key} cannot be drawn: {exc}")
+
+    def _idealization_names(self) -> list[str]:
+        """The models the open project stores, for a cancelled or failed fit's dialog (#1971)."""
+        project = self._curation_project
+        if project is None:
+            return []
+        try:
+            return list(project.list_idealizations())
+        except Exception:  # noqa: BLE001 - a read failure must not hide the outcome
+            return []
 
     def _step(self, delta: int) -> None:
         if not self._traces:

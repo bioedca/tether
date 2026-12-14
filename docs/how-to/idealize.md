@@ -17,8 +17,9 @@ transition-density and dwell-time analyses read that fit.
 - The tMAVEN sidecar, the separate environment every fit runs in. An installer sets it up
   for you, and nothing more is needed. From a source checkout, build it with
   [Guided sidecar setup](../idealize/standalone-tmaven-handoff.md#guided-sidecar-setup). Then
-  set `TETHER_SIDECAR_PYTHON` to the interpreter it prints. If a fit says that it cannot find
-  the sidecar, see [Idealization cannot find the sidecar
+  set `TETHER_SIDECAR_PYTHON` to the interpreter it prints, or choose that interpreter with
+  **Locate…** in the application. If a fit says that it cannot find the sidecar, see
+  [Idealization cannot find the sidecar
   interpreter](../troubleshooting.md#idealization-cannot-find-the-sidecar-interpreter).
 - For a fit from the command line instead of the application, a terminal where the `tether`
   command runs ([Command line](../cli.md#launching-tether-after-an-installer-install)).
@@ -55,15 +56,28 @@ transition-density and dwell-time analyses read that fit.
    the largest ELBO. **Fixed** uses the count you type.
 5. Choose the **Molecules**: **Accepted molecules** by default. When the project holds several
    conditions, you can choose the accepted molecules of one condition.
-6. Click **Idealize**. The status bar reads `Idealizing project` and the method.
+6. Click **Run**. The status bar reads `Idealizing project` and the method.
 
-The fit runs in the background. You can still browse the molecules while it runs, but every
-change to the project waits for it. The right end of the status bar shows its progress, one
-step for each state count it fits. **Cancel** there stops the fit before its model is written,
-so the project is unchanged.
+The fit runs in the background, and the dialog stays open. It shows the stage of the fit, the
+count of the fits, and the time since the fit started. For example, `Fitting state count 2 of
+4` and `Elapsed 0:42`. **Automatic** runs one fit for each state count it tries.
 
-When the fit is done, the status bar gives the method, the state count and the molecule count.
-For example:
+You can close the dialog while the fit runs. Press **I** to open it again. You can still browse
+the molecules, but every change to the project waits for the fit. The right end of the status
+bar shows the progress too. **Cancel**, in the dialog or in the status bar, stops the fit
+before its model is written. The project is then unchanged.
+
+When the fit is done, the dialog shows a summary. It gives the molecules fitted, the model and
+its number of states. It also gives the molecules skipped and why. For example:
+
+```text
+Fitted 2 molecules with consensus VB-HMM. Model vbconhmm: 2 states (chosen by the largest ELBO).
+Skipped: 1 rejected (Exclude rejected is on), 3 not accepted yet.
+```
+
+**Show in Analyze** opens the Analyze section, where the plots read the new model. After a
+cancelled or failed fit, the dialog says so and names the models the project keeps. The status
+bar gives the method, the state count and the molecule count:
 
 ```text
 Idealized the project with consensus VB-HMM: 2 states, 2 molecules fitted (model vbconhmm)
@@ -75,8 +89,21 @@ the blue efficiency trace of the selected molecule, if the fit included it. The 
 the light theme and white in the dark theme
 ([Application window themes and trace colors](../reference/gui-theme.md#trace-colors)).
 
-If the dialog says that the sidecar is not available, **Idealize** stays off. See
-[Idealization cannot find the sidecar interpreter](../troubleshooting.md#idealization-cannot-find-the-sidecar-interpreter).
+### If the dialog cannot find the sidecar
+
+The dialog says that Tether cannot find the sidecar, and **Run** stays off. Then:
+
+1. Click **Locate…**.
+2. Choose the Python of the sidecar environment, or the environment's folder. After an install,
+   the folder is `envs/sidecar` in the install folder. Its Python is `python.exe` in that folder
+   on Windows and `bin/python` on Linux and macOS.
+
+Tether checks the file before it uses it. A file that cannot be the sidecar's Python is
+refused, and the dialog says why. When the file passes, **Run** turns on. Tether stores the
+file on this computer and uses it for the next fits, also after a restart. The **Install
+guide** link opens [Install Tether](../install.md). If a fit still cannot start the sidecar,
+see [Idealization cannot find the sidecar
+interpreter](../troubleshooting.md#idealization-cannot-find-the-sidecar-interpreter).
 
 The fit is the same as `tether idealize` with the same choices. A fit from the dialog stores
 the same model as `idealize_molecules` with the same arguments.
@@ -153,7 +180,7 @@ Then the affected molecules are now *stale*. The transition and dwell-time analy
 out. Fit the same molecules again.
 
 In the application, open **Idealize project…** and choose the method of the model. Select
-**Refit stale only** and click **Idealize**. The dialog says when no molecule of that model is
+**Refit stale only** and click **Run**. The dialog says when no molecule of that model is
 stale. From the command line:
 
 ```console

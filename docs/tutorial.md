@@ -206,15 +206,16 @@ you how.
    project…**. The **Idealize project** dialog opens.
 2. Keep its choices: the method **consensus VB-HMM (vbconhmm)**, the state count
    **Automatic**, and the molecules **Accepted molecules (2)**.
-3. Click **Idealize**. The status bar shows that the fit has started:
+3. Click **Run**. The status bar shows that the fit has started:
 
 ```text
 Idealizing project (consensus VB-HMM)…
 ```
 
 The first fit after Tether starts takes longer than later ones, while the fitting engine warms
-up. The application window stays usable meanwhile, and **Cancel** next to the busy indicator
-stops the fit with the project unchanged. When the fit is done, the status bar reads:
+up. The dialog shows the stage of the fit and the time since it started. The application window
+stays usable meanwhile, and **Cancel** in the dialog stops the fit with the project unchanged.
+When the fit is done, the dialog shows a summary of the fit, and the status bar reads:
 
 ```text
 Idealized the project with consensus VB-HMM: 2 states, 2 molecules fitted (model vbconhmm)

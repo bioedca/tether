@@ -9,6 +9,12 @@ same arguments, under the name of its method. It runs on the background-task ser
 progress and **Cancel**; a cancel leaves the project unchanged. "Refit stale only" refits the
 model of the chosen method only when ``reidealize`` has a stale molecule to refit.
 
+When the sidecar cannot be found, the dialog says so in plain words and offers **Locate…**,
+which stores the interpreter chosen for the next fits (#1971). While the fit runs the dialog
+shows its stage, its count and the elapsed time, with **Cancel**; it ends with a summary, or
+with what a cancelled or failed fit kept. The interpreters here are fake files: no process
+starts.
+
 The sidecar is not in this tier: its startup probe and its runner are the private seams of
 ``tether.services.idealize``, so everything else is real.
 """
@@ -16,6 +22,9 @@ The sidecar is not in this tier: its startup probe and its runner are the privat
 from __future__ import annotations
 
 import importlib.util
+import os
+import re
+import sys
 import threading
 from pathlib import Path
 
@@ -124,13 +133,26 @@ def _facts(**overrides):
     return service.FitFacts(**{**defaults, **overrides})
 
 
+#: What the dialog may never show at the Simple level: an environment variable or a keyword
+#: argument (#1971).
+_NOT_PLAIN = re.compile(r"TETHER_[A-Z_]+|\b[a-z_]+=")
+
+
+def _assert_plain(texts) -> None:
+    # The markup of a link is not text the dialog shows; its words are.
+    offending = [t for t in texts if _NOT_PLAIN.search(re.sub(r"<[^>]*>", "", t))]
+    assert offending == [], offending
+
+
 def test_a_choice_that_cannot_start_says_why() -> None:
-    from tether.gui.idealize_project import SIDECAR_REMEDY, fit_refusal
+    from tether.gui.idealize_project import SIDECAR_MISSING, SIDECAR_REMEDY, fit_refusal
 
     assert fit_refusal(_fit(), _facts()) is None
-    missing = fit_refusal(_fit(), _facts(sidecar_problem="no sidecar interpreter"))
-    assert missing == f"The sidecar is not available: no sidecar interpreter. {SIDECAR_REMEDY}"
-    assert "Idealization cannot find the sidecar interpreter" in SIDECAR_REMEDY
+    problem = "no sidecar interpreter: pass sidecar_python= or set TETHER_SIDECAR_PYTHON"
+    missing = fit_refusal(_fit(), _facts(sidecar_problem=problem))
+    assert missing == SIDECAR_MISSING
+    assert "Locate…" in SIDECAR_MISSING and "install guide" in SIDECAR_MISSING
+    _assert_plain([missing, SIDECAR_REMEDY])
     none = fit_refusal(_fit(condition="B"), _facts(conditions=("A", "B"), accepted={None: 2}))
     assert none == "No molecule is accepted in condition B. Accept molecules first."
     assert "no vbconhmm model" in fit_refusal(_fit(stale_only=True), _facts())
@@ -276,6 +298,95 @@ def test_the_sidecar_check_names_an_interpreter_that_does_not_exist(tmp_path) ->
     )
 
 
+def _python(folder: Path) -> Path:
+    """A fake interpreter: an executable file where an environment keeps its Python."""
+    from tether.gui.env_path import env_interpreter
+
+    interpreter = env_interpreter(folder)
+    interpreter.parent.mkdir(parents=True, exist_ok=True)
+    interpreter.write_text("#!/bin/sh\n", encoding="utf-8")
+    interpreter.chmod(0o755)
+    return interpreter
+
+
+def test_a_located_sidecar_is_checked_without_starting_it(tmp_path) -> None:
+    """A folder is taken as the environment; what cannot be its Python is refused, saying why."""
+    from tether.gui.idealize_project import check_sidecar
+
+    env = tmp_path / "sidecar"
+    interpreter = _python(env)
+    assert check_sidecar(interpreter) == (interpreter, None)
+    assert check_sidecar(env) == (interpreter, None)  # the folder of the environment
+    assert check_sidecar("") == (None, "No file was chosen.")
+    assert check_sidecar(None) == (None, "No file was chosen.")
+    missing = tmp_path / "gone" / "python"
+    assert check_sidecar(missing) == (None, f"{missing} does not exist.")
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    assert check_sidecar(empty)[1] == (
+        f"The folder {empty} holds no Python. Choose the sidecar's folder, or the python "
+        "file in it."
+    )
+    other = tmp_path / "notes.txt"
+    other.write_text("x", encoding="utf-8")
+    assert check_sidecar(other)[1].startswith("notes.txt is not a Python interpreter.")
+    assert check_sidecar("python")[1] == "python is not a full path. Choose the file with Locate…."
+    own = check_sidecar(sys.executable)
+    assert own[0] is None and own[1].startswith("That is the Python Tether itself runs in.")
+    if os.name != "nt":
+        interpreter.chmod(0o644)
+        assert check_sidecar(interpreter)[1] == (
+            f"{interpreter} cannot be run: it is not marked as a program."
+        )
+
+
+def test_the_located_sidecar_is_read_back_only_while_it_passes(tmp_path) -> None:
+    from tether.gui.idealize_project import located_sidecar
+    from tether.gui.preferences import set_sidecar_python
+
+    assert located_sidecar() is None
+    interpreter = _python(tmp_path / "sidecar")
+    set_sidecar_python(interpreter)
+    assert located_sidecar() == interpreter
+    interpreter.unlink()
+    assert located_sidecar() is None  # gone: the usual search decides again
+
+
+def test_the_progress_names_the_stage_and_the_count_of_fits() -> None:
+    from tether.gui.idealize_project import FitProgress, format_elapsed
+    from tether.gui.tasks import ProgressReport
+
+    now = [100.0]
+    report = ProgressReport()
+    auto = FitProgress(_fit(), clock=lambda: now[0]).forward_to(report)
+    assert auto.stage == "Starting the sidecar…"
+    auto.report(0, 4)
+    assert auto.stage == "Fitting state count 1 of 4"
+    assert report.fraction == 0.0  # forwarded to the window's own report
+    auto.report(3, 4)
+    assert auto.stage == "Fitting state count 4 of 4"
+    auto.report(4, 4)  # a restart of the sidecar fits again
+    assert auto.stage == "Fitting state count 4 of 4"
+    auto.writing()
+    auto.report(1, 1)
+    assert auto.stage == "Saving the model…"
+    now[0] = 162.5
+    assert auto.elapsed == 62.5
+    fixed = FitProgress(_fit(nstates=3))
+    fixed.report(0, 1)
+    assert fixed.stage == "Fitting 3 states"
+    refit = FitProgress(_fit(stale_only=True))
+    refit.report(1, 2)
+    assert refit.stage == "Refitting the vbconhmm model: fit 2 of 2"
+    assert [format_elapsed(s) for s in (0, 9.9, 62, 3600, 3725)] == [
+        "0:00",
+        "0:09",
+        "1:02",
+        "1:00:00",
+        "1:02:05",
+    ]
+
+
 def test_a_cancel_before_the_write_leaves_the_project_unchanged(tmp_path, sidecar) -> None:
     from tether.gui.idealize_project import fit_project
     from tether.gui.tasks import CancelToken, ProgressReport, TaskCancelled
@@ -368,9 +479,14 @@ def test_the_i_key_opens_the_dialog_and_fits_the_project(shell, qtbot, tmp_path,
     assert not shell.is_idealizing  # the key fits nothing by itself
     assert dialog.choice() == _fit()
     assert dialog.ok_button.isEnabled() and dialog.reason == ""
+    assert dialog.ok_button.text() == "Run"
+    assert dialog.locate_button.isHidden()  # the sidecar is found
     dialog.ok_button.click()
     try:
-        assert shell.idealize_dialog is None
+        # The dialog stays, and shows the running fit (#1971).
+        assert shell.idealize_dialog is dialog and dialog.running
+        assert dialog.dialog.isVisible() and dialog.ok_button.isHidden()
+        assert not dialog.cancel_fit_button.isHidden()
         assert shell.is_idealizing
         assert shell.status_message == "Idealizing project (consensus VB-HMM)…"
         busy = shell.busy_indicator
@@ -382,6 +498,12 @@ def test_the_i_key_opens_the_dialog_and_fits_the_project(shell, qtbot, tmp_path,
         assert "a background task is running" in shell.status_message
         # The progress shows while the fit runs: none of the four fits has finished yet.
         qtbot.waitUntil(lambda: not busy.progress_row.isHidden(), timeout=5000)
+        qtbot.waitUntil(lambda: dialog.stage == "Fitting state count 1 of 4", timeout=5000)
+        assert re.fullmatch(r"Elapsed \d+:\d\d", dialog.elapsed)
+        _assert_plain(dialog.texts())
+        # Closed while the fit runs, the dialog comes back with the I key.
+        dialog.dialog.close()
+        assert shell.show_idealize_dialog() is dialog and dialog.dialog.isVisible()
     finally:
         sidecar.gate.set()
     qtbot.waitUntil(lambda: not shell.is_idealizing, timeout=10_000)
@@ -390,6 +512,18 @@ def test_the_i_key_opens_the_dialog_and_fits_the_project(shell, qtbot, tmp_path,
     assert shell.status_message == (
         "Idealized the project with consensus VB-HMM: 2 states, 1 molecules fitted (model vbconhmm)"
     )
+    # The dialog ends with the summary: what was fitted, and what was skipped and why.
+    assert dialog.state == "done"
+    assert dialog.summary == (
+        "Fitted 1 molecules with consensus VB-HMM. Model vbconhmm: 2 states (chosen by the "
+        "largest ELBO).\nSkipped: 1 rejected (Exclude rejected is on), 1 not accepted yet."
+    )
+    _assert_plain(dialog.texts())
+    assert dialog.analyze_button.isEnabled() and not dialog.analyze_button.isHidden()
+    dialog.analyze_button.click()
+    assert shell.section == "analyze"
+    assert not dialog.dialog.isVisible() and shell.idealize_dialog is None
+    shell.set_section("curate")
     # The step line of the selected molecule is drawn on the dock.
     np.testing.assert_allclose(shell.trace_dock.idealized_path, np.full(N_FRAMES, 0.75))
     assert shell.trace_dock.idealization_curve.isVisible()
@@ -422,6 +556,32 @@ def test_cancel_in_the_window_leaves_the_project_unchanged(shell, qtbot, tmp_pat
 
 @pytest.mark.gui
 @_needs_qt
+def test_cancel_in_the_dialog_says_what_was_kept(shell, qtbot, tmp_path, sidecar) -> None:
+    from tether.project.idealize import list_idealizations
+
+    project, _keys = _store(tmp_path)
+    assert shell.load_project(project.path) is not None
+    dialog = shell.show_idealize_dialog()
+    sidecar.gate = threading.Event()
+    dialog.ok_button.click()
+    try:
+        qtbot.waitUntil(sidecar.started.is_set, timeout=5000)
+        dialog.cancel_fit_button.click()
+        assert not dialog.cancel_fit_button.isEnabled()
+        assert dialog.stage.startswith("Cancelling")
+    finally:
+        sidecar.gate.set()
+    qtbot.waitUntil(lambda: not shell.is_idealizing, timeout=10_000)
+    assert list_idealizations(project) == []
+    assert dialog.summary == (
+        "The fit was cancelled. No model was written. The project has no idealization model."
+    )
+    assert not dialog.analyze_button.isEnabled()  # nothing to show
+    assert shell.status_message == "Idealize project cancelled: the project is unchanged"
+
+
+@pytest.mark.gui
+@_needs_qt
 def test_refit_stale_only_from_the_dialog(shell, qtbot, tmp_path, sidecar) -> None:
     project, _keys = _stale_store(tmp_path, stale=[False, True, False])
     assert shell.load_project(project.path) is not None
@@ -437,19 +597,118 @@ def test_refit_stale_only_from_the_dialog(shell, qtbot, tmp_path, sidecar) -> No
         "Refitted the vbconhmm model (consensus VB-HMM): 2 states, 3 molecules fitted, "
         "1 of them stale"
     )
+    assert dialog.summary == (
+        "Refitted 3 molecules with consensus VB-HMM, 1 of them stale. Model vbconhmm: "
+        "2 states.\nSkipped: none."
+    )
     assert project.stale_idealization_keys("vbconhmm") == []
 
 
 @pytest.mark.gui
 @_needs_qt
 def test_a_missing_sidecar_is_named_before_a_fit_starts(shell, tmp_path, monkeypatch) -> None:
+    from tether.gui.about import docs_page_url
+    from tether.gui.idealize_project import SIDECAR_MISSING
+
     project, _keys = _store(tmp_path)
     assert shell.load_project(project.path) is not None
-    monkeypatch.setattr(service, "sidecar_problem", lambda *_a: "no sidecar interpreter")
+    monkeypatch.setattr(
+        service, "sidecar_problem", lambda *_a: "no sidecar interpreter: set TETHER_SIDECAR_PYTHON"
+    )
     dialog = shell.show_idealize_dialog()
     assert not dialog.ok_button.isEnabled()
-    assert dialog.reason.startswith("The sidecar is not available: no sidecar interpreter.")
-    assert "Idealization cannot find the sidecar interpreter" in dialog.reason
+    assert dialog.reason == SIDECAR_MISSING
+    assert not dialog.locate_button.isHidden()
+    assert not dialog.install_guide.isHidden()
+    assert docs_page_url("docs/install.md") in dialog.install_guide.text()
+    _assert_plain(dialog.texts())
+
+
+def _missing_until_located(monkeypatch, located: list) -> None:
+    """The usual search finds no sidecar; a located interpreter passes the quick check."""
+
+    def problem(sidecar_python=None):
+        if sidecar_python is None:
+            return "no sidecar interpreter: pass sidecar_python= or set TETHER_SIDECAR_PYTHON"
+        located.append(sidecar_python)
+        return None
+
+    monkeypatch.setattr(service, "sidecar_problem", problem)
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_locate_refuses_a_path_with_the_reason_and_takes_a_valid_one(
+    shell, qtbot, tmp_path, monkeypatch, sidecar
+) -> None:
+    """**Locate…** keeps Run off for a path it refuses; a valid one enables Run and is stored."""
+    from pyqtgraph.Qt import QtWidgets
+
+    from tether.gui.preferences import sidecar_python
+
+    project, _keys = _store(tmp_path)
+    assert shell.load_project(project.path) is not None
+    checked: list[str] = []
+    _missing_until_located(monkeypatch, checked)
+    dialog = shell.show_idealize_dialog()
+    assert not dialog.ok_button.isEnabled()
+
+    missing = tmp_path / "nowhere" / "python"
+    assert dialog.locate(missing) == f"{missing} does not exist."
+    assert dialog.located == f"Not used: {missing} does not exist."
+    assert not dialog.ok_button.isEnabled() and dialog.reason
+    assert sidecar_python() is None  # nothing stored
+
+    interpreter = _python(tmp_path / "envs" / "sidecar")
+    chosen: list[str] = []
+
+    def pick(_parent, caption, _start, *_args, **_kwargs):
+        chosen.append(caption)
+        return str(interpreter.parent.parent if os.name != "nt" else interpreter.parent), ""
+
+    # The button opens a file dialog; a folder of an environment is taken as its Python.
+    monkeypatch.setattr(QtWidgets.QFileDialog, "getOpenFileName", pick)
+    dialog.locate_button.click()
+    assert chosen == ["Locate the sidecar's Python"]
+    assert checked == [str(interpreter)]
+    assert dialog.ok_button.isEnabled() and dialog.reason == ""
+    assert dialog.locate_button.isHidden()
+    assert dialog.located == f"Using {interpreter}. It is stored for the next fits."
+    assert dialog.choice() == _fit(sidecar_python=str(interpreter))
+    assert sidecar_python() == interpreter
+    _assert_plain(dialog.texts())
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_the_located_sidecar_is_used_at_the_next_start(
+    shell, qtbot, tmp_path, monkeypatch, sidecar
+) -> None:
+    """A stored interpreter is the one the next dialog checks and the next fit starts."""
+    from tether.gui.preferences import set_sidecar_python
+
+    project, _keys = _store(tmp_path)
+    assert shell.load_project(project.path) is not None
+    _missing_until_located(monkeypatch, [])
+    interpreter = _python(tmp_path / "sidecar")
+    set_sidecar_python(interpreter)  # as a Locate… of an earlier session left it
+    probed: list[object] = []
+
+    def probe(supervision):
+        probed.append(supervision.sidecar_python)
+        return ProbeResult(True, "fake")
+
+    monkeypatch.setattr(service, "_probe", probe)
+    dialog = shell.show_idealize_dialog()
+    assert dialog.ok_button.isEnabled() and dialog.locate_button.isHidden()
+    dialog.ok_button.click()
+    qtbot.waitUntil(lambda: not shell.is_idealizing, timeout=10_000)
+    assert [str(p) for p in probed] == [str(interpreter)]
+    assert dialog.state == "done" and dialog.summary.startswith("Fitted 1 molecules")
+    # A fit started without the dialog uses it too.
+    assert shell.idealize_project(_fit(nstates=2))
+    qtbot.waitUntil(lambda: not shell.is_idealizing, timeout=10_000)
+    assert [str(p) for p in probed] == [str(interpreter)] * 2
 
 
 @pytest.mark.gui
@@ -470,6 +729,28 @@ def test_a_failed_probe_writes_nothing_and_gives_the_remedy(
     assert shell.status_message == (
         f"Idealize project failed: the sidecar is not available: it did not start. {SIDECAR_REMEDY}"
     )
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_a_failed_fit_in_the_dialog_says_what_was_kept(
+    shell, qtbot, tmp_path, sidecar, monkeypatch
+) -> None:
+    from tether.gui.idealize_project import SIDECAR_REMEDY
+
+    project, _keys = _stale_store(tmp_path, stale=[False, True])
+    assert shell.load_project(project.path) is not None
+    detail = "no sidecar interpreter: pass sidecar_python= or set TETHER_SIDECAR_PYTHON"
+    monkeypatch.setattr(service, "_probe", lambda _s: ProbeResult(False, detail))
+    dialog = shell.show_idealize_dialog()
+    dialog.ok_button.click()
+    qtbot.waitUntil(lambda: not shell.is_idealizing, timeout=10_000)
+    assert dialog.summary == (
+        f"The fit failed: the sidecar did not start. {SIDECAR_REMEDY} No model was written. "
+        "The project keeps its models: vbconhmm."
+    )
+    assert dialog.analyze_button.isEnabled()  # the kept model can be shown
+    _assert_plain(dialog.texts())
 
 
 @pytest.mark.gui
