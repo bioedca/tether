@@ -61,6 +61,10 @@ newer version's keys survive a session of this one. A JSON object of another ``s
 file too large to read, is never replaced: a write refuses with `OSError` and leaves it as it
 was.
 
+**The calibration band** (#1958). ``calibration_band`` (a boolean) holds whether the trace
+panel shows the calibration window's band ([`calibration_band_shown`][]); unset, or a value
+that is not a boolean, reads as shown.
+
 **A project's identity** is its resolved absolute path, case-folded on Windows
 ([`project_identity`][]). The ``.tether`` format has no identifier of its own, and the
 inode changes when a project is rewritten, so a path is the stable key that exists. A
@@ -98,6 +102,7 @@ __all__ = [
     "StoredLayout",
     "StoredMovieLocation",
     "add_recent_project",
+    "calibration_band_shown",
     "clear_layout",
     "curator_name",
     "effective_curator_name",
@@ -112,6 +117,7 @@ __all__ = [
     "remove_recent_project",
     "reopen_last_project",
     "resume_molecule",
+    "set_calibration_band_shown",
     "set_curator_name",
     "set_reopen_last_project",
     "stored_layout",
@@ -150,6 +156,7 @@ _LAYOUT = "layout"
 _CURATOR = "curator_name"
 _REOPEN = "reopen_last_project"
 _MOVIES = "movie_locations"
+_CALIBRATION_BAND = "calibration_band"
 _SHA256_HEX = frozenset("0123456789abcdef")
 
 # The file holds up to RESUME_LIMIT paths plus Qt's layout bytes; anything far larger is
@@ -580,6 +587,28 @@ def set_curator_name(name: str | None, preferences_file: Path | None = None) -> 
             data.pop(_CURATOR, None)
         else:
             data[_CURATOR] = value
+
+    return _update(preferences_file, mutate)
+
+
+# --- the calibration band of the trace panel (#1958) --------------------------------------
+
+
+def calibration_band_shown(preferences_file: Path | None = None) -> bool:
+    """Return whether the trace panel shows the calibration band; on unless turned off.
+
+    A value that is not a boolean reads as the default, shown.
+    """
+    value = _read(_resolve(preferences_file)).get(_CALIBRATION_BAND)
+    return value if isinstance(value, bool) else True
+
+
+def set_calibration_band_shown(shown: bool, preferences_file: Path | None = None) -> Path:
+    """Store whether the trace panel shows the calibration band (the **Calibration band** box)."""
+    value = bool(shown)
+
+    def mutate(data: dict[str, Any]) -> None:
+        data[_CALIBRATION_BAND] = value
 
     return _update(preferences_file, mutate)
 

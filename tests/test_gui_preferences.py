@@ -256,6 +256,27 @@ def test_a_bad_curator_name_is_refused_and_nothing_is_written(prefs: Path, bad: 
     assert not prefs.exists()
 
 
+def test_the_calibration_band_shows_unless_turned_off(prefs: Path) -> None:
+    # #1958: unset is shown, a stored answer is read back, and nothing else is touched.
+    assert preferences.calibration_band_shown(prefs) is True
+    assert not prefs.exists()  # reading creates nothing
+    set_curator_name("Ana", prefs)
+    preferences.set_calibration_band_shown(False, prefs)
+    assert preferences.calibration_band_shown(prefs) is False
+    assert curator_name(prefs) == "Ana"
+    preferences.set_calibration_band_shown(True, prefs)
+    assert preferences.calibration_band_shown(prefs) is True
+
+
+@pytest.mark.parametrize("value", ["no", 0, None, [False]])
+def test_a_calibration_band_value_that_is_not_a_boolean_reads_as_shown(
+    prefs: Path, value: object
+) -> None:
+    prefs.parent.mkdir(parents=True)
+    prefs.write_text(json.dumps({"schema": 1, "calibration_band": value}), encoding="utf-8")
+    assert preferences.calibration_band_shown(prefs) is True
+
+
 def test_a_write_keeps_keys_this_version_does_not_know(prefs: Path) -> None:
     prefs.parent.mkdir(parents=True)
     prefs.write_text(json.dumps({"schema": 1, "from_a_newer_version": [1, 2]}), encoding="utf-8")
