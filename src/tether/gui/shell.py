@@ -1273,6 +1273,8 @@ class TetherShell:
         self._analysis_section.gate_efficiency(self.require)
         self._trace_dock.connect_efficiency(self._analysis_section.set_efficiency)
         self._analysis_section.connect_efficiency(self._trace_dock.set_efficiency)
+        # The calibration band's view option (#1958): as stored, and each click stored.
+        self._follow_calibration_band_preference()
         vbox.addWidget(self._read_only_banner)
         lock_actions = QtWidgets.QHBoxLayout()
         lock_actions.addWidget(self._recover_button)
@@ -9615,6 +9617,22 @@ class TetherShell:
         """Show or hide the trace panel's grid (``G``, #364): a view, it writes nothing."""
         shown = self._trace_dock.toggle_grid()
         self._status("Grid shown" if shown else "Grid hidden")
+
+    def _follow_calibration_band_preference(self) -> None:
+        """Show the calibration band as the preferences file says; store each click (#1958).
+
+        With no preferences file the band shows and nothing is stored. A failed write is a
+        status message (see `_remember`), and the band still follows the click.
+        """
+        if self._preferences_file is not None:
+            self._trace_dock.set_calibration_band_shown(
+                preferences.calibration_band_shown(self._preferences_file)
+            )
+        self._trace_dock.connect_calibration_band(
+            lambda shown: self._remember(
+                lambda: preferences.set_calibration_band_shown(shown, self._preferences_file)
+            )
+        )
 
     def _unavailable(self, feature: str, reason: str) -> None:
         """Report a deferred GUI command without claiming it changed project data."""

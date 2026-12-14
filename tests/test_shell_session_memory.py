@@ -424,6 +424,36 @@ def test_the_condition_dialog_writes_its_audit_entry_as_the_curator(launch, tmp_
 # --- nothing in the project file, and nothing without a preferences file --------------------
 
 
+def test_the_calibration_band_choice_is_kept_for_the_next_launch(launch, prefs) -> None:
+    # #1958: a click on the trace panel's Calibration band box is stored, and the next
+    # launch shows the band as it was left.
+    from tether.gui import preferences
+
+    shell = launch()
+    box = shell.trace_dock.calibration_band_checkbox
+    assert box.isChecked() and preferences.calibration_band_shown(prefs) is True
+    box.click()
+    assert preferences.calibration_band_shown(prefs) is False
+    shell.close()
+
+    again = launch()
+    assert not again.trace_dock.calibration_band_checkbox.isChecked()
+    assert not again.trace_dock.calibration_band_shown
+    again.trace_dock.calibration_band_checkbox.click()
+    assert preferences.calibration_band_shown(prefs) is True
+
+
+def test_a_shell_without_a_preferences_file_shows_the_band_and_stores_nothing(
+    launch, prefs
+) -> None:
+    shell = launch(None)
+    box = shell.trace_dock.calibration_band_checkbox
+    assert box.isChecked()
+    box.click()
+    assert not shell.trace_dock.calibration_band_shown
+    assert not prefs.exists()
+
+
 def test_nothing_is_written_into_the_project_file(launch, tmp_path) -> None:
     path = _store(tmp_path)
     before = _digest(path)

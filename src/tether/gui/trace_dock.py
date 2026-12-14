@@ -49,6 +49,15 @@ the project's photobleach pass stores it in ``/molecules.bleach_frames``
 ([`TraceView.bleach_frames`][tether.gui.trace_dock.TraceView]). The calibration window keeps its
 own mark, a band in the acceptor colour.
 
+**Calibration band** (#1958). The legend names the calibration window's band
+(**Calibration window**), and the **Calibration band** box above the plots hides and shows it
+([`TraceDock.set_calibration_band_shown`][]); the shell stores that choice in the preferences
+file. The band is hatched and has solid edges, so it differs from the analysis window's dashed
+lines and grey shade by more than colour. A calibration window that covers the whole trace
+draws no band, which would tint the whole plot and say nothing: the legend entry reads
+**Calibration window: whole trace** instead. The choice is a view: it writes nothing to the
+project.
+
 **Intensity display** (#364). A **Relative / Normalized / ND-Raw** switch above the plots chooses
 what the intensity panel draws ([`TraceView.intensity`][tether.gui.trace_dock.TraceView]):
 **ND-Raw**, the default, the trace's intensities in a.u. with their total; **Relative**, each
@@ -101,6 +110,7 @@ if TYPE_CHECKING:
 
 __all__ = [
     "ANALYSIS_WINDOW_TEXT",
+    "CALIBRATION_BAND_TEXT",
     "CALIBRATION_WINDOW_TEXT",
     "DEFAULT_CROSSCORR_MAX_LAG",
     "IDEALIZATION_HIDDEN_TEXT",
@@ -152,8 +162,17 @@ DEFAULT_CROSSCORR_MAX_LAG = 50
 #: The text that names each kind of window in the trace view (#928).
 ANALYSIS_WINDOW_TEXT = "Analysis window: the frames the analysis reads (dashed lines)"
 CALIBRATION_WINDOW_TEXT = (
-    "Calibration window: the frames whose bleach step is the gamma evidence (shaded band)"
+    "Calibration window: the frames whose bleach step is the gamma evidence "
+    "(hatched band with solid edges)"
 )
+#: The tooltip of the box that hides and shows the calibration band (#1958).
+CALIBRATION_BAND_TEXT = "Show the calibration window as a hatched band on the intensity plot"
+#: The legend's name for the calibration band, and for a window that covers the whole trace,
+#: which draws no band (#1958).
+_CALIBRATION_LEGEND = "Calibration window"
+_CALIBRATION_LEGEND_WHOLE = "Calibration window: whole trace"
+_CALIBRATION_HATCH_ALPHA = 110  # opacity of the band's hatch lines (0-255)
+_CALIBRATION_EDGE_ALPHA = 200  # opacity of the band's solid edges (0-255)
 #: The note on the FRET panel for a molecule with no valid correction while the corrected
 #: side is chosen (#362): it shows apparent E and says so, never a blank.
 NO_CORRECTION_TEXT = "No valid correction for this molecule: showing apparent E"
@@ -633,6 +652,17 @@ class TraceDock:
         self._intensity_combo.currentIndexChanged.connect(self._on_intensity_combo_changed)
         toggles.addWidget(mode_label)
         toggles.addWidget(self._intensity_combo)
+        # The calibration band's view option (#1958). Like the boxes above, it takes no
+        # keyboard focus, so Space stays a curation key; the shell stores the choice.
+        self._calibration_shown = True
+        self._calibration_callbacks: list[Callable[[bool], object]] = []
+        self._calibration_checkbox = QtWidgets.QCheckBox("Calibration band")
+        self._calibration_checkbox.setObjectName("trace-calibration-band")
+        self._calibration_checkbox.setChecked(True)
+        self._calibration_checkbox.setFocusPolicy(QtCore.Qt.FocusPolicy.NoFocus)
+        self._calibration_checkbox.setToolTip(CALIBRATION_BAND_TEXT)
+        self._calibration_checkbox.toggled.connect(self._on_calibration_checkbox_toggled)
+        toggles.addWidget(self._calibration_checkbox)
         toggles.addStretch(1)
         # The way back from a zoom or a pan (#1957). Like the boxes, neither control takes
         # keyboard focus, so Space and the arrow keys stay curation keys.
@@ -675,6 +705,23 @@ class TraceDock:
             legend_row.addWidget(entry)
             self._legend_entries[token] = entry
             self._legend_swatches[token] = swatch
+        # The calibration band's entry (#1958): a swatch drawn like the band, hatched between
+        # two solid edges, and its name, which says when the window is the whole trace.
+        calibration_entry = QtWidgets.QWidget()
+        calibration_entry.setObjectName("trace-legend-calibration")
+        calibration_row = QtWidgets.QHBoxLayout(calibration_entry)
+        calibration_row.setContentsMargins(0, 0, 0, 0)
+        calibration_row.setSpacing(4)
+        self._calibration_swatch = QtWidgets.QLabel()
+        self._calibration_swatch.setObjectName("trace-legend-calibration-swatch")
+        calibration_row.addWidget(self._calibration_swatch, 0, QtCore.Qt.AlignmentFlag.AlignVCenter)
+        self._calibration_label = QtWidgets.QLabel(_CALIBRATION_LEGEND)
+        self._calibration_label.setObjectName("trace-legend-calibration-label")
+        calibration_row.addWidget(self._calibration_label)
+        calibration_entry.setToolTip(CALIBRATION_WINDOW_TEXT)
+        calibration_entry.setVisible(False)  # until a trace with a calibration window shows
+        legend_row.addWidget(calibration_entry)
+        self._legend_entries["calibration"] = calibration_entry
         legend_row.addStretch(1)
         vbox.addWidget(self._legend)
 
@@ -777,8 +824,9 @@ class TraceDock:
             self._fret_plot.addItem(line, ignoreBounds=True)
             line.setVisible(False)
             line.setToolTip(ANALYSIS_WINDOW_TEXT)
-        # The calibration window (#928): a shaded band on the intensity panel, where the
-        # bleach steps are, so it never reads as the analysis window's dashed lines.
+        # The calibration window (#928): a band on the intensity panel, where the bleach
+        # steps are, so it never reads as the analysis window's dashed lines. It is hatched
+        # and has solid edges (#1958), so the two differ by more than colour.
         self._calibration_band = pg.LinearRegionItem(movable=False)
         self._calibration_band.setZValue(-10)
         self._calibration_band.setToolTip(CALIBRATION_WINDOW_TEXT)
@@ -868,9 +916,11 @@ class TraceDock:
         bound = pg.mkPen(active.trace("idealized"), width=1.0, style=self._dash_line())
         for line in self._window_lines:
             line.setPen(bound)
-        band = pg.mkColor(active.trace("acceptor"))
-        band.setAlpha(40)
-        self._calibration_band.setBrush(pg.mkBrush(band))
+        self._calibration_band.setBrush(self._calibration_brush(active))
+        edge = self._calibration_edge_pen(active)
+        for line in self._calibration_band.lines:
+            line.setPen(edge)
+        self._draw_calibration_swatch(active)
         shade = pg.mkBrush(theme.rgba(active.color("plot-axis"), _SHADE_ALPHA))
         for pair in self._outside_shades:
             for item in pair:
@@ -905,6 +955,35 @@ class TraceDock:
             pixmap = QtGui.QPixmap(_LEGEND_SWATCH_LENGTH, thickness)
             pixmap.fill(QtGui.QColor(active.trace(token)))
             swatch.setPixmap(pixmap)
+
+    def _calibration_brush(self, active: theme.Theme) -> Any:
+        """The calibration band's brush: diagonal hatch lines in the acceptor colour (#1958)."""
+        from pyqtgraph.Qt import QtCore, QtGui
+
+        colour = QtGui.QColor(*theme.rgba(active.trace("acceptor"), _CALIBRATION_HATCH_ALPHA))
+        return QtGui.QBrush(colour, QtCore.Qt.BrushStyle.BDiagPattern)
+
+    def _calibration_edge_pen(self, active: theme.Theme) -> Any:
+        """The calibration band's edges: solid lines, unlike the analysis window's dashes."""
+        colour = theme.rgba(active.trace("acceptor"), _CALIBRATION_EDGE_ALPHA)
+        return self._pg.mkPen(colour, width=1.5)
+
+    def _draw_calibration_swatch(self, active: theme.Theme) -> None:
+        """Draw the calibration entry's swatch as the band looks: hatched, with solid edges."""
+        from pyqtgraph.Qt import QtCore, QtGui
+
+        height = 3 * _LEGEND_SWATCH_THICKNESS
+        pixmap = QtGui.QPixmap(_LEGEND_SWATCH_LENGTH, height)
+        pixmap.fill(QtCore.Qt.GlobalColor.transparent)
+        painter = QtGui.QPainter(pixmap)
+        try:
+            painter.fillRect(pixmap.rect(), self._calibration_brush(active))
+            painter.setPen(self._calibration_edge_pen(active))
+            painter.drawLine(0, 0, 0, height - 1)
+            painter.drawLine(_LEGEND_SWATCH_LENGTH - 1, 0, _LEGEND_SWATCH_LENGTH - 1, height - 1)
+        finally:
+            painter.end()
+        self._calibration_swatch.setPixmap(pixmap)
 
     def _dash_line(self) -> Any:
         from pyqtgraph.Qt import QtCore
@@ -1172,8 +1251,27 @@ class TraceDock:
 
     @property
     def calibration_band(self) -> pg.LinearRegionItem:
-        """The intensity panel's calibration-window band (hidden with no window)."""
+        """The intensity panel's calibration-window band.
+
+        Hidden with no window, with a window that covers the whole trace, and while the
+        **Calibration band** box is off (#1958).
+        """
         return self._calibration_band
+
+    @property
+    def calibration_band_checkbox(self) -> QtWidgets.QCheckBox:
+        """The **Calibration band** box (#1958): off hides the band and its legend entry."""
+        return self._calibration_checkbox
+
+    @property
+    def calibration_band_shown(self) -> bool:
+        """Whether the calibration band is chosen to show (#1958); on by default."""
+        return self._calibration_shown
+
+    @property
+    def calibration_legend_text(self) -> str:
+        """The legend's name for the calibration window, as it reads now (#1958)."""
+        return self._calibration_label.text()
 
     @property
     def cursor_lines(self) -> tuple[pg.InfiniteLine, pg.InfiniteLine]:
@@ -1380,6 +1478,27 @@ class TraceDock:
         self._keep_zoom_checkbox.setChecked(self._keep_zoom)
         self._keep_zoom_checkbox.blockSignals(blocker)
 
+    def set_calibration_band_shown(self, shown: bool) -> None:
+        """Show (``True``) or hide the calibration band and its legend entry (#1958).
+
+        A call, not a click: the callbacks of [`connect_calibration_band`][] are not told,
+        so the shell can apply the stored choice without writing it back.
+        """
+        self._calibration_shown = bool(shown)
+        blocker = self._calibration_checkbox.blockSignals(True)
+        self._calibration_checkbox.setChecked(self._calibration_shown)
+        self._calibration_checkbox.blockSignals(blocker)
+        self._render_calibration(self._axis_step() if self._trace is not None else 1.0)
+
+    def connect_calibration_band(self, callback: Callable[[bool], object]) -> None:
+        """Call ``callback(shown)`` each time a click on **Calibration band** changes it."""
+        self._calibration_callbacks.append(callback)
+
+    def _on_calibration_checkbox_toggled(self, checked: bool) -> None:
+        self.set_calibration_band_shown(checked)
+        for callback in list(self._calibration_callbacks):
+            callback(self._calibration_shown)
+
     def set_grid(self, visible: bool) -> None:
         """Show or hide the grid of the intensity, FRET and cross-correlation plots (#364)."""
         self._grid = bool(visible)
@@ -1500,6 +1619,7 @@ class TraceDock:
             for shade in pair:
                 shade.setVisible(False)
         self._calibration_band.setVisible(False)
+        self._legend_entries["calibration"].setVisible(False)
         for curve in (self._donor_curve, self._acceptor_curve, self._total_curve, self._fret_curve):
             curve.setData([], [])
         self._idealization_curve.setData([], [])
@@ -1731,14 +1851,7 @@ class TraceDock:
         """
         window = self._window
         step = self._axis_step() if self._trace is not None else 1.0
-        calibration = self._calibration if self._trace is not None else None
-        if calibration is None:
-            self._calibration_band.setVisible(False)
-        else:
-            self._calibration_band.setRegion(
-                ((calibration[0] - 0.5) * step, (calibration[1] - 0.5) * step)
-            )
-            self._calibration_band.setVisible(True)
+        self._render_calibration(step)
         self._render_segments(step)
         if window is None or self._trace is None:
             for line in self._window_lines:
@@ -1747,6 +1860,31 @@ class TraceDock:
         for line, frame in zip(self._window_lines, window, strict=True):
             line.setPos((frame - 0.5) * step)
             line.setVisible(True)
+
+    def _render_calibration(self, step: float) -> None:
+        """Draw the calibration band and name it in the legend (#928, #1958).
+
+        No window, or the **Calibration band** box off, hides both. A window that covers the
+        whole trace draws no band, which would only tint the whole plot, and its legend entry
+        says so.
+        """
+        trace = self._trace
+        calibration = self._calibration if trace is not None else None
+        entry = self._legend_entries["calibration"]
+        if calibration is None or trace is None or not self._calibration_shown:
+            self._calibration_band.setVisible(False)
+            entry.setVisible(False)
+            return
+        whole = calibration == (0, trace.n_frames)
+        self._calibration_label.setText(_CALIBRATION_LEGEND_WHOLE if whole else _CALIBRATION_LEGEND)
+        entry.setVisible(True)
+        if whole:
+            self._calibration_band.setVisible(False)
+            return
+        self._calibration_band.setRegion(
+            ((calibration[0] - 0.5) * step, (calibration[1] - 0.5) * step)
+        )
+        self._calibration_band.setVisible(True)
 
     def _render_segments(self, step: float) -> None:
         """Shade the frames outside the window and mark the stored bleach frames (#364).
