@@ -124,13 +124,15 @@ def test_file_actions_carry_the_platform_standard_keys(shell, text, standard, fa
     assert len(shortcuts) == len(set(shortcuts))
 
 
-def test_documentation_has_the_platform_help_key(shell) -> None:
+def test_help_for_this_page_has_the_platform_help_key(shell) -> None:
     from pyqtgraph.Qt import QtGui
 
     std = QtGui.QKeySequence.keyBindings(QtGui.QKeySequence.StandardKey.HelpContents)
-    shortcuts = [s.toString() for s in _action(shell.help_menu, "&Documentation").shortcuts()]
+    shortcuts = [s.toString() for s in _action(shell.help_menu, "Help for this &page").shortcuts()]
     assert shortcuts[: len(std)] == [s.toString() for s in std]
     assert "F1" in shortcuts
+    # The key opens the guide of the page now (#1938); Documentation keeps no key.
+    assert _action(shell.help_menu, "&Documentation").shortcuts() == []
 
 
 def test_no_menu_shortcut_shadows_a_curation_or_reserved_key(shell) -> None:
@@ -230,12 +232,13 @@ def _press(qtbot, widget, action):
 
 
 def test_the_help_key_works_with_focus_in_the_molecule_list(shell, qtbot, opened) -> None:
-    from tether.gui import about
+    from tether.gui import help_links
 
     _activate(shell, qtbot)
     shell.molecule_list.setFocus()
-    _press(qtbot, shell.molecule_list, _action(shell.help_menu, "&Documentation"))
-    assert opened == [about.docs_url()]
+    _press(qtbot, shell.molecule_list, _action(shell.help_menu, "Help for this &page"))
+    # The molecule list is in the Browser dock, so F1 opens the Browser's guide (#1938).
+    assert opened == [help_links.DOCK_TOPICS["curate-browser"].url()]
 
 
 @pytest.mark.parametrize("surface", ["molecule_list", "movie_switcher"])
@@ -340,6 +343,7 @@ def test_quit_releases_the_lock_and_quits(shell, tmp_path, monkeypatch) -> None:
 def test_help_menu_lists_its_actions(shell) -> None:
     labels = [a.text() for a in shell.help_menu.actions() if not a.isSeparator()]
     assert labels == [
+        "Help for this &page",
         "&Documentation",
         "Keyboard &shortcuts…",
         "Open &log folder",

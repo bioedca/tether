@@ -65,6 +65,11 @@ was.
 panel shows the calibration window's band ([`calibration_band_shown`][]); unset, or a value
 that is not a boolean, reads as shown.
 
+**The first-use hints** (#1938). ``hints_shown`` (a list of section ids) holds the sections
+whose first-use hint has shown on this computer ([`hints_shown`][]), so each hint shows once.
+[`reset_hints`][] forgets the list, and every hint shows again. A value that is not a list of
+strings reads as empty.
+
 **A project's identity** is its resolved absolute path, case-folded on Windows
 ([`project_identity`][]). The ``.tether`` format has no identifier of its own, and the
 inode changes when a project is rewritten, so a path is the stable key that exists. A
@@ -106,16 +111,19 @@ __all__ = [
     "clear_layout",
     "curator_name",
     "effective_curator_name",
+    "hints_shown",
     "login_name",
     "movie_location",
     "preferences_path",
     "project_identity",
     "recent_projects",
+    "record_hint_shown",
     "record_layout",
     "record_movie_location",
     "record_resume",
     "remove_recent_project",
     "reopen_last_project",
+    "reset_hints",
     "resume_molecule",
     "set_calibration_band_shown",
     "set_curator_name",
@@ -157,6 +165,7 @@ _CURATOR = "curator_name"
 _REOPEN = "reopen_last_project"
 _MOVIES = "movie_locations"
 _CALIBRATION_BAND = "calibration_band"
+_HINTS = "hints_shown"
 _SHA256_HEX = frozenset("0123456789abcdef")
 
 # The file holds up to RESUME_LIMIT paths plus Qt's layout bytes; anything far larger is
@@ -609,6 +618,45 @@ def set_calibration_band_shown(shown: bool, preferences_file: Path | None = None
 
     def mutate(data: dict[str, Any]) -> None:
         data[_CALIBRATION_BAND] = value
+
+    return _update(preferences_file, mutate)
+
+
+# --- the first-use hint of each section (#1938) ----------------------------------------
+
+
+def hints_shown(preferences_file: Path | None = None) -> frozenset[str]:
+    """Return the ids of the sections whose first-use hint has shown on this computer.
+
+    A value that is not a list reads as empty, and an item that is not a string is skipped.
+    """
+    value = _read(_resolve(preferences_file)).get(_HINTS)
+    if not isinstance(value, list):
+        return frozenset()
+    return frozenset(item for item in value if isinstance(item, str))
+
+
+def record_hint_shown(section_id: str, preferences_file: Path | None = None) -> Path:
+    """Add ``section_id`` to the sections whose first-use hint has shown."""
+    section = str(section_id)
+
+    def mutate(data: dict[str, Any]) -> None:
+        current = data.get(_HINTS)
+        kept = (
+            [item for item in current if isinstance(item, str)] if isinstance(current, list) else []
+        )
+        if section not in kept:
+            kept.append(section)
+        data[_HINTS] = sorted(kept)
+
+    return _update(preferences_file, mutate)
+
+
+def reset_hints(preferences_file: Path | None = None) -> Path:
+    """Forget which first-use hints have shown, so each one shows again."""
+
+    def mutate(data: dict[str, Any]) -> None:
+        data.pop(_HINTS, None)
 
     return _update(preferences_file, mutate)
 

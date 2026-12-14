@@ -1,0 +1,592 @@
+# SPDX-FileCopyrightText: 2026 The Tether Authors <bioedca@u.northwestern.edu>
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""The help of each page, dock and dialog, and the first-use hints (#1938).
+
+Three parts:
+
+* the **docs guard**: each topic of ``tether.gui.help_links`` names a guide that the site builds
+  (a page in the ``mkdocs.yml`` nav) and an anchor that the built page has. The anchors are
+  read with the model of ``tests/test_docs_links.py``, which that module checks against a real
+  Python-Markdown render, so a heading that a guide rewrite (#603, #605, #1854) renames fails
+  here;
+* the **coverage guard**: every dialog that a module of ``tether.gui`` builds has a title that
+  the dialog table matches, every dock the shell builds has a dock topic, and every section the
+  shell shows has a section topic;
+* the controls in a headless shell: the **?** of each section, dock and dialog, F1, the hint of
+  each section, and that nothing is opened before a help control is used.
+"""
+
+from __future__ import annotations
+
+import ast
+import importlib
+import importlib.util
+import json
+import re
+from pathlib import Path
+
+import pytest
+
+from test_docs_links import _anchors
+
+_REPO = Path(__file__).resolve().parents[1]
+_GUI = _REPO / "src" / "tether" / "gui"
+
+pytest.importorskip("h5py")
+
+_HAS_QT = all(importlib.util.find_spec(m) is not None for m in ("pyqtgraph", "PySide6"))
+pytestmark = [
+    pytest.mark.gui,
+    pytest.mark.skipif(not _HAS_QT, reason="pyqtgraph/PySide6 not installed"),
+]
+
+
+# --- the docs guard ---------------------------------------------------------------------
+
+
+def _nav_sources() -> set[str]:
+    text = (_REPO / "mkdocs.yml").read_text(encoding="utf-8")
+    nav = text[text.index("\nnav:") :]
+    return {f"docs/{m}" for m in re.findall(r":\s*([\w./-]+\.md)\s*$", nav, re.MULTILINE)}
+
+
+def _topic_problems(topics) -> list[str]:
+    """What is wrong with each topic: a guide not built, or an anchor the guide lacks."""
+    built = _nav_sources()
+    problems = []
+    for topic in topics:
+        path = _REPO / topic.guide
+        if topic.guide not in built or not path.is_file():
+            problems.append(f"{topic.key}: {topic.guide} is not a page of the built site")
+        elif topic.anchor not in _anchors(path):
+            problems.append(f"{topic.key}: {topic.guide} has no anchor #{topic.anchor}")
+    return problems
+
+
+def test_every_mapped_anchor_exists_in_the_built_guides() -> None:
+    from tether.gui import help_links
+
+    assert _topic_problems(help_links.all_topics()) == []
+
+
+def test_the_guard_fails_on_a_missing_anchor_or_page() -> None:
+    from tether.gui.help_links import HelpTopic
+
+    renamed = HelpTopic("dock:x", "the X dock", "docs/how-to/import-movies.md", "1-add-movies")
+    missing = HelpTopic("dock:y", "the Y dock", "docs/how-to/no-such-guide.md", "next")
+    assert _topic_problems([renamed, missing]) == [
+        "dock:x: docs/how-to/import-movies.md has no anchor #1-add-movies",
+        "dock:y: docs/how-to/no-such-guide.md is not a page of the built site",
+    ]
+
+
+def test_topic_keys_are_unique_and_urls_follow_the_running_version() -> None:
+    from tether.gui import help_links
+
+    keys = [topic.key for topic in help_links.all_topics()]
+    assert len(keys) == len(set(keys))
+    topic = help_links.DOCK_TOPICS["prepare-import"]
+    assert topic.url("1.2.3") == (
+        "https://bioedca.github.io/tether/1.2/how-to/import-movies/#1-add-the-movies"
+    )
+    assert topic.url("0.0.1.dev50").startswith("https://bioedca.github.io/tether/latest/")
+    assert topic.accessible_name == "Help for the Import dock"
+
+
+# --- the coverage guard -----------------------------------------------------------------
+
+
+def _dialog_titles() -> list[tuple[str, str]]:
+    """``(module, title)`` for each window title set on a ``QtWidgets.QDialog`` in tether.gui.
+
+    A title built from text is read with each ``{...}`` as ``x``; ``TABLE[key]`` stands for every
+    value of the module's ``TABLE``. A title of any other form fails, so a new form is seen.
+    """
+    found: list[tuple[str, str]] = []
+    for path in sorted(_GUI.glob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        dialogs: set[str] = set()
+        for node in ast.walk(tree):
+            if (
+                isinstance(node, ast.Assign)
+                and isinstance(node.value, ast.Call)
+                and ast.unparse(node.value.func) == "QtWidgets.QDialog"
+            ):
+                dialogs.update(ast.unparse(target) for target in node.targets)
+        for node in ast.walk(tree):
+            if not (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and node.func.attr == "setWindowTitle"
+                and ast.unparse(node.func.value) in dialogs
+            ):
+                continue
+            arg = node.args[0]
+            if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
+                found.append((path.stem, arg.value))
+            elif isinstance(arg, ast.JoinedStr):
+                text = "".join(v.value if isinstance(v, ast.Constant) else "x" for v in arg.values)
+                found.append((path.stem, text))
+            elif isinstance(arg, ast.Subscript) and isinstance(arg.value, ast.Name):
+                module = importlib.import_module(f"tether.gui.{path.stem}")
+                table = getattr(module, arg.value.id)
+                found.extend((path.stem, value) for value in table.values())
+            else:
+                pytest.fail(f"{path.name}: a dialog title of a form this guard cannot read")
+    return found
+
+
+def test_every_dialog_of_the_gui_has_a_guide() -> None:
+    from tether.gui import help_links
+
+    titles = _dialog_titles()
+    # Every module that builds a dialog is read, so a new one cannot slip past.
+    assert {module for module, _ in titles} >= {
+        "about",
+        "category_editor",
+        "conditions",
+        "corrections",
+        "deeplasi_wizard_ui",
+        "exports",
+        "generation_reconcile",
+        "idealize_project",
+        "keymap_editor",
+        "reconcile",
+        "seed_dialog",
+        "shell",
+        "split_curation",
+        "threshold_reject",
+    }
+    unmatched = [(m, t) for m, t in titles if help_links.dialog_topic(t) is None]
+    assert unmatched == []
+
+
+def test_every_dock_the_shell_attaches_has_a_guide() -> None:
+    from tether.gui import help_links
+
+    source = (_GUI / "shell.py").read_text(encoding="utf-8")
+    sections = {"CURATE_SECTION": "curate", "PREPARE_SECTION": "prepare"}
+    lazy = re.findall(r"_attach_section_dock\(\s*(\w+),\s*\"([^\"]+)\"", source)
+    assert len(lazy) >= 4
+    for constant, title in lazy:
+        name = f"{sections[constant]}-{title.lower().replace(' ', '-')}"
+        assert name in help_links.DOCK_TOPICS, name
+
+
+def test_every_shown_section_has_a_guide_and_a_hint(shell) -> None:
+    from tether.gui import help_links
+
+    for section_id in shell.sections.visible_ids:
+        assert section_id in help_links.SECTION_TOPICS
+        hint = help_links.SECTION_HINTS[section_id]
+        assert len(hint.actions) == 3
+        assert all(action in hint.text for action in hint.actions)
+
+
+# --- the controls in the shell ----------------------------------------------------------
+
+
+@pytest.fixture
+def shell(qapp, qtbot):
+    from tether.gui.shell import TetherShell
+
+    s = TetherShell()
+    qtbot.addWidget(s.window)
+    yield s
+    s.close()
+
+
+@pytest.fixture
+def opened(monkeypatch):
+    """Every URL the shell would open, instead of opening it; and a guard on Qt's opener."""
+    from pyqtgraph.Qt import QtGui
+
+    from tether.gui import about
+
+    urls: list[str] = []
+    monkeypatch.setattr(about, "open_external", lambda url: urls.append(url) or True)
+    monkeypatch.setattr(
+        QtGui.QDesktopServices, "openUrl", lambda url: urls.append(f"Qt:{url.toString()}")
+    )
+    return urls
+
+
+def test_each_section_shows_its_own_help_control(shell, opened) -> None:
+    from tether.gui import help_links
+
+    for section_id in shell.sections.visible_ids:
+        shell.set_section(section_id)
+        topic = help_links.SECTION_TOPICS[section_id]
+        button = shell.section_help_button(section_id)
+        assert button is not None
+        assert button.accessibleName() == topic.accessible_name
+        assert button.text() == "?"
+        for other in shell.sections.visible_ids:
+            action = shell._section_help[other]
+            assert action.isVisible() is (other == section_id)
+        opened.clear()
+        button.click()
+        assert opened == [topic.url()]
+
+
+def test_each_dock_has_a_help_control_in_its_title_bar(shell, opened) -> None:
+    from pyqtgraph.Qt import QtWidgets
+
+    from tether.gui import help_links
+
+    docks = shell.window.findChildren(QtWidgets.QDockWidget)
+    names = {dock.objectName() for dock in docks}
+    assert {"prepare-import", "curate-browser", "messages"} <= names
+    for dock in docks:
+        topic = help_links.DOCK_TOPICS[dock.objectName()]
+        bar = dock.titleBarWidget()
+        assert bar is not None, dock.objectName()
+        assert bar.help.accessibleName() == topic.accessible_name
+        assert bar.title.text() == dock.windowTitle()
+        opened.clear()
+        bar.help.click()
+        assert opened == [topic.url()]
+
+
+def test_the_dock_title_bar_follows_the_features_and_the_title(shell, qtbot) -> None:
+    from pyqtgraph.Qt import QtWidgets
+
+    shell.show()
+    qtbot.waitExposed(shell.window)
+    dock = shell.browser_dock
+    bar = dock.titleBarWidget()
+    assert bar.close_button.accessibleName() == "Close the Browser dock"
+    assert bar.float_button.accessibleName() == "Float the Browser dock"
+    feature = QtWidgets.QDockWidget.DockWidgetFeature
+    dock.setFeatures(feature.DockWidgetMovable)
+    assert bar.close_button.isHidden() and bar.float_button.isHidden()
+    dock.setFeatures(feature.DockWidgetMovable | feature.DockWidgetClosable)
+    assert not bar.close_button.isHidden()
+    dock.setWindowTitle("Molecules")
+    assert bar.title.text() == "Molecules"
+    assert bar.close_button.accessibleName() == "Close the Molecules dock"
+    bar.close_button.click()
+    assert dock.isHidden()
+
+
+def test_the_float_button_floats_and_docks_again(shell, qtbot) -> None:
+    shell.show()
+    qtbot.waitExposed(shell.window)
+    dock = shell.browser_dock
+    bar = dock.titleBarWidget()
+    bar.float_button.click()
+    assert dock.isFloating()
+    bar.float_button.click()
+    assert not dock.isFloating()
+
+
+def _box_help(dialog):
+    from pyqtgraph.Qt import QtWidgets
+
+    from tether.gui.help_links import HELP_PROPERTY
+
+    return [
+        b
+        for b in dialog.findChildren(QtWidgets.QToolButton)
+        if b.property(HELP_PROPERTY) and b.text() == "?"
+    ]
+
+
+def _f1(dialog):
+    from pyqtgraph.Qt import QtCore, QtGui
+
+    shortcuts = [
+        s
+        for s in dialog.findChildren(QtGui.QShortcut)
+        if s.key() == QtGui.QKeySequence(QtCore.Qt.Key.Key_F1)
+    ]
+    assert len(shortcuts) == 1
+    assert shortcuts[0].context() == QtCore.Qt.ShortcutContext.WindowShortcut
+    return shortcuts[0]
+
+
+@pytest.mark.parametrize(
+    ("open_dialog", "key"),
+    [
+        (lambda shell: shell.show_cheatsheet().dialog, "dialog:shortcuts"),
+        (lambda shell: shell.show_keymap_editor().dialog, "dialog:keymap-editor"),
+    ],
+    ids=["cheat-sheet", "keymap-editor"],
+)
+def test_a_shell_dialog_gets_its_help_when_it_shows(shell, qtbot, opened, open_dialog, key):
+    from pyqtgraph.Qt import QtWidgets
+
+    from tether.gui import help_links
+
+    dialog = open_dialog(shell)
+    qtbot.waitExposed(dialog)
+    topic = next(t for t in help_links.all_topics() if t.key == key)
+    [button] = _box_help(dialog)
+    assert button.accessibleName() == topic.accessible_name
+    box = dialog.findChild(QtWidgets.QDialogButtonBox)
+    if box is not None:
+        assert box.buttonRole(button) == QtWidgets.QDialogButtonBox.ButtonRole.HelpRole
+    assert opened == []
+    button.click()
+    _f1(dialog).activated.emit()
+    assert opened == [topic.url(), topic.url()]
+    dialog.close()
+
+
+def test_the_about_box_gets_its_help(shell, qtbot, opened) -> None:
+    from tether.gui import help_links
+
+    about = shell.show_about()
+    dialog = about.dialog
+    qtbot.waitExposed(dialog)
+    [button] = _box_help(dialog)
+    assert button.accessibleName() == help_links.dialog_topic("About Tether").accessible_name
+    dialog.close()
+
+
+def test_a_dialog_without_a_button_box_and_a_nested_dialog_get_help(shell, qtbot, opened):
+    from pyqtgraph.Qt import QtWidgets
+
+    from tether.gui import help_links
+
+    outer = QtWidgets.QDialog(shell.window)
+    outer.setWindowTitle("Reconcile trace generations")
+    layout = QtWidgets.QVBoxLayout(outer)
+    layout.addWidget(QtWidgets.QLabel("rows"))
+    outer.show()
+    qtbot.waitExposed(outer)
+    [button] = _box_help(outer)
+    button.click()
+    assert opened == [help_links.dialog_topic("Reconcile trace generations").url()]
+
+    inner = QtWidgets.QDialog(outer)
+    inner.setWindowTitle("Name this condition")
+    QtWidgets.QVBoxLayout(inner).addWidget(
+        QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.StandardButton.Ok)
+    )
+    inner.show()
+    qtbot.waitExposed(inner)
+    assert len(_box_help(inner)) == 1
+    # Shown again, a dialog keeps one help control.
+    inner.hide()
+    inner.show()
+    assert len(_box_help(inner)) == 1
+    inner.close()
+    outer.close()
+
+
+def test_a_message_box_and_an_unknown_dialog_get_no_help(shell, qtbot) -> None:
+    from pyqtgraph.Qt import QtWidgets
+
+    box = QtWidgets.QMessageBox(shell.window)
+    box.setWindowTitle("Categories")
+    box.show()
+    qtbot.waitExposed(box)
+    assert _box_help(box) == []
+    box.close()
+    other = QtWidgets.QDialog(shell.window)
+    other.setWindowTitle("A dialog the table does not name")
+    QtWidgets.QVBoxLayout(other)
+    other.show()
+    qtbot.waitExposed(other)
+    assert _box_help(other) == []
+    other.close()
+
+
+def test_the_help_button_is_never_the_default_button(shell, qtbot, opened) -> None:
+    from pyqtgraph.Qt import QtCore, QtWidgets
+
+    dialog = QtWidgets.QDialog(shell.window)
+    dialog.setWindowTitle("Assign category")
+    column = QtWidgets.QVBoxLayout(dialog)
+    field = QtWidgets.QLineEdit()
+    column.addWidget(field)
+    buttons = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.StandardButton.Ok)
+    buttons.accepted.connect(dialog.accept)
+    column.addWidget(buttons)
+    dialog.show()
+    qtbot.waitExposed(dialog)
+    assert len(_box_help(dialog)) == 1
+    field.setFocus()
+    qtbot.keyClick(field, QtCore.Qt.Key.Key_Return)
+    assert dialog.result() == QtWidgets.QDialog.DialogCode.Accepted
+    assert opened == []
+
+
+def test_f1_opens_the_focused_dock_or_else_the_section(shell, qtbot, opened) -> None:
+    from pyqtgraph.Qt import QtWidgets
+
+    from tether.gui import help_links
+
+    shell.show()
+    qtbot.waitExposed(shell.window)
+    shell.set_section("prepare")
+    page = shell.window.centralWidget().currentWidget()
+    page.findChild(QtWidgets.QPushButton).setFocus()
+    assert shell.page_help_topic() == help_links.SECTION_TOPICS["prepare"]
+    shell.section_docks("prepare")[0].widget().findChild(QtWidgets.QPushButton).setFocus()
+    assert shell.page_help_topic() == help_links.DOCK_TOPICS["prepare-import"]
+    assert shell.open_page_help() is True
+    assert opened == [help_links.DOCK_TOPICS["prepare-import"].url()]
+
+
+def test_no_request_is_made_until_a_help_control_is_used(shell, qtbot, opened) -> None:
+    shell.show()
+    qtbot.waitExposed(shell.window)
+    for section_id in shell.sections.visible_ids:
+        shell.set_section(section_id)
+    cheatsheet = shell.show_cheatsheet().dialog
+    qtbot.waitExposed(cheatsheet)
+    cheatsheet.close()
+    assert opened == []
+    # The module opens nothing itself and reads no network: the shell's open_help does it.
+    source = (_GUI / "help_links.py").read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    imported = {
+        alias.name.split(".")[0]
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Import | ast.ImportFrom)
+        for alias in node.names
+    } | {node.module for node in ast.walk(tree) if isinstance(node, ast.ImportFrom) and node.module}
+    assert not imported & {"urllib", "http", "socket", "requests", "QtNetwork"}
+    assert "QDesktopServices" not in source and "open_external" not in source
+
+
+# --- the first-use hints ----------------------------------------------------------------
+
+
+@pytest.fixture
+def hinted(qapp, qtbot, tmp_path):
+    """Build shells that show the first-use hints, all over one preferences file."""
+    from tether.gui.shell import TetherShell
+
+    prefs = tmp_path / "preferences.json"
+    shells = []
+
+    def make(**kwargs):
+        s = TetherShell(preferences_file=prefs, first_use_hints=True, **kwargs)
+        qtbot.addWidget(s.window)
+        shells.append(s)
+        return s
+
+    make.prefs = prefs
+    yield make
+    for s in shells:
+        s.close()
+
+
+def _shown(shell, qtbot):
+    shell.show()
+    qtbot.waitExposed(shell.window)
+
+
+def test_each_hint_shows_once_on_this_computer(hinted, qtbot) -> None:
+    from pyqtgraph.Qt import QtWidgets
+
+    from tether.gui import help_links, preferences
+
+    first = hinted()
+    assert first.hint_card is None  # Nothing shows before the window does.
+    _shown(first, qtbot)
+    card = first.hint_card
+    assert card is not None
+    assert card.accessibleName() == "First-use hint: Curate and correct"
+    for action in help_links.SECTION_HINTS["curate"].actions:
+        assert any(action in label.text() for label in card.findChildren(QtWidgets.QLabel))
+    assert preferences.hints_shown(hinted.prefs) == {"curate"}
+    first.set_section("prepare")
+    assert first.hint_card.accessibleName() == "First-use hint: Prepare"
+    first.set_section("curate")
+    assert first.hint_card is None
+    first.close()
+
+    again = hinted()
+    _shown(again, qtbot)
+    assert again.hint_card is None
+    again.set_section("prepare")
+    assert again.hint_card is None
+    again.set_section("analyze")
+    assert again.hint_card is not None
+    assert preferences.hints_shown(hinted.prefs) == {"analyze", "curate", "prepare"}
+
+
+def test_dont_show_again_hides_the_hint(hinted, qtbot) -> None:
+    from pyqtgraph.Qt import QtWidgets
+
+    shell = hinted()
+    _shown(shell, qtbot)
+    card = shell.hint_card
+    [button] = card.findChildren(QtWidgets.QPushButton)
+    assert button.text() == "Don't show again"
+    assert button.accessibleName() == "Don't show the Curate and correct hint again"
+    button.click()
+    assert shell.hint_card is None
+
+
+def test_the_hint_sits_over_the_top_right_of_the_page(hinted, qtbot) -> None:
+    shell = hinted()
+    _shown(shell, qtbot)
+    card = shell.hint_card
+    central = shell.window.centralWidget()
+    right = central.mapTo(shell.window, central.rect().topRight()).x()
+    assert card.geometry().right() <= right
+    assert card.width() <= 380
+    shell.window.resize(shell.window.width() + 100, shell.window.height())
+    qtbot.waitUntil(
+        lambda: (
+            card.geometry().right() <= central.mapTo(shell.window, central.rect().topRight()).x()
+        )
+    )
+
+
+def test_show_hints_again_brings_every_hint_back(hinted, qtbot) -> None:
+    from tether.gui import preferences
+
+    shell = hinted()
+    _shown(shell, qtbot)
+    shell.set_section("prepare")
+    shell.set_section("curate")
+    assert shell.hint_card is None
+    assert shell.show_hints_again() is True
+    assert shell.hint_card is not None
+    assert preferences.hints_shown(hinted.prefs) == {"curate"}
+
+
+def test_a_shell_without_hints_shows_none_and_writes_none(qapp, qtbot, tmp_path) -> None:
+    from tether.gui.shell import TetherShell
+
+    prefs = tmp_path / "preferences.json"
+    shell = TetherShell(preferences_file=prefs)
+    qtbot.addWidget(shell.window)
+    try:
+        _shown(shell, qtbot)
+        shell.set_section("prepare")
+        assert shell.hint_card is None
+        assert not prefs.exists() or "hints_shown" not in json.loads(prefs.read_text("utf-8"))
+    finally:
+        shell.close()
+    bare = TetherShell(first_use_hints=True)
+    qtbot.addWidget(bare.window)
+    try:
+        _shown(bare, qtbot)
+        assert bare.hint_card is None
+        assert bare.show_hints_again() is False
+    finally:
+        bare.close()
+
+
+def test_the_hints_preference_reads_a_bad_value_as_empty(tmp_path) -> None:
+    from tether.gui import preferences
+
+    prefs = tmp_path / "preferences.json"
+    assert preferences.hints_shown(prefs) == frozenset()
+    prefs.write_text(json.dumps({"schema": 1, "hints_shown": "curate"}), encoding="utf-8")
+    assert preferences.hints_shown(prefs) == frozenset()
+    prefs.write_text(json.dumps({"schema": 1, "hints_shown": ["curate", 3]}), encoding="utf-8")
+    assert preferences.hints_shown(prefs) == {"curate"}
+    preferences.record_hint_shown("prepare", prefs)
+    preferences.record_hint_shown("prepare", prefs)
+    assert json.loads(prefs.read_text("utf-8"))["hints_shown"] == ["curate", "prepare"]
+    preferences.reset_hints(prefs)
+    assert "hints_shown" not in json.loads(prefs.read_text("utf-8"))
+    assert preferences.hints_shown(prefs) == frozenset()
