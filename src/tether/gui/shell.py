@@ -2580,7 +2580,7 @@ class TetherShell:
         transactional re-key and the human-confirmed merge.
         """
         self._conditions_menu = menu
-        self._act_validate_conditions = menu.addAction("Validate &conditions…")
+        self._act_validate_conditions = menu.addAction("&Conditions…")
         self._act_validate_conditions.triggered.connect(self._validate_conditions_dialog)
 
     def _populate_corrections_menu(self, menu: Any) -> None:
@@ -10231,7 +10231,7 @@ def launch() -> None:  # pragma: no cover - interactive smoke entry point
     # A tiny on-disk demo project so the &Conditions menu opens a populated dialog for
     # the live smoke: two acquisitions of one condition (T-box) across two files + a
     # near-miss (Tbox), left unsynced so the rows show as «dangling» until the curator
-    # clicks "Confirm provisional (materialize)" or corrects one via "Correct…".
+    # clicks "Use the names from the file names" or names one via "Name this condition…".
     import tempfile
     from pathlib import Path
 
