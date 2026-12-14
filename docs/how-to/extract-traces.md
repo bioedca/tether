@@ -214,7 +214,11 @@ each stage first. Open it with **View → Section → Prepare**, or press Ctrl+1
 4. Click **Preview**. **Preview** and **Extract…** stay at the foot of the page, however far
    you scroll. Before a preview, every stage of the stage table is `not run yet`. The preview
    gives the outcome of each stage: `ok`, `over-gate`, `skipped` or `failed`. A failed stage
-   gives its reason, and the stages after it are `not run`. Nothing is written.
+   gives its reason, and the stages after it are `not run`. Nothing is written. While the
+   preview runs, a busy mark and **Cancel** show beside the buttons. **Preview** and
+   **Extract…** stay disabled until the preview ends, so a second click starts nothing.
+   **Cancel** frees the page at once. The status bar then says `Preview cancelled`, and
+   nothing of that preview is shown.
 5. Look at the movie viewer. **Detected spots** shows the spots of each half (donor green,
    acceptor red). **Control-point residuals** shows the control points in the acceptor half.
    Green is where the fit puts each donor control point. Red is the acceptor spot of its pair.
@@ -224,6 +228,44 @@ each stage first. Open it with **View → Section → Prepare**, or press Ctrl+1
    exists. The page then shows the molecule count and the result of the donor-side check. It
    is a warning with the evidence and the remedy when the halves look swapped, and a note
    otherwise. The check never changes the data. Click **Open the new project** to open it.
+
+### Read the preview result
+
+The **Preview result** panel under the stage table says what the preview found. Each count
+has one line on what it means:
+
+- **Donor spots**: `The spots that detection found in the donor half.`
+- **Acceptor spots**: `The spots that detection found in the acceptor half.`
+- **Control-point pairs**: `Donor and acceptor spots matched to each other, to fit the
+  channel map.` A map file or a `.tmap` shows `not used` instead, with `An imported map
+  needs no pairs: nothing is fitted.`
+- **Molecules**, twice. The first line is the colocalization rule in use, marked `(in use)`.
+  It ends with `Extract… keeps these molecules.` The second is the count of the other rule,
+  marked `(not in use)`. It ends with `Choose this rule in colocalization to keep these
+  molecules instead.` Each line also says what its rule keeps:
+    - `partner-in-both`: `A donor spot is a molecule only when an acceptor spot is found
+      where the map puts it.`
+    - `donor-anchored`: `Every donor spot in the frame is a molecule, with an acceptor spot
+      found or not.`
+
+When the residual of the fit is over `rms_gate`, the `register` stage is `over-gate`. A note
+under the panel then gives the residual and the gate, and says what that means: `The two
+halves may not line up, so an acceptor may be read beside its spot.` Tether decides nothing
+for you. The note says `Choose one: use a channel map file or a Deep-LASI .tmap in
+Registration, or continue with Extract….`
+
+1. To use a channel map, click **Use a channel map file**. **Registration** becomes
+   **Channel map file (.npz)**. Choose the file in **Map file**, or choose **Deep-LASI .tmap**
+   in **Registration** instead. Then click **Preview** again.
+2. To continue, click **Extract…**. The note says what follows: `Extract… keeps every
+   molecule and tags each one low-confidence-registration. Nothing later in Tether removes a
+   tagged molecule.` See
+   [Registration was flagged low-confidence](../troubleshooting.md#registration-was-flagged-low-confidence).
+
+Click a spot in the movie viewer to read it. The line under the panel gives the channel of
+the nearest detected spot and its position in the frame, in pixels. It also gives the value
+of its pixel in the frame on show. A click farther than `disk_radius` from every spot gives
+`No detected spot within 3 px of the click.` with the `disk_radius` of the form.
 
 ### Check the apertures before the run
 
