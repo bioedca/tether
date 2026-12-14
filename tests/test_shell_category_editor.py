@@ -410,3 +410,134 @@ def test_the_editor_stays_on_its_condition_when_the_selection_moves(
     assert _names(project.path, cid_b) == ("loose", "bound", "late")
     assert _names(project.path, cid_a) == tuple(NAMES_A)
     assert editor.names == ("loose", "bound", "late")
+
+
+# --- Enter in a text field stays in the field (#1963) -------------------------------
+
+
+def _show(qtbot, dialog):
+    """Show ``dialog`` without its modal loop, so it picks its default button as a user sees it."""
+    qtbot.addWidget(dialog)
+    dialog.show()
+    qtbot.waitExposed(dialog)
+
+
+def _enter(qtbot, dialog, field, text: str) -> list[str]:
+    """Type ``text`` in ``field`` and press Enter; return what the dialog's buttons did."""
+    from pyqtgraph.Qt import QtCore, QtWidgets
+
+    pressed: list[str] = []
+    for button in dialog.findChildren(QtWidgets.QAbstractButton):
+        button.clicked.connect(lambda _checked=False, b=button: pressed.append(b.text()))
+    dialog.finished.connect(lambda result: pressed.append(f"finished {result}"))
+    field.setFocus()
+    field.clear()
+    qtbot.keyClicks(field, text)
+    qtbot.keyClick(field, QtCore.Qt.Key.Key_Return)
+    return pressed
+
+
+def test_enter_in_the_name_field_adds_the_category_and_keeps_the_dialog(
+    shell, qtbot, tmp_path, monkeypatch
+) -> None:
+    project, _keys, (cid, _) = _loaded(shell, tmp_path)
+    editor, _ = _editor(shell, monkeypatch)
+    _show(qtbot, editor.dialog)
+
+    pressed = _enter(qtbot, editor.dialog, editor.name_field, "docked")
+
+    assert pressed == []
+    assert editor.dialog.isVisible()
+    assert _names(project.path, cid) == (*NAMES_A, "docked")
+    assert editor.name_field.text() == ""
+    assert editor.dialog.focusWidget() is editor.name_field
+
+    # The next name goes to the field too, and is added the same way.
+    _enter(qtbot, editor.dialog, editor.name_field, "open")
+    assert _names(project.path, cid) == (*NAMES_A, "docked", "open")
+    assert editor.dialog.isVisible()
+
+    # A name already in the list is refused and the window says why; it still stays open.
+    assert _enter(qtbot, editor.dialog, editor.name_field, "a4") == []
+    assert "already present" in editor.message
+    assert _names(project.path, cid) == (*NAMES_A, "docked", "open")
+    assert editor.dialog.isVisible()
+
+
+def _host(widget):
+    """A dialog with a default **Close**, as the Conditions dialog hosts the tag row."""
+    from pyqtgraph.Qt import QtWidgets
+
+    dialog = QtWidgets.QDialog()
+    layout = QtWidgets.QVBoxLayout(dialog)
+    layout.addWidget(widget)
+    box = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.StandardButton.Close)
+    box.rejected.connect(dialog.reject)
+    layout.addWidget(box)
+    return dialog
+
+
+def _categories(tmp_path):
+    from tether.gui.category_editor import CategoryEdit, CategoryEditor
+
+    added: list[str] = []
+
+    def add(name: str) -> CategoryEdit:
+        added.append(name)
+        return CategoryEdit(True, ("a1", *added), f"“{name}” added.")
+
+    def unused(*_args: object) -> CategoryEdit:
+        raise AssertionError("only Add is expected")
+
+    editor = CategoryEditor(
+        "A", ["a1"], usage=lambda _n: 0, add=add, rename=unused, remove=unused, move=unused
+    )
+    return editor, editor.dialog, editor.name_field, lambda: added
+
+
+def _tags(tmp_path):
+    from tether.gui.tags import TagPanel
+
+    panel = TagPanel()
+    added: list[str] = []
+    panel.connect_add(added.append)
+    panel.show_tags(())
+    return panel, _host(panel.widget), panel.field, lambda: added
+
+
+def _reject_reasons(tmp_path):
+    from tether.gui.reject_reason import RejectReasonPanel
+
+    panel = RejectReasonPanel()
+    applied: list[str] = []
+    panel.connect_apply(lambda reason, note: applied.append(note))
+    panel.show_reason("unspecified")
+    panel.reason_box.setCurrentIndex(panel.choices.index("other"))
+    return panel, _host(panel.widget), panel.note_field, lambda: applied
+
+
+def _conditions(tmp_path):
+    from tether.gui.conditions import ConditionValidationDialog
+    from tether.services.curation import condition_tags
+
+    project, _keys, (cid, _) = _store(tmp_path)
+    dialog = ConditionValidationDialog(project)
+    dialog.select_condition(cid)
+    return dialog, dialog.dialog, dialog.tags.field, lambda: list(condition_tags(project.path)[cid])
+
+
+@pytest.mark.parametrize(
+    "build", [_categories, _tags, _reject_reasons, _conditions], ids=lambda b: b.__name__[1:]
+)
+def test_enter_in_an_editors_text_field_presses_no_button(qapp, qtbot, tmp_path, build) -> None:
+    # ``owner`` keeps the editor object, and so its slots, alive for the test's length.
+    owner, dialog, field, written = build(tmp_path)
+    _show(qtbot, dialog)
+    assert field.isEnabled()
+
+    pressed = _enter(qtbot, dialog, field, "pilot")
+
+    assert pressed == []
+    assert dialog.isVisible()
+    assert written() == ["pilot"]
+    del owner
