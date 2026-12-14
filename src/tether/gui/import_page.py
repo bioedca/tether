@@ -22,7 +22,7 @@ user:
   selected movie and names the count and each movie that refused it (#1942). A movie with
   no layout of its own shows the layout last applied, marked as not applied yet. The frame
   view fits the frame when a movie is shown, sets its contrast from the frame, and has a
-  histogram to change the contrast and a slider to show any frame (#1944);
+  black and a white level to change the contrast and a slider to show any frame (#1944);
 * **saves a recipe** (#899) with one ``extract`` step for each applied movie, or **uses a
   movie in the extraction page** beside it, which receives the movie, its layout and a frame
   time typed for it. These two buttons stay in view below the page while it scrolls;
@@ -369,14 +369,21 @@ class ImportPage:
             item.setVisible(False)
             self._plot.addItem(item)
             self._rect_items[role] = item
-        # The histogram is the contrast control: its region sets the image's levels.
-        self._histogram = pg.HistogramLUTWidget(image=self._image)
-        self._histogram.setAccessibleName("Frame view contrast")
-        self._histogram.item.sigLevelsChanged.connect(self._levels_changed)
-        view_row = QtWidgets.QHBoxLayout()
-        view_row.addWidget(self._plot, 1)
-        view_row.addWidget(self._histogram)
-        layout.addLayout(view_row)
+        layout.addWidget(self._plot)
+        # The contrast control: the values shown as black and as white.
+        contrast = QtWidgets.QHBoxLayout()
+        self._level_fields = []
+        for name in ("Black", "White"):
+            field = QtWidgets.QDoubleSpinBox()
+            field.setAccessibleName(f"{name} level")
+            field.setRange(-1e12, 1e12)
+            field.setDecimals(1)
+            field.setKeyboardTracking(False)  # apply a typed value once it is complete
+            field.valueChanged.connect(self._levels_edited)
+            contrast.addWidget(QtWidgets.QLabel(name))
+            contrast.addWidget(field, 1)
+            self._level_fields.append(field)
+        layout.addLayout(contrast)
         controls = QtWidgets.QHBoxLayout()
         self._fit_button = QtWidgets.QPushButton("&Fit to view")
         self._fit_button.clicked.connect(self.fit_view)
@@ -864,6 +871,7 @@ class ImportPage:
             self._levels = _auto_levels(view.frame)
         # pyqtgraph reads an image as [column, row]; the frame is [row, column].
         self._image.setImage(view.frame.T, autoLevels=False, levels=self._levels)
+        self._show_levels()
         for role, rect in (("donor", view.donor_rect), ("acceptor", view.acceptor_rect)):
             y1, x1, y2, x2 = rect
             item = self._rect_items[role]
@@ -881,15 +889,36 @@ class ImportPage:
         """**Auto contrast**: map the frame's 0.5th to 99.5th percentile to black and white."""
         if self._view is None:
             return
-        self._levels = _auto_levels(self._view.frame)
-        self._image.setLevels(self._levels)
-        self._histogram.item.setLevels(*self._levels)
+        self.set_levels(*_auto_levels(self._view.frame))
 
-    def _levels_changed(self, *_args: object) -> None:
-        """Keep the levels the user set on the histogram for the next frame shown."""
-        if self._image.image is not None:
-            low, high = self._histogram.item.getLevels()
-            self._levels = (float(low), float(high))
+    def set_levels(self, black: float, white: float) -> None:
+        """Show ``black`` and below as black and ``white`` and above as white.
+
+        A new frame of the same movie keeps them; ``white`` must be above ``black``.
+        """
+        if self._image.image is None:
+            return
+        if not white > black:
+            self._say(f"Contrast not changed: white ({white:g}) must be above black ({black:g})")
+            self._show_levels()
+            return
+        self._levels = (float(black), float(white))
+        self._image.setLevels(self._levels)
+        self._show_levels()
+
+    def _levels_edited(self, *_args: object) -> None:
+        black, white = (float(f.value()) for f in self._level_fields)
+        if self._levels is not None and (black, white) != self._levels:
+            self.set_levels(black, white)
+
+    def _show_levels(self) -> None:
+        """Show the levels of the frame view in the two contrast fields."""
+        if self._levels is None:
+            return
+        for field, value in zip(self._level_fields, self._levels, strict=True):
+            field.blockSignals(True)
+            field.setValue(value)
+            field.blockSignals(False)
 
     def set_frame(self, index: int) -> None:
         """Show frame ``index`` (from 0) of the movie shown, as the frame slider does."""

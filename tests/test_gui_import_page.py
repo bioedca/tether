@@ -923,8 +923,14 @@ def test_the_frame_view_fits_sets_its_contrast_and_shows_any_frame(page, qtbot, 
     page.fit_view()
     (x0, x1), _y = page.plot.getViewBox().viewRange()
     assert x0 <= 0 and x1 >= _W
-    page._histogram.item.setLevels(0.0, 50.0)  # the contrast control sets the levels
+    black, white = page._level_fields  # the contrast control sets the levels
+    black.setValue(0.0)
+    white.setValue(50.0)
     assert page.levels == (0.0, 50.0)
+    assert (black.value(), white.value()) == (0.0, 50.0)
+    white.setValue(-5.0)  # white below black: refused, the levels stay
+    assert page.levels == (0.0, 50.0) and white.value() == 50.0
+    assert "must be above black" in page.message
     assert tuple(page._image.levels) == (0.0, 50.0)
     page.set_frame(3)
     assert page.frame_slider.value() == 3

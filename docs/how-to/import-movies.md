@@ -89,7 +89,8 @@ frame values. These controls are below the frame view:
 
 - **Fit to view** shows all of the frame again after you zoom or move it.
 - **Auto contrast** sets the contrast from the frame on show.
-- The histogram on the right of the frame sets the contrast. Move its two edges.
+- **Black** and **White** set the contrast. Values at or below **Black** show as black, and
+  values at or above **White** show as white.
 - The frame slider shows a different frame of the movie. The contrast stays as you set it.
 
 For a movie pair, each file is one channel, so the page hides **Layout**, **Donor** and the
