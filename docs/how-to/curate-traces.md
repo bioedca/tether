@@ -488,6 +488,11 @@ step is:
 The same table is `REQUIREMENTS` in
 [`tether.gui.requirements`](../api/gui.md#tether.gui.requirements).
 
+**Corrections → Run correction pass…** and the buttons of the **Corrected review** panel are
+available only at some steps of the corrections. When one of them is disabled, its tooltip
+and the status bar say what it needs, where the corrections are, and what to do next. That
+table is `STATE_REQUIREMENTS` in the same module.
+
 The menu commands use your operating system's standard keys. Each key includes a modifier
 key or is a function key, so no menu command replaces a curation key. On macOS, use Cmd
 where this list shows Ctrl:

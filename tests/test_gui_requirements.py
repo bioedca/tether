@@ -11,7 +11,9 @@ screen reader. The Qt-free core tests run without a display; the rest are headle
 ``pytest-qt``. The readiness records are made here; nothing here is a scientific oracle.
 
 #1505 gates the three controls that needed only an open project and named no reason: the
-movie switcher, and the Analyze page's *Add selection* and *Remove*.
+movie switcher, and the Analyze page's *Add selection* and *Remove*. #1966 gives
+**Run correction pass…** and the Corrected review buttons, which the correction state turns
+on, a reason that says what is missing and what to do next.
 """
 
 from __future__ import annotations
@@ -27,7 +29,9 @@ from tether.gui.requirements import (
     PROJECT_OPEN,
     REQUIREMENT_PROPERTY,
     REQUIREMENTS,
+    STATE_REQUIREMENTS,
     requirement_status,
+    state_requirement_reason,
 )
 from tether.project.readiness import (
     STAGES,
@@ -137,6 +141,76 @@ def test_an_unknown_requirement_is_refused() -> None:
 
 
 # --- the helper in the shell -----------------------------------------------------------------
+
+
+#: The states (G03) in which each correction control's command is allowed, as the services
+#: refuse it: ``correction_pass_refusal``, ``apply_refusal``, ``finish_review_refusal``,
+#: ``calibration_changed_refusal`` and ``calculate_again_refusal`` (#1966).
+_STATES_OF = {
+    "apply-correction-version": {"CALIBRATION_APPROVED"},
+    "finish-review": {"CORRECTED_REVIEW"},
+    "calibration-changed": {"CORRECTED_REVIEW"},
+    "calculate-again": {"CALIBRATION_STALE"},
+}
+
+
+def test_each_state_requirement_has_the_states_of_its_service() -> None:
+    from tether.project.correction_states import CorrectionState
+    from tether.services.corrections import PASS_STATES
+
+    assert {key: set(r.states) for key, r in STATE_REQUIREMENTS.items()} == {
+        "correction-pass": set(PASS_STATES),
+        **_STATES_OF,
+    }
+    assert set().union(*_STATES_OF.values()) <= {state.value for state in CorrectionState}
+
+
+@pytest.mark.parametrize("control", list(STATE_REQUIREMENTS))
+def test_a_state_requirement_says_what_is_missing_and_what_to_do(control) -> None:
+    from tether.gui.corrected_review import STATE_WORDS
+    from tether.project.correction_states import CorrectionState
+
+    requirement = STATE_REQUIREMENTS[control]
+    for state in (s.value for s in CorrectionState):
+        reason = state_requirement_reason(control, state)
+        if state in requirement.states:
+            assert reason is None
+            continue
+        words, then = STATE_WORDS[state]
+        assert reason == (
+            f"Not available: {requirement.control} needs {requirement.needs}. "
+            f"Corrections: {words} ({state}). {then}"
+        )
+        # What to do: the next step of the state, or how to leave a finished review.
+        assert then.startswith(("Next: ", "An edit ")), state
+
+
+@pytest.mark.gui
+@needs_qt
+def test_the_correction_controls_say_why_they_are_off(section_shell) -> None:
+    shell = section_shell("curate")
+    page = shell.review_page
+    controls = {
+        "correction-pass": shell.correction_pass_action,
+        "apply-correction-version": page.apply_button,
+        "finish-review": page.finish_button,
+        "calibration-changed": page.changed_button,
+        "calculate-again": page.again_button,
+    }
+    # The fixture's project has extracted traces and no correction factor yet.
+    for key, control in controls.items():
+        reason = state_requirement_reason(key, "APPARENT_REVIEW")
+        assert reason is not None
+        assert not control.isEnabled(), key
+        assert control.toolTip() == control.statusTip() == reason, key
+        assert control.property(REQUIREMENT_PROPERTY) is not None, key
+        if key != "correction-pass":
+            assert control.accessibleDescription() == reason, key
+    # The menu reads the rule again each time it opens, and says the same.
+    shell.corrections_menu.aboutToShow.emit()
+    assert shell.correction_pass_action.toolTip() == state_requirement_reason(
+        "correction-pass", "APPARENT_REVIEW"
+    )
 
 
 @pytest.fixture
@@ -453,6 +527,8 @@ def _disabled_undeclared(shell, state: str) -> set[tuple[str, str, str]]:
                 if not _declared(widget):
                     found.add((state, section, f"widget:{_label(widget)}"))
         for menu in shell.section_menus(section):
+            # A menu that sets its actions as it opens (Corrections, #1966) is read open.
+            menu.aboutToShow.emit()
             for action in _menu_actions(menu):
                 if action.isEnabled() or action.property(REQUIREMENT_PROPERTY) is not None:
                     continue

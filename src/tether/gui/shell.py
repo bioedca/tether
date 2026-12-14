@@ -2097,7 +2097,9 @@ class TetherShell:
 
         Each button needs extracted traces and then its rule: [`_apply_version_unavailable`][],
         [`_finish_review_unavailable`][] or [`_correction_event_unavailable`][], a busy or
-        read-only session, or the refusal of the open project (#1796, #931, #1840).
+        read-only session, the correction states of its line of
+        [`STATE_REQUIREMENTS`][tether.gui.requirements.STATE_REQUIREMENTS] (#1966), or the
+        refusal of the open project (#1796, #931, #1840).
         """
         from tether.gui.corrected_review import CorrectedReviewPage
         from tether.services.correction_events import (
@@ -2121,12 +2123,16 @@ class TetherShell:
         self._calibration_changed_gate = self.require(
             page.changed_button,
             "traces",
-            rule=lambda: self._correction_event_unavailable(calibration_changed_refusal),
+            rule=lambda: self._correction_event_unavailable(
+                calibration_changed_refusal, "calibration-changed"
+            ),
         )
         self._calculate_again_gate = self.require(
             page.again_button,
             "traces",
-            rule=lambda: self._correction_event_unavailable(calculate_again_refusal),
+            rule=lambda: self._correction_event_unavailable(
+                calculate_again_refusal, "calculate-again"
+            ),
         )
         self._sync_review_page()
         return page.widget
@@ -2176,17 +2182,7 @@ class TetherShell:
         """Why **Finish review** is off: the session, or what the review still needs (#898)."""
         from tether.services.review import finish_review_refusal
 
-        reason = self._correction_write_unavailable()
-        if reason is not None:
-            return f"Not available: {reason}."
-        project = self._curation_project
-        if project is None:  # pragma: no cover - the write check above names it
-            return "Not available: load a writable project first."
-        try:
-            refusal = finish_review_refusal(project.path)
-        except Exception as exc:  # noqa: BLE001 - a store that cannot be read refuses
-            refusal = f"the project could not be read: {exc}"
-        return None if refusal is None else f"Not available: {refusal}."
+        return self._correction_event_unavailable(finish_review_refusal, "finish-review")
 
     def _apply_version_unavailable(self) -> str | None:
         """Why **Apply version** is off: the session, or the refusal (#898).
@@ -2195,23 +2191,21 @@ class TetherShell:
         """
         from tether.services.correction_versions import apply_refusal
 
-        reason = self._correction_write_unavailable()
-        if reason is not None:
-            return f"Not available: {reason}."
-        project = self._curation_project
-        if project is None:  # pragma: no cover - the write check above names it
-            return "Not available: load a writable project first."
-        try:
-            refusal = apply_refusal(project.path)
-        except Exception as exc:  # noqa: BLE001 - a store that cannot be read refuses
-            refusal = f"the project could not be read: {exc}"
-        return None if refusal is None else f"Not available: {refusal}."
+        return self._correction_event_unavailable(apply_refusal, "apply-correction-version")
 
-    def _correction_event_unavailable(self, refusal: Callable[[Path], str | None]) -> str | None:
-        """Why **Mark stale** or **Calculate again** is off: the session, or ``refusal``.
+    def _correction_event_unavailable(
+        self, refusal: Callable[[Path], str | None], control: str | None = None
+    ) -> str | None:
+        """Why a correction control is off: the session, the correction state, or ``refusal``.
 
-        ``refusal`` is the rule of the button's event (#1840, #898), read with no lock.
+        ``control`` is the control's key in
+        [`STATE_REQUIREMENTS`][tether.gui.requirements.STATE_REQUIREMENTS], or ``None`` for
+        none: outside its states the reason says what it needs and what to do next (#1966).
+        ``refusal`` is the rule of the control's command (#1840, #898), read with no lock.
         """
+        from tether.gui.requirements import state_requirement_reason
+        from tether.services.corrections import correction_state_name
+
         reason = self._correction_write_unavailable()
         if reason is not None:
             return f"Not available: {reason}."
@@ -2219,6 +2213,10 @@ class TetherShell:
         if project is None:  # pragma: no cover - the write check above names it
             return "Not available: load a writable project first."
         try:
+            if control is not None:
+                state = state_requirement_reason(control, correction_state_name(project.path))
+                if state is not None:
+                    return state
             why = refusal(project.path)
         except Exception as exc:  # noqa: BLE001 - a store that cannot be read refuses
             why = f"the project could not be read: {exc}"
@@ -2594,6 +2592,7 @@ class TetherShell:
         self._corrections_menu = menu
         self._act_correction_pass = menu.addAction("Run &correction pass…")
         self._act_correction_pass.triggered.connect(self._correction_pass_dialog)
+        self._correction_pass_gate = self._require_correction_pass()
         # The review pages of the correction states (#930), a tab beside the Browser.
         self._act_factor_review = menu.addAction("Review &factors")
         self._act_factor_review.triggered.connect(lambda: self.show_factor_review())
@@ -7245,16 +7244,27 @@ class TetherShell:
             return f"{prefix}{reason}"
         return None
 
+    def _require_correction_pass(self) -> RequirementGate:
+        """Gate **Run correction pass…** by an open project and the pass's rule (#1966).
+
+        Outside [`PASS_STATES`][tether.services.corrections.PASS_STATES] its reason is its
+        line of [`STATE_REQUIREMENTS`][tether.gui.requirements.STATE_REQUIREMENTS].
+        """
+        from tether.services.corrections import pass_refusal
+
+        return self.require(
+            self._act_correction_pass,
+            PROJECT_OPEN,
+            rule=lambda: self._correction_event_unavailable(pass_refusal, "correction-pass"),
+        )
+
     def sync_correction_controls(self) -> None:
         """Enable **Run correction pass…** from the correction state, with the reason if not.
 
-        The Corrections menu calls this each time it opens.
+        The Corrections menu calls this each time it opens; its gate also follows each read of
+        the readiness.
         """
-        reason = self._correction_pass_unavailable()
-        self._act_correction_pass.setEnabled(reason is None)
-        tip = "" if reason is None else f"Unavailable: {reason}"
-        self._act_correction_pass.setToolTip(tip)
-        self._act_correction_pass.setStatusTip(tip)
+        self._correction_pass_gate.recheck()
 
     def run_correction_pass(self, *, apparent_e_only: bool = False) -> bool:
         """Start the correction pass over the open project; return whether it started.
