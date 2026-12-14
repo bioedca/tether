@@ -157,7 +157,7 @@ def test_a_project_never_closed_here_opens_at_its_first_molecule(launch, tmp_pat
 
 
 def test_the_layout_is_restored_and_reset_layout_returns_the_default(
-    launch, prefs, tmp_path
+    launch, prefs, tmp_path, qapp
 ) -> None:
     from pyqtgraph.Qt import QtCore, QtWidgets
 
@@ -168,6 +168,7 @@ def test_the_layout_is_restored_and_reset_layout_returns_the_default(
 
     first = launch()
     first.show()
+    _settle(qapp)
     # The size a fresh launch shows, not the placeholder of a window never shown.
     default_size = first.window.size()
     assert first.window.dockWidgetArea(first.browser_dock) == left
@@ -564,15 +565,29 @@ def _needed_width(shell, dock) -> int:
     return need
 
 
+@pytest.mark.parametrize("narrowable", [False, True], ids=["as-built", "narrowable-overlap"])
 def test_no_dock_of_the_default_layout_is_narrower_than_its_controls(
-    launch, tmp_path, qapp, desktop_screen
+    launch, tmp_path, qapp, desktop_screen, monkeypatch, narrowable
 ) -> None:
+    from tether.gui.shell import TetherShell
+
+    if narrowable:
+        # On Windows the Overlap dock's controls let Qt narrow it below what they ask
+        # for, and a width another section left on the shared dock area took its room.
+        attach = TetherShell._attach_overlap_dock
+
+        def attach_narrowable(self) -> None:
+            attach(self)
+            self._overlap_dock_widget.widget().setMinimumWidth(100)
+
+        monkeypatch.setattr(TetherShell, "_attach_overlap_dock", attach_narrowable)
     project = _store(tmp_path)
     shell = launch()
     shell.load_project(project)
     shell.show()
     _settle(qapp)
-    for section in [spec.id for spec in shell.sections.visible_sections()]:
+    # Each section twice: a section that shows again keeps its widths.
+    for section in [spec.id for spec in shell.sections.visible_sections()] * 2:
         shell.set_section(section)
         _settle(qapp)
         page = shell.window.centralWidget()

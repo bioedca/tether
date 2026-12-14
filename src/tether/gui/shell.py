@@ -1346,9 +1346,11 @@ class TetherShell:
         # Every dock the restored layout places, so a launch that never builds one keeps
         # it in the layout it stores (#1933).
         self._stored_docks: set[str] = set()
-        # While the default layout shows, the sections whose docks were widened to what
-        # their controls need; None once a stored layout is restored (#1933).
-        self._fitted_sections: set[str] | None = set()
+        # While the default layout shows, the width of each side dock area of each section
+        # whose docks were widened to what their controls need; None once a stored layout
+        # is restored (#1933). Qt keeps one width for each dock area, which the sections
+        # share, so a section that shows again gets its own widths back.
+        self._fitted_sections: dict[str, dict[Any, int]] | None = {}
         self._section: str = _DEFAULT_SECTION
         # The menus of each section (#342), filled when the menu bar is built below.
         self._section_menus: dict[str, list[Any]] = {s.id: [] for s in self._shown_sections}
@@ -1926,6 +1928,13 @@ class TetherShell:
         The show/hide item of each other section's dock is hidden too, so the window's dock
         menu (a right click on the menu bar) cannot show a dock outside its section.
         """
+        if (
+            self._fitted_sections is not None
+            and self._section in self._fitted_sections
+            and self._window.isVisible()
+        ):
+            # The widths the section leaves with, the user's own included (#1933).
+            self._fitted_sections[self._section] = self._side_widths(self._section)
         for other, docks in self._section_docks.items():
             if other == section_id:
                 continue
@@ -1949,6 +1958,8 @@ class TetherShell:
             self.refresh_movies()
         if self._fitted_sections is not None and section_id not in self._fitted_sections:
             self._fit_section_docks(section_id)
+        elif self._fitted_sections is not None:
+            self._set_side_widths(section_id, self._fitted_sections[section_id])
 
     def _attach_section_dock(
         self, section_id: str, title: str, widget: Any, area: DockArea
@@ -1987,7 +1998,7 @@ class TetherShell:
             dock_widget.toggleViewAction().setVisible(False)
         if self._fitted_sections is not None and not restored:
             # A dock new to the default layout widens its area as a first start does.
-            self._fitted_sections.discard(section_id)
+            self._fitted_sections.pop(section_id, None)
             if section_id == self._section:
                 self._fit_section_docks(section_id)
         return dock_widget
@@ -5540,7 +5551,7 @@ class TetherShell:
         )
         self._window.resize(self._default_size)
         every_dock = {dock.objectName() for docks in self._section_docks.values() for dock in docks}
-        self._fitted_sections = set()
+        self._fitted_sections = {}
         self._enforce_sections(shown_by_section=every_dock)
         self._fit_section_docks(self._section)
 
@@ -5548,25 +5559,61 @@ class TetherShell:
         """Give the docks of ``section_id`` the room their controls need (#1933).
 
         It runs while the default layout shows, once for each section, when the section
-        first shows in a shown window: before that, Qt has no sizes for the docks. A side
-        dock area widens to its widest dock's need, taking the room from the section's page
-        down to the page's own minimum and then from the screen beside the window; it never
-        narrows. The docks stacked in one area share its height as their controls ask. A
-        dock the user floated keeps its size.
+        first shows in a shown window: before that, Qt has no sizes for the docks. Each side
+        dock area takes its widest dock's need, and the window widens, as far as its screen
+        allows, until the section's page keeps its own minimum beside them. The docks
+        stacked in one area share its height as their controls ask. A dock the user floated
+        keeps its size.
         """
-        from pyqtgraph.Qt import QtCore
+        from pyqtgraph.Qt import QtCore, QtWidgets
 
         if self._fitted_sections is None or not self._window.isVisible():
             return
-        self._fitted_sections.add(section_id)
-        # The docks of a section that just showed still have the sizes they had hidden:
-        # lay the window out now, so each width read below is the one it shows with.
+        stacks = self._side_stacks(section_id)
+        widths = {
+            area: max(self._dock_width_need(dock) for dock in stack)
+            for area, stack in stacks.items()
+        }
+        # What the window needs across: the areas, the page's minimum and the separator Qt
+        # draws between each area and the page. Read from the sizes the docks ask for, not
+        # from the widths they show with, which Qt has not settled yet.
+        separator = self._window.style().pixelMetric(
+            QtWidgets.QStyle.PixelMetric.PM_DockWidgetSeparatorExtent, None, self._window
+        )
+        needed = (
+            sum(widths.values())
+            + separator * len(widths)
+            + self._section_stack.minimumSizeHint().width()
+        )
+        room = self._available_width() - (
+            self._window.frameGeometry().width() - self._window.width()
+        )
+        wanted = min(needed, room)
+        if wanted > self._window.width():
+            self._window.resize(wanted, self._window.height())
+        self._set_side_widths(section_id, widths)
+        for stack in stacks.values():
+            if len(stack) > 1:
+                self._window.resizeDocks(
+                    stack,
+                    [dock.sizeHint().height() for dock in stack],
+                    QtCore.Qt.Orientation.Vertical,
+                )
+        self._fitted_sections[section_id] = widths
+
+    def _side_stacks(self, section_id: str) -> dict[Any, list[Any]]:
+        """The shown docks of each side area of ``section_id``, one for each tab group.
+
+        The window is laid out first: the docks of a section that just showed still have
+        the sizes they had hidden.
+        """
+        from pyqtgraph.Qt import QtCore
+
         self._window.layout().activate()
         sides = {
             getattr(QtCore.Qt.DockWidgetArea, side.qt_name)
             for side in (DockArea.LEFT, DockArea.RIGHT)
         }
-        # The docks of each side area, one for each tab group (its front tab first).
         stacks: dict[Any, list[Any]] = {}
         for dock in self._section_docks[section_id]:
             area = self._window.dockWidgetArea(dock)
@@ -5575,31 +5622,29 @@ class TetherShell:
             stack = stacks.setdefault(area, [])
             if not any(dock in self._window.tabifiedDockWidgets(other) for other in stack):
                 stack.append(dock)
-        widen: list[tuple[Any, int]] = []
-        for stack in stacks.values():
-            need = max(self._dock_width_need(dock) for dock in stack)
-            have = max(dock.width() for dock in stack)
-            if need > have:
-                widen.append((stack[0], need - have))
-        short = sum(more for _dock, more in widen) - (
-            self._section_stack.width() - self._section_stack.minimumSizeHint().width()
-        )
-        room = self._available_width() - self._window.frameGeometry().width()
-        if short > 0 and room > 0:
-            self._window.resize(self._window.width() + min(short, room), self._window.height())
-        if widen:
+        return stacks
+
+    def _side_widths(self, section_id: str) -> dict[Any, int]:
+        """The width each side dock area of ``section_id`` shows with now."""
+        return {
+            area: max(dock.width() for dock in stack)
+            for area, stack in self._side_stacks(section_id).items()
+        }
+
+    def _set_side_widths(self, section_id: str, widths: dict[Any, int]) -> None:
+        """Give each side dock area of ``section_id`` its width in ``widths``."""
+        from pyqtgraph.Qt import QtCore
+
+        if not self._window.isVisible():
+            return
+        stacks = self._side_stacks(section_id)
+        areas = [area for area in stacks if area in widths]
+        if areas:
             self._window.resizeDocks(
-                [dock for dock, _more in widen],
-                [dock.width() + more for dock, more in widen],
+                [stacks[area][0] for area in areas],
+                [widths[area] for area in areas],
                 QtCore.Qt.Orientation.Horizontal,
             )
-        for stack in stacks.values():
-            if len(stack) > 1:
-                self._window.resizeDocks(
-                    stack,
-                    [dock.sizeHint().height() for dock in stack],
-                    QtCore.Qt.Orientation.Vertical,
-                )
 
     def _available_width(self) -> int:
         """The width of the screen the window is on, less the taskbar and the like."""
@@ -9977,8 +10022,17 @@ class TetherShell:
 
     def show(self) -> None:
         self._window.show()
-        # Qt has sizes for the docks once the window shows (#1933).
-        self._fit_section_docks(self._section)
+        # Qt has sizes for the docks once the window shows, and the window has its first
+        # size once the events of the show are handled; a resize before then is lost
+        # (#1933).
+        from pyqtgraph.Qt import QtCore
+
+        QtCore.QTimer.singleShot(0, self._window, self._fit_shown_section)
+
+    def _fit_shown_section(self) -> None:
+        """Fit the current section's docks, unless it was fitted already (#1933)."""
+        if self._fitted_sections is not None and self._section not in self._fitted_sections:
+            self._fit_section_docks(self._section)
 
     def close(self) -> None:
         """Remove the filter, settle writer ownership, and close the window."""
