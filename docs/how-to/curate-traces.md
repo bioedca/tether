@@ -510,18 +510,22 @@ where this list shows Ctrl:
 - **Edit → Undo**: Ctrl+Z.
 - **Edit → Redo**: Ctrl+Shift+Z. On Windows, Ctrl+Y also works.
 - **Help → Help for this page**: F1. It opens the guide to the panel that has the keyboard
-  focus, or else to the section that shows, in the documentation for your version of Tether.
-  In a dialog, F1 opens the guide to that dialog.
+  focus. With no panel in focus, it opens the guide to the section that shows. In a dialog,
+  F1 opens the guide to that dialog.
 
 **Help → Documentation** opens the start of the documentation for your version of Tether.
 
-Each section, each panel and each dialog also has a small **?** button. The button of a section
-is at the right of the section bar, the button of a panel is in its title bar, and the button
-of a dialog is beside its other buttons. It opens the guide to that part of the window in your
-web browser. Tether opens no web page until you click a **?** button or press F1.
+Each section, each panel and each dialog also has a small **?** button:
 
-The first time a section shows, a short hint at the top right of the window names its three
-main actions. **Don't show again** closes it. Each hint shows once on this computer.
+- A section has its button at the right of the section bar.
+- A panel has its button in its title bar.
+- A dialog has its button beside its other buttons.
+
+The button opens the guide to that part of the window, for your version of Tether. Tether opens
+no web page until you click a **?** button or press F1.
+
+The first time a section shows, a short hint names its three main actions. It shows at the top
+right of the window. **Don't show again** closes it. Each hint shows once on this computer.
 
 Tether saves each mark when you make it, so **File → Close project** has nothing to save. It
 releases the project so that another application window can open it, and it shows the start page again. **File → Quit** releases the project in the
