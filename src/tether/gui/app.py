@@ -82,6 +82,7 @@ WHEEL_ZOOM_HINT = (
 turned over it without the zoom key (#1943). Qt reads the Command key of macOS as Ctrl."""
 
 _HINT_SHOWN = "tetherWheelHintShown"
+_GUARD_NAME = "tetherWheelGuard"
 _HINT_MS = 6000
 
 
@@ -208,7 +209,9 @@ def install_wheel_guard(app: Any) -> Any:
 
     An event filter on the application sees every event of every object in the process
     (#1202), so the filter reads only the type of each event, and does more only for a wheel
-    event or a widget's first polish. It is installed once, before the widgets are built.
+    event or a widget's first polish. It is installed once, before the widgets are built: the
+    filter is a child of *app*, and a second call returns it rather than adding a second one,
+    so each event still costs one filter however many shells a process builds.
     """
     from PySide6 import QtCore, QtGui, QtWidgets
     from PySide6.QtOpenGLWidgets import QOpenGLWidget
@@ -263,8 +266,8 @@ def install_wheel_guard(app: Any) -> Any:
         return None
 
     class _WheelGuard(QtCore.QObject):
-        def __init__(self) -> None:
-            super().__init__()
+        def __init__(self, parent: Any) -> None:
+            super().__init__(parent)
             self._resending = False
 
         def eventFilter(self, watched: Any, event: Any) -> bool:  # noqa: N802 - Qt API
@@ -334,7 +337,11 @@ def install_wheel_guard(app: Any) -> Any:
                 _HINT_MS,
             )
 
-    guard = _WheelGuard()
+    existing = app.findChild(QtCore.QObject, _GUARD_NAME)
+    if existing is not None:
+        return existing
+    guard = _WheelGuard(app)
+    guard.setObjectName(_GUARD_NAME)
     app.installEventFilter(guard)
     return guard
 
@@ -403,7 +410,7 @@ def create_shell(
     app.setApplicationVersion(__version__)
     apply_application_identity(app)
     file_open = install_file_open_handler(app, filter_events=file_open_events)
-    wheel_guard = install_wheel_guard(app)
+    install_wheel_guard(app)
 
     wanted = not startup.is_headless(app) if splash is None else splash
     screen = startup.open_splash(app) if wanted else None
@@ -445,12 +452,10 @@ def create_shell(
         )
     except BaseException:
         app.removeEventFilter(file_open)
-        app.removeEventFilter(wheel_guard)
         if screen is not None:
             screen.abort()
         raise
     file_open.setParent(shell.window)
-    wheel_guard.setParent(shell.window)
     file_open.attach(shell.load_project)
     # A startup project can replace the keymap warning before the window is visible.
     keymap_error = shell.keymap_error
