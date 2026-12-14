@@ -2539,6 +2539,11 @@ class TetherShell:
         self._recommend_gates.append(
             self.require(self._act_go_recommended, "traces", rule=self._recommend_unavailable)
         )
+        # The way back from a zoom or a pan of the trace plots (#1957). Its key is the
+        # curation key Home; the trace panel has a Reset view button too.
+        self._act_reset_view = menu.addAction("Reset trace &view")
+        self._act_reset_view.triggered.connect(self._trace_dock.reset_view)
+        self.require(self._act_reset_view, "traces")
         menu.addSeparator()
         # Synchronized scrubbing (#366): on unless the user turns it off here.
         self._act_link_frames = menu.addAction("&Link trace and movie frames")
@@ -7943,6 +7948,7 @@ class TetherShell:
             reset_window=self._reset_window,
             photobleach=self._photobleach,
             grid=self._toggle_grid,
+            reset_view=self._trace_dock.reset_view,
         )
 
     def _curate_current(self, action: CurationAction) -> None:
