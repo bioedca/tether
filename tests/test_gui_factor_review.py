@@ -110,6 +110,81 @@ def test_the_dock_belongs_to_curate_and_correct_and_reads_nothing_without_a_proj
     assert "Open a project" in page.findChildren(QtWidgets.QLabel)[0].text()
 
 
+def _text_room(field) -> int:
+    """The width of the text area of the line edit ``field``."""
+    from pyqtgraph.Qt import QtWidgets
+
+    option = QtWidgets.QStyleOptionFrame()
+    field.initStyleOption(option)
+    rect = field.style().subElementRect(
+        QtWidgets.QStyle.SubElement.SE_LineEditContents, option, field
+    )
+    margins = field.textMargins()
+    return rect.width() - margins.left() - margins.right()
+
+
+def test_column_titles_and_placeholders_fit_at_the_default_layout(shell, qtbot, tmp_path):
+    """No column title or placeholder is cut at the default layout (#1969): each column is
+    at least as wide as its short title, whose tooltip gives it in full, and a cell longer
+    than a column shows whole in its tooltip; each placeholder fits its field."""
+    path = _gamma_project(tmp_path, [A] * 12)
+    review = _open(shell, path)
+    shell.window.show()
+    qtbot.waitExposed(shell.window)
+    shell.show_factor_review()
+    pages = {
+        "bleedthrough": (review._bt_table, (review._bt_alpha, review._bt_reference)),
+        "gamma": (review._gm_table, (review._gm_reason,)),
+    }
+    for kind, (table, fields) in pages.items():
+        review.show_page(kind)
+        qtbot.waitUntil(lambda t=table: t.isVisible())
+        assert table.rowCount() > 0
+        header = table.horizontalHeader()
+        metrics = header.fontMetrics()
+        for c in range(table.columnCount()):
+            item = table.horizontalHeaderItem(c)
+            title = item.text()
+            assert metrics.horizontalAdvance(title) <= table.columnWidth(c), (kind, title)
+            assert item.toolTip(), (kind, title)
+            for r in range(table.rowCount()):
+                cell = table.item(r, c)
+                assert cell.toolTip() == cell.text()
+        # The 64-hex molecule key no longer takes the width of every other column.
+        assert max(table.columnWidth(c) for c in range(table.columnCount())) <= max(
+            120, *(header.sectionSizeHint(c) for c in range(table.columnCount()))
+        )
+        for field in fields:
+            text = field.placeholderText()
+            assert field.fontMetrics().horizontalAdvance(text) <= _text_room(field), text
+            assert len(field.toolTip()) > len(text), text
+
+
+def test_each_button_of_the_dock_says_what_it_does(shell, tmp_path) -> None:
+    """Each button has a tooltip of one sentence on what it does while it is on, and the
+    reason in its place while it is off (#1969)."""
+    path = _gamma_project(tmp_path, [A] * 12)
+    review = _open(shell, path)
+    for control, _rule in review._rules():
+        tip = review._tips[id(control)]
+        assert tip.endswith(".") and tip.count(".") == 1 and tip[0].isupper(), tip
+        if control.isEnabled():
+            assert control.toolTip() == tip, control.text()
+        else:
+            assert control.toolTip() != tip, control.text()
+    assert review._gm_save.isEnabled() and review._gm_save.toolTip().startswith("Save the")
+
+
+def test_the_state_line_names_the_next_action(shell, tmp_path) -> None:
+    """The state line of each page reads in plain words with what to do next (#1969)."""
+    path = _gamma_project(tmp_path, [A] * 12)
+    review = _open(shell, path)
+    for label in (review._bt_state, review._gm_state, review._bl_state):
+        text = label.text()
+        assert text.startswith("Corrections: the γ evidence waits for your review"), text
+        assert "(GAMMA_REVIEW)" in text and "Next: " in text and "Approve" in text
+
+
 # --- the bleedthrough page ---------------------------------------------------------------------
 
 
