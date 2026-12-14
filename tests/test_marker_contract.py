@@ -568,10 +568,11 @@ def test_the_sidecar_tests_fail_rather_than_skip_where_the_job_requires_them() -
     assert output.count(message) >= counts["failed"], output
 
 
-#: The worker options that end each command of the required matrix (#1904, ADR-0170): a stated
-#: number of pytest-xdist workers, the ``load`` distribution, and no restart of a crashed worker,
-#: so a worker that dies fails the leg. They change how the tests are scheduled and nothing about
-#: which tests run; ``--collect-only``, ``-k`` or anything else after them fails the pin.
+#: The worker options that end the Windows and macOS command of the required matrix (#1904,
+#: ADR-0170): a stated number of pytest-xdist workers, the ``load`` distribution, and no restart of
+#: a crashed worker, so a worker that dies fails the leg. They change how the tests are scheduled
+#: and nothing about which tests run; ``--collect-only``, ``-k`` or anything else after them fails
+#: the pin. The Linux command has none until #2037 is fixed.
 _MATRIX_WORKERS = r" -n [1-9][0-9]* --dist load --max-worker-restart 0"
 
 
@@ -581,22 +582,21 @@ def _assert_the_required_matrix(path: Path) -> None:
     assert (job.get("strategy") or {}).get("matrix", {}).get("os") == REQUIRED_MATRIX_OS, job
     step = _the_pytest_step(path, "test")
     lines = _command_lines(step["run"])
-    # The Linux leg alone runs the same command under `coverage run -m` (#724, ADR-0072).
-    linux = (
-        r'xvfb-run -a coverage run -m pytest -v -m "([^"]+)"('
-        + _JUNIT_REPORT
-        + ")("
-        + _MATRIX_WORKERS
-        + ")"
-    )
+    # The Linux leg alone runs the same command under `coverage run -m` (#724, ADR-0072), in one
+    # process until #2037 is fixed; the other legs end it with the worker options (ADR-0170).
+    linux = r'xvfb-run -a coverage run -m pytest -v -m "([^"]+)"(' + _JUNIT_REPORT + ")"
     match = re.fullmatch(linux, lines[1]) if len(lines) > 1 else None
     assert match, f"the matrix step must keep its Linux/other two-line form: {lines}"
-    expression, report, workers = match.groups()
+    expression, report = match.groups()
+    other = r'pytest -v -m "' + re.escape(expression) + '"' + re.escape(report)
+    off_linux = other + "(" + _MATRIX_WORKERS + ")"
+    workers = re.fullmatch(off_linux, lines[3]) if len(lines) > 3 else None
+    assert workers, f"the Windows and macOS command must end with the worker options: {lines}"
     assert lines == [
         'if [ "${RUNNER_OS}" = "Linux" ]; then',
-        f'xvfb-run -a coverage run -m pytest -v -m "{expression}"{report}{workers}',
+        f'xvfb-run -a coverage run -m pytest -v -m "{expression}"{report}',
         "else",
-        f'pytest -v -m "{expression}"{report}{workers}',
+        f'pytest -v -m "{expression}"{report}{workers.group(1)}',
         "fi",
     ], f"the matrix script must be exactly the two pytest commands and nothing else: {lines}"
     terms = expression.split(" and ")
@@ -619,8 +619,8 @@ def test_the_required_matrix_runs_every_test_but_the_tier_markers() -> None:
     """The one command that gates every merge, pinned (DCS-F2).
 
     On each platform the ``test`` job runs ``pytest -v -m "not A and not B ..."`` over the whole
-    tree -- no path argument, no option but a JUnit report and the worker options, nothing after
-    them -- and the markers it excludes are
+    tree -- no path argument, no option but a JUnit report and, off Linux, the worker options,
+    nothing after them -- and the markers it excludes are
     exactly the tiers another workflow selects with ``-m``. So a new exclusion (``and not gui``)
     or a typo (``not largge``, which excludes nothing) fails here, and so does a tier that the
     matrix stops excluding.
@@ -637,7 +637,7 @@ _REPORT_IN_CI = ' --junitxml="$RUNNER_TEMP/pytest-junit.xml"'
     [
         # A worker run that only collects: every test "passes" and none runs.
         (_WORKERS_IN_CI, _WORKERS_IN_CI + " --collect-only", -1),
-        (_WORKERS_IN_CI, _WORKERS_IN_CI + " --collect-only", 1),
+        (_REPORT_IN_CI, _REPORT_IN_CI + " --collect-only", 1),
         (_REPORT_IN_CI + " -n 3", _REPORT_IN_CI + " --collect-only -n 3", -1),
         (_WORKERS_IN_CI, _WORKERS_IN_CI + " -k not_slow", -1),
         (_WORKERS_IN_CI, _WORKERS_IN_CI + " || true", -1),
@@ -647,6 +647,8 @@ _REPORT_IN_CI = ' --junitxml="$RUNNER_TEMP/pytest-junit.xml"'
         ("--dist load", "--dist loadfile", -1),
         ("--max-worker-restart 0", "--max-worker-restart 2", -1),
         (_WORKERS_IN_CI, "", 1),
+        # The Linux leg in workers before #2037 is fixed.
+        (_REPORT_IN_CI, _REPORT_IN_CI + _WORKERS_IN_CI, 1),
         # The marker expression: a tier dropped, a test excluded, a typo.
         (" and not reference_download", "", -1),
         ('-m "not large and', '-m "not gui and not large and', -1),
@@ -658,7 +660,7 @@ def test_the_matrix_pin_fails_on_a_changed_command(
 ) -> None:
     """The pin fails on each edit of the matrix command that could change what runs (#1904).
 
-    Each case edits the real ``ci.yml`` (*count* -1: every match; 1: the Linux line only) and
+    Each case edits the real ``ci.yml`` (*count* -1: every match; 1: the first match) and
     checks the copy: collecting under workers, narrowing, swallowing the status, other worker
     options, and a changed marker expression all fail.
     """

@@ -3,7 +3,7 @@ SPDX-FileCopyrightText: 2026 The Tether Authors <bioedca@u.northwestern.edu>
 SPDX-License-Identifier: GPL-3.0-or-later
 -->
 
-# 0170 — Each required test leg runs in three pytest-xdist workers
+# 0170 — The required test legs run in three pytest-xdist workers, Linux once #2037 is fixed
 
 - **Status:** accepted
 - **Date:** 2026-12-13
@@ -48,13 +48,15 @@ skip budget?
 
 ## Decision outcome
 
-Chosen: **A with E1.** The `test` job pip-installs `pytest-xdist==3.9.0` beside pytest, and both
-pytest lines end, after the JUnit report, with `-n 3 --dist load --max-worker-restart 0`.
+Chosen: **A with E1.** The `test` job pip-installs `pytest-xdist==3.9.0` beside pytest, and the
+Windows and macOS pytest line ends, after the JUnit report, with
+`-n 3 --dist load --max-worker-restart 0`. The Linux line stays in one process until #2037 is
+fixed (below); everything it needs to move is already here, so moving it is that one line.
 
 - **Version 3.9.0** (2026-12-08): the version the #1903 audit ran; its usage errors keep exit
   code 4 under workers.
-- **Three workers on every leg.** It leaves the memory margin that four lacked on Linux and
-  Windows, and macOS runners have three cores. One count on each leg keeps one command.
+- **Three workers.** It leaves the memory margin that four lacked on Linux and Windows, and macOS
+  runners have three cores. One count keeps one command.
 - **`--dist load`** hands each test to the next free worker. It balances the long modules best,
   and it is the order in which the audit compared every worker run with the serial run.
 - **`--max-worker-restart 0`.** A worker that dies fails the leg (the test is reported as the
@@ -72,16 +74,26 @@ pytest lines end, after the JUnit report, with `-n 3 --dist load --max-worker-re
   `pytest_sessionfinish` hook in `tests/conftest.py` saves the data of a measured worker before
   the worker reports that it finished. It reads `coverage` from `sys.modules` and imports
   nothing, so a run without coverage, and the sidecar and deep environments, are untouched.
+- **Linux stays in one process for now (#2037).** In the PR's runs a Linux worker died twice of a
+  segmentation fault in Qt, both times at the same statement while a test built the main window,
+  once in the merge-queue run: two crashes in six Linux runs with workers and coverage, none in
+  the ten Linux worker runs of the #1903 audit (no coverage), none serially. The cause is not
+  found. A crash every third run would fail pull requests that did nothing wrong, so the Linux leg
+  keeps its serial command with coverage until #2037 is fixed. The subprocess patch, the
+  `coverage combine` step and the worker save hook stay: they are what a Linux worker run needs,
+  and in one process they change nothing (the serial run at this tree kept 96.5 % and every floor).
 - **The contract.** `tests/test_marker_contract.py` pins the worker options as the last part of
-  each command; anything after them (`--collect-only`, `-k`, `|| true`), another distribution, a
-  restart count or a dropped worker option fails the pin, as a changed marker expression does.
+  the Windows and macOS command, and no worker options on the Linux command; anything after them
+  (`--collect-only`, `-k`, `|| true`), another distribution, a restart count, a dropped worker
+  option or workers on Linux fails the pin, as a changed marker expression does.
 - **The sidecar job (#1909)** may use the same pin, `pytest-xdist==3.9.0`, pip-installed in that
   job only (it needs Python 3.10 or later and pytest 7 or later, which that job has). Whether the
   live fits run well in workers is #1909's measurement, not this record's.
 
 ### Consequences
 
-- Good: each leg uses the cores its runner has; the leg times are in PR #2021.
+- Good: the Windows and macOS legs use the cores their runners have; the leg times are in PR
+  #2021. Linux keeps its time until #2037 is fixed.
 - Good: no test, marker, floor, budget or required check changes; `faulthandler_timeout` still
   prints the stack of a hung test from inside its worker, and `timeout-minutes` still ends the
   job. A drill on a throwaway commit showed both (PR #2021).
@@ -108,8 +120,8 @@ pytest lines end, after the JUnit report, with `-n 3 --dist load --max-worker-re
 - **E2. pytest-cov.** It saves and combines the worker data by itself, but it is a second new
   test tool and it changes the Linux command that `tests/test_coverage_floors.py` and
   `CONTRIBUTING.md` pin.
-- **A Linux leg that stays serial.** Coverage would need no worker hook, but the leg would keep
-  its 30 to 48 minutes.
+- **A Linux leg that stays serial, for good.** Coverage would need no worker hook, but the leg
+  would keep its 30 to 48 minutes. It is serial only until #2037 is fixed (above).
 - **E3. A CI-only start-up hook.** No `pyproject.toml` line, but more workflow code that nothing
   in the repository does yet, and a second copy of the coverage settings.
 

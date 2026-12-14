@@ -293,14 +293,16 @@ jobs:
           # the process with pytest's exit status at that point (tests/conftest.py). Not on
           # Linux, where coverage saves its data at exit.
           TETHER_PYTEST_FAST_EXIT: ${{ runner.os != 'Linux' && '1' || '' }}
-        # Three pytest-xdist workers on every leg (#1904, ADR-0170). With four, the audit of #1903
-        # used up to 15.4 of the 16 GiB of the Linux and Windows runners. `--dist load` hands each
-        # test to the next free worker, the order the audit checked. `--max-worker-restart 0`
-        # fails the leg when a worker dies, and no other worker runs the test again. The workers'
-        # results go to one JUnit report, which the skip budget and the test times read.
+        # Three pytest-xdist workers on the Windows and macOS legs (#1904, ADR-0170). With four,
+        # the audit of #1903 used up to 15.4 of the 16 GiB of the Windows runner. `--dist load`
+        # hands each test to the next free worker, the order the audit checked.
+        # `--max-worker-restart 0` fails the leg when a worker dies, and no other worker runs the
+        # test again. The workers' results go to one JUnit report, which the skip budget and the
+        # test times read. The Linux leg stays in one process until #2037 (a Qt crash in a worker
+        # under coverage) is fixed; then it takes the same options.
         run: |
           if [ "${RUNNER_OS}" = "Linux" ]; then
-            xvfb-run -a coverage run -m pytest -v -m "not large and not sidecar and not deep and not bioformats and not workstation and not reference_download" --junitxml="$RUNNER_TEMP/pytest-junit.xml" -n 3 --dist load --max-worker-restart 0
+            xvfb-run -a coverage run -m pytest -v -m "not large and not sidecar and not deep and not bioformats and not workstation and not reference_download" --junitxml="$RUNNER_TEMP/pytest-junit.xml"
           else
             pytest -v -m "not large and not sidecar and not deep and not bioformats and not workstation and not reference_download" --junitxml="$RUNNER_TEMP/pytest-junit.xml" -n 3 --dist load --max-worker-restart 0
           fi
