@@ -24,6 +24,8 @@ a file through the ``save-composition`` service command, and *Open composition�
 back through ``open-composition`` to the same layer list (#1438,
 [`tether.services.compositions`][]). A series whose project or molecules cannot be found is
 named under the buttons and left out of the layer list; nothing is drawn from a guess.
+Each button's tooltip and status tip, and the save dialog's title, say what a composition is:
+the plot, its layer list and its settings, with no data and no image (#1980).
 
 **Stale fits** (#375, ADR-0124). A plot that reads an idealization model leaves out each
 series' molecules whose fit is stale — whose inputs changed since the fit — by default. Each
@@ -121,7 +123,14 @@ if TYPE_CHECKING:
     from matplotlib.figure import Figure
     from pyqtgraph.Qt import QtWidgets
 
-__all__ = ["GO_TO_CORRECTIONS_TEXT", "NO_SERIES_TEXT", "AnalysisSection"]
+__all__ = [
+    "GO_TO_CORRECTIONS_TEXT",
+    "NO_SERIES_TEXT",
+    "OPEN_COMPOSITION_TIP",
+    "SAVE_COMPOSITION_TIP",
+    "SAVE_COMPOSITION_TITLE",
+    "AnalysisSection",
+]
 
 #: Why *Remove* is off while a project is open: no series of the layer list is selected.
 NO_SERIES_TEXT = "Not available: no series is selected. Select a series in the layer list first."
@@ -137,6 +146,23 @@ _GUIDE_LINK_TEXT = "the corrections guide"
 
 #: The file filter of the composition dialogs.
 _COMPOSITION_FILTER = "Plot composition (*.json);;All files (*)"
+
+#: What a composition is (#1980), said where it is saved and opened: the word alone did not
+#: tell whether it saves the figure, the data or the settings.
+COMPOSITION_MEANING = (
+    "A composition is the plot, its layer list and its settings; it holds no data and no image."
+)
+
+#: The tooltip and status tip of *Save composition…* (#1980).
+SAVE_COMPOSITION_TIP = f"Save the composition to a .json file. {COMPOSITION_MEANING}"
+
+#: The tooltip and status tip of *Open composition…* (#1980).
+OPEN_COMPOSITION_TIP = f"Open a composition from a .json file. {COMPOSITION_MEANING}"
+
+#: The title of the save dialog (#1980): it says what is saved.
+SAVE_COMPOSITION_TITLE = (
+    "Save composition: the plot, its layers and its settings (no data, no image)"
+)
 
 #: The words of each state option's spin box.
 _STATE_LABELS = {"state": "State", "init_state": "From state", "final_state": "To state"}
@@ -300,8 +326,12 @@ class AnalysisSection:
 
         files = QtWidgets.QHBoxLayout()
         self._save_button = QtWidgets.QPushButton("Save composition…")
+        self._save_button.setToolTip(SAVE_COMPOSITION_TIP)
+        self._save_button.setStatusTip(SAVE_COMPOSITION_TIP)
         files.addWidget(self._save_button)
         self._open_button = QtWidgets.QPushButton("Open composition…")
+        self._open_button.setToolTip(OPEN_COMPOSITION_TIP)
+        self._open_button.setStatusTip(OPEN_COMPOSITION_TIP)
         files.addWidget(self._open_button)
         form.addLayout(files)
         self._notice = QtWidgets.QLabel()
@@ -868,7 +898,7 @@ class AnalysisSection:
         from pyqtgraph.Qt import QtWidgets  # noqa: PLC0415
 
         path, _ = QtWidgets.QFileDialog.getSaveFileName(
-            self._widget, "Save composition", "", _COMPOSITION_FILTER
+            self._widget, SAVE_COMPOSITION_TITLE, "", _COMPOSITION_FILTER
         )
         if path:
             self.save_composition(path)
