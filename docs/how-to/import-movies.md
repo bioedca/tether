@@ -84,6 +84,11 @@ channel split, so the layout reads its positions in the turned frame. A layout t
 fit the frame is not applied, and the note gives the reason. Two rectangles that overlap are
 allowed, with a warning.
 
+Turn the mouse wheel over the frame view to scroll the dock. To zoom the frame view, hold
+Ctrl (Command on macOS) and turn the wheel. The first time that you turn the wheel over the
+frame view, a hint near it tells you this. The wheel changes a box, such as **Donor**, only
+after you click the box or move to it with Tab.
+
 Separate the frame steps with commas. Tether knows four steps:
 
 - `rotate 90`, `rotate 180` or `rotate 270` turns the frame clockwise.
