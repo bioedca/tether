@@ -7,13 +7,18 @@ user:
 
 * **adds movies** with **Add movies…** or by a drop of files on the page. Each movie is read
   once on the background worker, and the page shows its reader, its shape, its pixel type
-  and each metadata value with its origin (from the file, from you, or unknown);
+  and each metadata value with its origin (from the file, from you, or unknown). A file
+  that is not added is one line of the message under the page, with what to do when the
+  file only stores its frames in a way the in-place reader cannot read (#1940), and the
+  reader's own words under **Details**;
 * **pairs two movies** as the donor and the acceptor files of one acquisition (#909). The
   pair is refused when the frame count, the frame time, the pixel type or the frame size
   differ;
 * **sets the channel layout** (#908) and the **frame steps** (#1435), and exchanges the
   donor and the acceptor. Each change shows at once on the frame view, as two outlined
-  rectangles on the first frame, and is kept for the movie only on **Apply**;
+  rectangles on the first frame, and is kept only on **Apply**, which applies it to every
+  selected movie and names the count and each movie that refused it (#1942). A movie with
+  no layout of its own shows the layout last applied, marked as not applied yet;
 * **saves a recipe** (#899) with one ``extract`` step for each applied movie, or **uses a
   movie in the extraction page** beside it, which receives the movie and its layout;
 * on the open project, **links a missing source again** (#912) and **gives a missing frame
@@ -41,12 +46,37 @@ if TYPE_CHECKING:
     from tether.gui.tasks import TaskOutcome
     from tether.project.core import Project
 
-__all__ = ["ImportEntry", "ImportPage"]
+__all__ = ["IMPORT_GUIDE", "ImportEntry", "ImportPage", "Refusal", "refusal_text"]
 
 #: The interval of the main-thread poll of a running read or link, in ms.
 _POLL_MS = 50
 
 _RECIPE_FILTER = "Tether recipe (*.json);;All files (*)"
+
+#: The guide, and its section, that says how to save a copy Tether reads (#1940).
+IMPORT_GUIDE = "docs/how-to/import-movies.md"
+_GUIDE_SECTION = "#if-a-movie-is-not-added"
+
+# The memory-map refusal of ``tether.io.movie.MovieReader``: a compressed TIFF, or one whose
+# frames are not one block. An uncompressed copy of such a file opens (#1940).
+_NOT_MAPPABLE = "is not memory-mappable"
+
+# Each names only the files refused for how they store their frames ({names}), so a file
+# refused for another reason in the same batch is not given this remedy.
+_STORAGE_WHY = (
+    "Why: Tether reads a movie in place, one frame at a time, without loading the whole "
+    "file. That needs an uncompressed TIFF that keeps its frames one after another. The "
+    "frames of {names} are compressed, or kept in separate pieces."
+)
+_STORAGE_TODO = (
+    "What to do: open {names} in Fiji and save a copy{each} with File > Save As > Tiff…, "
+    "under a new name. Then add the copy. The guide Import movies shows the steps."
+)
+
+_HIDDEN_LAYOUT = (
+    "the movie pair shown hides the layout boxes. Select this movie on its own to see and "
+    "apply its layout"
+)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -76,16 +106,62 @@ class ImportEntry:
         return f"{self.donor.name} + {self.acceptor.name}"
 
 
-def _read_movies(paths: Sequence[Path]) -> tuple[list[tuple[Any, Any]], list[str]]:
+@dataclasses.dataclass(frozen=True)
+class Refusal:
+    """One file that was not added: the line the page shows, and the reader's words.
+
+    ``storage`` says that the file opens once it is saved again as an uncompressed TIFF
+    whose frames are one block: the reader refused how it stores its frames, not what it
+    holds.
+    """
+
+    name: str
+    line: str
+    detail: str
+    storage: bool = False
+
+
+def _refusal(path: Path, exc: RequestRefused) -> Refusal:
+    causes: list[str] = []
+    cause = exc.__cause__
+    while cause is not None:
+        causes.append(str(cause))
+        cause = cause.__cause__
+    detail = " <- ".join([str(exc), *causes[1:]])
+    if causes and _NOT_MAPPABLE in causes[0]:
+        line = f"{path.name}: Tether cannot read how this file stores its frames."
+        return Refusal(path.name, line, detail, storage=True)
+    return Refusal(path.name, str(exc), detail)
+
+
+def _read_movies(paths: Sequence[Path]) -> tuple[list[tuple[Any, Any]], list[Refusal]]:
     """Describe each movie and read its first frame, from one open of it (worker thread)."""
     found: list[tuple[Any, Any]] = []
-    refused: list[str] = []
+    refused: list[Refusal] = []
     for path in paths:
         try:
             found.append(mi.inspect_movie(path))
         except RequestRefused as exc:
-            refused.append(str(exc))
+            refused.append(_refusal(path, exc))
     return found, refused
+
+
+def refusal_text(added: int, refused: Sequence[Refusal]) -> str:
+    """Return the message of one **Add movies**: what was added, each file refused, what to do.
+
+    Each refused file is one line. When a file was refused only for how it stores its
+    frames, the message says why and what to do, in that order.
+    """
+    lines = [f"Added {added} movie(s)."] if added else []
+    if refused:
+        lines.append(f"{len(refused)} file(s) not added:")
+        lines += [f"• {r.line}" for r in refused]
+    storage = [r.name for r in refused if r.storage]
+    if storage:
+        names = ", ".join(storage)
+        each = " of each" if len(storage) > 1 else ""
+        lines += [_STORAGE_WHY.format(names=names), _STORAGE_TODO.format(names=names, each=each)]
+    return "\n".join(lines) or "No movie added."
 
 
 def _rect_text(rect: tuple[int, ...] | None) -> str:
@@ -146,6 +222,9 @@ class ImportPage:
         self._project: Project | None = None
         self._sources: tuple[mi.ProjectSource, ...] = ()
         self._frame_times: tuple[mi.FrameTime, ...] = ()
+        # The layout and frame steps last applied in this session: the start of a movie
+        # that has none of its own (#1942).
+        self._last_applied: tuple[mi.LayoutChoice, str] | None = None
         self._loading = False
         self._build()
 
@@ -307,6 +386,25 @@ class ImportPage:
         self._message.setAccessibleName("Import message")
         self._message.setTextInteractionFlags(QtCore.Qt.TextInteractionFlag.TextSelectableByMouse)
         layout.addWidget(self._message)
+        from tether.gui import about
+
+        self._guide_link = QtWidgets.QLabel(
+            f'<a href="{about.docs_page_url(IMPORT_GUIDE)}{_GUIDE_SECTION}">'
+            "Open the guide Import movies</a>"
+        )
+        self._guide_link.setOpenExternalLinks(True)
+        self._guide_link.setVisible(False)
+        layout.addWidget(self._guide_link)
+        self._details_button = QtWidgets.QPushButton("&Details")
+        self._details_button.setCheckable(True)
+        self._details_button.setVisible(False)
+        self._details = QtWidgets.QPlainTextEdit()
+        self._details.setReadOnly(True)
+        self._details.setAccessibleName("Import message details")
+        self._details.setVisible(False)
+        self._details_button.toggled.connect(self._details.setVisible)
+        layout.addWidget(self._details_button)
+        layout.addWidget(self._details)
         layout.addStretch(1)
         self._kind_changed()
         self._show_project()
@@ -332,6 +430,16 @@ class ImportPage:
     def message(self) -> str:
         """The page's last message: a refusal, a warning or what an action did."""
         return str(self._message.text())
+
+    @property
+    def message_details(self) -> str:
+        """The reader's own words for each file the last **Add movies** refused."""
+        return str(self._details.toPlainText())
+
+    @property
+    def guide_link(self) -> Any:
+        """The link to the guide that the message names (a ``QLabel``), shown with it."""
+        return self._guide_link
 
     @property
     def details(self) -> list[tuple[str, str, str]]:
@@ -403,16 +511,18 @@ class ImportPage:
             self._say(f"Movies not added: {outcome.error}")
             return
         found, refused = outcome.value
+        # The whole message is on the page; the status bar gets one line that fits it.
+        status = f"Added {len(found)} movie(s)." if found else ""
+        if refused:
+            status += f" Not added: {len(refused)} file(s), listed on the Import panel."
+        self._say(refusal_text(len(found), refused), status=status.strip() or None, refused=refused)
         if not found:  # keep the list and the draft as they are (#1528)
-            self._say(" ".join(f"Not added: {r}" for r in refused) or "No movie added.")
             return
         current = None
         for description, frame in found:
             self._frames[description.path] = frame
             current = self._place(description)
         self._refresh_list(current)
-        added = f"Added {len(found)} movie(s)."
-        self._say(" ".join([added, *(f"Not added: {r}" for r in refused)]))
 
     def _place(self, movie: mi.MovieDescription) -> int:
         """Add ``movie``, or replace the entry that already holds its file; return its row.
@@ -538,26 +648,72 @@ class ImportPage:
         return True
 
     def apply(self) -> bool:
-        """Keep the draft layout and frame steps for the selected movie, once they fit it."""
-        entry = self._current()
-        if entry is None:
+        """Keep the draft layout and frame steps for each selected movie that it fits.
+
+        With no movie selected, the current one is used. A movie the draft does not fit
+        (another frame size) keeps what it had and is named with its reason, and the others
+        are still applied (#1942). Returns whether any movie was applied.
+        """
+        rows = self._selected_rows() or (
+            [self._movie_list.currentRow()] if self._current() is not None else []
+        )
+        if not rows:
             self._say("Not applied: select a movie first")
             return False
         try:
             layout, steps = self.draft()
-            view = mi.frame_view(self._frames[entry.donor.path], layout, steps, pair=entry.is_pair)
         except RequestRefused as exc:
             self._say(f"Not applied: {exc}")
             return False
-        row = self._movie_list.currentRow()
-        self._entries[row] = dataclasses.replace(
-            entry, layout=layout, frame_steps=steps, applied=True
+        applied: list[int] = []
+        warned: list[tuple[str, str]] = []
+        refused: list[tuple[str, str]] = []
+        # A movie pair hides the layout boxes, so a single movie never takes a layout it
+        # could not see from the draft of a pair.
+        current = self._current()
+        hidden = current is not None and current.is_pair
+        for row in rows:
+            entry = self._entries[row]
+            if hidden and not entry.is_pair:
+                refused.append((entry.name, _HIDDEN_LAYOUT))
+                continue
+            try:
+                view = mi.frame_view(
+                    self._frames[entry.donor.path], layout, steps, pair=entry.is_pair
+                )
+            except RequestRefused as exc:
+                refused.append((entry.name, str(exc)))
+                continue
+            self._entries[row] = dataclasses.replace(
+                entry, layout=layout, frame_steps=steps, applied=True
+            )
+            applied.append(row)
+            if view.warning:
+                warned.append((entry.name, view.warning))
+        if len(rows) == 1:
+            if refused:  # the draft stays in the form, to be corrected
+                self._say(f"Not applied: {refused[0][1]}")
+                return False
+            self._finish_apply(layout, steps, applied)
+            name = self._entries[applied[0]].name
+            self._say(f"Applied to {name}" + (f". Warning: {warned[0][1]}" if warned else ""))
+            return True
+        if applied:
+            self._finish_apply(layout, steps, applied)
+        lines = [f"Applied to {len(applied)} of {len(rows)} selected movies."]
+        lines += [f"Not applied to {name}: {reason}" for name, reason in refused]
+        lines += [f"Warning for {name}: {warning}" for name, warning in warned]
+        status = lines[0] + (
+            f" Not applied: {len(refused)}, listed on the Import panel." if refused else ""
         )
-        self._refresh_list(row)
-        self._say(
-            f"Applied to {entry.name}" + (f". Warning: {view.warning}" if view.warning else "")
-        )
-        return True
+        self._say("\n".join(lines), status=status)
+        return bool(applied)
+
+    def _finish_apply(self, layout: mi.LayoutChoice, steps: str, applied: list[int]) -> None:
+        """Remember the applied layout, and show the list again on a movie that has it."""
+        self._last_applied = (layout, steps)
+        current = self._movie_list.currentRow()
+        self._refresh_list(current if current in applied else applied[0])
 
     def _fill_donor_positions(self) -> None:
         kind = str(self._kind_combo.currentData())
@@ -640,6 +796,11 @@ class ImportPage:
         self._show_details(entry)
         if entry is None:
             self._draft_changed()
+            return
+        if self._last_applied is not None and not _has_layout(entry):
+            # A movie with no layout of its own starts from the last one applied; the
+            # frame view marks it as not applied yet (#1942).
+            self.set_layout(*self._last_applied)
             return
         self.set_layout(entry.layout, entry.frame_steps)
 
@@ -927,14 +1088,30 @@ class ImportPage:
         self._say(f"{feature} unavailable: wait for the running read to finish")
         return True
 
-    def _say(self, text: str) -> None:
+    def _say(
+        self, text: str, *, status: str | None = None, refused: Sequence[Refusal] = ()
+    ) -> None:
+        """Show ``text`` under the page and ``status`` (default ``text``) in the status bar.
+
+        The guide link and **Details** show only with the message of the files ``refused``.
+        """
         self._message.setText(text)
-        self._status(text)
+        self._guide_link.setVisible(any(r.storage for r in refused))
+        self._details.setPlainText("\n".join(r.detail for r in refused))
+        self._details_button.setVisible(bool(refused))
+        if not refused:
+            self._details_button.setChecked(False)
+        self._status(text if status is None else status)
 
     def close(self) -> None:
         """Forget a running read or link without applying it, and stop the worker."""
         self._tasks.abandon()
         self._tasks.shutdown()
+
+
+def _has_layout(entry: ImportEntry) -> bool:
+    """Whether ``entry`` has a layout of its own: applied, or kept from an earlier apply."""
+    return entry.applied or (entry.layout, entry.frame_steps) != (mi.LayoutChoice(), "")
 
 
 def _table(headers: Sequence[str], name: str) -> Any:

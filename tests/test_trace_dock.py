@@ -921,3 +921,430 @@ def test_dock_marks_the_calibration_window_apart_from_the_analysis_window(qtbot)
         assert dock.calibration_window is None and not dock.calibration_band.isVisible()
     with pytest.raises(ValueError, match="calibration_window"):
         TraceView(donor=np.ones(10), acceptor=np.ones(10), calibration_window=(4, 11))
+
+
+# --- the calibration band: named, optional, never the whole trace (#1958) ---------
+
+
+def _visible_regions(plot) -> list:
+    """The region items of ``plot`` that are drawn now."""
+    import pyqtgraph as pg
+
+    return [
+        item for item in plot.items if isinstance(item, pg.LinearRegionItem) and item.isVisible()
+    ]
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_calibration_band_is_named_in_the_legend(qtbot) -> None:
+    from pyqtgraph.Qt import QtWidgets
+
+    from tether.gui.trace_dock import CALIBRATION_WINDOW_TEXT, TraceDock
+
+    with TraceDock() as dock:
+        qtbot.addWidget(dock.widget)
+        dock.widget.show()
+        entry = dock.legend.findChild(QtWidgets.QWidget, "trace-legend-calibration")
+        assert entry is not None
+        dock.set_trace(TraceView(donor=np.ones(20), acceptor=np.ones(20)))
+        assert not entry.isVisible()  # no calibration window, nothing to name
+        dock.set_trace(
+            TraceView(donor=np.ones(20), acceptor=np.ones(20), calibration_window=(2, 16))
+        )
+        assert entry.isVisible() and dock.calibration_band.isVisible()
+        assert dock.calibration_legend_text == "Calibration window"
+        assert entry.toolTip() == CALIBRATION_WINDOW_TEXT
+        swatch = dock.legend.findChild(QtWidgets.QLabel, "trace-legend-calibration-swatch")
+        assert swatch is not None and not swatch.pixmap().isNull()
+        dock.clear()
+        assert not entry.isVisible()
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_calibration_band_view_option_hides_and_shows_it(qtbot) -> None:
+    from pyqtgraph.Qt import QtCore, QtWidgets
+
+    from tether.gui.trace_dock import CALIBRATION_BAND_TEXT, TraceDock
+
+    with TraceDock() as dock:
+        qtbot.addWidget(dock.widget)
+        dock.widget.show()
+        box = dock.calibration_band_checkbox
+        assert box.text() == "Calibration band" and box.isChecked()
+        assert box.toolTip() == CALIBRATION_BAND_TEXT
+        # It takes no focus, so Space stays the accept key of curation.
+        assert box.focusPolicy() == QtCore.Qt.FocusPolicy.NoFocus
+        told: list[bool] = []
+        dock.connect_calibration_band(told.append)
+        dock.set_trace(
+            TraceView(donor=np.ones(20), acceptor=np.ones(20), calibration_window=(2, 16))
+        )
+        entry = dock.legend.findChild(QtWidgets.QWidget, "trace-legend-calibration")
+        assert dock.calibration_band in _visible_regions(dock.intensity_plot)
+
+        box.click()  # a click is the user's choice, so the shell is told to store it
+        assert told == [False] and not dock.calibration_band_shown
+        assert dock.calibration_band not in _visible_regions(dock.intensity_plot)
+        assert not entry.isVisible()
+        # The choice holds for the next molecule.
+        dock.set_trace(
+            TraceView(donor=np.ones(30), acceptor=np.ones(30), calibration_window=(3, 20))
+        )
+        assert not dock.calibration_band.isVisible() and not entry.isVisible()
+
+        box.click()
+        assert told == [False, True] and dock.calibration_band.isVisible()
+        assert dock.calibration_band.getRegion() == pytest.approx((2.5, 19.5))
+        assert entry.isVisible()
+
+        # A call applies a stored choice and tells nobody, so nothing is written back.
+        dock.set_calibration_band_shown(False)
+        assert told == [False, True]
+        assert not box.isChecked() and not dock.calibration_band.isVisible()
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_calibration_window_of_the_whole_trace_draws_no_band(qtbot) -> None:
+    from tether.gui.trace_dock import TraceDock
+
+    with TraceDock(seconds_by_default=False) as dock:
+        qtbot.addWidget(dock.widget)
+        dock.widget.show()
+        dock.set_trace(
+            TraceView(donor=np.ones(20), acceptor=np.ones(20), calibration_window=(0, 20))
+        )
+        # No analysis window and a whole-trace calibration window: no region is drawn at all.
+        assert _visible_regions(dock.intensity_plot) == []
+        assert _visible_regions(dock.fret_plot) == []
+        assert dock.calibration_legend_text == "Calibration window: whole trace"
+        # A window one frame short of the trace is a band again.
+        dock.set_trace(
+            TraceView(donor=np.ones(20), acceptor=np.ones(20), calibration_window=(0, 19))
+        )
+        assert _visible_regions(dock.intensity_plot) == [dock.calibration_band]
+        assert dock.calibration_legend_text == "Calibration window"
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_calibration_band_differs_from_the_analysis_window_by_more_than_colour(qtbot) -> None:
+    from pyqtgraph.Qt import QtCore
+
+    from tether.gui import theme
+    from tether.gui.trace_dock import TraceDock
+
+    with TraceDock(seconds_by_default=False) as dock:
+        qtbot.addWidget(dock.widget)
+        dock.set_trace(
+            TraceView(
+                donor=np.ones(20),
+                acceptor=np.ones(20),
+                analysis_window=(2, 9),
+                calibration_window=(2, 16),
+            )
+        )
+        band = dock.calibration_band
+        # The band is hatched, not a flat tint, and its edges are solid lines ...
+        assert band.brush.style() == QtCore.Qt.BrushStyle.BDiagPattern
+        assert {line.pen.style() for line in band.lines} == {QtCore.Qt.PenStyle.SolidLine}
+        # ... while the analysis window is dashed lines over a flat grey shade.
+        assert {line.pen.style() for line in dock.window_lines} == {QtCore.Qt.PenStyle.DashLine}
+        for shade in (item for pair in dock.outside_window_shades for item in pair):
+            assert shade.brush.style() == QtCore.Qt.BrushStyle.SolidPattern
+        # A change of theme keeps the hatch and the solid edges.
+        dock.apply_theme(theme.current())
+        assert band.brush.style() == QtCore.Qt.BrushStyle.BDiagPattern
+        assert {line.pen.style() for line in band.lines} == {QtCore.Qt.PenStyle.SolidLine}
+
+
+# --- the legend strip (#1955) -------------------------------------------------
+
+
+def _global_rect(widget):
+    """``widget``'s rectangle in global screen coordinates."""
+    from pyqtgraph.Qt import QtCore
+
+    return QtCore.QRect(widget.mapToGlobal(QtCore.QPoint(0, 0)), widget.size())
+
+
+def _data_rect(dock, plot):
+    """The data area (view box) of ``plot`` in global screen coordinates."""
+    view = dock.graphics
+    rect = view.mapFromScene(plot.getViewBox().sceneBoundingRect()).boundingRect()
+    return rect.translated(view.viewport().mapToGlobal(rect.topLeft()) - rect.topLeft())
+
+
+def _drag(view, start, end) -> None:
+    """Press the left button at ``start`` on ``view``'s viewport, move to ``end``, release."""
+    from pyqtgraph.Qt import QtCore, QtGui, QtWidgets
+
+    viewport = view.viewport()
+    left = QtCore.Qt.MouseButton.LeftButton
+    none = QtCore.Qt.MouseButton.NoButton
+    modifiers = QtCore.Qt.KeyboardModifier.NoModifier
+    steps = [
+        (QtCore.QEvent.Type.MouseButtonPress, start, left, left),
+        *(
+            (QtCore.QEvent.Type.MouseMove, start + (end - start) * (i / 10), none, left)
+            for i in range(1, 11)
+        ),
+        (QtCore.QEvent.Type.MouseButtonRelease, end, left, none),
+    ]
+    for kind, point, button, buttons in steps:
+        local = QtCore.QPointF(point)
+        event = QtGui.QMouseEvent(
+            kind, local, QtCore.QPointF(viewport.mapToGlobal(local)), button, buttons, modifiers
+        )
+        QtWidgets.QApplication.sendEvent(viewport, event)
+
+
+@pytest.mark.gui
+@_needs_qt
+@pytest.mark.parametrize("size", [(520, 380), (900, 640), (1600, 1000)])
+def test_dock_legend_never_intersects_a_data_area(qtbot, size) -> None:
+    from tether.gui.trace_dock import TraceDock
+
+    smd = read_smd(FIXTURE)
+    with TraceDock() as dock:
+        qtbot.addWidget(dock.widget)
+        dock.widget.resize(*size)
+        dock.widget.show()
+        qtbot.waitExposed(dock.widget)
+        for molecule in (0, 1):  # a later molecule keeps the same legend
+            dock.set_trace(trace_from_smd(smd.raw, molecule, frame_time=0.1))
+            qtbot.wait(10)
+            # The plot itself carries no pyqtgraph legend: nothing can be drawn over the data.
+            assert dock.intensity_plot.legend is None
+            legend = _global_rect(dock.legend)
+            assert dock.legend.isVisible() and not legend.isEmpty()
+            for plot in (
+                dock.intensity_plot,
+                dock.intensity_histogram,
+                dock.fret_plot,
+                dock.fret_histogram,
+                dock.crosscorr_plot,
+            ):
+                data = _data_rect(dock, plot)
+                assert not data.isEmpty()
+                assert not legend.intersects(data), (size, plot, legend, data)
+            # A strip above the plots, not beside or under them.
+            assert legend.bottom() < _data_rect(dock, dock.intensity_plot).top()
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_dock_drag_from_the_top_right_of_the_data_area_pans_the_plot(qtbot) -> None:
+    from pyqtgraph.Qt import QtCore
+
+    from tether.gui.trace_dock import TraceDock
+
+    smd = read_smd(FIXTURE)
+    with TraceDock() as dock:
+        qtbot.addWidget(dock.widget)
+        dock.widget.resize(900, 640)
+        dock.widget.show()
+        qtbot.waitExposed(dock.widget)
+        dock.set_trace(trace_from_smd(smd.raw, 0, frame_time=0.1))
+        qtbot.wait(10)
+        view = dock.graphics
+        box = view.mapFromScene(dock.intensity_plot.getViewBox().sceneBoundingRect()).boundingRect()
+        # Where the old legend sat: just inside the top-right corner of the data area.
+        start = QtCore.QPointF(box.right() - 15, box.top() + 15)
+        before = dock.intensity_plot.getViewBox().viewRange()[0]
+        _drag(view, start, start - QtCore.QPointF(150, 0))
+        after = dock.intensity_plot.getViewBox().viewRange()[0]
+        assert after[0] > before[0] and after[1] > before[1]  # panned right along time
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_dock_legend_swatches_are_as_thick_as_their_curves(qtbot) -> None:
+    from pyqtgraph.Qt import QtGui, QtWidgets
+
+    from tether.gui.trace_dock import TraceDock
+
+    with TraceDock() as dock:
+        qtbot.addWidget(dock.widget)
+        dock.set_trace(TraceView(donor=np.ones(20), acceptor=np.ones(20)))
+        for token, curve in (
+            ("donor", dock.donor_curve),
+            ("acceptor", dock.acceptor_curve),
+            ("total", dock.total_curve),
+        ):
+            swatch = dock.legend.findChild(QtWidgets.QLabel, f"trace-legend-{token}-swatch")
+            assert swatch is not None
+            image = swatch.pixmap().toImage()
+            pen = curve.opts["pen"]
+            assert image.height() >= pen.widthF()
+            assert image.height() < image.width()  # a bar, not a square
+            assert QtGui.QColor(image.pixel(0, 0)) == pen.color()
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_dock_legend_names_the_total_only_while_it_is_drawn(qtbot) -> None:
+    from pyqtgraph.Qt import QtWidgets
+
+    from tether.gui.trace_dock import TraceDock
+
+    with TraceDock() as dock:
+        qtbot.addWidget(dock.widget)
+        dock.widget.show()
+        dock.set_trace(TraceView(donor=np.ones(20), acceptor=np.ones(20)))
+        total = dock.legend.findChild(QtWidgets.QWidget, "trace-legend-total")
+        assert total is not None and total.isVisible()
+        dock.set_intensity_mode("relative")  # no total curve outside ND-Raw
+        assert not dock.total_curve.isVisible() and not total.isVisible()
+        dock.set_intensity_mode("raw")
+        assert dock.total_curve.isVisible() and total.isVisible()
+
+
+# --- Reset view and Keep zoom (#1957) ----------------------------------------
+
+
+def _x_range(plot) -> tuple[float, float]:
+    left, right = plot.getViewBox().viewRange()[0]
+    return float(left), float(right)
+
+
+def _shows_whole_trace(plot, trace: TraceView) -> bool:
+    x = trace.time_axis("seconds")
+    left, right = _x_range(plot)
+    return left <= float(x[0]) and right >= float(x[-1])
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_reset_view_returns_both_plots_to_the_whole_trace(qtbot) -> None:
+    from pyqtgraph.Qt import QtCore
+
+    from tether.gui.trace_dock import RESET_VIEW_TEXT, TraceDock
+
+    smd = read_smd(FIXTURE)
+    trace = trace_from_smd(smd.raw, 0, frame_time=0.1)
+    with TraceDock() as dock:
+        qtbot.addWidget(dock.widget)
+        dock.widget.resize(900, 640)
+        dock.widget.show()
+        qtbot.waitExposed(dock.widget)
+        button = dock.reset_view_button
+        assert button.text() == "Reset view" and button.toolTip() == RESET_VIEW_TEXT
+        # It takes no keyboard focus, so Space and the arrows stay curation keys.
+        assert button.focusPolicy() == QtCore.Qt.FocusPolicy.NoFocus
+        button.click()  # nothing to reset yet: it does nothing
+
+        dock.set_trace(trace)
+        qtbot.wait(10)
+        for plot in (dock.intensity_plot, dock.fret_plot):
+            assert _shows_whole_trace(plot, trace)
+
+        # A stray wheel zoom on the FRET plot, in time and in E, and one on the intensity.
+        dock.fret_plot.getViewBox().scaleBy(x=0.2, y=0.5)
+        dock.intensity_plot.getViewBox().scaleBy(y=0.1)
+        for plot in (dock.intensity_plot, dock.fret_plot):
+            assert not _shows_whole_trace(plot, trace)
+
+        button.click()
+        qtbot.wait(10)
+        for plot in (dock.intensity_plot, dock.fret_plot):
+            assert _shows_whole_trace(plot, trace)
+        assert dock.fret_plot.getViewBox().viewRange()[1] == pytest.approx([0.0, 1.0])
+        low, high = dock.intensity_plot.getViewBox().viewRange()[1]
+        assert low <= float(np.nanmin(trace.donor)) and high >= float(np.nanmax(trace.total))
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_a_new_molecule_shows_its_whole_trace_unless_keep_zoom_is_on(qtbot) -> None:
+    from pyqtgraph.Qt import QtCore
+
+    from tether.gui.trace_dock import KEEP_ZOOM_TEXT, TraceDock
+
+    smd = read_smd(FIXTURE)
+    first, second, third = (trace_from_smd(smd.raw, m, frame_time=0.1) for m in (0, 1, 2))
+    with TraceDock() as dock:
+        qtbot.addWidget(dock.widget)
+        dock.widget.resize(900, 640)
+        dock.widget.show()
+        qtbot.waitExposed(dock.widget)
+        box = dock.keep_zoom_checkbox
+        assert box.text() == "Keep zoom" and box.toolTip() == KEEP_ZOOM_TEXT
+        assert box.focusPolicy() == QtCore.Qt.FocusPolicy.NoFocus
+        assert not dock.keep_zoom and not box.isChecked()  # off by default
+
+        dock.set_trace(first)
+        dock.fret_plot.getViewBox().scaleBy(x=0.2)
+        dock.set_trace(second)
+        qtbot.wait(10)
+        for plot in (dock.intensity_plot, dock.fret_plot):
+            assert _shows_whole_trace(plot, second)
+
+        box.click()  # a click turns it on
+        assert dock.keep_zoom
+        dock.fret_plot.getViewBox().scaleBy(x=0.2)
+        zoomed = _x_range(dock.intensity_plot)
+        dock.set_trace(third)
+        qtbot.wait(10)
+        assert _x_range(dock.intensity_plot) == pytest.approx(zoomed)
+        assert not _shows_whole_trace(dock.intensity_plot, third)
+
+        dock.set_keep_zoom(False)  # a call moves the box too
+        assert not box.isChecked() and not dock.keep_zoom
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_unequal_time_ranges_put_time_values_on_both_plots(qtbot) -> None:
+    from tether.gui.trace_dock import TraceDock
+
+    smd = read_smd(FIXTURE)
+    with TraceDock() as dock:
+        qtbot.addWidget(dock.widget)
+        dock.set_trace(trace_from_smd(smd.raw, 0, frame_time=0.1))
+        intensity_axis = dock.intensity_plot.getAxis("bottom")
+        fret_axis = dock.fret_plot.getAxis("bottom")
+
+        # Equal ranges: the FRET plot's axis below serves both, as before.
+        assert _x_range(dock.intensity_plot) == pytest.approx(_x_range(dock.fret_plot))
+        assert not dock.intensity_time_values
+        assert not intensity_axis.style["showValues"] and fret_axis.style["showValues"]
+
+        # The intensity plot moves while the FRET plot does not follow: the ranges differ.
+        fret_view = dock.fret_plot.getViewBox()
+        fret_view.blockLink(True)
+        try:
+            dock.intensity_plot.setXRange(20.0, 60.0, padding=0)
+        finally:
+            fret_view.blockLink(False)
+        assert _x_range(dock.intensity_plot) != pytest.approx(_x_range(dock.fret_plot))
+        assert dock.intensity_time_values
+        assert intensity_axis.style["showValues"] and fret_axis.style["showValues"]
+
+        dock.reset_view()  # equal again: the values go back to the plot below
+        assert _x_range(dock.intensity_plot) == pytest.approx(_x_range(dock.fret_plot))
+        assert not dock.intensity_time_values and not intensity_axis.style["showValues"]
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_pixel_aligned_plots_with_unequal_ranges_label_both_time_axes(qtbot) -> None:
+    from tether.gui.trace_dock import TraceDock
+
+    smd = read_smd(FIXTURE)
+    with TraceDock() as dock:
+        qtbot.addWidget(dock.widget)
+        dock.widget.resize(900, 640)
+        dock.widget.show()
+        qtbot.waitExposed(dock.widget)
+        dock.set_trace(trace_from_smd(smd.raw, 0, frame_time=0.1))
+        qtbot.wait(10)
+        # Shown, the x-link lines the plots up by pixels; left axes of different widths
+        # then give the two plots different time ranges, and the top plot its own values.
+        widths = {plot.getAxis("left").width() for plot in (dock.intensity_plot, dock.fret_plot)}
+        unequal = _x_range(dock.intensity_plot) != pytest.approx(_x_range(dock.fret_plot))
+        assert unequal == (len(widths) == 2)
+        assert dock.intensity_time_values == unequal
+        assert dock.intensity_plot.getAxis("bottom").style["showValues"] == unequal

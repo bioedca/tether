@@ -194,12 +194,15 @@ def test_two_spellings_of_one_project_share_one_identity(tmp_path: Path) -> None
 
 
 def test_layout_round_trips_and_clears(prefs: Path) -> None:
-    record_layout(b"\x00geo\xff", b"\x01state", prefs, section_hidden=["b", "a", "a"])
+    record_layout(
+        b"\x00geo\xff", b"\x01state", prefs, section_hidden=["b", "a", "a"], docks=["d", "c"]
+    )
     layout = stored_layout(prefs)
     assert layout is not None
     assert layout.geometry == b"\x00geo\xff"
     assert layout.state == b"\x01state"
     assert layout.section_hidden == ("a", "b")
+    assert layout.docks == ("c", "d")
     clear_layout(prefs)
     assert stored_layout(prefs) is None
 
@@ -256,6 +259,27 @@ def test_a_bad_curator_name_is_refused_and_nothing_is_written(prefs: Path, bad: 
     with pytest.raises(ValueError):
         set_curator_name(bad, prefs)  # type: ignore[arg-type]
     assert not prefs.exists()
+
+
+def test_the_calibration_band_shows_unless_turned_off(prefs: Path) -> None:
+    # #1958: unset is shown, a stored answer is read back, and nothing else is touched.
+    assert preferences.calibration_band_shown(prefs) is True
+    assert not prefs.exists()  # reading creates nothing
+    set_curator_name("Ana", prefs)
+    preferences.set_calibration_band_shown(False, prefs)
+    assert preferences.calibration_band_shown(prefs) is False
+    assert curator_name(prefs) == "Ana"
+    preferences.set_calibration_band_shown(True, prefs)
+    assert preferences.calibration_band_shown(prefs) is True
+
+
+@pytest.mark.parametrize("value", ["no", 0, None, [False]])
+def test_a_calibration_band_value_that_is_not_a_boolean_reads_as_shown(
+    prefs: Path, value: object
+) -> None:
+    prefs.parent.mkdir(parents=True)
+    prefs.write_text(json.dumps({"schema": 1, "calibration_band": value}), encoding="utf-8")
+    assert preferences.calibration_band_shown(prefs) is True
 
 
 def test_a_write_keeps_keys_this_version_does_not_know(prefs: Path) -> None:

@@ -14,6 +14,9 @@ meets, on real ``.tether`` stores and headless under ``pytest-qt``:
 A second reject key press on a rejected molecule keeps the reason it has, and an undo of
 that press leaves the molecule as it was before it (#1757).
 
+**Set reason** is off, through its requirement gate, for every molecule that is not
+rejected, and at the default layout the note field shows its placeholder whole (#1965).
+
 The dock row itself (what it shows, when its controls are on) is tested here too. The
 command line alone is tested in ``tests/test_cli_label_reject.py``.
 """
@@ -476,3 +479,75 @@ def test_a_write_that_fails_says_so_and_keeps_the_row(shell, qtbot, tmp_path, mo
     assert _reason(project.path, keys[0]) == ("unspecified", "")
     assert panel.reason == "unspecified"
     assert "reject reason" not in shell.undo_action.text()
+
+
+# --- #1965: Set reason only for a rejected molecule, and a note field that fits ------------
+
+
+def _shown_whole(field, text: str) -> bool:
+    """Whether ``field`` shows ``text`` whole, with no scroll and no elision.
+
+    The width the field draws text in is the one ``QLineEdit`` paints with: its contents
+    rectangle, less its text margins and the 2-pixel margin on each side. A text scrolls once
+    its advance reaches that width (the cursor after it needs a pixel too), and a placeholder
+    is elided once it is wider.
+    """
+    from pyqtgraph.Qt import QtWidgets
+
+    option = QtWidgets.QStyleOptionFrame()
+    field.initStyleOption(option)
+    contents = field.style().subElementRect(
+        QtWidgets.QStyle.SubElement.SE_LineEditContents, option, field
+    )
+    margins = field.textMargins()
+    width = contents.width() - margins.left() - margins.right() - 4
+    return field.fontMetrics().horizontalAdvance(text) < width
+
+
+def test_set_reason_is_off_through_its_gate_for_any_molecule_not_rejected(
+    shell, qtbot, tmp_path
+) -> None:
+    from pyqtgraph.Qt import QtCore
+
+    from tether.gui.requirements import PROJECT_OPEN, REQUIREMENT_PROPERTY
+
+    _loaded(shell, tmp_path)
+    panel = shell.trace_dock.reject_reason
+    button = panel.apply_button
+    # The requirement ratchet of #898 sees the button as gated, and a gate of the shell owns it.
+    assert button.property(REQUIREMENT_PROPERTY) == PROJECT_OPEN
+    assert any(gate.control is button for gate in shell.requirement_gates)
+
+    def assert_off() -> None:
+        assert panel.reason is None
+        assert not button.isEnabled()
+        assert button.toolTip() == NO_REJECT_TEXT
+        assert button.accessibleDescription() == NO_REJECT_TEXT
+
+    assert_off()  # undecided
+    _reject(qtbot, shell)
+    assert button.isEnabled()
+    qtbot.keyClick(shell.molecule_list, QtCore.Qt.Key.Key_Space)
+    assert_off()  # accepted
+    shell.undo_action.trigger()
+    assert button.isEnabled()  # rejected again
+    shell.undo_action.trigger()
+    assert_off()  # undecided again
+    _reject(qtbot, shell)
+    shell._unreject_button.click()
+    assert_off()  # un-rejected
+    shell.molecule_list.setCurrentRow(1)
+    assert_off()  # another undecided molecule
+
+
+def test_at_the_default_layout_the_note_placeholder_is_shown_whole(shell, qtbot, tmp_path) -> None:
+    _loaded(shell, tmp_path)
+    shell.set_section("curate")
+    shell.window.show()  # at the size the shell gives a fresh window
+    qtbot.waitExposed(shell.window)
+    _reject(qtbot, shell)
+    note = shell.trace_dock.reject_reason.note_field
+    placeholder = note.placeholderText()
+
+    assert placeholder == "Note (the reason 'other' needs one)"
+    assert _shown_whole(note, placeholder)

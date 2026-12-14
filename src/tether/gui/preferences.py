@@ -75,6 +75,10 @@ newer version's keys survive a session of this one. A JSON object of another ``s
 file too large to read, is never replaced: a write refuses with `OSError` and leaves it as it
 was.
 
+**The calibration band** (#1958). ``calibration_band`` (a boolean) holds whether the trace
+panel shows the calibration window's band ([`calibration_band_shown`][]); unset, or a value
+that is not a boolean, reads as shown.
+
 **A project's identity** is its resolved absolute path, case-folded on Windows
 ([`project_identity`][]). The ``.tether`` format has no identifier of its own, and the
 inode changes when a project is rewritten, so a path is the stable key that exists. A
@@ -119,6 +123,7 @@ __all__ = [
     "PreferencesDialog",
     "add_recent_project",
     "advance_after_curation",
+    "calibration_band_shown",
     "clear_layout",
     "curator_name",
     "detail_level",
@@ -135,6 +140,7 @@ __all__ = [
     "reopen_last_project",
     "resume_molecule",
     "set_advance_after_curation",
+    "set_calibration_band_shown",
     "set_curator_name",
     "set_detail_level",
     "set_reopen_last_project",
@@ -192,6 +198,7 @@ _MOVIES = "movie_locations"
 _THEME = "theme"
 _ADVANCE = "advance_after_curation"
 _DETAIL = "detail_level"
+_CALIBRATION_BAND = "calibration_band"
 _SHA256_HEX = frozenset("0123456789abcdef")
 
 # The file holds up to RESUME_LIMIT paths plus Qt's layout bytes; anything far larger is
@@ -519,6 +526,10 @@ class StoredLayout(NamedTuple):
     Qt's state cannot tell such a dock from one the user closed, and the shell (#341) hides
     every dock of a section that is not showing; these docks count as shown on restore.
     """
+    docks: tuple[str, ...] = ()
+    """The object names of every dock the state places, so a dock that no longer exists
+    is found before Qt is given the state (#1933). Empty in a layout stored before it.
+    """
 
 
 def stored_layout(preferences_file: Path | None = None) -> StoredLayout | None:
@@ -529,9 +540,13 @@ def stored_layout(preferences_file: Path | None = None) -> StoredLayout | None:
     geometry, state = _decode(value.get("geometry")), _decode(value.get("state"))
     if geometry is None or state is None:
         return None
-    hidden = value.get("section_hidden", [])
-    names = tuple(n for n in hidden if isinstance(n, str)) if isinstance(hidden, list) else ()
-    return StoredLayout(geometry, state, names)
+    return StoredLayout(
+        geometry, state, _names(value.get("section_hidden")), _names(value.get("docks"))
+    )
+
+
+def _names(value: object) -> tuple[str, ...]:
+    return tuple(n for n in value if isinstance(n, str)) if isinstance(value, list) else ()
 
 
 def record_layout(
@@ -540,16 +555,19 @@ def record_layout(
     preferences_file: Path | None = None,
     *,
     section_hidden: Iterable[str] = (),
+    docks: Iterable[str] = (),
 ) -> Path:
     """Store the main window's ``saveGeometry`` and ``saveState`` bytes.
 
     ``section_hidden`` names the docks hidden only because their section was not current
-    ([`StoredLayout.section_hidden`][]).
+    ([`StoredLayout.section_hidden`][]), and ``docks`` every dock the state places
+    ([`StoredLayout.docks`][]).
     """
     encoded = {
         "geometry": base64.b64encode(bytes(geometry)).decode("ascii"),
         "state": base64.b64encode(bytes(state)).decode("ascii"),
         "section_hidden": sorted({str(name) for name in section_hidden}),
+        "docks": sorted({str(name) for name in docks}),
     }
 
     def mutate(data: dict[str, Any]) -> None:
@@ -611,6 +629,28 @@ def set_curator_name(name: str | None, preferences_file: Path | None = None) -> 
             data.pop(_CURATOR, None)
         else:
             data[_CURATOR] = value
+
+    return _update(preferences_file, mutate)
+
+
+# --- the calibration band of the trace panel (#1958) --------------------------------------
+
+
+def calibration_band_shown(preferences_file: Path | None = None) -> bool:
+    """Return whether the trace panel shows the calibration band; on unless turned off.
+
+    A value that is not a boolean reads as the default, shown.
+    """
+    value = _read(_resolve(preferences_file)).get(_CALIBRATION_BAND)
+    return value if isinstance(value, bool) else True
+
+
+def set_calibration_band_shown(shown: bool, preferences_file: Path | None = None) -> Path:
+    """Store whether the trace panel shows the calibration band (the **Calibration band** box)."""
+    value = bool(shown)
+
+    def mutate(data: dict[str, Any]) -> None:
+        data[_CALIBRATION_BAND] = value
 
     return _update(preferences_file, mutate)
 
