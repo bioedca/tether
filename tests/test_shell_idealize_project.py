@@ -498,7 +498,10 @@ def test_the_i_key_opens_the_dialog_and_fits_the_project(shell, qtbot, tmp_path,
         assert "a background task is running" in shell.status_message
         # The progress shows while the fit runs: none of the four fits has finished yet.
         qtbot.waitUntil(lambda: not busy.progress_row.isHidden(), timeout=5000)
-        qtbot.waitUntil(lambda: dialog.stage == "Fitting state count 1 of 4", timeout=5000)
+        # Read now rather than waited for: an event loop spun while the fit is held can
+        # outlast its gate on macOS (#1833). The fit reported its first fit before it began.
+        dialog.show_progress()
+        assert dialog.stage == "Fitting state count 1 of 4"
         assert re.fullmatch(r"Elapsed \d+:\d\d", dialog.elapsed)
         _assert_plain(dialog.texts())
         # Closed while the fit runs, the dialog comes back with the I key.

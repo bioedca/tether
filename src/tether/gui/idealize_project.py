@@ -630,7 +630,7 @@ class IdealizeProjectDialog:
         self._summary.setObjectName("idealize-project-summary")
         self._timer = QtCore.QTimer(dialog)
         self._timer.setInterval(500)
-        self._timer.timeout.connect(self._show_progress)
+        self._timer.timeout.connect(self.show_progress)
 
         buttons = QtWidgets.QDialogButtonBox()
         Role = QtWidgets.QDialogButtonBox.ButtonRole  # noqa: N806 - a Qt enum
@@ -829,7 +829,7 @@ class IdealizeProjectDialog:
         self._state = "running"
         self._fit_cancel.setEnabled(True)
         self._show_state()
-        self._show_progress()
+        self.show_progress()
         self._timer.start()
 
     def show_finished(
@@ -869,7 +869,8 @@ class IdealizeProjectDialog:
         self._analyze.setVisible(done)
         self._close.setText("Cancel" if choose else "Close")
 
-    def _show_progress(self) -> None:
+    def show_progress(self) -> None:
+        """Show the stage and the elapsed time now; a timer calls it twice a second."""
         if self._progress is None:
             return
         self._stage.setText(self._progress.stage)
