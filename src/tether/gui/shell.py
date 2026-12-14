@@ -5559,10 +5559,10 @@ class TetherShell:
         if self._fitted_sections is None or not self._window.isVisible():
             return
         self._fitted_sections.add(section_id)
-        sides = (
-            QtCore.Qt.DockWidgetArea.LeftDockWidgetArea,
-            QtCore.Qt.DockWidgetArea.RightDockWidgetArea,
-        )
+        sides = {
+            getattr(QtCore.Qt.DockWidgetArea, side.qt_name)
+            for side in (DockArea.LEFT, DockArea.RIGHT)
+        }
         # The docks of each side area, one for each tab group (its front tab first).
         stacks: dict[Any, list[Any]] = {}
         for dock in self._section_docks[section_id]:
