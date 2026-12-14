@@ -283,6 +283,184 @@ def test_no_check_is_no_note() -> None:
     assert sp.donor_side_note(_summary(None), donor_side="left") is None
 
 
+# --- the condition name and the frame time of an extraction (#1951) -----------------------
+
+
+def _write_timed_movie(path, seconds: float):
+    """The synthetic movie as an ImageJ TIFF whose file records ``seconds`` per frame."""
+    tifffile.imwrite(
+        path,
+        _movie_array().astype("<u2"),
+        imagej=True,
+        metadata={"axes": "TYX", "finterval": seconds},
+    )
+    return path
+
+
+def _stored(project):
+    """The conditions, the molecules' condition ids and the frame time record of ``project``."""
+    import h5py
+
+    from tether.project.conditions import read_condition_keys, validate_conditions
+    from tether.project.extract import _decode
+    from tether.project.movie_metadata import read_movie_metadata
+
+    with h5py.File(project, "r") as f:
+        ids = {_decode(c) for c in f["molecules/table"]["condition_id"][:]}
+    (record,) = read_movie_metadata(project).values()
+    return read_condition_keys(project), ids, validate_conditions(project), record
+
+
+def test_a_named_condition_has_its_row_and_is_not_dangling(tmp_path) -> None:
+    from tether.services import ExtractRequest
+    from tether.services import run as run_service
+
+    output = tmp_path / "named.tether"
+    request = ExtractRequest(
+        movie=str(_write_movie(tmp_path / "movie.tif")), output=str(output), condition=" WT "
+    )
+    summary = run_service(request).summary
+    keys, ids, report, _record = _stored(output)
+    (condition_id,) = ids
+    # The name, spaces at either end removed, is the condition's construct/variant, and its
+    # row is in the store: the molecules' condition is not dangling (#1951).
+    assert keys[condition_id].construct_variant == "WT"
+    assert report.dangling == {} and report.inconsistent == ()
+    assert (summary.condition_id, summary.condition_name) == (condition_id, "WT")
+
+
+def test_without_a_name_the_condition_is_the_file_names(tmp_path) -> None:
+    from tether.io.filename import parse_filename
+    from tether.services import ExtractRequest
+    from tether.services import run as run_service
+
+    output = tmp_path / "plain.tether"
+    movie = _write_movie(tmp_path / "movie.tif")
+    summary = run_service(ExtractRequest(movie=str(movie), output=str(output))).summary
+    keys, ids, report, _record = _stored(output)
+    assert ids == {parse_filename(movie.name).condition_id} == {summary.condition_id}
+    # As before #1951: the annotation step writes the row, so the condition dangles here.
+    assert keys == {} and set(report.dangling) == ids
+    assert summary.condition_name is None
+
+
+def test_a_given_frame_time_is_from_you_and_not_verified(tmp_path) -> None:
+    from tether.services import ExtractRequest
+    from tether.services import run as run_service
+
+    output = tmp_path / "timed.tether"
+    request = ExtractRequest(
+        movie=str(_write_movie(tmp_path / "movie.tif")), output=str(output), frame_time=0.05
+    )
+    summary = run_service(request).summary
+    *_, record = _stored(output)
+    assert (record.frame_time, record.frame_time_origin, record.frame_time_verified) == (
+        0.05,
+        "user",
+        False,
+    )
+    assert (summary.frame_time, summary.frame_time_origin) == (0.05, "user")
+
+
+def test_a_frame_time_the_file_records_keeps_its_origin(tmp_path) -> None:
+    from tether.services import ExtractRequest
+    from tether.services import run as run_service
+
+    output = tmp_path / "file.tether"
+    movie = _write_timed_movie(tmp_path / "movie.tif", 0.1)
+    summary = run_service(ExtractRequest(movie=str(movie), output=str(output))).summary
+    *_, record = _stored(output)
+    assert (record.frame_time, record.frame_time_origin, record.frame_time_verified) == (
+        pytest.approx(0.1),
+        "file",
+        True,
+    )
+    # A frame time given beside one the file records does not replace it.
+    again = tmp_path / "again.tether"
+    request = ExtractRequest(movie=str(movie), output=str(again), frame_time=0.05)
+    summary = run_service(request).summary
+    *_, record = _stored(again)
+    assert (record.frame_time_origin, summary.frame_time_origin) == ("file", "file")
+    assert record.frame_time == pytest.approx(0.1)
+
+
+def test_no_frame_time_is_allowed_and_unknown(tmp_path) -> None:
+    from tether.services import ExtractRequest
+    from tether.services import run as run_service
+
+    output = tmp_path / "untimed.tether"
+    request = ExtractRequest(movie=str(_write_movie(tmp_path / "movie.tif")), output=str(output))
+    summary = run_service(request).summary
+    *_, record = _stored(output)
+    assert (record.frame_time, record.frame_time_origin) == (0.0, "unknown")
+    assert (summary.frame_time, summary.frame_time_origin) == (0.0, "unknown")
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "message"),
+    [
+        ("condition", "   ", "condition must be a name"),
+        ("condition", "W\x00T", "condition must be a name"),
+        ("frame_time", 0.0, "frame_time must be a finite number of seconds above zero"),
+        ("frame_time", -0.1, "frame_time must be a finite number of seconds above zero"),
+        ("frame_time", float("nan"), "frame_time must be a finite number of seconds above zero"),
+    ],
+)
+def test_a_name_or_frame_time_that_cannot_be_recorded_is_refused(
+    tmp_path, field, value, message
+) -> None:
+    from tether.services import CommandFailed, ExtractRequest
+    from tether.services import run as run_service
+
+    output = tmp_path / "refused.tether"
+    request = ExtractRequest(
+        movie=str(_write_movie(tmp_path / "movie.tif")), output=str(output), **{field: value}
+    )
+    with pytest.raises(CommandFailed, match=message):
+        run_service(request)
+    assert not output.exists()
+
+
+def test_the_command_line_gives_the_same_two_values(tmp_path, capsys) -> None:
+    from tether import cli
+
+    movie = _write_movie(tmp_path / "movie.tif")
+    output = tmp_path / "cli.tether"
+    argv = ["extract", str(movie), "-o", str(output), "--condition", "WT", "--frame-time", "0.05"]
+    request = cli._extract_request(cli.build_parser().parse_args(argv))
+    assert (request.condition, request.frame_time) == ("WT", 0.05)
+    assert cli.main(argv) == 0
+    keys, (condition_id,), _report, record = _stored(output)
+    assert keys[condition_id].construct_variant == "WT"
+    assert (record.frame_time, record.frame_time_origin) == (0.05, "user")
+    line = capsys.readouterr().out.splitlines()[1]
+    assert line == (f"  condition WT ({condition_id}); frame time 0.05 s, from you, not verified")
+    # Without them, the line names the file name's condition and what stays unavailable.
+    plain = tmp_path / "plain.tether"
+    assert cli.main(["extract", str(movie), "-o", str(plain)]) == 0
+    line = capsys.readouterr().out.splitlines()[1]
+    assert "(from the file name); frame time not given: the time axis is in frames" in line
+
+
+def test_a_recipe_gives_the_same_two_values(tmp_path) -> None:
+    from tether.services import ExtractRequest
+    from tether.services import recipe as rc
+
+    movie = _write_movie(tmp_path / "movie.tif")
+    output = tmp_path / "recipe.tether"
+    step = ExtractRequest(movie=str(movie), output=str(output), condition="WT", frame_time=0.05)
+    recipe = rc.read_recipe(rc.write_recipe(tmp_path / "recipe.json", [step]))
+    (read,) = (s.request for s in recipe.steps)
+    assert (read.condition, read.frame_time) == ("WT", 0.05)
+    assert not rc.run_recipe(recipe).failed
+    keys, (condition_id,), report, record = _stored(output)
+    assert keys[condition_id].construct_variant == "WT" and report.dangling == {}
+    assert (record.frame_time, record.frame_time_origin) == (0.05, "user")
+    # Save as recipe gives them back from the project's job (#1951).
+    (saved,) = rc.recipe_from_project(output)
+    assert (saved.condition, saved.frame_time) == ("WT", 0.05)
+
+
 # --- the page ----------------------------------------------------------------------------
 
 

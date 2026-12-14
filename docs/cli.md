@@ -153,7 +153,8 @@ tether extract [-h] -o OUTPUT [--overwrite] [--donor-side {left,right}]
                [--map PATH] [--optics TEXT] [--confirm-optics]
                [--tdat PATH] [--profile PATH] [--frame-steps STEPS]
                [--map-frame-steps STEPS] [--donor-recipe RECIPE]
-               [--acceptor-recipe RECIPE]
+               [--acceptor-recipe RECIPE] [--condition NAME]
+               [--frame-time SECONDS]
                movie
 ```
 
@@ -194,6 +195,8 @@ tether extract [-h] -o OUTPUT [--overwrite] [--donor-side {left,right}]
 | `--map-frame-steps STEPS` | none | With `--tmap`: the default frame steps of the `.tmap`, which holds none of its own (note 8). |
 | `--donor-recipe RECIPE` | none | Turn, flip, move or crop the donor channel after the split, such as `flip h`. Beside `--tmap` or `--map` it may only turn and flip the channel (note 12). |
 | `--acceptor-recipe RECIPE` | none | The same for the acceptor channel (note 12). |
+| `--condition NAME` | the file name's condition | The name of the movie's condition. Tether writes the condition's row, so the condition is not left without a row (note 13). |
+| `--frame-time SECONDS` | none | The seconds per frame of a movie whose file records no frame time. Tether records it as *from you, not verified*. A frame time that the file records is kept (note 13). |
 
 **Notes**
 
@@ -227,6 +230,12 @@ tether extract [-h] -o OUTPUT [--overwrite] [--donor-side {left,right}]
 12. See [Channel recipes: turn one channel after the split](#channel-recipes-turn-one-channel-after-the-split).
     Like the frame steps, the recipes are not fields of an extraction profile, so you can give
     them beside `--profile`.
+13. The name replaces the construct/variant of the condition that the file name gives. The other
+    fields of that condition stay as the file name gives them. Without a frame time, the time
+    axis is in frames and rates in s⁻¹ are not available. You can give the frame time later
+    with [`tether metadata`](#tether-metadata) `--frame-time`. Only `--confirm-frame-time`
+    verifies it. The fields `condition` and `frame_time` of an `extract` step in a
+    [recipe](#tether-run) do the same.
 
 ### Get `--donor-side` right, and read the donor-side check
 
@@ -663,13 +672,16 @@ tether extract movie.tif -o movie.tether
 
 ```console
 Extracted 412 molecule(s) -> movie.tether
+  condition cond-3f9a1c0b7e21 (from the file name); frame time 0.1 s, from the file
   colocalization: partner-in-both kept 412 (donor-anchored would keep 455)
   donor side: 38 of 40 bleach events agree with the donor side as extracted.
 ```
 
-The second line names the [colocalization rule](#choose-the-colocalization-rule) and what the
-other rule would keep. The third line is the
-[donor-side check](#get-donor-side-right-and-read-the-donor-side-check).
+The second line names the condition of the molecules and the frame time with its origin. With
+`--condition` it names the condition by its name, and with no frame time it says what is not
+available (note 13). The third line names the
+[colocalization rule](#choose-the-colocalization-rule) and what the other rule would keep. The
+fourth line is the [donor-side check](#get-donor-side-right-and-read-the-donor-side-check).
 
 When the RMS residual of the registration is over `--rms-gate`, the extraction still succeeds
 and exits 0. A warning goes to stderr. Tether tags the affected molecules
@@ -3861,8 +3873,8 @@ A break between two parts of JSON does not change it:
 "channel_layout":null,
 "channel_layout_acceptor_rect":null,"channel_layout_donor":null,
 "channel_layout_donor_rect":null,"coloc_distance":3.0,"colocalization":"partner-in-both",
-"confirm_optics":false,"count_only":false,"detection_block":50,"detection_mode":null,"detection_threshold":null,
-"disk_radius":3.0,"donor_recipe":null,"donor_side":"left","frame_steps":null,"map_frame_steps":null,
+"condition":null,"confirm_optics":false,"count_only":false,"detection_block":50,"detection_mode":null,"detection_threshold":null,
+"disk_radius":3.0,"donor_recipe":null,"donor_side":"left","frame_steps":null,"frame_time":null,"map_frame_steps":null,
 "map_optics":null,"map_path":null,
 "min_separation":null,"movie":"movie.tif","output":"movie.tether","overwrite":false,
 "pair_tol":2.0,"prealign":"translation","prealign_high_sigma":20.0,

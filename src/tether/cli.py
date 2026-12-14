@@ -181,6 +181,7 @@ if TYPE_CHECKING:
     # Annotation-only: the summary module pulls in h5py, which ``--version`` must not.
     from tether.project.batch import BatchSummary
     from tether.project.deposits import DepositRecord
+    from tether.project.extract import ExtractionSummary
     from tether.project.readiness import ProjectReadiness
     from tether.project.summary import CurationCounts, ProjectSummary
     from tether.services.import_movies import ImportedMovie
@@ -622,6 +623,27 @@ def _add_extract_parser(subparsers: argparse._SubParsersAction, summary: str) ->
     )
     _add_frame_steps_arguments(extract)
     _add_recipe_arguments(extract)
+    extract.add_argument(
+        "--condition",
+        default=None,
+        metavar="NAME",
+        help=(
+            "the name of the movie's condition: its molecules take the condition the file "
+            "name parses to with this name, and the condition's row is written, so it is "
+            "not left dangling (default: the condition the file name parses to)"
+        ),
+    )
+    extract.add_argument(
+        "--frame-time",
+        type=float,
+        default=None,
+        metavar="SECONDS",
+        help=(
+            "seconds per frame for a movie whose file records none, recorded with origin "
+            "user and not verified (tether metadata --confirm-frame-time verifies it); a "
+            "movie whose file records one keeps it"
+        ),
+    )
 
 
 class _ProfileRefused(Exception):
@@ -693,8 +715,28 @@ def _extract_request(args: argparse.Namespace) -> ExtractRequest:
         adapter=args.adapter,
         donor_recipe=args.donor_recipe,
         acceptor_recipe=args.acceptor_recipe,
+        condition=args.condition,
+        frame_time=args.frame_time,
         **values,  # type: ignore[arg-type]
     )
+
+
+def _describe_condition_and_frame_time(summary: ExtractionSummary) -> str:
+    """One line naming the movie's condition and its frame time with the origin (#1951)."""
+    if summary.condition_name is not None:
+        condition = f"condition {summary.condition_name} ({summary.condition_id})"
+    else:
+        condition = f"condition {summary.condition_id} (from the file name)"
+    if summary.frame_time_origin == "unknown":
+        time = (
+            "frame time not given: the time axis is in frames and rates in s^-1 are not "
+            "available (tether metadata --frame-time gives one)"
+        )
+    elif summary.frame_time_origin == "user":
+        time = f"frame time {summary.frame_time:g} s, from you, not verified"
+    else:
+        time = f"frame time {summary.frame_time:g} s, from the file"
+    return f"{condition}; {time}"
 
 
 def _layout_values(args: argparse.Namespace) -> dict[str, object]:
@@ -742,6 +784,7 @@ def _run_extract(args: argparse.Namespace) -> int:
             print(f"  {rule}: {count}{chosen}")
         return 0
     print(f"Extracted {summary.n_molecules} molecule(s) -> {summary.output_path}")
+    print(f"  {_describe_condition_and_frame_time(summary)}")
     print(f"  colocalization: {_describe_rule_counts(summary.colocalization, result.rule_counts)}")
     if request.acceptor_movie is not None:
         print(f"  movie pair: acceptor movie {os.path.basename(request.acceptor_movie)}")
