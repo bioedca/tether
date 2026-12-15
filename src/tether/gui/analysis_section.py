@@ -127,7 +127,9 @@ from tether.services.plots import (
     compose_plot,
     idealization_models,
     plot_spec,
+    population_rows,
     selection_presets,
+    value_selections,
 )
 
 if TYPE_CHECKING:
@@ -141,7 +143,6 @@ if TYPE_CHECKING:
 
 __all__ = [
     "CATEGORY_TITLE",
-    "DECISION_NAMES",
     "DECISION_TITLE",
     "GO_TO_CORRECTIONS_TEXT",
     "NO_SERIES_TEXT",
@@ -162,9 +163,9 @@ CATEGORY_TITLE = "By category"
 #: The *Add selection* submenu of one selection per tag (#1973).
 TAG_TITLE = "By tag"
 
-#: The name of each curation decision's selection, by its ``curation_label`` code (§7.5).
-DECISION_NAMES: Mapping[int, str] = MappingProxyType(
-    {1: "Accepted", 0: "Undecided", -1: "Rejected"}
+#: The *Add selection* submenu of each grouping of ``value_selections`` (#1973).
+_VALUE_TITLES: Mapping[str, str] = MappingProxyType(
+    {"decision": DECISION_TITLE, "category": CATEGORY_TITLE, "tag": TAG_TITLE}
 )
 
 #: The ``curation_label`` code of a rejected molecule (``CurationLabel.REJECT``, §7.5).
@@ -285,37 +286,20 @@ def _drawn_message(outcome: PlotOutcome) -> str:
     return f"{plot_spec(outcome.plot_id).title} — {'; '.join(parts)}"
 
 
-def _text(value: object) -> str:
-    return value.decode() if isinstance(value, bytes) else str(value)
+def _selected_keys(selection: Any, project: Path) -> set[str] | None:
+    """Return the keys a series selects in ``project``, or ``None`` for every molecule.
 
-
-@dataclass(frozen=True)
-class _Row:
-    """One ``/molecules`` row, as the population line and the new presets read it."""
-
-    key: str
-    molecule_id: str
-    decision: int
-    category: str
-    tags: tuple[str, ...]
-
-
-def _read_rows(project: Path) -> tuple[_Row, ...]:
-    """Read the ``/molecules`` rows of ``project`` in store order."""
-    from tether.imaging.extract import read_molecules  # noqa: PLC0415
-
-    molecules = read_molecules(project)
-    return tuple(
-        _Row(
-            key=_text(molecules["molecule_key"][i]),
-            molecule_id=_text(molecules["molecule_id"][i]),
-            decision=int(molecules["curation_label"][i]),
-            category=_text(molecules["category"][i]).strip(),
-            # Tags are stored comma-joined, as ``query_molecules`` splits them.
-            tags=tuple(t for t in (p.strip() for p in _text(molecules["tags"][i]).split(",")) if t),
-        )
-        for i in range(molecules.shape[0])
-    )
+    A saved selection names its frozen keys in its own project and none in another
+    (ADR-0124); a plain iterable of keys names those keys. Anything else is refused, and
+    the population line then says it could not be counted.
+    """
+    if selection is None:
+        return None
+    if hasattr(selection, "is_in") and hasattr(selection, "molecule_keys"):
+        return set(selection.molecule_keys) if selection.is_in(project) else set()
+    if isinstance(selection, str | bytes):
+        raise TypeError("a selection is not a bare string")
+    return {str(k) for k in selection}
 
 
 def _count_n(result: Any) -> int | None:
@@ -926,7 +910,7 @@ class AnalysisSection:
     def _has_molecules(self) -> bool:
         """Whether the open project has at least one molecule (an unreadable one has none)."""
         try:
-            return bool(_read_rows(self._project)) if self._project is not None else False
+            return bool(population_rows(self._project)) if self._project is not None else False
         except Exception:  # noqa: BLE001 - an unreadable project gets no default layer
             return False
 
@@ -1229,26 +1213,16 @@ class AnalysisSection:
 
     def _count_populations(self, outcome: PlotOutcome) -> tuple[SeriesPopulation, ...]:
         """Return one [`SeriesPopulation`][] per layer, in layer order, for ``outcome``."""
-        from tether.analysis.selection import resolve_selection  # noqa: PLC0415
-        from tether.project.core import Project  # noqa: PLC0415
-
         assert self._project is not None
         spec = plot_spec(outcome.plot_id)
-        rows = _read_rows(self._project)
-        proj = Project.open(self._project)
-        fitted: set[str] | None = None
-        if outcome.drawn and spec.id in _FITTED_ONLY and self.model_name is not None:
-            from tether.project.idealize import read_idealization  # noqa: PLC0415
-
-            ids = read_idealization(proj, self.model_name).molecule_ids
-            fitted = {_text(m) for m in ids}
+        fitted = outcome.drawn and spec.id in _FITTED_ONLY and self.model_name is not None
+        rows = population_rows(self._project, self.model_name if fitted else None)
         drawn_n = dict(outcome.results)
         stale = {entry.label: entry.excluded for entry in outcome.staleness}
         out: list[SeriesPopulation] = []
         for series in self._series:
-            keys = resolve_selection(series.selection, proj)
-            wanted = None if keys is None else set(keys)
-            chosen = [r for r in rows if wanted is None or r.key in wanted]
+            wanted = _selected_keys(series.selection, self._project)
+            chosen = [r for r in rows if wanted is None or r.molecule_key in wanted]
             rejected = 0 if self._include_rejected else sum(r.decision == _REJECTED for r in chosen)
             population = SeriesPopulation(
                 series.label, len(chosen), rejected, self._include_rejected
@@ -1260,13 +1234,13 @@ class AnalysisSection:
                     population = replace(population, reports_n=False)
                 else:
                     known: list[tuple[int, str]] = []
-                    if fitted is not None:
+                    if fitted:
                         kept = [
                             r for r in chosen if self._include_rejected or r.decision != _REJECTED
                         ]
                         known.append(
                             (
-                                sum(r.molecule_id not in fitted for r in kept),
+                                sum(not r.fitted for r in kept),
                                 f"have no fit in the model {self.model_name!r}",
                             )
                         )
@@ -1430,12 +1404,12 @@ class AnalysisSection:
         for by, title in PRESET_TITLES.items():
             self._add_group(menu.addMenu(title), presets.get(by, ()))
         try:
-            groups = self._value_selections()
+            groups = value_selections(self._project)
         except Exception as exc:  # noqa: BLE001 - optional like the presets; say why
             menu.addAction(f"Decisions, categories and tags unavailable: {exc}").setEnabled(False)
             return
-        for title, selections in groups.items():
-            self._add_group(menu.addMenu(title), selections)
+        for by, title in _VALUE_TITLES.items():
+            self._add_group(menu.addMenu(title), groups.get(by, ()))
 
     def _add_group(self, sub: Any, selections: tuple[SavedSelection, ...]) -> None:
         """Fill one *Add selection* submenu: one action per selection, named with its N."""
@@ -1446,44 +1420,6 @@ class AnalysisSection:
             action.triggered.connect(
                 lambda _checked=False, s=selection: self.add_series(PlotSeries(s.name, s))
             )
-
-    def _value_selections(self) -> dict[str, tuple[SavedSelection, ...]]:
-        """Return one frozen selection per decision, category and tag of the project (#1973).
-
-        Each holds every molecule with that value, of every condition and movie, in store
-        order: a decision in the order accepted, undecided, rejected (only those present), a
-        category or a tag in first-seen order. A molecule with no category or no tag is in
-        no category or tag selection.
-        """
-        from tether.analysis.saved_selection import SavedSelection  # noqa: PLC0415
-
-        assert self._project is not None
-        rows = _read_rows(self._project)
-        path = str(self._project)
-
-        def frozen(groups: dict[str, list[str]]) -> tuple[SavedSelection, ...]:
-            return tuple(
-                SavedSelection(name, path, tuple(dict.fromkeys(keys)))
-                for name, keys in groups.items()
-            )
-
-        decisions: dict[str, list[str]] = {}
-        for code, name in DECISION_NAMES.items():
-            keys = [r.key for r in rows if r.decision == code]
-            if keys:
-                decisions[name] = keys
-        categories: dict[str, list[str]] = {}
-        tags: dict[str, list[str]] = {}
-        for r in rows:
-            if r.category:
-                categories.setdefault(r.category, []).append(r.key)
-            for tag in r.tags:
-                tags.setdefault(tag, []).append(r.key)
-        return {
-            DECISION_TITLE: frozen(decisions),
-            CATEGORY_TITLE: frozen(categories),
-            TAG_TITLE: frozen(tags),
-        }
 
     # --- lifecycle -----------------------------------------------------------
 

@@ -942,3 +942,24 @@ def test_a_shortfall_takes_the_named_counts_then_the_plots_own_rule() -> None:
         (2, "give this plot nothing to draw"),
     )
     assert _shortfall("population_state_number", 4, 4, known) == ()
+
+
+def test_the_population_services_read_the_rows_and_freeze_the_value_selections(labelled) -> None:
+    from tether.services.plots import population_rows, value_selections
+
+    path, keys = labelled
+    rows = population_rows(path)
+    assert [r.molecule_key for r in rows] == keys
+    assert [r.decision for r in rows] == [-1, 1, 0, 0]
+    assert [r.category for r in rows] == ["", "bound", "bound", "free"]
+    assert [r.tags for r in rows] == [("dim",), (), ("dim",), ("edge",)]
+    assert {r.fitted for r in rows} == {None}  # no model asked
+    assert {r.fitted for r in population_rows(path, MODEL)} == {True}
+    groups = value_selections(path)
+    assert {by: [s.name for s in sel] for by, sel in groups.items()} == {
+        "decision": ["Accepted", "Undecided", "Rejected"],
+        "category": ["bound", "free"],
+        "tag": ["dim", "edge"],
+    }
+    (undecided,) = [s for s in groups["decision"] if s.name == "Undecided"]
+    assert undecided.molecule_keys == (keys[2], keys[3]) and undecided.is_in(path)

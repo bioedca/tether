@@ -91,12 +91,15 @@ __all__ = [
     "PlotOutcome",
     "PlotSeries",
     "PlotSpec",
+    "PopulationRow",
     "SeriesFrameTime",
     "SeriesStaleness",
     "compose_plot",
     "idealization_models",
     "plot_spec",
+    "population_rows",
     "selection_presets",
+    "value_selections",
 ]
 
 #: The name of the series that holds every molecule of the project.
@@ -679,6 +682,87 @@ def selection_presets(project: str | PathLike[str]) -> dict[str, tuple[SavedSele
     from tether.analysis.saved_selection import preset_selections  # noqa: PLC0415
 
     return {by: preset_selections(project, by) for by in PRESET_TITLES}
+
+
+@dataclass(frozen=True)
+class PopulationRow:
+    """One ``/molecules`` row as the Analyze section counts it (#1973).
+
+    ``decision`` is the row's ``curation_label`` code (1 accepted, 0 undecided, -1
+    rejected, §7.5). ``fitted`` says whether the model [`population_rows`][] was asked for
+    holds a fit of the row (``None`` when no model was asked).
+    """
+
+    molecule_key: str
+    decision: int
+    category: str
+    tags: tuple[str, ...]
+    fitted: bool | None = None
+
+
+def population_rows(
+    project: str | PathLike[str], model_name: str | None = None
+) -> tuple[PopulationRow, ...]:
+    """Read every ``/molecules`` row of ``project`` in store order, for its population line.
+
+    Read-only (#1973). With ``model_name``, each row also says whether that model under
+    ``/idealization`` holds its fit, joined on the unique ``molecule_id`` as the
+    model-derived population functions join it.
+    """
+    from tether.imaging.extract import read_molecules  # noqa: PLC0415
+    from tether.project.molecule_edits import split_tags  # noqa: PLC0415
+
+    molecules = read_molecules(project)
+    fitted: set[str] | None = None
+    if model_name is not None:
+        from tether.project.idealize import read_idealization  # noqa: PLC0415
+
+        fitted = {_text(m) for m in read_idealization(project, model_name).molecule_ids}
+    return tuple(
+        PopulationRow(
+            molecule_key=_text(molecules["molecule_key"][i]),
+            decision=int(molecules["curation_label"][i]),
+            category=_text(molecules["category"][i]).strip(),
+            tags=tuple(split_tags(molecules["tags"][i])),
+            fitted=None if fitted is None else _text(molecules["molecule_id"][i]) in fitted,
+        )
+        for i in range(molecules.shape[0])
+    )
+
+
+def value_selections(project: str | PathLike[str]) -> dict[str, tuple[SavedSelection, ...]]:
+    """Return one frozen selection per decision, category and tag of ``project`` (#1973).
+
+    The keys are ``decision``, ``category`` and ``tag``. Each selection holds every molecule
+    with that value, of every condition and movie, in store order, and is named by the value:
+    a decision ``Accepted``, ``Undecided`` or ``Rejected``, in that order and only those
+    present; a category or a tag in first-seen order. A molecule with no category or no tag
+    is in no category or tag selection. Like [`selection_presets`][], the membership is
+    frozen when the selection is made (ADR-0124).
+    """
+    from tether.analysis.saved_selection import SavedSelection  # noqa: PLC0415
+
+    rows = population_rows(project)
+    path = str(project)
+    decisions: dict[str, list[str]] = {}
+    for code, name in ((1, "Accepted"), (0, "Undecided"), (-1, "Rejected")):
+        keys = [r.molecule_key for r in rows if r.decision == code]
+        if keys:
+            decisions[name] = keys
+    categories: dict[str, list[str]] = {}
+    tags: dict[str, list[str]] = {}
+    for r in rows:
+        if r.category:
+            categories.setdefault(r.category, []).append(r.molecule_key)
+        for tag in r.tags:
+            tags.setdefault(tag, []).append(r.molecule_key)
+
+    def frozen(groups: dict[str, list[str]]) -> tuple[SavedSelection, ...]:
+        return tuple(
+            SavedSelection(name, path, tuple(dict.fromkeys(keys))) for name, keys in groups.items()
+        )
+
+    return {"decision": frozen(decisions), "category": frozen(categories), "tag": frozen(tags)}
 
 
 def _model_state_count(project: str | PathLike[str], model_name: str) -> int:
