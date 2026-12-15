@@ -246,8 +246,11 @@ jobs:
       # (ADR-0066). The lock already carries this exact version transitively, so
       # the line is a no-op today; it is here so the requirement is stated where
       # the other tooling is, and survives a re-lock that drops the transitive path.
+      # pytest-xdist runs the tests of each leg in worker processes (#1904, ADR-0170). It is
+      # pip-pinned here like pytest, never in a conda lock, and only this job installs it, so no
+      # other job loads the plugin.
       - name: Install test tooling
-        run: python -m pip install "pytest==9.1.1" "pytest-qt==4.5.0" "markdown-it-py==4.2.0"
+        run: python -m pip install "pytest==9.1.1" "pytest-qt==4.5.0" "markdown-it-py==4.2.0" "pytest-xdist==3.9.0"
       # The `large` marker needs the Git-LFS gated tier, which the default
       # checkout does not pull (PRD §8 NFR-FIXTURES) — exclude it from the required
       # matrix so a structural HDF5 fixture never gates on an LFS pull. The
@@ -267,6 +270,8 @@ jobs:
       # branch measurement ([tool.coverage.run] in pyproject.toml) and holds the result to
       # .github/coverage-floors.toml. The macOS and Windows legs do not change. `coverage` is
       # pip-pinned like pytest, never in conda-lock.yml, so it is not shipped in the installers.
+      # `patch = ["subprocess"]` ([tool.coverage.run]) starts coverage in each worker process, and
+      # each process writes its own data file; the report step combines them (ADR-0170).
       - name: Install coverage (Linux leg only)
         if: runner.os == 'Linux'
         run: python -m pip install "coverage==7.17.2"
@@ -288,11 +293,20 @@ jobs:
           # the process with pytest's exit status at that point (tests/conftest.py). Not on
           # Linux, where coverage saves its data at exit.
           TETHER_PYTEST_FAST_EXIT: ${{ runner.os != 'Linux' && '1' || '' }}
+          # Three pytest-xdist workers on the Windows leg (#1904, ADR-0170). With four, the audit
+          # of #1903 used up to 15.4 of the 16 GiB of the Windows runner. `--dist load` hands
+          # each test to the next free worker, the order the audit checked.
+          # `--max-worker-restart 0` fails the leg when a worker dies, and no other worker runs
+          # the test again. The workers' results go to one JUnit report, which the skip budget
+          # and the test times read. The Linux leg stays in one process until #2037 (a Qt crash
+          # in a worker under coverage) is fixed, and the macOS leg until #2007 (a GUI test that
+          # times out in workers) is fixed; then each takes the same options.
+          TEST_WORKER_OPTIONS: ${{ runner.os == 'Windows' && '-n 3 --dist load --max-worker-restart 0' || '' }}
         run: |
           if [ "${RUNNER_OS}" = "Linux" ]; then
             xvfb-run -a coverage run -m pytest -v -m "not large and not sidecar and not deep and not bioformats and not workstation and not reference_download" --junitxml="$RUNNER_TEMP/pytest-junit.xml"
           else
-            pytest -v -m "not large and not sidecar and not deep and not bioformats and not workstation and not reference_download" --junitxml="$RUNNER_TEMP/pytest-junit.xml"
+            pytest -v -m "not large and not sidecar and not deep and not bioformats and not workstation and not reference_download" --junitxml="$RUNNER_TEMP/pytest-junit.xml" $TEST_WORKER_OPTIONS
           fi
       # pytest exits 0 when a test skips, so a fixture, a tool or a package that goes absent
       # leaves the job green. This step fails the leg when a skip is not in
@@ -324,10 +338,13 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
       # Runs after a test failure too, so the table is there to read; it fails the job when a
-      # value is below its floor and prints a notice when a floor can be raised.
+      # value is below its floor and prints a notice when a floor can be raised. `coverage combine`
+      # first joins the data files of the controller and the workers (ADR-0170); with no data
+      # file to join it fails, so a run that measured nothing cannot pass the floors.
       - name: Coverage report and floors (Linux leg only)
         if: runner.os == 'Linux' && !cancelled()
         run: |
+          coverage combine
           coverage json -o coverage.json
           coverage report > coverage.txt
           python scripts/check_coverage_floors.py coverage.json
