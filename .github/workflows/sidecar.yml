@@ -276,10 +276,13 @@ jobs:
           # option, nothing after the pytest line that could replace its exit status. The
           # options it accepts are this JUnit report, which feeds the skip budget below (#726), and
           # the worker options after it (#1909, ADR-0170): three pytest-xdist workers, each test to
-          # the next free one, and a worker that dies fails the job, with no test run again. Two
-          # tests are most of the time (the 281-mol ebFRET cross-seed fit and the ebFRET-session
-          # report), so three workers bring the suite near the longest of them.
-          pytest -m sidecar tests/test_*sidecar*.py -q --junitxml="$RUNNER_TEMP/pytest-junit.xml" -n 3 --dist load --max-worker-restart 0
+          # the next free one, two tests at a time, and a worker that dies fails the job, with no
+          # test run again. Three tests are most of the time: the ebFRET-session report and, in
+          # tests/test_parity_sidecar.py, the 281-mol ebFRET cross-seed fit and the 4-mol ebFRET
+          # same-seed pair. Those two modules are named before the glob, so the workers take
+          # their tests first and the three long ones start together; the glob still collects
+          # every sidecar module, and pytest collects a module named twice only once.
+          pytest -m sidecar tests/test_ebfret_sessions_sidecar.py tests/test_parity_sidecar.py tests/test_*sidecar*.py -q --junitxml="$RUNNER_TEMP/pytest-junit.xml" -n 3 --dist load --maxschedchunk 1 --max-worker-restart 0
       # Without TETHER_REQUIRE_SIDECAR above, every live sidecar test would skip when
       # TETHER_SIDECAR_PYTHON is unset, and pytest would exit 0 with no fit run (#750). This
       # step is a second guard: it fails the job when a test skips that
