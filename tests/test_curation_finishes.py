@@ -145,6 +145,18 @@ def test_the_words_of_movies_still_in_curation() -> None:
     )
 
 
+def test_the_words_name_the_rejected_molecules_a_reader_takes() -> None:
+    left_out = cf.UndecidedRule(frozenset({"a", "b"}), frozenset(), frozenset())
+    assert left_out.text(undecided_join=True, include_rejected=True) == (
+        "accepted and rejected; 2 undecided left out"
+    )
+    kept = cf.UndecidedRule(frozenset(), frozenset({"a"}), frozenset())
+    assert kept.text(undecided_join=True, include_rejected=True) == (
+        "accepted, rejected and undecided; 1 undecided kept"
+    )
+    assert kept.text(undecided_join=True) == "accepted and undecided; 1 undecided kept"
+
+
 def test_the_same_finish_sent_again_writes_nothing_and_another_rule_writes_a_row(
     tmp_path: Path,
 ) -> None:

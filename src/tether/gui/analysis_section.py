@@ -205,7 +205,10 @@ def _n_molecules(result: Any) -> int | None:
 
 
 def undecided_rule_series(
-    project: str | PathLike[str] | None, series: Sequence[PlotSeries]
+    project: str | PathLike[str] | None,
+    series: Sequence[PlotSeries],
+    *,
+    include_rejected: bool = False,
 ) -> tuple[list[PlotSeries], dict[str, str]]:
     """Return the series to draw under the finished curation, and each one's rule in words.
 
@@ -216,6 +219,8 @@ def undecided_rule_series(
     only; 25 undecided left out". With no finish in force that leaves out or keeps an
     undecided molecule, the series come back as they are and no row says anything. The
     stored layers never change, so a saved composition keeps the molecules it names.
+    ``include_rejected`` is the opposite of **Exclude rejected**: the words then name the
+    rejected molecules the layer draws as well, for example "accepted and rejected".
     """
     from tether.services.curation_finish import layer_rules  # noqa: PLC0415
 
@@ -232,7 +237,7 @@ def undecided_rule_series(
     for index, (entry, (keys, rule)) in enumerate(zip(drawn, rules, strict=True)):
         if not (rule.left_out or rule.kept):
             continue
-        words[entry.label] = rule.text(undecided_join=True)
+        words[entry.label] = rule.text(undecided_join=True, include_rejected=include_rejected)
         if rule.left_out:
             drawn[index] = replace(entry, selection=keys)
     return drawn, words
@@ -971,7 +976,9 @@ class AnalysisSection:
         spec = plot_spec(self.plot_id)
         states = {name: box.value() for name, box in self._state_boxes.items()}
         try:
-            series, self._rule_words = undecided_rule_series(self._project, self._series)
+            series, self._rule_words = undecided_rule_series(
+                self._project, self._series, include_rejected=self._include_rejected
+            )
             outcome = compose_plot(
                 self._project,
                 spec.id,

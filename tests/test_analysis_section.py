@@ -788,6 +788,9 @@ def test_a_finish_that_leaves_undecided_out_draws_without_them_and_says_so(
     # The stored layers keep their molecules: the rule applies when they are drawn.
     assert section.series[0].selection is None
     assert set(section.series[1].selection.molecule_keys) == set(keys[:2])
+    # With Exclude rejected off, the words name the rejected molecules the layer draws too.
+    section.set_include_rejected(True)
+    assert layers.item(0).text() == f"{ALL_MOLECULES} — accepted and rejected; 3 undecided left out"
 
 
 def test_a_finish_that_keeps_undecided_draws_them_and_says_so(section, modelled) -> None:

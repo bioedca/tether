@@ -167,13 +167,15 @@ class UndecidedRule:
         """Whether every undecided molecule of the set is under a finish in force."""
         return not self.open
 
-    def text(self, *, undecided_join: bool) -> str:
+    def text(self, *, undecided_join: bool, include_rejected: bool = False) -> str:
         """Return the rule in words.
 
         ``undecided_join`` says whether the reader takes undecided molecules at all when no
         finish says otherwise: the **All molecules** layer does, the idealization of the
-        application does not. Examples: ``"accepted only; 25 undecided left out"`` and
-        ``"accepted and undecided; 25 undecided kept"``.
+        application does not. ``include_rejected`` says that the reader also takes the
+        rejected molecules (an Analyze layer while **Exclude rejected** is off). Examples:
+        ``"accepted only; 25 undecided left out"``, ``"accepted and undecided; 25 undecided
+        kept"`` and ``"accepted and rejected; 25 undecided left out"``.
         """
         parts: list[str] = []
         if self.kept:
@@ -186,7 +188,9 @@ class UndecidedRule:
         if not parts:
             return "no undecided molecule"
         joined = bool(self.kept) or (bool(self.open) and undecided_join)
-        head = "accepted and undecided" if joined else "accepted only"
+        taken = ["accepted"] + (["rejected"] if include_rejected else [])
+        taken += ["undecided"] if joined else []
+        head = f"{taken[0]} only" if len(taken) == 1 else f"{', '.join(taken[:-1])} and {taken[-1]}"
         return f"{head}; " + "; ".join(parts)
 
 

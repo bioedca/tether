@@ -127,6 +127,28 @@ def test_after_a_finish_of_every_movie_curation_is_no_longer_the_next_step(
     assert after.next_step.stage != "curation"
 
 
+def test_a_movie_s_own_record_governs_after_g03_s_finish(tmp_path: Path) -> None:
+    # G03's project-wide finish still finishes a movie with no record of its own; a reopen
+    # or a later decision of a recorded movie returns it to curation (#1927, ADR-0171).
+    from tether.project import correction_states as cs
+
+    path, _ = _store(tmp_path)
+    project = Project(path)
+    with project.write_lock():
+        cs.send_event(project, cs.CorrectionEvent.FINISH_INITIAL_CURATION, cs.Actor.person("t"))
+    assert rd.read_project_readiness(path).stage("curation").state is rd.StageState.READY
+
+    svc.run(svc.FinishCurationRequest(project=str(path), movie="mov-1", undecided="leave-out"))
+    finished = rd.read_project_readiness(path).stage("curation")
+    assert finished.state is rd.StageState.READY
+    assert finished.detail.endswith("(curation finished: 2 left out)")
+
+    svc.run_reopen(svc.ReopenCurationRequest(project=str(path), movie="mov-1"))
+    reopened = rd.read_project_readiness(path)
+    assert reopened.stage("curation").state is rd.StageState.IN_PROGRESS
+    assert reopened.stage("curation").action == "accept or reject the undecided molecules"
+
+
 def _recipe(tmp_path: Path, fields: dict) -> Path:
     file = tmp_path / "r.json"
     step = {"command": "finish-curation", "version": 1, "fields": fields}

@@ -377,6 +377,29 @@ def _prepare_stages(
     return out
 
 
+def _undecided_rule(store: Path, initial_curation_finished: bool) -> UndecidedRule:
+    """Return the project's undecided rule, with G03's finish applied where no record speaks.
+
+    A movie's own finish or reopen record (#1927, ADR-0171) governs that movie. G03's
+    project-wide ``finish initial curation`` still finishes the movies that have no such
+    record, so a project with no record reads as it did.
+    """
+    from tether.project import curation_finishes  # noqa: PLC0415
+    from tether.project.curation_finishes import UndecidedRule  # noqa: PLC0415
+
+    rule = curation_finishes.undecided_rule_of(store)
+    if not initial_curation_finished or not rule.open:
+        return rule
+    recorded = {f.movie_id for f in curation_finishes.read_curation_finishes(store)}
+    unrecorded = {
+        key
+        for movie, state in curation_finishes.movie_curation(store).items()
+        if movie not in recorded
+        for key in state.undecided_keys
+    }
+    return UndecidedRule(rule.left_out, rule.kept, rule.open - unrecorded)
+
+
 def _curation_stage(
     summary: ProjectSummary, initial_curation_finished: bool, rule: UndecidedRule | None = None
 ) -> tuple[StageState, str, str]:
@@ -384,7 +407,12 @@ def _curation_stage(
     detail = f"{counts.accepted} accepted, {counts.rejected} rejected, {counts.undecided} undecided"
     if summary.n_molecules == 0:
         return StageState.NOT_STARTED, "no molecules", "extract the traces first"
-    if initial_curation_finished or counts.undecided == 0:
+    if counts.undecided == 0:
+        return StageState.READY, detail, ""
+    if initial_curation_finished and (
+        rule is None or not (rule.left_out or rule.kept or rule.open)
+    ):
+        # G03's finish, and no movie is back in curation by its own record (#1927).
         return StageState.READY, detail, ""
     if rule is not None and (rule.left_out or rule.kept):
         # Finish curation (#1927, ADR-0171): a movie whose finish is in force is done, and
@@ -621,7 +649,6 @@ def read_project_readiness(path: str | PathLike[str]) -> ProjectReadiness:
     from tether.project import (  # noqa: PLC0415
         correction_states,
         correction_versions,
-        curation_finishes,  # noqa: PLC0415
         jobs,
     )
     from tether.project import dependency_graph as graph  # noqa: PLC0415
@@ -642,7 +669,7 @@ def read_project_readiness(path: str | PathLike[str]) -> ProjectReadiness:
             t.event is correction_states.CorrectionEvent.FINISH_INITIAL_CURATION
             for t in correction_states.read_correction_transitions(store)
         )
-        rule = curation_finishes.undecided_rule_of(store)
+        rule = _undecided_rule(store, finished)
         stored_jobs = jobs.read_jobs(store)
         job_records = tuple(_job_status(j) for j in stored_jobs)
         recorded = jobs.read_recorded_inputs(store)

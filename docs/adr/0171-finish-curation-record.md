@@ -124,6 +124,8 @@ action does both. **Finish movie** stays, for a curator who wants the offer with
 - Bad: two curators working the same movie can each finish it with a different rule; the last
   row wins, as for the other append-only records.
 - Neutral: `finish initial curation` of G03 stays its own event; this record does not send it.
+  Readiness still reads that event for a movie with no record. A movie's own record governs
+  it, so a reopen returns it to curation after G03's finish too.
 
 ## More information
 
