@@ -52,6 +52,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from functools import partial
 from os import PathLike
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -60,7 +61,7 @@ from tether.services import preview as preview_service
 
 if TYPE_CHECKING:
     from tether.gui.movie_panel import MovieOverlay
-    from tether.gui.tasks import TaskOutcome
+    from tether.gui.tasks import JobLog, TaskOutcome
     from tether.project.extract import ExtractOptions
     from tether.project.preview import ExtractionPreview
     from tether.services import ExtractResult
@@ -174,7 +175,10 @@ class ExtractionSection:
     ``status`` shows one line in the window's status bar; ``open_project`` opens a
     ``.tether`` in the shell; ``window`` parents the file dialogs. ``panel_factory`` makes
     the movie viewer, a [`NapariMoviePanel`][tether.gui.movie_panel.NapariMoviePanel] by
-    default; it is called on the first preview that has spots to show. Create this on the
+    default; it is called on the first preview that has spots to show. With ``jobs``, a
+    [`JobLog`][tether.gui.tasks.JobLog], each preview and extraction is a job of the
+    session's **Jobs** panel (#1926): **Go to result** of a preview opens ``section``, the
+    id of the section that shows this page, and of an extraction the new project. Create this on the
     main thread, after the ``QApplication``. The page is [`widget`][].
     """
 
@@ -185,6 +189,8 @@ class ExtractionSection:
         open_project: Callable[[Path], object] | None = None,
         window: Any = None,
         panel_factory: Callable[[], Any] | None = None,
+        jobs: JobLog | None = None,
+        section: str | None = None,
     ) -> None:
         from tether.gui.task_service import TaskService
 
@@ -192,7 +198,8 @@ class ExtractionSection:
         self._open_project = open_project
         self._window = window
         self._panel_factory = panel_factory or _napari_panel
-        self._tasks = TaskService(poll_ms=_POLL_MS)
+        self._section = section
+        self._tasks = TaskService(poll_ms=_POLL_MS, jobs=jobs)
         self._panel: Any = None
         self._reader: PreviewMovie | None = None
         self._preview: ExtractionPreview | None = None
@@ -598,7 +605,9 @@ class ExtractionSection:
         task = self._tasks.start(
             _preview_task(preview_service.run_preview, inputs.movie, options, kwargs),
             context=inputs,
+            label=f"Preview of {Path(inputs.movie).name}",
             on_finished=self._finish_preview,
+            go_to=self._section,
         )
         return task is not None
 
@@ -719,8 +728,14 @@ class ExtractionSection:
         self._status(f"Extracting {Path(inputs.movie).name}…")
         from tether.services import run as run_service
 
+        opened = None if self._open_project is None else partial(self._open_project, Path(output))
         task = self._tasks.start(
-            run_service, request, context=inputs, on_finished=self._finish_extract
+            run_service,
+            request,
+            context=inputs,
+            label=f"Extraction of {Path(inputs.movie).name}",
+            on_finished=self._finish_extract,
+            go_to=opened,
         )
         return task is not None
 

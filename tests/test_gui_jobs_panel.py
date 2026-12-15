@@ -1,0 +1,492 @@
+# SPDX-FileCopyrightText: 2026 The Tether Authors <bioedca@u.northwestern.edu>
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""The Jobs indicator and panel of the status bar (#1926).
+
+The log of the session's jobs is read without Qt; the indicator, the panel and their wiring to
+the task service and to the Prepare page are driven headless with fake tasks.
+"""
+
+from __future__ import annotations
+
+import threading
+from pathlib import Path
+
+import pytest
+
+from tether.gui.jobs_panel import elapsed_text, indicator_text
+from tether.gui.tasks import JobLog, TaskOutcome, TaskRunner, TaskState
+
+
+class _Clock:
+    def __init__(self) -> None:
+        self.now = 100.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+def _finished(runner: TaskRunner) -> TaskOutcome:
+    task = runner.active
+    assert task is not None
+    task.future.exception(timeout=5)
+    outcome = runner.take_finished()
+    assert outcome is not None
+    return outcome
+
+
+# --- the log, without Qt --------------------------------------------------------------------
+
+
+def test_a_job_keeps_its_name_its_count_its_time_and_its_end() -> None:
+    clock, runner = _Clock(), TaskRunner()
+    log = JobLog(clock=clock)
+    seen: list = []
+    log.subscribe(seen.append)
+    gate = threading.Event()
+
+    def work(*, progress):
+        progress.report(12, 32)
+        gate.wait(timeout=5)
+        return "ok"
+
+    task = runner.submit(work, reports_progress=True)
+    job = log.begin("Idealizing project", task)
+    try:
+        assert seen == [job] and log.running == [job] and job.number == 1
+        for _ in range(500):
+            if job.progress_text():
+                break
+            threading.Event().wait(0.01)
+        assert job.progress_text() == "12 of 32"
+        clock.now = 107.6
+        assert elapsed_text(job.elapsed(log.now())) == "0:07"
+    finally:
+        gate.set()
+    log.end(job, _finished(runner))
+    clock.now = 500.0
+    assert not job.running and job.state is TaskState.DONE
+    assert elapsed_text(job.elapsed(log.now())) == "0:07"  # the time stops at the end
+    assert job.result_line == "Idealizing project: finished"
+    assert log.unseen == 1 and job.announced
+    log.mark_seen()
+    assert log.unseen == 0 and seen[-1] is None
+    runner.shutdown()
+
+
+def test_the_first_line_posted_while_the_outcome_is_applied_is_the_result_line() -> None:
+    runner, log = TaskRunner(), JobLog()
+    task = runner.submit(lambda: 1)
+    job = log.begin("Extraction of movie.tif", task)
+    log.note_line("before: not this job's")
+    with log.applying(job):
+        log.note_line("Extracted 3 molecule(s) into new.tether")
+        log.note_line("a second line is not the result")
+    log.note_line("after: not this job's either")
+    log.end(job, _finished(runner))
+    assert job.result_line == "Extracted 3 molecule(s) into new.tether" and job.posted
+    runner.shutdown()
+
+
+def test_a_failed_job_says_why_and_offers_no_result() -> None:
+    runner, log = TaskRunner(), JobLog()
+
+    def boom():
+        raise ValueError("no spots")
+
+    task = runner.submit(boom)
+    job = log.begin("Preview of movie.tif", task, go_to="prepare")
+    log.end(job, _finished(runner))
+    assert job.state is TaskState.FAILED
+    assert job.result_line == "Preview of movie.tif failed: no spots"
+    assert job.result_target is None  # only a job that is done goes to its result
+    runner.shutdown()
+
+
+def test_a_forgotten_job_is_cancelled_or_stopped_and_raises_no_mark() -> None:
+    runner, log = TaskRunner(), JobLog()
+    gate = threading.Event()
+    task = runner.submit(lambda *, cancel: gate.wait(timeout=5), cancellable=True)
+    cancelled = log.begin("Downloading movie.tif", task, cancel=task.cancel)
+    assert cancelled.can_cancel
+    assert cancelled.cancel() is True
+    assert not cancelled.can_cancel  # one cancel is enough
+    runner.abandon()
+    log.forget(cancelled)
+    gate.set()
+    task.future.exception(timeout=5)
+    assert cancelled.state is TaskState.CANCELLED
+    assert cancelled.result_line == "Downloading movie.tif: cancelled"
+    other = runner.submit(lambda: None)
+    stopped = log.begin("Ranking traces", other)
+    assert not stopped.can_cancel and stopped.cancel() is False
+    log.forget(stopped)
+    assert stopped.state is TaskState.INTERRUPTED
+    assert stopped.result_line == "Ranking traces: stopped; its result is not shown"
+    assert log.unseen == 0 and not cancelled.announced and not stopped.announced
+    runner.shutdown()
+
+
+def test_the_indicator_text_counts_the_jobs() -> None:
+    runner, log = TaskRunner(), JobLog()
+    assert indicator_text(log) == ("Jobs", "Jobs: 0 running, 0 finished")
+    gate = threading.Event()
+    task = runner.submit(lambda: gate.wait(timeout=5))
+    job = log.begin("Correction pass", task)
+    assert indicator_text(log) == ("1 running", "Jobs: 1 running, 0 finished")
+    gate.set()
+    log.end(job, _finished(runner))
+    assert indicator_text(log) == (
+        "● finished",
+        "Jobs: 0 running, 1 finished, 1 not seen yet",
+    )
+    log.mark_seen()
+    assert indicator_text(log) == ("Jobs", "Jobs: 0 running, 1 finished")
+    runner.shutdown()
+
+
+def test_elapsed_text_counts_hours_from_one_hour() -> None:
+    assert [elapsed_text(s) for s in (0, 59.9, 60, 3599, 3600, -3)] == [
+        "0:00",
+        "0:59",
+        "1:00",
+        "59:59",
+        "1:00:00",
+        "0:00",
+    ]
+
+
+# --- the task service records jobs ----------------------------------------------------------
+
+
+class _Indicator:
+    def __init__(self) -> None:
+        self.cancel = None
+
+    def start(self, name):
+        pass
+
+    def stop(self):
+        pass
+
+    def offer_cancel(self, callback):
+        self.cancel = callback
+
+
+@pytest.fixture
+def services(qapp):
+    from tether.gui.task_service import TaskService
+
+    log = JobLog()
+    made: list[TaskService] = []
+
+    def make(indicator=None):
+        made.append(TaskService(poll_ms=5, indicator=indicator, jobs=log))
+        return made[-1]
+
+    yield log, make
+    for svc in made:
+        svc.abandon()
+        svc.shutdown()
+
+
+@pytest.mark.gui
+def test_a_task_with_a_name_is_a_job_and_one_without_is_not(services, qtbot) -> None:
+    log, make = services
+    svc = make()
+    posted: list[str] = []
+
+    def finished(outcome):
+        posted.append("the window's own line")
+        log.note_line(posted[-1])
+
+    assert svc.start(lambda: 1, on_finished=lambda _o: None) is not None
+    qtbot.waitUntil(lambda: not svc.busy, timeout=5000)
+    assert log.jobs == []
+    assert svc.start(lambda: 2, label="Correction pass", on_finished=finished) is not None
+    (job,) = log.jobs
+    assert job.running and job.cancel_action is None  # not cancellable: no Cancel
+    qtbot.waitUntil(lambda: not svc.busy, timeout=5000)
+    assert job.state is TaskState.DONE and job.result_line == "the window's own line"
+
+
+@pytest.mark.gui
+def test_the_job_cancels_with_the_window_s_own_cancel(services, qtbot) -> None:
+    log, make = services
+    indicator = _Indicator()
+    svc = make(indicator)
+    own: list[str] = []
+
+    def cancel_and_forget():
+        own.append("cancel")
+        svc.cancel()
+        svc.abandon()
+
+    def work(*, cancel):
+        while not cancel.cancelled:
+            threading.Event().wait(0.01)
+
+    svc.start(
+        work,
+        label="Downloading movie.tif",
+        on_finished=lambda _o: None,
+        cancellable=True,
+        cancel=cancel_and_forget,
+    )
+    (job,) = log.jobs
+    assert indicator.cancel is cancel_and_forget and job.cancel_action is cancel_and_forget
+    assert job.cancel() is True
+    assert own == ["cancel"] and not svc.busy
+    assert (
+        job.state is TaskState.CANCELLED and job.result_line == "Downloading movie.tif: cancelled"
+    )
+
+
+# --- the indicator and the panel ------------------------------------------------------------
+
+
+def _fake_job(*, count: int = 32, cancellable: bool = True):
+    """A fake task: it reports 12 of ``count`` steps, then waits for a cancel or a release."""
+    release = threading.Event()
+
+    def work(*, cancel=None, progress):
+        progress.report(12, count)
+        while not release.is_set():
+            if cancel is not None:
+                cancel.raise_if_cancelled()
+            threading.Event().wait(0.01)
+        return "done"
+
+    return work, release
+
+
+@pytest.fixture
+def jobs_window(qtbot, services):
+    from pyqtgraph.Qt import QtWidgets
+
+    from tether.gui.jobs_panel import JobsIndicator, JobsPanel
+
+    log, make = services
+    window = QtWidgets.QMainWindow()
+    qtbot.addWidget(window)
+    sections: list[str] = []
+    posted: list[str] = []
+    panel = JobsPanel(log, window, open_section=sections.append, post=posted.append)
+    indicator = JobsIndicator(log, panel)
+    window.statusBar().addPermanentWidget(indicator)
+    yield log, make, panel, indicator, sections, posted
+    panel.close()
+
+
+@pytest.mark.gui
+@pytest.mark.parametrize(
+    ("name", "go_to"),
+    [
+        ("Preview of movie.tif", "prepare"),
+        ("Extraction of movie.tif", "file"),
+        ("Idealizing project", "curate"),
+    ],
+)
+def test_each_job_shows_its_progress_its_time_and_a_working_cancel(
+    jobs_window, qtbot, name, go_to
+) -> None:
+    log, make, panel, indicator, _sections, posted = jobs_window
+    svc = make()
+    work, release = _fake_job()
+    opened: list[str] = []
+    target = (lambda: opened.append("new.tether")) if go_to == "file" else go_to
+    outcomes: list[TaskOutcome] = []
+    try:
+        svc.start(
+            work,
+            label=name,
+            on_finished=outcomes.append,
+            cancellable=True,
+            reports_progress=True,
+            go_to=target,
+        )
+        assert indicator.text() == "1 running"
+        assert "1 running" in indicator.accessibleName()
+        indicator.click()
+        assert panel.isVisible()
+        qtbot.waitUntil(lambda: panel.rows()[0][1] == "12 of 32", timeout=5000)
+        job_name, _progress, elapsed, result = panel.rows()[0]
+        assert job_name == name and elapsed.startswith("0:0") and result == "Running…"
+        cancel = panel.cancel_button(0)
+        assert not cancel.isHidden() and cancel.isEnabled()
+        assert cancel.accessibleName() == f"Cancel {name}"
+        assert panel.result_button(0).isHidden()
+        cancel.click()
+        qtbot.waitUntil(lambda: not svc.busy, timeout=5000)
+    finally:
+        release.set()
+    assert outcomes[0].state is TaskState.CANCELLED
+    assert panel.rows()[0][3] == f"{name}: cancelled"
+    assert posted == [f"{name}: cancelled"]  # the outcome posted no line: the panel does
+    assert panel.cancel_button(0).isHidden() is False and not panel.cancel_button(0).isEnabled()
+    assert panel.result_button(0).isHidden()  # a cancelled job has no result
+    assert opened == []
+
+
+@pytest.mark.gui
+def test_a_finished_job_keeps_its_result_and_goes_to_it(jobs_window, qtbot) -> None:
+    log, make, panel, indicator, sections, posted = jobs_window
+    svc = make()
+    opened: list[str] = []
+    for name, target in (
+        ("Idealizing project", "curate"),
+        ("Extraction of movie.tif", lambda: opened.append("new.tether")),
+    ):
+        work, release = _fake_job(cancellable=False)
+        release.set()
+
+        def finished(outcome, name=name):
+            log.note_line(f"{name} done: the window's line")
+
+        svc.start(work, label=name, on_finished=finished, reports_progress=True, go_to=target)
+        qtbot.waitUntil(lambda: not svc.busy, timeout=5000)
+    assert posted == []  # each outcome posted its own line
+    assert indicator.text() == "● finished"
+    assert indicator.accessibleName() == "Jobs: 0 running, 2 finished, 2 not seen yet"
+    indicator.click()
+    assert indicator.text() == "Jobs"  # opening the panel clears the mark
+    rows = panel.rows()
+    assert [row[0] for row in rows] == ["Extraction of movie.tif", "Idealizing project"]
+    assert rows[0][3] == "Extraction of movie.tif done: the window's line"
+    assert panel.cancel_button(0).isHidden()  # not cancellable: no Cancel at all
+    for row in (0, 1):
+        assert not panel.result_button(row).isHidden()
+    panel.result_button(0).click()
+    panel.result_button(1).click()
+    assert opened == ["new.tether"] and sections == ["curate"]
+
+
+@pytest.mark.gui
+def test_the_indicator_is_reached_by_keyboard(jobs_window, qtbot) -> None:
+    from pyqtgraph.Qt import QtCore
+
+    _log, _make, panel, indicator, _sections, _posted = jobs_window
+    assert indicator.focusPolicy() & QtCore.Qt.FocusPolicy.TabFocus
+    assert indicator.accessibleName() == "Jobs: 0 running, 0 finished"
+    indicator.window().show()
+    qtbot.keyClick(indicator, QtCore.Qt.Key.Key_Space)
+    assert panel.isVisible()
+    assert panel.empty_label.isVisible() and not panel.table.isVisible()
+
+
+# --- the Prepare page's preview and extraction are jobs -------------------------------------
+
+
+@pytest.fixture
+def prepare_page(qtbot, services):
+    from tether.gui.extraction import ExtractionSection
+
+    log, _make = services
+    messages: list[str] = []
+    opened: list[Path] = []
+    page = ExtractionSection(
+        status=lambda text: (messages.append(text), log.note_line(text)),
+        open_project=opened.append,
+        jobs=log,
+        section="prepare",
+    )
+    qtbot.addWidget(page.widget)
+    yield page, log, opened
+    page.close()
+
+
+@pytest.mark.gui
+def test_a_preview_and_an_extraction_of_the_page_are_jobs(
+    prepare_page, qtbot, tmp_path, monkeypatch
+) -> None:
+    import tether.services as services_module
+    from tether.services import preview as preview_service
+
+    page, log, opened = prepare_page
+    gate = threading.Event()
+
+    def fake_preview(movie, options, **kwargs):
+        gate.wait(timeout=5)
+        raise RuntimeError("no spots")
+
+    def fake_run(request):
+        raise RuntimeError("disk full")
+
+    monkeypatch.setattr(preview_service, "run_preview", fake_preview)
+    monkeypatch.setattr(services_module, "run", fake_run)
+    page.set_movie(tmp_path / "movie.tif")
+    try:
+        assert page.preview() is True
+        (preview,) = log.running
+        assert preview.name == "Preview of movie.tif" and preview.go_to == "prepare"
+    finally:
+        gate.set()
+    qtbot.waitUntil(lambda: not page.busy, timeout=5000)
+    assert preview.state is TaskState.FAILED
+    assert preview.result_line == "Preview failed: no spots"  # the page's own line
+    assert page.extract(tmp_path / "new.tether") is True
+    qtbot.waitUntil(lambda: not page.busy, timeout=5000)
+    extraction = log.jobs[-1]
+    assert extraction.name == "Extraction of movie.tif"
+    assert extraction.result_line == "Extraction failed: disk full"
+    assert extraction.cancel_action is None  # the extract command takes no cancel
+    extraction.go_to()  # Go to result opens the project the extraction writes
+    assert opened == [tmp_path / "new.tether"]
+
+
+# --- the window: a project idealization is a job with its count and its Cancel ---------------
+
+
+@pytest.mark.gui
+def test_the_window_lists_a_project_fit_and_its_cancel_stops_it(
+    qapp, qtbot, tmp_path, monkeypatch
+) -> None:
+    import re
+
+    import numpy as np
+
+    pytest.importorskip("h5py")
+    from _analysis_store import build_store_with_channels
+    from test_shell_idealize_project import _Sidecar  # its fake sidecar, held by a gate
+    from tether.gui.idealize_project import ProjectFit
+    from tether.gui.shell import TetherShell
+    from tether.idealize.supervisor import ProbeResult
+    from tether.services import idealize as idealize_service
+
+    sidecar = _Sidecar()
+    gate = sidecar.gate = threading.Event()
+    started = sidecar.started
+    monkeypatch.setattr(idealize_service, "_runner", sidecar)
+    monkeypatch.setattr(idealize_service, "_probe", lambda _s: ProbeResult(True, "fake"))
+    monkeypatch.setattr(idealize_service, "sidecar_problem", lambda *_args: None)
+    rng = np.random.default_rng(3)
+    project, keys = build_store_with_channels(
+        tmp_path, rng.uniform(400.0, 800.0, size=(2, 24)), rng.uniform(200.0, 600.0, size=(2, 24))
+    )
+    project.accept(keys[0])
+    shell = TetherShell()
+    qtbot.addWidget(shell.window)
+    try:
+        assert shell.load_project(project.path) is not None
+        assert shell.idealize_project(ProjectFit())
+        try:
+            qtbot.waitUntil(started.is_set, timeout=5000)
+            assert shell.jobs_indicator.text() == "1 running"
+            shell.jobs_indicator.click()
+            panel = shell.jobs_panel
+            assert panel.isVisible()
+            qtbot.waitUntil(
+                lambda: bool(re.fullmatch(r"\d+ of \d+", panel.rows()[0][1])), timeout=5000
+            )
+            name, _progress, elapsed, _result = panel.rows()[0]
+            assert name == "Idealizing project" and re.fullmatch(r"\d+:\d\d", elapsed)
+            panel.cancel_button(0).click()
+        finally:
+            gate.set()
+        qtbot.waitUntil(lambda: not shell.is_idealizing, timeout=10_000)
+        (job,) = shell.jobs.jobs
+        assert job.state is TaskState.CANCELLED
+        assert job.result_line == "Idealize project cancelled: the project is unchanged"
+        assert shell.status_message == job.result_line  # one line, the window's own
+        assert panel.rows()[0][3] == job.result_line
+    finally:
+        shell.close()
