@@ -2459,8 +2459,8 @@ class TetherShell:
         """Prepare's Import dock (#913): add movies, pair them, set the layout, repair."""
         from tether.gui.import_page import ImportPage
 
-        def use_movie(path: Path, layout_texts: dict[str, str]) -> None:
-            self._extraction.set_movie(path)
+        def use_movie(path: Path, layout_texts: dict[str, str], frame_time: float | None) -> None:
+            self._extraction.set_movie(path, frame_time=frame_time)
             for name, text in layout_texts.items():
                 self._extraction.set_field(name, text)
 
