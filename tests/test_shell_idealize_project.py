@@ -573,3 +573,37 @@ def test_the_states_column_counts_the_states_of_each_stored_path(
     dock = shell.trace_dock
     selected = stored.molecule_keys.index(shell._traces[3].molecule_key)
     np.testing.assert_allclose(dock.state_marker_levels, np.unique(stored.idealized[selected]))
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_a_refit_without_a_molecule_empties_its_states_cell(
+    shell, qtbot, tmp_path, monkeypatch
+) -> None:
+    from pyqtgraph.Qt import QtCore
+
+    from tether.project.idealize import read_idealization
+
+    fake = _ManyStateSidecar()
+    monkeypatch.setattr(service, "_runner", fake)
+    monkeypatch.setattr(service, "_probe", lambda _supervision: ProbeResult(True, "fake"))
+    monkeypatch.setattr(service, "sidecar_problem", lambda *_args: None)
+    project, keys = _store(tmp_path, n=4)
+    project.accept(keys[2])  # molecules 0 and 2 are accepted
+    assert shell.load_project(project.path) is not None
+    rows = {trace.molecule_key: row for row, trace in enumerate(shell._traces)}
+    assert shell.idealize_project(_fit(nstates=3))
+    qtbot.waitUntil(lambda: not shell.is_idealizing, timeout=10_000)
+    assert _states_cell(shell, rows[keys[0]]) not in ("", None)
+    assert _states_cell(shell, rows[keys[2]]) not in ("", None)
+
+    # Reject molecule 2, and fit the same method again: the new model replaces the old one
+    # and leaves molecule 2 out, so its count goes too.
+    shell.molecule_list.setCurrentRow(rows[keys[2]])
+    qtbot.keyClick(shell.molecule_list, QtCore.Qt.Key.Key_Backspace)
+    assert shell.idealize_project(_fit(nstates=3))
+    qtbot.waitUntil(lambda: not shell.is_idealizing, timeout=10_000)
+    stored = read_idealization(project, "vbconhmm")
+    assert stored.molecule_keys == [keys[0]]
+    assert _states_cell(shell, rows[keys[2]]) in ("", None)
+    assert _states_cell(shell, rows[keys[0]]) == "1"  # the first molecule of the fit

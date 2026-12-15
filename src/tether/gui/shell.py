@@ -1079,6 +1079,9 @@ class TetherShell:
         self._readiness_refresh_timer.timeout.connect(self.refresh_readiness)
         self._readiness_refresh_timer.timeout.connect(self._refresh_states_if_due)
         self._states_refresh_due = False
+        # The state counts of each model a fit wrote this session (#1972): the project they
+        # belong to, and per model name, oldest first, each fitted molecule key's count.
+        self._fitted_state_counts: tuple[Any, dict[str, dict[str, int]]] = (None, {})
 
         # Central surface: the pyqtgraph trace dock, behind the start page that shows
         # while no project is open and no molecules are loaded (#629).
@@ -10120,16 +10123,30 @@ class TetherShell:
         """Fill the list's **States** column from the model a fit wrote (#1972).
 
         Each row whose molecule the model fitted shows the number of distinct states of its
-        stored path; the other rows keep what they showed.
+        stored path. A fit replaces the stored model of its name, so the counts of that
+        model's earlier fit go with it: a molecule the new fit left out shows the count of
+        another model this session wrote that holds it, the latest one, or an empty cell.
         """
         from tether.gui.molecule_list import state_counts
 
         keys = [trace.molecule_key for trace in self._traces]
         try:
-            counts = state_counts(keys, stored.molecule_keys, stored.state_paths)
+            by_row = state_counts(keys, stored.molecule_keys, stored.state_paths)
         except Exception as exc:  # noqa: BLE001 - a mismatched result must not crash
             self._status(f"Idealize project: the state counts cannot be shown: {exc}")
             return
+        project, models = self._fitted_state_counts
+        if project != self._project_path:
+            models = {}  # the counts of another project's models
+        models.pop(stored.model_name, None)  # replaced: the latest fit goes last
+        models[stored.model_name] = {keys[row]: n for row, n in by_row.items()}
+        self._fitted_state_counts = (self._project_path, models)
+        counts: dict[int, int | None] = {}
+        for row, key in enumerate(keys):
+            counts[row] = None
+            for by_key in models.values():  # oldest first, so the latest fit wins
+                if key in by_key:
+                    counts[row] = by_key[key]
         self._molecule_view.set_state_counts(counts)
 
     def _step(self, delta: int) -> None:
