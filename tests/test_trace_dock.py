@@ -923,6 +923,143 @@ def test_dock_marks_the_calibration_window_apart_from_the_analysis_window(qtbot)
         TraceView(donor=np.ones(10), acceptor=np.ones(10), calibration_window=(4, 11))
 
 
+# --- the calibration band: named, optional, never the whole trace (#1958) ---------
+
+
+def _visible_regions(plot) -> list:
+    """The region items of ``plot`` that are drawn now."""
+    import pyqtgraph as pg
+
+    return [
+        item for item in plot.items if isinstance(item, pg.LinearRegionItem) and item.isVisible()
+    ]
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_calibration_band_is_named_in_the_legend(qtbot) -> None:
+    from pyqtgraph.Qt import QtWidgets
+
+    from tether.gui.trace_dock import CALIBRATION_WINDOW_TEXT, TraceDock
+
+    with TraceDock() as dock:
+        qtbot.addWidget(dock.widget)
+        dock.widget.show()
+        entry = dock.legend.findChild(QtWidgets.QWidget, "trace-legend-calibration")
+        assert entry is not None
+        dock.set_trace(TraceView(donor=np.ones(20), acceptor=np.ones(20)))
+        assert not entry.isVisible()  # no calibration window, nothing to name
+        dock.set_trace(
+            TraceView(donor=np.ones(20), acceptor=np.ones(20), calibration_window=(2, 16))
+        )
+        assert entry.isVisible() and dock.calibration_band.isVisible()
+        assert dock.calibration_legend_text == "Calibration window"
+        assert entry.toolTip() == CALIBRATION_WINDOW_TEXT
+        swatch = dock.legend.findChild(QtWidgets.QLabel, "trace-legend-calibration-swatch")
+        assert swatch is not None and not swatch.pixmap().isNull()
+        dock.clear()
+        assert not entry.isVisible()
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_calibration_band_view_option_hides_and_shows_it(qtbot) -> None:
+    from pyqtgraph.Qt import QtCore, QtWidgets
+
+    from tether.gui.trace_dock import CALIBRATION_BAND_TEXT, TraceDock
+
+    with TraceDock() as dock:
+        qtbot.addWidget(dock.widget)
+        dock.widget.show()
+        box = dock.calibration_band_checkbox
+        assert box.text() == "Calibration band" and box.isChecked()
+        assert box.toolTip() == CALIBRATION_BAND_TEXT
+        # It takes no focus, so Space stays the accept key of curation.
+        assert box.focusPolicy() == QtCore.Qt.FocusPolicy.NoFocus
+        told: list[bool] = []
+        dock.connect_calibration_band(told.append)
+        dock.set_trace(
+            TraceView(donor=np.ones(20), acceptor=np.ones(20), calibration_window=(2, 16))
+        )
+        entry = dock.legend.findChild(QtWidgets.QWidget, "trace-legend-calibration")
+        assert dock.calibration_band in _visible_regions(dock.intensity_plot)
+
+        box.click()  # a click is the user's choice, so the shell is told to store it
+        assert told == [False] and not dock.calibration_band_shown
+        assert dock.calibration_band not in _visible_regions(dock.intensity_plot)
+        assert not entry.isVisible()
+        # The choice holds for the next molecule.
+        dock.set_trace(
+            TraceView(donor=np.ones(30), acceptor=np.ones(30), calibration_window=(3, 20))
+        )
+        assert not dock.calibration_band.isVisible() and not entry.isVisible()
+
+        box.click()
+        assert told == [False, True] and dock.calibration_band.isVisible()
+        assert dock.calibration_band.getRegion() == pytest.approx((2.5, 19.5))
+        assert entry.isVisible()
+
+        # A call applies a stored choice and tells nobody, so nothing is written back.
+        dock.set_calibration_band_shown(False)
+        assert told == [False, True]
+        assert not box.isChecked() and not dock.calibration_band.isVisible()
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_calibration_window_of_the_whole_trace_draws_no_band(qtbot) -> None:
+    from tether.gui.trace_dock import TraceDock
+
+    with TraceDock(seconds_by_default=False) as dock:
+        qtbot.addWidget(dock.widget)
+        dock.widget.show()
+        dock.set_trace(
+            TraceView(donor=np.ones(20), acceptor=np.ones(20), calibration_window=(0, 20))
+        )
+        # No analysis window and a whole-trace calibration window: no region is drawn at all.
+        assert _visible_regions(dock.intensity_plot) == []
+        assert _visible_regions(dock.fret_plot) == []
+        assert dock.calibration_legend_text == "Calibration window: whole trace"
+        # A window one frame short of the trace is a band again.
+        dock.set_trace(
+            TraceView(donor=np.ones(20), acceptor=np.ones(20), calibration_window=(0, 19))
+        )
+        assert _visible_regions(dock.intensity_plot) == [dock.calibration_band]
+        assert dock.calibration_legend_text == "Calibration window"
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_calibration_band_differs_from_the_analysis_window_by_more_than_colour(qtbot) -> None:
+    from pyqtgraph.Qt import QtCore
+
+    from tether.gui import theme
+    from tether.gui.trace_dock import TraceDock
+
+    with TraceDock(seconds_by_default=False) as dock:
+        qtbot.addWidget(dock.widget)
+        dock.set_trace(
+            TraceView(
+                donor=np.ones(20),
+                acceptor=np.ones(20),
+                analysis_window=(2, 9),
+                calibration_window=(2, 16),
+            )
+        )
+        band = dock.calibration_band
+        # The band is hatched, not a flat tint, and its edges are solid lines ...
+        assert band.brush.style() == QtCore.Qt.BrushStyle.BDiagPattern
+        assert {line.pen.style() for line in band.lines} == {QtCore.Qt.PenStyle.SolidLine}
+        # ... while the analysis window is dashed lines over a flat grey shade.
+        assert {line.pen.style() for line in dock.window_lines} == {QtCore.Qt.PenStyle.DashLine}
+        for shade in (item for pair in dock.outside_window_shades for item in pair):
+            assert shade.brush.style() == QtCore.Qt.BrushStyle.SolidPattern
+        # A change of theme keeps the hatch and the solid edges.
+        dock.apply_theme(theme.current())
+        assert band.brush.style() == QtCore.Qt.BrushStyle.BDiagPattern
+        assert {line.pen.style() for line in band.lines} == {QtCore.Qt.PenStyle.SolidLine}
+
+
 # --- the legend strip (#1955) -------------------------------------------------
 
 

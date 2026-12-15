@@ -318,10 +318,10 @@ def test_shell_conditions_menu_wired_and_reports_no_project(qtbot) -> None:
     shell = TetherShell()  # no conditions seam
     qtbot.addWidget(shell.window)
     actions = {a.text(): a for a in shell.conditions_menu.actions()}
-    assert list(actions) == ["Validate &conditions…"]
+    assert list(actions) == ["&Conditions…"]
     # Trigger the menu action itself, so a disconnected action fails here: with no
     # project the handler reports it (and opens no modal).
-    actions["Validate &conditions…"].trigger()
+    actions["&Conditions…"].trigger()
     assert "load a project" in shell.window.statusBar().currentMessage().lower()
 
 
@@ -348,3 +348,200 @@ def test_shell_conditions_menu_opens_the_validation_dialog(qtbot, monkeypatch) -
     assert opened == [(seam, shell.window)]
     assert "Conditions validation closed" in shell.window.statusBar().currentMessage()
     shell.close()
+
+
+# --- plain words, units and pick-lists (#1968) ---------------------------------
+
+#: The technical words that no label, button or message shows at the Simple level.
+_TECHNICAL_WORDS = ("dangling", "materialize", "re-keyed", "provisional", "condition row")
+
+
+def _shown_texts(widget) -> list[str]:
+    """Every text a widget tree shows or reads out: labels, buttons, tooltips, table cells."""
+    from pyqtgraph.Qt import QtWidgets
+
+    texts = [widget.windowTitle(), widget.toolTip(), widget.accessibleName()]
+    for child in widget.findChildren(QtWidgets.QWidget):
+        texts += [child.toolTip(), child.accessibleName(), child.whatsThis()]
+        if isinstance(child, (QtWidgets.QLabel, QtWidgets.QAbstractButton)):
+            texts.append(child.text())
+        if isinstance(child, QtWidgets.QLineEdit):
+            texts.append(child.placeholderText())
+        if isinstance(child, QtWidgets.QTableWidget):
+            for column in range(child.columnCount()):
+                header = child.horizontalHeaderItem(column)
+                texts.append(header.text() if header is not None else "")
+            for row in range(child.rowCount()):
+                for column in range(child.columnCount()):
+                    item = child.item(row, column)
+                    texts += [item.text(), item.toolTip()] if item is not None else []
+    return texts
+
+
+def _technical(texts: list[str]) -> list[str]:
+    return [t for t in texts if any(word in t.lower() for word in _TECHNICAL_WORDS)]
+
+
+def _with_every_status(tmp_path: Path) -> tuple[Project, str, str, str]:
+    """One named, one not-named-yet and one needs-checking condition."""
+    named_file = _FILE_A10
+    unnamed_file = "Bla_UCKOPSB_T-box_35pM_tRNA_900nM_010.tif"
+    edited_file = _FILE_NM
+    project = _faithful(tmp_path, [("k0", named_file), ("k2", edited_file)])
+    project.sync_conditions()
+    edited = parse_filename(edited_file).condition_id
+    with h5py.File(project.path, "r+") as f:
+        table = f["conditions"][TABLE]
+        rows = table[:]
+        index = [C._to_str(c) for c in rows["condition_id"]].index(edited)
+        rows["buffer"][index] = "hand-edited"  # the fields no longer hash to the id
+        table[:] = rows
+    unnamed = parse_filename(unnamed_file).condition_id
+    with h5py.File(project.path, "r+") as f:
+        table = f["molecules"][TABLE]
+        rows = table[:]
+        table.resize((len(rows) + 1,))
+        extra = rows[:1].copy()
+        extra["molecule_id"] = "mol-x"
+        extra["molecule_key"] = "kx"
+        extra["source_filename"] = "no-witness.tif"  # so nothing can name it from files
+        extra["condition_id"] = unnamed
+        table[len(rows) :] = extra
+    return project, parse_filename(named_file).condition_id, unnamed, edited
+
+
+def test_simple_level_shows_no_technical_word(qtbot, tmp_path: Path, monkeypatch) -> None:
+    """#1968: plain words for the states and the actions at the Simple level."""
+    from pyqtgraph.Qt import QtWidgets
+
+    import tether.gui.conditions as conditions_mod
+
+    project, named, unnamed, edited = _with_every_status(tmp_path)
+    dlg = _dialog(qtbot, project)
+    assert not dlg.expert
+    assert {dlg.status_of(named), dlg.status_of(unnamed), dlg.status_of(edited)} == {
+        "ok",
+        "dangling",
+        "inconsistent",
+    }
+    statuses = {dlg.table.item(r, 2).text() for r in range(dlg.table.rowCount())}
+    assert statuses == {"named", "not named yet", "needs checking"}
+    row = dlg.row_condition_ids().index(unnamed)
+    assert dlg.table.item(row, 0).text() == "Unnamed condition 1"
+    assert unnamed not in dlg.table.item(row, 0).text()
+    assert dlg.name_from_files_button.text() == "Use the names from the file names"
+    assert dlg.name_this_button.text() == "Name this condition…"
+    assert dlg.dialog.windowTitle() == "Conditions"
+    assert not dlg.details.isVisibleTo(dlg.dialog)
+
+    dlg.select_condition(unnamed)  # the tag row says why it is off, in plain words
+    reason = dlg.tags.unavailable_reason()
+    assert reason == "Not available: name the selected condition first."
+    assert _technical([*_shown_texts(dlg.dialog), reason]) == []
+
+    # The editor the naming button opens, and the messages the dialog can show.
+    editors = []
+    monkeypatch.setattr(
+        conditions_mod.ConditionKeyEditor, "exec", lambda self: editors.append(self) or None
+    )
+    dlg.name_this_button.click()
+    assert len(editors) == 1
+    assert _technical(_shown_texts(editors[0].dialog)) == []
+
+    messages: list[str] = []
+
+    def _capture(_parent, title, text, *_args):
+        messages.extend([title, text])
+        return QtWidgets.QMessageBox.StandardButton.No
+
+    monkeypatch.setattr(QtWidgets.QMessageBox, "information", _capture)
+    monkeypatch.setattr(QtWidgets.QMessageBox, "warning", _capture)
+    dlg.table.clearSelection()
+    dlg.table.setCurrentCell(-1, -1)
+    dlg.name_this_button.click()  # nothing selected
+    preview = project.preview_rekey(named, project.read_condition_keys()[edited])
+    dlg._default_confirm_merge(preview)
+    assert len(messages) == 4
+    assert _technical(messages) == []
+    assert "Join two conditions?" in messages
+
+
+def test_expert_level_keeps_the_technical_terms_in_one_table(qtbot, tmp_path: Path) -> None:
+    """#1968: the technical term is in the details at the Expert level."""
+    from tether.gui.conditions import ConditionValidationDialog
+
+    project, _named, unnamed, _edited = _with_every_status(tmp_path)
+    dlg = ConditionValidationDialog(project, expert=True)
+    qtbot.addWidget(dlg.dialog)
+    assert dlg.details.isVisibleTo(dlg.dialog)
+    details = dlg.details.text()
+    for word in ("dangling", "materialize", "re-key", "inconsistent"):
+        assert word in details
+    row = dlg.row_condition_ids().index(unnamed)
+    assert unnamed in dlg.table.item(row, 0).text()
+    assert dlg.table.item(row, 2).text() == "not named yet (dangling)"
+
+    dlg.set_expert(False)  # back to Simple, with no restart of the dialog
+    assert not dlg.details.isVisibleTo(dlg.dialog)
+    assert dlg.details.text() == ""
+    assert dlg.table.item(row, 2).text() == "not named yet"
+
+
+def test_each_field_shows_its_unit_and_offers_the_project_values(
+    qtbot, tmp_path: Path, monkeypatch
+) -> None:
+    """#1968: units beside the fields, and pick-lists of the values already used."""
+    from pyqtgraph.Qt import QtWidgets
+
+    import tether.gui.conditions as conditions_mod
+
+    project = _faithful(tmp_path, [("k0", _FILE_A10), ("k2", _FILE_NM)])
+    project.sync_conditions()
+    dlg = _dialog(qtbot, project)
+    editors = []
+    monkeypatch.setattr(
+        conditions_mod.ConditionKeyEditor, "exec", lambda self: editors.append(self) or None
+    )
+    dlg.select_condition(parse_filename(_FILE_A10).condition_id)
+    dlg.name_this_button.click()
+    (ed,) = editors
+
+    def items(attr: str) -> list[str]:
+        combo = ed.pick_list(attr)
+        return [combo.itemText(i) for i in range(combo.count())]
+
+    assert items("construct_variant") == sorted(
+        {parse_filename(f).key.construct_variant for f in (_FILE_A10, _FILE_NM)}, key=str.casefold
+    )
+    assert items("ligand") == ["tRNA"]
+    assert items("ligand_concentration") == ["600"]
+    assert items("ligand_concentration_unit") == ["nM"]
+    assert items("buffer") == []  # nothing used yet: an empty list, never an invented value
+
+    # The units, beside their fields; the concentration's unit is its own field.
+    assert ed.unit_text("temperature_c") == "°C"
+    assert ed.unit_text("laser_power") == "mW"
+    assert ed.unit_text("ligand_concentration") == "nM"
+    assert ed.unit_text("dye") == ""
+    shown = {label.text() for label in ed.dialog.findChildren(QtWidgets.QLabel)}
+    assert {"°C", "mW"} <= shown
+    assert "Temperature (°C)" not in shown
+
+    # Picking a value fills the field with exactly that text; the key reads it.
+    ed.field("ligand_concentration_unit").setText("")
+    ed.pick_list("ligand_concentration_unit").setCurrentIndex(0)
+    assert ed.field("ligand_concentration_unit").text() == "nM"
+    assert ed.key().ligand_concentration_unit == "nM"
+    # Completion is a popup, never inline: inline would select the rest of "600" after "6".
+    completer = ed.pick_list("ligand_concentration").completer()
+    assert completer.completionMode() == QtWidgets.QCompleter.CompletionMode.PopupCompletion
+
+
+def test_a_new_editor_starts_blank_even_with_values_to_offer(qtbot) -> None:
+    """#1968: a pick-list does not fill its field by itself, so a blank stays absent."""
+    from tether.gui.conditions import ConditionKeyEditor
+
+    ed = ConditionKeyEditor(completions={"dye": ["Cy3"], "temperature_c": ["25"]})
+    qtbot.addWidget(ed.dialog)
+    assert ed.field("dye").text() == ""
+    assert ed.key() == ConditionKey()
