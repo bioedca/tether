@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import json
 import shutil
+import sys
 from pathlib import Path
 
 import pytest
@@ -123,10 +124,11 @@ def _report(capsys, label: str, metrics) -> None:
 
     The ``sidecar / parity`` job runs ``pytest -q``, which hides the output of a passing test,
     so the line goes past the capture. Each run of the job then records the agreement it
-    measured, which is the evidence a drift limit of the pinned build is set from (#737).
+    measured, which is the evidence a drift limit of the pinned build is set from (#737). It goes
+    to stderr because a pytest-xdist worker discards its stdout (#1909).
     """
     with capsys.disabled():
-        print(f"\n[parity] {label}: {json.dumps(metrics.as_dict())}", flush=True)
+        print(f"\n[parity] {label}: {json.dumps(metrics.as_dict())}", file=sys.stderr, flush=True)
 
 
 @requires_sidecar

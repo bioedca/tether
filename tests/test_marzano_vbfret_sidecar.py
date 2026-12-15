@@ -37,6 +37,7 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -168,6 +169,9 @@ def test_tmaven_per_trace_vbhmm_is_measured_against_the_stored_vbfret_paths(
     # Capture off: pytest shows captured output only for a failing test, and this measurement
     # has no threshold, so a passing run would otherwise leave no record of it (#1001).
     with capsys.disabled():
-        print(f"\n{Path(__file__).name}: tMAVEN per-trace vbHMM vs stored vbFRET paths\n{text}")
+        print(
+            f"\n{Path(__file__).name}: tMAVEN per-trace vbHMM vs stored vbFRET paths\n{text}",
+            file=sys.stderr,
+        )
     if os.environ.get(REPORT_ENV):
         Path(os.environ[REPORT_ENV]).write_text(text + "\n")
