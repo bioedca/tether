@@ -654,9 +654,13 @@ class MessagesPanel:
         self._messages.append(message)
         self._items.append(item)
         while len(self._messages) > _HISTORY_LIMIT:
-            self._table.takeTopLevelItem(0)
-            self._messages.pop(0)
-            self._items.pop(0)
+            # The oldest row goes, unless a warning or an error is held there: Show warning
+            # must still find it (Codex review on PR #2053).
+            held = {id(m) for m in self._center.held}
+            index = next((i for i, m in enumerate(self._messages) if id(m) not in held), 0)
+            self._table.takeTopLevelItem(index)
+            self._messages.pop(index)
+            self._items.pop(index)
         self._table.scrollToItem(item)
 
 

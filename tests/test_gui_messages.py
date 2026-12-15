@@ -159,6 +159,32 @@ def test_a_later_line_replaces_a_held_warning_which_stays_reachable(shell) -> No
     assert bar.currentMessage() == "Molecule mol-2 (3/3)"
 
 
+def test_a_held_warning_keeps_its_panel_row_past_the_history_limit(qapp, qtbot, monkeypatch):
+    # Codex review on PR #2053: the panel drops its oldest rows past the limit, but never
+    # one that is held, so Show warning still opens it.
+    from pyqtgraph.Qt import QtWidgets
+
+    monkeypatch.setattr(messages, "_HISTORY_LIMIT", 5)
+    window = QtWidgets.QMainWindow()
+    qtbot.addWidget(window)
+    center = messages.MessageCenter(window, log_folder=None)
+    panel = messages.MessagesPanel(center)
+    center.post("Closed a.tether")
+    warned = center.post("Idealize unavailable: wait for idealization to finish")
+    for i in range(12):
+        center.post(f"Molecule mol-{i} (1/12)")
+    table = panel.table
+    assert table.topLevelItemCount() == 5
+    assert panel.item_of(warned) is not None
+    center.show_button.click()
+    assert table.currentItem().text(2) == warned.text
+    # Once dismissed, it ages out like any other row.
+    center.acknowledge()
+    center.post("Molecule mol-0 (1/12)")
+    assert panel.item_of(warned) is None and table.topLevelItemCount() == 5
+    center.close()
+
+
 def test_show_names_what_is_held(shell) -> None:
     shell._status("Hand-off failed: disk full")
     shell._status("Molecule mol-1 (2/3)")
