@@ -738,3 +738,71 @@ def test_mark_photobleach_is_a_service_command_of_the_command_line_and_recipes(
     assert _window(project, keys[2]) == (0, 50)
     assert main(["mark-photobleach", str(project.path), "--movie", "no-such-movie"]) == 2
     assert "no molecule of movie 'no-such-movie'" in capsys.readouterr().err
+
+
+def test_mark_photobleach_refuses_before_any_write_and_names_what_a_failed_write_left(
+    tmp_path, monkeypatch
+) -> None:
+    from tether.project.core import Project
+    from tether.services import curation
+    from tether.services.base import CommandFailed, RequestRefused
+    from tether.services.bleach_windows import (
+        MarkPhotobleachIncomplete,
+        MarkPhotobleachRequest,
+        mark_photobleach_held,
+        run,
+    )
+
+    project, keys = _bleach_store(tmp_path, "refusals")
+    before = [_window(project, key) for key in keys]
+    with pytest.raises(RequestRefused, match="name of the curator"):
+        run(MarkPhotobleachRequest(project=str(project.path), by="  "))
+    with pytest.raises(RequestRefused, match="cannot open"):
+        run(MarkPhotobleachRequest(project=str(tmp_path / "missing.tether")))
+
+    handle = Project.open(project.path)
+    handle.acquire_lock()
+    try:
+        with pytest.raises(RequestRefused, match="name of the curator"):
+            mark_photobleach_held(handle, by="")
+
+        def _no_traces(path, stored):
+            raise KeyError("'no background-subtracted traces'")
+
+        monkeypatch.setattr(curation, "summed_bleach_frame", _no_traces)
+        with pytest.raises(RequestRefused, match="no background-subtracted traces"):
+            mark_photobleach_held(handle)
+
+        def _unreadable(path, stored):
+            raise OSError("bad block")
+
+        monkeypatch.setattr(curation, "summed_bleach_frame", _unreadable)
+        with pytest.raises(CommandFailed, match="cannot read the traces of"):
+            mark_photobleach_held(handle)
+        monkeypatch.undo()
+        assert [_window(project, key) for key in keys] == before
+
+        # The guard lets the first write through and stops the second.
+        calls = []
+
+        def _guard() -> None:
+            calls.append(None)
+            if len(calls) > 1:
+                raise RuntimeError("the session lock was lost")
+
+        with pytest.raises(MarkPhotobleachIncomplete, match="after 1 of 2") as failed:
+            mark_photobleach_held(handle, write_guard=_guard)
+        assert failed.value.written == (keys[0],)
+        assert _window(project, keys[0])[1] < N_FRAMES
+        assert _window(project, keys[3]) == before[3]
+    finally:
+        handle.release_lock()
+
+    not_hdf5 = tmp_path / "plain.tether"
+    not_hdf5.write_text("not a project")
+
+    class _Handle:
+        path = not_hdf5
+
+    with pytest.raises(CommandFailed, match="cannot read plain.tether"):
+        mark_photobleach_held(_Handle())
