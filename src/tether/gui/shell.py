@@ -2781,12 +2781,12 @@ class TetherShell:
 
     @property
     def jobs_indicator(self) -> Any:
-        """The **Jobs** button: [`JobsIndicator`][tether.gui.jobs_panel.JobsIndicator]."""
+        """The **Jobs** button: `JobsIndicator` of [`tether.gui.jobs_panel`][]."""
         return self._jobs_indicator
 
     @property
     def jobs_panel(self) -> Any:
-        """The **Jobs** panel, a [`JobsPanel`][tether.gui.jobs_panel.JobsPanel] (#1926)."""
+        """The **Jobs** panel, a `JobsPanel` of [`tether.gui.jobs_panel`][] (#1926)."""
         return self._jobs_panel
 
     def _apply_menu_icons(self, active: Any) -> None:

@@ -7,10 +7,10 @@ background task ([`TaskService`][tether.gui.task_service.TaskService]). Each tas
 name is a job of the session in one [`JobLog`][tether.gui.tasks.JobLog], and this module shows
 that log:
 
-* [`JobsIndicator`][] sits at the right of the status bar. It reads **Jobs** while nothing has
+* `JobsIndicator` sits at the right of the status bar. It reads **Jobs** while nothing has
   run, `1 running` while jobs run, and `● finished` once a job has ended that the user has not
   seen yet. Its accessible name carries both counts. A click, or Space on it, opens the panel.
-* [`JobsPanel`][] lists each job of the session: what it is, how far it is (`12 of 32`), its
+* `JobsPanel` lists each job of the session: what it is, how far it is (`12 of 32`), its
   elapsed time, **Cancel**, its result line, and **Go to result** where the result is a
   section or a file. A job that ends with no line of its own in the status bar gets one line
   there, so every job's end is said once.
@@ -278,7 +278,7 @@ def _widget_classes() -> dict[str, type]:
             super().hideEvent(event)
 
     class JobsIndicator(QtWidgets.QPushButton):
-        """The **Jobs** button at the right of the status bar; it opens the [`JobsPanel`][].
+        """The **Jobs** button at the right of the status bar; it opens the `JobsPanel`.
 
         A push button keeps Space and Enter from the curation keys (#832) and is in the tab
         order, so the keyboard reaches it.
