@@ -63,6 +63,7 @@ __all__ = [
     "dock_title_bar",
     "help_button",
     "hint_card",
+    "place_hint_card",
 ]
 
 #: The dynamic property that holds the topic key on a widget that got its help control.

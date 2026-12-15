@@ -53,6 +53,8 @@ It needs no write access to `bioedca/tether`.
 
 ::: tether.gui.generation_reconcile
 
+::: tether.gui.help_links
+
 ::: tether.gui.idealize_project
 
 ::: tether.gui.identity
