@@ -52,11 +52,20 @@ _ART_TOP: Final = 24
 _ART_GAP: Final = 16
 
 
-def _surface(parent: QtWidgets.QWidget | None, paint: Any) -> QtWidgets.QWidget:
-    """A plain page widget that calls ``paint(widget, painter)`` before its children draw."""
+def _surface(
+    parent: QtWidgets.QWidget | None, paint: Any, on_show: Callable[[], object]
+) -> QtWidgets.QWidget:
+    """A plain page widget that calls ``paint(widget, painter)`` before its children draw.
+
+    It calls ``on_show()`` each time it becomes visible, as the window or its page shows.
+    """
     from pyqtgraph.Qt import QtGui, QtWidgets
 
     class _Surface(QtWidgets.QWidget):
+        def showEvent(self, event: QtGui.QShowEvent) -> None:  # noqa: N802 - Qt override
+            on_show()
+            super().showEvent(event)
+
         def paintEvent(self, event: QtGui.QPaintEvent) -> None:  # noqa: N802 - Qt override
             painter = QtGui.QPainter(self)
             try:
@@ -79,6 +88,7 @@ class StartPage:
         on_new_from_movie: Callable[[], object],
         on_import: Callable[[], object],
         on_open_recent: Callable[[Path], object],
+        recent_projects: Callable[[], Sequence[Path]] | None = None,
         on_sample_data: Callable[[], object] | None = None,
         parent: QtWidgets.QWidget | None = None,
     ) -> None:
@@ -89,7 +99,8 @@ class StartPage:
         self._art: QtGui.QPixmap | None = None
         self._art_key: tuple[str, float] | None = None
         self._on_open_recent = on_open_recent
-        self._widget = _surface(parent, self._paint_art)
+        self._recent_projects: Callable[[], Sequence[Path]] | None = None  # set when built
+        self._widget = _surface(parent, self._paint_art, self._refresh_recent)
         self._widget.setAccessibleName("Start page")
         self._widget.setAccessibleDescription(f"Tether. {TAGLINE}.")
         outer = QtWidgets.QVBoxLayout(self._widget)
@@ -188,6 +199,10 @@ class StartPage:
 
         outer.addWidget(scroll, 1)
 
+        # Read again each time the page shows, so the list follows File -> Open recent even
+        # when another window opened a project or a missing one came back meanwhile.
+        self._recent_projects = recent_projects
+
         self._apply_theme(theme.current())
         theme.subscribe(self._apply_theme)
 
@@ -208,6 +223,10 @@ class StartPage:
         self._entries.addWidget(text)
         self._entry_list.append((button, description))
         return button
+
+    def _refresh_recent(self) -> None:
+        if self._recent_projects is not None:
+            self.set_recent_projects(self._recent_projects())
 
     def set_recent_projects(self, paths: Sequence[Path]) -> None:
         """Show ``paths``, newest first, as the recent list: one button each (#1929).

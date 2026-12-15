@@ -1118,6 +1118,7 @@ class TetherShell:
             on_new_from_movie=lambda: self.new_project_from_movie(),
             on_import=lambda: self.import_deeplasi_bundle(),
             on_open_recent=lambda path: self.load_project(path),
+            recent_projects=lambda: self.recent_projects(),
         )
         # The page of the Curate and correct section: the start page while nothing is
         # loaded, else the trace dock. The section stack itself is built further down.
@@ -6856,7 +6857,7 @@ class TetherShell:
     def _sync_start_page(self) -> None:
         empty = self._project_path is None and not self._traces
         if empty:
-            # The list File -> Open recent has, read again each time the page shows (#1929).
+            # The list File -> Open recent has (#1929); the page reads it again as it shows.
             self._start_page.set_recent_projects(self.recent_projects())
         self._curate_stack.setCurrentWidget(
             self._start_page.widget if empty else self._trace_dock.widget

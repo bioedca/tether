@@ -147,6 +147,26 @@ def test_the_recent_list_opens_a_project_and_shows_a_missing_one_disabled(qtbot,
     assert page.no_recent_label.isVisible()
 
 
+def test_the_recent_list_is_read_again_each_time_the_page_shows(qtbot, tmp_path) -> None:
+    listed: list[Path] = []
+    page, _calls = _page(qtbot, recent_projects=lambda: list(listed))
+    page.widget.show()
+    qtbot.waitExposed(page.widget)
+    assert page.recent_buttons == ()
+    back = tmp_path / "back.tether"
+    listed.append(back)  # listed while its file is missing, as File -> Open recent may be
+    page.widget.hide()
+    page.widget.show()
+    (button,) = page.recent_buttons
+    assert not button.isEnabled()
+    back.write_bytes(b"")  # the file comes back
+    page.widget.hide()
+    page.widget.show()
+    (button,) = page.recent_buttons
+    assert button.isEnabled()
+    assert button.text() == "back.tether"
+
+
 def test_an_ampersand_in_a_project_name_is_shown_not_taken_as_a_mnemonic(qtbot, tmp_path) -> None:
     page, _calls = _page(qtbot)
     path = tmp_path / "a&b.tether"
@@ -201,6 +221,28 @@ def _stub_actions(shell, monkeypatch) -> list[str]:
     monkeypatch.setattr(shell, "load_project", lambda path: pressed.append(Path(path).name))
     monkeypatch.setattr("tether.gui.about.open_external", lambda url: pressed.append("tutorial"))
     return pressed
+
+
+def test_back_on_the_start_page_the_list_has_a_project_opened_meanwhile(
+    shell, qtbot, tmp_path
+) -> None:
+    from tether.gui import preferences
+    from tether.gui.shell import CURATE_SECTION, PREPARE_SECTION
+
+    shell.show()
+    qtbot.waitExposed(shell.window)
+    assert [b.text() for b in shell.start_page.recent_buttons] == ["recent.tether"]
+    shell.set_section(PREPARE_SECTION)
+    other = tmp_path / "other.tether"
+    other.write_bytes(b"")
+    # Another window of Tether opens a project, so File -> Open recent lists it first.
+    preferences.add_recent_project(other, shell.preferences_file)
+    shell.set_section(CURATE_SECTION)
+    assert shell.start_page_visible
+    assert [b.text() for b in shell.start_page.recent_buttons] == [
+        "other.tether",
+        "recent.tether",
+    ]
 
 
 def test_tab_reaches_every_entry_in_order(shell, qtbot) -> None:
