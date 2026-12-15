@@ -80,8 +80,8 @@ class FeatureCoverage:
         """Say in plain words which molecules lack values, for example for the docks."""
         if self.n_missing >= self.n_molecules:
             return "the project has no feature values yet"
-        were = "molecule has" if self.n_missing == 1 else "molecules have"
-        return f"{self.n_missing} of {self.n_molecules} {were} no feature values yet"
+        verb = "has" if self.n_missing == 1 else "have"
+        return f"{self.n_missing} of {self.n_molecules} molecules {verb} no feature values yet"
 
 
 @dataclass(frozen=True)
@@ -184,8 +184,6 @@ def compute_feature_values(
         raise RequestRefused(f"cannot compute feature values for {path.name}: {exc}") from exc
     except (OSError, KeyError) as exc:
         raise CommandFailed(f"cannot read {path.name}: {exc}") from exc
-    if not rows:
-        raise RequestRefused(f"{path.name} has no molecules; extract a movie into it first")
 
     table = np.zeros(len(rows), dtype=store._feature_table_dtype())
     total = len(rows)

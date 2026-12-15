@@ -579,3 +579,98 @@ def test_a_ranking_reason_names_no_python_function() -> None:
         "the project has no feature values (press Compute now)"
     )
     assert plain_reason("the molecule has no condition") == "the molecule has no condition"
+
+
+def test_the_coverage_says_how_many_molecules_lack_values(tmp_path) -> None:
+    import h5py
+
+    from tether.services.feature_values import FeatureCoverage, feature_coverage
+
+    assert FeatureCoverage(5, 1).describe() == "1 of 5 molecules has no feature values yet"
+    assert FeatureCoverage(5, 2).describe() == "2 of 5 molecules have no feature values yet"
+    empty = tmp_path / "empty.tether"
+    h5py.File(empty, "w").close()
+    assert feature_coverage(empty) == FeatureCoverage(0, 0)
+
+
+def test_a_stop_before_the_write_writes_nothing(tmp_path) -> None:
+    from tether.services.feature_values import FeatureValuesStopped, compute_feature_values
+
+    project, _ = _store(tmp_path, features=False)
+    calls: list[int] = []
+
+    def stop() -> bool:  # True only at the last check, after the 20 molecules
+        calls.append(1)
+        return len(calls) > 20
+
+    with pytest.raises(FeatureValuesStopped):
+        compute_feature_values(project, stop=stop)
+    assert not _has_table(project.path)
+
+
+def test_a_molecule_with_no_spatial_row_gets_undefined_spatial_values(
+    tmp_path, monkeypatch
+) -> None:
+    import math
+
+    from tether.project import features as store
+    from tether.project.features import read_features
+    from tether.services.feature_values import compute_feature_values
+
+    project, _ = _store(tmp_path, features=False)
+    monkeypatch.setattr(store, "_spatial_features_by_id", lambda _path: {})
+    compute_feature_values(project)
+    table = read_features(project.path)
+    assert all(math.isnan(v) for v in table["aperture_overlap"])
+
+
+def _raise(error):
+    def fail(*_args, **_kwargs):
+        raise error
+
+    return fail
+
+
+@pytest.mark.parametrize(
+    ("target", "error", "refusal", "words"),
+    [
+        ("feature_coverage", OSError("disk"), False, "cannot read"),
+        ("feature_coverage", None, True, "has no molecules"),
+        ("_windowed_rows_and_windows", ValueError("no layer"), True, "cannot compute"),
+        ("_windowed_rows_and_windows", OSError("disk"), False, "cannot read"),
+        ("_write_features_table", RuntimeError("window"), False, "analysis window changed"),
+        ("_write_features_table", OSError("disk"), False, "cannot write"),
+    ],
+)
+def test_a_read_or_write_problem_is_a_refusal_or_a_failure(
+    tmp_path, monkeypatch, target, error, refusal, words
+) -> None:
+    from tether.project import features as store
+    from tether.services import feature_values
+    from tether.services.base import CommandFailed, RequestRefused
+
+    project, _ = _store(tmp_path, features=False)
+    if target == "feature_coverage":
+        fake = (
+            _raise(error)
+            if error is not None
+            else (lambda _path: feature_values.FeatureCoverage(0, 0))
+        )
+        monkeypatch.setattr(feature_values, target, fake)
+    else:
+        monkeypatch.setattr(store, target, _raise(error))
+    expected = RequestRefused if refusal else CommandFailed
+    with pytest.raises(expected, match=words):
+        feature_values.compute_feature_values(project)
+    assert not _has_table(project.path)
+
+
+def test_a_lock_it_cannot_take_fails_the_command(tmp_path, monkeypatch, capsys) -> None:
+    from tether.cli import main
+    from tether.project.core import Project
+
+    project, _ = _store(tmp_path, features=False)
+    monkeypatch.setattr(Project, "acquire_lock", _raise(OSError("held by another writer")))
+    assert main(["compute-feature-values", str(project.path)]) == 1
+    assert "cannot take the lock" in capsys.readouterr().err
+    assert not _has_table(project.path)
