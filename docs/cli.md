@@ -3046,9 +3046,9 @@ The numbers above are an example, not a reference result.
 ## `tether compute-feature-values`
 
 Compute the feature values of every molecule of a project. The quality ranker and the
-similar-trace search read them. **Compute now** in the **Ranker** dock and in the **Similar
-traces** dock of the application runs the same command on the open project, and so does the
-option **Compute the feature values after the extraction** of the extraction page.
+similar-trace search read them. In the application, **Compute now** runs the same command on the
+open project. It is in the **Ranker** dock and in the **Similar traces** dock. The extraction
+page runs it too, with the option **Compute the feature values after the extraction**.
 
 ```text
 tether compute-feature-values [-h] [--missing-only] project
