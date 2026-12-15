@@ -273,6 +273,23 @@ jobs:
         env:
           SKIP_BUDGET_JOB: sidecar / parity
         run: python scripts/check_skips.py --job "$SKIP_BUDGET_JOB" --report "$RUNNER_TEMP/pytest-junit.xml"
+      # Where the time of the live suite goes (#1909), as the test legs show theirs (#1901): the
+      # slowest tests and modules in the job summary, and the report kept for 14 days so a later
+      # change can compare with it. Both run after a red parity step too, and neither can change
+      # the job's result (continue-on-error).
+      - name: Summarize the test times
+        if: ${{ !cancelled() && (steps.parity.outcome == 'success' || steps.parity.outcome == 'failure') }}
+        continue-on-error: true
+        run: python scripts/test_times.py --report "$RUNNER_TEMP/pytest-junit.xml" --label "sidecar / parity"
+      - name: Upload the test report
+        if: ${{ !cancelled() && (steps.parity.outcome == 'success' || steps.parity.outcome == 'failure') }}
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-report-sidecar
+          path: ${{ runner.temp }}/pytest-junit.xml
+          if-no-files-found: warn
+          retention-days: 14
 
   report:
     # A failed nightly or post-merge run opens or updates one issue, and the next pass says so (#697). The called
