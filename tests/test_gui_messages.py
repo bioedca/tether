@@ -223,6 +223,34 @@ def test_a_long_line_is_elided_with_a_mark_and_opens_whole(qtbot) -> None:
     center.close()
 
 
+def test_a_wider_progress_row_elides_the_line_again(qtbot) -> None:
+    # Greptile review on PR #2053: a busy indicator that starts to show its progress takes
+    # more of the bar without resizing it; the line is elided again to the room left.
+    from tether.gui.indicators import BusyIndicator
+
+    window, center, _panel, _dock = _shown_window(qtbot, 700)
+    bar = window.statusBar()
+    busy = BusyIndicator()
+    bar.addPermanentWidget(busy)
+    long = "Add movies refused: " + ", ".join(f"movie-{i}.tif cannot be read" for i in range(12))
+    center.post(long)
+    busy.start("Idealizing project")
+    qtbot.waitUntil(
+        lambda: bar.fontMetrics().horizontalAdvance(bar.currentMessage()) <= center.message_width(),
+        timeout=2000,
+    )
+    before = center.message_width()
+    busy.set_progress(0.5)
+    qtbot.waitUntil(lambda: center.message_width() < before, timeout=2000)
+    qtbot.waitUntil(
+        lambda: bar.fontMetrics().horizontalAdvance(bar.currentMessage()) <= center.message_width(),
+        timeout=2000,
+    )
+    assert bar.currentMessage().endswith("…")
+    busy.stop()
+    center.close()
+
+
 def test_the_panel_wraps_a_long_message_onto_lines_of_its_own(qtbot) -> None:
     window, center, panel, dock = _shown_window(qtbot, 600)
     dock.show()

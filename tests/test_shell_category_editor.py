@@ -482,11 +482,29 @@ def test_a_number_key_on_an_empty_list_offers_add_categories(
     shell._status("Molecule mol-2 (3/3)")
     assert not button.isHidden()
 
+    # The button opens the list of the condition that gave the warning, even after the
+    # selection moved to a molecule of another condition.
+    shell.molecule_list.setCurrentRow(0)
     opened = []
-    monkeypatch.setattr(shell, "show_category_editor", lambda: opened.append(True))
+    monkeypatch.setattr(shell, "show_category_editor", lambda **kw: opened.append(kw))
     button.click()
-    assert opened == [True]
+    assert opened == [{"condition_id": cid_b}]
     assert button.isHidden() and center.sticky is None
+
+
+def test_add_categories_is_refused_once_its_project_is_closed(
+    shell, qtbot, tmp_path, monkeypatch
+) -> None:
+    _empty_b(shell, tmp_path)
+    _press(qtbot, shell, "Key_1")
+    button = shell.messages.action_button
+    assert not button.isHidden()
+    monkeypatch.setattr(shell, "show_category_editor", lambda **kw: pytest.fail("opened"))
+    shell.close_project()
+    button.click()
+    assert shell.status_message == (
+        "Add categories unavailable: the project of that warning is closed"
+    )
 
 
 def test_copy_from_makes_the_list_equal_to_the_sources(shell, tmp_path, monkeypatch) -> None:

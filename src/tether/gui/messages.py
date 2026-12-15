@@ -700,8 +700,14 @@ def _status_bar_filter(center: MessageCenter) -> Any:
     class _Filter(QtCore.QObject):
         def eventFilter(self, watched: Any, event: Any) -> bool:  # noqa: N802 - Qt override
             kind = event.type()
-            if kind in (QtCore.QEvent.Type.Resize, QtCore.QEvent.Type.Show):
-                # The permanent widgets take their places in the same layout pass.
+            if kind in (
+                QtCore.QEvent.Type.Resize,
+                QtCore.QEvent.Type.Show,
+                QtCore.QEvent.Type.LayoutRequest,
+            ):
+                # A permanent widget that grows (a busy indicator that starts to show its
+                # progress) asks for a layout without resizing the bar; the widgets take
+                # their places in that layout pass, so the line is refitted after it.
                 QtCore.QTimer.singleShot(0, watched, center._refit)
             elif (
                 kind == QtCore.QEvent.Type.MouseButtonRelease

@@ -9296,10 +9296,12 @@ class TetherShell:
         name = classes.get(integer_class)
         if name is None:
             count = f"{len(classes)} " + ("category" if len(classes) == 1 else "categories")
-            # The warning is held until it is dismissed, so it offers the way out (#1925).
+            # The warning is held until it is dismissed, so it offers the way out (#1925),
+            # bound to the condition and the project that gave it: the selection may move.
+            cid, path = stored.condition_id, project.path
             self._messages.post(
                 f"{verb} unavailable: its condition has {count}",
-                action=("Add categories…", lambda: self.show_category_editor()),
+                action=("Add categories…", lambda: self._add_categories_for(cid, path)),
             )
             return
 
@@ -9675,17 +9677,30 @@ class TetherShell:
             if names
         )
 
-    def show_category_editor(self) -> CategoryEditor | None:
+    def _add_categories_for(self, condition_id: str, path: Path) -> None:
+        """**Add categories…** of a missing-category warning: open that condition's list.
+
+        Refused, with a status message, when the project that gave the warning is no
+        longer the open one (#1925).
+        """
+        if self._project_path is None or Path(self._project_path) != Path(path):
+            self._status("Add categories unavailable: the project of that warning is closed")
+            return
+        self.show_category_editor(condition_id=condition_id)
+
+    def show_category_editor(self, *, condition_id: str | None = None) -> CategoryEditor | None:
         """Open the editor of the list of the selected molecule's condition (#633).
 
         **Curation → Categories…** and the **Categories…** button of the browser panel.
         Returns the editor after it closes, or ``None`` (with a status message) when no
         project molecule with a condition is selected. A read-only project shows the list,
-        and each change then says why it is unavailable.
+        and each change then says why it is unavailable. ``condition_id`` opens that
+        condition's list instead of the selected molecule's (the **Add categories…** of a
+        held warning, #1925).
         """
         from tether.gui.category_editor import CategoryEditor
 
-        condition_id = self._selected_condition_id()
+        condition_id = condition_id or self._selected_condition_id()
         if condition_id is None:
             self._status("Categories: select a molecule of a condition in an open project first")
             return None
