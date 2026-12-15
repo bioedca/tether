@@ -13,7 +13,10 @@ and the equivalent list gives a reason for each entry.
 from __future__ import annotations
 
 import importlib.util
+import json
+import subprocess
 import sys
+import types
 from pathlib import Path
 
 import pytest
@@ -143,6 +146,51 @@ def test_a_coverage_run_that_did_not_test_writes_no_report_and_fails(
     out = tmp_path / "report"
     assert rm.main(["--out", str(out), "--jobs", "1"]) == 2
     assert not (out / "mutation-report.json").exists(), "a failed run must never become a base"
+
+
+def test_the_coverage_run_combines_the_data_file_of_each_process(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``patch = ["subprocess"]`` (ADR-0170) gives each process its own ``.coverage.<suffix>``.
+
+    The coverage run then leaves no ``.coverage`` of its own, so the runner joins the files with
+    ``coverage combine`` (same data file, same directory) before it reads the lines. Without the
+    join it read nothing and the monthly run stopped as a run that did not test.
+    """
+    calls: list[list[str]] = []
+
+    def fake_run(cmd: list[str], cwd: Path, env: dict, check: bool) -> object:
+        calls.append(cmd[2:4])
+        data_file = Path(env["COVERAGE_FILE"])
+        if cmd[2:4] == ["coverage", "run"]:
+            (data_file.parent / ".coverage.host.pid1.abc").write_text("", encoding="utf-8")
+            Path(env[rm.TESTS_ENV]).write_text(
+                json.dumps({"t::a": {"outcome": "passed"}}), encoding="utf-8"
+            )
+        elif cmd[2:4] == ["coverage", "combine"] and cwd == rm.REPO:
+            data_file.write_text("", encoding="utf-8")
+        return subprocess.CompletedProcess(cmd, 0)
+
+    class FakeData:
+        def __init__(self, basename: str) -> None:
+            assert Path(basename) == tmp_path / ".coverage"
+
+        def read(self) -> None:
+            pass
+
+        def measured_files(self) -> list[str]:
+            return [str(rm.REPO / "src" / "x.py")]
+
+        def contexts_by_lineno(self, measured: str) -> dict[int, list[str]]:
+            return {3: ["t::a", ""]}
+
+    monkeypatch.setattr(rm, "subprocess", types.SimpleNamespace(run=fake_run))
+    monkeypatch.setitem(sys.modules, "coverage", types.SimpleNamespace(CoverageData=FakeData))
+    tests, lines, status = rm.run_contexts(tmp_path)
+    assert calls == [["coverage", "run"], ["coverage", "combine"]]
+    assert tests == {"t::a": {"outcome": "passed"}}
+    assert lines == {"src/x.py": {3: {"t::a"}}}
+    assert status == 0
 
 
 def test_a_mutant_runs_the_tests_of_its_statement_and_a_default_runs_the_callers() -> None:

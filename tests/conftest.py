@@ -165,3 +165,21 @@ def pytest_unconfigure(config: pytest.Config) -> None:
         except (AttributeError, OSError, ValueError):  # a closed or absent stream
             continue
     os._exit(int(session.exitstatus))
+
+
+@pytest.hookimpl(trylast=True)  # after the other session-finish hooks, before xdist reports
+def pytest_sessionfinish(session: pytest.Session) -> None:
+    """Save a pytest-xdist worker's coverage data before the worker reports that it finished.
+
+    Once the tests are done, pytest-xdist gives each worker 10 seconds to exit and then kills it.
+    coverage saves a process's data only at exit, and a worker holding a large GUI session took
+    longer than that, so the Linux leg lost its workers' data (#1904, ADR-0170). This acts only
+    in a worker that coverage measures; it reads ``coverage`` from ``sys.modules`` and imports
+    nothing.
+    """
+    if not os.environ.get("PYTEST_XDIST_WORKER"):
+        return
+    coverage = sys.modules.get("coverage")
+    current = coverage.Coverage.current() if coverage is not None else None
+    if current is not None:
+        current.save()
