@@ -9,7 +9,9 @@ Deep-LASI ``.tmap``), sets the extraction options, and then:
 * the line under the movie chooser says what the movie is: its file name, frames, frame
   size, bit depth and frame time, or why no reader opens it (#1947). The Import dock's
   **Use in extraction** fills the same chooser and the same layout rows of the form, so the
-  page holds one control for each setting;
+  page holds one control for each setting. A frame time typed there for a movie whose file
+  records none comes with it: the line names it *from you*, and **Extract…** records it in
+  the new project as *from you, not verified* (#1944);
 * **Preview** runs every stage of the headless stage preview
   ([`iter_extraction_stages`][tether.project.preview.iter_extraction_stages], #348) on a
   background worker. It reads the movie through the extraction reader, so any movie that
@@ -40,9 +42,10 @@ error shows beside **Preview** and **Extract…**; it is never a raw traceback.
 before and after a run (#1947). The stage table shows every stage with no scroll bar of its
 own, and each reads "not run yet" until a preview runs.
 
-The page calls the core only through [`tether.services`][] (ADR-0100): the ``extract``
-command for the run, and the read-only helpers of [`tether.services.preview`][] for the form,
-the preview, the stage rows, the spot views and the donor-side note, and
+The page calls the core only through [`tether.services`][] (ADR-0100): the ``extract`` command
+for the run, the ``import`` command for a frame time typed on the Import dock, and the read-only
+helpers of [`tether.services.preview`][] for the form, the preview, the stage rows, the spot
+views and the donor-side note, and
 [`describe_movie`][tether.services.movie_import.describe_movie] for the summary line.
 
 The module imports no Qt at import time; the class imports it when it is built.
@@ -119,11 +122,12 @@ def movie_filter() -> str:
     return f"Movie ({patterns});;All files (*)"
 
 
-def movie_summary(movie: MovieDescription) -> str:
+def movie_summary(movie: MovieDescription, given: float | None = None) -> str:
     """Return the one-line summary of a movie that the page shows under its chooser (#1947).
 
     The file name, the number of frames, the frame size (width × height, in pixels), the bit
     depth of the pixels, and the frame time, or "not given" when the file does not record it.
+    A frame time ``given`` by the user for a file that records none reads "from you" (#1944).
     """
     import numpy as np
 
@@ -135,7 +139,10 @@ def movie_summary(movie: MovieDescription) -> str:
     else:
         kind = {"u": "", "i": " signed", "f": " float"}.get(dtype.kind)
         depth = movie.pixel_type if kind is None else f"{dtype.itemsize * 8}-bit{kind}"
-    frame_time = "not given" if movie.frame_time is None else f"{movie.frame_time:g} s"
+    if movie.frame_time is not None:
+        frame_time = f"{movie.frame_time:g} s"
+    else:
+        frame_time = "not given" if given is None else f"{given:g} s, from you"
     frames = "1 frame" if movie.shape[0] == 1 else f"{movie.shape[0]} frames"
     return f"{movie.name}: {frames}, {width} × {height} px, {depth}, frame time {frame_time}"
 
@@ -181,6 +188,10 @@ class ExtractionSection:
     id of the section that shows this page, and of an extraction the new project. Create this on the
     main thread, after the ``QApplication``. The page is [`widget`][].
     """
+
+    # The movie that **Use in extraction** gave with a frame time typed for it, and that
+    # frame time (#1944); ``None`` when no frame time came with the movie.
+    _given_frame_time: tuple[str, float] | None = None
 
     def __init__(
         self,
@@ -498,10 +509,22 @@ class ExtractionSection:
 
     # --- inputs -------------------------------------------------------------------
 
-    def set_movie(self, path: str | PathLike[str]) -> None:
-        """Set the movie file, and read it for the summary line at once."""
+    def set_movie(self, path: str | PathLike[str], *, frame_time: float | None = None) -> None:
+        """Set the movie file, and read it for the summary line at once.
+
+        ``frame_time`` is seconds per frame that the user typed for a movie whose file
+        records none (#1944): **Extract…** of this movie records it in the new project, with
+        origin ``user`` and not verified. It is kept only while the chooser holds ``path``.
+        """
+        self._given_frame_time = None if frame_time is None else (str(path), float(frame_time))
         self._movie_field.setText(str(path))
         self.refresh_summary()
+
+    def given_frame_time(self) -> float | None:
+        """Return the frame time typed for the movie the chooser holds, or ``None`` (#1944)."""
+        given = self._given_frame_time
+        movie = self._movie_field.text().strip()
+        return given[1] if given is not None and given[0] == movie else None
 
     def refresh_summary(self) -> None:
         """Read the movie of the chooser on a worker and show its summary line (#1947).
@@ -528,7 +551,7 @@ class ExtractionSection:
         if outcome.context != self._movie_field.text().strip():
             return  # the chooser holds another movie now; its own read follows
         if outcome.state is TaskState.DONE:
-            self._summary_label.setText(movie_summary(outcome.value))
+            self._summary_label.setText(movie_summary(outcome.value, self.given_frame_time()))
         else:
             self._summary_label.setText(f"Cannot read this movie: {outcome.error}")
 
@@ -726,12 +749,11 @@ class ExtractionSection:
         self._result_label.setText("")
         self._donor_side_label.setText("")
         self._status(f"Extracting {Path(inputs.movie).name}…")
-        from tether.services import run as run_service
-
         opened = None if self._open_project is None else partial(self._open_project, Path(output))
         task = self._tasks.start(
-            run_service,
+            _extract_task,
             request,
+            self.given_frame_time(),
             context=inputs,
             label=f"Extraction of {Path(inputs.movie).name}",
             on_finished=self._finish_extract,
@@ -747,7 +769,8 @@ class ExtractionSection:
             self._result_label.setText(f"Extraction failed: {outcome.error}")
             self._status(f"Extraction failed: {outcome.error}")
             return
-        result: ExtractResult = outcome.value
+        result: ExtractResult
+        result, frame_time_note = outcome.value
         inputs: _Inputs = outcome.context
         self._result = result
         summary = result.summary
@@ -758,6 +781,8 @@ class ExtractionSection:
         )
         if summary.low_confidence_registration:
             text += " (over the gate: molecules tagged 'low-confidence-registration')"
+        if frame_time_note:
+            text += f". {frame_time_note}"
         self._result_label.setText(text)
         map_file = Path(inputs.source_path).name if inputs.source == "map-file" else None
         note = preview_service.donor_side_note(
@@ -849,6 +874,35 @@ def _source_kwargs(inputs: _Inputs) -> dict[str, str | None]:
         "tmap": inputs.source_path if inputs.source == "tmap" else None,
         "map_path": inputs.source_path if inputs.source == "map-file" else None,
     }
+
+
+def _extract_task(request: Any, frame_time: float | None) -> tuple[ExtractResult, str]:
+    """Run the ``extract`` command; then record the frame time the user typed (#1944).
+
+    The frame time goes in through the ``import`` command into the new project: the movie
+    is already in it, so the command appends nothing and gives the frame time to a movie
+    whose file records none, with origin ``user`` and not verified (#911). That reads the
+    movie once more to know it by its content. Return the result and a sentence on the
+    frame time, empty when none was typed.
+    """
+    from tether.services import ImportRequest, ServiceError
+    from tether.services import run as run_service
+
+    result = run_service(request)
+    if frame_time is None or result.summary is None:
+        return result, ""
+    try:
+        done = run_service(
+            ImportRequest(movies=(request.movie,), into=request.output, frame_time=frame_time)
+        )
+    except ServiceError as exc:
+        return result, f"Frame time not recorded: {exc}"
+    if done.failed:
+        return result, f"Frame time not recorded: {done.failed[0].error}"
+    (movie,) = done.imported
+    if movie.frame_time is None or movie.note:
+        return result, f"Frame time not recorded: {movie.note}"
+    return result, f"Frame time {movie.frame_time.seconds:g} s: {movie.frame_time.state}"
 
 
 def _describe_movie(movie: str) -> MovieDescription:

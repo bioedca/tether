@@ -30,7 +30,16 @@ The details table shows each value of the movie, and where the value came from:
 - *unknown*: the file does not record the value.
 
 The table shows the reader, the shape and the pixel type of the file. It also shows the
-frame time, the pixel size and the channel names. A file that no reader opens stays out of
+frame time, the pixel size and the channel names.
+
+If the file does not record the frame time, you can give it before you extract:
+
+1. Double-click the value in the row **Frame time (s)**.
+2. Type the frame time in seconds, for example `0.05`, and press Enter.
+
+The origin then reads *from you*. To remove the value, delete the text and press Enter.
+
+A file that no reader opens stays out of
 the list. The message under the panel lists each such file on its own line, with the reason.
 Select **Details** to see the words of the reader for each file.
 
@@ -75,6 +84,15 @@ Select **Unpair** to split a pair into two movies again.
 5. Look at the frame view. The donor and the acceptor trace colors outline the two channels.
 6. Select **Apply**.
 
+The frame view shows all of the frame when you select a movie. Its contrast comes from the
+frame values. These controls are below the frame view:
+
+- **Fit to view** shows all of the frame again after you zoom or move it.
+- **Auto contrast** sets the contrast from the frame on show.
+- **Black** and **White** set the contrast. Values at or below **Black** show as black, and
+  values at or above **White** show as white.
+- The frame slider shows a different frame of the movie. The contrast stays as you set it.
+
 For a movie pair, each file is one channel, so the page hides **Layout**, **Donor** and the
 rectangles. Skip steps 1 to 3. The frame steps and **Apply** stay.
 
@@ -97,11 +115,19 @@ No step resamples a pixel. A move leaves some pixels with no source, so Tether r
 
 ## 4. Use the movies
 
+**Save recipe…** and **Use in extraction** are at the bottom of the panel. They stay in view
+when you scroll the panel.
+
 - Select **Save recipe…** to write a recipe with one extract step for each applied movie.
   Each project is the movie name with `.tether`, in the folder of the movie. Run the
   recipe as [Run a recipe again with no window](run-a-recipe.md) tells you.
 - Select **Use in extraction** to give the selected movie and its layout to the extraction
-  page on the right.
+  page on the right. A frame time that you typed goes with the movie. The line under the
+  movie on the extraction page shows it *from you*. **Extract…** records it in the new
+  project as *from you, not verified*. Confirm it as step 5 tells you.
+
+A recipe cannot hold a frame time that you typed yet. After the recipe runs, give the frame
+time on the project.
 
 A recipe step and the extraction page cannot hold a movie pair yet. The extraction page also
 cannot take frame steps yet. For a movie with frame steps, save a recipe.
@@ -120,6 +146,8 @@ holds. Tether links the file only when the two are equal. A large movie takes so
 read, and the window stays live while Tether reads it.
 When Tether links a movie again, **Curate and correct** lists the movie from its new place at
 once. This is also true when **Curate and correct** shows beside the Import dock.
+
+The frame-time table names each movie by its file name.
 
 To give a missing frame time:
 
