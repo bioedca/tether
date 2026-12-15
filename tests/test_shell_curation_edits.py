@@ -750,6 +750,18 @@ def test_the_curation_menu_has_finish_and_reopen(shell) -> None:
     assert finish in menu.actions() and reopen in menu.actions()
 
 
+def test_the_button_beside_the_counts_finishes_the_curation(shell, tmp_path, monkeypatch) -> None:
+    from tether.project import curation_finishes as cf
+
+    project, _keys = _loaded(shell, tmp_path)
+    monkeypatch.setattr(shell, "ask_undecided", lambda name, n: "keep")
+    button = shell.molecule_view.finish_button
+    assert button.isEnabled() and not button.isHidden()
+    button.click()
+    (finish,) = _finishes(project)
+    assert finish.undecided is cf.Undecided.KEEP
+
+
 def test_the_question_names_the_count_and_offers_leave_out_keep_and_cancel(qapp) -> None:
     from tether.gui.shell import undecided_question
 

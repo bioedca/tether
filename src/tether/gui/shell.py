@@ -1148,6 +1148,7 @@ class TetherShell:
                 None if preferences_file is None else preferences.molecule_columns(preferences_file)
             ),
             on_columns_changed=self._remember_molecule_columns,
+            on_finish=lambda: self.finish_curation(),
         )
         self._molecule_list = self._molecule_view.table
         self._molecule_list.currentRowChanged.connect(self._on_list_row_changed)
@@ -1308,7 +1309,9 @@ class TetherShell:
         vbox.addWidget(self._conflict_copy_banner)
         vbox.addWidget(self._failure_banner)
         vbox.addWidget(molecules_title)
-        vbox.addWidget(self._molecule_view.header)
+        # The counts, with **Finish curation** beside them (#1927).
+        vbox.addWidget(self._molecule_view.progress_row)
+        self.require(self._molecule_view.finish_button, "traces")
         vbox.addWidget(self._molecule_view.filter_box)
         self.require(self._molecule_view.filter_box, "traces")
         vbox.addWidget(self._file_order_box)

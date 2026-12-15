@@ -873,7 +873,8 @@ undo or redo. A category or window edit, and its undo or redo, goes to the molec
 ## 6. Finish the curation of a movie
 
 You do not have to decide every molecule. When you have decided the molecules that matter,
-choose **Curation → Finish curation…**. It finishes the curation of the open movie.
+choose **Curation → Finish curation…**. The **Finish curation…** button beside the counts
+above the molecule list does the same. It finishes the curation of the open movie.
 
 - When undecided molecules remain, a question gives their count. Click **Leave them out** to
   leave them out of idealization and plots, or **Keep them** to keep them. **Cancel** changes
