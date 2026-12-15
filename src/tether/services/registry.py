@@ -25,6 +25,7 @@ from tether.services import (
     deeplasi,
     deposit,
     extract,
+    feature_values,
     handoff,
     idealize,
     import_movies,
@@ -107,6 +108,13 @@ COMMANDS: tuple[ServiceCommand, ...] = (
         result_type=idealize.IdealizeResult,
         run=idealize.run,
         summary="fit the molecules of a .tether project, or refit its stale models",
+    ),
+    ServiceCommand(
+        name="compute-feature-values",
+        request_type=feature_values.ComputeFeatureValuesRequest,
+        result_type=feature_values.ComputeFeatureValuesResult,
+        run=feature_values.run,
+        summary="compute the feature values that the ranker and the similar-trace search read",
     ),
     ServiceCommand(
         name="map",

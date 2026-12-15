@@ -16,8 +16,10 @@ category can go to several selected results at once, after a confirmation that s
 count. Bulk accept and bulk reject are not offered here.
 
 The header names the features that the distance reads, so that "similar" has a stated
-meaning. Like the rest of ``tether.gui``, [`SimilarPanel`][] is a composition wrapper, and
-importing this module costs no Qt.
+meaning. When molecules have no feature values (#1967), the header says so in plain words and
+the dock offers **Compute now**, which computes them as a job with progress and **Cancel**.
+Like the rest of ``tether.gui``, [`SimilarPanel`][] is a composition wrapper, and importing
+this module costs no Qt.
 """
 
 from __future__ import annotations
@@ -102,6 +104,8 @@ class SimilarPanel:
         Called when the curator presses **Back to the list**.
     close:
         Called when the curator presses **Close**.
+    compute:
+        Called when the curator presses **Compute now** (#1967). ``None`` offers no button.
     """
 
     def __init__(
@@ -112,6 +116,7 @@ class SimilarPanel:
         assign: Callable[[str, list[int]], Any],
         back: Callable[[], Any],
         close: Callable[[], Any],
+        compute: Callable[[], Any] | None = None,
     ) -> None:
         from pyqtgraph.Qt import QtCore, QtWidgets
 
@@ -139,6 +144,18 @@ class SimilarPanel:
         self._header.setWordWrap(True)
         self._header.setTextFormat(QtCore.Qt.TextFormat.PlainText)
         layout.addWidget(self._header)
+
+        # Shown with a header that says molecules lack their feature values (#1967).
+        from tether.gui.ranker_panel import COMPUTE_NOW, COMPUTE_TIP
+
+        self._compute_button = QtWidgets.QPushButton(COMPUTE_NOW)
+        self._compute_button.setAccessibleName("Compute feature values now")
+        self._compute_button.setToolTip(COMPUTE_TIP)
+        self._compute_button.setFocusPolicy(QtCore.Qt.FocusPolicy.NoFocus)
+        self._compute_button.setVisible(False)
+        if compute is not None:
+            self._compute_button.clicked.connect(lambda: compute())
+        layout.addWidget(self._compute_button)
 
         self._table = QtWidgets.QTableWidget(0, len(COLUMNS))
         self._table.setAccessibleName("Similar traces")
@@ -220,6 +237,11 @@ class SimilarPanel:
         return self._close_button
 
     @property
+    def compute_button(self) -> Any:
+        """The **Compute now** button, shown when molecules lack feature values (#1967)."""
+        return self._compute_button
+
+    @property
     def table(self) -> Any:
         """The result ``QTableWidget``."""
         return self._table
@@ -244,11 +266,17 @@ class SimilarPanel:
         scope: str,
         rows: Sequence[tuple[str, str, str, str]],
         categories: Sequence[str],
+        *,
+        offer_compute: bool = False,
     ) -> None:
-        """Show a new result: its header, its scope, its rows and the categories offered."""
+        """Show a new result: its header, its scope, its rows and the categories offered.
+
+        ``offer_compute`` shows **Compute now** under the header (#1967).
+        """
         from pyqtgraph.Qt import QtWidgets
 
         self._header.setText(header)
+        self._compute_button.setVisible(offer_compute)
         index = self._scope.findData(scope)
         if index >= 0:
             self._scope.setCurrentIndex(index)
