@@ -543,6 +543,77 @@ def clear_layout(preferences_file: Path | None = None) -> Path:
     return _update(preferences_file, mutate)
 
 
+# --- the columns of the molecule table (#1928) ---------------------------------------
+
+#: The key of the molecule table's columns: an object with ``shown`` (the column names the
+#: user shows, in table order) and ``widths`` (an object from a column name to its width in
+#: pixels). It is checked on its own when read, like every other key.
+_MOLECULE_COLUMNS = "molecule_columns"
+
+#: The widest column the file keeps, in pixels: a larger stored width reads as no width.
+MOLECULE_COLUMN_MAX_WIDTH = 4000
+
+
+class StoredColumns(NamedTuple):
+    """The molecule table's columns as the user left them (#1928).
+
+    ``shown`` names the columns shown, in table order; ``widths`` maps a column name to its
+    width in pixels. A name this version does not know is kept as read, and the molecule
+    table ignores it.
+    """
+
+    shown: tuple[str, ...]
+    widths: dict[str, int]
+
+
+def molecule_columns(preferences_file: Path | None = None) -> StoredColumns | None:
+    """Return the stored columns of the molecule table, or ``None`` when none are stored.
+
+    A ``shown`` that is not a list of names reads as ``None``; a width that is not a whole
+    number from 1 to ``MOLECULE_COLUMN_MAX_WIDTH`` is left out.
+    """
+    value = _read(_resolve(preferences_file)).get(_MOLECULE_COLUMNS)
+    if not isinstance(value, dict):
+        return None
+    shown = value.get("shown")
+    if not isinstance(shown, list) or not all(isinstance(n, str) and n for n in shown):
+        return None
+    raw = value.get("widths")
+    widths = {
+        name: width
+        for name, width in (raw.items() if isinstance(raw, dict) else ())
+        if isinstance(name, str)
+        and isinstance(width, int)
+        and not isinstance(width, bool)
+        and 0 < width <= MOLECULE_COLUMN_MAX_WIDTH
+    }
+    return StoredColumns(tuple(dict.fromkeys(shown)), widths)
+
+
+def record_molecule_columns(
+    shown: Iterable[str],
+    widths: dict[str, int],
+    preferences_file: Path | None = None,
+) -> Path:
+    """Store the shown columns of the molecule table, in table order, and their widths.
+
+    Raises `ValueError` for an empty column name or a width outside 1 to
+    ``MOLECULE_COLUMN_MAX_WIDTH``.
+    """
+    names = [str(name) for name in dict.fromkeys(shown)]
+    if not all(names):
+        raise ValueError("a molecule table column needs a name")
+    sizes = {str(name): int(width) for name, width in widths.items()}
+    if not all(0 < width <= MOLECULE_COLUMN_MAX_WIDTH for width in sizes.values()):
+        raise ValueError(f"a molecule table column is 1 to {MOLECULE_COLUMN_MAX_WIDTH} pixels wide")
+    value = {"shown": names, "widths": sizes}
+
+    def mutate(data: dict[str, Any]) -> None:
+        data[_MOLECULE_COLUMNS] = value
+
+    return _update(preferences_file, mutate)
+
+
 # --- curator name ----------------------------------------------------------------------
 
 
