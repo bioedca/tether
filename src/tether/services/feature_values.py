@@ -235,8 +235,9 @@ def compute_feature_values(
 def run(request: ComputeFeatureValuesRequest) -> ComputeFeatureValuesResult:
     """Compute the feature values under the project's lock (``tether compute-feature-values``).
 
-    Refuses a project that cannot be opened before any work; see
-    [`compute_feature_values`][] for the rest.
+    Refuses a project that cannot be opened before any work. Just before the write it checks
+    that the lock it took is still its own, so a session that took the lock over keeps its
+    table; see [`compute_feature_values`][] for the rest.
     """
     from tether.project.core import Project  # noqa: PLC0415
     from tether.project.lock import LockError  # noqa: PLC0415
@@ -250,7 +251,19 @@ def run(request: ComputeFeatureValuesRequest) -> ComputeFeatureValuesResult:
     except (LockError, OSError) as exc:
         raise CommandFailed(f"cannot take the lock of {request.project}: {exc}") from exc
     try:
-        return compute_feature_values(project, missing_only=request.missing_only)
+        nonce = project._assert_held_lock()
+
+        def guard() -> None:
+            project._assert_held_lock(expected_nonce=nonce)
+
+        try:
+            return compute_feature_values(
+                project, missing_only=request.missing_only, write_guard=guard
+            )
+        except LockError as exc:  # another session took the lock; nothing was written
+            raise CommandFailed(
+                f"lost the lock of {request.project}, so nothing was written: {exc}"
+            ) from exc
     finally:
         project.release_lock()
 

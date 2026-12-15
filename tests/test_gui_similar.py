@@ -674,3 +674,25 @@ def test_a_lock_it_cannot_take_fails_the_command(tmp_path, monkeypatch, capsys) 
     assert main(["compute-feature-values", str(project.path)]) == 1
     assert "cannot take the lock" in capsys.readouterr().err
     assert not _has_table(project.path)
+
+
+def test_a_lock_taken_over_during_the_computation_writes_nothing(
+    tmp_path, monkeypatch, capsys
+) -> None:
+    from tether.cli import main
+    from tether.project import lock
+    from tether.project.core import Project
+
+    project, _ = _store(tmp_path, features=False)
+    held = Project._assert_held_lock
+
+    def taken_over(self, *, expected_nonce=None):
+        nonce = held(self)
+        if expected_nonce is not None:  # the check just before the write: another owner now
+            raise lock.LockedError(None, path=self.lock_path)
+        return nonce
+
+    monkeypatch.setattr(Project, "_assert_held_lock", taken_over)
+    assert main(["compute-feature-values", str(project.path)]) == 1
+    assert "lost the lock" in capsys.readouterr().err
+    assert not _has_table(project.path)
