@@ -27,8 +27,53 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
+  # A push to main whose tree is the tree of the merge-queue candidate that passed every required
+  # check rests on that result (#1908, ADR-0173): the other jobs still report under their own names,
+  # and do their work only on a full run. scripts/reuse_candidate_result.py reads the proof from the
+  # API, and any doubt (or a re-run of this workflow run) runs everything.
+  reuse:
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      checks: read
+      contents: read
+      pull-requests: read
+    outputs:
+      verdict: ${{ steps.decide.outputs.verdict }}
+      run: ${{ steps.decide.outputs.run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Compare this tree with the passed candidate's
+        id: decide
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE: ${{ github.event.before }}
+        run: >-
+          python3 scripts/reuse_candidate_result.py --repo "$GITHUB_REPOSITORY" --commit "$GITHUB_SHA"
+          --before "$BEFORE" --workflow .github/workflows/schema-guard.yml --attempt "$GITHUB_RUN_ATTEMPT"
+
+  # A job of its own, so that the release guard can tell from the check runs that this workflow
+  # run rested on a candidate (scripts/verify_postmerge_checks.py).
+  reused:
+    name: reused result
+    needs: reuse
+    if: ${{ needs.reuse.outputs.verdict == 'reuse' }}
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Name the candidate run
+        env:
+          RUN: ${{ needs.reuse.outputs.run }}
+        run: echo "::notice title=Reused result::This workflow run rests on the candidate run $RUN (ADR-0173)."
+
   schema-guard:
     name: schema-guard
+    needs: reuse
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     # Bound the gate: a hung --check (stuck import/IO) should fail fast, not hold
     # the runner to the 6-hour default.
@@ -39,10 +84,18 @@ jobs:
         # from the base conda-lock are importable.
         shell: bash -el {0}
     steps:
+      - name: Rest on the candidate's result
+        if: needs.reuse.outputs.verdict == 'reuse'
+        env:
+          RUN: ${{ needs.reuse.outputs.run }}
+        run: echo "::notice title=Reused result::This tree passed this check in the merge-queue candidate run $RUN (ADR-0173)."
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: needs.reuse.outputs.verdict != 'reuse'
         with:
           persist-credentials: false
       - name: Restore env + install tether
+        if: needs.reuse.outputs.verdict != 'reuse'
         uses: ./.github/actions/setup-env
       - name: Verify the HDF5 schema freeze (declared vs golden)
+        if: needs.reuse.outputs.verdict != 'reuse'
         run: python scripts/dump_schema.py --check

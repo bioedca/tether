@@ -106,6 +106,16 @@ jobs:
         format('{0}-{1}', github.workflow, github.ref) || format('{0}:parity:{1}', github.workflow, github.run_id) }}
       cancel-in-progress: ${{ needs.classify-dispatch.result == 'success' && needs.classify-dispatch.outputs.is-main == 'false' }}
     runs-on: ubuntu-latest
+    # The decision of #1908 below reads the pull request, the candidate's workflow runs and its
+    # check runs; nothing here writes.
+    permissions:
+      actions: read
+      checks: read
+      contents: read
+      pull-requests: read
+    outputs:
+      reused: ${{ steps.decide.outputs.verdict }}
+      run: ${{ steps.decide.outputs.run }}
     # The Windows-Defender JIT-scan stall that blocked M0.5 S1 is host-specific;
     # Linux runners are unaffected, but bound the job so a hung fit fails fast.
     timeout-minutes: 30
@@ -142,6 +152,21 @@ jobs:
           # so an unrelated PR never downloads the large-tier fixtures.
           fetch-depth: 0
           lfs: false
+      # A push to main whose tree is the tree of the merge-queue candidate that passed every
+      # required check rests on that result (#1908, ADR-0173). scripts/reuse_candidate_result.py
+      # reads the proof from the API, and any doubt, an error of this step or a re-run of this
+      # workflow run gives the full live suite. It runs here, not in a job of its own, so that this
+      # job keeps its one `needs`.
+      - name: Compare this tree with the passed candidate's
+        id: decide
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE: ${{ github.event.before }}
+        run: >-
+          python3 scripts/reuse_candidate_result.py --repo "$GITHUB_REPOSITORY" --commit "$GITHUB_SHA"
+          --before "$BEFORE" --workflow .github/workflows/sidecar.yml --attempt "$GITHUB_RUN_ATTEMPT"
       - name: Decide whether the live fit applies to this event
         id: relevance
         # A dispatch or nightly always runs the full suite. On a PR, run it only when
@@ -160,12 +185,18 @@ jobs:
         # this gate, while the fall-through PR branch always passed. Both branches now
         # fall through to the same terminal append, so the step's status is that
         # append's (0). test_marker_contract.py guards against reintroducing `exit`.
+        #
+        # When the step above says `reuse`, nothing more runs, and the notice names the candidate run.
         env:
           EVENT_NAME: ${{ github.event_name }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          REUSED: ${{ steps.decide.outputs.verdict }}
+          RUN: ${{ steps.decide.outputs.run }}
         run: |
           run=false
-          if [ "$EVENT_NAME" != "pull_request" ]; then
+          if [ "$REUSED" = "reuse" ]; then
+            echo "::notice title=Reused result::This tree passed this check in the merge-queue candidate run $RUN (ADR-0173)."
+          elif [ "$EVENT_NAME" != "pull_request" ]; then
             run=true
             echo "event=$EVENT_NAME -> running the full live suite."
           else
@@ -274,10 +305,26 @@ jobs:
           SKIP_BUDGET_JOB: sidecar / parity
         run: python scripts/check_skips.py --job "$SKIP_BUDGET_JOB" --report "$RUNNER_TEMP/pytest-junit.xml"
 
+  # A job of its own, so that the release guard can tell from the check runs that this workflow
+  # run rested on a candidate (scripts/verify_postmerge_checks.py).
+  reused:
+    name: reused result
+    needs: parity
+    if: ${{ needs.parity.outputs.reused == 'reuse' }}
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Name the candidate run
+        env:
+          RUN: ${{ needs.parity.outputs.run }}
+        run: echo "::notice title=Reused result::This workflow run rests on the candidate run $RUN (ADR-0173)."
+
   report:
     # A failed nightly or post-merge run opens or updates one issue, and the next pass says so (#697). The called
     # workflow decides the event (never a pull request) and is the only job here that writes.
-    needs: parity
+    # It watches the marker job too (#1908), which skips unless parity rested on a candidate, so the
+    # result is parity's unless the marker failed or was cancelled.
+    needs: [parity, reused]
     if: ${{ !cancelled() }}
     permissions:
       actions: read
@@ -286,6 +333,8 @@ jobs:
     uses: ./.github/workflows/scheduled-failure.yml
     with:
       job-name: sidecar / parity
-      result: ${{ needs.parity.result }}
+      result: >-
+        ${{ contains(needs.*.result, 'failure') && 'failure'
+        || contains(needs.*.result, 'cancelled') && 'cancelled' || needs.parity.result }}
       oracle: "(b) Idealization parity — state count / means / Viterbi / ELBO [M0.5→M2/M6]"
       fixture-tier: "gated large (tests/fixtures/large/, LFS — large-fixtures.yml)"

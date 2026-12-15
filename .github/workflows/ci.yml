@@ -26,41 +26,108 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
-  lint:
-    name: lint
+  # A push to main whose tree is the tree of the merge-queue candidate that passed every required
+  # check rests on that result (#1908, ADR-0173): the other jobs still report under their own names,
+  # and do their work only on a full run. scripts/reuse_candidate_result.py reads the proof from the
+  # API, and any doubt (or a re-run of this workflow run) runs everything.
+  reuse:
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      checks: read
+      contents: read
+      pull-requests: read
+    outputs:
+      verdict: ${{ steps.decide.outputs.verdict }}
+      run: ${{ steps.decide.outputs.run }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Compare this tree with the passed candidate's
+        id: decide
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE: ${{ github.event.before }}
+        run: >-
+          python3 scripts/reuse_candidate_result.py --repo "$GITHUB_REPOSITORY" --commit "$GITHUB_SHA"
+          --before "$BEFORE" --workflow .github/workflows/ci.yml --attempt "$GITHUB_RUN_ATTEMPT"
+
+  # A job of its own, so that the release guard can tell from the check runs that this workflow
+  # run rested on a candidate (scripts/verify_postmerge_checks.py).
+  reused:
+    name: reused result
+    needs: reuse
+    if: ${{ needs.reuse.outputs.verdict == 'reuse' }}
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Name the candidate run
+        env:
+          RUN: ${{ needs.reuse.outputs.run }}
+        run: echo "::notice title=Reused result::This workflow run rests on the candidate run $RUN (ADR-0173)."
+
+  lint:
+    name: lint
+    needs: reuse
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Rest on the candidate's result
+        if: needs.reuse.outputs.verdict == 'reuse'
+        env:
+          RUN: ${{ needs.reuse.outputs.run }}
+        run: echo "::notice title=Reused result::This tree passed this check in the merge-queue candidate run $RUN (ADR-0173)."
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: needs.reuse.outputs.verdict != 'reuse'
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        if: needs.reuse.outputs.verdict != 'reuse'
         with:
           python-version: "3.12"
       # ruff pinned to match the .pre-commit-config ruff-pre-commit rev (v0.15.19).
       - name: Install ruff
+        if: needs.reuse.outputs.verdict != 'reuse'
         run: python -m pip install "ruff==0.15.19"
       - name: Ruff lint
+        if: needs.reuse.outputs.verdict != 'reuse'
         run: ruff check --output-format=github .
       - name: Ruff format check
+        if: needs.reuse.outputs.verdict != 'reuse'
         run: ruff format --check .
       # The docstring allowlist in pyproject.toml can only shrink (#611, ADR-0093): an entry that
       # no longer hides a violation fails here, so it is removed with the fix.
       - name: Docstring allowlist has no stale entry
+        if: needs.reuse.outputs.verdict != 'reuse'
         run: python scripts/check_docstring_allowlist.py
 
   pre-commit:
     name: pre-commit
+    needs: reuse
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     steps:
+      - name: Rest on the candidate's result
+        if: needs.reuse.outputs.verdict == 'reuse'
+        env:
+          RUN: ${{ needs.reuse.outputs.run }}
+        run: echo "::notice title=Reused result::This tree passed this check in the merge-queue candidate run $RUN (ADR-0173)."
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: needs.reuse.outputs.verdict != 'reuse'
         with:
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        if: needs.reuse.outputs.verdict != 'reuse'
         with:
           python-version: "3.12"
       - name: Install pre-commit
+        if: needs.reuse.outputs.verdict != 'reuse'
         run: python -m pip install pre-commit
       - name: Run all hooks
+        if: needs.reuse.outputs.verdict != 'reuse'
         run: pre-commit run --all-files --show-diff-on-failure --color always
 
   commitlint:
@@ -79,31 +146,51 @@ jobs:
 
   secret-scan:
     name: secret-scan
+    needs: reuse
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     steps:
+      - name: Rest on the candidate's result
+        if: needs.reuse.outputs.verdict == 'reuse'
+        env:
+          RUN: ${{ needs.reuse.outputs.run }}
+        run: echo "::notice title=Reused result::This tree passed this check in the merge-queue candidate run $RUN (ADR-0173)."
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: needs.reuse.outputs.verdict != 'reuse'
         with:
           # gitleaks reads local history only; a full clone with no persisted token.
           fetch-depth: 0
           persist-credentials: false
       - name: gitleaks (mirrors push protection)
+        if: needs.reuse.outputs.verdict != 'reuse'
         uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3.0.0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
   conda-lock-verify:
     name: conda-lock-verify
+    needs: reuse
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     steps:
+      - name: Rest on the candidate's result
+        if: needs.reuse.outputs.verdict == 'reuse'
+        env:
+          RUN: ${{ needs.reuse.outputs.run }}
+        run: echo "::notice title=Reused result::This tree passed this check in the merge-queue candidate run $RUN (ADR-0173)."
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: needs.reuse.outputs.verdict != 'reuse'
         with:
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        if: needs.reuse.outputs.verdict != 'reuse'
         with:
           python-version: "3.12"
       - name: Install conda-lock
+        if: needs.reuse.outputs.verdict != 'reuse'
         run: python -m pip install "conda-lock==4.0.1"
       - name: Install the pinned micromamba backend for conda-lock
+        if: needs.reuse.outputs.verdict != 'reuse'
         uses: mamba-org/setup-micromamba@f457c30a868e4760d3a6fcea5f25dc655b8edf39 # v3.2.1
         with:
           # The job brings its own backend instead of the runner image's Miniconda:
@@ -116,6 +203,7 @@ jobs:
           micromamba-version: "2.8.1-0"
           init-shell: none
       - name: Verify base + sidecar + deep + bioformats locks match their environment.yml
+        if: needs.reuse.outputs.verdict != 'reuse'
         # `--check-input-hash` short-circuits the solve when the spec hash still
         # matches the lock; the authoritative gate is then `git diff`: a stale
         # lock would be regenerated and show a diff. The pinned micromamba from
@@ -149,15 +237,25 @@ jobs:
 
   docs-build:
     name: docs-build
+    needs: reuse
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     steps:
+      - name: Rest on the candidate's result
+        if: needs.reuse.outputs.verdict == 'reuse'
+        env:
+          RUN: ${{ needs.reuse.outputs.run }}
+        run: echo "::notice title=Reused result::This tree passed this check in the merge-queue candidate run $RUN (ADR-0173)."
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: needs.reuse.outputs.verdict != 'reuse'
         with:
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        if: needs.reuse.outputs.verdict != 'reuse'
         with:
           python-version: "3.12"
       - name: Install the docs toolchain (Zensical)
+        if: needs.reuse.outputs.verdict != 'reuse'
         # Pinned toolchain shared with the release-time docs.yml publish so the
         # gate and the deploy build with an identical zensical/mike (ADR-0161, contract item 7).
         run: python -m pip install -r requirements-docs.txt
@@ -167,6 +265,7 @@ jobs:
       # runs `zensical build --strict` into site/ (ADR-0161, contract item 6). It is the same one
       # command as a local full build.
       - name: Build docs (strict)
+        if: needs.reuse.outputs.verdict != 'reuse'
         run: python scripts/docs_prebuild.py --build
       # The docs guards copy Python-Markdown's fence and attr-list rules and model its inline
       # parse rather than importing it, and the base lock carries no Markdown, so the 3-OS
@@ -175,6 +274,7 @@ jobs:
       # instead of skip (#517). tests/test_docs_links.py adds the seeded differential test of
       # its model against the real render (#1013). pytest is pinned to the test matrix's version.
       - name: Docs-guard parity with the pinned Python-Markdown
+        if: needs.reuse.outputs.verdict != 'reuse'
         env:
           TETHER_REQUIRE_PYTHON_MARKDOWN: "1"
         run: |
@@ -188,6 +288,7 @@ jobs:
       # other two jobs of the step: the site serves the three deposit files unchanged (#612), and
       # its source links stay on main, as a build that is not a release keeps them (#600).
       - name: Built site loads nothing from another host and carries the citation metadata
+        if: needs.reuse.outputs.verdict != 'reuse'
         env:
           TETHER_BUILT_SITE: site
         run: python -m pytest -v tests/test_docs_site_brand.py tests/test_docs_citation_head.py tests/test_docs_published_data.py tests/test_docs_source_links.py
@@ -196,6 +297,7 @@ jobs:
       # the rendered HTML is the one place an unresolved `[text][key]` is visible as text.
       # Upload only — no permissions change, no third-party request.
       - name: Upload rendered site
+        if: needs.reuse.outputs.verdict != 'reuse'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: docs-site
@@ -205,6 +307,8 @@ jobs:
 
   test:
     name: test
+    needs: reuse
+    if: ${{ !cancelled() }}
     # Without a limit a hung run holds the merge queue for GitHub's default 6 hours (#1643).
     # Successful legs took up to 49 minutes (macOS and Windows) on 2026-11-28/29, after rising
     # from 8-17 minutes two weeks before; 90 leaves room for that growth. pytest's
@@ -214,7 +318,8 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
+    # A reused leg only reports, so it takes no macOS or Windows runner.
+    runs-on: ${{ needs.reuse.outputs.verdict == 'reuse' && 'ubuntu-latest' || matrix.os }}
     defaults:
       run:
         # micromamba's bash hook (init-shell: bash) activates the env in login
@@ -228,13 +333,20 @@ jobs:
       # skipping, so this gate never goes green without the key path (#855).
       TETHER_REQUIRE_WINDOW_ACTIVATION: "1"
     steps:
+      - name: Rest on the candidate's result
+        if: needs.reuse.outputs.verdict == 'reuse'
+        env:
+          RUN: ${{ needs.reuse.outputs.run }}
+        run: echo "::notice title=Reused result::This tree passed this check in the merge-queue candidate run $RUN (ADR-0173)."
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: needs.reuse.outputs.verdict != 'reuse'
         with:
           persist-credentials: false
       - name: Restore env + install tether
+        if: needs.reuse.outputs.verdict != 'reuse'
         uses: ./.github/actions/setup-env
       - name: Install xvfb (Linux headless GL for napari)
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && needs.reuse.outputs.verdict != 'reuse'
         shell: bash -e {0}
         run: sudo apt-get update && sudo apt-get install -y xvfb
       # Test tooling is pip-installed on top of the locked runtime stack — the
@@ -250,6 +362,7 @@ jobs:
       # pip-pinned here like pytest, never in a conda lock, and only this job installs it, so no
       # other job loads the plugin.
       - name: Install test tooling
+        if: needs.reuse.outputs.verdict != 'reuse'
         run: python -m pip install "pytest==9.1.1" "pytest-qt==4.5.0" "markdown-it-py==4.2.0" "pytest-xdist==3.9.0"
       # The `large` marker needs the Git-LFS gated tier, which the default
       # checkout does not pull (PRD §8 NFR-FIXTURES) — exclude it from the required
@@ -273,16 +386,17 @@ jobs:
       # `patch = ["subprocess"]` ([tool.coverage.run]) starts coverage in each worker process, and
       # each process writes its own data file; the report step combines them (ADR-0170).
       - name: Install coverage (Linux leg only)
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && needs.reuse.outputs.verdict != 'reuse'
         run: python -m pip install "coverage==7.17.2"
       # tests/test_coverage_floors.py compares the floors with the copy on main, so a pull
       # request cannot lower one (and tests/test_docstring_standard.py the docstring allowlist,
       # so a pull request cannot grow it). The checkout is a single commit, so fetch main for it; the
       # repository is public, so no token is needed.
       - name: Fetch main for the coverage floor ratchet (Linux leg only)
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && needs.reuse.outputs.verdict != 'reuse'
         run: git fetch --no-tags --depth=1 origin +refs/heads/main:refs/remotes/origin/main
       - name: Run tests
+        if: needs.reuse.outputs.verdict != 'reuse'
         id: pytest
         env:
           TETHER_COVERAGE_BASE_REF: ${{ runner.os == 'Linux' && 'origin/main' || '' }}
@@ -342,14 +456,14 @@ jobs:
       # first joins the data files of the controller and the workers (ADR-0170); with no data
       # file to join it fails, so a run that measured nothing cannot pass the floors.
       - name: Coverage report and floors (Linux leg only)
-        if: runner.os == 'Linux' && !cancelled()
+        if: runner.os == 'Linux' && needs.reuse.outputs.verdict != 'reuse' && !cancelled()
         run: |
           coverage combine
           coverage json -o coverage.json
           coverage report > coverage.txt
           python scripts/check_coverage_floors.py coverage.json
       - name: Upload coverage report (Linux leg only)
-        if: runner.os == 'Linux' && !cancelled()
+        if: runner.os == 'Linux' && needs.reuse.outputs.verdict != 'reuse' && !cancelled()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: coverage-linux
