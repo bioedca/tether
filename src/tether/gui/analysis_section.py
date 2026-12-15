@@ -123,6 +123,7 @@ from tether.services.plots import (
     idealization_models,
     plot_spec,
     selection_presets,
+    state_levels,
 )
 
 if TYPE_CHECKING:
@@ -1144,8 +1145,6 @@ class AnalysisSection:
         """
         import os  # noqa: PLC0415
 
-        from tether.project.idealize import read_idealization  # noqa: PLC0415
-
         model = self.model_name
         if self._project is None or model is None:
             self._levels_key, self._levels = None, []
@@ -1155,14 +1154,10 @@ class AnalysisSection:
             key: tuple[Any, ...] = (str(self._project), model, stat.st_mtime_ns, stat.st_size)
             if key == self._levels_key:
                 return self._levels
-            stored = read_idealization(self._project, model)
+            levels = list(enumerate(state_levels(self._project, model)))
         except Exception:  # noqa: BLE001 - an unreadable model lists no state
             self._levels_key, self._levels = None, []
             return self._levels
-        if stored.means is None:
-            levels: list[tuple[int, float | None]] = [(k, None) for k in range(stored.nstates)]
-        else:
-            levels = [(k, float(m)) for k, m in enumerate(stored.means)]
 
         def order(item: tuple[int, float | None]) -> tuple[bool, float, int]:
             state, level = item

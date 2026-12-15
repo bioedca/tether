@@ -888,3 +888,12 @@ def test_the_dwell_counts_name_r_squared_only_where_a_fit_is_drawn() -> None:
     # No word of the line grades the fit: the numbers are shown, and the user judges.
     words = set(text.lower().replace(",", " ").replace(";", " ").split())
     assert not words & {"good", "bad", "poor", "reliable", "unreliable", "weak", "strong", "ok"}
+
+
+def test_state_levels_reads_each_states_mean_by_index(three_levels) -> None:
+    from tether.services.plots import state_levels
+
+    path, _keys = three_levels
+    assert state_levels(path, MODEL) == pytest.approx([0.6, -0.12, 0.35])
+    with pytest.raises(KeyError):
+        state_levels(path, "no-such-model")
