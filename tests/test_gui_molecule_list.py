@@ -1139,5 +1139,9 @@ def test_state_counts_count_the_distinct_states_of_each_stored_path() -> None:
     # The list shows the rows in its own order, with a row the model did not fit.
     counts = state_counts(["c", "unfitted", "a", "b", "d", "dup", None], model_keys, paths)
     assert counts == {0: 3, 2: 2, 3: 1}
+    # Two list rows share a key the model holds once (its rejected twin was not fitted): the
+    # key cannot say which row the path is, so neither row gets the count.
+    twins = state_counts(["a", "b", "a"], model_keys, paths)
+    assert twins == {1: 1}
     with pytest.raises(ValueError, match="one row per model key"):
         state_counts(["a"], ["a", "b"], paths[:1])

@@ -181,9 +181,9 @@ def state_counts(
     ``.state_paths``): row ``i`` of ``state_paths`` is the per-frame state index of the
     molecule ``model_keys[i]``, negative ([`NO_STATE`][tether.idealize.NO_STATE]) where it has
     none. A row's count is the number of distinct state indices in its path. A row whose key
-    the model does not hold, or holds more than once (a ``molecule_key`` is not unique, §7.10,
-    so the path would be a guess), or whose path has no state, is left out. Qt-free; it reads
-    no file and imports nothing from the core.
+    the model does not hold, whose key the model or the list holds more than once (a
+    ``molecule_key`` is not unique, §7.10, so the path would be a guess), or whose path has no
+    state, is left out. Qt-free; it reads no file and imports nothing from the core.
     """
     import numpy as np
 
@@ -196,9 +196,15 @@ def state_counts(
     seen: dict[str, int] = {}
     for index, key in enumerate(model_keys):
         seen[key] = -1 if key in seen else index
+    # A key two list rows share is as ambiguous: the fit may hold only one of them (a rejected
+    # twin is left out), and the key cannot say which.
+    in_list: dict[str, int] = {}
+    for key in keys:
+        if key is not None:
+            in_list[key] = in_list.get(key, 0) + 1
     counts: dict[int, int] = {}
     for row, key in enumerate(keys):
-        index = seen.get(key, -1) if key is not None else -1
+        index = seen.get(key, -1) if key is not None and in_list[key] == 1 else -1
         if index >= 0:
             path = paths[index]
             # A state index is 0 or more; NO_STATE (-1) marks a frame with none.
