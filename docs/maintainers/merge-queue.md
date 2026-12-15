@@ -247,8 +247,10 @@ The status binds who posts it, not who merges.
 ## The run on main after a merge
 
 A queue merge lands the tree of the candidate that passed, so the run on `main` would repeat work
-whose result is known (#1908, ADR-0173). `ci.yml`, `sidecar.yml` and `schema-guard.yml` each
-start a push to `main` with a decision by `scripts/reuse_candidate_result.py`. It reads its proof from the API alone, never from a commit
+whose result is known (#1908,
+[ADR-0173](../adr/0173-the-run-on-main-reuses-the-result-of-a-candidate-with-the-same-tree.md)).
+`ci.yml`, `sidecar.yml` and `schema-guard.yml` each start a push to `main` with a decision by
+`scripts/reuse_candidate_result.py`. It reads its proof from the API alone, never from a commit
 message, a label or a branch name:
 
 - GitHub links the pushed commit to one pull request, merged by `tether-merge-queue[bot]` at that
