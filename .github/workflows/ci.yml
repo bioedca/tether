@@ -282,6 +282,14 @@ jobs:
       - name: Fetch main for the coverage floor ratchet (Linux leg only)
         if: runner.os == 'Linux'
         run: git fetch --no-tags --depth=1 origin +refs/heads/main:refs/remotes/origin/main
+      # The modules listed in tests/os_scope.toml give the same result on every system, so the
+      # macOS and Windows legs deselect them and only the Linux leg runs them (#1905, ADR-0172).
+      # They are deselected, not skipped, so the skip budget counts nothing new; min_collected of
+      # those two legs is lower by their tests. tests/test_os_scope.py holds each to its rule.
+      - name: Read the modules that run on the Linux leg only
+        id: os_scope
+        if: runner.os != 'Linux'
+        run: python scripts/os_scope.py --github-output "$GITHUB_OUTPUT"
       - name: Run tests
         id: pytest
         env:
@@ -302,11 +310,13 @@ jobs:
           # in a worker under coverage) is fixed, and the macOS leg until #2007 (a GUI test that
           # times out in workers) is fixed; then each takes the same options.
           TEST_WORKER_OPTIONS: ${{ runner.os == 'Windows' && '-n 3 --dist load --max-worker-restart 0' || '' }}
+          # Empty on Linux, where the step above does not run.
+          TEST_OS_SCOPE_OPTIONS: ${{ steps.os_scope.outputs.options }}
         run: |
           if [ "${RUNNER_OS}" = "Linux" ]; then
             xvfb-run -a coverage run -m pytest -v -m "not large and not sidecar and not deep and not bioformats and not workstation and not reference_download" --junitxml="$RUNNER_TEMP/pytest-junit.xml"
           else
-            pytest -v -m "not large and not sidecar and not deep and not bioformats and not workstation and not reference_download" --junitxml="$RUNNER_TEMP/pytest-junit.xml" $TEST_WORKER_OPTIONS
+            pytest -v -m "not large and not sidecar and not deep and not bioformats and not workstation and not reference_download" --junitxml="$RUNNER_TEMP/pytest-junit.xml" $TEST_WORKER_OPTIONS $TEST_OS_SCOPE_OPTIONS
           fi
       # pytest exits 0 when a test skips, so a fixture, a tool or a package that goes absent
       # leaves the job green. This step fails the leg when a skip is not in
