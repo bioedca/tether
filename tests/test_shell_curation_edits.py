@@ -700,3 +700,25 @@ def test_a_molecule_keeps_its_list_name_when_the_list_is_reordered(shell, qtbot,
 def test_a_key_no_row_shows_is_named_by_the_key(shell, tmp_path) -> None:
     _loaded(shell, tmp_path)
     assert shell.molecule_name("f" * 64) == "f" * 64
+
+
+def test_the_key_line_comes_back_once_the_messages_panel_has_dropped_it(
+    shell, qtbot, tmp_path
+) -> None:
+    from tether.gui.messages import _HISTORY_LIMIT
+
+    project, keys = _loaded(shell, tmp_path)
+    line = f"Molecule mol-0 has the key {keys[0]}"
+
+    _press(qtbot, shell, "Key_Space")
+    _press(qtbot, shell, "Key_Backspace")
+    assert [m.text for m in shell.messages.history].count(line) == 1
+
+    # A long session pushes the line out of the panel, which keeps its latest messages.
+    for i in range(_HISTORY_LIMIT):
+        shell.messages.post(f"Filler {i}")
+    assert line not in [m.text for m in shell.messages.history]
+
+    _press(qtbot, shell, "Key_Space")
+    texts = [m.text for m in shell.messages.history]
+    assert texts[-2:] == [line, "Accepted mol-0"]

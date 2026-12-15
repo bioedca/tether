@@ -979,9 +979,9 @@ class TetherShell:
         self._overlap_seam = overlap
         self._overlap_dock: Any | None = None
         self._overlap_dock_widget: Any | None = None
-        # The key each molecule name was last written to the message log with (#1934):
+        # The line that last tied each molecule name to its key in the message log (#1934):
         # the status bar names a molecule as the list does, and the log keeps its key.
-        self._logged_keys: dict[str, str] = {}
+        self._logged_keys: dict[str, tuple[str, Any]] = {}
         # The embedded napari movie panel (#356, PRD §7.3). It is built when an opened
         # project has a movie whose file can be opened, docked in Curate and correct, and
         # torn down with the project, so a bare shell never builds a napari Viewer. The
@@ -2931,14 +2931,21 @@ class TetherShell:
     def _logged_name(self, key: str, row: int | None = None) -> str:
         """[`molecule_name`][] for a message, with the full key kept in the message log.
 
-        The first time a name stands for ``key`` the log gets one line, ``Molecule mol-4
-        has the key …``, so a support request can still quote the key (#1934); later
-        messages about it carry the name alone.
+        When a name stands for ``key`` and the Messages panel holds no line that says so,
+        the log gets one, ``Molecule mol-4 has the key …``, so a support request can still
+        quote the key (#1934); later messages about it carry the name alone. The panel
+        keeps only its latest messages, so the line is written again once it has left.
         """
         name = self.molecule_name(key, row)
-        if name != key and self._logged_keys.get(name) != key:
-            self._logged_keys[name] = key
-            self._status(f"Molecule {name} has the key {key}")
+        if name == key:
+            return name
+        logged = self._logged_keys.get(name)
+        if logged is not None and logged[0] == key:
+            line = logged[1]
+            if any(message is line for message in reversed(self._messages.history)):
+                return name
+        line = self._messages.post(f"Molecule {name} has the key {key}")
+        self._logged_keys[name] = (key, line)
         return name
 
     @property
