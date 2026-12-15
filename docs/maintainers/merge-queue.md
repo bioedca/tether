@@ -254,21 +254,21 @@ message, a label or a branch name:
 - GitHub links the pushed commit to one pull request, merged by `tether-merge-queue[bot]` at that
   commit.
 - The pushed commit has one parent, the `main` of before the push.
-- A commit on `mq/pr-N` that the required workflows ran on has the same tree, and its parent has
-  the same tree as the pushed commit's parent. So `main` did not move under the merge.
+- A commit on `mq/pr-N` that the required workflows ran on has the same tree. Its parent has the
+  same tree as the pushed commit's parent, so `main` did not move under the merge.
 - Every check that the rules of `main` require concluded `success` on that candidate. The one
   exemption is that of the release guard: `commitlint` reports `skipped` on a push.
 
-Then the verdict is `reuse`. Every required job still runs and reports under its own name, but
-only a notice that links the candidate run, so the run ends in a few minutes. A reused test leg
+Then the verdict is `reuse`. Every required job still runs and reports under its own name. It
+only writes a notice that links the candidate run, so the run ends in a few minutes. A reused test leg
 takes an Ubuntu runner, not a macOS or Windows one. The workflow run also reports one job named
 `reused result`. The test reports and the coverage report of that tree are in the candidate run.
 
-**Any doubt runs everything.** A tree that differs, a direct push, a push of more than one commit,
-a `main` that moved, a candidate or a check that cannot be read, a check that is missing or not
-`success`: each gives the verdict `full`, with its reason in the step summary. An error in the
-decision is a doubt too. To get a full run of a commit that reused, re-run all jobs of its workflow
-run: a re-run never reuses.
+**Any doubt runs everything.** The verdict is then `full`, with its reason in the step summary. A
+tree that differs gives it, as do a direct push and a push of more than one commit. So does a `main`
+that moved, a candidate or a check that cannot be read, and a check that is missing or failed. An
+error in the decision is a doubt too. To get a full run of a commit that reused, re-run all jobs of
+its workflow run: a re-run never reuses.
 
 **A release tag needs a full run of its own.** The release guard,
 `scripts/verify_postmerge_checks.py`, refuses a required check whose workflow run holds a
