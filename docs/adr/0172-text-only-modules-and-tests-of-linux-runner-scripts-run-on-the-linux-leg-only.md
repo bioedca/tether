@@ -66,7 +66,7 @@ Chosen: **A**.
     from `tether`; imports nothing that starts a process or opens a connection (`subprocess`,
     `multiprocessing`, `concurrent.futures`, `pty`, `socket`, `http`, `urllib.request`,
     `ctypes`, and the `os` calls `system`, `popen`, `fork`, `spawn*`, `exec*`, `posix_spawn*`,
-    `startfile`); loads no code from a file (`spec_from_file_location`, `exec_module`,
+    `startfile`), each under whatever name it is imported as; loads no code from a file (`spec_from_file_location`, `exec_module`,
     `load_module`, `SourceFileLoader`, `exec`, `runpy`); and imports no module whose name is decided
     at run time (`import_module`, `__import__` or `importorskip` with a name that is not a
     literal). Reading source as text with `ast` is allowed: it runs none of it.

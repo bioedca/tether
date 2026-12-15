@@ -103,21 +103,47 @@ def options(entries: list[Entry]) -> str:
 def _imports(tree: ast.AST) -> list[str]:
     """Every module name *tree* imports, statically or through a literal dynamic import."""
     names = []
+    aliases = _aliases(tree)
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             names += [alias.name for alias in node.names]
         elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
             names += [node.module] + [f"{node.module}.{alias.name}" for alias in node.names]
-        elif isinstance(node, ast.Call) and _called(node) in _DYNAMIC_IMPORTS and node.args:
+        elif (
+            isinstance(node, ast.Call) and _called(node, aliases) in _DYNAMIC_IMPORTS and node.args
+        ):
             first = node.args[0]
             if isinstance(first, ast.Constant) and isinstance(first.value, str):
                 names.append(first.value)
     return names
 
 
-def _called(call: ast.Call) -> str:
+def _aliases(tree: ast.AST) -> dict[str, str]:
+    """Each name an import binds in *tree*, mapped to the dotted name it stands for."""
+    bound = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            bound |= {a.asname: a.name for a in node.names if a.asname}
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            bound |= {a.asname or a.name: f"{node.module}.{a.name}" for a in node.names}
+    return bound
+
+
+def _qualified(call: ast.Call, aliases: dict[str, str]) -> str:
+    """The dotted name *call* calls, its imported alias resolved (``o.system`` -> ``os.system``)."""
+    parts = []
     func = call.func
-    return func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", "")
+    while isinstance(func, ast.Attribute):
+        parts.insert(0, func.attr)
+        func = func.value
+    if isinstance(func, ast.Name):
+        parts.insert(0, aliases.get(func.id, func.id))
+    return ".".join(parts)
+
+
+def _called(call: ast.Call, aliases: dict[str, str]) -> str:
+    """The last part of the name *call* calls, whatever alias it was imported under."""
+    return _qualified(call, aliases).rpartition(".")[2]
 
 
 def _matches(name: str, prefix: str) -> bool:
@@ -151,6 +177,7 @@ def text_only_problems(module: Path, root: Path = REPO) -> list[str]:
     for path in _sources(module, root):
         where = path.relative_to(root).as_posix()
         tree = ast.parse(path.read_text(encoding="utf-8"), str(path))
+        aliases = _aliases(tree)
         for name in _imports(tree):
             bad = [prefix for prefix in _FORBIDDEN_IMPORTS if _matches(name, prefix)]
             if bad or (name.startswith("os.") and _PROCESS_CALLS.fullmatch(name[3:])):
@@ -158,9 +185,9 @@ def text_only_problems(module: Path, root: Path = REPO) -> list[str]:
         for node in ast.walk(tree):
             if not isinstance(node, ast.Call):
                 continue
-            called = _called(node)
-            func = node.func
-            on_os = isinstance(func, ast.Attribute) and getattr(func.value, "id", "") == "os"
+            qualified = _qualified(node, aliases)
+            called = qualified.rpartition(".")[2]
+            on_os = qualified == f"os.{called}"
             if (on_os and _PROCESS_CALLS.fullmatch(called)) or called in _CODE_LOADERS:
                 problems.append(f"{where}:{node.lineno}: calls {called}")
             elif called in {"exec", "run_path", "run_module"}:
