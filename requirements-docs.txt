@@ -9,8 +9,8 @@
 #
 # The generator and its theme (ADR-0161). zensical-ui is the theme package that zensical asks
 # for without a version bound, so it is pinned here too.
-zensical==0.1.4
-zensical-ui==0.0.44
+zensical==0.1.6
+zensical-ui==0.0.45
 # The versioned deploy: the fork of mike that the Zensical team keeps. It runs `zensical build` in
 # place of `mkdocs build`. It is not on PyPI, so it is pinned at a full commit of its Git
 # repository (version 2.2.0+zensical-0.1.0, ADR-0161). Dependabot does not update a pin of this
