@@ -14,8 +14,9 @@ of each active trace generation compared with ``/movies`` now (ADR-0103, #1503),
 state of G03 ([`tether.project.correction_states`][]) and its frozen versions
 ([`tether.project.correction_versions`][], #929), the carried, new and lost
 molecules of each movie extracted again
-([`tether.project.generation_reconcile.reconciliation_counts`][], #923), and the deposit
-records of the project ([`tether.project.deposits`][], #957). A stage whose
+([`tether.project.generation_reconcile.reconciliation_counts`][], #923), the deposit
+records of the project ([`tether.project.deposits`][], #957), and the finished curation of
+each movie ([`tether.project.curation_finishes`][], #1927). A stage whose
 issue has not landed yet is reported as [`NOT_AVAILABLE_TEXT`][], never as ready or as missing.
 
 [`ProjectReadiness.to_dict`][] is the documented, versioned JSON layout
@@ -36,6 +37,7 @@ if TYPE_CHECKING:
     from os import PathLike
 
     from tether.project.correction_states import CorrectionStatus
+    from tether.project.curation_finishes import UndecidedRule
     from tether.project.deposits import DepositRecord
     from tether.project.generation_reconcile import ReconciliationCounts
     from tether.project.jobs import JobRecord
@@ -376,7 +378,7 @@ def _prepare_stages(
 
 
 def _curation_stage(
-    summary: ProjectSummary, initial_curation_finished: bool
+    summary: ProjectSummary, initial_curation_finished: bool, rule: UndecidedRule | None = None
 ) -> tuple[StageState, str, str]:
     counts = summary.curation
     detail = f"{counts.accepted} accepted, {counts.rejected} rejected, {counts.undecided} undecided"
@@ -384,6 +386,15 @@ def _curation_stage(
         return StageState.NOT_STARTED, "no molecules", "extract the traces first"
     if initial_curation_finished or counts.undecided == 0:
         return StageState.READY, detail, ""
+    if rule is not None and (rule.left_out or rule.kept):
+        # Finish curation (#1927, ADR-0171): a movie whose finish is in force is done, and
+        # the detail says what its undecided molecules follow.
+        said = [f"{len(rule.left_out)} left out"] if rule.left_out else []
+        said += [f"{len(rule.kept)} kept"] if rule.kept else []
+        detail += f" (curation finished: {', '.join(said)})"
+        if rule.finished:
+            return StageState.READY, detail, ""
+        detail += f"; {len(rule.open)} undecided in movies still in curation"
     action = "accept or reject the undecided molecules"
     if counts.undecided == summary.n_molecules:
         return StageState.NOT_STARTED, detail, action
@@ -607,7 +618,12 @@ def read_project_readiness(path: str | PathLike[str]) -> ProjectReadiness:
     [`read_project_summary`][tether.project.summary.read_project_summary], or a job, mark,
     correction or deposit table that cannot be read.
     """
-    from tether.project import correction_states, correction_versions, jobs  # noqa: PLC0415
+    from tether.project import (  # noqa: PLC0415
+        correction_states,
+        correction_versions,
+        curation_finishes,  # noqa: PLC0415
+        jobs,
+    )
     from tether.project import dependency_graph as graph  # noqa: PLC0415
     from tether.project import deposits as deposit_records  # noqa: PLC0415
     from tether.project.generation_reconcile import reconciliation_counts  # noqa: PLC0415
@@ -626,6 +642,7 @@ def read_project_readiness(path: str | PathLike[str]) -> ProjectReadiness:
             t.event is correction_states.CorrectionEvent.FINISH_INITIAL_CURATION
             for t in correction_states.read_correction_transitions(store)
         )
+        rule = curation_finishes.undecided_rule_of(store)
         stored_jobs = jobs.read_jobs(store)
         job_records = tuple(_job_status(j) for j in stored_jobs)
         recorded = jobs.read_recorded_inputs(store)
@@ -680,7 +697,7 @@ def read_project_readiness(path: str | PathLike[str]) -> ProjectReadiness:
         )
 
     computed = _prepare_stages(summary, analysis_only, n_mapped, n_low)
-    computed["curation"] = _curation_stage(summary, finished)
+    computed["curation"] = _curation_stage(summary, finished, rule)
     computed["corrections"] = _corrections_stage(correction)
     computed["fits"] = _fits_stage(summary, imported)
     stale_stages = {s.stage for s in stale}
