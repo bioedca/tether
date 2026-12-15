@@ -1107,8 +1107,6 @@ def test_on_the_simple_movie_canvas_a_curation_key_is_the_shells_and_not_naparis
     np.testing.assert_array_equal(panel.donor_layer.data, donor)
 
 
-@needs_napari
-@needs_gl
 def test_the_import_dock_holds_no_napari_viewer(section_shell) -> None:
     shell = section_shell("prepare")
     page = shell.import_page
