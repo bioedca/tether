@@ -157,7 +157,7 @@ def test_a_project_never_closed_here_opens_at_its_first_molecule(launch, tmp_pat
 
 
 def test_the_layout_is_restored_and_reset_layout_returns_the_default(
-    launch, prefs, tmp_path
+    launch, prefs, tmp_path, qapp
 ) -> None:
     from pyqtgraph.Qt import QtCore, QtWidgets
 
@@ -168,6 +168,7 @@ def test_the_layout_is_restored_and_reset_layout_returns_the_default(
 
     first = launch()
     first.show()
+    _settle(qapp)
     # The size a fresh launch shows, not the placeholder of a window never shown.
     default_size = first.window.size()
     assert first.window.dockWidgetArea(first.browser_dock) == left
@@ -180,8 +181,11 @@ def test_the_layout_is_restored_and_reset_layout_returns_the_default(
     frame = first.window.frameGeometry().size() - first.window.size()
     room = first.window.screen().availableGeometry().size() - frame - QtCore.QSize(3, 3 + title)
     width = min(default_size.width() + 120, room.width())
+    if width <= default_size.width():
+        # The default window may already fill that screen, its docks widened (#1933).
+        width = max(first.window.minimumSizeHint().width(), default_size.width() - 40)
     height = min(default_size.height() + 80, room.height())
-    assert width > default_size.width() and height > default_size.height()
+    assert width != default_size.width() and height > default_size.height()
     first.window.resize(width, height)
     wanted = first.window.size()
     first.close()
@@ -324,6 +328,278 @@ def test_a_dock_the_user_closed_stays_closed_on_the_next_launch(launch) -> None:
     assert second.browser_dock.isHidden()
 
 
+# --- a stored layout that restores badly, and the default layout (#1933) -----------------------
+
+
+def _settle(qapp) -> None:
+    for _ in range(5):
+        qapp.processEvents()
+
+
+def _window_docks(shell) -> list:
+    """The docks of the main window itself; the Movie dock's napari window holds its own."""
+    from pyqtgraph.Qt import QtCore, QtWidgets
+
+    return shell.window.findChildren(
+        QtWidgets.QDockWidget, options=QtCore.Qt.FindChildOption.FindDirectChildrenOnly
+    )
+
+
+def _shown_docks(shell) -> list:
+    """The docks in view: Qt keeps the tabs behind the front one of a group outside it."""
+    return [
+        d
+        for d in _window_docks(shell)
+        if d.isVisible() and not d.isFloating() and shell.window.rect().intersects(d.geometry())
+    ]
+
+
+def _layout_by_section(shell, qapp) -> dict[str, dict[str, tuple]]:
+    """Each section's shown docks: area, place and width, and the window size."""
+    seen: dict[str, dict[str, tuple]] = {}
+    for section in [spec.id for spec in shell.sections.visible_sections()]:
+        shell.set_section(section)
+        _settle(qapp)
+        seen[section] = {
+            dock.objectName(): (
+                shell.window.dockWidgetArea(dock),
+                dock.geometry().topLeft(),
+                dock.width(),
+            )
+            for dock in _shown_docks(shell)
+        }
+        seen[section]["window"] = (shell.window.size(),)
+    return seen
+
+
+def test_a_maximized_window_with_a_project_open_restores_no_dock_over_the_menu_bar(
+    launch, prefs, tmp_path, qapp
+) -> None:
+    from pyqtgraph.Qt import QtWidgets
+
+    from tether.gui import preferences
+    from tether.gui.shell import CURATE_SECTION
+
+    project = _store(tmp_path)
+    first = launch()
+    first.load_project(project)
+    first.set_section(CURATE_SECTION)
+    first.show()
+    first.window.showMaximized()
+    _settle(qapp)
+    assert first.window.isMaximized()
+    first.close()
+    # A maximized window whose normal size is smaller than the maximized one, as on a
+    # desktop screen: the offscreen screen of the tests is only 800 px, so the window of
+    # the first launch cannot be made smaller than its maximized size there.
+    probe = QtWidgets.QMainWindow()
+    probe.resize(400, 300)
+    probe.show()
+    probe.showMaximized()
+    _settle(qapp)
+    small_normal = bytes(probe.saveGeometry().data())
+    probe.close()
+    stored = preferences.stored_layout(prefs)
+    assert stored is not None
+    preferences.record_layout(
+        small_normal,
+        stored.state,
+        prefs,
+        section_hidden=stored.section_hidden,
+        docks=stored.docks,
+    )
+
+    # As tether-gui does: the project opens (building the Overlap and Ranker docks) before
+    # the window shows.
+    second = launch()
+    second.load_project(project)
+    second.set_section(CURATE_SECTION)
+    second.show()
+    _settle(qapp)
+    assert second.window.isMaximized()
+    menu_bar = second.window.menuBar().geometry()
+    toolbar = second.section_bar.geometry()
+    docks = _shown_docks(second)
+    assert {"curate-browser", "curate-overlap", "curate-ranker"} <= {d.objectName() for d in docks}
+    for dock in docks:
+        assert not dock.geometry().intersects(menu_bar), dock.objectName()
+        assert not dock.geometry().intersects(toolbar), dock.objectName()
+
+
+def _assert_default_layout_with_one_line(shell, *, says: str) -> None:
+    from pyqtgraph.Qt import QtCore
+
+    left = QtCore.Qt.DockWidgetArea.LeftDockWidgetArea
+    assert shell.window.dockWidgetArea(shell.browser_dock) == left
+    assert not shell.window.isMaximized()
+    lines = [m.text for m in shell.messages.history if "layout" in m.text.lower()]
+    assert len(lines) == 1, lines
+    assert says in lines[0]
+
+
+def _move_browser_right_and_maximize(shell, qapp) -> None:
+    from pyqtgraph.Qt import QtCore
+
+    shell.show()
+    shell.window.addDockWidget(QtCore.Qt.DockWidgetArea.RightDockWidgetArea, shell.browser_dock)
+    shell.window.showMaximized()
+    _settle(qapp)
+
+
+def test_a_layout_of_another_version_falls_back_to_the_default(launch, prefs, qapp) -> None:
+    from tether.gui import preferences
+
+    first = launch()
+    _move_browser_right_and_maximize(first, qapp)
+    first.close()
+    stored = preferences.stored_layout(prefs)
+    assert stored is not None
+    # The same layout as another version of the layout would have stored it.
+    other = bytes(first.window.saveState(9999).data())
+    preferences.record_layout(
+        stored.geometry, other, prefs, section_hidden=stored.section_hidden, docks=stored.docks
+    )
+
+    second = launch()
+    _assert_default_layout_with_one_line(second, says="another version")
+
+
+def test_a_layout_naming_a_dock_that_no_longer_exists_falls_back_to_the_default(
+    launch, qapp
+) -> None:
+    from pyqtgraph.Qt import QtCore, QtWidgets
+
+    first = launch()
+    # A dock of an older version, which this one no longer builds.
+    gone = QtWidgets.QDockWidget("Gone", first.window)
+    gone.setObjectName("curate-gone")
+    first.window.addDockWidget(QtCore.Qt.DockWidgetArea.RightDockWidgetArea, gone)
+    _move_browser_right_and_maximize(first, qapp)
+    first.close()
+
+    second = launch()
+    _assert_default_layout_with_one_line(second, says="curate-gone")
+
+
+def test_each_dock_built_on_first_use_is_one_the_layout_check_knows(launch, tmp_path) -> None:
+    from tether.gui.shell import _LATER_DOCKS
+
+    shell = launch()
+    before = {d.objectName() for d in _window_docks(shell)}
+    shell.load_project(_store(tmp_path))
+    later = {d.objectName() for d in _window_docks(shell)} - before
+    assert later
+    assert later <= _LATER_DOCKS
+
+
+def test_a_layout_off_every_screen_falls_back_to_the_default(launch, qapp) -> None:
+    first = launch()
+    _move_browser_right_and_maximize(first, qapp)
+    first.window.showNormal()
+    screens = first.window.screen().virtualGeometry()
+    first.window.move(screens.right() + 5000, screens.bottom() + 5000)
+    _settle(qapp)
+    assert not first.window.frameGeometry().intersects(screens)
+    first.close()
+
+    second = launch()
+    _assert_default_layout_with_one_line(second, says="off every screen")
+
+
+def test_a_stored_layout_that_restores_cleanly_writes_no_layout_line(launch, qapp) -> None:
+    first = launch()
+    _move_browser_right_and_maximize(first, qapp)
+    first.close()
+
+    second = launch()
+    assert not [m.text for m in second.messages.history if "layout" in m.text.lower()]
+
+
+@pytest.fixture
+def desktop_screen(monkeypatch) -> None:
+    """A 1920 px wide screen: the offscreen one of the tests is 800 px, too narrow to widen
+    any dock of a window that already needs more than that."""
+    from tether.gui.shell import TetherShell
+
+    monkeypatch.setattr(TetherShell, "_available_width", lambda _self: 1920)
+
+
+def test_reset_layout_gives_the_first_start_layout_in_each_section(
+    launch, tmp_path, qapp, desktop_screen
+) -> None:
+    from tether.gui.shell import CURATE_SECTION
+
+    project = _store(tmp_path)
+    fresh = launch(tmp_path / "fresh" / "preferences.json")
+    fresh.load_project(project)
+    fresh.show()
+    _settle(qapp)
+    wanted = _layout_by_section(fresh, qapp)
+    fresh.close()
+
+    first = launch()
+    first.load_project(project)
+    first.set_section(CURATE_SECTION)
+    _move_browser_right_and_maximize(first, qapp)
+    first.close()
+    second = launch()
+    second.load_project(project)
+    second.show()
+    _settle(qapp)
+    second.reset_layout_action.trigger()
+    _settle(qapp)
+    assert _layout_by_section(second, qapp) == wanted
+
+
+def _needed_width(shell, dock) -> int:
+    """The width a dock's controls take unclipped, and the tabs of its group unelided."""
+    from pyqtgraph.Qt import QtWidgets
+
+    need = dock.sizeHint().width()
+    titles = {dock.windowTitle()} | {
+        d.windowTitle() for d in shell.window.tabifiedDockWidgets(dock)
+    }
+    for bar in shell.window.findChildren(QtWidgets.QTabBar):
+        if bar.isVisible() and titles & {bar.tabText(i) for i in range(bar.count())}:
+            need = max(need, bar.sizeHint().width())
+    return need
+
+
+@pytest.mark.parametrize("narrowable", [False, True], ids=["as-built", "narrowable-overlap"])
+def test_no_dock_of_the_default_layout_is_narrower_than_its_controls(
+    launch, tmp_path, qapp, desktop_screen, monkeypatch, narrowable
+) -> None:
+    from tether.gui.shell import TetherShell
+
+    if narrowable:
+        # On Windows the Overlap dock's controls let Qt narrow it below what they ask
+        # for, and a width another section left on the shared dock area took its room.
+        attach = TetherShell._attach_overlap_dock
+
+        def attach_narrowable(self) -> None:
+            attach(self)
+            self._overlap_dock_widget.widget().setMinimumWidth(100)
+
+        monkeypatch.setattr(TetherShell, "_attach_overlap_dock", attach_narrowable)
+    project = _store(tmp_path)
+    shell = launch()
+    shell.load_project(project)
+    shell.show()
+    _settle(qapp)
+    # Each section twice: a section that shows again keeps its widths.
+    for section in [spec.id for spec in shell.sections.visible_sections()] * 2:
+        shell.set_section(section)
+        _settle(qapp)
+        page = shell.window.centralWidget()
+        seen = {
+            "window": shell.window.width(),
+            "page": (page.width(), page.minimumSizeHint().width()),
+            **{d.objectName(): (d.width(), _needed_width(shell, d)) for d in _shown_docks(shell)},
+        }
+        for dock in _shown_docks(shell):
+            assert dock.width() >= _needed_width(shell, dock), (section, dock.objectName(), seen)
+
+
 # --- curator name -----------------------------------------------------------------------------
 
 
@@ -422,6 +698,36 @@ def test_the_condition_dialog_writes_its_audit_entry_as_the_curator(launch, tmp_
 
 
 # --- nothing in the project file, and nothing without a preferences file --------------------
+
+
+def test_the_calibration_band_choice_is_kept_for_the_next_launch(launch, prefs) -> None:
+    # #1958: a click on the trace panel's Calibration band box is stored, and the next
+    # launch shows the band as it was left.
+    from tether.gui import preferences
+
+    shell = launch()
+    box = shell.trace_dock.calibration_band_checkbox
+    assert box.isChecked() and preferences.calibration_band_shown(prefs) is True
+    box.click()
+    assert preferences.calibration_band_shown(prefs) is False
+    shell.close()
+
+    again = launch()
+    assert not again.trace_dock.calibration_band_checkbox.isChecked()
+    assert not again.trace_dock.calibration_band_shown
+    again.trace_dock.calibration_band_checkbox.click()
+    assert preferences.calibration_band_shown(prefs) is True
+
+
+def test_a_shell_without_a_preferences_file_shows_the_band_and_stores_nothing(
+    launch, prefs
+) -> None:
+    shell = launch(None)
+    box = shell.trace_dock.calibration_band_checkbox
+    assert box.isChecked()
+    box.click()
+    assert not shell.trace_dock.calibration_band_shown
+    assert not prefs.exists()
 
 
 def test_nothing_is_written_into_the_project_file(launch, tmp_path) -> None:

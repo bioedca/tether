@@ -98,7 +98,7 @@ version (ink) and a dark version (chalk), and the icons change with the theme.
 | Hand-off → Hand to tMAVEN | hand-off |
 | Hand-off → Import return leg | import |
 | Import → Deep-LASI bundle | import |
-| Conditions → Validate conditions | conditions |
+| Conditions → Conditions… | conditions |
 
 An icon is never the only sign of a function. Each menu item keeps its text.
 
