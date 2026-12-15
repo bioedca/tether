@@ -261,6 +261,12 @@ dock says so.
 The ranker needs the feature values of the project, and at least one accept and one reject.
 When it cannot fit, the list stays in file order, and the status bar and the dock say why.
 
+When molecules have no feature values, the dock says how many, for example `The project has no
+feature values yet.` Click **Compute now** to compute them. The computation runs as a job.
+The status bar shows its progress and a **Cancel** button. A cancel writes nothing. When the job
+ends, the ranker fits again. The command line does the same with
+[`tether compute-feature-values`](../cli.md#tether-compute-feature-values).
+
 <a id="keep-the-conditions-model"></a>
 
 ### Keep the condition's model
@@ -423,7 +429,8 @@ Each molecule gets its own entry in the edit log of the project, and its own ste
 **Edit → Undo**. The dock does not accept or reject several molecules at once.
 
 The search needs the feature values of the project. When they are missing, the dock and the
-status bar say why there is no result.
+status bar say why there is no result. The dock then shows **Compute now**. When the values are
+computed, the search runs again.
 
 <a id="label-the-recommended-traces-first"></a>
 

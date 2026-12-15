@@ -229,6 +229,9 @@ each stage first. Open it with **View → Section → Prepare**, or press Ctrl+1
    exists. The page then shows the molecule count and the result of the donor-side check. It
    is a warning with the evidence and the remedy when the halves look swapped, and a note
    otherwise. The check never changes the data. Click **Open the new project** to open it.
+   The option **Compute the feature values after the extraction** is on by default. Tether
+   then computes the feature values that the ranker and **Find similar traces** read.
+   **Open the new project** waits for them.
 
 ### Read the preview result
 
