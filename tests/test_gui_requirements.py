@@ -11,7 +11,9 @@ screen reader. The Qt-free core tests run without a display; the rest are headle
 ``pytest-qt``. The readiness records are made here; nothing here is a scientific oracle.
 
 #1505 gates the three controls that needed only an open project and named no reason: the
-movie switcher, and the Analyze page's *Add selection* and *Remove*.
+movie switcher, and the Analyze page's *Add selection* and *Remove*. #1966 gives
+**Run correction pass…** and the Corrected review buttons, which the correction state turns
+on, a reason that says what is missing and what to do next.
 """
 
 from __future__ import annotations
@@ -27,7 +29,9 @@ from tether.gui.requirements import (
     PROJECT_OPEN,
     REQUIREMENT_PROPERTY,
     REQUIREMENTS,
+    STATE_REQUIREMENTS,
     requirement_status,
+    state_requirement_reason,
 )
 from tether.project.readiness import (
     STAGES,
@@ -137,6 +141,101 @@ def test_an_unknown_requirement_is_refused() -> None:
 
 
 # --- the helper in the shell -----------------------------------------------------------------
+
+
+def _allowed_states(refusal, monkeypatch) -> set[str]:
+    """The correction states in which the service ``refusal`` does not refuse by its state.
+
+    Each state is read from a stub (#1966): a refusal that does not start "the correction
+    state is", no refusal, or a read past the state check (the stub path holds no file)
+    means the state is allowed.
+    """
+    from types import SimpleNamespace
+
+    from tether.project import correction_states as cs
+
+    allowed = set()
+    for state in cs.CorrectionState:
+        status = SimpleNamespace(state=state)
+        monkeypatch.setattr(cs, "read_correction_state", lambda _path, s=status: s)
+        monkeypatch.setattr(cs, "_snapshot", lambda _path, _scope, s=status: (s, ()))
+        monkeypatch.setattr(cs, "_dependencies_current", lambda _path, _rows: (False, "stale"))
+        try:
+            why = refusal("no-such.tether")
+        except Exception:  # noqa: BLE001 - it read past the state check
+            why = None
+        if why is None or not why.startswith("the correction state is "):
+            allowed.add(state.value)
+    return allowed
+
+
+def test_each_state_requirement_has_the_states_of_its_service(monkeypatch) -> None:
+    from tether.services.correction_events import (
+        calculate_again_refusal,
+        calibration_changed_refusal,
+    )
+    from tether.services.correction_versions import apply_refusal
+    from tether.services.corrections import PASS_STATES
+    from tether.services.review import finish_review_refusal
+
+    services = {
+        "apply-correction-version": apply_refusal,
+        "finish-review": finish_review_refusal,
+        "calibration-changed": calibration_changed_refusal,
+        "calculate-again": calculate_again_refusal,
+    }
+    assert set(STATE_REQUIREMENTS) == {"correction-pass", *services}
+    assert STATE_REQUIREMENTS["correction-pass"].states == PASS_STATES
+    for key, refusal in services.items():
+        assert set(STATE_REQUIREMENTS[key].states) == _allowed_states(refusal, monkeypatch), key
+
+
+@pytest.mark.parametrize("control", list(STATE_REQUIREMENTS))
+def test_a_state_requirement_says_what_is_missing_and_what_to_do(control) -> None:
+    from tether.gui.corrected_review import STATE_WORDS
+    from tether.project.correction_states import CorrectionState
+
+    requirement = STATE_REQUIREMENTS[control]
+    for state in (s.value for s in CorrectionState):
+        reason = state_requirement_reason(control, state)
+        if state in requirement.states:
+            assert reason is None
+            continue
+        words, then = STATE_WORDS[state]
+        assert reason == (
+            f"Not available: {requirement.control} needs {requirement.needs}. "
+            f"Corrections: {words} ({state}). {then}"
+        )
+        # What to do: the next step of the state, or how to leave a finished review.
+        assert then.startswith(("Next: ", "An edit ")), state
+
+
+@pytest.mark.gui
+@needs_qt
+def test_the_correction_controls_say_why_they_are_off(section_shell) -> None:
+    shell = section_shell("curate")
+    page = shell.review_page
+    controls = {
+        "correction-pass": shell.correction_pass_action,
+        "apply-correction-version": page.apply_button,
+        "finish-review": page.finish_button,
+        "calibration-changed": page.changed_button,
+        "calculate-again": page.again_button,
+    }
+    # The fixture's project has extracted traces and no correction factor yet.
+    for key, control in controls.items():
+        reason = state_requirement_reason(key, "APPARENT_REVIEW")
+        assert reason is not None
+        assert not control.isEnabled(), key
+        assert control.toolTip() == control.statusTip() == reason, key
+        assert control.property(REQUIREMENT_PROPERTY) is not None, key
+        if key != "correction-pass":
+            assert control.accessibleDescription() == reason, key
+    # The menu reads the rule again each time it opens, and says the same.
+    shell.corrections_menu.aboutToShow.emit()
+    assert shell.correction_pass_action.toolTip() == state_requirement_reason(
+        "correction-pass", "APPARENT_REVIEW"
+    )
 
 
 @pytest.fixture
@@ -459,6 +558,8 @@ def _disabled_undeclared(shell, state: str) -> set[tuple[str, str, str]]:
                 if not _declared(widget):
                     found.add((state, section, f"widget:{_label(widget)}"))
         for menu in shell.section_menus(section):
+            # A menu that sets its actions as it opens (Corrections, #1966) is read open.
+            menu.aboutToShow.emit()
             for action in _menu_actions(menu):
                 if action.isEnabled() or action.property(REQUIREMENT_PROPERTY) is not None:
                     continue

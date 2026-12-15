@@ -76,6 +76,7 @@ from __future__ import annotations
 import dataclasses
 import logging
 import os
+import struct
 from contextlib import suppress
 from pathlib import Path
 from threading import Lock
@@ -253,6 +254,20 @@ DEPOSIT_VISIBLE = False
 
 #: The section that shows when the shell opens: its page holds the start page (#629).
 _DEFAULT_SECTION = CURATE_SECTION
+
+#: The version of the window layout the shell stores (#1933). A stored layout of another
+#: version is not restored, so raise it when a change makes an older layout wrong.
+_LAYOUT_VERSION = 1
+
+#: The docks built on first use, after the stored layout was restored (#628). A stored
+#: layout that places a dock the window lacks and that is not one of these names a dock
+#: this version no longer has (#1933).
+_LATER_DOCKS = frozenset(
+    {"curate-movie", "curate-overlap", "curate-ranker", "curate-similar-traces"}
+)
+
+#: ``QWidget.saveGeometry``'s first word (#1933).
+_GEOMETRY_MAGIC = 0x1D9D0CB
 
 #: Why a project writer cannot start while the Import dock links a source again (#913).
 _RELINK_RUNNING = "a source of the project is being linked again; wait for it to finish"
@@ -1118,16 +1133,22 @@ class TetherShell:
         self._movie_switcher.setAccessibleName("Movie")
         self._movie_switcher.setEnabled(False)
         self._movie_switcher.currentIndexChanged.connect(self._on_movie_switched)
-        self._molecule_list = QtWidgets.QListWidget()
-        self._molecule_list.currentRowChanged.connect(self._on_list_row_changed)
-        # Each row's curation state, the progress counts and the filter (#630).
+        # Each row's curation state, the progress counts and the filter (#630), in a table
+        # whose columns the user picks and sorts without changing the stored order (#1928).
         from tether.gui.molecule_list import MoleculeListView
 
         self._molecule_view = MoleculeListView(
-            self._molecule_list,
             movie_name=self._movie_name,
             on_filter_changed=self._on_molecule_filter_changed,
+            on_order_changed=self._on_molecule_order_changed,
+            on_go_to=self.go_to_molecule,
+            stored_columns=(
+                None if preferences_file is None else preferences.molecule_columns(preferences_file)
+            ),
+            on_columns_changed=self._remember_molecule_columns,
         )
+        self._molecule_list = self._molecule_view.table
+        self._molecule_list.currentRowChanged.connect(self._on_list_row_changed)
         # The ranker's pre-sort (#639): "File order" shows the rows in extraction order for
         # this pass, and keeps the scores. It is off, and disabled, until the scores arrive.
         self._file_order_box = QtWidgets.QCheckBox("File order")
@@ -1273,6 +1294,8 @@ class TetherShell:
         self._analysis_section.gate_efficiency(self.require)
         self._trace_dock.connect_efficiency(self._analysis_section.set_efficiency)
         self._analysis_section.connect_efficiency(self._trace_dock.set_efficiency)
+        # The calibration band's view option (#1958): as stored, and each click stored.
+        self._follow_calibration_band_preference()
         vbox.addWidget(self._read_only_banner)
         lock_actions = QtWidgets.QHBoxLayout()
         lock_actions.addWidget(self._recover_button)
@@ -1292,6 +1315,13 @@ class TetherShell:
             self._file_order_box, "traces", rule=self._file_order_unavailable
         )
         vbox.addWidget(self._exclude_rejected_box)
+        vbox.addWidget(self._molecule_view.toolbar)
+        self.require(self._molecule_view.go_to_field, "traces")
+        # On only while a column sorts the table; its gate says why it is off (#1928).
+        self._ranker_order_gate = self.require(
+            self._molecule_view.ranker_order_button, "traces", rule=self._ranker_order_unavailable
+        )
+        vbox.addWidget(self._molecule_view.order_bar)
         vbox.addWidget(self._molecule_list, stretch=1)
         vbox.addWidget(category_title)
         vbox.addWidget(self._categories_button)
@@ -1328,6 +1358,14 @@ class TetherShell:
         # The docks the stored layout names as hidden only by their section; a dock built
         # after the restore reads it too (#628).
         self._stored_section_hidden: set[str] = set()
+        # Every dock the restored layout places, so a launch that never builds one keeps
+        # it in the layout it stores (#1933).
+        self._stored_docks: set[str] = set()
+        # While the default layout shows, the width of each side dock area of each section
+        # whose docks were widened to what their controls need; None once a stored layout
+        # is restored (#1933). Qt keeps one width for each dock area, which the sections
+        # share, so a section that shows again gets its own widths back.
+        self._fitted_sections: dict[str, dict[Any, int]] | None = {}
         self._section: str = _DEFAULT_SECTION
         # The menus of each section (#342), filled when the menu bar is built below.
         self._section_menus: dict[str, list[Any]] = {s.id: [] for s in self._shown_sections}
@@ -1375,7 +1413,7 @@ class TetherShell:
         # so the size kept is the one a fresh launch shows.
         self._window.adjustSize()
         self._default_size = self._window.size()
-        self._default_state = self._window.saveState()
+        self._default_state = self._window.saveState(_LAYOUT_VERSION)
         self._default_docks = set(self._dock_default_area)
 
         # Curation controller + keymap + the application-level event filter.
@@ -1905,6 +1943,13 @@ class TetherShell:
         The show/hide item of each other section's dock is hidden too, so the window's dock
         menu (a right click on the menu bar) cannot show a dock outside its section.
         """
+        if (
+            self._fitted_sections is not None
+            and self._section in self._fitted_sections
+            and self._window.isVisible()
+        ):
+            # The widths the section leaves with, the user's own included (#1933).
+            self._fitted_sections[self._section] = self._side_widths(self._section)
         for other, docks in self._section_docks.items():
             if other == section_id:
                 continue
@@ -1929,6 +1974,10 @@ class TetherShell:
         elif section_id == CURATE_SECTION:
             # A movie linked again in Prepare's Import dock is shown from its new place (#1515).
             self.refresh_movies()
+        if self._fitted_sections is not None and section_id not in self._fitted_sections:
+            self._fit_section_docks(section_id)
+        elif self._fitted_sections is not None:
+            self._set_side_widths(section_id, self._fitted_sections[section_id])
 
     def _attach_section_dock(
         self, section_id: str, title: str, widget: Any, area: DockArea
@@ -1965,6 +2014,11 @@ class TetherShell:
             self._dock_restore[dock_widget] = shown
             dock_widget.hide()
             dock_widget.toggleViewAction().setVisible(False)
+        if self._fitted_sections is not None and not restored:
+            # A dock new to the default layout widens its area as a first start does.
+            self._fitted_sections.pop(section_id, None)
+            if section_id == self._section:
+                self._fit_section_docks(section_id)
         return dock_widget
 
     def _detach_section_dock(self, dock_widget: Any) -> None:
@@ -2100,7 +2154,9 @@ class TetherShell:
 
         Each button needs extracted traces and then its rule: [`_apply_version_unavailable`][],
         [`_finish_review_unavailable`][] or [`_correction_event_unavailable`][], a busy or
-        read-only session, or the refusal of the open project (#1796, #931, #1840).
+        read-only session, the correction states of its line of
+        [`STATE_REQUIREMENTS`][tether.gui.requirements.STATE_REQUIREMENTS] (#1966), or the
+        refusal of the open project (#1796, #931, #1840).
         """
         from tether.gui.corrected_review import CorrectedReviewPage
         from tether.services.correction_events import (
@@ -2124,12 +2180,16 @@ class TetherShell:
         self._calibration_changed_gate = self.require(
             page.changed_button,
             "traces",
-            rule=lambda: self._correction_event_unavailable(calibration_changed_refusal),
+            rule=lambda: self._correction_event_unavailable(
+                calibration_changed_refusal, "calibration-changed"
+            ),
         )
         self._calculate_again_gate = self.require(
             page.again_button,
             "traces",
-            rule=lambda: self._correction_event_unavailable(calculate_again_refusal),
+            rule=lambda: self._correction_event_unavailable(
+                calculate_again_refusal, "calculate-again"
+            ),
         )
         self._sync_review_page()
         return page.widget
@@ -2179,17 +2239,7 @@ class TetherShell:
         """Why **Finish review** is off: the session, or what the review still needs (#898)."""
         from tether.services.review import finish_review_refusal
 
-        reason = self._correction_write_unavailable()
-        if reason is not None:
-            return f"Not available: {reason}."
-        project = self._curation_project
-        if project is None:  # pragma: no cover - the write check above names it
-            return "Not available: load a writable project first."
-        try:
-            refusal = finish_review_refusal(project.path)
-        except Exception as exc:  # noqa: BLE001 - a store that cannot be read refuses
-            refusal = f"the project could not be read: {exc}"
-        return None if refusal is None else f"Not available: {refusal}."
+        return self._correction_event_unavailable(finish_review_refusal, "finish-review")
 
     def _apply_version_unavailable(self) -> str | None:
         """Why **Apply version** is off: the session, or the refusal (#898).
@@ -2198,23 +2248,21 @@ class TetherShell:
         """
         from tether.services.correction_versions import apply_refusal
 
-        reason = self._correction_write_unavailable()
-        if reason is not None:
-            return f"Not available: {reason}."
-        project = self._curation_project
-        if project is None:  # pragma: no cover - the write check above names it
-            return "Not available: load a writable project first."
-        try:
-            refusal = apply_refusal(project.path)
-        except Exception as exc:  # noqa: BLE001 - a store that cannot be read refuses
-            refusal = f"the project could not be read: {exc}"
-        return None if refusal is None else f"Not available: {refusal}."
+        return self._correction_event_unavailable(apply_refusal, "apply-correction-version")
 
-    def _correction_event_unavailable(self, refusal: Callable[[Path], str | None]) -> str | None:
-        """Why **Mark stale** or **Calculate again** is off: the session, or ``refusal``.
+    def _correction_event_unavailable(
+        self, refusal: Callable[[Path], str | None], control: str | None = None
+    ) -> str | None:
+        """Why a correction control is off: the session, the correction state, or ``refusal``.
 
-        ``refusal`` is the rule of the button's event (#1840, #898), read with no lock.
+        ``control`` is the control's key in
+        [`STATE_REQUIREMENTS`][tether.gui.requirements.STATE_REQUIREMENTS], or ``None`` for
+        none: outside its states the reason says what it needs and what to do next (#1966).
+        ``refusal`` is the rule of the control's command (#1840, #898), read with no lock.
         """
+        from tether.gui.requirements import state_requirement_reason
+        from tether.services.corrections import correction_state_name
+
         reason = self._correction_write_unavailable()
         if reason is not None:
             return f"Not available: {reason}."
@@ -2222,6 +2270,10 @@ class TetherShell:
         if project is None:  # pragma: no cover - the write check above names it
             return "Not available: load a writable project first."
         try:
+            if control is not None:
+                state = state_requirement_reason(control, correction_state_name(project.path))
+                if state is not None:
+                    return state
             why = refusal(project.path)
         except Exception as exc:  # noqa: BLE001 - a store that cannot be read refuses
             why = f"the project could not be read: {exc}"
@@ -2583,7 +2635,7 @@ class TetherShell:
         transactional re-key and the human-confirmed merge.
         """
         self._conditions_menu = menu
-        self._act_validate_conditions = menu.addAction("Validate &conditions…")
+        self._act_validate_conditions = menu.addAction("&Conditions…")
         self._act_validate_conditions.triggered.connect(self._validate_conditions_dialog)
 
     def _populate_corrections_menu(self, menu: Any) -> None:
@@ -2597,6 +2649,7 @@ class TetherShell:
         self._corrections_menu = menu
         self._act_correction_pass = menu.addAction("Run &correction pass…")
         self._act_correction_pass.triggered.connect(self._correction_pass_dialog)
+        self._correction_pass_gate = self._require_correction_pass()
         # The review pages of the correction states (#930), a tab beside the Browser.
         self._act_factor_review = menu.addAction("Review &factors")
         self._act_factor_review.triggered.connect(lambda: self.show_factor_review())
@@ -2621,8 +2674,12 @@ class TetherShell:
         return self._act_idealize_project
 
     @property
-    def molecule_list(self) -> QtWidgets.QListWidget:
-        """The browser-panel ``QListWidget`` whose current row is the selected molecule."""
+    def molecule_list(self) -> Any:
+        """The browser-panel molecule table whose current row is the selected molecule.
+
+        A [`MoleculeTable`][tether.gui.molecule_list.MoleculeTable] (#1928): its
+        ``currentRow`` is a list row, whatever order a column sort shows.
+        """
         return self._molecule_list
 
     @property
@@ -2853,8 +2910,11 @@ class TetherShell:
             for i, trace in enumerate(self._traces)
         ]
         self._molecule_view.set_filter(FILTER_ALL)
+        self._molecule_view.set_stored_order_name("file order")
         self._molecule_view.populate(
-            [self._row_name(i, trace) for i, trace in enumerate(self._traces)], matched
+            [self._row_name(i, trace) for i, trace in enumerate(self._traces)],
+            matched,
+            traces=self._traces,
         )
         self._molecule_view.sync_header(-1)
         self._sync_tag_completions()
@@ -3107,10 +3167,13 @@ class TetherShell:
         scores = {} if self._presort_fit is None else self._presort_fit.score_by_row
         self._store_rows = list(order)
         self._traces = [by_store[row][0] for row in order]
+        ranked = self._presort_fit is not None and not self._file_order_box.isChecked()
+        view.set_stored_order_name("ranker order" if ranked else "file order")
         view.populate(
             [self._row_name(row, by_store[row][0]) for row in order],
             [by_store[row][1] for row in order],
             [scores.get(row) for row in order],
+            traces=self._traces,
         )
         self._show_recommended()
         self._wire_roundtrip()
@@ -3952,6 +4015,46 @@ class TetherShell:
             self._status(f"{self.status_message} (from the top of the list)")
         return row
 
+    # --- the molecule table: its order, Go to molecule, its columns (#1928) -------------
+
+    def _ranker_order_unavailable(self) -> str | None:
+        """Why **Ranker order** is off: no column sorts the table, so it shows that order."""
+        if self._molecule_view.sort_key is not None:
+            return None
+        return "Not available: the list already shows its stored order (no column sorts it)."
+
+    def _on_molecule_order_changed(self) -> None:
+        """After a column sort or **Ranker order**: say which order Next and Previous follow."""
+        self._ranker_order_gate.recheck()
+        view = self._molecule_view
+        self._status(f"Molecule list {view.order_text()}; Next and Previous follow this order")
+
+    def go_to_molecule(self, text: str) -> int | None:
+        """Select the molecule that **Go to molecule** names: a number or a name (#1928).
+
+        Returns its list row. A molecule the filter hides is shown by showing all molecules
+        first, as a selection from outside the list is. The status says when none matches.
+        """
+        from tether.gui.messages import Level
+
+        text = text.strip()
+        if not self._traces:
+            self._status("Go to molecule: no molecules are listed", Level.WARNING)
+            return None
+        row = self._molecule_view.find_row(text)
+        if row is None:
+            self._status(f"Go to molecule: no molecule is named {text!r}", Level.WARNING)
+            return None
+        self._select_shown(row)
+        self._molecule_list.setFocus()
+        return row
+
+    def _remember_molecule_columns(self, shown: tuple[str, ...], widths: dict[str, int]) -> None:
+        """Keep the molecule table's shown columns and widths for the next launch."""
+        self._remember(
+            lambda: preferences.record_molecule_columns(shown, widths, self._preferences_file)
+        )
+
     # --- "find traces like these" (#641) -----------------------------------------------
 
     @property
@@ -4307,7 +4410,9 @@ class TetherShell:
             self._show_tags()
             # Navigation (via the ←/→/↑/↓ keys or a click) shows which molecule is
             # active — so the live smoke sees NEXT/PREV firing, not just accept.
-            self._status(f"Molecule {self._row_name(row, trace)} ({row + 1}/{len(self._traces)})")
+            # In a column sort the place is the row's place in the table, and the order is
+            # named (#1928).
+            self._status(self._molecule_view.position_text(row, self._row_name(row, trace)))
             # Refresh the overlap view last, so a seam failure surfaces (overwriting
             # the navigation status) rather than being clobbered by it; a successful
             # refresh sets no status, leaving the molecule message in place.
@@ -5371,16 +5476,33 @@ class TetherShell:
     def _save_layout(self) -> None:
         """Store the window geometry and dock positions for the next launch."""
         geometry = bytes(self._window.saveGeometry().data())
-        state = bytes(self._window.saveState().data())
+        state = bytes(self._window.saveState(_LAYOUT_VERSION).data())
         hidden = self._section_hidden_docks()
+        # A dock not built in this session keeps its stored place in Qt's state.
+        docks = self._window_dock_names() | self._stored_docks
         self._remember(
             lambda: preferences.record_layout(
-                geometry, state, self._preferences_file, section_hidden=hidden
+                geometry, state, self._preferences_file, section_hidden=hidden, docks=docks
             )
         )
 
+    def _window_dock_names(self) -> set[str]:
+        """The object names of the main window's own docks (not those inside the Movie dock)."""
+        from pyqtgraph.Qt import QtCore, QtWidgets
+
+        return {
+            dock.objectName()
+            for dock in self._window.findChildren(
+                QtWidgets.QDockWidget, options=QtCore.Qt.FindChildOption.FindDirectChildrenOnly
+            )
+        }
+
     def _restore_layout(self) -> None:
-        """Restore the stored layout, then let the section rules decide what shows."""
+        """Restore the stored layout, then let the section rules decide what shows.
+
+        A stored layout that cannot be restored cleanly (#1933) leaves the default layout
+        in place, and one line of the message log says why.
+        """
         if self._preferences_file is None:
             return
         stored = preferences.stored_layout(self._preferences_file)
@@ -5388,12 +5510,65 @@ class TetherShell:
             return
         from pyqtgraph.Qt import QtCore
 
-        if not self._window.restoreGeometry(QtCore.QByteArray(stored.geometry)):
+        problem = self._layout_problem(stored)
+        # The state before the geometry (#1933). Given to a hidden window that the geometry
+        # has already maximized, Qt keeps a copy of the state to apply once the window has
+        # its size; a dock placed in between (Movie, Overlap and Ranker, built as a project
+        # opens) is missing from that copy and is then drawn over the menu bar.
+        if problem is None and not self._window.restoreState(
+            QtCore.QByteArray(stored.state), _LAYOUT_VERSION
+        ):
+            problem = "Qt could not read its dock positions"
+        if problem is None and not self._window.restoreGeometry(QtCore.QByteArray(stored.geometry)):
+            problem = "Qt could not read its window size and place"
+        if problem is not None:
+            from tether.gui.messages import Level
+
+            self._apply_default_layout()
+            self._messages.post(
+                f"The stored window layout was not used, as {problem}; "
+                "the window opens with the default layout",
+                Level.WARNING,
+            )
             return
-        if not self._window.restoreState(QtCore.QByteArray(stored.state)):
-            return
+        self._fitted_sections = None
         self._stored_section_hidden = set(stored.section_hidden)
+        self._stored_docks = set(stored.docks)
         self._enforce_sections(shown_by_section=self._stored_section_hidden)
+
+    def _layout_problem(self, stored: preferences.StoredLayout) -> str | None:
+        """Why ``stored`` cannot be restored cleanly, or ``None`` (#1933).
+
+        Read before Qt is given the layout, since Qt restores a dock that no longer exists
+        as a hidden placeholder and moves a window off every screen back onto one, without
+        saying so.
+        """
+        from pyqtgraph.Qt import QtCore, QtGui
+
+        header = stored.state[:8]
+        if len(header) == 8:
+            # QMainWindow.saveState starts with the marker 0xff and the version, as qint32.
+            marker, version = struct.unpack(">ii", header)
+            if marker == 0xFF and version != _LAYOUT_VERSION:
+                return "it was stored by another version of Tether"
+        missing = sorted(set(stored.docks) - self._window_dock_names() - _LATER_DOCKS)
+        if missing:
+            return f"it places docks this version does not have ({', '.join(missing)})"
+        if len(stored.geometry) >= 24:
+            # QWidget.saveGeometry: magic, version (two quint16), then the frame geometry as
+            # left, top, right and bottom (qint32).
+            magic, _major, _minor, left, top, right, bottom = struct.unpack(
+                ">IHHiiii", stored.geometry[:24]
+            )
+            frame = QtCore.QRect(QtCore.QPoint(left, top), QtCore.QPoint(right, bottom))
+            screens = QtGui.QGuiApplication.screens()
+            if (
+                magic == _GEOMETRY_MAGIC
+                and screens
+                and not any(screen.availableGeometry().intersects(frame) for screen in screens)
+            ):
+                return "its window lies off every screen"
+        return None
 
     def _enforce_sections(self, *, shown_by_section: set[str]) -> None:
         """Apply the section rule after Qt restored a state that knows nothing of sections.
@@ -5417,22 +5592,148 @@ class TetherShell:
     def reset_layout(self) -> None:
         """Return the window to its default size and dock positions (**View → Reset layout**).
 
-        Every dock shows again in its default place, the section rule still applies, and the
-        stored layout is forgotten so the next launch uses the default too.
+        The window is the one a first start shows (#1933): neither maximized nor full screen,
+        every dock in its default place and as wide as its controls need. The section rule
+        still applies, and the stored layout is forgotten so the next launch uses the default
+        too.
         """
-        self._window.restoreState(self._default_state)
+        self._apply_default_layout()
+        self._remember(lambda: preferences.clear_layout(self._preferences_file))
+        self._status("Layout reset to the default")
+
+    def _apply_default_layout(self) -> None:
+        """Put back the layout a first start shows, with the section rule on top of it."""
+        from pyqtgraph.Qt import QtCore
+
+        self._window.restoreState(self._default_state, _LAYOUT_VERSION)
         self._stored_section_hidden = set()
+        self._stored_docks = set()
         # The default state does not know a dock built after it was captured (Overlap,
         # Movie), so restoring it leaves such a dock where the user put it.
         for dock, area in self._dock_default_area.items():
             if dock not in self._default_docks:
                 dock.setFloating(False)
                 self._window.addDockWidget(area, dock)
+        state = QtCore.Qt.WindowState
+        self._window.setWindowState(
+            self._window.windowState() & ~(state.WindowMaximized | state.WindowFullScreen)
+        )
         self._window.resize(self._default_size)
         every_dock = {dock.objectName() for docks in self._section_docks.values() for dock in docks}
+        self._fitted_sections = {}
         self._enforce_sections(shown_by_section=every_dock)
-        self._remember(lambda: preferences.clear_layout(self._preferences_file))
-        self._status("Layout reset to the default")
+        self._fit_section_docks(self._section)
+
+    def _fit_section_docks(self, section_id: str) -> None:
+        """Give the docks of ``section_id`` the room their controls need (#1933).
+
+        It runs while the default layout shows, once for each section, when the section
+        first shows in a shown window: before that, Qt has no sizes for the docks. Each side
+        dock area takes its widest dock's need, and the window widens, as far as its screen
+        allows, until the section's page keeps its own minimum beside them. The docks
+        stacked in one area share its height as their controls ask. A dock the user floated
+        keeps its size.
+        """
+        from pyqtgraph.Qt import QtCore, QtWidgets
+
+        if self._fitted_sections is None or not self._window.isVisible():
+            return
+        stacks = self._side_stacks(section_id)
+        widths = {
+            area: max(self._dock_width_need(dock) for dock in stack)
+            for area, stack in stacks.items()
+        }
+        # What the window needs across: the areas, the page's minimum and the separator Qt
+        # draws between each area and the page. Read from the sizes the docks ask for, not
+        # from the widths they show with, which Qt has not settled yet.
+        separator = self._window.style().pixelMetric(
+            QtWidgets.QStyle.PixelMetric.PM_DockWidgetSeparatorExtent, None, self._window
+        )
+        needed = (
+            sum(widths.values())
+            + separator * len(widths)
+            + self._section_stack.minimumSizeHint().width()
+        )
+        room = self._available_width() - (
+            self._window.frameGeometry().width() - self._window.width()
+        )
+        wanted = min(needed, room)
+        if wanted > self._window.width():
+            self._window.resize(wanted, self._window.height())
+        self._set_side_widths(section_id, widths)
+        for stack in stacks.values():
+            if len(stack) > 1:
+                self._window.resizeDocks(
+                    stack,
+                    [dock.sizeHint().height() for dock in stack],
+                    QtCore.Qt.Orientation.Vertical,
+                )
+        self._fitted_sections[section_id] = widths
+
+    def _side_stacks(self, section_id: str) -> dict[Any, list[Any]]:
+        """The shown docks of each side area of ``section_id``, one for each tab group.
+
+        The window is laid out first: the docks of a section that just showed still have
+        the sizes they had hidden.
+        """
+        from pyqtgraph.Qt import QtCore
+
+        self._window.layout().activate()
+        sides = {
+            getattr(QtCore.Qt.DockWidgetArea, side.qt_name)
+            for side in (DockArea.LEFT, DockArea.RIGHT)
+        }
+        stacks: dict[Any, list[Any]] = {}
+        for dock in self._section_docks[section_id]:
+            area = self._window.dockWidgetArea(dock)
+            if dock.isHidden() or dock.isFloating() or area not in sides:
+                continue
+            stack = stacks.setdefault(area, [])
+            if not any(dock in self._window.tabifiedDockWidgets(other) for other in stack):
+                stack.append(dock)
+        return stacks
+
+    def _side_widths(self, section_id: str) -> dict[Any, int]:
+        """The width each side dock area of ``section_id`` shows with now."""
+        return {
+            area: max(dock.width() for dock in stack)
+            for area, stack in self._side_stacks(section_id).items()
+        }
+
+    def _set_side_widths(self, section_id: str, widths: dict[Any, int]) -> None:
+        """Give each side dock area of ``section_id`` its width in ``widths``."""
+        from pyqtgraph.Qt import QtCore
+
+        if not self._window.isVisible():
+            return
+        stacks = self._side_stacks(section_id)
+        areas = [area for area in stacks if area in widths]
+        if areas:
+            self._window.resizeDocks(
+                [stacks[area][0] for area in areas],
+                [widths[area] for area in areas],
+                QtCore.Qt.Orientation.Horizontal,
+            )
+
+    def _available_width(self) -> int:
+        """The width of the screen the window is on, less the taskbar and the like."""
+        screen = self._window.screen()
+        return 0 if screen is None else screen.availableGeometry().width()
+
+    def _dock_width_need(self, dock: Any) -> int:
+        """The width ``dock`` shows its controls in unclipped, and its tab group's names whole."""
+        from pyqtgraph.Qt import QtCore, QtWidgets
+
+        need = dock.sizeHint().width()
+        bars = self._window.findChildren(
+            QtWidgets.QTabBar, options=QtCore.Qt.FindChildOption.FindDirectChildrenOnly
+        )
+        for bar in bars:
+            if bar.isVisible() and dock.windowTitle() in {
+                bar.tabText(i) for i in range(bar.count())
+            }:
+                need = max(need, bar.sizeHint().width())
+        return need
 
     @property
     def reset_layout_action(self) -> Any:
@@ -7248,16 +7549,27 @@ class TetherShell:
             return f"{prefix}{reason}"
         return None
 
+    def _require_correction_pass(self) -> RequirementGate:
+        """Gate **Run correction pass…** by an open project and the pass's rule (#1966).
+
+        Outside [`PASS_STATES`][tether.services.corrections.PASS_STATES] its reason is its
+        line of [`STATE_REQUIREMENTS`][tether.gui.requirements.STATE_REQUIREMENTS].
+        """
+        from tether.services.corrections import pass_refusal
+
+        return self.require(
+            self._act_correction_pass,
+            PROJECT_OPEN,
+            rule=lambda: self._correction_event_unavailable(pass_refusal, "correction-pass"),
+        )
+
     def sync_correction_controls(self) -> None:
         """Enable **Run correction pass…** from the correction state, with the reason if not.
 
-        The Corrections menu calls this each time it opens.
+        The Corrections menu calls this each time it opens; its gate also follows each read of
+        the readiness.
         """
-        reason = self._correction_pass_unavailable()
-        self._act_correction_pass.setEnabled(reason is None)
-        tip = "" if reason is None else f"Unavailable: {reason}"
-        self._act_correction_pass.setToolTip(tip)
-        self._act_correction_pass.setStatusTip(tip)
+        self._correction_pass_gate.recheck()
 
     def run_correction_pass(self, *, apparent_e_only: bool = False) -> bool:
         """Start the correction pass over the open project; return whether it started.
@@ -9610,6 +9922,8 @@ class TetherShell:
                 continue
             window = _relative_window(mine.frame_range[0], listed.n_frames, mine.window)
             self._traces[i] = replace(listed, analysis_window=window)
+            # The table's window values follow the new window (#1928).
+            self._molecule_view.set_trace(i, self._traces[i])
             if i == current and self._trace_dock.trace is not None:
                 self._trace_dock.set_analysis_window(window)
         return by_row
@@ -9618,6 +9932,22 @@ class TetherShell:
         """Show or hide the trace panel's grid (``G``, #364): a view, it writes nothing."""
         shown = self._trace_dock.toggle_grid()
         self._status("Grid shown" if shown else "Grid hidden")
+
+    def _follow_calibration_band_preference(self) -> None:
+        """Show the calibration band as the preferences file says; store each click (#1958).
+
+        With no preferences file the band shows and nothing is stored. A failed write is a
+        status message (see `_remember`), and the band still follows the click.
+        """
+        if self._preferences_file is not None:
+            self._trace_dock.set_calibration_band_shown(
+                preferences.calibration_band_shown(self._preferences_file)
+            )
+        self._trace_dock.connect_calibration_band(
+            lambda shown: self._remember(
+                lambda: preferences.set_calibration_band_shown(shown, self._preferences_file)
+            )
+        )
 
     def _unavailable(self, feature: str, reason: str) -> None:
         """Report a deferred GUI command without claiming it changed project data."""
@@ -9790,6 +10120,17 @@ class TetherShell:
 
     def show(self) -> None:
         self._window.show()
+        # Qt has sizes for the docks once the window shows, and the window has its first
+        # size once the events of the show are handled; a resize before then is lost
+        # (#1933).
+        from pyqtgraph.Qt import QtCore
+
+        QtCore.QTimer.singleShot(0, self._window, self._fit_shown_section)
+
+    def _fit_shown_section(self) -> None:
+        """Fit the current section's docks, unless it was fitted already (#1933)."""
+        if self._fitted_sections is not None and self._section not in self._fitted_sections:
+            self._fit_section_docks(self._section)
 
     def close(self) -> None:
         """Remove the filter, settle writer ownership, and close the window."""
@@ -10234,7 +10575,7 @@ def launch() -> None:  # pragma: no cover - interactive smoke entry point
     # A tiny on-disk demo project so the &Conditions menu opens a populated dialog for
     # the live smoke: two acquisitions of one condition (T-box) across two files + a
     # near-miss (Tbox), left unsynced so the rows show as «dangling» until the curator
-    # clicks "Confirm provisional (materialize)" or corrects one via "Correct…".
+    # clicks "Use the names from the file names" or names one via "Name this condition…".
     import tempfile
     from pathlib import Path
 
