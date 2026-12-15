@@ -25,7 +25,11 @@ Deep-LASI ``.tmap``), sets the extraction options, and then:
   same command as ``tether extract`` (ADR-0100). The page then shows the summary and the
   result of the advisory donor-side check (#646, ADR-0070): a warning with the evidence and
   the remedy when the halves look swapped, and a note otherwise. The check never changes the
-  data and never blocks. Publishing into the open project is #352.
+  data and never blocks. Publishing into the open project is #352. The **New project** group
+  asks once for the two values the project needs from the user (#1951): the **Condition**
+  name, required, which the run writes as the condition's row so it is never *dangling*, and
+  the **Frame time**, filled from the movie's file or from the Import dock with its origin,
+  typed otherwise, and allowed empty; the result line says what stays unavailable without one.
 * The **Apertures and background** view
   ([`ApertureSection`][tether.gui.apertures.ApertureSection], #922) draws the signal aperture
   and the background ring of every spot, marks the spots at an edge and the overlapping ones,
@@ -64,7 +68,7 @@ from tether.services import preview as preview_service
 if TYPE_CHECKING:
     from tether.gui.movie_panel import MovieOverlay
     from tether.gui.tasks import TaskOutcome
-    from tether.project.extract import ExtractOptions
+    from tether.project.extract import ExtractionSummary, ExtractOptions
     from tether.project.preview import ExtractionPreview
     from tether.services import ExtractResult
     from tether.services.movie_import import MovieDescription
@@ -96,6 +100,15 @@ _POLL_MS = 50
 _SUMMARY_WAIT_MS = 300
 #: The summary line before a movie is chosen.
 _NO_MOVIE = "No movie chosen yet."
+#: The words under **Frame time** for each origin of its value (#1951).
+_FRAME_TIME_FROM_FILE = "From the movie's file."
+_FRAME_TIME_FROM_DOCK = "From you, typed in the Import dock: recorded as not verified."
+_FRAME_TIME_FROM_YOU = "From you: recorded as not verified."
+_FRAME_TIME_NOT_GIVEN = (
+    "Not given: you may leave it empty, but the time axis is then in frames and rates in s⁻¹ "
+    "are not available until a frame time is given."
+)
+_CONDITION_PLACEHOLDER = "Required: the name of the movie's condition"
 #: The outcome of every stage before a preview ran, or after its inputs were refused (#1947).
 NOT_RUN_YET = "not run yet"
 #: The names of the overlay views of the movie viewer, by the key of ``spot_views``.
@@ -274,6 +287,7 @@ class ExtractionSection:
         self._source_field.setAccessibleName("Registration file")
         movie_form.addRow("Map file", _with_button(self._source_field, "Choose…", self._choose_map))
         left_layout.addWidget(movie_box)
+        left_layout.addWidget(self._build_project_box())
 
         options_box = QtWidgets.QGroupBox("Options")
         options_form = QtWidgets.QFormLayout(options_box)
@@ -405,6 +419,33 @@ class ExtractionSection:
         self._source_combo.currentIndexChanged.connect(self._apertures.inputs_changed)
         self._show_stages(None)
 
+    def _build_project_box(self) -> Any:
+        """Build the **New project** group: the condition name and the frame time (#1951)."""
+        from pyqtgraph.Qt import QtWidgets
+
+        box = QtWidgets.QGroupBox("New project")
+        form = QtWidgets.QFormLayout(box)
+        self._condition_combo = QtWidgets.QComboBox()
+        self._condition_combo.setEditable(True)
+        self._condition_combo.setInsertPolicy(QtWidgets.QComboBox.InsertPolicy.NoInsert)
+        self._condition_combo.setAccessibleName("Condition name")
+        self._condition_combo.lineEdit().setPlaceholderText(_CONDITION_PLACEHOLDER)
+        form.addRow("Condition", self._condition_combo)
+        self._frame_time_field = QtWidgets.QLineEdit()
+        self._frame_time_field.setAccessibleName("Frame time (s)")
+        self._frame_time_field.setPlaceholderText("seconds per frame, or empty")
+        self._frame_time_field.textEdited.connect(self._frame_time_typed)
+        form.addRow("Frame time (s)", self._frame_time_field)
+        self._frame_time_origin = QtWidgets.QLabel()
+        self._frame_time_origin.setWordWrap(True)
+        self._frame_time_origin.setAccessibleName("Frame time origin")
+        form.addRow(self._frame_time_origin)
+        # The movie the Frame time field was filled for, and whether the user typed it.
+        self._frame_time_movie: str | None = None
+        self._frame_time_typed_by_user = False
+        self._show_frame_time(None, None)
+        return box
+
     # --- the state a test reads ---------------------------------------------------
 
     @property
@@ -469,6 +510,21 @@ class ExtractionSection:
     def result_label(self) -> Any:
         """The label with the summary of the last extraction."""
         return self._result_label
+
+    @property
+    def condition_combo(self) -> Any:
+        """The **Condition** name of the new project: an editable list of names (#1951)."""
+        return self._condition_combo
+
+    @property
+    def frame_time_field(self) -> Any:
+        """The **Frame time** of the new project, in seconds per frame (#1951)."""
+        return self._frame_time_field
+
+    @property
+    def frame_time_origin(self) -> Any:
+        """The line under **Frame time** that names where its value comes from (#1951)."""
+        return self._frame_time_origin
 
     @property
     def donor_side_label(self) -> Any:
@@ -545,8 +601,77 @@ class ExtractionSection:
             return  # the chooser holds another movie now; its own read follows
         if outcome.state is TaskState.DONE:
             self._summary_label.setText(movie_summary(outcome.value, self.given_frame_time()))
+            self._show_frame_time(outcome.value.frame_time, outcome.context)
         else:
             self._summary_label.setText(f"Cannot read this movie: {outcome.error}")
+            self._show_frame_time(None, outcome.context)
+
+    def set_condition(self, name: str) -> None:
+        """Type ``name`` as the **Condition** of the new project (#1951)."""
+        self._condition_combo.setEditText(name)
+
+    def set_frame_time(self, text: str) -> None:
+        """Type ``text`` as the **Frame time**, as the user does; not once the file gives one."""
+        if self._frame_time_field.isReadOnly():
+            return
+        self._frame_time_field.setText(text)
+        self._frame_time_typed(text)
+
+    def _show_frame_time(self, file_time: float | None, movie: str | None) -> None:
+        """Fill **Frame time** for ``movie``: the file's, else the Import dock's, else empty.
+
+        A frame time the file records is shown read-only, since extraction keeps it. One the
+        user typed for the same movie is kept when its summary is read again.
+        """
+        field = self._frame_time_field
+        if file_time is not None:
+            field.setText(f"{file_time:g}")
+            field.setReadOnly(True)
+            self._frame_time_origin.setText(_FRAME_TIME_FROM_FILE)
+            self._frame_time_movie = movie
+            return
+        field.setReadOnly(False)
+        typed = self._frame_time_movie == movie and self._frame_time_typed_by_user
+        if typed:
+            return
+        given = self.given_frame_time()
+        self._frame_time_movie = movie
+        self._frame_time_typed_by_user = False
+        field.setText("" if given is None else f"{given:g}")
+        self._frame_time_origin.setText(
+            _FRAME_TIME_NOT_GIVEN if given is None else _FRAME_TIME_FROM_DOCK
+        )
+
+    def _frame_time_typed(self, text: str) -> None:
+        self._frame_time_typed_by_user = True
+        self._frame_time_movie = self._movie_field.text().strip() or None
+        self._frame_time_origin.setText(
+            _FRAME_TIME_FROM_YOU if text.strip() else _FRAME_TIME_NOT_GIVEN
+        )
+
+    def _project_values(self) -> dict[str, Any] | None:
+        """Read the **New project** group into request fields, or say why not (#1951)."""
+        import math
+
+        name = self._condition_combo.currentText().strip()
+        if not name:
+            self._error_label.setText("Not extracted: name the condition under New project first")
+            return None
+        # A frame time typed in the Import dock counts before the movie's summary is read.
+        frame_time = None if self._frame_time_typed_by_user else self.given_frame_time()
+        text = self._frame_time_field.text().strip()
+        if text and not self._frame_time_field.isReadOnly():
+            try:
+                frame_time = float(text)
+            except ValueError:
+                frame_time = math.nan
+            if not (math.isfinite(frame_time) and frame_time > 0.0):
+                self._error_label.setText(
+                    f"Not extracted: the frame time must be a number of seconds above zero, "
+                    f"or empty, not {text!r}"
+                )
+                return None
+        return {"condition": name, "frame_time": frame_time}
 
     def set_registration(self, source: str, path: str | PathLike[str] | None = None) -> None:
         """Set the registration source (one of [`REGISTRATION_SOURCES`][]) and its file."""
@@ -729,23 +854,25 @@ class ExtractionSection:
         inputs = self._read_inputs()
         if inputs is None:
             return False
+        project = self._project_values()
+        if project is None:
+            return False
         request = ExtractRequest(
             movie=inputs.movie,
             output=str(output),
             **_source_kwargs(inputs),
             **inputs.profile.extraction_values(),
+            **project,
         )
         self._result = None
         self._open_button.setHidden(True)
         self._result_label.setText("")
         self._donor_side_label.setText("")
         self._status(f"Extracting {Path(inputs.movie).name}…")
+        from tether.services import run as run_service
+
         task = self._tasks.start(
-            _extract_task,
-            request,
-            self.given_frame_time(),
-            context=inputs,
-            on_finished=self._finish_extract,
+            run_service, request, context=inputs, on_finished=self._finish_extract
         )
         return task is not None
 
@@ -757,8 +884,7 @@ class ExtractionSection:
             self._result_label.setText(f"Extraction failed: {outcome.error}")
             self._status(f"Extraction failed: {outcome.error}")
             return
-        result: ExtractResult
-        result, frame_time_note = outcome.value
+        result: ExtractResult = outcome.value
         inputs: _Inputs = outcome.context
         self._result = result
         summary = result.summary
@@ -769,8 +895,9 @@ class ExtractionSection:
         )
         if summary.low_confidence_registration:
             text += " (over the gate: molecules tagged 'low-confidence-registration')"
-        if frame_time_note:
-            text += f". {frame_time_note}"
+        text += f". {project_note(summary)}"
+        if self._condition_combo.findText(summary.condition_name or "") < 0:
+            self._condition_combo.addItem(summary.condition_name or "")
         self._result_label.setText(text)
         map_file = Path(inputs.source_path).name if inputs.source == "map-file" else None
         note = preview_service.donor_side_note(
@@ -864,33 +991,23 @@ def _source_kwargs(inputs: _Inputs) -> dict[str, str | None]:
     }
 
 
-def _extract_task(request: Any, frame_time: float | None) -> tuple[ExtractResult, str]:
-    """Run the ``extract`` command; then record the frame time the user typed (#1944).
+def project_note(summary: ExtractionSummary) -> str:
+    """Return the sentence of the result line on the condition and the frame time (#1951).
 
-    The frame time goes in through the ``import`` command into the new project: the movie
-    is already in it, so the command appends nothing and gives the frame time to a movie
-    whose file records none, with origin ``user`` and not verified (#911). That reads the
-    movie once more to know it by its content. Return the result and a sentence on the
-    frame time, empty when none was typed.
+    The frame time is named with its origin; without one, the sentence says what is not
+    available until a frame time is given.
     """
-    from tether.services import ImportRequest, ServiceError
-    from tether.services import run as run_service
-
-    result = run_service(request)
-    if frame_time is None or result.summary is None:
-        return result, ""
-    try:
-        done = run_service(
-            ImportRequest(movies=(request.movie,), into=request.output, frame_time=frame_time)
+    if summary.frame_time_origin == "file":
+        time = f"frame time {summary.frame_time:g} s, from the file"
+    elif summary.frame_time_origin == "user":
+        time = f"frame time {summary.frame_time:g} s, from you, not verified"
+    else:
+        time = (
+            "frame time not given: the time axis is in frames and rates in s⁻¹ are not "
+            "available until one is given in the Import dock's Open project group"
         )
-    except ServiceError as exc:
-        return result, f"Frame time not recorded: {exc}"
-    if done.failed:
-        return result, f"Frame time not recorded: {done.failed[0].error}"
-    (movie,) = done.imported
-    if movie.frame_time is None or movie.note:
-        return result, f"Frame time not recorded: {movie.note}"
-    return result, f"Frame time {movie.frame_time.seconds:g} s: {movie.frame_time.state}"
+    name = summary.condition_name or summary.condition_id
+    return time[0].upper() + time[1:] if name is None else f"Condition {name}; {time}"
 
 
 def _describe_movie(movie: str) -> MovieDescription:

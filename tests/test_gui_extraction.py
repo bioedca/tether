@@ -531,6 +531,8 @@ def page(qtbot):
     )
     qtbot.addWidget(section.widget)
     section.messages, section.opened, section.panels = messages, opened, panels
+    # Extract… needs a condition name (#1951); the tests of its refusal clear it.
+    section.set_condition("WT")
     yield section
     section.close()
 
@@ -891,6 +893,126 @@ def _wait_summary(qtbot, section) -> str:
     return section.summary_label.text()
 
 
+# --- the New project group: the condition name and the frame time (#1951) ------------------
+
+
+@pytest.mark.gui
+@needs_qt
+def test_extract_needs_a_condition_name_and_starts_nothing_without_one(page, tmp_path) -> None:
+    page.set_movie(_write_movie(tmp_path / "movie.tif"))
+    page.set_condition("   ")
+    output = tmp_path / "unnamed.tether"
+    assert page.extract(output) is False
+    assert not page.busy and not output.exists()
+    assert page.error_label.text() == "Not extracted: name the condition under New project first"
+
+
+@pytest.mark.gui
+@needs_qt
+def test_the_named_condition_reaches_the_store_and_is_offered_again(page, qtbot, tmp_path) -> None:
+    page.set_movie(_write_movie(tmp_path / "movie.tif"))
+    page.set_condition("Tbox WT")
+    output = tmp_path / "named.tether"
+    assert page.extract(output) is True
+    _wait(qtbot, page)
+    keys, (condition_id,), report, _record = _stored(output)
+    assert keys[condition_id].construct_variant == "Tbox WT"
+    assert report.dangling == {}  # not "dangling", "(no condition row)"
+    assert "Condition Tbox WT; frame time not given" in page.result_label.text()
+    # The name is offered for the next extraction.
+    names = [page.condition_combo.itemText(i) for i in range(page.condition_combo.count())]
+    assert names == ["Tbox WT"]
+
+
+@pytest.mark.gui
+@needs_qt
+def test_a_typed_frame_time_is_stored_from_you_and_said_in_the_result(
+    page, qtbot, tmp_path
+) -> None:
+    page.set_movie(_write_movie(tmp_path / "movie.tif"))
+    _wait_summary(qtbot, page)
+    assert page.frame_time_field.text() == "" and not page.frame_time_field.isReadOnly()
+    assert page.frame_time_origin.text().startswith("Not given: you may leave it empty")
+    page.set_frame_time("0.05")
+    assert page.frame_time_origin.text() == "From you: recorded as not verified."
+    output = tmp_path / "typed.tether"
+    assert page.extract(output) is True
+    _wait(qtbot, page)
+    *_, record = _stored(output)
+    assert (record.frame_time, record.frame_time_origin, record.frame_time_verified) == (
+        0.05,
+        "user",
+        False,
+    )
+    assert "Condition WT; frame time 0.05 s, from you, not verified" in page.result_label.text()
+
+
+@pytest.mark.gui
+@needs_qt
+def test_an_empty_frame_time_is_allowed_and_the_result_says_what_is_missing(
+    page, qtbot, tmp_path
+) -> None:
+    page.set_movie(_write_movie(tmp_path / "movie.tif"))
+    _wait_summary(qtbot, page)
+    output = tmp_path / "untimed.tether"
+    assert page.extract(output) is True
+    _wait(qtbot, page)
+    *_, record = _stored(output)
+    assert record.frame_time_origin == "unknown"
+    assert (
+        "frame time not given: the time axis is in frames and rates in s⁻¹ are not available"
+        in page.result_label.text()
+    )
+
+
+@pytest.mark.gui
+@needs_qt
+def test_a_frame_time_from_the_file_is_shown_with_its_origin_and_kept(
+    page, qtbot, tmp_path
+) -> None:
+    page.set_movie(_write_timed_movie(tmp_path / "movie.tif", 0.1))
+    _wait_summary(qtbot, page)
+    assert page.frame_time_field.text() == "0.1" and page.frame_time_field.isReadOnly()
+    assert page.frame_time_origin.text() == "From the movie's file."
+    page.set_frame_time("0.05")  # a value from the file cannot be typed over
+    assert page.frame_time_field.text() == "0.1"
+    output = tmp_path / "file.tether"
+    assert page.extract(output) is True
+    _wait(qtbot, page)
+    *_, record = _stored(output)
+    assert (record.frame_time_origin, record.frame_time_verified) == ("file", True)
+    assert "frame time 0.1 s, from the file" in page.result_label.text()
+
+
+@pytest.mark.gui
+@needs_qt
+def test_a_frame_time_typed_in_the_import_dock_fills_the_field(page, qtbot, tmp_path) -> None:
+    movie = _write_movie(tmp_path / "movie.tif")
+    page.set_movie(movie, frame_time=0.02)
+    _wait_summary(qtbot, page)
+    assert page.frame_time_field.text() == "0.02"
+    assert page.frame_time_origin.text().startswith("From you, typed in the Import dock")
+    # A frame time the user typed stays when the same movie's summary is read again.
+    page.set_frame_time("0.03")
+    page.refresh_summary()
+    _wait_summary(qtbot, page)
+    assert page.frame_time_field.text() == "0.03"
+
+
+@pytest.mark.gui
+@needs_qt
+@pytest.mark.parametrize("text", ["abc", "0", "-1", "nan", "inf"])
+def test_a_frame_time_that_is_not_seconds_above_zero_is_refused(page, tmp_path, text) -> None:
+    page.set_movie(_write_movie(tmp_path / "movie.tif"))
+    page.set_frame_time(text)
+    output = tmp_path / "refused.tether"
+    assert page.extract(output) is False
+    assert not output.exists()
+    assert page.error_label.text().startswith(
+        "Not extracted: the frame time must be a number of seconds above zero, or empty"
+    )
+
+
 @pytest.mark.gui
 @needs_qt
 def test_a_chosen_movie_shows_its_summary_under_the_chooser(page, qtbot, tmp_path) -> None:
@@ -979,6 +1101,7 @@ def _input_writers(section) -> dict[str, list[str]]:
             "movie": section._movie_field.text(),
             "registration": str(section._source_combo.currentData()),
             "registration file": section._source_field.text(),
+            "frame time": section.frame_time_field.text(),
         }
 
     writers: dict[str, list[str]] = {}
@@ -1029,6 +1152,7 @@ def test_the_page_has_one_control_per_setting(page) -> None:
         "movie",
         "registration",
         "registration file",
+        "frame time",
     }
     assert set(writers) == expected
     shared = {key: names for key, names in writers.items() if len(names) != 1}
@@ -1098,6 +1222,7 @@ def test_preview_and_extract_stay_in_view_before_and_after_a_run(
             summary=_summary("swapped", output_path=tmp_path / "x.tether")
         ),
     )
+    page.set_condition("WT")
     assert page.extract(tmp_path / "x.tether") is True
     _wait(qtbot, page)
     assert not page._open_button.isHidden() and page.donor_side_label.text()
