@@ -47,7 +47,8 @@ min_collected = 13241
 # 81 since #186 added a Python-Markdown render test (test_docs_links.py).
 # 82 since #1545 added the built-site test of the source links (test_docs_source_links.py).
 # 83 since #1546 added the built-site test of the published-site guard (test_docs_site_brand.py).
-max_skipped = 83
+# 93 since #1949 added ten movie-viewer detail-level tests behind needs_gl (seven panel, three shell).
+max_skipped = 93
 
 [jobs."test (windows-latest)"]
 # 13241: the tests in this leg's report of CI run 49023342238, of main at d3ddd8d (#1902).
