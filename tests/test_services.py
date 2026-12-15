@@ -158,6 +158,7 @@ _SAMPLE_REQUIRED: dict[str, dict[str, Any]] = {
     "return-leg": {"project": "p.tether", "smd": "ret.hdf5"},
     "deeplasi-import": {"folder": "folder", "output": "out.tether"},
     "label reject": {"project": "p.tether", "molecule": "m1", "reason": "artifact"},
+    "mark-photobleach": {"project": "p.tether"},
     "package create": {"projects": ("p.tether",), "output": "pkg"},
     "package check": {"projects": ("p.tether",)},
     "package verify": {"package": "pkg"},
