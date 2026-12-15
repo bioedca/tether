@@ -10,7 +10,9 @@ the image. An image outside a scrolling page, like the Curate movie dock, keeps 
 
 The events are sent with ``QApplication.sendEvent``, the way ``pytest-qt`` tests send any
 input, and each test reads widget state; no test reads a pixel. An OpenGL canvas stands in for
-the napari viewer, so the tests that build one carry ``needs_gl``.
+the napari viewer. It is never shown, so it never asks for an OpenGL context, which the macOS
+offscreen platform cannot give (``needs_gl``); a wheel event reaches a hidden widget all the
+same, so these tests run on every operating system.
 """
 
 from __future__ import annotations
@@ -19,7 +21,7 @@ import pytest
 
 pytest.importorskip("numpy")
 
-from _gui_harness import needs_gl, needs_qt  # noqa: E402
+from _gui_harness import needs_qt  # noqa: E402
 
 pytestmark = [pytest.mark.gui, needs_qt]
 
@@ -260,14 +262,14 @@ def _canvas_class():
     return Canvas
 
 
-@needs_gl
 def test_the_movie_viewer_scrolls_the_page_and_zooms_on_ctrl_wheel(extraction, qtbot) -> None:
     from pyqtgraph.Qt import QtCore
 
     canvas = _canvas_class()()
+    canvas.setVisible(False)  # no OpenGL context is made for a canvas never shown
     # Where the page puts the napari viewer once a preview has spots to show.
     extraction._viewer_host.addWidget(canvas)
-    qtbot.waitUntil(canvas.isVisible)
+    assert canvas.isHidden()
     page_bar = _bar(_page_scroll(extraction.widget))
 
     _wheel(canvas)
@@ -295,7 +297,6 @@ def test_an_image_outside_a_scrolling_page_keeps_its_zoom(qtbot, guard) -> None:
     assert plot.getViewBox().viewRange() != before
 
 
-@needs_gl
 def test_a_canvas_outside_a_scrolling_page_keeps_its_zoom_like_the_curate_movie_dock(
     qtbot, guard
 ) -> None:
@@ -304,7 +305,9 @@ def test_a_canvas_outside_a_scrolling_page_keeps_its_zoom_like_the_curate_movie_
     dock = QtWidgets.QDockWidget("Movie")
     canvas = _canvas_class()()
     dock.setWidget(canvas)
+    canvas.setVisible(False)  # no OpenGL context is made for a canvas never shown
     _show_small(qtbot, dock)
+    assert canvas.isHidden()
 
     _wheel(canvas)
     assert len(canvas.wheels) == 1
