@@ -327,8 +327,7 @@ def test_a_located_sidecar_is_checked_without_starting_it(tmp_path) -> None:
     empty = tmp_path / "empty"
     empty.mkdir()
     assert check_sidecar(empty)[1] == (
-        f"The folder {empty} holds no Python. Choose the sidecar's folder, or the python "
-        "file in it."
+        f"The folder {empty} holds no Python. Choose the python file of the sidecar environment."
     )
     other = tmp_path / "notes.txt"
     other.write_text("x", encoding="utf-8")
@@ -720,9 +719,9 @@ def test_locate_refuses_a_path_with_the_reason_and_takes_a_valid_one(
 
     def pick(_parent, caption, _start, *_args, **_kwargs):
         chosen.append(caption)
-        return str(interpreter.parent.parent if os.name != "nt" else interpreter.parent), ""
+        return str(interpreter), ""
 
-    # The button opens a file dialog; a folder of an environment is taken as its Python.
+    # The button opens a file dialog, which returns the chosen python file.
     monkeypatch.setattr(QtWidgets.QFileDialog, "getOpenFileName", pick)
     dialog.locate_button.click()
     assert chosen == ["Locate the sidecar's Python"]

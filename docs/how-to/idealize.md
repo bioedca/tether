@@ -94,9 +94,9 @@ the light theme and white in the dark theme
 The dialog says that Tether cannot find the sidecar, and **Run** stays off. Then:
 
 1. Click **Locate…**.
-2. Choose the Python of the sidecar environment, or the environment's folder. After an install,
-   the folder is `envs/sidecar` in the install folder. Its Python is `python.exe` in that folder
-   on Windows and `bin/python` on Linux and macOS.
+2. Choose the Python file of the sidecar environment. After an install, the environment is the
+   `envs/sidecar` folder in the install folder. Its Python is `python.exe` in that folder on
+   Windows and `bin/python` on Linux and macOS.
 
 Tether checks the file before it uses it. A file that cannot be the sidecar's Python is
 refused, and the dialog says why. When the file passes, **Run** turns on. Tether stores the

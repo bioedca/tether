@@ -163,8 +163,8 @@ def check_sidecar(
         inner = env_interpreter(candidate, platform)
         if not inner.is_file():
             return None, (
-                f"The folder {candidate} holds no Python. Choose the sidecar's folder, or "
-                "the python file in it."
+                f"The folder {candidate} holds no Python. Choose the python file of the "
+                "sidecar environment."
             )
         candidate = inner
     if not candidate.exists():
@@ -612,7 +612,7 @@ class IdealizeProjectDialog:
         sidecar_layout.setContentsMargins(0, 0, 0, 0)
         self._locate = QtWidgets.QPushButton("Locate…")
         self._locate.setObjectName("idealize-project-locate")
-        self._locate.setToolTip("Choose the Python of the sidecar environment, or its folder.")
+        self._locate.setToolTip("Choose the python file of the sidecar environment.")
         self._locate.clicked.connect(self._choose_sidecar)
         self._guide = QtWidgets.QLabel(
             f'<a href="{docs_page_url(INSTALL_GUIDE)}">Install guide</a>'
