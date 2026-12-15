@@ -3,7 +3,7 @@ SPDX-FileCopyrightText: 2026 The Tether Authors <bioedca@u.northwestern.edu>
 SPDX-License-Identifier: GPL-3.0-or-later
 -->
 
-# 0170 — The required test legs run in three pytest-xdist workers, Linux once #2037 is fixed
+# 0170 — The required test legs run in three pytest-xdist workers, Linux and macOS once #2037 and #2007 are fixed
 
 - **Status:** accepted
 - **Date:** 2026-12-13
@@ -49,9 +49,11 @@ skip budget?
 ## Decision outcome
 
 Chosen: **A with E1.** The `test` job pip-installs `pytest-xdist==3.9.0` beside pytest, and the
-Windows and macOS pytest line ends, after the JUnit report, with
-`-n 3 --dist load --max-worker-restart 0`. The Linux line stays in one process until #2037 is
-fixed (below); everything it needs to move is already here, so moving it is that one line.
+pytest line that the Windows and macOS legs share ends, after the JUnit report, with the step
+variable `TEST_WORKER_OPTIONS`, which is `-n 3 --dist load --max-worker-restart 0` on Windows and
+empty elsewhere. The Linux leg stays in one process until #2037 is fixed, and the macOS leg
+until #2007 is fixed (below); everything each needs to move is already here, so moving each is
+one line.
 
 - **Version 3.9.0** (2026-12-08): the version the #1903 audit ran; its usage errors keep exit
   code 4 under workers.
@@ -82,18 +84,26 @@ fixed (below); everything it needs to move is already here, so moving it is that
   keeps its serial command with coverage until #2037 is fixed. The subprocess patch, the
   `coverage combine` step and the worker save hook stay: they are what a Linux worker run needs,
   and in one process they change nothing (the serial run at this tree kept 96.5 % and every floor).
-- **The contract.** `tests/test_marker_contract.py` pins the worker options as the last part of
-  the Windows and macOS command, and no worker options on the Linux command; anything after them
-  (`--collect-only`, `-k`, `|| true`), another distribution, a restart count, a dropped worker
-  option or workers on Linux fails the pin, as a changed marker expression does.
+- **macOS stays in one process for now (#2007).** After the Linux change the merge queue removed
+  the PR three times in a row for the macOS leg alone: each time a GUI test in
+  `tests/test_shell_idealize_project.py` waited 10 seconds for a fake fit to finish and timed out,
+  twice the test #2007 names. That made 3 failures in 4 macOS worker runs at that head, against 1
+  in 9 in the #1903 audit and none in the last 11 serial macOS runs. Merged that way it would fail
+  most queue runs of later pull requests, so the macOS leg keeps its serial command until #2007
+  is fixed.
+- **The contract.** `tests/test_marker_contract.py` pins the shared command, ending in
+  `$TEST_WORKER_OPTIONS`, and the variable: the worker options on Windows, empty elsewhere.
+  Anything after them (`--collect-only`, `-k`, `|| true`), another distribution, a restart
+  count, a dropped worker option, or workers on Linux or macOS fails the pin, as a changed marker
+  expression does.
 - **The sidecar job (#1909)** may use the same pin, `pytest-xdist==3.9.0`, pip-installed in that
   job only (it needs Python 3.10 or later and pytest 7 or later, which that job has). Whether the
   live fits run well in workers is #1909's measurement, not this record's.
 
 ### Consequences
 
-- Good: the Windows and macOS legs use the cores their runners have; the leg times are in PR
-  #2021. Linux keeps its time until #2037 is fixed.
+- Good: the Windows leg uses the cores its runner has; the leg times are in PR #2021. Linux and
+  macOS keep their times until #2037 and #2007 are fixed.
 - Good: no test, marker, floor, budget or required check changes; `faulthandler_timeout` still
   prints the stack of a hung test from inside its worker, and `timeout-minutes` still ends the
   job. A drill on a throwaway commit showed both (PR #2021).
@@ -121,7 +131,8 @@ fixed (below); everything it needs to move is already here, so moving it is that
   test tool and it changes the Linux command that `tests/test_coverage_floors.py` and
   `CONTRIBUTING.md` pin.
 - **A Linux leg that stays serial, for good.** Coverage would need no worker hook, but the leg
-  would keep its 30 to 48 minutes. It is serial only until #2037 is fixed (above).
+  would keep its 30 to 48 minutes. It is serial only until #2037 is fixed (above), and macOS only
+  until #2007 is fixed.
 - **E3. A CI-only start-up hook.** No `pyproject.toml` line, but more workflow code that nothing
   in the repository does yet, and a second copy of the coverage settings.
 

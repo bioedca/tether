@@ -568,12 +568,13 @@ def test_the_sidecar_tests_fail_rather_than_skip_where_the_job_requires_them() -
     assert output.count(message) >= counts["failed"], output
 
 
-#: The worker options that end the Windows and macOS command of the required matrix (#1904,
-#: ADR-0170): a stated number of pytest-xdist workers, the ``load`` distribution, and no restart of
-#: a crashed worker, so a worker that dies fails the leg. They change how the tests are scheduled
-#: and nothing about which tests run; ``--collect-only``, ``-k`` or anything else after them fails
-#: the pin. The Linux command has none until #2037 is fixed.
-_MATRIX_WORKERS = r" -n [1-9][0-9]* --dist load --max-worker-restart 0"
+#: The worker options of the required matrix (#1904, ADR-0170): a stated number of pytest-xdist
+#: workers, the ``load`` distribution, and no restart of a crashed worker, so a worker that dies
+#: fails the leg. They change how the tests are scheduled and nothing about which tests run. They
+#: reach the non-Linux command through the step's ``TEST_WORKER_OPTIONS``, set on Windows alone:
+#: Linux has none until #2037 is fixed, and macOS none until #2007 is fixed.
+_MATRIX_WORKERS = r"-n [1-9][0-9]* --dist load --max-worker-restart 0"
+_WORKERS_ON_WINDOWS = r"\$\{\{ runner\.os == 'Windows' && '(" + _MATRIX_WORKERS + r")' \|\| '' \}\}"
 
 
 def _assert_the_required_matrix(path: Path) -> None:
@@ -583,20 +584,21 @@ def _assert_the_required_matrix(path: Path) -> None:
     step = _the_pytest_step(path, "test")
     lines = _command_lines(step["run"])
     # The Linux leg alone runs the same command under `coverage run -m` (#724, ADR-0072), in one
-    # process until #2037 is fixed; the other legs end it with the worker options (ADR-0170).
+    # process until #2037 is fixed; the other legs end it with the worker options, which only the
+    # Windows leg sets until #2007 is fixed (ADR-0170).
     linux = r'xvfb-run -a coverage run -m pytest -v -m "([^"]+)"(' + _JUNIT_REPORT + ")"
     match = re.fullmatch(linux, lines[1]) if len(lines) > 1 else None
     assert match, f"the matrix step must keep its Linux/other two-line form: {lines}"
     expression, report = match.groups()
-    other = r'pytest -v -m "' + re.escape(expression) + '"' + re.escape(report)
-    off_linux = other + "(" + _MATRIX_WORKERS + ")"
-    workers = re.fullmatch(off_linux, lines[3]) if len(lines) > 3 else None
-    assert workers, f"the Windows and macOS command must end with the worker options: {lines}"
+    options = str((step.get("env") or {}).get("TEST_WORKER_OPTIONS"))
+    assert re.fullmatch(_WORKERS_ON_WINDOWS, options), (
+        f"TEST_WORKER_OPTIONS must give the worker options to the Windows leg alone: {options!r}"
+    )
     assert lines == [
         'if [ "${RUNNER_OS}" = "Linux" ]; then',
         f'xvfb-run -a coverage run -m pytest -v -m "{expression}"{report}',
         "else",
-        f'pytest -v -m "{expression}"{report}{workers.group(1)}',
+        f'pytest -v -m "{expression}"{report} $TEST_WORKER_OPTIONS',
         "fi",
     ], f"the matrix script must be exactly the two pytest commands and nothing else: {lines}"
     terms = expression.split(" and ")
@@ -619,7 +621,7 @@ def test_the_required_matrix_runs_every_test_but_the_tier_markers() -> None:
     """The one command that gates every merge, pinned (DCS-F2).
 
     On each platform the ``test`` job runs ``pytest -v -m "not A and not B ..."`` over the whole
-    tree -- no path argument, no option but a JUnit report and, off Linux, the worker options,
+    tree -- no path argument, no option but a JUnit report and, on Windows, the worker options,
     nothing after them -- and the markers it excludes are
     exactly the tiers another workflow selects with ``-m``. So a new exclusion (``and not gui``)
     or a typo (``not largge``, which excludes nothing) fails here, and so does a tier that the
@@ -628,7 +630,8 @@ def test_the_required_matrix_runs_every_test_but_the_tier_markers() -> None:
     _assert_the_required_matrix(CI_WORKFLOW)
 
 
-_WORKERS_IN_CI = " -n 3 --dist load --max-worker-restart 0"
+_WORKERS_IN_CI = " $TEST_WORKER_OPTIONS"
+_OPTIONS_IN_CI = "'-n 3 --dist load --max-worker-restart 0'"
 _REPORT_IN_CI = ' --junitxml="$RUNNER_TEMP/pytest-junit.xml"'
 
 
@@ -638,17 +641,23 @@ _REPORT_IN_CI = ' --junitxml="$RUNNER_TEMP/pytest-junit.xml"'
         # A worker run that only collects: every test "passes" and none runs.
         (_WORKERS_IN_CI, _WORKERS_IN_CI + " --collect-only", -1),
         (_REPORT_IN_CI, _REPORT_IN_CI + " --collect-only", 1),
-        (_REPORT_IN_CI + " -n 3", _REPORT_IN_CI + " --collect-only -n 3", -1),
+        (_OPTIONS_IN_CI, "'--collect-only -n 3 --dist load --max-worker-restart 0'", 1),
         (_WORKERS_IN_CI, _WORKERS_IN_CI + " -k not_slow", -1),
         (_WORKERS_IN_CI, _WORKERS_IN_CI + " || true", -1),
         # The worker options themselves.
-        (" -n 3 ", " -n 0 ", -1),
-        (" -n 3 ", " -n auto ", -1),
+        ("'-n 3 ", "'-n 0 ", -1),
+        ("'-n 3 ", "'-n auto ", -1),
         ("--dist load", "--dist loadfile", -1),
         ("--max-worker-restart 0", "--max-worker-restart 2", -1),
         (_WORKERS_IN_CI, "", 1),
+        (_OPTIONS_IN_CI, _OPTIONS_IN_CI + " -k not_slow", 1),
         # The Linux leg in workers before #2037 is fixed.
         (_REPORT_IN_CI, _REPORT_IN_CI + _WORKERS_IN_CI, 1),
+        (_REPORT_IN_CI, _REPORT_IN_CI + " -n 3 --dist load --max-worker-restart 0", 1),
+        # The macOS leg in workers before #2007 is fixed.
+        ("runner.os == 'Windows' && '-n", "runner.os != 'Linux' && '-n", 1),
+        ("runner.os == 'Windows' && '-n", "runner.os == 'macOS' && '-n", 1),
+        ("&& " + _OPTIONS_IN_CI + " || ''", "&& " + _OPTIONS_IN_CI + " || " + _OPTIONS_IN_CI, 1),
         # The marker expression: a tier dropped, a test excluded, a typo.
         (" and not reference_download", "", -1),
         ('-m "not large and', '-m "not gui and not large and', -1),
