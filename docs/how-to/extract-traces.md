@@ -305,17 +305,22 @@ After **Extract…**, the donor-side check can end without a decision:
 
 The note on the page then adds the next check, with a link to this section:
 
-`Next check: open the new project in Curate and look at a few molecules that bleach. See which
-channel falls first. When the acceptor bleaches first, the acceptor trace falls and the donor
-trace rises. When the donor bleaches first, both traces fall together.`
+`Next check: open the new project in Curate. Look at a few molecules whose two traces both
+end at background. See which channel falls first. When the acceptor bleaches first, the
+acceptor trace falls and stays at background, and the donor trace rises before it falls too.
+When the donor bleaches first, both traces fall together.`
 
 1. Click **Open the new project**, and go to **Curate**.
-2. Find a molecule whose signal steps down partway through the movie.
-3. Look at the step. One trace can fall while the other trace rises at the same frame. Then
-   the trace that falls is the acceptor. If that trace is the one marked donor, the halves
-   are swapped. Extract again with the other half as the donor.
-4. If both traces fall together, the donor bleached first. That molecule cannot tell the
-   halves apart. Look at another one.
+2. Find a molecule whose two traces both end at background. One trace falls first, and the
+   other trace falls later.
+3. Look at the first step. One trace falls to background and stays there. The other trace
+   rises at the same frame, and falls to background later. Then the trace that fell first is
+   the acceptor. If that trace is the one marked donor, the halves are swapped. Extract again
+   with the other half as the donor.
+4. Some molecules cannot tell the halves apart. Look at another one when:
+    - Both traces fall together. The donor bleached first.
+    - A trace falls but does not stay at background. That can be a change of FRET state.
+    - The other trace never reaches background. That can be a change of FRET state too.
 
 This is the trace check of [step 5](#5-check-that-it-worked). A conclusive result does not add
 the next check.

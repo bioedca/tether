@@ -177,10 +177,13 @@ HALVES_NOTE = "These numbers describe the two halves. They do not say which half
 #: The verdicts of the donor-side check that decide nothing, as the core names them.
 INCONCLUSIVE_VERDICTS = ("insufficient", "mixed", "not-run")
 #: What to look at in Curate when the donor-side check cannot decide.
+#: Only a whole bleach sequence settles it: a FRET change can also move the two traces
+#: apart, but it is not followed by both traces at background (side_check's rule).
 NEXT_CHECK_TEXT = (
-    "Next check: open the new project in Curate and look at a few molecules that bleach. "
-    "See which channel falls first. When the acceptor bleaches first, the acceptor trace "
-    "falls and the donor trace rises. When the donor bleaches first, both traces fall together."
+    "Next check: open the new project in Curate. Look at a few molecules whose two traces "
+    "both end at background. See which channel falls first. When the acceptor bleaches "
+    "first, the acceptor trace falls and stays at background, and the donor trace rises "
+    "before it falls too. When the donor bleaches first, both traces fall together."
 )
 #: The guide, and its section, that the next check links to.
 DONOR_SIDE_GUIDE = "docs/how-to/extract-traces.md"
