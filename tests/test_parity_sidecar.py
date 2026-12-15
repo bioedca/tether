@@ -30,6 +30,7 @@ from __future__ import annotations
 import json
 import shutil
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -204,8 +205,19 @@ def test_281mol_ebfret_cross_seed_matches_within_frozen_tolerance(tmp_path, caps
 
     smd = tmp_path / "smd_281mol.hdf5"
     shutil.copyfile(FIXTURES / "large" / "smd_281mol.hdf5", smd)
-    a = run_ebhmm(smd, nstates=4, timeout=1800.0, seed=EBFRET_SEEDS[0])
-    b = run_ebhmm(smd, nstates=4, timeout=1800.0, seed=EBFRET_SEEDS[1])
+    # The two fits run at once, one sidecar process each, so the test takes one fit's time
+    # (#1909). Each has its own seed and its own model file, so neither depends on the other.
+    with ThreadPoolExecutor(max_workers=len(EBFRET_SEEDS)) as pool:
+        a, b = pool.map(
+            lambda seed: run_ebhmm(
+                smd,
+                nstates=4,
+                timeout=1800.0,
+                seed=seed,
+                model_out=tmp_path / f"model_seed{seed}.hdf5",
+            ),
+            EBFRET_SEEDS,
+        )
     _assert_fitted(a, nstates=4, model_type=_EBHMM_TYPE)
     _assert_fitted(b, nstates=4, model_type=_EBHMM_TYPE)
 
