@@ -232,6 +232,12 @@ jobs:
         run: |
           python scripts/setup_sidecar.py \
             --python "$(python -c 'import sys; print(sys.executable)')" --with-pytest
+      # pytest-xdist runs the live suite in worker processes (#1909). ADR-0170 lets this job use the
+      # pin of the test job, pip-installed here only: never in sidecar/conda-lock.yml or
+      # sidecar/environment.yml, which stay the isolated tMAVEN stack.
+      - name: Install pytest-xdist for the parity workers
+        if: steps.relevance.outputs.run == 'true'
+        run: python -m pip install "pytest-xdist==3.9.0"
       - name: Assert idealization parity against the frozen tolerance
         id: parity
         if: steps.relevance.outputs.run == 'true'
@@ -245,6 +251,14 @@ jobs:
           # TETHER_SIDECAR_PYTHON would report this required check green with zero fits
           # (tests/_sidecar_gate.py, #750).
           TETHER_REQUIRE_SIDECAR: "1"
+          # One thread for each numeric library in each worker and in the fits it starts (#1909):
+          # three workers on the runner's four cores never oversubscribe them, and a fit
+          # computes the same way whichever worker runs it. The PR measured every compared value
+          # of a serial run and of three worker runs of one commit.
+          OMP_NUM_THREADS: "1"
+          OPENBLAS_NUM_THREADS: "1"
+          MKL_NUM_THREADS: "1"
+          NUMBA_NUM_THREADS: "1"
         run: |
           export TETHER_SIDECAR_PYTHON="$(python -c 'import sys; print(sys.executable)')"
           # Scope collection to the sidecar test modules only. The isolated sidecar
@@ -260,8 +274,12 @@ jobs:
           # escape this job. `-m sidecar` still filters within the collected files.
           # That file also pins these two command lines exactly (#750): no narrowing
           # option, nothing after the pytest line that could replace its exit status. The
-          # one option it accepts is this JUnit report, which feeds the skip budget below (#726).
-          pytest -m sidecar tests/test_*sidecar*.py -q --junitxml="$RUNNER_TEMP/pytest-junit.xml"
+          # options it accepts are this JUnit report, which feeds the skip budget below (#726), and
+          # the worker options after it (#1909, ADR-0170): three pytest-xdist workers, each test to
+          # the next free one, and a worker that dies fails the job, with no test run again. Two
+          # tests are most of the time (the 281-mol ebFRET cross-seed fit and the ebFRET-session
+          # report), so three workers bring the suite near the longest of them.
+          pytest -m sidecar tests/test_*sidecar*.py -q --junitxml="$RUNNER_TEMP/pytest-junit.xml" -n 3 --dist load --max-worker-restart 0
       # Without TETHER_REQUIRE_SIDECAR above, every live sidecar test would skip when
       # TETHER_SIDECAR_PYTHON is unset, and pytest would exit 0 with no fit run (#750). This
       # step is a second guard: it fails the job when a test skips that
