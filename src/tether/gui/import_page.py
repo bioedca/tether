@@ -604,6 +604,9 @@ class ImportPage:
         current = None
         for description, frame in found:
             self._frames[description.path] = frame
+            # A file read again may be another movie: a frame time typed for the old one
+            # must not go with it into a project.
+            self._typed.pop(description.path, None)
             current = self._place(description)
         # A file read again may have changed: the view starts again at its first frame.
         self._frame_path = None
@@ -893,7 +896,9 @@ class ImportPage:
         """**Auto contrast**: map the frame's 0.5th to 99.5th percentile to black and white."""
         if self._view is None:
             return
-        self.set_levels(*_auto_levels(self._view.frame))
+        levels = _auto_levels(self._view.frame)
+        self._fit_level_fields(levels)  # this frame's range may need other decimals
+        self.set_levels(*levels)
 
     def set_levels(self, black: float, white: float) -> None:
         """Show ``black`` and below as black and ``white`` and above as white.
@@ -952,18 +957,19 @@ class ImportPage:
         entry = self._current()
         if entry is None or self._loading:
             return
-        self._other_frame = None
+        frame = None
         if index > 0:
             try:
-                self._other_frame = _read_frame(entry.donor.path, index)
+                frame = _read_frame(entry.donor.path, index)
             # A file that left the disk, a reader that refuses it, or a runner that stops.
+            # The frame on show stays, with the slider back on it.
             except (OSError, ValueError, IndexError, RuntimeError) as exc:
                 self._say(f"Frame {index + 1} not shown: {exc}")
                 self._frame_slider.blockSignals(True)
                 self._frame_slider.setValue(self._frame_index)
                 self._frame_slider.blockSignals(False)
                 return
-        self._frame_index = index
+        self._other_frame, self._frame_index = frame, index
         self._frame_label.setText(f"Frame {index + 1} of {entry.donor.shape[0]}")
         self._draft_changed()
 

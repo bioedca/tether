@@ -957,3 +957,60 @@ def test_the_contrast_fields_keep_the_levels_of_a_floating_point_movie(
     black.setValue(0.002)
     white.setValue(0.008)
     assert page.levels == pytest.approx((0.002, 0.008))
+
+
+@needs_qt
+def test_a_movie_added_again_loses_the_frame_time_typed_for_the_old_file(
+    page, qtbot, tmp_path
+) -> None:
+    movie = _write_movie(tmp_path / "a.tif")
+    _add(page, qtbot, movie)
+    _type_frame_time(page, "0.05")
+    _write_movie(movie, seed=2)  # another movie under the same name
+    _add(page, qtbot, movie)
+    assert {s: (v, o) for s, v, o in page.details}["Frame time (s)"] == ("", "unknown")
+    page.set_layout(mi.LayoutChoice())
+    assert page.apply() and page.use_in_extraction()
+    assert page.used[-1][2] is None
+
+
+@needs_qt
+def test_a_frame_that_cannot_be_read_leaves_the_frame_on_show(
+    page, qtbot, tmp_path, monkeypatch
+) -> None:
+    from tether.gui import import_page as ip
+
+    movie = _write_movie(tmp_path / "a.tif")
+    data = tifffile.imread(movie)
+    _add(page, qtbot, movie)
+    page.set_frame(2)
+    assert np.array_equal(page.view.frame, data[2])
+
+    def refuse(_path, _index):
+        raise OSError("the disk went away")
+
+    monkeypatch.setattr(ip, "_read_frame", refuse)
+    page.set_frame(4)
+    assert "Frame 5 not shown: the disk went away" in page.message
+    assert page.frame_slider.value() == 2
+    page.set_layout(mi.LayoutChoice(kind="top-bottom", donor="top"))  # a redraw
+    assert np.array_equal(page.view.frame, data[2])
+
+
+@needs_qt
+def test_auto_contrast_gives_the_fields_the_decimals_of_the_frame_on_show(
+    page, qtbot, tmp_path
+) -> None:
+    movie = tmp_path / "float.tif"
+    data = np.zeros((_FRAMES, _H, _W), dtype="float32")
+    rng = np.random.default_rng(4)
+    data[0] = rng.uniform(0.0, 1000.0, size=(_H, _W))
+    data[3] = rng.uniform(0.0, 0.01, size=(_H, _W))
+    tifffile.imwrite(movie, data, photometric="minisblack")
+    _add(page, qtbot, movie)
+    page.set_frame(3)
+    page.auto_contrast()
+    black, white = page._level_fields
+    low, high = page.levels
+    assert 0.0 < low < high < 0.01
+    assert (black.value(), white.value()) == pytest.approx((low, high), abs=(high - low) * 1e-3)
