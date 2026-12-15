@@ -246,10 +246,12 @@ def _widget_classes() -> dict[str, type]:
                         item.setText(text)
                         item.setToolTip(text)
                 cancel, go = self._buttons[row]
-                cancel.setVisible(job.cancel_action is not None)
+                cancel.setVisible(job.cancellable)
                 cancel.setEnabled(job.can_cancel)
                 cancel.setText(
-                    "Cancelling…" if job.running and job.task.cancel_requested else "Cancel"
+                    "Cancelling…"
+                    if job.running and job.task is not None and job.task.cancel_requested
+                    else "Cancel"
                 )
                 go.setVisible(job.result_target is not None)
             if self._log.running and self.isVisible():

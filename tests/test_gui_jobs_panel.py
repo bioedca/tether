@@ -68,6 +68,10 @@ def test_a_job_keeps_its_name_its_count_its_time_and_its_end() -> None:
     assert elapsed_text(job.elapsed(log.now())) == "0:07"  # the time stops at the end
     assert job.result_line == "Idealizing project: finished"
     assert log.unseen == 1 and job.announced
+    # The ended job lets its task go, so it holds no result (a preview's frames, #1415),
+    # and still shows the last count.
+    assert job.task is None and job.cancel_action is None
+    assert job.progress_text() == "12 of 32"
     log.mark_seen()
     assert log.unseen == 0 and seen[-1] is None
     runner.shutdown()

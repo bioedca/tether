@@ -424,13 +424,15 @@ class Job:
         The job's place in the session, from 1.
     name : str
         What the job is, as the busy indicator names it.
-    task : BackgroundTask
-        The task the job reads its state and its progress from.
+    task : BackgroundTask or None
+        The task the job reads its progress from while it runs. The log lets it go when the
+        job ends, keeping only the last progress text, so a finished job never holds the
+        task's result, such as a preview's movie frames (#1415).
     started : float
         The time it started, in seconds of the log's clock.
     cancel_action : callable or None
         What **Cancel** calls, the window's own cancel of the task; ``None`` for a task
-        that cannot be cancelled.
+        that cannot be cancelled, and once the job has ended.
     go_to : object
         What **Go to result** opens once the job is done: a section id, or a callable that
         opens a file. ``None`` offers no **Go to result**.
@@ -446,11 +448,15 @@ class Job:
     announced : bool
         Whether the job ended with an outcome the window applied, as against a task the
         window forgot. Only such an end raises the mark of the **Jobs** indicator.
+    final_progress : str
+        The progress text the job showed when it ended.
+    cancellable : bool
+        Whether the job started with a **Cancel**; it keeps that after the job ends.
     """
 
     number: int
     name: str
-    task: BackgroundTask
+    task: BackgroundTask | None
     started: float
     cancel_action: Callable[[], object] | None = field(default=None, repr=False)
     go_to: Any = field(default=None, repr=False)
@@ -459,6 +465,12 @@ class Job:
     result_line: str = ""
     posted: bool = False
     announced: bool = False
+    final_progress: str = field(default="", repr=False)
+    cancellable: bool = field(init=False, default=False)
+
+    def __post_init__(self) -> None:
+        """Note whether the job starts with a **Cancel**."""
+        self.cancellable = self.cancel_action is not None
 
     @property
     def running(self) -> bool:
@@ -471,7 +483,12 @@ class Job:
         return max(0.0, end - self.started)
 
     def progress_text(self) -> str:
-        """How far the job is: ``12 of 32``, ``40 %``, or ``""`` when the task reports none."""
+        """How far the job is: ``12 of 32``, ``40 %``, or ``""`` when the task reports none.
+
+        A job that has ended gives the last value it showed.
+        """
+        if self.task is None:
+            return self.final_progress
         count = self.task.progress_count
         if count is not None:
             done, total = count
@@ -482,7 +499,12 @@ class Job:
     @property
     def can_cancel(self) -> bool:
         """Whether **Cancel** can act: the job runs, is cancellable, and was not cancelled."""
-        return self.running and self.cancel_action is not None and not self.task.cancel_requested
+        return (
+            self.running
+            and self.task is not None
+            and self.cancel_action is not None
+            and not self.task.cancel_requested
+        )
 
     def cancel(self) -> bool:
         """Call the window's cancel of the task; return whether a cancel was asked for.
@@ -629,12 +651,16 @@ class JobLog:
         """End ``job`` whose task the window forgot: cancelled, or stopped with no result."""
         if not job.running:
             return
-        cancelled = job.task.cancel_requested
+        cancelled = job.task is not None and job.task.cancel_requested
         self._close(job, TaskState.CANCELLED if cancelled else TaskState.INTERRUPTED, None)
 
     def _close(self, job: Job, state: TaskState, error: BaseException | None) -> None:
         job.ended = self._clock()
         job.state = state
+        # Keep what the panel shows and let the task go: its future holds the result.
+        job.final_progress = job.progress_text()
+        job.task = None
+        job.cancel_action = None
         if not job.posted:
             words = _END_WORDS.get(state, state.value)
             job.result_line = (
