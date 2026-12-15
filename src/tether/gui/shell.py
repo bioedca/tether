@@ -1139,16 +1139,22 @@ class TetherShell:
         self._movie_switcher.setAccessibleName("Movie")
         self._movie_switcher.setEnabled(False)
         self._movie_switcher.currentIndexChanged.connect(self._on_movie_switched)
-        self._molecule_list = QtWidgets.QListWidget()
-        self._molecule_list.currentRowChanged.connect(self._on_list_row_changed)
-        # Each row's curation state, the progress counts and the filter (#630).
+        # Each row's curation state, the progress counts and the filter (#630), in a table
+        # whose columns the user picks and sorts without changing the stored order (#1928).
         from tether.gui.molecule_list import MoleculeListView
 
         self._molecule_view = MoleculeListView(
-            self._molecule_list,
             movie_name=self._movie_name,
             on_filter_changed=self._on_molecule_filter_changed,
+            on_order_changed=self._on_molecule_order_changed,
+            on_go_to=self.go_to_molecule,
+            stored_columns=(
+                None if preferences_file is None else preferences.molecule_columns(preferences_file)
+            ),
+            on_columns_changed=self._remember_molecule_columns,
         )
+        self._molecule_list = self._molecule_view.table
+        self._molecule_list.currentRowChanged.connect(self._on_list_row_changed)
         # The ranker's pre-sort (#639): "File order" shows the rows in extraction order for
         # this pass, and keeps the scores. It is off, and disabled, until the scores arrive.
         self._file_order_box = QtWidgets.QCheckBox("File order")
@@ -1315,6 +1321,13 @@ class TetherShell:
             self._file_order_box, "traces", rule=self._file_order_unavailable
         )
         vbox.addWidget(self._exclude_rejected_box)
+        vbox.addWidget(self._molecule_view.toolbar)
+        self.require(self._molecule_view.go_to_field, "traces")
+        # On only while a column sorts the table; its gate says why it is off (#1928).
+        self._ranker_order_gate = self.require(
+            self._molecule_view.ranker_order_button, "traces", rule=self._ranker_order_unavailable
+        )
+        vbox.addWidget(self._molecule_view.order_bar)
         vbox.addWidget(self._molecule_list, stretch=1)
         vbox.addWidget(category_title)
         vbox.addWidget(self._categories_button)
@@ -2685,8 +2698,12 @@ class TetherShell:
         return self._act_idealize_project
 
     @property
-    def molecule_list(self) -> QtWidgets.QListWidget:
-        """The browser-panel ``QListWidget`` whose current row is the selected molecule."""
+    def molecule_list(self) -> Any:
+        """The browser-panel molecule table whose current row is the selected molecule.
+
+        A [`MoleculeTable`][tether.gui.molecule_list.MoleculeTable] (#1928): its
+        ``currentRow`` is a list row, whatever order a column sort shows.
+        """
         return self._molecule_list
 
     @property
@@ -2932,8 +2949,11 @@ class TetherShell:
             for i, trace in enumerate(self._traces)
         ]
         self._molecule_view.set_filter(FILTER_ALL)
+        self._molecule_view.set_stored_order_name("file order")
         self._molecule_view.populate(
-            [self._row_name(i, trace) for i, trace in enumerate(self._traces)], matched
+            [self._row_name(i, trace) for i, trace in enumerate(self._traces)],
+            matched,
+            traces=self._traces,
         )
         self._molecule_view.sync_header(-1)
         self._sync_tag_completions()
@@ -3186,10 +3206,13 @@ class TetherShell:
         scores = {} if self._presort_fit is None else self._presort_fit.score_by_row
         self._store_rows = list(order)
         self._traces = [by_store[row][0] for row in order]
+        ranked = self._presort_fit is not None and not self._file_order_box.isChecked()
+        view.set_stored_order_name("ranker order" if ranked else "file order")
         view.populate(
             [self._row_name(row, by_store[row][0]) for row in order],
             [by_store[row][1] for row in order],
             [scores.get(row) for row in order],
+            traces=self._traces,
         )
         self._show_recommended()
         self._wire_roundtrip()
@@ -4031,6 +4054,46 @@ class TetherShell:
             self._status(f"{self.status_message} (from the top of the list)")
         return row
 
+    # --- the molecule table: its order, Go to molecule, its columns (#1928) -------------
+
+    def _ranker_order_unavailable(self) -> str | None:
+        """Why **Ranker order** is off: no column sorts the table, so it shows that order."""
+        if self._molecule_view.sort_key is not None:
+            return None
+        return "Not available: the list already shows its stored order (no column sorts it)."
+
+    def _on_molecule_order_changed(self) -> None:
+        """After a column sort or **Ranker order**: say which order Next and Previous follow."""
+        self._ranker_order_gate.recheck()
+        view = self._molecule_view
+        self._status(f"Molecule list {view.order_text()}; Next and Previous follow this order")
+
+    def go_to_molecule(self, text: str) -> int | None:
+        """Select the molecule that **Go to molecule** names: a number or a name (#1928).
+
+        Returns its list row. A molecule the filter hides is shown by showing all molecules
+        first, as a selection from outside the list is. The status says when none matches.
+        """
+        from tether.gui.messages import Level
+
+        text = text.strip()
+        if not self._traces:
+            self._status("Go to molecule: no molecules are listed", Level.WARNING)
+            return None
+        row = self._molecule_view.find_row(text)
+        if row is None:
+            self._status(f"Go to molecule: no molecule is named {text!r}", Level.WARNING)
+            return None
+        self._select_shown(row)
+        self._molecule_list.setFocus()
+        return row
+
+    def _remember_molecule_columns(self, shown: tuple[str, ...], widths: dict[str, int]) -> None:
+        """Keep the molecule table's shown columns and widths for the next launch."""
+        self._remember(
+            lambda: preferences.record_molecule_columns(shown, widths, self._preferences_file)
+        )
+
     # --- "find traces like these" (#641) -----------------------------------------------
 
     @property
@@ -4386,7 +4449,9 @@ class TetherShell:
             self._show_tags()
             # Navigation (via the ←/→/↑/↓ keys or a click) shows which molecule is
             # active — so the live smoke sees NEXT/PREV firing, not just accept.
-            self._status(f"Molecule {self._row_name(row, trace)} ({row + 1}/{len(self._traces)})")
+            # In a column sort the place is the row's place in the table, and the order is
+            # named (#1928).
+            self._status(self._molecule_view.position_text(row, self._row_name(row, trace)))
             # Refresh the overlap view last, so a seam failure surfaces (overwriting
             # the navigation status) rather than being clobbered by it; a successful
             # refresh sets no status, leaving the molecule message in place.
@@ -9896,6 +9961,8 @@ class TetherShell:
                 continue
             window = _relative_window(mine.frame_range[0], listed.n_frames, mine.window)
             self._traces[i] = replace(listed, analysis_window=window)
+            # The table's window values follow the new window (#1928).
+            self._molecule_view.set_trace(i, self._traces[i])
             if i == current and self._trace_dock.trace is not None:
                 self._trace_dock.set_analysis_window(window)
         return by_row
