@@ -3530,6 +3530,8 @@ class TetherShell:
             self.refresh_readiness()
             return False
         self.refresh_readiness()
+        # A drawn Analyze layer follows the new rule (its population and its words).
+        self._queue_analysis_refresh()
         rule = {
             "leave_out": f"; {finish.n_undecided} undecided left out of idealization and plots",
             "keep": f"; {finish.n_undecided} undecided kept in idealization and plots",
@@ -3569,6 +3571,7 @@ class TetherShell:
             self._status(f"{feature} failed: {exc}", Level.ERROR)
             return False
         self.refresh_readiness()
+        self._queue_analysis_refresh()
         self._status(f"Curation of {name} is open again")
         return True
 

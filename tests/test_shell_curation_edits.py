@@ -737,6 +737,21 @@ def test_a_later_decision_and_reopen_return_the_movie_to_curation(
     assert shell.readiness.stage("curation").state.value != "ready"
 
 
+def test_finish_and_reopen_draw_the_analyze_layers_again(shell, tmp_path, monkeypatch) -> None:
+    # A drawn layer follows the new rule at once: its population and its words (#1927).
+    _loaded(shell, tmp_path)
+    queued = []
+    monkeypatch.setattr(shell, "_queue_analysis_refresh", lambda: queued.append(True))
+    monkeypatch.setattr(shell, "ask_undecided", lambda name, n: "leave_out")
+    assert shell.finish_curation()
+    assert len(queued) == 1
+    assert shell.reopen_curation()
+    assert len(queued) == 2
+    # A refused reopen writes nothing and draws nothing again.
+    assert not shell.reopen_curation()
+    assert len(queued) == 2
+
+
 def test_finish_curation_with_no_movie_open_is_refused(shell) -> None:
     assert not shell.finish_curation()
     assert shell.status_message == "Finish curation unavailable: no movie is open"
