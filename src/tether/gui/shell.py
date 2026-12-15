@@ -9158,7 +9158,13 @@ class TetherShell:
             return False
         try:
             self._guard_session_write(project, nonce)
-            self._write_undo_state(project, entry, state, verb.lower())
+            self._write_undo_state(
+                project,
+                entry,
+                state,
+                verb.lower(),
+                write_guard=lambda: self._guard_session_write(project, nonce),
+            )
         except Exception as exc:  # noqa: BLE001 - keep the GUI alive and surface the failure
             # The store refused this step, so it stays refused: drop it, so the steps
             # before it can still be taken. A lost lock has emptied both lists already,
@@ -9202,13 +9208,20 @@ class TetherShell:
         return _window_state(stored_rows(project.path, (key,)), entry.row)
 
     def _write_undo_state(
-        self, project: Project, entry: UndoEntry, state: Any, reason: str
+        self,
+        project: Project,
+        entry: UndoEntry,
+        state: Any,
+        reason: str,
+        write_guard: Callable[[], None] | None = None,
     ) -> None:
         """Write ``state`` back for ``entry``'s molecule by the action's own setters.
 
         Each write appends to its log: ``/labels`` (and ``/labels/reject_log``) for an
         accept or reject, ``/settings/molecule_audit`` for a category or a window, whose
-        ``reason`` column then reads ``undo`` or ``redo``.
+        ``reason`` column then reads ``undo`` or ``redo``. ``write_guard``, when given, runs
+        before each molecule's window write of a photobleach mark, so a lock lost part way
+        stops the writes.
         """
         key = entry.molecule_key
         labeler = self._labeler_kwargs()
@@ -9242,6 +9255,8 @@ class TetherShell:
         elif entry.kind == WINDOW_BULK:
             # One step for every window of a photobleach mark (#1959), each by new rows.
             for each, window in state:
+                if write_guard is not None:
+                    write_guard()
                 if window.whole:
                     project.reset_analysis_window(each, reason=reason, **labeler)
                 else:

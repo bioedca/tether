@@ -223,6 +223,17 @@ def run(request: MarkPhotobleachRequest) -> MarkPhotobleachResult:
     except (LockError, OSError) as exc:
         raise CommandFailed(f"cannot take the lock of {request.project}: {exc}") from exc
     try:
-        return mark_photobleach_held(project, movie=request.movie, by=request.by)
+        # Bind every write to the lock this command took: another writer can steal the
+        # lock, edit a window and release it while the detector runs, and a write that
+        # only checks for a foreign lock would then put the old plan over that edit.
+        try:
+            nonce = project._assert_held_lock()
+        except (LockError, OSError) as exc:
+            raise CommandFailed(f"lost the lock of {request.project}: {exc}") from exc
+
+        def guard() -> None:
+            project._assert_held_lock(expected_nonce=nonce)
+
+        return mark_photobleach_held(project, movie=request.movie, by=request.by, write_guard=guard)
     finally:
         project.release_lock()

@@ -806,3 +806,57 @@ def test_mark_photobleach_refuses_before_any_write_and_names_what_a_failed_write
 
     with pytest.raises(CommandFailed, match="cannot read plain.tether"):
         mark_photobleach_held(_Handle())
+
+
+def test_mark_photobleach_from_the_command_line_stops_when_its_lock_is_lost(
+    tmp_path, monkeypatch
+) -> None:
+    # Another writer steals the lock, edits and lets go while the detector runs: the
+    # lock file is then absent, and the command must not write its old plan over it.
+    from tether.project.lock import lock_path
+    from tether.services import curation
+    from tether.services.bleach_windows import (
+        MarkPhotobleachIncomplete,
+        MarkPhotobleachRequest,
+        run,
+    )
+
+    project, keys = _bleach_store(tmp_path, "stolen")
+    before = [_window(project, key) for key in keys]
+    detect = curation.summed_bleach_frame
+
+    def _detect_then_lose_the_lock(path, stored):
+        lock_path(path).unlink(missing_ok=True)
+        return detect(path, stored)
+
+    monkeypatch.setattr(curation, "summed_bleach_frame", _detect_then_lose_the_lock)
+    with pytest.raises(MarkPhotobleachIncomplete, match="after 0 of 2") as failed:
+        run(MarkPhotobleachRequest(project=str(project.path)))
+    assert failed.value.written == ()
+    assert [_window(project, key) for key in keys] == before
+
+
+def test_undo_of_a_photobleach_mark_checks_the_lock_before_each_molecule(
+    shell, qtbot, tmp_path, monkeypatch
+) -> None:
+    project, keys = _bleach_store(tmp_path, "undo-lock")
+    assert shell.load_project(project.path) is not None
+    shell.molecule_list.setCurrentRow(0)
+    shell.mark_photobleach_action.trigger()
+    marked = [_window(project, key) for key in keys]
+    assert marked[0][1] < N_FRAMES and marked[3][1] < N_FRAMES
+
+    calls = []
+    guard = shell._guard_session_write
+
+    def _lose_the_lock_at_the_second_molecule(handle, nonce):
+        calls.append(nonce)
+        if len(calls) == 3:  # the check before the step, then one per molecule
+            raise RuntimeError("the session lock was lost")
+        guard(handle, nonce)
+
+    monkeypatch.setattr(shell, "_guard_session_write", _lose_the_lock_at_the_second_molecule)
+    assert not shell.undo()
+    assert len(calls) == 3
+    assert _window(project, keys[0]) == (0, N_FRAMES)  # written before the lock was lost
+    assert _window(project, keys[3]) == marked[3]  # never written after it
