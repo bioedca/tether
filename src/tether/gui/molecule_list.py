@@ -179,15 +179,13 @@ def state_counts(
     ``keys`` is the ``molecule_key`` of each list row, in list order. ``model_keys`` and
     ``state_paths`` are a stored model's (`StoredIdealization.molecule_keys` and
     ``.state_paths``): row ``i`` of ``state_paths`` is the per-frame state index of the
-    molecule ``model_keys[i]``, [`NO_STATE`][tether.idealize.NO_STATE] where it has none. A
-    row's count is the number of distinct state indices in its path. A row whose key the
-    model does not hold, or holds more than once (a ``molecule_key`` is not unique, §7.10, so
-    the path would be a guess), or whose path has no state, is left out. Qt-free; it reads
-    no file.
+    molecule ``model_keys[i]``, negative ([`NO_STATE`][tether.idealize.NO_STATE]) where it has
+    none. A row's count is the number of distinct state indices in its path. A row whose key
+    the model does not hold, or holds more than once (a ``molecule_key`` is not unique, §7.10,
+    so the path would be a guess), or whose path has no state, is left out. Qt-free; it reads
+    no file and imports nothing from the core.
     """
     import numpy as np
-
-    from tether.idealize.driver import NO_STATE
 
     paths = np.asarray(state_paths)
     if paths.ndim != 2 or paths.shape[0] != len(model_keys):
@@ -203,7 +201,8 @@ def state_counts(
         index = seen.get(key, -1) if key is not None else -1
         if index >= 0:
             path = paths[index]
-            n = int(np.unique(path[path != NO_STATE]).size)
+            # A state index is 0 or more; NO_STATE (-1) marks a frame with none.
+            n = int(np.unique(path[path >= 0]).size)
             if n:  # a path with no state shows an empty cell, never a zero
                 counts[row] = n
     return counts
