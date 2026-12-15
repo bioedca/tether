@@ -142,17 +142,70 @@ plots show different time ranges, the intensity plot shows its own time values t
 
 ### See the state of each molecule
 
-Each row of the list shows the name of the molecule and then its state. The state is
-`Accepted`, `Rejected` or `Undecided`.
+The list is a table. Each row is one molecule. The **Name** column always shows. The
+**Decision** column shows the state: `Accepted`, `Rejected` or `Undecided`.
 
-A mark at the start of the row also shows the state. The mark for accepted is a filled circle. The mark for rejected is a filled square. The mark
+A mark before the name also shows the state. The mark for accepted is a filled circle. The mark for rejected is a filled square. The mark
 for undecided is a ring. The shape and the words tell the states apart, so you do not need
 to see the colors.
 
-The row also shows the category of the molecule, for example `category bound`. When an
-idealization of the molecule exists, the row ends with `idealized`. When its trace or its
-analysis window changed after the fit, the row ends with `idealized, stale`. Refit the stale
-models to make them current.
+The **Category** column shows the category of the molecule, for example `bound`. When an
+idealization of the molecule exists, the decision ends with `idealized`. When its trace or
+its analysis window changed after the fit, the decision ends with `idealized, stale`. Refit
+the stale models to make them current.
+
+### Choose the columns of the list
+
+The table can show these columns:
+
+- **Name**: the name of the molecule.
+- **Decision**: the state, and the marks of the molecule.
+- **Category**: the category.
+- **Tags**: the tags, in the order they were added.
+- **Mean E**: the mean apparent E, A / (D + A), in the analysis window.
+- **Total intensity**: the mean of D + A in the analysis window.
+- **Window**: the length of the analysis window, in frames.
+- **Bleach frame**: the first frame of the trace where the donor or the acceptor bleaches.
+- **States**: the number of states of the idealized path.
+- **Score**: the ranker's score, from 0 to 1.
+
+A cell is empty when its value does not exist. For example, a score is empty before the
+ranker runs. A bleach frame is empty before photobleach detection runs. An empty cell is
+never a zero. Tether reads these values from the traces of the open project. It reads no
+file to show them.
+
+To show or hide a column, click **Columns** above the list, or right-click the header of the
+table. Then select the column. Drag the edge of a column header to change its width. Tether
+keeps the columns and their widths on this computer, for the next time you start it.
+
+### Sort the list
+
+Click the header of a column to sort the list by that column. Click it again to sort in the
+other direction. Text sorts from A to Z first, and numbers from low to high first. Empty
+cells are always last. Molecules with the same value keep their order.
+
+A sort changes only what the list shows. It does not change the ranker's order. It writes
+nothing to the project, and it does not change the recommended molecules. While a column
+sorts the list, a line above the list names the order, for example
+`Order: sorted by Mean E, high to low`. To see the ranker's order again, click
+**Ranker order** on that line.
+
+The arrow keys and **Next undecided molecule** go through the molecules in the order that the
+list shows. So does the move to the next molecule after an accept or a reject. The status bar
+says which order that is, for example `Molecule mol-7 (1/412, sorted by Score, high to low)`.
+
+The sort is done when you click. A later accept or reject does not move the row, so the
+list does not move under the selection. Click the header again to sort with the new
+values.
+
+### Go to a molecule
+
+Type a number or a name in **Go to molecule**, above the list, and press Enter. A number
+selects the molecule with that number: `12` selects `mol-12`. When the box above the list
+hides that molecule, the list shows all molecules first. When no molecule has that name, the
+status bar says so.
+
+### Count and filter the molecules
 
 Above the list, two lines count the molecules. The first line counts the molecules of the
 movie of the selected molecule. The second line counts all the molecules of the project.
@@ -165,7 +218,7 @@ with one tag ([Tag a molecule or a condition](#tag-a-molecule-or-a-condition)).
 
 The arrow keys then move only
 through the molecules that the list shows. The box only hides rows. It does not change the
-order of the list. When the selected molecule is hidden, Tether selects the next molecule
+order of the list, and it keeps a sort. When the selected molecule is hidden, Tether selects the next molecule
 that the list shows.
 
 To find the next molecule that has no decision, press **U**. Or select **Curation → Next
@@ -196,8 +249,8 @@ its movie.
 
 The ranker works in the background. Until its scores arrive, the list is in file order and
 you can curate as usual. Then the list sorts one time, and the selected molecule stays
-selected. Each row then ends with its score, from 0 to 1. A higher score means that the
-ranker expects a good trace.
+selected. The **Score** column then shows the score of each molecule, from 0 to 1. A higher
+score means that the ranker expects a good trace.
 
 The order stays the same for this pass, whatever you accept or reject. A retrain uses your new
 decisions to sort the next movies
