@@ -494,3 +494,36 @@ def test_the_window_lists_a_project_fit_and_its_cancel_stops_it(
         assert panel.rows()[0][3] == job.result_line
     finally:
         shell.close()
+
+
+@pytest.mark.gui
+def test_the_panel_cancels_a_preview_as_the_page_s_own_cancel_does(
+    prepare_page, qtbot, tmp_path, monkeypatch
+) -> None:
+    from tether.services import preview as preview_service
+
+    page, log, _opened = prepare_page
+    gate, closed = threading.Event(), threading.Event()
+
+    class _Reader:
+        def close(self):
+            closed.set()
+
+    def fake_preview(movie, options, **kwargs):
+        gate.wait(timeout=5)
+        return _Reader(), None
+
+    monkeypatch.setattr(preview_service, "run_preview", fake_preview)
+    page.set_movie(tmp_path / "movie.tif")
+    try:
+        assert page.preview() is True
+        (job,) = log.running
+        assert job.can_cancel and not page.preview_button.isEnabled()
+        assert job.cancel() is True
+        # The page is free at once, as after its own Cancel (#1948), and the job has ended.
+        assert not page.busy and page.preview_button.isEnabled()
+        assert job.state is TaskState.CANCELLED
+        assert job.result_line == "Preview of movie.tif: cancelled"
+    finally:
+        gate.set()
+    qtbot.waitUntil(closed.is_set, timeout=5000)  # the cancelled preview closes its movie
