@@ -1115,3 +1115,29 @@ def test_a_hidden_column_keeps_its_width_for_the_next_launch(qapp, qtbot, tmp_pa
         assert preferences.molecule_columns(prefs).widths["tags"] == 150
     finally:
         second.close()
+
+
+# --- the States column after a fit (#1972) ---------------------------------------------
+
+
+def test_state_counts_count_the_distinct_states_of_each_stored_path() -> None:
+    from tether.gui.molecule_list import state_counts
+    from tether.idealize import NO_STATE
+
+    x = NO_STATE
+    paths = np.array(
+        [
+            [x, 0, 0, 1, 1, x],  # two states inside the window
+            [2, 2, 2, 2, 2, 2],  # one state
+            [0, 1, 2, 1, 0, 2],  # three
+            [x, x, x, x, x, x],  # none: an empty cell, never a zero
+            [0, 0, 0, 0, 0, 0],  # a key the model holds twice: which path it is, is a guess
+            [1, 1, 1, 1, 1, 1],
+        ]
+    )
+    model_keys = ["a", "b", "c", "d", "dup", "dup"]
+    # The list shows the rows in its own order, with a row the model did not fit.
+    counts = state_counts(["c", "unfitted", "a", "b", "d", "dup", None], model_keys, paths)
+    assert counts == {0: 3, 2: 2, 3: 1}
+    with pytest.raises(ValueError, match="one row per model key"):
+        state_counts(["a"], ["a", "b"], paths[:1])

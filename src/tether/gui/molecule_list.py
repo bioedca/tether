@@ -22,8 +22,9 @@ opens; after that the shell updates only the rows that an action changes. The sc
 ranker's, which the shell already holds. The trace values come from the traces the shell
 already holds, through one Qt-free function, [`trace_values`][], called for a row only when
 the row is drawn or a sort needs it; it opens no file. The number of states is shown once the
-shell gives it ([`MoleculeListView.set_state_counts`][]). A value that does not exist is an
-empty cell, never a zero.
+shell gives it ([`MoleculeListView.set_state_counts`][]): after a fit, the number of distinct
+states of each fitted molecule's stored path ([`state_counts`][], #1972). A value that does
+not exist is an empty cell, never a zero.
 
 **Sorting changes the view only (#1928).** A click on a column header sorts the table by that
 column; a second click reverses it. An empty cell sorts last either way, and rows with the
@@ -107,6 +108,7 @@ __all__ = [
     "recommended_text",
     "rejected_bin_text",
     "row_text",
+    "state_counts",
     "state_icon",
     "trace_values",
 ]
@@ -167,6 +169,44 @@ def count_states(states: Iterable[MoleculeState | None]) -> StateCounts:
         if state is not None:
             found[state.curation] += 1
     return StateCounts(found[ACCEPTED], found[REJECTED], found[UNDECIDED])
+
+
+def state_counts(
+    keys: Sequence[str | None], model_keys: Sequence[str], state_paths: Any
+) -> dict[int, int]:
+    """Count the states of each list row's stored path, for the **States** column (#1972).
+
+    ``keys`` is the ``molecule_key`` of each list row, in list order. ``model_keys`` and
+    ``state_paths`` are a stored model's (`StoredIdealization.molecule_keys` and
+    ``.state_paths``): row ``i`` of ``state_paths`` is the per-frame state index of the
+    molecule ``model_keys[i]``, [`NO_STATE`][tether.idealize.NO_STATE] where it has none. A
+    row's count is the number of distinct state indices in its path. A row whose key the
+    model does not hold, or holds more than once (a ``molecule_key`` is not unique, §7.10, so
+    the path would be a guess), or whose path has no state, is left out. Qt-free; it reads
+    no file.
+    """
+    import numpy as np
+
+    from tether.idealize.driver import NO_STATE
+
+    paths = np.asarray(state_paths)
+    if paths.ndim != 2 or paths.shape[0] != len(model_keys):
+        raise ValueError(
+            f"state_paths must hold one row per model key ({len(model_keys)}), "
+            f"got shape {paths.shape}"
+        )
+    seen: dict[str, int] = {}
+    for index, key in enumerate(model_keys):
+        seen[key] = -1 if key in seen else index
+    counts: dict[int, int] = {}
+    for row, key in enumerate(keys):
+        index = seen.get(key, -1) if key is not None else -1
+        if index >= 0:
+            path = paths[index]
+            n = int(np.unique(path[path != NO_STATE]).size)
+            if n:  # a path with no state shows an empty cell, never a zero
+                counts[row] = n
+    return counts
 
 
 def rejected_bin_text(count: int) -> str:
