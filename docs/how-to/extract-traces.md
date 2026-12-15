@@ -284,21 +284,26 @@ from every spot says so, with the radius of the form:
 Tether does not choose the donor half for you. Two places give numbers that describe each
 half, and nothing more:
 
-- In the **Import** dock, the **Halves** row of **Channels** gives the mean intensity of each
-  half of the frame on show, as the layout sets the halves now. It changes when you change
-  the layout, swap the donor and the acceptor, or show another frame. It ends with `These
-  numbers describe the frame. They do not say which half is the donor.` A movie pair has no
-  **Halves** row, because each file is one whole channel.
-- After a preview, the **Preview result** panel gives the spots and the mean intensity of each
-  half of the previewed frames ([Read the preview result](#read-the-preview-result)).
+- In the **Import** dock, look at the **Halves** row of **Channels**. It gives the mean
+  intensity of each half of the frame on show. The halves are the ones the layout sets now.
+  The row changes when you change the layout, swap the roles, or show another frame. It ends
+  with `These numbers describe the frame. They do not say which half is the donor.` A movie
+  pair has no **Halves** row, because each file is one whole channel.
+- After a preview, look at the **Preview result** panel. It gives the spots and the mean
+  intensity of each half of the previewed frames
+  ([Read the preview result](#read-the-preview-result)).
 
 Use these numbers with what you know of the setup ([Before you start](#before-you-start)).
 
 ### When the donor-side check cannot decide
 
-After **Extract…**, the donor-side check can end without a decision: `not enough bleach
-events to check the donor side`, a result that is not a clear majority either way, or a check
-that did not run. The note on the page then adds the next check, with a link to this section:
+After **Extract…**, the donor-side check can end without a decision:
+
+- `not enough bleach events to check the donor side`.
+- A result that is not a clear majority either way.
+- A check that did not run.
+
+The note on the page then adds the next check, with a link to this section:
 
 `Next check: open the new project in Curate and look at a few molecules that bleach. See which
 channel falls first. When the acceptor bleaches first, the acceptor trace falls and the donor
@@ -306,14 +311,14 @@ trace rises. When the donor bleaches first, both traces fall together.`
 
 1. Click **Open the new project**, and go to **Curate**.
 2. Find a molecule whose signal steps down partway through the movie.
-3. Look at the step. If one trace falls and the other trace rises at the same frame, the
-   trace that falls is the acceptor. If the trace that falls is the one marked donor, the
-   halves are swapped. Extract again with the other half as the donor.
+3. Look at the step. One trace can fall while the other trace rises at the same frame. Then
+   the trace that falls is the acceptor. If that trace is the one marked donor, the halves
+   are swapped. Extract again with the other half as the donor.
 4. If both traces fall together, the donor bleached first. That molecule cannot tell the
    halves apart. Look at another one.
 
-This is the check of [step 5](#5-check-that-it-worked) by eye. A conclusive result does not
-add the next check.
+This is the trace check of [step 5](#5-check-that-it-worked). A conclusive result does not add
+the next check.
 
 ### Check the apertures before the run
 
