@@ -118,6 +118,7 @@ _SAMPLE_REQUIRED: dict[str, dict[str, Any]] = {
     "batch": {"movies": ("a.tif", "b.tif"), "out_dir": "out"},
     "import": {"movies": ("a.tif", "b.tif"), "into": "p.tether"},
     "idealize": {"project": "p.tether"},
+    "compute-feature-values": {"project": "p.tether"},
     "map": {"source": "beads.tif", "output": "beads.npz"},
     "map check": {"map_path": "beads.npz", "movie": "movie.tif"},
     "map show": {"map_path": "beads.npz"},
