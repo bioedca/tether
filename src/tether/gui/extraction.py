@@ -895,7 +895,7 @@ class ExtractionSection:
         )
         if summary.low_confidence_registration:
             text += " (over the gate: molecules tagged 'low-confidence-registration')"
-        text += f". {project_note(summary)}"
+        text += f". {_project_note(summary)}"
         if self._condition_combo.findText(summary.condition_name or "") < 0:
             self._condition_combo.addItem(summary.condition_name or "")
         self._result_label.setText(text)
@@ -991,7 +991,7 @@ def _source_kwargs(inputs: _Inputs) -> dict[str, str | None]:
     }
 
 
-def project_note(summary: ExtractionSummary) -> str:
+def _project_note(summary: ExtractionSummary) -> str:
     """Return the sentence of the result line on the condition and the frame time (#1951).
 
     The frame time is named with its origin; without one, the sentence says what is not
