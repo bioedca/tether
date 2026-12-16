@@ -1973,6 +1973,9 @@ class TetherShell:
         self._sync_section_menus()
         if section_id == "analyze":
             # A fit made in another section may have added a model: read the choices again.
+            # This draw replaces a redraw queued by a curation burst, which would otherwise
+            # land later and put its summary over a newer status message (#1973).
+            self._analysis_refresh_timer.stop()
             self._analysis_section.refresh()
         elif section_id == CURATE_SECTION:
             # A movie linked again in Prepare's Import dock is shown from its new place (#1515).
