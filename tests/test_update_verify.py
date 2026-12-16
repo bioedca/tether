@@ -925,15 +925,6 @@ def _diag2027_report(entered, started, elapsed, cpu, thr, marks, before, after) 
         lines.append(f"  cpu {d_cpu:.2f} s faults {d_faults} rss {rss / g:.2f} GiB pid {pid} {name}{me}")
     for d_cpu, d_faults, pid, name, rss in sorted(deltas, key=lambda d: d[1], reverse=True)[:4]:
         lines.append(f"  by faults: {d_faults} cpu {d_cpu:.2f} pid {pid} {name}")
-    import threading  # noqa: PLC0415
-
-    alive = threading.enumerate()
-    lines.append(f"  python threads alive: {len(alive)}: " + ", ".join(sorted(t.name for t in alive))[:1500])
-    try:
-        lines.append(f"  os threads of this process: {psutil.Process().num_threads()}")
-    except psutil.Error:
-        pass
-    lines.append(f"  gc counts {gc.get_count()} tracked objects {len(gc.get_objects()) if False else 'n/a'}")
     lo = entered - 60
     for path in sorted(_DIAG_DIR.glob("gc-*.txt")):
         for row in path.read_text(encoding="utf-8").splitlines():
