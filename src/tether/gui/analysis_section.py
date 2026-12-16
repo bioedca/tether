@@ -88,6 +88,15 @@ layer is drawn without the undecided molecules a finish leaves out
 ([`undecided_rule_series`][]). The layer list itself, and so a saved composition, keeps its
 molecules.
 
+**Dwell-time states** (#1976). The dwell-time survival plot reads one state of the model,
+and the page lists each state by its apparent E level, the mean the model fitted for it, as
+*"E ≈ 0.35 (state 1)"*, lowest level first; choosing one draws the same curve as that state's
+index did, and a composition still saves the index. Above the figure a line gives, for each
+series, the number of dwells and of molecules behind the curve — the counts of
+[`population_dwell_times`][tether.analysis.dwell.population_dwell_times] — and the fit's R²
+where a fit is drawn. No line says whether a fit is good: the numbers are shown, and the
+user judges.
+
 **Lazy imports.** Qt is imported in [`AnalysisSection.__init__`][] and Matplotlib's Qt
 canvas on the first draw, so importing this module costs neither. Constructing an
 [`AnalysisSection`][] needs a live ``QApplication``.
@@ -121,6 +130,7 @@ from tether.services.plots import (
     idealization_models,
     plot_spec,
     selection_presets,
+    state_levels,
 )
 
 if TYPE_CHECKING:
@@ -174,6 +184,15 @@ SAVE_COMPOSITION_TITLE = (
 
 #: The words of each state option's spin box.
 _STATE_LABELS = {"state": "State", "init_state": "From state", "final_state": "To state"}
+
+#: The plot whose state is chosen by its E level (#1976): the dwell-time survival curve.
+_DWELL_PLOT = "population_dwell_times"
+
+#: The tooltip of the dwell-time state chooser (#1976).
+STATE_CHOICE_TIP = (
+    "Each state of the idealization model by its apparent E level, the mean the model "
+    "fitted for it, lowest first. The number in brackets is the state's index."
+)
 
 
 def _unique(label: str, taken: set[str]) -> str:
@@ -241,6 +260,42 @@ def undecided_rule_series(
         if rule.left_out:
             drawn[index] = replace(entry, selection=keys)
     return drawn, words
+
+
+def _count(n: int, word: str) -> str:
+    """Return ``1 dwell``, ``6 dwells``: a count with its noun."""
+    return f"{n} {word}" if n == 1 else f"{n} {word}s"
+
+
+def _state_text(state: int, level: float | None) -> str:
+    """Return the chooser's words for one state (#1976): its E level, then its index."""
+    if level is None or level != level:  # no mean, or NaN
+        return f"No E level (state {state})"
+    return f"E ≈ {level:.2f} (state {state})"
+
+
+def _dwell_counts(outcome: PlotOutcome) -> str | None:
+    """Return the line above a dwell-time figure (#1976): dwells, molecules and R².
+
+    ``None`` for any other plot, or when nothing was drawn. The counts are the population
+    function's own (``n_dwells``, ``n_molecules``), and R² is named only where the figure
+    draws a fit. Nothing here grades a fit.
+    """
+    if outcome.plot_id != _DWELL_PLOT or not outcome.drawn:
+        return None
+    parts = []
+    for label, result in outcome.results:
+        part = (
+            f"{label}: {_count(int(result.n_dwells), 'dwell')} from "
+            f"{_count(int(result.n_molecules), 'molecule')}"
+        )
+        fit = result.fit
+        if fit is not None and fit.success:
+            part = f"{part}, {fit.model} exponential fit R² = {fit.r_squared:.3f}"
+        else:
+            part = f"{part}, no fit drawn"
+        parts.append(part)
+    return "; ".join(parts) or None
 
 
 def _drawn_message(outcome: PlotOutcome) -> str:
@@ -311,6 +366,10 @@ class AnalysisSection:
         self._efficiency_gate: Any | None = None
         # The Curate section's Exclude rejected toggle turned off (#643): draw rejected too.
         self._include_rejected = False
+        # The E levels of the chosen model's states (#1976), with the file stamp they were
+        # read at, so a refit under the same name is read again.
+        self._levels_key: tuple[Any, ...] | None = None
+        self._levels: list[tuple[int, float | None]] = []
 
         self._widget = QtWidgets.QWidget()
         self._widget.setObjectName("analysis-section")
@@ -339,7 +398,22 @@ class AnalysisSection:
             box = QtWidgets.QSpinBox()
             box.setRange(0, 99)
             label = QtWidgets.QLabel(words)
-            states.addRow(label, box)
+            field: Any = box
+            if name == "state":
+                # The dwell-time plot's state is chosen by its E level (#1976); the spin box
+                # stays, hidden, as the index the plot and a composition read.
+                self._state_choice = QtWidgets.QComboBox()
+                self._state_choice.setObjectName("analysis-state-choice")
+                self._state_choice.setToolTip(STATE_CHOICE_TIP)
+                self._state_choice.setAccessibleDescription(STATE_CHOICE_TIP)
+                label.setBuddy(self._state_choice)
+                field = QtWidgets.QWidget()
+                cell = QtWidgets.QHBoxLayout(field)
+                cell.setContentsMargins(0, 0, 0, 0)
+                cell.addWidget(self._state_choice, 1)
+                cell.addWidget(box)
+                box.setVisible(False)
+            states.addRow(label, field)
             self._state_boxes[name] = box
             self._state_labels[name] = label
         form.addLayout(states)
@@ -425,6 +499,12 @@ class AnalysisSection:
         self._stale_warning.setWordWrap(True)
         self._stale_warning.setVisible(False)
         figure_column.addWidget(self._stale_warning)
+        # The dwells and molecules behind a dwell-time curve, and its R² (#1976).
+        self._dwell_counts = QtWidgets.QLabel()
+        self._dwell_counts.setObjectName("analysis-dwell-counts")
+        self._dwell_counts.setWordWrap(True)
+        self._dwell_counts.setVisible(False)
+        figure_column.addWidget(self._dwell_counts)
         self._preview = QtWidgets.QStackedWidget()
         self._empty = QtWidgets.QLabel()
         self._empty.setObjectName("analysis-empty")
@@ -443,6 +523,7 @@ class AnalysisSection:
         self._model_combo.activated.connect(self._unpin_model)
         for box in self._state_boxes.values():
             box.valueChanged.connect(lambda _v: self.refresh())
+        self._state_choice.currentIndexChanged.connect(self._on_state_chosen)
         self._remove_button.clicked.connect(self.remove_selected)
         self._save_button.clicked.connect(lambda _c=False: self._ask_save())
         self._open_button.clicked.connect(lambda _c=False: self._ask_open())
@@ -476,6 +557,20 @@ class AnalysisSection:
     def state_boxes(self) -> dict[str, Any]:
         """The state spin boxes, by option name (``state``, ``init_state``, ``final_state``)."""
         return dict(self._state_boxes)
+
+    @property
+    def state_choice(self) -> QtWidgets.QComboBox:
+        """The dwell-time plot's state, by E level, lowest first (#1976).
+
+        Each item's text is the state's apparent E level and index, *"E ≈ 0.35 (state 1)"*,
+        and its data the index; choosing one sets ``state_boxes["state"]``.
+        """
+        return self._state_choice
+
+    @property
+    def dwell_counts_text(self) -> str | None:
+        """The line above a dwell-time figure: dwells, molecules and R², or ``None`` (#1976)."""
+        return None if self._dwell_counts.isHidden() else self._dwell_counts.text()
 
     @property
     def layers(self) -> QtWidgets.QListWidget:
@@ -1027,6 +1122,10 @@ class AnalysisSection:
         self._apparent_warning.setVisible(self._shows_apparent_e())
         self._stale_warning.setText("\n".join(outcome.warnings))
         self._stale_warning.setVisible(bool(outcome.warnings))
+        counts = _dwell_counts(outcome)
+        self._dwell_counts.setText(counts or "")
+        self._dwell_counts.setVisible(counts is not None)
+        self._sync_state_choice()
         self._sync_layer_texts()
         self._sync_buttons()
         if announce and self._status is not None and outcome.drawn:
@@ -1081,8 +1180,68 @@ class AnalysisSection:
         defaults = spec.state_defaults()
         for name, box in self._state_boxes.items():
             shown = name in defaults
-            box.setVisible(shown)
+            if name == "state":
+                # Chosen by its E level (#1976): the index box itself stays hidden.
+                self._state_choice.setVisible(shown)
+            else:
+                box.setVisible(shown)
             self._state_labels[name].setVisible(shown)
+
+    def _state_levels(self) -> list[tuple[int, float | None]]:
+        """Return each state of the chosen model with its E level, lowest level first.
+
+        The levels are the model's means (``/idealization/{model}/mean``), the values the
+        dwell-time figure names as each state's apparent E level. A state with no level
+        comes last. Read again when the project file changes; empty with no project or
+        model, or when the model cannot be read (the plot then says why).
+        """
+        import os  # noqa: PLC0415
+
+        model = self.model_name
+        if self._project is None or model is None:
+            self._levels_key, self._levels = None, []
+            return self._levels
+        try:
+            stat = os.stat(self._project)
+            key: tuple[Any, ...] = (str(self._project), model, stat.st_mtime_ns, stat.st_size)
+            if key == self._levels_key:
+                return self._levels
+            levels = list(enumerate(state_levels(self._project, model)))
+        except Exception:  # noqa: BLE001 - an unreadable model lists no state
+            self._levels_key, self._levels = None, []
+            return self._levels
+
+        def order(item: tuple[int, float | None]) -> tuple[bool, float, int]:
+            state, level = item
+            if level is None or level != level:  # no level: after every known one
+                return (True, 0.0, state)
+            return (False, level, state)
+
+        self._levels_key, self._levels = key, sorted(levels, key=order)
+        return self._levels
+
+    def _sync_state_choice(self) -> None:
+        """Fill the E-level chooser from the model, and select the state the plot reads."""
+        combo = self._state_choice
+        levels = self._state_levels() if self.plot_id == _DWELL_PLOT else []
+        items = [(_state_text(state, level), state) for state, level in levels]
+        listed = [(combo.itemText(i), combo.itemData(i)) for i in range(combo.count())]
+        blocker = combo.blockSignals(True)
+        try:
+            if items != listed:
+                combo.clear()
+                for text, state in items:
+                    combo.addItem(text, state)
+            # A state the model does not have selects nothing: the preview says why.
+            combo.setCurrentIndex(combo.findData(self._state_boxes["state"].value()))
+        finally:
+            combo.blockSignals(blocker)
+
+    def _on_state_chosen(self, index: int) -> None:
+        """Draw the state chosen by its E level: its index goes to the state box (#1976)."""
+        if index < 0:
+            return
+        self._state_boxes["state"].setValue(int(self._state_choice.itemData(index)))
 
     def _sync_buttons(self) -> None:
         row = self._layers.currentRow()

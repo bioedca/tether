@@ -81,6 +81,22 @@ A finish that keeps them reads `accepted and undecided; 25 undecided kept`. The 
 not change, so a saved composition still names its molecules. A later decision on a molecule of
 the movie returns the movie to curation. Its undecided molecules are then drawn again.
 
+### The states of the dwell-time plot
+
+**Dwell-time survival (B2)** draws one state of the fit. **State** lists each state by its E
+level, the lowest first, for example `E ≈ 0.35 (state 1)`. The level is the mean that the fit
+found for the state, in apparent E. The number in brackets is the state's index, which the
+figure title and a saved composition use.
+
+A line above the figure counts the dwells and the molecules behind each series' curve. Where a
+fit is drawn, it also gives the R² of the fit, for example:
+
+```text
+All molecules: 6 dwells from 3 molecules, single exponential fit R² = 0.182
+```
+
+The line does not say whether a fit is good. It gives the numbers, and you judge the fit.
+
 ### Stale fits
 
 A fit is *stale* for a molecule when the molecule's inputs changed after the fit. A new α or γ
