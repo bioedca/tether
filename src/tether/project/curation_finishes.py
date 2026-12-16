@@ -140,7 +140,9 @@ class MovieCuration:
     n_rejected: int
     n_undecided: int
     labels_sha256: str
-    #: The ``molecule_key`` of each undecided row, in store order, once each.
+    #: The ``molecule_key`` of each undecided row, in store order, once each. A key that an
+    #: accepted or rejected row also holds (§7.10) is not one: a selection by key cannot leave
+    #: out the undecided row without the decided one, so the key follows the decided row.
     undecided_keys: tuple[str, ...]
 
 
@@ -207,6 +209,7 @@ def _curation_of(table: np.ndarray) -> dict[str, MovieCuration]:
     """Return the [`MovieCuration`][] of each movie of the ``/molecules`` rows ``table``."""
     rows: dict[str, list[tuple[str, int]]] = {}
     undecided: dict[str, dict[str, None]] = {}
+    decided: set[str] = set()
     for r in table:
         movie = _text(r["movie_id"])
         label = int(r["curation_label"])
@@ -214,6 +217,8 @@ def _curation_of(table: np.ndarray) -> dict[str, MovieCuration]:
         keys = undecided.setdefault(movie, {})
         if label == 0:
             keys[_text(r["molecule_key"])] = None
+        else:
+            decided.add(_text(r["molecule_key"]))
     out: dict[str, MovieCuration] = {}
     for movie, pairs in rows.items():
         labels = [label for _, label in pairs]
@@ -223,7 +228,7 @@ def _curation_of(table: np.ndarray) -> dict[str, MovieCuration]:
             n_rejected=sum(1 for v in labels if v < 0),
             n_undecided=sum(1 for v in labels if v == 0),
             labels_sha256=_sha256(sorted([m, v] for m, v in pairs)),
-            undecided_keys=tuple(undecided[movie]),
+            undecided_keys=tuple(k for k in undecided[movie] if k not in decided),
         )
     return out
 

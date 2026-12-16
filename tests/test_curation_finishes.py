@@ -181,6 +181,25 @@ def test_a_later_decision_returns_the_movie_to_curation(tmp_path: Path) -> None:
     assert _rows(path) == 1  # nothing was written for it
 
 
+def test_a_key_an_accepted_molecule_shares_is_never_left_out(tmp_path: Path) -> None:
+    # §7.10: two rows may share a molecule_key. A selection by key cannot drop the undecided
+    # row alone, so the shared key follows the accepted row and stays in every population.
+    from tether.services.curation_finish import layer_rules
+
+    path, keys = _store(tmp_path)
+    with h5py.File(path, "r+") as f:
+        table = f["molecules"]["table"][:]
+        table["molecule_key"][2] = table["molecule_key"][0]  # undecided row 2 shares key 0
+        f["molecules"]["table"][:] = table
+    project = Project(path)
+    with project.write_lock():
+        cf.finish_curation(project, "mov-1", cf.Undecided.LEAVE_OUT, Actor.person("A"))
+    rule = cf.undecided_rule_of(path)
+    assert keys[0] not in rule.left_out and rule.left_out == {keys[3]}
+    ((drawn, _),) = layer_rules(path, [None])
+    assert keys[0] in drawn and keys[3] not in drawn
+
+
 def test_a_category_change_keeps_the_finish(tmp_path: Path) -> None:
     path, _ = _store(tmp_path)
     project = Project(path)
