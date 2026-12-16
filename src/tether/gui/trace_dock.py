@@ -1676,6 +1676,9 @@ class TraceDock:
             row, col = _PART_CELLS[part]
             self._graphics.addItem(plot, row=row, col=col)
             plot.setVisible(True)
+            # A theme change styles only the plots in the grid, so a part hidden across one
+            # takes the current theme as it comes back.
+            theme.style_graphics(self._graphics, self._theme)
         else:
             self._graphics.removeItem(plot)
         self._graphics.ci.layout.activate()

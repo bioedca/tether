@@ -1623,3 +1623,28 @@ def test_setting_the_hidden_parts_is_a_call_that_tells_nobody(qtbot) -> None:
         with pytest.raises(ValueError, match="part must be one of"):
             dock.set_hidden_parts({"fret_histogram", "movie"})  # type: ignore[arg-type]
         assert dock.hidden_parts == frozenset({"fret_histogram"})  # nothing changed
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_a_part_shown_again_takes_the_theme_chosen_while_it_was_hidden(qtbot) -> None:
+    # Codex on PR 2050: a theme change reaches only the plots in the grid, so a part hidden
+    # across one must take the current theme when it comes back.
+    from pyqtgraph.Qt import QtGui
+
+    from tether.gui import theme
+    from tether.gui.trace_dock import TraceDock
+
+    names = list(theme.THEME_NAMES)
+    first = theme.theme(names[0])
+    axis_colour = first.color("plot-axis")
+    second = next(t for t in map(theme.theme, names[1:]) if t.color("plot-axis") != axis_colour)
+    with TraceDock() as dock:
+        qtbot.addWidget(dock.widget)
+        dock.apply_theme(first)
+        dock.set_hidden_parts(["crosscorr", "fret_histogram"])
+        dock.apply_theme(second)
+        dock.set_hidden_parts([])
+        for plot in (dock.crosscorr_plot, dock.fret_histogram):
+            axis = plot.getAxis("bottom")
+            assert QtGui.QPen(axis.pen()).color() == QtGui.QColor(second.color("plot-axis"))
