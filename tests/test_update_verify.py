@@ -816,7 +816,8 @@ def test_offline_is_silent_quiet_and_quick(rig: Rig, caplog: pytest.LogCaptureFi
     # three workers, late in the session, the runner had 3.3 of its 16 GiB free and 6.7 GiB
     # in its pagefile, and another worker's full collection took 4.6 s. The call itself does
     # almost no computing: there it took 0.18 s of wall time and no measurable CPU time, so
-    # the rest was waiting, and a call that waits while the runner pages took 3.5 to 5.5 s.
+    # the rest was waiting. Calls that failed took 3.5 to 5.5 s, and two of the three came
+    # while the whole runner stalled, no worker reporting a result for 14 and 21 s.
     # A wait of the verifier's own happens on every call; a stall of the runner does not.
     # So the call runs five times and the quickest one counts, as the `timeit` documentation
     # advises for timings that other processes disturb.
