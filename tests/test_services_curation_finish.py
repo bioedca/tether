@@ -127,6 +127,26 @@ def test_after_a_finish_of_every_movie_curation_is_no_longer_the_next_step(
     assert after.next_step.stage != "curation"
 
 
+def test_a_finish_of_a_movie_whose_undecided_share_keys_ends_its_curation(
+    tmp_path: Path,
+) -> None:
+    # A key an accepted molecule shares is never left out (§7.10), but the finish of its
+    # movie still ends that movie's curation: readiness counts movies, not keys (#1927).
+    import h5py
+
+    path, _ = _store(tmp_path)
+    with h5py.File(path, "r+") as f:
+        table = f["molecules"]["table"][:]
+        table["curation_label"][2:4] = 1  # mov-1: rows 0, 2, 3 accepted, 1 rejected
+        table["curation_label"][5] = 1
+        table["molecule_key"][4] = table["molecule_key"][5]  # mov-2's undecided row shares
+        f["molecules"]["table"][:] = table
+    assert cf.undecided_rule_of(path).open == frozenset()
+    assert rd.read_project_readiness(path).stage("curation").state is rd.StageState.IN_PROGRESS
+    svc.run(svc.FinishCurationRequest(project=str(path), movie="mov-2", undecided="leave-out"))
+    assert rd.read_project_readiness(path).stage("curation").state is rd.StageState.READY
+
+
 def test_a_movie_s_own_record_governs_after_g03_s_finish(tmp_path: Path) -> None:
     # G03's project-wide finish still finishes a movie with no record of its own; a reopen
     # or a later decision of a recorded movie returns it to curation (#1927, ADR-0171).

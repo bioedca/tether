@@ -831,6 +831,20 @@ def test_a_finish_that_keeps_undecided_draws_them_and_says_so(section, modelled)
     assert section.outcome.results[0][1].n_molecules == 4
 
 
+def test_a_one_shot_selection_is_drawn_whole_under_a_finish(modelled) -> None:
+    # Reading a layer's rule reads its selection: a generator of keys must not reach the
+    # plot spent, whatever the layer's own rule is (#1927).
+    from tether.gui.analysis_section import undecided_rule_series
+    from tether.project import curation_finishes as cf
+
+    path, keys = modelled
+    _finish(path, "mov-1", cf.Undecided.KEEP)
+    series = [PlotSeries("first two", (k for k in keys[:2]))]
+    drawn, words, left_out = undecided_rule_series(path, series)
+    assert drawn[0].selection == list(keys[:2])
+    assert left_out == {} and words
+
+
 def test_the_rule_series_without_a_finish_are_the_series_themselves(modelled) -> None:
     from tether.gui.analysis_section import undecided_rule_series
 

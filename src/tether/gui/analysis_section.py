@@ -327,11 +327,14 @@ def undecided_rule_series(
     words: dict[str, str] = {}
     left_out: dict[str, frozenset[str]] = {}
     for index, (entry, (keys, rule)) in enumerate(zip(drawn, rules, strict=True)):
+        if keys is not None:
+            # The selection was read to find its rule: a one-shot iterable of keys is spent,
+            # so every layer draws the keys read here (without those a finish leaves out).
+            drawn[index] = replace(entry, selection=keys)
         if not (rule.left_out or rule.kept):
             continue
         words[entry.label] = rule.text(undecided_join=True, include_rejected=include_rejected)
         if rule.left_out:
-            drawn[index] = replace(entry, selection=keys)
             left_out[entry.label] = rule.left_out
     return drawn, words, left_out
 
