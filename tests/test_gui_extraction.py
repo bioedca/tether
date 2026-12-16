@@ -19,6 +19,7 @@ from __future__ import annotations
 import dataclasses
 import gc
 import os
+import re
 import weakref
 
 import pytest
@@ -465,6 +466,233 @@ def test_a_refused_preview_clears_the_last_movie_and_residuals(page, qtbot, tmp_
     assert page._view_combo.count() == 0
     assert page._residual_label.text() == ""
     assert all(row[1] == ex.NOT_RUN_YET for row in _table(page))
+
+
+# --- the busy state, the result panel and a clicked spot (#1948) -------------------------
+
+
+def _blocking_preview(monkeypatch):
+    """Make ``run_preview`` wait for a release; return the release, the calls and the readers."""
+    import threading
+
+    release, calls, readers = threading.Event(), [], []
+    real = sp.run_preview
+
+    def run_preview(movie, options, **kwargs):
+        calls.append(movie)
+        release.wait(30)
+        reader, preview = real(movie, options, **kwargs)
+        readers.append(reader)
+        return reader, preview
+
+    monkeypatch.setattr(sp, "run_preview", run_preview)
+    return release, calls, readers
+
+
+@pytest.mark.gui
+@needs_qt
+def test_a_running_preview_is_busy_and_a_second_click_starts_no_second_run(
+    page, qtbot, monkeypatch, tmp_path
+) -> None:
+    from pyqtgraph.Qt import QtCore
+
+    release, calls, _readers = _blocking_preview(monkeypatch)
+    page.set_movie(_write_movie(tmp_path / "movie.tif"))
+    qtbot.mouseClick(page.preview_button, QtCore.Qt.MouseButton.LeftButton)
+    assert page.busy
+    assert page.preview_busy.is_running()
+    assert page.preview_busy.task_name == "Previewing the extraction of movie.tif…"
+    assert page.preview_busy.cancel_button.isVisibleTo(page.widget)
+    assert not page.preview_button.isEnabled() and not page.extract_button.isEnabled()
+    qtbot.mouseClick(page.preview_button, QtCore.Qt.MouseButton.LeftButton)
+    assert page.preview() is False  # refused by the page too, not only by the button
+    release.set()
+    _wait(qtbot, page)
+    assert len(calls) == 1
+    assert not page.preview_busy.is_running()
+    assert page.preview_button.isEnabled() and page.extract_button.isEnabled()
+
+
+@pytest.mark.gui
+@needs_qt
+def test_cancel_frees_the_page_at_once_and_the_preview_closes_its_movie(
+    page, qtbot, monkeypatch, tmp_path
+) -> None:
+    from pyqtgraph.Qt import QtCore
+
+    release, _calls, readers = _blocking_preview(monkeypatch)
+    page.set_movie(_write_movie(tmp_path / "movie.tif"))
+    assert page.preview() is True
+    future = page._tasks.future
+    qtbot.mouseClick(page.preview_busy.cancel_button, QtCore.Qt.MouseButton.LeftButton)
+    assert not page.busy and not page.preview_busy.is_running()
+    assert page.preview_button.isEnabled()
+    assert page.messages[-1] == "Preview cancelled"
+    assert all(row[1] == ex.NOT_RUN_YET for row in _table(page))
+    release.set()
+    qtbot.waitUntil(future.done, timeout=60_000)
+    qtbot.wait(4 * ex._POLL_MS)
+    (reader,) = readers
+    assert reader.closed  # the cancelled preview kept no movie open
+    assert page.panels == [] and page.last_preview is None
+    assert page.result_box.isHidden()
+    assert page.cancel_preview() is False  # nothing runs now
+
+
+@pytest.mark.gui
+@needs_qt
+@pytest.mark.parametrize("rule", ["partner-in-both", "donor-anchored"])
+def test_the_result_panel_counts_the_spots_and_both_rules_naming_the_one_in_use(
+    page, qtbot, tmp_path, rule
+) -> None:
+    page.set_movie(_write_movie(tmp_path / "movie.tif"))
+    page.set_field("colocalization", rule)
+    assert page.preview() is True
+    _wait(qtbot, page)
+    assert not page.result_box.isHidden()
+    lines = page.result_lines
+    detect, coloc = page.last_preview.stage("detect"), page.last_preview.stage("colocalize")
+    other = next(r for r in coloc.outputs["rule_counts"] if r != rule)
+    assert lines[:3] == [
+        ("Donor spots", str(len(detect.outputs["donor_spots"])), ex.RESULT_TEXTS["donor"]),
+        ("Acceptor spots", str(len(detect.outputs["acceptor_spots"])), ex.RESULT_TEXTS["acceptor"]),
+        ("Control-point pairs", "3", ex.RESULT_TEXTS["pairs"]),
+    ]
+    in_use, not_in_use = lines[3:]
+    assert in_use[:2] == (f"Molecules, {rule} (in use)", str(coloc.outputs["rule_counts"][rule]))
+    assert in_use[2] == f"{ex.RULE_TEXTS[rule]} {ex.RESULT_TEXTS['in-use']}"
+    assert not_in_use[0] == f"Molecules, {other} (not in use)"
+    assert not_in_use[2] == f"{ex.RULE_TEXTS[other]} {ex.RESULT_TEXTS['not-in-use']}"
+    assert page.over_gate_box.isHidden()  # the fit is under its gate
+
+
+def test_the_panel_reads_the_outcomes_the_core_writes() -> None:
+    from tether.project import preview as core
+
+    assert (ex._FAILED, ex._SKIPPED, ex._OVER_GATE) == (
+        core.OUTCOME_FAILED,
+        core.OUTCOME_SKIPPED,
+        core.OUTCOME_OVER_GATE,
+    )
+
+
+def test_an_imported_map_says_it_needs_no_pairs() -> None:
+    from tether.project.preview import ExtractionPreview, StageResult
+
+    preview = ExtractionPreview(
+        (StageResult("pair", "skipped", message="the registration is imported"),)
+    )
+    assert ex.preview_result_lines(preview) == [
+        ("Control-point pairs", "not used", ex.RESULT_TEXTS["no-pairs"])
+    ]
+    assert ex.over_gate_text(preview) is None
+
+
+def _over_gate(monkeypatch) -> None:
+    """Make every preview's fit over its gate, as an over-gate native fit reads (ADR-0014)."""
+    real = sp.run_preview
+
+    def run_preview(movie, options, **kwargs):
+        reader, preview = real(movie, options, **kwargs)
+        stages = tuple(
+            dataclasses.replace(
+                s, outcome="over-gate", message="residual 0.750 px exceeds the 0.5 px gate"
+            )
+            if s.name == "register"
+            else s
+            for s in preview.stages
+        )
+        return reader, dataclasses.replace(preview, stages=stages)
+
+    monkeypatch.setattr(sp, "run_preview", run_preview)
+
+
+@pytest.mark.gui
+@needs_qt
+def test_an_over_gate_preview_explains_it_and_offers_both_choices_deciding_neither(
+    page, qtbot, monkeypatch, tmp_path
+) -> None:
+    _over_gate(monkeypatch)
+    page.set_movie(_write_movie(tmp_path / "movie.tif"))
+    texts = page.form_texts()
+    assert page.preview() is True
+    _wait(qtbot, page)
+    assert not page.over_gate_box.isHidden()
+    reg = page.last_preview.registration
+    text = page.over_gate_label.text()
+    assert text.startswith(
+        f"Registration over the gate: the channel map's residual is RMS {reg.rms_residual:.3f} "
+        f"px, larger than the {reg.gate_px:g} px gate (rms_gate)."
+    )
+    assert all(sentence in text for sentence in ex.OVER_GATE_TEXTS)
+    # Nothing is decided: the registration, the options and the project are as they were.
+    assert page._source_combo.currentData() == "native"
+    assert page.form_texts() == texts
+    assert page.last_result is None and not page.busy
+    # The first choice only sets the registration source; the user picks the file.
+    page.use_map_file()
+    assert page._source_combo.currentData() == "map-file"
+    assert page._source_field.text() == "" and page.form_texts() == texts
+    assert page.messages[-1] == "Choose the channel map file in Map file, then preview again"
+    page.set_movie("")
+    assert page.preview() is False
+    assert page.over_gate_box.isHidden() and page.result_box.isHidden()
+
+
+class _ClickPanel(_FakePanel):
+    """A fake viewer that keeps the click callback the page connects."""
+
+    def connect_spot_click(self, callback) -> None:
+        self.click = callback
+
+
+@pytest.mark.gui
+@needs_qt
+def test_a_click_on_the_movie_names_the_nearest_spot_its_position_and_intensity(
+    qtbot, tmp_path
+) -> None:
+    section = ex.ExtractionSection(status=lambda _m: None, panel_factory=_ClickPanel)
+    qtbot.addWidget(section.widget)
+    try:
+        section.set_movie(_write_movie(tmp_path / "movie.tif"))
+        assert section.preview() is True
+        _wait(qtbot, section)
+        x, y = _ACCEPTOR[1]
+        section.panel.click((y + 0.4, x - 0.4))
+        text = section.spot_label.text()
+        found = re.fullmatch(
+            r"Acceptor spot at x ([\d.]+) px, y ([\d.]+) px of the frame; "
+            r"intensity ([\d.e+]+) in frame 1\.",
+            text,
+        )
+        assert found, text
+        assert abs(float(found[1]) - x) < 0.5 and abs(float(found[2]) - y) < 0.5
+        assert float(found[3]) > _BG  # the peak of a spot, over the background
+        assert section.show_spot(0.0, 48.0) == "No detected spot within 3 px of the click."
+    finally:
+        section.close()
+
+
+def test_the_extraction_guide_quotes_every_text_of_the_result_panel() -> None:
+    """The docs guard of the extraction guide for the panel (#1948): each text is quoted."""
+    from pathlib import Path
+
+    guide = Path(__file__).resolve().parents[1] / "docs" / "how-to" / "extract-traces.md"
+    page = " ".join(guide.read_text(encoding="utf-8").split())
+    texts = [
+        *ex.RESULT_TEXTS.values(),
+        *ex.RULE_TEXTS.values(),
+        *ex.OVER_GATE_TEXTS,
+        "Preview result",
+        "Use a channel map file",
+        "No detected spot within",
+        "Preview cancelled",
+    ]
+    missing = [text for text in texts if text not in page]
+    assert not missing, missing
+    from tether.extract_choices import COLOCALIZATION_POLICIES
+
+    assert set(ex.RULE_TEXTS) == set(COLOCALIZATION_POLICIES)
 
 
 @pytest.mark.gui

@@ -99,6 +99,7 @@ __all__ = [
     "plot_spec",
     "population_rows",
     "selection_presets",
+    "state_levels",
     "value_selections",
 ]
 
@@ -669,6 +670,21 @@ def idealization_models(project: str | PathLike[str]) -> list[str]:
     from tether.project.idealize import list_idealizations  # noqa: PLC0415
 
     return list_idealizations(project)
+
+
+def state_levels(project: str | PathLike[str], model_name: str) -> list[float | None]:
+    """Return the level of each state of the model ``model_name``, by state index (#1976).
+
+    The levels are the model's means (``/idealization/{model_name}/mean``), the apparent-E
+    level the dwell-time figure names for each state. A model that stores no means gives
+    ``None`` for each of its states. Raise `KeyError` when the project has no such model.
+    """
+    from tether.project.idealize import read_idealization  # noqa: PLC0415
+
+    stored = read_idealization(project, model_name)
+    if stored.means is None:
+        return [None] * int(stored.nstates)
+    return [float(m) for m in stored.means]
 
 
 def selection_presets(project: str | PathLike[str]) -> dict[str, tuple[SavedSelection, ...]]:
