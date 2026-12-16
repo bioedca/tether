@@ -871,3 +871,30 @@ def test_edit_keyboard_shortcuts_opens_an_editor_that_takes_input(
         assert not dialog.isVisible()
         qtbot.waitUntil(lambda: QtWidgets.QApplication.activeModalWidget() is None, timeout=2000)
         editor.close()
+
+
+def test_the_sidecar_interpreter_is_stored_absolute_and_forgotten_on_none(
+    prefs: Path, tmp_path: Path
+) -> None:
+    """**Locate…** of the Idealize project dialog stores the sidecar's Python (#1971)."""
+    assert preferences.sidecar_python(prefs) is None
+    interpreter = tmp_path / "envs" / "sidecar" / "bin" / "python"
+    preferences.set_curator_name("Ada", prefs)
+    preferences.set_sidecar_python(interpreter, prefs)
+    assert preferences.sidecar_python(prefs) == interpreter
+    assert curator_name(prefs) == "Ada"  # the other keys are kept
+    with pytest.raises(ValueError, match="absolute"):
+        preferences.set_sidecar_python("python", prefs)
+    assert preferences.sidecar_python(prefs) == interpreter  # a refused value writes nothing
+    preferences.set_sidecar_python(None, prefs)
+    assert preferences.sidecar_python(prefs) is None
+    assert "sidecar_python" not in json.loads(prefs.read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize("value", [3, "", "relative/python", ["/a/python"], None])
+def test_a_stored_sidecar_that_is_not_an_absolute_path_reads_as_none(
+    prefs: Path, value: object
+) -> None:
+    prefs.parent.mkdir(parents=True)
+    prefs.write_text(json.dumps({"schema": 1, "sidecar_python": value}), encoding="utf-8")
+    assert preferences.sidecar_python(prefs) is None

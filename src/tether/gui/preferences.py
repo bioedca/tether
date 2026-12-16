@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 r"""What the application remembers between launches on this computer (#628, ADR-0122).
 
-The desktop application keeps nine things from one session to the next:
+The desktop application keeps ten things from one session to the next:
 
 * **Recent projects** — the last ten projects opened, newest first, for
   **File → Open recent**.
@@ -24,10 +24,14 @@ The desktop application keeps nine things from one session to the next:
   listed molecule (#631, #1923). Unset means on.
 * **Detail level** — how much detail the window shows, ``simple`` or ``expert`` (#1923).
   Unset means ``simple``. Each page that follows it has its own issue.
+* **Sidecar interpreter** — the Python of the sidecar environment, chosen with **Locate…**
+  in the **Idealize project** dialog (#1971). Unset means the usual search: the environment
+  variable, then the installer's ``envs/sidecar`` folder.
 
-**The Preferences window.** [`PreferencesDialog`][] (**Edit → Preferences…**) shows these
-settings with the trace colors and the update-check answer of ``settings.json``, and changes
-each through the shell's own setter. [`DetailLevel`][] holds the session's detail level and
+**The Preferences window.** [`PreferencesDialog`][] (**Edit → Preferences…**) shows the
+curator name, reopen at launch, theme, advance after accept or reject and detail level, with the
+trace colors and the update-check answer of ``settings.json``, and changes each through the
+shell's own setter. [`DetailLevel`][] holds the session's detail level and
 emits one ``changed`` signal per change, so a page can follow it with no restart. Both are Qt
 classes, built on first use: importing this module still loads no Qt.
 
@@ -54,9 +58,10 @@ absolute paths), ``resume`` (an object from a project identity to a ``molecule_k
 ``layout`` (an object with base64 ``geometry`` and ``state``, and the
 ``section_hidden`` dock names), ``curator_name`` (a string), ``reopen_last_project``
 (a boolean), ``theme`` (one of ``system``, ``light`` and ``dark``),
-``advance_after_curation`` (a boolean), ``detail_level`` (``simple`` or ``expert``) and
+``advance_after_curation`` (a boolean), ``detail_level`` (``simple`` or ``expert``),
 ``movie_locations`` (an object from a lower-case SHA-256 to an object with an
-absolute ``path``, an integer ``file_size`` and a number ``mtime``). Each key is checked on
+absolute ``path``, an integer ``file_size`` and a number ``mtime``) and ``sidecar_python``
+(an absolute path). Each key is checked on
 its own when read: a key that is missing or not in that
 form reads as its default, and the other keys still read. A file that is not a JSON object
 of this ``schema`` reads as empty. Reading never raises, never creates a file and never
@@ -144,7 +149,9 @@ __all__ = [
     "set_curator_name",
     "set_detail_level",
     "set_reopen_last_project",
+    "set_sidecar_python",
     "set_theme_mode",
+    "sidecar_python",
     "stored_layout",
     "theme_mode",
     "validate_curator_name",
@@ -198,6 +205,7 @@ _MOVIES = "movie_locations"
 _THEME = "theme"
 _ADVANCE = "advance_after_curation"
 _DETAIL = "detail_level"
+_SIDECAR = "sidecar_python"
 _CALIBRATION_BAND = "calibration_band"
 _SHA256_HEX = frozenset("0123456789abcdef")
 
@@ -581,6 +589,77 @@ def clear_layout(preferences_file: Path | None = None) -> Path:
 
     def mutate(data: dict[str, Any]) -> None:
         data.pop(_LAYOUT, None)
+
+    return _update(preferences_file, mutate)
+
+
+# --- the columns of the molecule table (#1928) ---------------------------------------
+
+#: The key of the molecule table's columns: an object with ``shown`` (the column names the
+#: user shows, in table order) and ``widths`` (an object from a column name to its width in
+#: pixels). It is checked on its own when read, like every other key.
+_MOLECULE_COLUMNS = "molecule_columns"
+
+#: The widest column the file keeps, in pixels: a larger stored width reads as no width.
+MOLECULE_COLUMN_MAX_WIDTH = 4000
+
+
+class StoredColumns(NamedTuple):
+    """The molecule table's columns as the user left them (#1928).
+
+    ``shown`` names the columns shown, in table order; ``widths`` maps a column name to its
+    width in pixels. A name this version does not know is kept as read, and the molecule
+    table ignores it.
+    """
+
+    shown: tuple[str, ...]
+    widths: dict[str, int]
+
+
+def molecule_columns(preferences_file: Path | None = None) -> StoredColumns | None:
+    """Return the stored columns of the molecule table, or ``None`` when none are stored.
+
+    A ``shown`` that is not a list of names reads as ``None``; a width that is not a whole
+    number from 1 to ``MOLECULE_COLUMN_MAX_WIDTH`` is left out.
+    """
+    value = _read(_resolve(preferences_file)).get(_MOLECULE_COLUMNS)
+    if not isinstance(value, dict):
+        return None
+    shown = value.get("shown")
+    if not isinstance(shown, list) or not all(isinstance(n, str) and n for n in shown):
+        return None
+    raw = value.get("widths")
+    widths = {
+        name: width
+        for name, width in (raw.items() if isinstance(raw, dict) else ())
+        if isinstance(name, str)
+        and isinstance(width, int)
+        and not isinstance(width, bool)
+        and 0 < width <= MOLECULE_COLUMN_MAX_WIDTH
+    }
+    return StoredColumns(tuple(dict.fromkeys(shown)), widths)
+
+
+def record_molecule_columns(
+    shown: Iterable[str],
+    widths: dict[str, int],
+    preferences_file: Path | None = None,
+) -> Path:
+    """Store the shown columns of the molecule table, in table order, and their widths.
+
+    Raises `ValueError` for an empty column name or a width outside 1 to
+    ``MOLECULE_COLUMN_MAX_WIDTH``.
+    """
+    names = [str(name) for name in dict.fromkeys(shown)]
+    if not all(names):
+        raise ValueError("a molecule table column needs a name")
+    sizes = {str(name): int(width) for name, width in widths.items()}
+    if not all(0 < width <= MOLECULE_COLUMN_MAX_WIDTH for width in sizes.values()):
+        raise ValueError(f"a molecule table column is 1 to {MOLECULE_COLUMN_MAX_WIDTH} pixels wide")
+    value = {"shown": names, "widths": sizes}
+
+    def mutate(data: dict[str, Any]) -> None:
+        data[_MOLECULE_COLUMNS] = value
 
     return _update(preferences_file, mutate)
 
@@ -1105,3 +1184,38 @@ def PreferencesDialog(shell: Any, parent: Any | None = None) -> Any:  # noqa: N8
     if cls is None:
         cls = _classes["dialog"] = _make_dialog_class()
     return cls(shell, parent)
+
+
+# --- the sidecar interpreter (#1971) -------------------------------------------------------
+
+
+def sidecar_python(preferences_file: Path | None = None) -> Path | None:
+    """Return the sidecar interpreter chosen with **Locate…**, or ``None`` when none is stored.
+
+    A value that is not an absolute path reads as ``None``. The file it names may have gone
+    since; the caller checks it before using it.
+    """
+    value = _read(_resolve(preferences_file)).get(_SIDECAR)
+    if not isinstance(value, str) or not value or not Path(value).is_absolute():
+        return None
+    return Path(value)
+
+
+def set_sidecar_python(
+    path: str | os.PathLike[str] | None, preferences_file: Path | None = None
+) -> Path:
+    """Store ``path`` as the sidecar interpreter; ``None`` returns to the usual search.
+
+    Raises `ValueError` (and writes nothing) for a path that is not absolute.
+    """
+    value = None if path is None else os.fspath(path)
+    if value is not None and not Path(value).is_absolute():
+        raise ValueError("the sidecar interpreter must be an absolute path")
+
+    def mutate(data: dict[str, Any]) -> None:
+        if value is None:
+            data.pop(_SIDECAR, None)
+        else:
+            data[_SIDECAR] = value
+
+    return _update(preferences_file, mutate)

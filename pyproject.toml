@@ -192,6 +192,8 @@ line-ending = "auto"
 branch = true
 source_pkgs = ["tether"]
 relative_files = true
+# Measures each Python subprocess, pytest-xdist workers included, in its own data file (ADR-0170).
+patch = ["subprocess"]
 omit = [
   # Runs only in the isolated tMAVEN sidecar interpreter (PRD §4.3), started as a script by
   # `tether.idealize.driver`; the base env cannot import tmaven.
