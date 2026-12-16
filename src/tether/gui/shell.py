@@ -10129,6 +10129,7 @@ class TetherShell:
             located_sidecar,
             read_fit_facts,
         )
+        from tether.services.curation_finish import undecided_rules
         from tether.services.ranking_reject import rejected_counts
 
         if self._idealize_dialog is not None and self._idealize_dialog.running:
@@ -10143,6 +10144,8 @@ class TetherShell:
         try:
             facts = read_fit_facts(project)
             rejected = rejected_counts(project, facts.conditions)
+            # The rule of each choice's undecided molecules, which the dialog states (#1927).
+            undecided = undecided_rules(project, facts.conditions)
         except Exception as exc:  # noqa: BLE001 - keep the GUI alive, report the read failure
             self._status(f"Idealize project unavailable: {exc}")
             return None
@@ -10152,6 +10155,7 @@ class TetherShell:
             facts,
             exclude_rejected=self._exclude_rejected,
             rejected=rejected,
+            undecided=undecided,
             sidecar_python=located_sidecar(),
             on_run=lambda fit: self._idealize_from_dialog(project, fit),
             on_show_analyze=self._show_idealized_in_analyze,

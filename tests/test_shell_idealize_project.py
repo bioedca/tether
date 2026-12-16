@@ -167,6 +167,77 @@ def test_a_choice_that_cannot_start_says_why() -> None:
     assert fit_refusal(_fit(stale_only=True), stale) is None
 
 
+# --- a finished curation (#1927, ADR-0171) ----------------------------------------------
+
+
+def _finish(project, undecided: str) -> None:
+    """Finish the curation of the store's one movie with *undecided* as its rule."""
+    from tether.services.curation_finish import finish_movie_curation, movie_curation
+
+    (movie,) = movie_curation(project.path)
+    with project.write_lock():
+        finish_movie_curation(project, movie, undecided, by="A. Curator")
+
+
+def test_the_scope_note_states_the_rule_of_the_undecided() -> None:
+    from tether.gui.idealize_project import scope_note
+    from tether.project.curation_finishes import UndecidedRule
+
+    none = frozenset()
+    assert scope_note(None, False) == "Fitted: accepted only."
+    assert scope_note(UndecidedRule(none, none, none), True) == "Fitted: accepted and rejected."
+    left_out = UndecidedRule(frozenset({"a", "b"}), none, none)
+    assert scope_note(left_out, False) == "Fitted: accepted only; 2 undecided left out."
+    kept = UndecidedRule(none, frozenset({"a"}), none)
+    assert scope_note(kept, True) == ("Fitted: accepted, rejected and undecided; 1 undecided kept.")
+    still = UndecidedRule(none, none, frozenset({"a"}))
+    assert scope_note(still, False) == (
+        "Fitted: accepted only; 1 undecided left out (curation not finished)."
+    )
+
+
+def test_kept_undecided_molecules_let_a_fit_start() -> None:
+    from tether.gui.idealize_project import fit_refusal
+
+    facts = _facts(accepted={None: 0})
+    assert fit_refusal(_fit(), facts) == "No molecule is accepted. Accept molecules first."
+    assert fit_refusal(_fit(), facts, kept={None: 2}) is None
+
+
+def test_a_finish_that_keeps_the_undecided_adds_them_to_the_fit(tmp_path, sidecar) -> None:
+    from tether.gui.idealize_project import fit_project, skipped_molecules
+
+    project, keys = _store(tmp_path, n=4)  # 0 accepted, 1 rejected, 2 and 3 undecided
+    _finish(project, "keep")
+    project.acquire_lock()
+    try:
+        result = fit_project(project, _fit(nstates=2))
+    finally:
+        project.release_lock()
+    assert result.fitted.molecule_keys == [keys[0], *sorted(keys[2:])]
+    assert skipped_molecules(project, _fit(nstates=2), result, keys) == {"rejected": 1}
+
+
+def test_a_finish_that_leaves_the_undecided_out_names_them_as_skipped(tmp_path, sidecar) -> None:
+    from tether.gui.idealize_project import fit_project, fit_summary, skipped_molecules
+
+    project, keys = _store(tmp_path, n=4)
+    _finish(project, "leave_out")
+    fit = _fit(nstates=2)
+    project.acquire_lock()
+    try:
+        result = fit_project(project, fit)
+    finally:
+        project.release_lock()
+    assert result.fitted.molecule_keys == [keys[0]]
+    skipped = skipped_molecules(project, fit, result, keys)
+    assert skipped == {"rejected": 1, "left_out": 2}
+    assert fit_summary(fit, result, skipped).endswith(
+        "Skipped: 1 rejected (Exclude rejected is on), 2 undecided and left out by a finished "
+        "curation."
+    )
+
+
 def test_a_fit_takes_only_the_methods_of_the_command() -> None:
     assert _fit().method == "vbconhmm"
     assert service.METHODS == ("vbconhmm", "ebhmm")
@@ -881,6 +952,24 @@ def test_a_located_sidecar_that_does_not_start_can_be_replaced_or_forgotten(
     assert again.forget_button.isHidden() and not again.locate_button.isHidden()
     assert not again.install_guide.isHidden()
     assert again.choice() == _fit()
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_the_dialog_states_the_rule_of_the_undecided_it_fits(shell, tmp_path, sidecar) -> None:
+    project, _keys = _store(tmp_path, n=4)
+    _finish(project, "leave_out")
+    assert shell.load_project(project.path) is not None
+    dialog = shell.show_idealize_dialog()
+    assert dialog is not None
+    assert dialog.scope == "Fitted: accepted only; 2 undecided left out."
+    dialog.set_exclude_rejected(False)
+    assert dialog.scope == "Fitted: accepted and rejected; 2 undecided left out."
+    # A refit uses the settings the model stored: the line does not apply.
+    dialog.set_choice(_fit(stale_only=True))
+    assert dialog.scope == ""
+    _assert_plain(dialog.texts())
+    dialog.dialog.close()
 
 
 @pytest.mark.gui

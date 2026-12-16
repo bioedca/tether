@@ -51,6 +51,7 @@ __all__ = [
     "reopen_movie_curation",
     "run",
     "run_reopen",
+    "undecided_rules",
 ]
 
 #: The command-line spelling of each undecided rule, and the stored value.
@@ -146,6 +147,27 @@ def layer_rules(
             out.append(([k for k in keys if k not in rule.left_out], rule))
         else:
             out.append((keys if named else None, rule))
+    return out
+
+
+def undecided_rules(
+    project: Project, conditions: Sequence[str] = ()
+) -> dict[str | None, UndecidedRule]:
+    """Return the undecided rule of every molecule (``None``) and of each condition (a read).
+
+    The application's **Idealize project…** fits the accepted molecules, so an undecided
+    molecule joins the fit only when a finish in force keeps it, and the dialog states the
+    rule of the molecules it fits
+    ([`UndecidedRule.text`][tether.project.curation_finishes.UndecidedRule.text]).
+    """
+    from tether.project.curation_finishes import undecided_rule_of  # noqa: PLC0415
+
+    whole = undecided_rule_of(project.path)
+    out: dict[str | None, UndecidedRule] = {None: whole}
+    if conditions:
+        members = project.molecules_by_condition()
+        for condition in conditions:
+            out[condition] = whole.within(members.get(condition, ()))
     return out
 
 
