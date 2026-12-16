@@ -860,7 +860,12 @@ class AnalysisSection:
         self._plot_combo.setCurrentIndex(self._plot_combo.findData(plot_id))
 
     def set_model(self, model_name: str) -> None:
-        """Choose the idealization model ``model_name``; raise `KeyError` if it is not one."""
+        """Choose the idealization model ``model_name``; raise `KeyError` if it is not one.
+
+        The model choices are read from the project again first, so a model a fit wrote
+        since the last draw can be chosen (#1971).
+        """
+        self._reload_models(reset_states=False)
         index = self._model_combo.findText(model_name)
         if index < 0:
             raise KeyError(f"the project has no idealization model {model_name!r}")

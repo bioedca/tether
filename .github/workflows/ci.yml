@@ -207,9 +207,14 @@ jobs:
     name: test
     # Without a limit a hung run holds the merge queue for GitHub's default 6 hours (#1643).
     # Successful legs took up to 49 minutes (macOS and Windows) on 2026-11-28/29, after rising
-    # from 8-17 minutes two weeks before; 90 leaves room for that growth. pytest's
+    # from 8-17 minutes two weeks before, and 90 left room for that growth. pytest's
     # faulthandler_timeout (pyproject.toml) prints a hung test's stack well before this stops it.
-    timeout-minutes: 90
+    # Linux and Windows keep 90. macOS gets 150 (#2069): on main's push runs of 2026-12-14/15 its
+    # leg took 70.7-88.5 minutes in 10 of 15 runs (33.2-42.9 in 4), and one was cancelled at 90
+    # at 92 % with no failed test; PR legs were cancelled the same way at 93-99 %. A hung macOS
+    # run now holds a macOS runner and the merge queue for up to 150 minutes. The key takes the
+    # matrix context, not the runner context, so the expression reads matrix.os.
+    timeout-minutes: ${{ matrix.os == 'macos-latest' && 150 || 90 }}
     strategy:
       fail-fast: false
       matrix:
