@@ -1110,9 +1110,15 @@ class TetherShell:
         # and while an open has set the new project but not yet its traces. Only traces on
         # the "corrected" layer take factors or draw corrected E (#362).
         self._traces_layer: str | None = None
+        # Every way in (#1929). Open sample data joins once its action exists (#665): until
+        # then the page is given none, so it shows no dead control.
         self._start_page = StartPage(
             on_open=lambda: self._open_project_dialog(),
             on_tutorial=self.open_tutorial,
+            on_new_from_movie=lambda: self.new_project_from_movie(),
+            on_import=lambda: self.import_deeplasi_bundle(),
+            on_open_recent=lambda path: self.load_project(path),
+            recent_projects=lambda: self.recent_projects(),
         )
         # The page of the Curate and correct section: the start page while nothing is
         # loaded, else the trace dock. The section stack itself is built further down.
@@ -6920,9 +6926,49 @@ class TetherShell:
 
     def _sync_start_page(self) -> None:
         empty = self._project_path is None and not self._traces
+        if empty:
+            # The list File -> Open recent has (#1929); the page reads it again as it shows.
+            self._start_page.set_recent_projects(self.recent_projects())
         self._curate_stack.setCurrentWidget(
             self._start_page.widget if empty else self._trace_dock.widget
         )
+
+    def new_project_from_movie(self, paths: Iterable[str | Path] | None = None) -> bool:
+        """Start page: show Prepare and add the movies of a new project to its Import list.
+
+        **New project from a movie** (#1929) is the first step for a user who has a movie
+        and no project: it shows the Prepare section and asks for the movies, which go to
+        the Import list as **Add movies…** puts them there; extraction then writes the
+        project. ``paths`` stands in for the file dialog. It writes nothing itself; it
+        returns whether the movies started to be read (``False`` when none is chosen).
+        """
+        from tether.gui.messages import Level
+
+        if PREPARE_SECTION not in self._sections.visible_ids:
+            self._status(
+                "New project from a movie: the Prepare section is not shown", Level.WARNING
+            )
+            return False
+        self.set_section(PREPARE_SECTION)
+        if paths is None:
+            paths = self._ask_new_project_movies()
+        files = [Path(p) for p in paths]
+        if not files:
+            self._status("New project from a movie: no movie chosen")
+            return False
+        return bool(self._import_page.add_movies(files))
+
+    def _ask_new_project_movies(self) -> list[str]:  # pragma: no cover - interactive dialog
+        """Ask for the movies of a new project, as Prepare's **Add movies…** does."""
+        from pyqtgraph.Qt import QtWidgets
+
+        from tether.services.movies import movie_file_suffixes
+
+        suffixes = " ".join(f"*{s}" for s in movie_file_suffixes())
+        paths, _ = QtWidgets.QFileDialog.getOpenFileNames(
+            self._window, "New project from a movie", "", f"Movies ({suffixes});;All files (*)"
+        )
+        return list(paths)
 
     @property
     def help_menu(self) -> QtWidgets.QMenu:
