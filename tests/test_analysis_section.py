@@ -950,6 +950,38 @@ def test_a_shortfall_takes_the_named_counts_then_the_plots_own_rule() -> None:
     assert _shortfall("population_state_number", 4, 4, known) == ()
 
 
+def test_the_uncorrected_count_is_read_through_a_confidence_band() -> None:
+    import numpy as np
+
+    from tether.analysis.histogram import Histogram1D, HistogramBootstrapCI
+    from tether.gui.analysis_section import _n_uncorrected
+
+    hist = Histogram1D(
+        counts=np.zeros(2),
+        bin_edges=np.array([0.0, 0.5, 1.0]),
+        density=False,
+        value_range=(0.0, 1.0),
+        n_samples=0,
+        n_molecules=3,
+        per_molecule_equal_weight=False,
+        efficiency="corrected",
+        n_uncorrected=2,
+    )
+    band = HistogramBootstrapCI(
+        histogram=hist,
+        ci_low=np.zeros(2),
+        ci_high=np.zeros(2),
+        std=np.zeros(2),
+        n_resamples=10,
+        ci_level=0.95,
+        seed=0,
+    )
+    assert _n_uncorrected(hist) == 2
+    assert _n_uncorrected(band) == 2
+    assert _n_uncorrected((band, None)) == 2
+    assert _n_uncorrected(object()) == 0
+
+
 def test_the_population_services_read_the_rows_and_freeze_the_value_selections(labelled) -> None:
     from tether.services.plots import population_rows, value_selections
 

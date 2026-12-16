@@ -365,6 +365,18 @@ def _count_n(result: Any) -> int | None:
         return None
 
 
+def _n_uncorrected(result: Any) -> int:
+    """Return how many molecules a series' result left out for want of a valid correction.
+
+    A result with an overlay is a tuple whose first item is the histogram, and a histogram
+    with a confidence band keeps the count on the histogram it wraps (#1973).
+    """
+    base = result[0] if isinstance(result, tuple) else result
+    if not hasattr(base, "n_uncorrected"):
+        base = getattr(base, "histogram", base)
+    return int(getattr(base, "n_uncorrected", 0) or 0)
+
+
 @dataclass(frozen=True)
 class SeriesPopulation:
     """What one layer holds and what the plot drew of it, in counts (#1973).
@@ -1344,10 +1356,7 @@ class AnalysisSection:
                             )
                         )
                     known.append((stale.get(series.label, 0), "have a stale fit (left out)"))
-                    base = result[0] if isinstance(result, tuple) else result
-                    known.append(
-                        (int(getattr(base, "n_uncorrected", 0) or 0), "have no valid correction")
-                    )
+                    known.append((_n_uncorrected(result), "have no valid correction"))
                     population = replace(
                         population,
                         drawn=drawn,
