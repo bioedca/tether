@@ -74,7 +74,11 @@ def test_it_installs_the_fetched_tmaven_and_never_touches_the_pin() -> None:
     assert '--tmaven-spec "$TMAVEN_DIR"' in install["run"]
     # The same tests as the pinned gate, so a failure here means the commit, not the selection.
     pinned = "pytest -m sidecar tests/test_*sidecar*.py"
-    assert pinned in PINNED.read_text(encoding="utf-8")
+    # The pinned line may name sidecar modules before the glob, to set the order its workers
+    # take them in (#1909); the glob still collects every one, so the tests are the same.
+    named_first = r"(?:tests/test_\w+_sidecar\.py )*"
+    pinned_line = r"pytest -m sidecar " + named_first + re.escape("tests/test_*sidecar*.py")
+    assert re.search(pinned_line, PINNED.read_text(encoding="utf-8"))
     parity = _steps()["Run the parity tests against the upstream tMAVEN"]
     assert pinned in parity["run"]
     assert parity["env"]["TETHER_REQUIRE_SIDECAR"] == "1"  # no green run with every test skipped
