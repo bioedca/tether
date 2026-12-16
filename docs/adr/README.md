@@ -222,6 +222,7 @@ else would make it a worse historical record in exchange for a working link.
 | [0167](0167-schema-version-5-marks-the-records-that-a-re-extraction-uses-again.md) | Schema version 5 marks the records that a re-extraction uses again | accepted | §5 (data model), §5.4 (a newer file does not open) |
 | [0168](0168-a-map-file-that-carries-the-pair-flag-is-format-4.md) | A map file that carries the pair flag is format 4 | accepted; amends the version rule of [ADR-0128](0128-the-map-file-carries-a-format-version-and-a-reader-refuses-a-newer-one.md) and the pair-map section of [ADR-0164](0164-a-channel-recipe-beside-a-map-brings-the-channel-into-the-map-s-coordinates.md), whose other decisions govern unchanged | §7.1 (FR-EXTRACT, registration), Appendix E stage 10 (map persistence) |
 | [0169](0169-a-standard-library-client-deposits-a-package-on-zenodo-and-only-publish-publishes.md) | A standard-library client deposits a package on Zenodo, and only publish publishes | accepted | §7.14 (FR-DEPOSIT-3, FR-DEPOSIT-5, FR-DEPOSIT-6, FR-DEPOSIT-7), §2.2 (N5), §7.12 (outbound network), §12.8 (security) |
+| [0170](0170-each-required-test-leg-runs-in-three-pytest-xdist-workers.md) | The required test legs run in three pytest-xdist workers, Linux and macOS once #2037 and #2007 are fixed | accepted | §12.6 (CI merge gate); NFR-REPRO |
 
 <!-- gen:adr-index end -->
 

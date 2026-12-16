@@ -332,3 +332,25 @@ def test_the_help_shortcuts_item_outside_curate_shows_no_key(shell) -> None:
     shell._act_shortcuts.trigger()
     assert _cheatsheet_cells(shell.cheatsheet) == []
     assert not shell.cheatsheet.inactive_label.isHidden()
+
+
+@pytest.mark.gui
+def test_opening_analyze_replaces_a_queued_redraw_of_its_default_layer(shell, qtbot, tmp_path):
+    """A curation burst queues a redraw of the default layer (#1973); opening Analyze draws
+    at once, and the queued redraw must not land later over a newer status message."""
+    from pyqtgraph.Qt import QtCore
+
+    from _gui_harness import build_project
+    from tether.gui.shell import _HISTOGRAM_REFRESH_DEBOUNCE_MS
+
+    assert shell.load_project(build_project(tmp_path).path) is not None
+    assert shell.analysis_section.series_labels == ["All molecules"]  # the default layer
+    shell.set_section("curate")
+    qtbot.keyClick(shell.molecule_list, QtCore.Qt.Key.Key_Backspace)
+    assert shell._analysis_refresh_timer.isActive()  # the default layer is drawn again
+    shell.set_section("analyze")
+    assert not shell._analysis_refresh_timer.isActive()
+    assert shell.status_message.startswith("FRET-efficiency histogram (A1) — All molecules")
+    shell._status("a newer message")
+    qtbot.wait(_HISTOGRAM_REFRESH_DEBOUNCE_MS * 2)
+    assert shell.status_message == "a newer message"
