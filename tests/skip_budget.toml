@@ -58,7 +58,8 @@ min_collected = 13241
 # 68: plus the Python-Markdown render test of the extension rows of #186 (test_docs_links.py).
 # 69: plus the built-site test of the source links of #1545 (test_docs_source_links.py).
 # 70: plus the built-site test of the published-site guard of #1546 (test_docs_site_brand.py).
-max_skipped = 70
+# 72: plus the two EPERM process-group tests of #2008 (test_benchmarks.py), which are POSIX only.
+max_skipped = 72
 
 [jobs."sidecar / parity"]
 min_collected = 26
@@ -449,6 +450,23 @@ jobs = ["test (windows-latest)"]
 why = """The test proves the measurement's process group is gone after an interrupt; the group
 kill uses os.killpg, which Windows lacks, and the benchmarks workflow runs only on
 ubuntu-latest (#1098); test (ubuntu-latest) and test (macos-latest) run the test."""
+
+[[skip]]
+test = "tests/test_benchmarks.py::test_the_error_is_re_raised_when_the_exited_childs_group_answers_eperm"
+reason = "process groups are POSIX; the job is Linux"
+jobs = ["test (windows-latest)"]
+why = """The test proves that EPERM from os.killpg on an exited child's group, as macOS answers
+it, does not replace the error run_child re-raises; Windows has no os.killpg or signal.SIGKILL,
+so the group kill never runs there (#2008); test (ubuntu-latest) and test (macos-latest) run
+the test."""
+
+[[skip]]
+test = "tests/test_benchmarks.py::test_eperm_from_the_group_of_a_running_child_is_raised"
+reason = "process groups are POSIX; the job is Linux"
+jobs = ["test (windows-latest)"]
+why = """The test proves that EPERM from os.killpg on a running child's group is raised, not
+hidden; Windows has no os.killpg or signal.SIGKILL, so the group kill never runs there
+(#2008); test (ubuntu-latest) and test (macos-latest) run the test."""
 
 [[skip]]
 test = "tests/test_gui_theme.py::test_the_napari_viewer_follows_the_theme"
