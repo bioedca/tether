@@ -231,6 +231,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # THROWAWAY (#2008): the Linux and Windows legs are not needed for this measurement.
+      - name: "#2008 stop the non-macOS legs (throwaway)"
+        if: runner.os != 'macOS'
+        run: exit 1
       - name: Restore env + install tether
         uses: ./.github/actions/setup-env
       - name: Install xvfb (Linux headless GL for napari)
@@ -298,7 +302,8 @@ jobs:
             done
           done
           echo "2008 failures: $fails"
-          test "$fails" -eq 0
+          # Stop the leg here: the full tier after this would hold a macOS runner for ~85 min.
+          echo "2008 done; ending the job on purpose (throwaway)"; exit 1
       - name: Run tests
         id: pytest
         env:
