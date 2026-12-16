@@ -979,6 +979,9 @@ class TetherShell:
         self._overlap_seam = overlap
         self._overlap_dock: Any | None = None
         self._overlap_dock_widget: Any | None = None
+        # The line that last tied each molecule name to its key in the message log (#1934):
+        # the status bar names a molecule as the list does, and the log keeps its key.
+        self._logged_keys: dict[str, tuple[str, Any]] = {}
         # The embedded napari movie panel (#356, PRD §7.3). It is built when an opened
         # project has a movie whose file can be opened, docked in Curate and correct, and
         # torn down with the project, so a bare shell never builds a napari Viewer. The
@@ -1079,6 +1082,9 @@ class TetherShell:
         self._readiness_refresh_timer.timeout.connect(self.refresh_readiness)
         self._readiness_refresh_timer.timeout.connect(self._refresh_states_if_due)
         self._states_refresh_due = False
+        # The state counts of each model a fit wrote this session (#1972): the project they
+        # belong to, and per model name, oldest first, each fitted molecule key's count.
+        self._fitted_state_counts: tuple[Any, dict[str, dict[str, int]]] = (None, {})
 
         # Central surface: the pyqtgraph trace dock, behind the start page that shows
         # while no project is open and no molecules are loaded (#629).
@@ -1110,9 +1116,15 @@ class TetherShell:
         # and while an open has set the new project but not yet its traces. Only traces on
         # the "corrected" layer take factors or draw corrected E (#362).
         self._traces_layer: str | None = None
+        # Every way in (#1929). Open sample data joins once its action exists (#665): until
+        # then the page is given none, so it shows no dead control.
         self._start_page = StartPage(
             on_open=lambda: self._open_project_dialog(),
             on_tutorial=self.open_tutorial,
+            on_new_from_movie=lambda: self.new_project_from_movie(),
+            on_import=lambda: self.import_deeplasi_bundle(),
+            on_open_recent=lambda path: self.load_project(path),
+            recent_projects=lambda: self.recent_projects(),
         )
         # The page of the Curate and correct section: the start page while nothing is
         # loaded, else the trace dock. The section stack itself is built further down.
@@ -1133,16 +1145,22 @@ class TetherShell:
         self._movie_switcher.setAccessibleName("Movie")
         self._movie_switcher.setEnabled(False)
         self._movie_switcher.currentIndexChanged.connect(self._on_movie_switched)
-        self._molecule_list = QtWidgets.QListWidget()
-        self._molecule_list.currentRowChanged.connect(self._on_list_row_changed)
-        # Each row's curation state, the progress counts and the filter (#630).
+        # Each row's curation state, the progress counts and the filter (#630), in a table
+        # whose columns the user picks and sorts without changing the stored order (#1928).
         from tether.gui.molecule_list import MoleculeListView
 
         self._molecule_view = MoleculeListView(
-            self._molecule_list,
             movie_name=self._movie_name,
             on_filter_changed=self._on_molecule_filter_changed,
+            on_order_changed=self._on_molecule_order_changed,
+            on_go_to=self.go_to_molecule,
+            stored_columns=(
+                None if preferences_file is None else preferences.molecule_columns(preferences_file)
+            ),
+            on_columns_changed=self._remember_molecule_columns,
         )
+        self._molecule_list = self._molecule_view.table
+        self._molecule_list.currentRowChanged.connect(self._on_list_row_changed)
         # The ranker's pre-sort (#639): "File order" shows the rows in extraction order for
         # this pass, and keeps the scores. It is off, and disabled, until the scores arrive.
         self._file_order_box = QtWidgets.QCheckBox("File order")
@@ -1311,6 +1329,13 @@ class TetherShell:
             self._file_order_box, "traces", rule=self._file_order_unavailable
         )
         vbox.addWidget(self._exclude_rejected_box)
+        vbox.addWidget(self._molecule_view.toolbar)
+        self.require(self._molecule_view.go_to_field, "traces")
+        # On only while a column sorts the table; its gate says why it is off (#1928).
+        self._ranker_order_gate = self.require(
+            self._molecule_view.ranker_order_button, "traces", rule=self._ranker_order_unavailable
+        )
+        vbox.addWidget(self._molecule_view.order_bar)
         vbox.addWidget(self._molecule_list, stretch=1)
         vbox.addWidget(category_title)
         vbox.addWidget(self._categories_button)
@@ -1956,6 +1981,9 @@ class TetherShell:
         self._sync_section_menus()
         if section_id == "analyze":
             # A fit made in another section may have added a model: read the choices again.
+            # This draw replaces a redraw queued by a curation burst, which would otherwise
+            # land later and put its summary over a newer status message (#1973).
+            self._analysis_refresh_timer.stop()
             self._analysis_section.refresh()
         elif section_id == CURATE_SECTION:
             # A movie linked again in Prepare's Import dock is shown from its new place (#1515).
@@ -2448,8 +2476,8 @@ class TetherShell:
         """Prepare's Import dock (#913): add movies, pair them, set the layout, repair."""
         from tether.gui.import_page import ImportPage
 
-        def use_movie(path: Path, layout_texts: dict[str, str]) -> None:
-            self._extraction.set_movie(path)
+        def use_movie(path: Path, layout_texts: dict[str, str], frame_time: float | None) -> None:
+            self._extraction.set_movie(path, frame_time=frame_time)
             for name, text in layout_texts.items():
                 self._extraction.set_field(name, text)
 
@@ -2585,6 +2613,13 @@ class TetherShell:
         self._act_reset_view = menu.addAction("Reset trace &view")
         self._act_reset_view.triggered.connect(self._trace_dock.reset_view)
         self.require(self._act_reset_view, "traces")
+        # The idealized path and its state markers (#1972): a view, on by default. Its key
+        # is the curation key S, which toggles this action, so the two never disagree.
+        self._act_show_idealized = menu.addAction("Show &idealized path")
+        self._act_show_idealized.setCheckable(True)
+        self._act_show_idealized.setChecked(self._trace_dock.idealization_shown)
+        self._act_show_idealized.toggled.connect(self._set_idealized_shown)
+        self.require(self._act_show_idealized, "traces")
         menu.addSeparator()
         # Synchronized scrubbing (#366): on unless the user turns it off here.
         self._act_link_frames = menu.addAction("&Link trace and movie frames")
@@ -2660,8 +2695,12 @@ class TetherShell:
         return self._act_idealize_project
 
     @property
-    def molecule_list(self) -> QtWidgets.QListWidget:
-        """The browser-panel ``QListWidget`` whose current row is the selected molecule."""
+    def molecule_list(self) -> Any:
+        """The browser-panel molecule table whose current row is the selected molecule.
+
+        A [`MoleculeTable`][tether.gui.molecule_list.MoleculeTable] (#1928): its
+        ``currentRow`` is a list row, whatever order a column sort shows.
+        """
         return self._molecule_list
 
     @property
@@ -2892,8 +2931,11 @@ class TetherShell:
             for i, trace in enumerate(self._traces)
         ]
         self._molecule_view.set_filter(FILTER_ALL)
+        self._molecule_view.set_stored_order_name("file order")
         self._molecule_view.populate(
-            [self._row_name(i, trace) for i, trace in enumerate(self._traces)], matched
+            [self._row_name(i, trace) for i, trace in enumerate(self._traces)],
+            matched,
+            traces=self._traces,
         )
         self._molecule_view.sync_header(-1)
         self._sync_tag_completions()
@@ -2909,6 +2951,43 @@ class TetherShell:
     def _row_name(row: int, trace: TraceView) -> str:
         """The name a list row shows for ``trace``: its own, else ``mol-<row>``."""
         return trace.name or f"mol-{row}"
+
+    def molecule_name(self, key: str, row: int | None = None) -> str:
+        """The name the molecule list shows for the molecule ``key`` (#1934).
+
+        The status bar, the **Edit** menu's undo and redo entries and the Overlap dock
+        name a molecule by this name, never by its 64-hex key. One molecule can have
+        several list rows (two frame ranges), each with a name of its own, so ``row`` (a
+        list row) gives the name of that row when it shows ``key``; otherwise the first
+        row that shows ``key`` gives it. A key that no row shows is returned as it is.
+        """
+        traces = self._traces
+        if row is not None and 0 <= row < len(traces) and traces[row].molecule_key == key:
+            return self._row_name(self._store_row(row), traces[row])
+        for each, trace in enumerate(traces):
+            if trace.molecule_key == key:
+                return self._row_name(self._store_row(each), trace)
+        return key
+
+    def _logged_name(self, key: str, row: int | None = None) -> str:
+        """[`molecule_name`][] for a message, with the full key kept in the message log.
+
+        When a name stands for ``key`` and the Messages panel holds no line that says so,
+        the log gets one, ``Molecule mol-4 has the key …``, so a support request can still
+        quote the key (#1934); later messages about it carry the name alone. The panel
+        keeps only its latest messages, so the line is written again once it has left.
+        """
+        name = self.molecule_name(key, row)
+        if name == key:
+            return name
+        logged = self._logged_keys.get(name)
+        if logged is not None and logged[0] == key:
+            line = logged[1]
+            if any(message is line for message in reversed(self._messages.history)):
+                return name
+        line = self._messages.post(f"Molecule {name} has the key {key}")
+        self._logged_keys[name] = (key, line)
+        return name
 
     @property
     def molecule_view(self) -> Any:
@@ -3146,10 +3225,13 @@ class TetherShell:
         scores = {} if self._presort_fit is None else self._presort_fit.score_by_row
         self._store_rows = list(order)
         self._traces = [by_store[row][0] for row in order]
+        ranked = self._presort_fit is not None and not self._file_order_box.isChecked()
+        view.set_stored_order_name("ranker order" if ranked else "file order")
         view.populate(
             [self._row_name(row, by_store[row][0]) for row in order],
             [by_store[row][1] for row in order],
             [scores.get(row) for row in order],
+            traces=self._traces,
         )
         self._show_recommended()
         self._wire_roundtrip()
@@ -3991,6 +4073,46 @@ class TetherShell:
             self._status(f"{self.status_message} (from the top of the list)")
         return row
 
+    # --- the molecule table: its order, Go to molecule, its columns (#1928) -------------
+
+    def _ranker_order_unavailable(self) -> str | None:
+        """Why **Ranker order** is off: no column sorts the table, so it shows that order."""
+        if self._molecule_view.sort_key is not None:
+            return None
+        return "Not available: the list already shows its stored order (no column sorts it)."
+
+    def _on_molecule_order_changed(self) -> None:
+        """After a column sort or **Ranker order**: say which order Next and Previous follow."""
+        self._ranker_order_gate.recheck()
+        view = self._molecule_view
+        self._status(f"Molecule list {view.order_text()}; Next and Previous follow this order")
+
+    def go_to_molecule(self, text: str) -> int | None:
+        """Select the molecule that **Go to molecule** names: a number or a name (#1928).
+
+        Returns its list row. A molecule the filter hides is shown by showing all molecules
+        first, as a selection from outside the list is. The status says when none matches.
+        """
+        from tether.gui.messages import Level
+
+        text = text.strip()
+        if not self._traces:
+            self._status("Go to molecule: no molecules are listed", Level.WARNING)
+            return None
+        row = self._molecule_view.find_row(text)
+        if row is None:
+            self._status(f"Go to molecule: no molecule is named {text!r}", Level.WARNING)
+            return None
+        self._select_shown(row)
+        self._molecule_list.setFocus()
+        return row
+
+    def _remember_molecule_columns(self, shown: tuple[str, ...], widths: dict[str, int]) -> None:
+        """Keep the molecule table's shown columns and widths for the next launch."""
+        self._remember(
+            lambda: preferences.record_molecule_columns(shown, widths, self._preferences_file)
+        )
+
     # --- "find traces like these" (#641) -----------------------------------------------
 
     @property
@@ -4346,7 +4468,9 @@ class TetherShell:
             self._show_tags()
             # Navigation (via the ←/→/↑/↓ keys or a click) shows which molecule is
             # active — so the live smoke sees NEXT/PREV firing, not just accept.
-            self._status(f"Molecule {self._row_name(row, trace)} ({row + 1}/{len(self._traces)})")
+            # In a column sort the place is the row's place in the table, and the order is
+            # named (#1928).
+            self._status(self._molecule_view.position_text(row, self._row_name(row, trace)))
             # Refresh the overlap view last, so a seam failure surfaces (overwriting
             # the navigation status) rather than being clobbered by it; a successful
             # refresh sets no status, leaving the molecule message in place.
@@ -4386,6 +4510,11 @@ class TetherShell:
         except Exception as exc:  # noqa: BLE001 - keep the GUI alive, report the cause
             self._status(f"Overlap view failed: {exc}")
             return
+        if info is not None:
+            # The seam names the molecule by its key; the dock shows the list's name (#1934).
+            info = dataclasses.replace(
+                info, name=self.molecule_name(trace.molecule_key, self._current_index)
+            )
         dock = self._overlap_dock
         newly_built = dock is None
         if newly_built:
@@ -5958,6 +6087,7 @@ class TetherShell:
                 if prior_epoch_lost:
                     self._lock_refresh_timer.stop()
                     self._reject_active_conditions_dialog()
+                    self._drop_idealize_choice()
                     self._curation_project = None
                     self._session_project = None
                     self._claimed_project_key = None
@@ -5976,6 +6106,8 @@ class TetherShell:
                     )
                 return None
 
+        if project is not self._curation_project:
+            self._drop_idealize_choice()
         self._curation_project = project if writable else None
         self._session_project = session_project
         self._claimed_project_key = claimed_key if session_project is not None else None
@@ -6511,6 +6643,7 @@ class TetherShell:
             self._lock_refresh_timer.stop()
             self._close_model_sessions(keep=True)
             self._reject_active_conditions_dialog()
+            self._drop_idealize_choice()
             self._curation_project = None
             self._set_read_only_reason(f"session lock lost: {exc}")
             self._import_page.set_project(self._project_path, None)
@@ -6798,6 +6931,7 @@ class TetherShell:
         name = self._project_path.name
         self._remember_position()
         self._reject_active_conditions_dialog()
+        self._drop_idealize_choice()
         self._close_generation_page()
         self._lock_refresh_timer.stop()
         self._curation_project = None
@@ -6852,9 +6986,49 @@ class TetherShell:
 
     def _sync_start_page(self) -> None:
         empty = self._project_path is None and not self._traces
+        if empty:
+            # The list File -> Open recent has (#1929); the page reads it again as it shows.
+            self._start_page.set_recent_projects(self.recent_projects())
         self._curate_stack.setCurrentWidget(
             self._start_page.widget if empty else self._trace_dock.widget
         )
+
+    def new_project_from_movie(self, paths: Iterable[str | Path] | None = None) -> bool:
+        """Start page: show Prepare and add the movies of a new project to its Import list.
+
+        **New project from a movie** (#1929) is the first step for a user who has a movie
+        and no project: it shows the Prepare section and asks for the movies, which go to
+        the Import list as **Add movies…** puts them there; extraction then writes the
+        project. ``paths`` stands in for the file dialog. It writes nothing itself; it
+        returns whether the movies started to be read (``False`` when none is chosen).
+        """
+        from tether.gui.messages import Level
+
+        if PREPARE_SECTION not in self._sections.visible_ids:
+            self._status(
+                "New project from a movie: the Prepare section is not shown", Level.WARNING
+            )
+            return False
+        self.set_section(PREPARE_SECTION)
+        if paths is None:
+            paths = self._ask_new_project_movies()
+        files = [Path(p) for p in paths]
+        if not files:
+            self._status("New project from a movie: no movie chosen")
+            return False
+        return bool(self._import_page.add_movies(files))
+
+    def _ask_new_project_movies(self) -> list[str]:  # pragma: no cover - interactive dialog
+        """Ask for the movies of a new project, as Prepare's **Add movies…** does."""
+        from pyqtgraph.Qt import QtWidgets
+
+        from tether.services.movies import movie_file_suffixes
+
+        suffixes = " ".join(f"*{s}" for s in movie_file_suffixes())
+        paths, _ = QtWidgets.QFileDialog.getOpenFileNames(
+            self._window, "New project from a movie", "", f"Movies ({suffixes});;All files (*)"
+        )
+        return list(paths)
 
     @property
     def help_menu(self) -> QtWidgets.QMenu:
@@ -8198,6 +8372,7 @@ class TetherShell:
             photobleach=self._photobleach,
             grid=self._toggle_grid,
             reset_view=self._trace_dock.reset_view,
+            toggle_idealized=self._toggle_idealized,
         )
 
     def _curate_current(self, action: CurationAction) -> None:
@@ -8252,7 +8427,7 @@ class TetherShell:
             self._status("Un-reject unavailable: selected molecule is not rejected")
             return
 
-        target = trace.name or trace.molecule_key
+        target = self._logged_name(key, row)
         # The press stays one undo step even when it changed nothing, so an undo after it
         # leaves the molecule as it was before the press rather than taking back the
         # reason chosen before it (#1757).
@@ -8310,7 +8485,7 @@ class TetherShell:
         project, row, trace, nonce = selection
         key = trace.molecule_key
         assert key is not None  # _writable_selection requires a project molecule
-        target = trace.name or key
+        target = self._logged_name(key, row)
         before = _read_or_none(lambda: curation_snapshot(project.path, key))
         if before is None:
             self._status(f"{verb} failed: the curation of {target} cannot be read")
@@ -8689,7 +8864,7 @@ class TetherShell:
         project, row, trace, nonce = selection
         key = trace.molecule_key
         assert key is not None  # _writable_selection requires a project molecule
-        target = trace.name or key
+        target = self._logged_name(key, row)
         name = tag.strip()
         write = add_molecule_tag if add else remove_molecule_tag
         try:
@@ -9246,7 +9421,7 @@ class TetherShell:
             self._keep_history_if_unchanged(key, before, read)
             self._status(f"{verb} failed: {exc}")
             return
-        target = trace.name or key
+        target = self._logged_name(key, row)
         self._record_undo(
             CATEGORY,
             key,
@@ -9280,17 +9455,18 @@ class TetherShell:
             self._keep_history_if_unchanged(key, before, read)
             self._status(f"{verb} failed: {exc}")
             return
+        target = self._logged_name(key, row)
         self._record_undo(
             CATEGORY,
             key,
             row,
-            f"category clearing for {trace.name or key}",
+            f"category clearing for {target}",
             before,
             after=_read_or_none(read),
         )
         self._molecule_view.update_rows(self._molecule_view.rows_of_key(key), category="")
         self._after_states_changed()
-        self._status(f"Category cleared for {trace.name or key}")
+        self._status(f"Category cleared for {target}")
 
     # --- the category list of the selected molecule's condition (#633) ----------
 
@@ -9811,21 +9987,21 @@ class TetherShell:
         self._queue_analysis_refresh()
         self._queue_readiness_refresh()
         self._queue_states_refresh()  # a window edit can make the row's fit stale
+        target = self._logged_name(key, row)
         try:
             by_row = self._show_stored_windows(project.path, (key,))
         except Exception as exc:  # noqa: BLE001 - the write stands; say what is not shown
             self._record_undo(WINDOW, key, row, undo_text, None)  # cannot be undone
             self._status(
-                f"Analysis window saved for {trace.name or key}, "
-                f"but the trace view could not reread it: {exc}"
+                f"Analysis window saved for {target}, but the trace view could not reread it: {exc}"
             )
             return
         after = _window_state(tuple(by_row.values()), store_row)
-        description = f"{undo_text} for {trace.name or key}"
+        description = f"{undo_text} for {target}"
         self._record_undo(WINDOW, key, row, description, before, after=after)
         selected = by_row.get(store_row) or next(iter(by_row.values()))
         start, stop = selected.window
-        self._status(f"{done} [{start}, {stop}) for {trace.name or key}")
+        self._status(f"{done} [{start}, {stop}) for {target}")
 
     def _show_stored_windows(
         self, path: str | Path, keys: Iterable[str]
@@ -9856,6 +10032,8 @@ class TetherShell:
                 continue
             window = _relative_window(mine.frame_range[0], listed.n_frames, mine.window)
             self._traces[i] = replace(listed, analysis_window=window)
+            # The table's window values follow the new window (#1928).
+            self._molecule_view.set_trace(i, self._traces[i])
             if i == current and self._trace_dock.trace is not None:
                 self._trace_dock.set_analysis_window(window)
         return by_row
@@ -9864,6 +10042,15 @@ class TetherShell:
         """Show or hide the trace panel's grid (``G``, #364): a view, it writes nothing."""
         shown = self._trace_dock.toggle_grid()
         self._status("Grid shown" if shown else "Grid hidden")
+
+    def _toggle_idealized(self) -> None:
+        """Show or hide the idealized path (``S``, #1972) through its Curation menu item."""
+        self._act_show_idealized.toggle()
+
+    def _set_idealized_shown(self, shown: bool) -> None:
+        """Show or hide the idealized path and its state markers: a view, it writes nothing."""
+        self._trace_dock.set_idealization_shown(shown)
+        self._status("Idealized path shown" if shown else "Idealized path hidden")
 
     def _follow_calibration_band_preference(self) -> None:
         """Show the calibration band as the preferences file says; store each click (#1958).
@@ -9935,13 +10122,23 @@ class TetherShell:
         """Open "Idealize project…" (``I``, **Idealize** menu, #625); return the dialog.
 
         The dialog ([`IdealizeProjectDialog`][tether.gui.idealize_project.IdealizeProjectDialog])
-        shows non-modal over the window, with the facts of the open project read now; its
-        **Idealize** starts [`idealize_project`][] with the choice. ``None``, with a status
-        message, when no fit can run: no writable project, or a background task running.
+        shows non-modal over the window, with the facts of the open project read now and the
+        sidecar stored with its **Locate…** (#1971); its **Run** starts [`idealize_project`][]
+        with the choice, and the dialog then shows the running fit and its summary. While a
+        fit it started runs, this shows that dialog again. ``None``, with a status message,
+        when no fit can run: no writable project, or a background task running.
         """
-        from tether.gui.idealize_project import IdealizeProjectDialog, read_fit_facts
+        from tether.gui.idealize_project import (
+            IdealizeProjectDialog,
+            located_sidecar,
+            read_fit_facts,
+        )
         from tether.services.ranking_reject import rejected_counts
 
+        if self._idealize_dialog is not None and self._idealize_dialog.running:
+            self._idealize_dialog.dialog.show()
+            self._idealize_dialog.dialog.raise_()
+            return self._idealize_dialog
         reason = self._idealize_unavailable()
         project = self._curation_project
         if reason is not None or project is None:
@@ -9959,21 +10156,61 @@ class TetherShell:
             facts,
             exclude_rejected=self._exclude_rejected,
             rejected=rejected,
+            sidecar_python=located_sidecar(),
+            on_run=lambda fit: self._idealize_from_dialog(project, fit),
+            on_show_analyze=self._show_idealized_in_analyze,
             parent=self._window,
         )
         self._idealize_dialog = dialog
 
-        def accepted() -> None:
-            self._idealize_dialog = None
-            self.idealize_project(dialog.choice())
+        def closed() -> None:
+            # Closed while its fit runs, it is kept: the fit ends in it, and I shows it again.
+            if self._idealize_dialog is dialog and not dialog.running:
+                self._idealize_dialog = None
 
-        def rejected() -> None:
-            self._idealize_dialog = None
-
-        dialog.dialog.accepted.connect(accepted)
-        dialog.dialog.rejected.connect(rejected)
-        dialog.dialog.open()
+        dialog.dialog.finished.connect(closed)
+        # Modeless, not open(): open() is window-modal, and the dialog stays while the fit
+        # runs, which must leave the window usable (#1971).
+        dialog.dialog.setModal(False)
+        dialog.dialog.show()
         return dialog
+
+    def _idealize_from_dialog(self, project: Any, fit: Any) -> bool:
+        """Run the dialog's *fit* only on the *project* the dialog read (#1971 review).
+
+        The dialog is modeless, so another project can open behind it; its choices then
+        describe a project that is not the open one, and the fit is refused.
+        """
+        if self._curation_project is not project:
+            self._drop_idealize_choice()
+            self._status(
+                "Idealize project unavailable: the open project changed since the dialog "
+                "opened; open Idealize project… again"
+            )
+            return False
+        return self.idealize_project(fit)
+
+    def _drop_idealize_choice(self) -> None:
+        """Close an "Idealize project…" dialog that has not started its fit.
+
+        Its facts and choices are those of the project it read, so it goes when that
+        project closes, loses its lock or gives way to another (#1971 review). A dialog
+        whose fit runs stays: the fit holds the project until it ends.
+        """
+        dialog = self._idealize_dialog
+        if dialog is None or dialog.running:
+            return
+        self._idealize_dialog = None
+        with suppress(RuntimeError):
+            dialog.dialog.close()
+
+    def _show_idealized_in_analyze(self, model_name: str | None) -> None:
+        """Open Analyze with *model_name*, the model the fit wrote, chosen (#1971 review)."""
+        self.set_section(ANALYZE_SECTION)
+        if model_name is None:
+            return
+        with suppress(KeyError):
+            self._analysis_section.set_model(model_name)
 
     def idealize_project(self, fit: Any) -> bool:
         """Start the whole-project fit *fit* (#625).
@@ -9984,10 +10221,12 @@ class TetherShell:
         project stays open for browsing while every project write waits for it. The fit
         is the ``idealize`` command on the session's own project handle, bound to the
         exact lock held when it starts. A cancel stops it before its model is written,
-        so the project is unchanged. Returns whether it started; a refusal is a status
-        message and starts nothing.
+        so the project is unchanged. With no interpreter of its own, the fit uses the one
+        stored with **Locate…** (#1971). The open dialog shows the stage, the count and the
+        elapsed time of the fit. Returns whether it started; a refusal is a status message
+        and starts nothing.
         """
-        from tether.gui.idealize_project import METHOD_LABELS
+        from tether.gui.idealize_project import METHOD_LABELS, FitProgress, located_sidecar
 
         reason = self._idealize_unavailable()
         if reason is not None:
@@ -9997,11 +10236,21 @@ class TetherShell:
         fit = dataclasses.replace(
             fit, include_rejected=not fit.stale_only and not self._exclude_rejected
         )
+        if fit.sidecar_python is None:
+            located = located_sidecar()
+            if located is not None:
+                fit = dataclasses.replace(fit, sidecar_python=str(located))
         label = METHOD_LABELS.get(fit.method, fit.method)
         what = f"Refitting the stale {fit.method} model" if fit.stale_only else "Idealizing project"
         self._status(f"{what} ({label})…")
+        tracker = FitProgress(fit)
+        idealizer = self._idealizer
+
+        def work(fit: Any, *, cancel: Any = None, progress: Any = None) -> Any:
+            return idealizer(fit, cancel=cancel, progress=tracker.forward_to(progress))
+
         started = self._tasks.start(
-            self._idealizer,
+            work,
             fit,
             context=fit,
             label=what,
@@ -10010,11 +10259,19 @@ class TetherShell:
             reports_progress=True,
         )
         self._sync_project_write_controls()
+        dialog = self._idealize_dialog
+        if started is not None and dialog is not None:
+            dialog.start_running(tracker, cancel=self._tasks.cancel)
         return started is not None
 
     def _finish_idealize(self, outcome: TaskOutcome) -> None:
         """Apply a finished project fit on the main thread: report it and draw the step line."""
-        from tether.gui.idealize_project import SIDECAR_REMEDY, outcome_message, stored_model
+        from tether.gui.idealize_project import (
+            SIDECAR_REMEDY,
+            outcome_message,
+            skipped_molecules,
+            stored_model,
+        )
         from tether.gui.messages import Level
         from tether.gui.tasks import TaskState
         from tether.services.idealize import SidecarUnavailable
@@ -10025,22 +10282,45 @@ class TetherShell:
         self._sync_project_write_controls()
         if self._curation_project is None:
             self._retry_session_release()
+        dialog = self._idealize_dialog
+        if dialog is not None and not dialog.running:
+            dialog = None
+        elif dialog is not None and not dialog.dialog.isVisible():
+            # Closed while the fit ran: the summary waits in it no longer.
+            self._idealize_dialog = None
+            dialog = None
         if outcome.state is TaskState.CANCELLED:
             self._status("Idealize project cancelled: the project is unchanged")
+            if dialog is not None:
+                dialog.show_cancelled(self._idealization_names())
             return
         if outcome.state is not TaskState.DONE:
             self._refresh_project_lock()
             detail = f"Idealize project failed: {outcome.error}"
+            plain = f"{outcome.error}."
             if isinstance(outcome.error, SidecarUnavailable):
                 detail = f"{detail}. {SIDECAR_REMEDY}"
+                # The probe's detail can name an environment variable: not in the dialog.
+                plain = f"the sidecar did not start. {SIDECAR_REMEDY}"
             self._status(detail, Level.ERROR)
+            if dialog is not None:
+                dialog.show_failed(plain, self._idealization_names())
             return
         result = outcome.value
         self._queue_readiness_refresh()
         self._queue_states_refresh()  # the rows now have a fit
         self._queue_analysis_refresh()  # a model-derived plot may read the new fit
         self._status(outcome_message(fit, result))
+        if dialog is not None:
+            try:
+                keys = [trace.molecule_key for trace in self._traces]
+                skipped = skipped_molecules(self._curation_project, fit, result, keys)
+            except Exception:  # noqa: BLE001 - the summary must not hide the result
+                skipped = {}
+            dialog.show_finished(fit, result, skipped)
         stored = stored_model(result)
+        if stored is not None:
+            self._show_state_counts(stored)
         row = self._molecule_list.currentRow()
         key = self._traces[row].molecule_key if 0 <= row < len(self._traces) else None
         if stored is None or stored.idealized is None or key not in stored.molecule_keys:
@@ -10049,6 +10329,46 @@ class TetherShell:
             self._trace_dock.set_idealization(stored.idealized[stored.molecule_keys.index(key)])
         except Exception as exc:  # noqa: BLE001 - a mismatched result must not crash
             self._status(f"Idealize project: the step line of {key} cannot be drawn: {exc}")
+
+    def _show_state_counts(self, stored: Any) -> None:
+        """Fill the list's **States** column from the model a fit wrote (#1972).
+
+        Each row whose molecule the model fitted shows the number of distinct states of its
+        stored path. A fit replaces the stored model of its name, so the counts of that
+        model's earlier fit go with it: a molecule the new fit left out shows the count of
+        another model this session wrote that holds it, the latest one, or an empty cell.
+        """
+        from tether.gui.molecule_list import state_counts
+
+        keys = [trace.molecule_key for trace in self._traces]
+        try:
+            by_row = state_counts(keys, stored.molecule_keys, stored.state_paths)
+        except Exception as exc:  # noqa: BLE001 - a mismatched result must not crash
+            self._status(f"Idealize project: the state counts cannot be shown: {exc}")
+            return
+        project, models = self._fitted_state_counts
+        if project != self._project_path:
+            models = {}  # the counts of another project's models
+        models.pop(stored.model_name, None)  # replaced: the latest fit goes last
+        models[stored.model_name] = {keys[row]: n for row, n in by_row.items()}
+        self._fitted_state_counts = (self._project_path, models)
+        counts: dict[int, int | None] = {}
+        for row, key in enumerate(keys):
+            counts[row] = None
+            for by_key in models.values():  # oldest first, so the latest fit wins
+                if key in by_key:
+                    counts[row] = by_key[key]
+        self._molecule_view.set_state_counts(counts)
+
+    def _idealization_names(self) -> list[str]:
+        """The models the open project stores, for a cancelled or failed fit's dialog (#1971)."""
+        project = self._curation_project
+        if project is None:
+            return []
+        try:
+            return list(project.list_idealizations())
+        except Exception:  # noqa: BLE001 - a read failure must not hide the outcome
+            return []
 
     def _step(self, delta: int) -> None:
         if not self._traces:

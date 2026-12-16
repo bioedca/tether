@@ -78,6 +78,15 @@ whole trace ([`TraceDock.reset_view`][]). Selecting another molecule does the sa
 **Keep zoom** box is on. The intensity plot shows its own time-axis values whenever its time
 range differs from the FRET plot's, so the top plot is never read off an axis that is not its own.
 
+**Idealized path** (#1972). The step overlay is drawn above every E curve, wider than them
+([`IDEALIZED_PATH_WIDTH`][]), in the theme's ``idealized`` token, which meets the 3 : 1
+non-text contrast floor against the plot background in every theme and differs from the E
+colour. The E histogram beside it draws one horizontal marker at each state level the drawn
+path visits ([`state_levels`][], [`TraceDock.state_marker_levels`][]); a molecule with no
+path draws none, and the markers hide whenever the path does. The overlay and its markers are
+hidden and shown by [`TraceDock.set_idealization_shown`][] (the shell's curation key, **S**
+by default); the path itself is kept, and the choice is a view that writes nothing.
+
 **View options** (#1960). The **View options** menu at the right end of the legend has a
 check box for each optional part of the panel: **Cross-correlation**, **Intensity histogram**
 and **E histogram** ([`TRACE_PARTS`][], [`TraceDock.set_part_shown`][]). A hidden part leaves
@@ -123,6 +132,7 @@ __all__ = [
     "CALIBRATION_WINDOW_TEXT",
     "DEFAULT_CROSSCORR_MAX_LAG",
     "IDEALIZATION_HIDDEN_TEXT",
+    "IDEALIZED_PATH_WIDTH",
     "INTENSITY_MODE_LABELS",
     "KEEP_ZOOM_TEXT",
     "NO_CORRECTION_TEXT",
@@ -138,6 +148,7 @@ __all__ = [
     "TimeMode",
     "TraceDock",
     "TraceView",
+    "state_levels",
     "trace_from_smd",
 ]
 
@@ -169,6 +180,12 @@ TRACE_PART_LABELS: dict[TracePart, str] = {
 # The colours are named tokens of tether.gui.theme (donor green, acceptor red, FRET
 # blue, total grey, and an idealized line that stays visible in both themes, #617).
 _MARGINAL_ALPHA = 160  # opacity of the marginal-histogram bars (0-255)
+#: The pen width of the idealized path, in pixels (#1972): wider than the E curve (1 px), so
+#: the fitted steps read over a noisy trace. A rendering default; nothing stored depends on it.
+IDEALIZED_PATH_WIDTH = 2.5
+# The path's z-value: above every E curve, whatever order the curves were added in (#1972).
+_IDEALIZED_Z = 10
+_STATE_MARKER_WIDTH = 1.5  # the pen width of a state-level marker on the E histogram
 
 _FRET_LABEL = "apparent E"
 _CORRECTED_LABEL = "corrected E"
@@ -560,6 +577,20 @@ def _step_edges(centers: np.ndarray, step: float) -> np.ndarray:
     return edges
 
 
+def state_levels(idealized: np.ndarray | None) -> np.ndarray:
+    """The distinct state levels an idealized path visits, ascending (#1972).
+
+    ``idealized`` is a per-frame idealized FRET level, ``NaN`` where the path has no state
+    (outside the analysis window). Each finite value is the mean of the state of that frame,
+    so the distinct finite values are the states the path visits. ``None``, an empty path or
+    an all-``NaN`` path visits none and returns an empty array.
+    """
+    if idealized is None:
+        return np.empty(0, dtype=np.float64)
+    arr = np.asarray(idealized, dtype=np.float64).ravel()
+    return np.unique(arr[np.isfinite(arr)])
+
+
 class TraceDock:
     """A pyqtgraph per-trace viewer: intensity + FRET efficiency + marginal histograms.
 
@@ -870,9 +901,16 @@ class TraceDock:
         self._acceptor_curve = self._intensity_plot.plot([], [])
         self._total_curve = self._intensity_plot.plot([], [])
         self._fret_curve = self._fret_plot.plot([], [], connect="finite")
-        # Reserved idealization step overlay (empty/hidden until M2 S6).
+        # The idealization step overlay (empty/hidden until a fit draws one). Its z-value puts
+        # it above every E curve, whatever order they were added in (#1972).
         self._idealization_curve = self._fret_plot.plot([], [], stepMode="center")
+        self._idealization_curve.setZValue(_IDEALIZED_Z)
         self._idealization_curve.setVisible(False)
+        # Whether the overlay and its state markers show (#1972): a view, toggled by a key.
+        self._idealization_shown = True
+        # The E histogram's state-level markers (#1972): one horizontal line at each level
+        # the drawn path visits, redrawn by _render_idealization.
+        self._state_markers: list[Any] = []
         # The analysis-window bounds on the FRET panel: a line at the first frame
         # inside the window and one at the first frame after it (#359).
         self._window_lines = (
@@ -964,10 +1002,12 @@ class TraceDock:
             (self._acceptor_curve, "acceptor", 1.0),
             (self._total_curve, "total", 1.0),
             (self._fret_curve, "fret", 1.0),
-            (self._idealization_curve, "idealized", 1.5),
+            (self._idealization_curve, "idealized", IDEALIZED_PATH_WIDTH),
             (self._crosscorr_curve, "total", 1.5),
         ):
             curve.setPen(pg.mkPen(active.trace(token), width=width))
+        for marker in self._state_markers:
+            marker.setPen(self._state_marker_pen(active))
         self._draw_legend_swatches(active)
         reference = pg.mkPen(active.color("plot-axis"), width=1.0, style=self._dash_line())
         self._crosscorr_zero.setPen(reference)
@@ -1382,6 +1422,25 @@ class TraceDock:
         return self._idealized
 
     @property
+    def idealization_shown(self) -> bool:
+        """Whether the idealized path and its state markers show when there is one (#1972)."""
+        return self._idealization_shown
+
+    @property
+    def state_marker_levels(self) -> tuple[float, ...]:
+        """The E level of each state marker the E histogram draws now, ascending (#1972).
+
+        One per state the drawn path visits; empty with no path, while the path is hidden,
+        or while the panel shows corrected E, over which the path is not drawn (#362).
+        """
+        return tuple(float(marker.value()) for marker in self._state_markers)
+
+    @property
+    def state_markers(self) -> tuple[pg.InfiniteLine, ...]:
+        """The E histogram's state-level markers, horizontal lines (#1972)."""
+        return tuple(self._state_markers)
+
+    @property
     def trace(self) -> TraceView | None:
         """The currently displayed [`TraceView`][], or ``None``."""
         return self._trace
@@ -1785,6 +1844,7 @@ class TraceDock:
             curve.setData([], [])
         self._idealization_curve.setData([], [])
         self._idealization_curve.setVisible(False)
+        self._draw_state_markers(np.empty(0))
         self._crosscorr = None
         self._crosscorr_message = None
         self._crosscorr_curve.setData([], [])
@@ -1823,6 +1883,20 @@ class TraceDock:
         """Hide the idealization step overlay (keeps the trace displayed)."""
         self._idealized = None
         self._render_idealization()
+
+    def set_idealization_shown(self, shown: bool) -> None:
+        """Show (``True``) or hide the idealized path and its state markers (#1972).
+
+        A view: the path is kept, so showing it again draws it at once, and a new molecule
+        keeps the choice. It writes nothing to the project.
+        """
+        self._idealization_shown = bool(shown)
+        self._render_idealization()
+
+    def toggle_idealization(self) -> bool:
+        """Flip [`idealization_shown`][]; return the new value (the curation key's action)."""
+        self.set_idealization_shown(not self._idealization_shown)
+        return self._idealization_shown
 
     # --- internals -----------------------------------------------------------
 
@@ -2138,11 +2212,12 @@ class TraceDock:
         Uses ``stepMode="center"`` (pyqtgraph 0.14: ``len(x) == len(y) + 1``), so the
         in-window finite levels are bracketed by ``n + 1`` edges centred on the same
         frame positions as the FRET curve. Nothing to draw (no overlay, no trace, or
-        an all-NaN path) hides the reserved curve.
+        an all-NaN path) hides the reserved curve. The E histogram's state markers follow
+        the path drawn (#1972): one at each level it visits, none while it is hidden.
         """
         if self._trace is not None:
             self._set_fret_note(self._fret_note_for(self._trace))
-        arr = self._idealized
+        arr = self._idealized if self._idealization_shown else None
         if self.efficiency == "corrected":
             # The states were fitted on apparent E: their levels are not corrected E, so they
             # are not drawn over it (#362). The note says why; the path itself is kept.
@@ -2156,6 +2231,7 @@ class TraceDock:
         if arr is None or self._trace is None or not np.isfinite(arr).any():
             self._idealization_curve.setData([], [])
             self._idealization_curve.setVisible(False)
+            self._draw_state_markers(np.empty(0))
             return
         # vbFRET idealizes one contiguous analysis window, so the finite span is a
         # single block; take first..last finite frame as that window.
@@ -2166,6 +2242,27 @@ class TraceDock:
         edges = _step_edges(x, self._axis_step())
         self._idealization_curve.setData(edges, y)
         self._idealization_curve.setVisible(True)
+        self._draw_state_markers(state_levels(y))
+
+    def _draw_state_markers(self, levels: np.ndarray) -> None:
+        """Draw one horizontal line on the E histogram at each of ``levels`` (#1972)."""
+        current = [float(marker.value()) for marker in self._state_markers]
+        if current == [float(level) for level in levels]:
+            return
+        for marker in self._state_markers:
+            self._fret_hist.removeItem(marker)
+        self._state_markers = []
+        pen = self._state_marker_pen(self._theme)
+        for level in levels:
+            marker = self._pg.InfiniteLine(pos=float(level), angle=0, movable=False, pen=pen)
+            marker.setZValue(_IDEALIZED_Z)
+            marker.setToolTip(f"State level: E = {float(level):.3f}")
+            self._fret_hist.addItem(marker, ignoreBounds=True)
+            self._state_markers.append(marker)
+
+    def _state_marker_pen(self, active: theme.Theme) -> Any:
+        """The pen of a state marker: the idealized path's colour, so the two read as one."""
+        return self._pg.mkPen(active.trace("idealized"), width=_STATE_MARKER_WIDTH)
 
     def _draw_bars(
         self,
