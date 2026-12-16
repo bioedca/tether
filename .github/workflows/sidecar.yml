@@ -232,6 +232,30 @@ jobs:
         run: |
           python scripts/setup_sidecar.py \
             --python "$(python -c 'import sys; print(sys.executable)')" --with-pytest
+      # pytest-xdist runs the live suite in worker processes (#1909). ADR-0170 lets this job use the
+      # pin of the test job, pip-installed here only: never in sidecar/conda-lock.yml or
+      # sidecar/environment.yml, which stay the isolated tMAVEN stack.
+      - name: Install pytest-xdist for the parity workers
+        if: steps.relevance.outputs.run == 'true'
+        run: python -m pip install "pytest-xdist==3.9.0"
+      # tMAVEN keeps its compiled Numba code in NUMBA_CACHE_DIR (cache=True), which starts
+      # empty in each job. In the workers, the ebFRET fits that start in the first seconds
+      # (two for the 281-mol pair, four for the session report, one for the 4-mol pair) would
+      # each compile the same functions at once, which costs minutes on a slow runner. One
+      # small seeded ebFRET fit here fills the cache first, and the fits load it (#1909). No
+      # test runs here and no value is compared: compiled here or in a test, the code is the
+      # same. If it fails, the tests compile as before, so it cannot decide the job.
+      - name: Compile tMAVEN's ebFRET code once for the parity workers
+        if: steps.relevance.outputs.run == 'true'
+        continue-on-error: true
+        env:
+          NUMBA_CACHE_DIR: ${{ runner.temp }}/numba-cache
+          TETHER_SIDECAR_PYTHON_AUTO: "1"
+        run: |
+          export TETHER_SIDECAR_PYTHON="$(python -c 'import sys; print(sys.executable)')"
+          mkdir -p "$RUNNER_TEMP/warm"
+          cp tests/fixtures/smd_4mol.hdf5 "$RUNNER_TEMP/warm/smd_4mol.hdf5"
+          python -c 'import os, sys; from tether.idealize import run_ebhmm; d = sys.argv[1]; run_ebhmm(os.path.join(d, "smd_4mol.hdf5"), nstates=2, timeout=900.0, seed=1, model_out=os.path.join(d, "model.hdf5"))' "$RUNNER_TEMP/warm"
       - name: Assert idealization parity against the frozen tolerance
         id: parity
         if: steps.relevance.outputs.run == 'true'
@@ -245,6 +269,14 @@ jobs:
           # TETHER_SIDECAR_PYTHON would report this required check green with zero fits
           # (tests/_sidecar_gate.py, #750).
           TETHER_REQUIRE_SIDECAR: "1"
+          # One thread for each numeric library in each worker and in the fits it starts (#1909):
+          # three workers on the runner's four cores never oversubscribe them, and a fit
+          # computes the same way whichever worker runs it. The PR measured every compared value
+          # of a serial run and of three worker runs of one commit.
+          OMP_NUM_THREADS: "1"
+          OPENBLAS_NUM_THREADS: "1"
+          MKL_NUM_THREADS: "1"
+          NUMBA_NUM_THREADS: "1"
         run: |
           export TETHER_SIDECAR_PYTHON="$(python -c 'import sys; print(sys.executable)')"
           # Scope collection to the sidecar test modules only. The isolated sidecar
@@ -260,8 +292,15 @@ jobs:
           # escape this job. `-m sidecar` still filters within the collected files.
           # That file also pins these two command lines exactly (#750): no narrowing
           # option, nothing after the pytest line that could replace its exit status. The
-          # one option it accepts is this JUnit report, which feeds the skip budget below (#726).
-          pytest -m sidecar tests/test_*sidecar*.py -q --junitxml="$RUNNER_TEMP/pytest-junit.xml"
+          # options it accepts are this JUnit report, which feeds the skip budget below (#726), and
+          # the worker options after it (#1909, ADR-0170): three pytest-xdist workers, each test to
+          # the next free one, two tests at a time, and a worker that dies fails the job, with no
+          # test run again. Three tests are most of the time: the ebFRET-session report and, in
+          # tests/test_parity_sidecar.py, the 281-mol ebFRET cross-seed fit and the 4-mol ebFRET
+          # same-seed pair. Those two modules are named before the glob, so the workers take
+          # their tests first and the three long ones start together; the glob still collects
+          # every sidecar module, and pytest collects a module named twice only once.
+          pytest -m sidecar tests/test_ebfret_sessions_sidecar.py tests/test_parity_sidecar.py tests/test_*sidecar*.py -q --junitxml="$RUNNER_TEMP/pytest-junit.xml" -n 3 --dist load --maxschedchunk 1 --max-worker-restart 0
       # Without TETHER_REQUIRE_SIDECAR above, every live sidecar test would skip when
       # TETHER_SIDECAR_PYTHON is unset, and pytest would exit 0 with no fit run (#750). This
       # step is a second guard: it fails the job when a test skips that
@@ -273,6 +312,23 @@ jobs:
         env:
           SKIP_BUDGET_JOB: sidecar / parity
         run: python scripts/check_skips.py --job "$SKIP_BUDGET_JOB" --report "$RUNNER_TEMP/pytest-junit.xml"
+      # Where the time of the live suite goes (#1909), as the test legs show theirs (#1901): the
+      # slowest tests and modules in the job summary, and the report kept for 14 days so a later
+      # change can compare with it. Both run after a red parity step too, and neither can change
+      # the job's result (continue-on-error).
+      - name: Summarize the test times
+        if: ${{ !cancelled() && (steps.parity.outcome == 'success' || steps.parity.outcome == 'failure') }}
+        continue-on-error: true
+        run: python scripts/test_times.py --report "$RUNNER_TEMP/pytest-junit.xml" --label "sidecar / parity"
+      - name: Upload the test report
+        if: ${{ !cancelled() && (steps.parity.outcome == 'success' || steps.parity.outcome == 'failure') }}
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-report-sidecar
+          path: ${{ runner.temp }}/pytest-junit.xml
+          if-no-files-found: warn
+          retention-days: 14
 
   report:
     # A failed nightly or post-merge run opens or updates one issue, and the next pass says so (#697). The called
