@@ -173,24 +173,27 @@ panel.
 1. Go back to `mol-0`.
 2. Press **Backspace** to reject it.
 
-The status bar confirms it with the 64-character ID of the molecule. Tether then shows the next
-molecule by itself. So the same line also names `mol-1`, which is now selected:
+The status bar confirms it with the name the list shows. Tether then shows the next molecule by
+itself. So the same line also names `mol-1`, which is now selected:
 
 ```text
-Rejected b4d11875527ee175c9c0e414d154db7a81a9bca669d3573f66cb1184a511a09d; Molecule mol-1 (2/3)
+Rejected mol-0; Molecule mol-1 (2/3)
 ```
 
 Press **Space** to accept `mol-1`. Tether moves on to `mol-2`:
 
 ```text
-Accepted 463104a0a9ee0dca67d4eb2981655e11d79ac500d70fbb3cdc5c388de7a77392; Molecule mol-2 (3/3)
+Accepted mol-1; Molecule mol-2 (3/3)
 ```
 
 Press **Space** again to accept `mol-2`. It is the last molecule, so it stays selected:
 
 ```text
-Accepted 7336bcd251ba30a5eed2781067a1c4c3025f7d854f1ecf7c109b0859eadf4057; end of the list reached
+Accepted mol-2; end of the list reached
 ```
+
+**View → Messages** also keeps the 64-character ID of each molecule, in a line such as
+`Molecule mol-0 has the key …`. Quote that ID if you ask for help about one molecule.
 
 Each decision is saved into `tutorial.tether` as you make it. There is no separate save step.
 To see every key that Tether uses, choose **Curation → Keyboard shortcuts…** at any time.

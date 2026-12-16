@@ -21,6 +21,8 @@ The page assumes that you can open the application and choose files in a file di
 1. Open the **Prepare** section. The **Import** panel is on the left of the window.
 2. Select **Add movies…** and choose one or more movie files.
    Alternatively, drop the files on the **Import** panel.
+   While no project is open, **New project from a movie** on the start page does steps 1
+   and 2 together.
 3. Select a movie in the list.
 
 The details table shows each value of the movie, and where the value came from:
@@ -101,6 +103,11 @@ Tether keeps the layout for the movie only after **Apply**. The frame steps run 
 channel split, so the layout reads its positions in the turned frame. A layout that does not
 fit the frame is not applied, and the note gives the reason. Two rectangles that overlap are
 allowed, with a warning.
+
+Turn the mouse wheel over the frame view to scroll the dock. To zoom the frame view, hold
+Ctrl (Command on macOS) and turn the wheel. The first time that you turn the wheel over the
+frame view, a hint near it tells you this. The wheel changes a box, such as **Donor**, only
+after you click the box or move to it with Tab.
 
 Separate the frame steps with commas. Tether knows four steps:
 
