@@ -607,3 +607,38 @@ def test_the_reset_view_key_and_menu_item_show_the_whole_trace(shell, qtbot, tmp
         assert whole(dock.intensity_plot) and whole(dock.fret_plot)
         assert dock.fret_plot.getViewBox().viewRange()[1] == pytest.approx([0.0, 1.0])
     assert shell.molecule_list.currentRow() == 0  # Home did not move the list
+
+
+# --- show or hide the idealized path (#1972) -----------------------------------
+
+
+def test_the_s_key_and_menu_item_hide_and_show_the_idealized_path(shell, qtbot, tmp_path) -> None:
+    from pyqtgraph.Qt import QtCore
+
+    from tether.gui.curation import Command, CurationAction
+
+    project = _store(tmp_path)
+    assert shell.load_project(project.path) is not None
+    shell.molecule_list.setCurrentRow(0)
+    # A curation key (S by default), listed in the keymap and the Curation menu.
+    assert shell.keymap.chords_for(Command(CurationAction.TOGGLE_IDEALIZED)) == [
+        (int(QtCore.Qt.Key.Key_S.value), 0)
+    ]
+    action = shell._act_show_idealized
+    assert action.text() == "Show &idealized path"
+    assert action.isCheckable() and action.isChecked() and action.isEnabled()
+    dock = shell.trace_dock
+    n = dock.trace.n_frames
+    dock.set_idealization(np.where(np.arange(n) < n // 2, 0.3, 0.7))
+    assert dock.idealization_curve.isVisible()
+    assert dock.state_marker_levels == pytest.approx((0.3, 0.7))
+
+    qtbot.keyClick(shell.molecule_list, QtCore.Qt.Key.Key_S)
+    assert not action.isChecked() and not dock.idealization_shown
+    assert not dock.idealization_curve.isVisible() and dock.state_marker_levels == ()
+    assert shell.status_message == "Idealized path hidden"
+    assert dock.idealized_path is not None  # a view: the path is kept
+    action.trigger()
+    assert action.isChecked() and dock.idealization_curve.isVisible()
+    assert shell.status_message == "Idealized path shown"
+    assert shell.molecule_list.currentRow() == 0  # S did not move the list

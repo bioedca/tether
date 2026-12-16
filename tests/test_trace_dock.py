@@ -1348,3 +1348,128 @@ def test_pixel_aligned_plots_with_unequal_ranges_label_both_time_axes(qtbot) -> 
         assert unequal == (len(widths) == 2)
         assert dock.intensity_time_values == unequal
         assert dock.intensity_plot.getAxis("bottom").style["showValues"] == unequal
+
+
+# --- the idealized path is easy to see (#1972) ---------------------------------
+
+
+def test_state_levels_are_the_distinct_finite_levels_of_a_path() -> None:
+    from tether.gui.trace_dock import state_levels
+
+    path = np.array([np.nan, 0.7, 0.3, 0.3, 0.7, 0.5, np.nan])
+    np.testing.assert_allclose(state_levels(path), [0.3, 0.5, 0.7])
+    assert state_levels(None).size == 0
+    assert state_levels(np.full(4, np.nan)).size == 0
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_the_idealized_path_is_drawn_above_and_wider_than_e(qtbot) -> None:
+    from pyqtgraph.Qt import QtGui
+
+    from tether.gui.trace_dock import IDEALIZED_PATH_WIDTH, TraceDock
+
+    with TraceDock() as dock:
+        qtbot.addWidget(dock.widget)
+        dock.set_trace(TraceView(donor=np.ones(6), acceptor=np.ones(6)))
+        dock.set_idealization(np.array([0.3, 0.3, 0.3, 0.7, 0.7, 0.7]))
+        path_pen = QtGui.QPen(dock.idealization_curve.opts["pen"])
+        e_pen = QtGui.QPen(dock.fret_curve.opts["pen"])
+        assert path_pen.widthF() == IDEALIZED_PATH_WIDTH > e_pen.widthF()
+        assert path_pen.color().name() != e_pen.color().name()
+        assert dock.idealization_curve.zValue() > dock.fret_curve.zValue()
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_the_e_histogram_marks_each_state_of_the_fit(qtbot) -> None:
+    from pyqtgraph.Qt import QtGui
+
+    from tether.gui import theme
+    from tether.gui.trace_dock import TraceDock
+
+    trace = TraceView(donor=np.ones(8), acceptor=np.ones(8))
+    with TraceDock() as dock:
+        qtbot.addWidget(dock.widget)
+        dock.set_trace(trace)
+        # A molecule with no fit draws no marker.
+        assert dock.state_marker_levels == ()
+        dock.set_idealization(np.array([np.nan, 0.2, 0.2, 0.55, 0.9, 0.9, 0.55, np.nan]))
+        assert dock.state_marker_levels == pytest.approx((0.2, 0.55, 0.9))
+        for marker in dock.state_markers:
+            assert marker in dock.fret_histogram.items  # on the E histogram, not the trace
+            assert marker.angle == 0  # a horizontal line at the state's E level
+            colour = QtGui.QPen(marker.pen).color().name()
+            assert colour == theme.current().trace("idealized")
+        # A path with fewer states redraws the markers; a cleared fit draws none.
+        dock.set_idealization(np.full(8, 0.4))
+        assert dock.state_marker_levels == pytest.approx((0.4,))
+        dock.clear_idealization()
+        assert dock.state_marker_levels == ()
+        # A new molecule starts with no marker, and so does an emptied dock.
+        dock.set_idealization(np.full(8, 0.4))
+        dock.set_trace(trace)
+        assert dock.state_marker_levels == ()
+        dock.set_idealization(np.full(8, 0.4))
+        dock.clear()
+        assert dock.state_marker_levels == ()
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_the_markers_follow_the_window_edits_of_the_drawn_path(qtbot) -> None:
+    from tether.gui.trace_dock import TraceDock
+
+    with TraceDock() as dock:
+        qtbot.addWidget(dock.widget)
+        dock.set_trace(TraceView(donor=np.ones(6), acceptor=np.ones(6)))
+        dock.set_idealization(np.array([0.2, 0.2, 0.5, 0.5, 0.8, 0.8]))
+        assert dock.state_marker_levels == pytest.approx((0.2, 0.5, 0.8))
+        # A narrower window draws the path inside it only, so only its levels are marked.
+        dock.set_analysis_window((2, 4))
+        assert dock.state_marker_levels == pytest.approx((0.5,))
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_hiding_the_idealized_path_hides_its_markers_and_keeps_it(qtbot) -> None:
+    from tether.gui.trace_dock import TraceDock
+
+    a = TraceView(donor=np.ones(4), acceptor=np.ones(4))
+    path = np.array([0.3, 0.3, 0.7, 0.7])
+    with TraceDock() as dock:
+        qtbot.addWidget(dock.widget)
+        dock.set_trace(a)
+        dock.set_idealization(path)
+        assert dock.idealization_shown
+        assert dock.toggle_idealization() is False
+        assert not dock.idealization_shown
+        assert not dock.idealization_curve.isVisible()
+        assert dock.state_marker_levels == ()
+        np.testing.assert_allclose(dock.idealized_path, path)  # the path is kept
+        # The choice holds for the next molecule's path.
+        dock.set_trace(a)
+        dock.set_idealization(path)
+        assert not dock.idealization_curve.isVisible()
+        assert dock.toggle_idealization() is True
+        assert dock.idealization_curve.isVisible()
+        assert dock.state_marker_levels == pytest.approx((0.3, 0.7))
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_the_markers_change_colour_with_the_theme(qtbot) -> None:
+    from pyqtgraph.Qt import QtGui
+
+    from tether.gui import theme
+    from tether.gui.trace_dock import TraceDock
+
+    with TraceDock() as dock:
+        qtbot.addWidget(dock.widget)
+        dock.set_trace(TraceView(donor=np.ones(4), acceptor=np.ones(4)))
+        dock.set_idealization(np.array([0.3, 0.3, 0.7, 0.7]))
+        for name in theme.THEME_NAMES:
+            active = theme.theme(name)
+            dock.apply_theme(active)
+            for marker in dock.state_markers:
+                assert QtGui.QPen(marker.pen).color().name() == active.trace("idealized")

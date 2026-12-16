@@ -900,3 +900,105 @@ def test_a_window_modal_dialog_turns_modeless_when_its_fit_starts(qapp, qtbot) -
     assert dialog.dialog.windowModality() == QtCore.Qt.WindowModality.NonModal
     assert dialog.dialog.isVisible() and dialog.running
     dialog.dialog.close()
+
+
+# --- the state count of each molecule after a fit (#1972) -------------------------------
+
+
+class _ManyStateSidecar(_Sidecar):
+    """The fake sidecar, but molecule ``j`` of the fit visits ``j + 1`` of its states."""
+
+    def __call__(self, smd_path, *, nstates, model_type="vbconhmm", **kwargs):
+        result = super().__call__(smd_path, nstates=nstates, model_type=model_type, **kwargs)
+        means = result.model.means
+        idealized = np.empty_like(result.model.idealized)
+        for j in range(idealized.shape[0]):
+            visited = means[: min(j + 1, means.size)]
+            idealized[j] = np.resize(visited, idealized.shape[1])
+        result.model.idealized = idealized
+        return result
+
+
+def _states_cell(shell, row: int) -> str:
+    """The **States** cell of list row ``row``, as the table draws it."""
+    from pyqtgraph.Qt import QtCore
+
+    from tether.gui.molecule_list import COLUMNS
+
+    table = shell.molecule_list
+    column = [c.key for c in COLUMNS].index("states")
+    index = table.model().index(table.table_row(row), column)
+    return table.model().data(index, QtCore.Qt.ItemDataRole.DisplayRole)
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_the_states_column_counts_the_states_of_each_stored_path(
+    shell, qtbot, tmp_path, monkeypatch
+) -> None:
+    from tether.idealize import NO_STATE
+    from tether.project.idealize import read_idealization
+
+    fake = _ManyStateSidecar()
+    monkeypatch.setattr(service, "_runner", fake)
+    monkeypatch.setattr(service, "_probe", lambda _supervision: ProbeResult(True, "fake"))
+    monkeypatch.setattr(service, "sidecar_problem", lambda *_args: None)
+    project, keys = _store(tmp_path, n=5)
+    for key in keys[2:]:
+        project.accept(key)  # molecules 0, 2, 3 and 4 are accepted; 1 is rejected
+    assert shell.load_project(project.path) is not None
+    shell.molecule_list.setCurrentRow(3)
+    rows = {trace.molecule_key: row for row, trace in enumerate(shell._traces)}
+    assert all(_states_cell(shell, row) in ("", None) for row in rows.values())
+
+    assert shell.idealize_project(_fit(nstates=3))
+    qtbot.waitUntil(lambda: not shell.is_idealizing, timeout=10_000)
+    stored = read_idealization(project, "vbconhmm")
+    assert len(stored.molecule_keys) == 4
+    counts = []
+    for index, key in enumerate(stored.molecule_keys):
+        path = stored.state_paths[index]
+        expected = np.unique(path[path != NO_STATE]).size
+        counts.append(expected)
+        assert _states_cell(shell, rows[key]) == str(expected), key
+    assert sorted(counts) == [1, 2, 3, 3]  # the fake gives each molecule its own count
+    # The rejected molecule was not fitted: its cell stays empty, never a zero.
+    assert _states_cell(shell, rows[keys[1]]) in ("", None)
+    # The selected molecule's path is drawn, and its histogram marks each state it visits.
+    dock = shell.trace_dock
+    selected = stored.molecule_keys.index(shell._traces[3].molecule_key)
+    np.testing.assert_allclose(dock.state_marker_levels, np.unique(stored.idealized[selected]))
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_a_refit_without_a_molecule_empties_its_states_cell(
+    shell, qtbot, tmp_path, monkeypatch
+) -> None:
+    from pyqtgraph.Qt import QtCore
+
+    from tether.project.idealize import read_idealization
+
+    fake = _ManyStateSidecar()
+    monkeypatch.setattr(service, "_runner", fake)
+    monkeypatch.setattr(service, "_probe", lambda _supervision: ProbeResult(True, "fake"))
+    monkeypatch.setattr(service, "sidecar_problem", lambda *_args: None)
+    project, keys = _store(tmp_path, n=4)
+    project.accept(keys[2])  # molecules 0 and 2 are accepted
+    assert shell.load_project(project.path) is not None
+    rows = {trace.molecule_key: row for row, trace in enumerate(shell._traces)}
+    assert shell.idealize_project(_fit(nstates=3))
+    qtbot.waitUntil(lambda: not shell.is_idealizing, timeout=10_000)
+    assert _states_cell(shell, rows[keys[0]]) not in ("", None)
+    assert _states_cell(shell, rows[keys[2]]) not in ("", None)
+
+    # Reject molecule 2, and fit the same method again: the new model replaces the old one
+    # and leaves molecule 2 out, so its count goes too.
+    shell.molecule_list.setCurrentRow(rows[keys[2]])
+    qtbot.keyClick(shell.molecule_list, QtCore.Qt.Key.Key_Backspace)
+    assert shell.idealize_project(_fit(nstates=3))
+    qtbot.waitUntil(lambda: not shell.is_idealizing, timeout=10_000)
+    stored = read_idealization(project, "vbconhmm")
+    assert stored.molecule_keys == [keys[0]]
+    assert _states_cell(shell, rows[keys[2]]) in ("", None)
+    assert _states_cell(shell, rows[keys[0]]) == "1"  # the first molecule of the fit
