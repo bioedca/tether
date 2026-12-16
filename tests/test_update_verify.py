@@ -803,7 +803,10 @@ def test_the_happy_path_is_the_only_one_that_yields_an_installer(rig: Rig) -> No
 # --- the failure taxonomy as the user meets it ----------------------------------------------
 
 
-def test_offline_is_silent_quiet_and_quick(rig: Rig, caplog: pytest.LogCaptureFixture) -> None:
+@pytest.mark.parametrize("_repeat2027", range(20))  # TEMPORARY (#2027): revert before review
+def test_offline_is_silent_quiet_and_quick(
+    rig: Rig, caplog: pytest.LogCaptureFixture, _repeat2027: int
+) -> None:
     rig.api.answers[rig.url] = VerificationUnavailable("URLError: no route to host")
     caplog.set_level(logging.DEBUG)
     # The bound is on the verifier's own work, not on the garbage collector. Late in a full
@@ -823,12 +826,30 @@ def test_offline_is_silent_quiet_and_quick(rig: Rig, caplog: pytest.LogCaptureFi
     results, durations = [], []
     gc.freeze()
     try:
+        cpus = []  # TEMPORARY (#2027)
         for _ in range(5):
             started = time.perf_counter()
+            thread0 = time.thread_time()  # TEMPORARY (#2027)
             results.append(rig.run())
             durations.append(time.perf_counter() - started)
+            cpus.append(time.thread_time() - thread0)  # TEMPORARY (#2027)
     finally:
         gc.unfreeze()
+    import warnings  # noqa: PLC0415  TEMPORARY (#2027)
+
+    import psutil  # noqa: PLC0415  TEMPORARY (#2027)
+
+    vm, sw = psutil.virtual_memory(), psutil.swap_memory()
+    warnings.warn(
+        f"diag2027 run {_repeat2027} pid {os.getpid()}: wall "
+        + " ".join(f"{d:.3f}" for d in durations)
+        + " cpu "
+        + " ".join(f"{c:.3f}" for c in cpus)
+        + f" min {min(durations):.3f}; available {vm.available / 2**30:.2f} GiB,"
+        f" pagefile used {sw.used / 2**30:.2f} GiB",
+        UserWarning,
+        stacklevel=1,
+    )
     elapsed = min(durations)
     for result in results:
         assert result.outcome is Outcome.UNAVAILABLE
