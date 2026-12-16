@@ -30,7 +30,7 @@ import time
 import urllib.error
 import urllib.request
 import urllib.response
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
 
 import pytest
@@ -835,16 +835,29 @@ def test_a_refusal_carries_a_sentence_and_logs_nothing_above_debug(
     assert all(record.levelno <= logging.DEBUG for record in caplog.records)
 
 
-def _closed_port() -> int:
+@pytest.fixture
+def closed_port() -> Iterator[int]:
+    """A port on 127.0.0.1 that refuses every connection and stays this test's alone.
+
+    The socket stays bound for the whole test and never listens, so a connection to it is
+    refused and no other process can be given the port meanwhile. A port bound and released
+    at once was free for any process to take, and under parallel workers (#1904) another
+    test's listener could take it: the request then met a server that never answered and
+    waited out its whole timeout instead of being refused (#2009). On Windows the socket asks
+    for the port alone, so not even a socket that sets ``SO_REUSEADDR`` can bind it.
+    """
     with socket.socket() as sock:
+        exclusive = getattr(socket, "SO_EXCLUSIVEADDRUSE", None)  # Windows only
+        if exclusive is not None:
+            sock.setsockopt(socket.SOL_SOCKET, exclusive, 1)
         sock.bind(("127.0.0.1", 0))
-        return sock.getsockname()[1]
+        yield sock.getsockname()[1]
 
 
 def test_the_real_request_with_no_network_is_silent(
-    rig: Rig, monkeypatch: pytest.MonkeyPatch
+    rig: Rig, monkeypatch: pytest.MonkeyPatch, closed_port: int
 ) -> None:
-    closed = f"http://127.0.0.1:{_closed_port()}"
+    closed = f"http://127.0.0.1:{closed_port}"
     for name in (
         "HTTPS_PROXY",
         "https_proxy",
