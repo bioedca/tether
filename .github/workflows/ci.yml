@@ -282,6 +282,23 @@ jobs:
       - name: Fetch main for the coverage floor ratchet (Linux leg only)
         if: runner.os == 'Linux'
         run: git fetch --no-tags --depth=1 origin +refs/heads/main:refs/remotes/origin/main
+      # THROWAWAY (#2008, reverted before review): acceptance criterion 3 on macOS.
+      - name: "#2008 repeat tests/test_benchmarks.py 20x serial and 20x -n 3"
+        if: runner.os == 'macOS'
+        run: |
+          fails=0
+          for mode in serial workers; do
+            for i in $(seq 1 20); do
+              if [ "$mode" = workers ]; then opts="-n 3 --dist load --max-worker-restart 0"; else opts=""; fi
+              if pytest -q -p no:cacheprovider tests/test_benchmarks.py $opts > "$RUNNER_TEMP/rep.log" 2>&1; then
+                echo "2008 $mode run $i: $(tail -1 "$RUNNER_TEMP/rep.log")"
+              else
+                fails=$((fails+1)); echo "2008 $mode run $i FAILED:"; tail -40 "$RUNNER_TEMP/rep.log"
+              fi
+            done
+          done
+          echo "2008 failures: $fails"
+          test "$fails" -eq 0
       - name: Run tests
         id: pytest
         env:
