@@ -811,129 +811,16 @@ def test_offline_is_silent_quiet_and_quick(rig: Rig, caplog: pytest.LogCaptureFi
     # pass over them took 37.8 s on the macOS runner and 4.4 s on the Linux one (#1825). An
     # automatic pass that starts inside the timed call is what failed this test, so the
     # objects that exist now are frozen out of every pass until the call returns.
-    marks = _diag2027_mark(rig)
-    entered = time.time()
-    before = _diag2027_snapshot()
     gc.freeze()
     try:
         started = time.perf_counter()
-        cpu0, thr0 = time.process_time(), time.thread_time()
         result = rig.run()
         elapsed = time.perf_counter() - started
-        cpu1, thr1 = time.process_time(), time.thread_time()
     finally:
         gc.unfreeze()
-    after = _diag2027_snapshot()
-    _diag2027_report(entered, started, elapsed, cpu1 - cpu0, thr1 - thr0, marks, before, after)
     assert result.outcome is Outcome.UNAVAILABLE
     assert all(record.levelno <= logging.DEBUG for record in caplog.records)
     assert elapsed < 2.0
-
-
-# --- TEMPORARY diagnostic for #2027: revert before review ---------------------------------
-
-import tempfile  # noqa: E402
-import warnings  # noqa: E402
-
-import psutil  # noqa: E402
-
-_DIAG_DIR = Path(os.environ.get("RUNNER_TEMP") or tempfile.gettempdir()) / "diag2027"
-_DIAG_DIR.mkdir(parents=True, exist_ok=True)
-_DIAG_GC: dict[str, float] = {}
-
-
-def _diag2027_gc(phase: str, info: dict) -> None:
-    if phase == "start":
-        _DIAG_GC["t"] = time.time()
-        _DIAG_GC["p"] = time.perf_counter()
-        return
-    took = time.perf_counter() - _DIAG_GC.get("p", time.perf_counter())
-    if info.get("generation") == 2 or took >= 0.25:
-        with open(_DIAG_DIR / f"gc-{os.getpid()}.txt", "a", encoding="utf-8") as fh:
-            fh.write(f"{_DIAG_GC['t']:.3f} {took:.3f} {info.get('generation')} {info.get('collected')}\n")
-
-
-gc.callbacks.append(_diag2027_gc)
-
-
-def _diag2027_mark(rig: Rig) -> list[tuple[str, float]]:
-    marks: list[tuple[str, float]] = []
-    gh, api = rig.gh, rig.api
-
-    def gh_marked(argv, env, timeout):  # noqa: ANN001, ANN202
-        marks.append(("gh:" + FakeGh.kind(argv), time.perf_counter()))
-        return FakeGh.__call__(gh, argv, env, timeout)
-
-    def api_marked(url):  # noqa: ANN001, ANN202
-        marks.append(("fetch", time.perf_counter()))
-        return FakeApi.__call__(api, url)
-
-    rig.gh = gh_marked  # type: ignore[assignment]
-    rig.api = api_marked  # type: ignore[assignment]
-    return marks
-
-
-def _diag2027_snapshot() -> dict:
-    procs = {}
-    for proc in psutil.process_iter(["name"]):
-        try:
-            with proc.oneshot():
-                times = proc.cpu_times()
-                mem = proc.memory_info()
-                procs[proc.pid] = (
-                    proc.info["name"],
-                    times.user + times.system,
-                    getattr(mem, "num_page_faults", 0),
-                    mem.rss,
-                )
-        except psutil.Error:
-            continue
-    vm = psutil.virtual_memory()
-    sw = psutil.swap_memory()
-    return {
-        "t": time.time(),
-        "procs": procs,
-        "cpu": psutil.cpu_times(),
-        "avail": vm.available,
-        "total": vm.total,
-        "swap": sw.used,
-        "self": os.getpid(),
-    }
-
-
-def _diag2027_report(entered, started, elapsed, cpu, thr, marks, before, after) -> None:  # noqa: ANN001
-    g = 2**30
-    steps = " ".join(f"{name}@{(t - started) * 1000:.1f}ms" for name, t in marks)
-    lines = [
-        f"diag2027 pid {os.getpid()} wall {elapsed:.3f} s process_cpu {cpu:.3f} s thread_cpu {thr:.3f} s",
-        f"  steps: {steps}",
-        f"  window {before['t']:.3f}..{after['t']:.3f} (entered {entered:.3f})",
-        f"  memory: available {before['avail'] / g:.2f} -> {after['avail'] / g:.2f} of {before['total'] / g:.2f} GiB;"
-        f" swap/pagefile used {before['swap'] / g:.2f} -> {after['swap'] / g:.2f} GiB",
-    ]
-    span = after["t"] - before["t"]
-    c0, c1 = before["cpu"], after["cpu"]
-    busy = {k: getattr(c1, k) - getattr(c0, k) for k in c0._fields}
-    lines.append(f"  system cpu seconds over {span:.2f} s: " + " ".join(f"{k}={v:.2f}" for k, v in busy.items()))
-    deltas = []
-    for pid, (name, cpu_t, faults, rss) in after["procs"].items():
-        if pid in before["procs"]:
-            _n, cpu0, faults0, _r = before["procs"][pid]
-            deltas.append((cpu_t - cpu0, faults - faults0, pid, name, rss))
-    for d_cpu, d_faults, pid, name, rss in sorted(deltas, reverse=True)[:8]:
-        me = " (this test)" if pid == after["self"] else ""
-        lines.append(f"  cpu {d_cpu:.2f} s faults {d_faults} rss {rss / g:.2f} GiB pid {pid} {name}{me}")
-    for d_cpu, d_faults, pid, name, rss in sorted(deltas, key=lambda d: d[1], reverse=True)[:4]:
-        lines.append(f"  by faults: {d_faults} cpu {d_cpu:.2f} pid {pid} {name}")
-    lo = entered - 60
-    for path in sorted(_DIAG_DIR.glob("gc-*.txt")):
-        for row in path.read_text(encoding="utf-8").splitlines():
-            t, took, gen, collected = row.split()
-            if float(t) + float(took) >= lo and float(t) <= after["t"]:
-                lines.append(
-                    f"  gc {path.stem}: gen {gen} took {float(took):.2f} s at {float(t) - entered:+.2f} s, collected {collected}"
-                )
-    warnings.warn("\n".join(lines), UserWarning, stacklevel=1)
 
 
 def test_a_refusal_carries_a_sentence_and_logs_nothing_above_debug(
