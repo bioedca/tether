@@ -847,8 +847,9 @@ runner, serially and in 4 workers alike.
 """
 
 
+@pytest.mark.parametrize("_rep", range(20))  # TEMPORARY #2009 repeat, reverted
 def test_the_real_request_with_no_network_is_silent(
-    rig: Rig, monkeypatch: pytest.MonkeyPatch
+    rig: Rig, monkeypatch: pytest.MonkeyPatch, _rep: int
 ) -> None:
     closed = _NO_PROXY_HERE
     for name in (
