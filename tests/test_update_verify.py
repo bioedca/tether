@@ -842,9 +842,11 @@ def closed_port() -> Iterator[int]:
     The socket stays bound for the whole test and never listens, so a connection to it is
     refused and no other process can be given the port meanwhile. A port bound and released
     at once was free for any process to take, and under parallel workers (#1904) another
-    test's listener could take it: the request then met a server that never answered and
-    waited out its whole timeout instead of being refused (#2009). On Windows the socket asks
-    for the port alone, so not even a socket that sets ``SO_REUSEADDR`` can bind it.
+    test's listener could take it; a request that meets a listener which never answers waits
+    out its whole 5 s timeout instead of being refused (#2009). On Windows the socket asks
+    for the port alone, so not even a socket that sets ``SO_REUSEADDR`` can bind it. A
+    refused connection there is not quick: it took 2.0 to 2.1 s on the CI runner, serially
+    and in 4 workers alike, well inside the test's 5 s.
     """
     with socket.socket() as sock:
         exclusive = getattr(socket, "SO_EXCLUSIVEADDRUSE", None)  # Windows only
