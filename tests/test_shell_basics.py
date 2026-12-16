@@ -502,6 +502,67 @@ def test_the_start_page_opens_a_project_and_the_tutorial(shell, opened) -> None:
     assert opened == [about.docs_url(page="tutorial/")]
 
 
+def test_new_project_from_a_movie_shows_prepare_and_asks_for_the_movies(shell, monkeypatch) -> None:
+    from tether.gui.shell import PREPARE_SECTION
+
+    added: list[list[Path]] = []
+    monkeypatch.setattr(shell.import_page, "add_movies", lambda paths: added.append(paths) or True)
+    asked: list[bool] = []
+    shell._ask_new_project_movies = lambda: asked.append(True) or ["/data/movie.tif"]
+    shell.start_page.new_button.click()
+    assert shell.section == PREPARE_SECTION
+    assert asked == [True]
+    assert added == [[Path("/data/movie.tif")]]
+
+
+def test_new_project_from_a_movie_with_no_movie_chosen_adds_nothing(shell, monkeypatch) -> None:
+    from tether.gui.shell import PREPARE_SECTION
+
+    added: list[object] = []
+    monkeypatch.setattr(shell.import_page, "add_movies", added.append)
+    assert shell.new_project_from_movie(paths=[]) is False
+    assert shell.section == PREPARE_SECTION
+    assert added == []
+    assert shell.messages.latest.text == "New project from a movie: no movie chosen"
+
+
+def test_import_existing_analysis_opens_the_import_menus_deeplasi_wizard(shell) -> None:
+    class _Wizard:
+        def exec(self):
+            return []
+
+    made: list[str] = []
+    shell._new_deeplasi_dialog = lambda: made.append("wizard") or _Wizard()
+    shell.start_page.import_button.click()
+    (menu_action,) = [a for a in shell.legacy_menu.actions() if "Deep-LASI" in a.text()]
+    menu_action.trigger()
+    assert made == ["wizard", "wizard"]  # one wizard, from the page and from the menu
+
+
+def test_a_recent_project_on_the_start_page_opens_that_project(qapp, qtbot, tmp_path) -> None:
+    from tether.gui import preferences
+    from tether.gui.shell import TetherShell
+
+    project = _store(tmp_path)
+    prefs = tmp_path / "preferences.json"
+    preferences.add_recent_project(project.path, prefs)
+    s = TetherShell(preferences_file=prefs)
+    qtbot.addWidget(s.window)
+    try:
+        assert s.start_page_visible
+        (button,) = s.start_page.recent_buttons
+        assert button.text() == Path(project.path).name
+        button.click()
+        assert s.project_path == Path(project.path)
+        assert not s.start_page_visible
+        # Closed again, the page lists the project it read from File -> Open recent.
+        assert s.close_project()
+        assert s.start_page_visible
+        assert [b.toolTip() for b in s.start_page.recent_buttons] == [str(project.path)]
+    finally:
+        s.close()
+
+
 # --- the Import menu ---------------------------------------------------------------
 
 

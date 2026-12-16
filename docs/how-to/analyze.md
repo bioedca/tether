@@ -44,26 +44,41 @@ The **Analyze** section draws each population plot of Tether. It has three parts
 - **Plot** — the list of plots. A plot that reads a fit, such as the TDP, also shows the
   **Idealization model** to read. The dwell times and the transition probabilities also show
   the states.
-- **Layers** — the series of the plot. **Add selection** adds **All molecules**, or one
-  series for each condition, movie or source file of the project. **Remove** takes out the
-  selected series. Each series has its own color on the figure.
-- The figure. It is the same figure that an export writes.
+- **Layers** — the series of the plot. A project opens with one series, **All molecules**.
+  **Add selection** adds **All molecules**, or one series for each condition, movie or source
+  file of the project. It also adds one series for each decision (**Accepted**,
+  **Undecided**, **Rejected**), each category and each tag. A value is not offered when a
+  molecule in it shares its key with a molecule outside it. **Remove** takes out the selected
+  series. Each series has its own color on the figure.
+- The figure. It is the same figure that an export writes. Under it, the population line
+  says what each series holds and how many of its molecules the plot draws.
 
 1. Open the project with `tether-gui movie.tether`.
 2. Choose **View → Section → Analyze**.
-3. In **Plot**, choose **FRET-efficiency histogram (A1)**.
-4. Click **Add selection**, then **All molecules**.
+3. In **Plot**, keep **FRET-efficiency histogram (A1)**, the first plot.
 
-The histogram shows. The status bar names the plot and how many molecules went into each
-series, for example:
+The histogram of **All molecules** shows. You do not add a series first. The population line
+under the figure says which molecules the series holds, for example:
 
 ```text
-FRET-efficiency histogram (A1) — All molecules: 398 molecule(s)
+All molecules: 398 molecule(s), accepted and undecided; the plot draws all 398.
 ```
 
-Rejected molecules are left out. Choose **Transition-density plot (B1)** or **Dwell-time
-survival (B2)** in **Plot** to see the other two plots over the same series. If the project has
-no fit yet, the section says so in place of the figure. To save a plot as a figure, use the
+A plot can draw fewer molecules than its series holds. For example, a plot that reads a fit
+leaves out the molecules that have no fit. The population line then gives each count that the
+plot left out, and the reason:
+
+```text
+All molecules: 398 molecule(s), accepted and undecided; the plot draws 373 of 398: 25 have no fit in the model 'vbconhmm'.
+```
+
+Point to a series in **Layers** to see its population line as a tooltip. The status bar also
+names the plot and the count of each series.
+
+Rejected molecules are left out, and the population line says how many. Choose
+**Transition-density plot (B1)** or **Dwell-time survival (B2)** in **Plot** to see the other
+two plots over the same series. If the project has no fit yet, the section says so in place of
+the figure. To save a plot as a figure, use the
 script below. **View → Section → Curate and correct** takes you back to the traces.
 
 ### Undecided molecules after a finished curation

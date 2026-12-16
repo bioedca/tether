@@ -790,3 +790,74 @@ def test_the_question_names_the_count_and_offers_leave_out_keep_and_cancel(qapp)
     assert {b.text() for b in choices} == {"Leave them out", "Keep them"}
     assert box.defaultButton() not in choices
     box.deleteLater()
+
+
+# --- the name of a molecule in messages and in the Edit menu (#1934) ---------------
+
+
+def test_messages_and_the_edit_menu_name_a_molecule_as_the_list_does(
+    shell, qtbot, tmp_path
+) -> None:
+    project, keys = _loaded(shell, tmp_path)
+    assert [shell.molecule_name(key) for key in keys] == ["mol-0", "mol-1", "mol-2"]
+
+    _press(qtbot, shell, "Key_Backspace")
+    assert shell.status_message == "Rejected mol-0"
+    assert shell.undo_action.text() == "&Undo reject mol-0"
+    assert shell.undo()
+    assert shell.status_message == "Undo reject mol-0"
+    assert shell.redo_action.text() == "&Redo reject mol-0"
+    assert shell.redo()
+    assert shell.status_message == "Redo reject mol-0"
+
+    _press(qtbot, shell, "Key_1")
+    assert shell.status_message == f"Category 1 ({CATEGORIES[0]}) set for mol-0"
+    assert shell.undo_action.text() == f"&Undo category 1 ({CATEGORIES[0]}) for mol-0"
+    _press(qtbot, shell, "Key_Equal")
+    assert shell.status_message.endswith(" for mol-0")
+    assert shell.undo_action.text().endswith(" for mol-0")
+
+    # The message log keeps the key, in one line that ties it to the name, so a
+    # support request can still quote it; no other message carries it.
+    texts = [message.text for message in shell.messages.history]
+    assert [text for text in texts if keys[0] in text] == [f"Molecule mol-0 has the key {keys[0]}"]
+
+
+def test_a_molecule_keeps_its_list_name_when_the_list_is_reordered(shell, qtbot, tmp_path) -> None:
+    project, keys = _loaded(shell, tmp_path)
+    # The ranker can show the rows in another order (#639); a row keeps its name.
+    shell._apply_list_order([2, 0, 1])
+    shell.molecule_list.setCurrentRow(0)
+
+    _press(qtbot, shell, "Key_Space")
+
+    assert shell.molecule_name(keys[2]) == "mol-2"
+    assert shell.status_message == "Accepted mol-2"
+    assert shell.undo_action.text() == "&Undo accept mol-2"
+
+
+def test_a_key_no_row_shows_is_named_by_the_key(shell, tmp_path) -> None:
+    _loaded(shell, tmp_path)
+    assert shell.molecule_name("f" * 64) == "f" * 64
+
+
+def test_the_key_line_comes_back_once_the_messages_panel_has_dropped_it(
+    shell, qtbot, tmp_path
+) -> None:
+    from tether.gui.messages import _HISTORY_LIMIT
+
+    project, keys = _loaded(shell, tmp_path)
+    line = f"Molecule mol-0 has the key {keys[0]}"
+
+    _press(qtbot, shell, "Key_Space")
+    _press(qtbot, shell, "Key_Backspace")
+    assert [m.text for m in shell.messages.history].count(line) == 1
+
+    # A long session pushes the line out of the panel, which keeps its latest messages.
+    for i in range(_HISTORY_LIMIT):
+        shell.messages.post(f"Filler {i}")
+    assert line not in [m.text for m in shell.messages.history]
+
+    _press(qtbot, shell, "Key_Space")
+    texts = [m.text for m in shell.messages.history]
+    assert texts[-2:] == [line, "Accepted mol-0"]
