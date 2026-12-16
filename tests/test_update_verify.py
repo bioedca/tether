@@ -854,11 +854,9 @@ def closed_port() -> Iterator[int]:
         yield sock.getsockname()[1]
 
 
-@pytest.mark.parametrize("_rep", range(20))  # TEMPORARY #2009 measurement, reverted
 def test_the_real_request_with_no_network_is_silent(
-    rig: Rig, monkeypatch: pytest.MonkeyPatch, closed_port: int, _rep: int, record_property
+    rig: Rig, monkeypatch: pytest.MonkeyPatch, closed_port: int
 ) -> None:
-    _t0 = time.perf_counter()
     closed = f"http://127.0.0.1:{closed_port}"
     for name in (
         "HTTPS_PROXY",
@@ -874,72 +872,8 @@ def test_the_real_request_with_no_network_is_silent(
     started = time.perf_counter()
     result = rig.run(fetch=update_verify._default_fetch)
     assert result.outcome is Outcome.UNAVAILABLE
-    record_property("diag2009_test_elapsed_s", f"{time.perf_counter() - started:.4f}")
     assert time.perf_counter() - started < 5.0
     assert "verify" not in rig.gh.kinds()
-
-
-def _diag2009_connect(port: int) -> tuple[str, float]:
-    started = time.perf_counter()
-    try:
-        with socket.create_connection(("127.0.0.1", port), timeout=10):
-            outcome = "connected"
-    except ConnectionRefusedError:
-        outcome = "refused"
-    except TimeoutError:
-        outcome = "timeout"
-    except OSError as error:
-        outcome = (
-            f"oserror:{type(error).__name__}:{getattr(error, 'winerror', None) or error.errno}"
-        )
-    return outcome, time.perf_counter() - started
-
-
-def _diag2009_fetch(port: int, monkeypatch: pytest.MonkeyPatch) -> tuple[str, float]:
-    proxy = f"http://127.0.0.1:{port}"
-    for name in (
-        "HTTPS_PROXY",
-        "https_proxy",
-        "HTTP_PROXY",
-        "http_proxy",
-        "ALL_PROXY",
-        "all_proxy",
-    ):
-        monkeypatch.setenv(name, proxy)
-    monkeypatch.delenv("NO_PROXY", raising=False)
-    monkeypatch.delenv("no_proxy", raising=False)
-    started = time.perf_counter()
-    try:
-        update_verify._default_fetch("https://api.github.com/repos/bioedca/tether/attestations/x")
-        outcome = "answered"
-    except VerificationUnavailable as error:
-        cause = error.__cause__
-        reason = getattr(cause, "reason", cause)
-        outcome = f"{type(cause).__name__}:{type(reason).__name__}"
-    return outcome, time.perf_counter() - started
-
-
-@pytest.mark.parametrize("rep", range(20))  # TEMPORARY #2009 measurement, reverted
-def test_zz_diag2009_refused_connect_time(
-    rep: int, monkeypatch: pytest.MonkeyPatch, record_property
-) -> None:
-    # A port bound and released at once (the old helper), probed at once.
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        released = sock.getsockname()[1]
-    outcome, seconds = _diag2009_connect(released)
-    record_property("diag2009_released_connect", f"{outcome} {seconds:.4f}")
-    # A port held bound and not listening (the new fixture).
-    with socket.socket() as sock:
-        exclusive = getattr(socket, "SO_EXCLUSIVEADDRUSE", None)
-        if exclusive is not None:
-            sock.setsockopt(socket.SOL_SOCKET, exclusive, 1)
-        sock.bind(("127.0.0.1", 0))
-        held = sock.getsockname()[1]
-        outcome, seconds = _diag2009_connect(held)
-        record_property("diag2009_held_connect", f"{outcome} {seconds:.4f}")
-        outcome, seconds = _diag2009_fetch(held, monkeypatch)
-        record_property("diag2009_held_fetch", f"{outcome} {seconds:.4f}")
 
 
 def test_the_shell_startup_path_does_not_load_the_verifier() -> None:
