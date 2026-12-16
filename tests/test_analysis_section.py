@@ -889,6 +889,53 @@ def test_the_decision_menu_lists_decisions_in_their_order(section, labelled) -> 
     assert list(_submenu(section, "By tag")) == ["dim (2)", "edge (1)"]
 
 
+def _shared_key_rows():
+    """Rows where two molecules share the key ``a`` (§7.10) but differ in decision and category."""
+    from tether.services.plots import PopulationRow
+
+    return (
+        PopulationRow("a", 1, "bound", ("dim",)),
+        PopulationRow("a", 0, "free", ("dim",)),
+        PopulationRow("b", 1, "bound", ()),
+        PopulationRow("c", -1, "", ("edge",)),
+    )
+
+
+def test_a_value_selection_never_holds_a_key_another_value_shares(monkeypatch) -> None:
+    import tether.services.plots as plots
+
+    monkeypatch.setattr(
+        plots, "population_rows", lambda project, model_name=None: _shared_key_rows()
+    )
+    groups = plots.value_selections("p.tether")
+    # A selection by key "a" would also draw the row of the other decision or category.
+    assert [s.name for s in groups["decision"]] == ["Rejected"]
+    assert [s.name for s in groups["category"]] == []
+    assert [(s.name, s.molecule_keys) for s in groups["tag"]] == [("dim", ("a",)), ("edge", ("c",))]
+
+
+def test_the_menu_names_a_value_it_cannot_offer(section, labelled, monkeypatch) -> None:
+    import tether.gui.analysis_section as page
+    import tether.services.plots as plots
+
+    path, _keys = labelled
+    _open(section, path)
+    rows = lambda project, model_name=None: _shared_key_rows()  # noqa: E731
+    monkeypatch.setattr(plots, "population_rows", rows)
+    monkeypatch.setattr(page, "population_rows", rows)
+    shared = "not offered (a molecule in it shares its key with one outside it)"
+    assert _submenu(section, "By decision") == [
+        f"Accepted: {shared}",
+        f"Undecided: {shared}",
+        "Rejected (1)",
+    ]
+    assert _submenu(section, "By category") == [f"bound: {shared}", f"free: {shared}"]
+    assert _submenu(section, "By tag") == ["dim (1)", "edge (1)"]
+    actions = section.add_menu.actions()
+    (by_category,) = [a for a in actions if a.text() == "By category"]
+    assert not any(a.isEnabled() for a in by_category.menu().actions())
+
+
 def test_the_default_layer_names_its_rule_and_the_rejected_it_left_out(section, labelled) -> None:
     path, _keys = labelled
     section.set_project(path)

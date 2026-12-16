@@ -47,7 +47,8 @@ The **Analyze** section draws each population plot of Tether. It has three parts
 - **Layers** — the series of the plot. A project opens with one series, **All molecules**.
   **Add selection** adds **All molecules**, or one series for each condition, movie or source
   file of the project. It also adds one series for each decision (**Accepted**,
-  **Undecided**, **Rejected**), each category and each tag. **Remove** takes out the selected
+  **Undecided**, **Rejected**), each category and each tag. A value is not offered when a
+  molecule in it shares its key with a molecule outside it. **Remove** takes out the selected
   series. Each series has its own color on the figure.
 - The figure. It is the same figure that an export writes. Under it, the population line
   says what each series holds and how many of its molecules the plot draws.

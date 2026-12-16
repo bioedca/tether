@@ -133,6 +133,7 @@ from tether.services.plots import (
     PRESET_TITLES,
     PlotOutcome,
     PlotSeries,
+    PopulationRow,
     compose_plot,
     idealization_models,
     plot_spec,
@@ -143,7 +144,7 @@ from tether.services.plots import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping
+    from collections.abc import Callable, Iterable, Mapping
     from os import PathLike
 
     from matplotlib.figure import Figure
@@ -363,6 +364,22 @@ def _count_n(result: Any) -> int | None:
         return _n_molecules(result)
     except (TypeError, ValueError):
         return None
+
+
+_SHARED_KEY = "not offered (a molecule in it shares its key with one outside it)"
+
+
+def _value_names(rows: Iterable[PopulationRow]) -> dict[str, tuple[str, ...]]:
+    """Every decision, category and tag the rows carry, in the menu's order (#1973)."""
+    rows = tuple(rows)
+    decisions = tuple(
+        name
+        for code, name in ((1, "Accepted"), (0, "Undecided"), (-1, "Rejected"))
+        if any(r.decision == code for r in rows)
+    )
+    categories = tuple(dict.fromkeys(r.category for r in rows if r.category))
+    tags = tuple(dict.fromkeys(t for r in rows for t in r.tags))
+    return {"decision": decisions, "category": categories, "tag": tags}
 
 
 def _n_uncorrected(result: Any) -> int:
@@ -1573,17 +1590,34 @@ class AnalysisSection:
             self._add_group(menu.addMenu(title), presets.get(by, ()))
         try:
             groups = value_selections(self._project)
+            names = _value_names(population_rows(self._project))
         except Exception as exc:  # noqa: BLE001 - optional like the presets; say why
             menu.addAction(f"Decisions, categories and tags unavailable: {exc}").setEnabled(False)
             return
         for by, title in _VALUE_TITLES.items():
-            self._add_group(menu.addMenu(title), groups.get(by, ()))
+            self._add_group(menu.addMenu(title), groups.get(by, ()), names[by])
 
-    def _add_group(self, sub: Any, selections: tuple[SavedSelection, ...]) -> None:
-        """Fill one *Add selection* submenu: one action per selection, named with its N."""
-        if not selections:
+    def _add_group(
+        self,
+        sub: Any,
+        selections: tuple[SavedSelection, ...],
+        names: tuple[str, ...] | None = None,
+    ) -> None:
+        """Fill one *Add selection* submenu: one action per selection, named with its N.
+
+        ``names`` lists every value of the grouping; one with no selection is shown
+        disabled, with the reason the service left it out (a shared ``molecule_key``).
+        """
+        offered = {s.name: s for s in selections}
+        if names is None:
+            names = tuple(offered)
+        if not names:
             sub.addAction("(none)").setEnabled(False)
-        for selection in selections:
+        for name in names:
+            selection = offered.get(name)
+            if selection is None:
+                sub.addAction(f"{name}: {_SHARED_KEY}").setEnabled(False)
+                continue
             action = sub.addAction(f"{selection.name} ({selection.n_molecules})")
             action.triggered.connect(
                 lambda _checked=False, s=selection: self.add_series(PlotSeries(s.name, s))

@@ -755,6 +755,10 @@ def value_selections(project: str | PathLike[str]) -> dict[str, tuple[SavedSelec
     present; a category or a tag in first-seen order. A molecule with no category or no tag
     is in no category or tag selection. Like [`selection_presets`][], the membership is
     frozen when the selection is made (ADR-0124).
+
+    A selection draws every row of each ``molecule_key`` it holds, and that key is not
+    unique (§7.10). So a value is left out when a row of one of its keys lacks the value:
+    its selection would also draw that row.
     """
     from tether.analysis.saved_selection import SavedSelection  # noqa: PLC0415
 
@@ -773,12 +777,26 @@ def value_selections(project: str | PathLike[str]) -> dict[str, tuple[SavedSelec
         for tag in r.tags:
             tags.setdefault(tag, []).append(r.molecule_key)
 
-    def frozen(groups: dict[str, list[str]]) -> tuple[SavedSelection, ...]:
-        return tuple(
-            SavedSelection(name, path, tuple(dict.fromkeys(keys))) for name, keys in groups.items()
-        )
+    by_key: dict[str, list[PopulationRow]] = {}
+    for r in rows:
+        by_key.setdefault(r.molecule_key, []).append(r)
+    codes = {"Accepted": 1, "Undecided": 0, "Rejected": -1}
 
-    return {"decision": frozen(decisions), "category": frozen(categories), "tag": frozen(tags)}
+    def frozen(
+        groups: dict[str, list[str]], holds: Callable[[PopulationRow, str], bool]
+    ) -> tuple[SavedSelection, ...]:
+        out = []
+        for name, keys in groups.items():
+            unique = tuple(dict.fromkeys(keys))
+            if all(holds(row, name) for key in unique for row in by_key[key]):
+                out.append(SavedSelection(name, path, unique))
+        return tuple(out)
+
+    return {
+        "decision": frozen(decisions, lambda r, name: r.decision == codes[name]),
+        "category": frozen(categories, lambda r, name: r.category == name),
+        "tag": frozen(tags, lambda r, name: name in r.tags),
+    }
 
 
 def _model_state_count(project: str | PathLike[str], model_name: str) -> int:
