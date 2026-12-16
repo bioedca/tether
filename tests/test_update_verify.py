@@ -23,14 +23,13 @@ import logging
 import os
 import pickle
 import re
-import socket
 import subprocess
 import sys
 import time
 import urllib.error
 import urllib.request
 import urllib.response
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 import pytest
@@ -835,31 +834,23 @@ def test_a_refusal_carries_a_sentence_and_logs_nothing_above_debug(
     assert all(record.levelno <= logging.DEBUG for record in caplog.records)
 
 
-@pytest.fixture
-def closed_port() -> Iterator[int]:
-    """A port on 127.0.0.1 that refuses every connection and stays this test's alone.
+_NO_PROXY_HERE = "http://127.0.0.1:0"
+"""A proxy address that no process can listen on, so the request never meets a listener.
 
-    The socket stays bound for the whole test and never listens, so a connection to it is
-    refused and no other process can be given the port meanwhile. A port bound and released
-    at once was free for any process to take, and under parallel workers (#1904) another
-    test's listener could take it; a request that meets a listener which never answers waits
-    out its whole 5 s timeout instead of being refused (#2009). On Windows the socket asks
-    for the port alone, so not even a socket that sets ``SO_REUSEADDR`` can bind it. A
-    refused connection there is not quick: it took 2.0 to 2.1 s on the CI runner, serially
-    and in 4 workers alike, well inside the test's 5 s.
-    """
-    with socket.socket() as sock:
-        exclusive = getattr(socket, "SO_EXCLUSIVEADDRUSE", None)  # Windows only
-        if exclusive is not None:
-            sock.setsockopt(socket.SOL_SOCKET, exclusive, 1)
-        sock.bind(("127.0.0.1", 0))
-        yield sock.getsockname()[1]
+Port 0 is never a listening port: binding to it asks the system for some free port instead.
+The test used to bind a port and release it at once. Under parallel workers (#1904) another
+test's listener could take the freed port, and a request that met it waited out its whole
+5 s timeout (#2009). Holding the port bound without listening does not serve instead: the
+macOS runner did not refuse a connection to such a socket, and the request timed out there.
+For the record, a refused connection to a closed port took 2.0 to 2.1 s on the Windows
+runner, serially and in 4 workers alike.
+"""
 
 
 def test_the_real_request_with_no_network_is_silent(
-    rig: Rig, monkeypatch: pytest.MonkeyPatch, closed_port: int
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    closed = f"http://127.0.0.1:{closed_port}"
+    closed = _NO_PROXY_HERE
     for name in (
         "HTTPS_PROXY",
         "https_proxy",
