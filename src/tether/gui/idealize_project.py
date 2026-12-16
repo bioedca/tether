@@ -69,6 +69,7 @@ __all__ = [
     "FitProgress",
     "IdealizeProjectDialog",
     "ProjectFit",
+    "accepted_counts",
     "check_sidecar",
     "fit_project",
     "fit_refusal",
@@ -209,6 +210,22 @@ def located_sidecar(preferences_file: Path | None = None) -> Path | None:
         return None
     interpreter, _reason = check_sidecar(stored)
     return interpreter
+
+
+def accepted_counts(project: Project, conditions: Sequence[str]) -> dict[str | None, int]:
+    """Count the accepted molecules of the project and of each of *conditions* (#1927).
+
+    The same counts as [`read_fit_facts`][tether.services.idealize.read_fit_facts], read again
+    when curation changes behind an open dialog.
+    """
+    every = accepted_keys(project)
+    counts: dict[str | None, int] = {None: len(every)}
+    if conditions:
+        by_condition = project.molecules_by_condition()
+        for condition in conditions:
+            members = set(by_condition.get(condition, ()))
+            counts[condition] = sum(1 for key in every if key in members)
+    return counts
 
 
 def scope_note(rule: UndecidedRule | None, include_rejected: bool) -> str:
@@ -845,12 +862,20 @@ class IdealizeProjectDialog:
         self._rejected_note.setText(rejected_note(self._exclude_rejected))
         self._sync()
 
-    def set_undecided(self, undecided: Mapping[str | None, UndecidedRule]) -> None:
-        """Follow the undecided rule of each choice after a finish, reopen or label edit (#1927).
+    def set_curation(
+        self,
+        accepted: Mapping[str | None, int],
+        rejected: Mapping[str | None, int],
+        undecided: Mapping[str | None, UndecidedRule],
+    ) -> None:
+        """Follow the curation behind the dialog: a finish, a reopen or a label edit (#1927).
 
-        The dialog is modeless, so curation goes on behind it; its scope line and its count of
-        the molecules a fit takes follow the record, as the fit itself does when it starts.
+        The dialog is modeless, so curation goes on behind it. Its accepted, rejected and
+        kept counts, and so its scope line and whether **Run** may start, follow the
+        project as the fit reads it when it starts.
         """
+        self._facts = dataclasses.replace(self._facts, accepted=dict(accepted))
+        self._rejected_counts = dict(rejected)
         self._undecided = dict(undecided)
         self._kept_counts = {c: len(rule.kept) for c, rule in self._undecided.items()}
         self._sync()

@@ -994,6 +994,29 @@ def test_an_open_dialog_follows_a_finish_and_a_reopen(
 
 @pytest.mark.gui
 @_needs_qt
+def test_an_open_dialog_follows_an_accept_that_ends_a_finish(shell, tmp_path, sidecar) -> None:
+    """Codex review on #2056: the counts that decide whether Run starts follow curation too."""
+    from _analysis_store import build_store_with_channels
+
+    rng = np.random.default_rng(3)
+    donor = rng.uniform(400.0, 800.0, size=(3, N_FRAMES))
+    acceptor = rng.uniform(200.0, 600.0, size=(3, N_FRAMES))
+    project, keys = build_store_with_channels(tmp_path, donor, acceptor, name="fit.tether")
+    project.reject(keys[1])
+    _finish(project, "keep")  # no molecule accepted; the 2 undecided kept
+    assert shell.load_project(project.path) is not None
+    dialog = shell.show_idealize_dialog()
+    assert dialog is not None and dialog.reason == ""
+    # An accept behind the modeless dialog ends the finish: 1 accepted, none kept.
+    shell._curation_project.accept(keys[0])
+    shell._refresh_idealize_rule()
+    assert dialog.reason == ""
+    assert dialog.scope == "Fitted: accepted only; 1 undecided left out (curation not finished)."
+    dialog.dialog.close()
+
+
+@pytest.mark.gui
+@_needs_qt
 def test_a_window_modal_dialog_turns_modeless_when_its_fit_starts(qapp, qtbot) -> None:
     """Whoever opened it, the dialog does not block the window while the fit runs."""
     from pyqtgraph.Qt import QtCore, QtWidgets

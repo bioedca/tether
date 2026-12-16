@@ -3629,26 +3629,32 @@ class TetherShell:
         return True
 
     def _refresh_idealize_rule(self) -> None:
-        """Give an idle "Idealize project…" dialog the undecided rule the record holds now.
+        """Give an idle "Idealize project…" dialog the curation the project holds now.
 
         The dialog is modeless, so a finish, a reopen or a label edit can land while it is
-        open; its scope line and its count of the molecules a fit takes then follow the rule
-        the fit reads when it starts (#1927). A dialog whose fit runs keeps what it ran on.
-        An unreadable record closes the dialog, as its choices no longer describe the fit.
+        open; its accepted, rejected and kept counts, its scope line and whether it may run
+        then follow what the fit reads when it starts (#1927). A dialog whose fit runs keeps
+        what it ran on. An unreadable project closes the dialog, as its choices no longer
+        describe the fit.
         """
+        from tether.gui.idealize_project import accepted_counts
         from tether.services.curation_finish import undecided_rules
+        from tether.services.ranking_reject import rejected_counts
 
         dialog = self._idealize_dialog
         project = self._curation_project
         if dialog is None or dialog.running or project is None:
             return
+        conditions = dialog.facts.conditions
         try:
-            rules = undecided_rules(project, dialog.facts.conditions)
+            accepted = accepted_counts(project, conditions)
+            rejected = rejected_counts(project, conditions)
+            rules = undecided_rules(project, conditions)
         except Exception as exc:  # noqa: BLE001 - keep the GUI alive, report the read failure
             self._drop_idealize_choice()
-            self._status(f"Idealize project closed: the curation record cannot be read: {exc}")
+            self._status(f"Idealize project closed: the curation cannot be read: {exc}")
             return
-        dialog.set_undecided(rules)
+        dialog.set_curation(accepted, rejected, rules)
 
     def _offer_retrain(self, movie: str) -> None:
         self._retrain_movie = movie
