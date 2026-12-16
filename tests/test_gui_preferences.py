@@ -189,12 +189,15 @@ def test_two_spellings_of_one_project_share_one_identity(tmp_path: Path) -> None
 
 
 def test_layout_round_trips_and_clears(prefs: Path) -> None:
-    record_layout(b"\x00geo\xff", b"\x01state", prefs, section_hidden=["b", "a", "a"])
+    record_layout(
+        b"\x00geo\xff", b"\x01state", prefs, section_hidden=["b", "a", "a"], docks=["d", "c"]
+    )
     layout = stored_layout(prefs)
     assert layout is not None
     assert layout.geometry == b"\x00geo\xff"
     assert layout.state == b"\x01state"
     assert layout.section_hidden == ("a", "b")
+    assert layout.docks == ("c", "d")
     clear_layout(prefs)
     assert stored_layout(prefs) is None
 
@@ -251,6 +254,27 @@ def test_a_bad_curator_name_is_refused_and_nothing_is_written(prefs: Path, bad: 
     with pytest.raises(ValueError):
         set_curator_name(bad, prefs)  # type: ignore[arg-type]
     assert not prefs.exists()
+
+
+def test_the_calibration_band_shows_unless_turned_off(prefs: Path) -> None:
+    # #1958: unset is shown, a stored answer is read back, and nothing else is touched.
+    assert preferences.calibration_band_shown(prefs) is True
+    assert not prefs.exists()  # reading creates nothing
+    set_curator_name("Ana", prefs)
+    preferences.set_calibration_band_shown(False, prefs)
+    assert preferences.calibration_band_shown(prefs) is False
+    assert curator_name(prefs) == "Ana"
+    preferences.set_calibration_band_shown(True, prefs)
+    assert preferences.calibration_band_shown(prefs) is True
+
+
+@pytest.mark.parametrize("value", ["no", 0, None, [False]])
+def test_a_calibration_band_value_that_is_not_a_boolean_reads_as_shown(
+    prefs: Path, value: object
+) -> None:
+    prefs.parent.mkdir(parents=True)
+    prefs.write_text(json.dumps({"schema": 1, "calibration_band": value}), encoding="utf-8")
+    assert preferences.calibration_band_shown(prefs) is True
 
 
 def test_a_write_keeps_keys_this_version_does_not_know(prefs: Path) -> None:
@@ -435,6 +459,33 @@ def test_a_lock_held_by_another_instance_fails_the_write_and_dies_with_it(
     assert preferences._lock_path(prefs).exists()
     set_curator_name("after", prefs)
     assert curator_name(prefs) == "after"
+
+
+def test_the_sidecar_interpreter_is_stored_absolute_and_forgotten_on_none(
+    prefs: Path, tmp_path: Path
+) -> None:
+    """**Locate…** of the Idealize project dialog stores the sidecar's Python (#1971)."""
+    assert preferences.sidecar_python(prefs) is None
+    interpreter = tmp_path / "envs" / "sidecar" / "bin" / "python"
+    preferences.set_curator_name("Ada", prefs)
+    preferences.set_sidecar_python(interpreter, prefs)
+    assert preferences.sidecar_python(prefs) == interpreter
+    assert curator_name(prefs) == "Ada"  # the other keys are kept
+    with pytest.raises(ValueError, match="absolute"):
+        preferences.set_sidecar_python("python", prefs)
+    assert preferences.sidecar_python(prefs) == interpreter  # a refused value writes nothing
+    preferences.set_sidecar_python(None, prefs)
+    assert preferences.sidecar_python(prefs) is None
+    assert "sidecar_python" not in json.loads(prefs.read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize("value", [3, "", "relative/python", ["/a/python"], None])
+def test_a_stored_sidecar_that_is_not_an_absolute_path_reads_as_none(
+    prefs: Path, value: object
+) -> None:
+    prefs.parent.mkdir(parents=True)
+    prefs.write_text(json.dumps({"schema": 1, "sidecar_python": value}), encoding="utf-8")
+    assert preferences.sidecar_python(prefs) is None
 
 
 # --- where a save dialog starts (#1945) ---------------------------------------------------

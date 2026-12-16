@@ -412,6 +412,161 @@ def test_the_editor_stays_on_its_condition_when_the_selection_moves(
     assert editor.names == ("loose", "bound", "late")
 
 
+# --- start a list from a starter set or another condition (#1964) ------------------
+
+
+def _empty_b(shell, tmp_path):
+    """Two conditions; B's list is empty and its molecule keeps the stored name ``bound``.
+
+    The name stays on the molecule after B's list is cleared (the library's rule for a
+    removal), so a write that touched molecules would show at once. Molecule 2, of B, is
+    selected. Returns the project, the keys and the condition ids.
+    """
+    project, keys, (cid_a, cid_b) = _store(tmp_path, two_conditions=True)
+    project.set_category(keys[0], "a2", labeler="test")
+    project.set_category(keys[2], "bound", labeler="test")
+    project.set_category_list(cid_b, [])
+    assert shell.load_project(project.path) is not None
+    shell.molecule_list.setCurrentRow(2)
+    return project, keys, (cid_a, cid_b)
+
+
+def _categories_of(project, keys) -> list[str]:
+    return [_category(project, key) for key in keys]
+
+
+def test_a_starter_set_gives_keys_1_upward(shell, qtbot, tmp_path, monkeypatch) -> None:
+    from tether.gui.category_editor import STARTER_SET
+    from tether.project.conditions import read_class_lookup
+
+    project, keys, (cid_a, cid_b) = _empty_b(shell, tmp_path)
+    before = _categories_of(project, keys)
+    editor, _ = _editor(shell, monkeypatch)
+    assert editor.names == ()
+    assert editor.button("starter").isEnabled()
+    assert editor.button("copy").isEnabled()
+
+    edit = editor.use_starter_set()
+
+    assert edit is not None and edit.ok
+    assert STARTER_SET == ("static", "dynamic", "aggregate", "other")
+    assert _names(project.path, cid_b) == STARTER_SET
+    assert read_class_lookup(project.path, cid_b).classes == dict(enumerate(STARTER_SET, start=1))
+    assert editor.names == STARTER_SET
+    assert editor.list_widget.item(0).text() == "1. static"
+    assert shell.status_message == "Use a starter set: 4 categories added, keys 1 to 4"
+    # Neither the other condition's list nor any molecule's category changed.
+    assert _names(project.path, cid_a) == tuple(NAMES_A)
+    assert _categories_of(project, keys) == before
+    # The list is no longer empty, so neither button starts one again.
+    assert not editor.button("starter").isEnabled()
+    assert not editor.button("copy").isEnabled()
+    # The number keys now give the new names.
+    _press(qtbot, shell, "Key_2")
+    assert _category(project, keys[2]) == "dynamic"
+
+
+def test_copy_from_makes_the_list_equal_to_the_sources(shell, tmp_path, monkeypatch) -> None:
+    from tether.project.conditions import read_class_lookup
+
+    project, keys, (cid_a, cid_b) = _empty_b(shell, tmp_path)
+    before = _categories_of(project, keys)
+    editor, _ = _editor(shell, monkeypatch)
+    offered = []
+
+    def choose(title, label, items):
+        offered.append(tuple(items))
+        return items[0]
+
+    editor._choose = choose
+
+    edit = editor.copy_from()
+
+    assert edit is not None and edit.ok
+    # The only other condition with a list is offered, named as the title line names one.
+    assert offered == [(shell._condition_text(cid_a),)]
+    assert _names(project.path, cid_b) == _names(project.path, cid_a) == tuple(NAMES_A)
+    assert (
+        read_class_lookup(project.path, cid_b).classes
+        == read_class_lookup(project.path, cid_a).classes
+    )
+    assert editor.names == tuple(NAMES_A)
+    assert shell.status_message.endswith(": 12 categories added, keys 1 to 12")
+    assert _categories_of(project, keys) == before
+
+
+def test_copy_from_is_refused_when_the_target_has_a_category(shell, tmp_path, monkeypatch) -> None:
+    project, keys, (cid_a, cid_b) = _loaded(shell, tmp_path, two_conditions=True)
+    shell.molecule_list.setCurrentRow(2)
+    before = _categories_of(project, keys)
+    editor, _ = _editor(shell, monkeypatch)
+    editor._choose = lambda *_args: pytest.fail("a refused copy asks nothing")
+    assert not editor.button("copy").isEnabled()
+    assert not editor.button("starter").isEnabled()
+
+    assert editor.copy_from() is None
+    assert editor.message == (
+        "Copy from unavailable: this condition already has 3 categories. "
+        "A list is started only for a condition with no category."
+    )
+    assert editor.use_starter_set() is None
+    assert editor.message.startswith("Use a starter set unavailable: this condition already")
+
+    # The shell refuses too, reading the list as stored: an editor opened on an empty
+    # list cannot replace one that was written after it opened.
+    edit = shell.start_category_list(["x"], "Copy from A", condition_id=cid_b)
+    assert not edit.ok and edit.names == tuple(NAMES_B)
+    assert shell.status_message == (
+        "Copy from A unavailable: this condition already has 3 categories. "
+        "A list is started only for a condition with no category."
+    )
+    assert _names(project.path, cid_b) == tuple(NAMES_B)
+    assert _names(project.path, cid_a) == tuple(NAMES_A)
+    assert _categories_of(project, keys) == before
+
+
+def test_copy_from_without_another_list_says_why(shell, tmp_path, monkeypatch) -> None:
+    project, keys, (cid, _) = _store(tmp_path)
+    project.set_category_list(cid, [])
+    assert shell.load_project(project.path) is not None
+    shell.molecule_list.setCurrentRow(0)
+    editor, _ = _editor(shell, monkeypatch)
+    editor._choose = lambda *_args: pytest.fail("nothing to choose from")
+
+    assert editor.copy_from() is None
+    assert editor.message == (
+        "Copy from unavailable: no other condition of this project has a category"
+    )
+    assert _names(project.path, cid) == ()
+
+
+def test_a_cancelled_copy_writes_nothing(shell, tmp_path, monkeypatch) -> None:
+    project, _keys, (_cid_a, cid_b) = _empty_b(shell, tmp_path)
+    editor, _ = _editor(shell, monkeypatch)
+    editor._choose = lambda *_args: None
+
+    assert editor.copy_from() is None
+    assert _names(project.path, cid_b) == ()
+    assert editor.names == ()
+
+
+def test_without_a_start_callable_the_buttons_stay_disabled(qapp, qtbot) -> None:
+    from tether.gui.category_editor import CategoryEditor
+
+    def unused(*_args: object):
+        raise AssertionError("nothing is written")
+
+    editor = CategoryEditor(
+        "A", [], usage=lambda _n: 0, add=unused, rename=unused, remove=unused, move=unused
+    )
+    qtbot.addWidget(editor.dialog)
+
+    assert not editor.button("starter").isEnabled()
+    assert not editor.button("copy").isEnabled()
+    assert editor.use_starter_set() is None
+    assert editor.copy_from() is None
+
+
 # --- Enter in a text field stays in the field (#1963) -------------------------------
 
 

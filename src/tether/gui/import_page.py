@@ -7,7 +7,9 @@ user:
 
 * **adds movies** with **Add movies…** or by a drop of files on the page. Each movie is read
   once on the background worker, and the page shows its reader, its shape, its pixel type
-  and each metadata value with its origin (from the file, from you, or unknown). A file
+  and each metadata value with its origin (from the file, from you, or unknown). A frame
+  time the file does not record is typed into that table, and then reads *from you* (#1944).
+  A file
   that is not added is one line of the message under the page, with what to do when the
   file only stores its frames in a way the in-place reader cannot read (#1940), and the
   reader's own words under **Details**;
@@ -16,11 +18,18 @@ user:
   differ;
 * **sets the channel layout** (#908) and the **frame steps** (#1435), and exchanges the
   donor and the acceptor. Each change shows at once on the frame view, as two outlined
-  rectangles on the first frame, and is kept for the movie only on **Apply**;
+  rectangles on the frame, and is kept only on **Apply**, which applies it to every
+  selected movie and names the count and each movie that refused it (#1942). A movie with
+  no layout of its own shows the layout last applied, marked as not applied yet. The frame
+  view fits the frame when a movie is shown, sets its contrast from the frame, and has a
+  black and a white level to change the contrast and a slider to show any frame (#1944);
 * **saves a recipe** (#899) with one ``extract`` step for each applied movie, or **uses a
-  movie in the extraction page** beside it, which receives the movie and its layout;
+  movie in the extraction page** beside it, which receives the movie, its layout and a frame
+  time typed for it. These two buttons stay in view below the page while it scrolls;
 * on the open project, **links a missing source again** (#912) and **gives a missing frame
   time** (#911). A frame time from you shows as *from you, not verified* until **Confirm**.
+  The table names each movie by its file name; at the Expert detail level
+  ([`set_detail_level`][ImportPage.set_detail_level]) its tooltip gives the movie id.
 
 Every step is a function of [`tether.services.movie_import`][] (ADR-0100), so this page adds
 no direct call into the core. The module imports no Qt at import time; the class imports it
@@ -30,6 +39,7 @@ when it is built.
 from __future__ import annotations
 
 import dataclasses
+import math
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -69,6 +79,20 @@ _STORAGE_WHY = (
 _STORAGE_TODO = (
     "What to do: open {names} in Fiji and save a copy{each} with File > Save As > Tiff…, "
     "under a new name. Then add the copy. The guide Import movies shows the steps."
+)
+
+#: The metadata row of the frame time, which the user may type when the file records none.
+_FRAME_TIME = "Frame time (s)"
+
+#: The percentiles of the frame's values that automatic contrast maps to black and white.
+_CONTRAST_PERCENTILES = (0.5, 99.5)
+
+#: The most decimals a contrast field shows, for the narrowest range of values.
+_MAX_LEVEL_DECIMALS = 10
+
+_HIDDEN_LAYOUT = (
+    "the movie pair shown hides the layout boxes. Select this movie on its own to see and "
+    "apply its layout"
 )
 
 
@@ -175,17 +199,18 @@ def _parse_rect(text: str, name: str) -> tuple[int, int, int, int]:
 class ImportPage:
     """The Import dock of the Prepare section.
 
-    ``status`` shows one line in the window's status bar; ``window`` parents the file
-    dialogs; ``use_movie`` receives ``(movie path, layout form texts)`` for **Use in
-    extraction**, or is ``None`` to hide that button. ``write_blocked(feature)`` answers
-    whether another background writer owns the project now (the shell's fit or correction
-    pass), and reports it; the page asks it before each write, because such a writer
-    replaces the whole file when it finishes and would drop the change.
-    ``frame_time_changed`` is called after a frame time is given or confirmed, so the
-    shell gives its loaded traces the new value (#1517). ``relinked`` is called after a
-    ``movie`` source is linked again and the registry holds its new path, so the shell
-    reads its movies again whatever section shows (#1562). Create this on the main thread,
-    after the ``QApplication``. The page is [`widget`][].
+    ``status`` shows one line in the window's status bar; ``window`` parents the file dialogs;
+    ``use_movie`` receives ``(movie path, layout form texts, frame time)`` for **Use in
+    extraction**, the frame time being the seconds per frame typed for a movie whose file
+    records none, or ``None``; ``use_movie`` is ``None`` to hide that button.
+    ``write_blocked(feature)`` answers whether another background writer owns the project now
+    (the shell's fit or correction pass), and reports it; the page asks it before each write,
+    because such a writer replaces the whole file when it finishes and would drop the change.
+    ``frame_time_changed`` is called after a frame time is given or confirmed, so the shell
+    gives its loaded traces the new value (#1517). ``relinked`` is called after a ``movie``
+    source is linked again and the registry holds its new path, so the shell reads its movies
+    again whatever section shows (#1562). Create this on the main thread, after the
+    ``QApplication``. The page is [`widget`][].
     """
 
     def __init__(
@@ -193,7 +218,7 @@ class ImportPage:
         *,
         status: Callable[[str], None],
         window: Any = None,
-        use_movie: Callable[[Path, dict[str, str]], None] | None = None,
+        use_movie: Callable[[Path, dict[str, str], float | None], None] | None = None,
         write_blocked: Callable[[str], bool] | None = None,
         frame_time_changed: Callable[[], None] | None = None,
         relinked: Callable[[], object] | None = None,
@@ -215,7 +240,21 @@ class ImportPage:
         self._project: Project | None = None
         self._sources: tuple[mi.ProjectSource, ...] = ()
         self._frame_times: tuple[mi.FrameTime, ...] = ()
+        # The layout and frame steps last applied in this session: the start of a movie
+        # that has none of its own (#1942).
+        self._last_applied: tuple[mi.LayoutChoice, str] | None = None
         self._loading = False
+        # The frame time typed for each movie file whose file records none (#1944).
+        self._typed: dict[Path, float] = {}
+        self._filling = False
+        # The frame the view shows: its movie and index, and a frame other than the first.
+        self._frame_path: Path | None = None
+        self._drawn_path: Path | None = None
+        self._frame_index = 0
+        self._other_frame: np.ndarray | None = None
+        self._levels: tuple[float, float] | None = None
+        self._expert = False
+        self._movie_names: dict[str, str] = {}
         self._build()
 
     # --- widgets ------------------------------------------------------------------
@@ -266,10 +305,14 @@ class ImportPage:
 
         self._metadata_table = QtWidgets.QTableWidget(0, 3)
         self._metadata_table.setAccessibleName("Movie details")
-        self._metadata_table.setHorizontalHeaderLabels(["Value", "Setting", "Origin"])
+        self._metadata_table.setHorizontalHeaderLabels(["Setting", "Value", "Origin"])
         self._metadata_table.horizontalHeader().setStretchLastSection(True)
         self._metadata_table.verticalHeader().setVisible(False)
-        self._metadata_table.setEditTriggers(QtWidgets.QAbstractItemView.EditTrigger.NoEditTriggers)
+        triggers = QtWidgets.QAbstractItemView.EditTrigger
+        self._metadata_table.setEditTriggers(
+            triggers.DoubleClicked | triggers.EditKeyPressed | triggers.SelectedClicked
+        )
+        self._metadata_table.itemChanged.connect(self._detail_edited)
         layout.addWidget(self._metadata_table)
 
         geometry = QtWidgets.QGroupBox("Channels")
@@ -314,7 +357,7 @@ class ImportPage:
         self._view_note.setAccessibleName("Frame view note")
         layout.addWidget(self._view_note)
         self._plot = pg.PlotWidget()
-        self._plot.setMinimumHeight(180)
+        self._plot.setMinimumHeight(240)
         self._plot.setAspectLocked(True)
         self._plot.invertY(True)
         self._plot.hideAxis("left")
@@ -330,16 +373,34 @@ class ImportPage:
             self._plot.addItem(item)
             self._rect_items[role] = item
         layout.addWidget(self._plot)
-
-        out_row = QtWidgets.QHBoxLayout()
-        self._recipe_button = QtWidgets.QPushButton("Save &recipe…")
-        self._recipe_button.clicked.connect(self._recipe_dialog)
-        out_row.addWidget(self._recipe_button)
-        self._use_button = QtWidgets.QPushButton("Use in &extraction")
-        self._use_button.clicked.connect(self.use_in_extraction)
-        self._use_button.setHidden(self._use_movie is None)
-        out_row.addWidget(self._use_button)
-        layout.addLayout(out_row)
+        # The contrast control: the values shown as black and as white.
+        contrast = QtWidgets.QHBoxLayout()
+        self._level_fields = []
+        for name in ("Black", "White"):
+            field = QtWidgets.QDoubleSpinBox()
+            field.setAccessibleName(f"{name} level")
+            field.setRange(-1e12, 1e12)
+            field.setDecimals(1)
+            field.setKeyboardTracking(False)  # apply a typed value once it is complete
+            field.valueChanged.connect(self._levels_edited)
+            contrast.addWidget(QtWidgets.QLabel(name))
+            contrast.addWidget(field, 1)
+            self._level_fields.append(field)
+        layout.addLayout(contrast)
+        controls = QtWidgets.QHBoxLayout()
+        self._fit_button = QtWidgets.QPushButton("&Fit to view")
+        self._fit_button.clicked.connect(self.fit_view)
+        self._contrast_button = QtWidgets.QPushButton("Auto &contrast")
+        self._contrast_button.clicked.connect(self.auto_contrast)
+        self._frame_slider = QtWidgets.QSlider(QtCore.Qt.Orientation.Horizontal)
+        self._frame_slider.setAccessibleName("Frame")
+        self._frame_slider.setTracking(False)  # read a frame when the drag ends
+        self._frame_slider.valueChanged.connect(self._frame_changed)
+        self._frame_label = QtWidgets.QLabel()
+        for widget in (self._fit_button, self._contrast_button, self._frame_slider):
+            controls.addWidget(widget)
+        controls.addWidget(self._frame_label)
+        layout.addLayout(controls)
 
         project_box = QtWidgets.QGroupBox("Open project")
         project_layout = QtWidgets.QVBoxLayout(project_box)
@@ -396,6 +457,18 @@ class ImportPage:
         layout.addWidget(self._details_button)
         layout.addWidget(self._details)
         layout.addStretch(1)
+
+        # The two outputs sit below the scrolled content, so they stay in view (#1944).
+        out_row = QtWidgets.QHBoxLayout()
+        out_row.setContentsMargins(6, 4, 6, 4)
+        self._recipe_button = QtWidgets.QPushButton("Save &recipe…")
+        self._recipe_button.clicked.connect(self._recipe_dialog)
+        out_row.addWidget(self._recipe_button)
+        self._use_button = QtWidgets.QPushButton("Use in &extraction")
+        self._use_button.clicked.connect(self.use_in_extraction)
+        self._use_button.setHidden(self._use_movie is None)
+        out_row.addWidget(self._use_button)
+        outer_layout.addLayout(out_row)
         self._kind_changed()
         self._show_project()
 
@@ -436,9 +509,29 @@ class ImportPage:
         """The rows of the details table: ``(setting, value, origin)``."""
         table = self._metadata_table
         return [
-            (table.item(r, 1).text(), table.item(r, 0).text(), table.item(r, 2).text())
+            tuple(table.item(r, c).text() for c in range(3))  # type: ignore[misc]
             for r in range(table.rowCount())
         ]
+
+    @property
+    def details_table(self) -> Any:
+        """The details table (a ``QTableWidget``); an unknown frame time is typed in it."""
+        return self._metadata_table
+
+    @property
+    def frame_slider(self) -> Any:
+        """The slider of the frame the view shows (a ``QSlider``), from 0."""
+        return self._frame_slider
+
+    @property
+    def levels(self) -> tuple[float, float] | None:
+        """The black and white levels of the frame view, or ``None`` with no frame."""
+        return self._levels
+
+    @property
+    def plot(self) -> Any:
+        """The frame view (a ``pyqtgraph`` ``PlotWidget``)."""
+        return self._plot
 
     @property
     def sources(self) -> tuple[mi.ProjectSource, ...]:
@@ -511,7 +604,12 @@ class ImportPage:
         current = None
         for description, frame in found:
             self._frames[description.path] = frame
+            # A file read again may be another movie: a frame time typed for the old one
+            # must not go with it into a project.
+            self._typed.pop(description.path, None)
             current = self._place(description)
+        # A file read again may have changed: the view starts again at its first frame.
+        self._frame_path = None
         self._refresh_list(current)
 
     def _place(self, movie: mi.MovieDescription) -> int:
@@ -638,26 +736,72 @@ class ImportPage:
         return True
 
     def apply(self) -> bool:
-        """Keep the draft layout and frame steps for the selected movie, once they fit it."""
-        entry = self._current()
-        if entry is None:
+        """Keep the draft layout and frame steps for each selected movie that it fits.
+
+        With no movie selected, the current one is used. A movie the draft does not fit
+        (another frame size) keeps what it had and is named with its reason, and the others
+        are still applied (#1942). Returns whether any movie was applied.
+        """
+        rows = self._selected_rows() or (
+            [self._movie_list.currentRow()] if self._current() is not None else []
+        )
+        if not rows:
             self._say("Not applied: select a movie first")
             return False
         try:
             layout, steps = self.draft()
-            view = mi.frame_view(self._frames[entry.donor.path], layout, steps, pair=entry.is_pair)
         except RequestRefused as exc:
             self._say(f"Not applied: {exc}")
             return False
-        row = self._movie_list.currentRow()
-        self._entries[row] = dataclasses.replace(
-            entry, layout=layout, frame_steps=steps, applied=True
+        applied: list[int] = []
+        warned: list[tuple[str, str]] = []
+        refused: list[tuple[str, str]] = []
+        # A movie pair hides the layout boxes, so a single movie never takes a layout it
+        # could not see from the draft of a pair.
+        current = self._current()
+        hidden = current is not None and current.is_pair
+        for row in rows:
+            entry = self._entries[row]
+            if hidden and not entry.is_pair:
+                refused.append((entry.name, _HIDDEN_LAYOUT))
+                continue
+            try:
+                view = mi.frame_view(
+                    self._frames[entry.donor.path], layout, steps, pair=entry.is_pair
+                )
+            except RequestRefused as exc:
+                refused.append((entry.name, str(exc)))
+                continue
+            self._entries[row] = dataclasses.replace(
+                entry, layout=layout, frame_steps=steps, applied=True
+            )
+            applied.append(row)
+            if view.warning:
+                warned.append((entry.name, view.warning))
+        if len(rows) == 1:
+            if refused:  # the draft stays in the form, to be corrected
+                self._say(f"Not applied: {refused[0][1]}")
+                return False
+            self._finish_apply(layout, steps, applied)
+            name = self._entries[applied[0]].name
+            self._say(f"Applied to {name}" + (f". Warning: {warned[0][1]}" if warned else ""))
+            return True
+        if applied:
+            self._finish_apply(layout, steps, applied)
+        lines = [f"Applied to {len(applied)} of {len(rows)} selected movies."]
+        lines += [f"Not applied to {name}: {reason}" for name, reason in refused]
+        lines += [f"Warning for {name}: {warning}" for name, warning in warned]
+        status = lines[0] + (
+            f" Not applied: {len(refused)}, listed on the Import panel." if refused else ""
         )
-        self._refresh_list(row)
-        self._say(
-            f"Applied to {entry.name}" + (f". Warning: {view.warning}" if view.warning else "")
-        )
-        return True
+        self._say("\n".join(lines), status=status)
+        return bool(applied)
+
+    def _finish_apply(self, layout: mi.LayoutChoice, steps: str, applied: list[int]) -> None:
+        """Remember the applied layout, and show the list again on a movie that has it."""
+        self._last_applied = (layout, steps)
+        current = self._movie_list.currentRow()
+        self._refresh_list(current if current in applied else applied[0])
 
     def _fill_donor_positions(self) -> None:
         kind = str(self._kind_combo.currentData())
@@ -701,9 +845,7 @@ class ImportPage:
             return
         try:
             layout, steps = self.draft()
-            self._view = mi.frame_view(
-                self._frames[entry.donor.path], layout, steps, pair=entry.is_pair
-            )
+            self._view = mi.frame_view(self._frame_of(entry), layout, steps, pair=entry.is_pair)
         except RequestRefused as exc:
             self._draw(None)
             self._view_note.setText(f"Cannot show this layout: {exc}")
@@ -724,29 +866,145 @@ class ImportPage:
 
         if view is None:
             self._image.clear()
+            self._levels = None
             for item in self._rect_items.values():
                 item.setVisible(False)
             return
+        # A new movie, or no levels yet: set the contrast from the frame and fit it (#1944).
+        first = self._levels is None or self._drawn_path != self._frame_path
+        self._drawn_path = self._frame_path
+        if first:
+            self._levels = _auto_levels(view.frame)
+            self._fit_level_fields(self._levels)
         # pyqtgraph reads an image as [column, row]; the frame is [row, column].
-        self._image.setImage(view.frame.T, autoLevels=True)
+        self._image.setImage(view.frame.T, autoLevels=False, levels=self._levels)
+        self._show_levels()
         for role, rect in (("donor", view.donor_rect), ("acceptor", view.acceptor_rect)):
             y1, x1, y2, x2 = rect
             item = self._rect_items[role]
             item.setRect(QtCore.QRectF(x1 - 1, y1 - 1, x2 - x1 + 1, y2 - y1 + 1))
             item.setVisible(True)
+        if first:
+            self.fit_view()
+
+    def fit_view(self) -> None:
+        """**Fit to view**: show the whole frame, as large as the view allows."""
+        if self._image.image is not None:
+            self._plot.getViewBox().autoRange(items=[self._image], padding=0.02)
+
+    def auto_contrast(self) -> None:
+        """**Auto contrast**: map the frame's 0.5th to 99.5th percentile to black and white."""
+        if self._view is None:
+            return
+        levels = _auto_levels(self._view.frame)
+        self._fit_level_fields(levels)  # this frame's range may need other decimals
+        self.set_levels(*levels)
+
+    def set_levels(self, black: float, white: float) -> None:
+        """Show ``black`` and below as black and ``white`` and above as white.
+
+        A new frame of the same movie keeps them; ``white`` must be above ``black``.
+        """
+        if self._image.image is None:
+            return
+        if not white > black:
+            self._say(f"Contrast not changed: white ({white:g}) must be above black ({black:g})")
+            self._show_levels()
+            return
+        self._levels = (float(black), float(white))
+        self._image.setLevels(self._levels)
+        self._show_levels()
+
+    def _levels_edited(self, *_args: object) -> None:
+        black, white = (float(f.value()) for f in self._level_fields)
+        if self._levels is not None and (black, white) != self._levels:
+            self.set_levels(black, white)
+
+    def _fit_level_fields(self, levels: tuple[float, float]) -> None:
+        """Give the contrast fields enough decimals for the values of the movie shown.
+
+        A field rounds what it holds to its decimals, so a floating-point movie whose values
+        lie between 0 and 0.01 needs more than the one decimal of a camera's whole counts.
+        """
+        span = levels[1] - levels[0]
+        decimals = min(_MAX_LEVEL_DECIMALS, max(1, 3 - math.floor(math.log10(span))))
+        for field in self._level_fields:
+            field.blockSignals(True)
+            field.setDecimals(decimals)
+            field.setSingleStep(10.0 ** (math.floor(math.log10(span)) - 1))
+            field.blockSignals(False)
+
+    def _show_levels(self) -> None:
+        """Show the levels of the frame view in the two contrast fields."""
+        if self._levels is None:
+            return
+        for field, value in zip(self._level_fields, self._levels, strict=True):
+            field.blockSignals(True)
+            field.setValue(value)
+            field.blockSignals(False)
+
+    def set_frame(self, index: int) -> None:
+        """Show frame ``index`` (from 0) of the movie shown, as the frame slider does."""
+        self._frame_slider.setValue(index)
+
+    def _frame_of(self, entry: ImportEntry) -> np.ndarray:
+        """Return the frame of ``entry`` that the view shows: the slider's, else the first."""
+        if self._frame_path == entry.donor.path and self._other_frame is not None:
+            return self._other_frame
+        return self._frames[entry.donor.path]
+
+    def _frame_changed(self, index: int) -> None:
+        entry = self._current()
+        if entry is None or self._loading:
+            return
+        frame = None
+        if index > 0:
+            try:
+                frame = _read_frame(entry.donor.path, index)
+            # A file that left the disk, a reader that refuses it, or a runner that stops.
+            # The frame on show stays, with the slider back on it.
+            except (OSError, ValueError, IndexError, RuntimeError) as exc:
+                self._say(f"Frame {index + 1} not shown: {exc}")
+                self._frame_slider.blockSignals(True)
+                self._frame_slider.setValue(self._frame_index)
+                self._frame_slider.blockSignals(False)
+                return
+        self._other_frame, self._frame_index = frame, index
+        self._frame_label.setText(f"Frame {index + 1} of {entry.donor.shape[0]}")
+        self._draft_changed()
+
+    def _reset_frame(self, entry: ImportEntry | None) -> None:
+        """Point the frame slider at ``entry``'s movie; a new movie starts at its first frame."""
+        path = None if entry is None else entry.donor.path
+        if path == self._frame_path:
+            return
+        self._frame_path, self._frame_index, self._other_frame = path, 0, None
+        frames = 0 if entry is None else entry.donor.shape[0]
+        self._frame_slider.blockSignals(True)
+        self._frame_slider.setRange(0, max(frames - 1, 0))
+        self._frame_slider.setValue(0)
+        self._frame_slider.blockSignals(False)
+        self._frame_slider.setEnabled(frames > 1)
+        self._frame_label.setText(f"Frame 1 of {frames}" if frames else "")
 
     def _show_entry(self, *_args: object) -> None:
         entry = self._current()
+        self._reset_frame(entry)
         self._show_details(entry)
         if entry is None:
             self._draft_changed()
             return
+        if self._last_applied is not None and not _has_layout(entry):
+            # A movie with no layout of its own starts from the last one applied; the
+            # frame view marks it as not applied yet (#1942).
+            self.set_layout(*self._last_applied)
+            return
         self.set_layout(entry.layout, entry.frame_steps)
 
     def _show_details(self, entry: ImportEntry | None) -> None:
-        from pyqtgraph.Qt import QtWidgets
+        from pyqtgraph.Qt import QtCore, QtWidgets
 
-        rows: list[tuple[str, str, str]] = []
+        rows: list[tuple[str, str, str, Path | None]] = []
         if entry is not None:
             files = (
                 [("", entry.donor)]
@@ -759,16 +1017,71 @@ class ImportPage:
             for prefix, movie in files:
                 frames, height, width = movie.shape
                 rows += [
-                    (f"{prefix}Reader", movie.reader, "file"),
-                    (f"{prefix}Shape", f"{frames} frames of {height} x {width} px", "file"),
-                    (f"{prefix}Pixel type", movie.pixel_type, "file"),
+                    (f"{prefix}Reader", movie.reader, "file", None),
+                    (f"{prefix}Shape", f"{frames} frames of {height} x {width} px", "file", None),
+                    (f"{prefix}Pixel type", movie.pixel_type, "file", None),
                 ]
-                rows += [(f"{prefix}{m.name}", m.value, m.origin) for m in movie.metadata]
+                for m in movie.metadata:
+                    if m.name == _FRAME_TIME and movie.frame_time is None:
+                        typed = self._typed.get(movie.path)
+                        value, origin = ("", "unknown") if typed is None else (f"{typed:g}", "user")
+                        rows.append((f"{prefix}{m.name}", value, origin, movie.path))
+                    else:
+                        rows.append((f"{prefix}{m.name}", m.value, m.origin, None))
         table = self._metadata_table
-        table.setRowCount(len(rows))
-        for r, (setting, value, origin) in enumerate(rows):
-            for c, text in enumerate((value, setting, mi.ORIGIN_TEXT.get(origin, origin))):
-                table.setItem(r, c, QtWidgets.QTableWidgetItem(text))
+        editable = QtCore.Qt.ItemFlag.ItemIsEditable
+        self._filling = True
+        try:
+            table.setRowCount(len(rows))
+            for r, (setting, value, origin, path) in enumerate(rows):
+                for c, text in enumerate((setting, value, mi.ORIGIN_TEXT.get(origin, origin))):
+                    item = QtWidgets.QTableWidgetItem(text)
+                    if c == 1 and path is not None:
+                        # The file records no frame time: the user types it here (#1944).
+                        item.setData(QtCore.Qt.ItemDataRole.UserRole, str(path))
+                        item.setToolTip("Type the frame time in seconds, such as 0.05")
+                    else:
+                        item.setFlags(item.flags() & ~editable)
+                    table.setItem(r, c, item)
+        finally:
+            self._filling = False
+
+    def _detail_edited(self, item: Any) -> None:
+        """Keep the frame time the user typed for a movie whose file records none (#1944)."""
+        from pyqtgraph.Qt import QtCore
+
+        if self._filling:
+            return
+        stored = item.data(QtCore.Qt.ItemDataRole.UserRole)
+        if not stored:
+            return
+        path = Path(stored)
+        text = item.text().strip()
+        if not text:
+            self._typed.pop(path, None)
+            self._say(f"Frame time of {path.name}: unknown")
+        else:
+            try:
+                seconds = float(text)
+            except ValueError:
+                seconds = math.nan
+            if not (math.isfinite(seconds) and seconds > 0.0):
+                self._say(f"Frame time not changed: {text!r} is not a number of seconds above 0")
+            else:
+                self._typed[path] = seconds
+                self._say(f"Frame time of {path.name}: {seconds:g} s, from you")
+        typed = self._typed.get(path)
+        self._filling = True
+        try:
+            item.setText("" if typed is None else f"{typed:g}")
+            origin = self._metadata_table.item(item.row(), 2)
+            origin.setText(mi.ORIGIN_TEXT["unknown" if typed is None else "user"])
+        finally:
+            self._filling = False
+
+    def _typed_time(self, movie: mi.MovieDescription) -> float | None:
+        """Return the frame time typed for ``movie``, when its file records none."""
+        return self._typed.get(movie.path) if movie.frame_time is None else None
 
     def _refresh_list(self, current: int | None) -> None:
         self._movie_list.blockSignals(True)
@@ -823,6 +1136,16 @@ class ImportPage:
             if pairs
             else ""
         )
+        typed = [
+            e.name
+            for e in self._entries
+            if e.applied and not e.is_pair and self._typed_time(e.donor) is not None
+        ]
+        if typed:
+            left_out += (
+                f" A recipe cannot hold a frame time yet; give the one you typed for "
+                f"{', '.join(typed)} on the project after the run."
+            )
         try:
             written = mi.save_recipe(path, self.recipe_requests())
         except ServiceError as exc:
@@ -832,7 +1155,11 @@ class ImportPage:
         return written
 
     def use_in_extraction(self) -> bool:
-        """Give the selected movie and its applied layout to the extraction page."""
+        """Give the selected movie, its applied layout and a typed frame time to extraction.
+
+        A frame time typed for a movie whose file records none goes with it, and the new
+        project records it as *from you, not verified* (#1944).
+        """
         entry = self._current()
         if self._use_movie is None or entry is None or not entry.applied:
             self._say("Not used: select a movie and apply its layout first")
@@ -847,8 +1174,10 @@ class ImportPage:
                 "Not used: the extraction page cannot take frame steps yet. Save a recipe instead"
             )
             return False
-        self._use_movie(entry.donor.path, entry.layout.profile_texts())
-        self._say(f"{entry.name} is in the extraction page")
+        frame_time = self._typed_time(entry.donor)
+        self._use_movie(entry.donor.path, entry.layout.profile_texts(), frame_time)
+        with_time = "" if frame_time is None else f", with the frame time {frame_time:g} s"
+        self._say(f"{entry.name} is in the extraction page{with_time}")
         return True
 
     # --- the open project ----------------------------------------------------------
@@ -864,13 +1193,14 @@ class ImportPage:
         self._show_project()
 
     def _show_project(self) -> None:
-        self._sources, self._frame_times = (), ()
+        self._sources, self._frame_times, self._movie_names = (), (), {}
         if self._project_path is not None:
             try:
                 self._sources = mi.read_project_sources(self._project_path)
                 self._frame_times = mi.read_frame_times(self._project_path)
             except ServiceError as exc:
                 self._say(f"Project sources not read: {exc}")
+            self._movie_names = _movie_names(self._project_path)
         if self._project_path is None:
             note = "Open a project to repair its sources and give a missing frame time."
         elif self._project is None:
@@ -885,10 +1215,25 @@ class ImportPage:
         _fill(
             self._time_table,
             [
-                (t.movie_id, f"{t.seconds:g}" if t.seconds > 0 else "unknown", t.state)
+                (
+                    self._movie_names.get(t.movie_id, t.movie_id),
+                    f"{t.seconds:g}" if t.seconds > 0 else "unknown",
+                    t.state,
+                )
                 for t in self._frame_times
             ],
         )
+        self._show_movie_ids()
+
+    def set_detail_level(self, level: str) -> None:
+        """Show the movie id of each frame time in its tooltip at the ``"expert"`` level."""
+        self._expert = level == "expert"
+        self._show_movie_ids()
+
+    def _show_movie_ids(self) -> None:
+        for row, record in enumerate(self._frame_times):
+            item = self._time_table.item(row, 0)
+            item.setToolTip(f"Movie id: {record.movie_id}" if self._expert else "")
 
     def relink(self, source_id: str, new_path: str | Path) -> bool:
         """Link the source ``source_id`` to ``new_path`` on the worker; return if it started."""
@@ -1046,6 +1391,51 @@ class ImportPage:
         """Forget a running read or link without applying it, and stop the worker."""
         self._tasks.abandon()
         self._tasks.shutdown()
+
+
+def _auto_levels(frame: np.ndarray) -> tuple[float, float]:
+    """Return the black and white levels of automatic contrast: percentiles of ``frame``."""
+    import numpy as np
+
+    values = np.asarray(frame, dtype=float)
+    values = values[np.isfinite(values)]
+    if values.size == 0:
+        return 0.0, 1.0
+    low, high = (float(v) for v in np.percentile(values, _CONTRAST_PERCENTILES))
+    return (low, high) if high > low else (low, low + 1.0)
+
+
+def _read_frame(path: Path, index: int) -> np.ndarray:
+    """Return a copy of frame ``index`` of the movie at ``path``; nothing else is read.
+
+    The movie is opened by the service that opens a project's movie for display
+    ([`open_project_movie`][tether.services.movies.open_project_movie]), as a lazy source
+    that reads only the frame asked for.
+    """
+    import numpy as np
+
+    from tether.services.movies import ProjectMovie, movie_frames, open_project_movie
+
+    none = np.empty((0, 2))
+    movie = ProjectMovie("", path.name, path, None, none, none)
+    with open_project_movie(movie) as source:
+        return np.array(movie_frames(source)[index], copy=True)
+
+
+def _movie_names(project_path: Path) -> dict[str, str]:
+    """Map each movie id of the project to the file name the page shows for it."""
+    from tether.services.movies import read_project_movies
+
+    try:
+        movies = read_project_movies(project_path).movies
+    except (OSError, KeyError, ValueError):
+        return {}
+    return {m.movie_id: m.name for m in movies}
+
+
+def _has_layout(entry: ImportEntry) -> bool:
+    """Whether ``entry`` has a layout of its own: applied, or kept from an earlier apply."""
+    return entry.applied or (entry.layout, entry.frame_steps) != (mi.LayoutChoice(), "")
 
 
 def _table(headers: Sequence[str], name: str) -> Any:

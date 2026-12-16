@@ -66,6 +66,22 @@ survival (B2)** in **Plot** to see the other two plots over the same series. If 
 no fit yet, the section says so in place of the figure. To save a plot as a figure, use the
 script below. **View → Section → Curate and correct** takes you back to the traces.
 
+### The states of the dwell-time plot
+
+**Dwell-time survival (B2)** draws one state of the fit. **State** lists each state by its E
+level, the lowest first, for example `E ≈ 0.35 (state 1)`. The level is the mean that the fit
+found for the state, in apparent E. The number in brackets is the state's index, which the
+figure title and a saved composition use.
+
+A line above the figure counts the dwells and the molecules behind each series' curve. Where a
+fit is drawn, it also gives the R² of the fit, for example:
+
+```text
+All molecules: 6 dwells from 3 molecules, single exponential fit R² = 0.182
+```
+
+The line does not say whether a fit is good. It gives the numbers, and you judge the fit.
+
 ### Stale fits
 
 A fit is *stale* for a molecule when the molecule's inputs changed after the fit. A new α or γ
@@ -83,9 +99,9 @@ row then says `includes 3 stale`.
 
 The choice is per series. An export of the figure records it for each series in its provenance
 file. The keys are `include_stale`, `stale_excluded` and `stale_included`, so a figure drawn
-over stale fits says so. A saved composition keeps the choice too, so the series opens again
-with its stale molecules drawn. A composition saved before Tether kept it (format version 1)
-opens with every series leaving its stale molecules out.
+over stale fits says so. A saved [composition](#save-the-composition-and-open-it-again) keeps
+the choice too, so the series opens again with its stale molecules drawn. A composition saved
+before Tether kept it (format version 1) opens with every series leaving its stale molecules out.
 
 The **FRET-efficiency histogram with model Gaussians (A1)** draws the model's own curves. They
 come from the fit of every molecule the model was fitted on, the stale ones too. So when a

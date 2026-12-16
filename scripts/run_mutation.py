@@ -404,6 +404,10 @@ def run_contexts(
         *extra,
     ]
     status = subprocess.run(cmd, cwd=REPO, env=env, check=False).returncode
+    # `patch = ["subprocess"]` in pyproject.toml (ADR-0170) has each process write its own data
+    # file beside data_file; `coverage combine` joins them into data_file.
+    combine = [sys.executable, "-m", "coverage", "combine", "-q"]
+    subprocess.run(combine, cwd=REPO, env=env, check=False)
     if not tests_json.is_file() or not data_file.is_file():
         return {}, {}, status
     tests = json.loads(tests_json.read_text(encoding="utf-8"))

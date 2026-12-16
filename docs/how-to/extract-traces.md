@@ -196,20 +196,30 @@ The **Prepare** section of the application window does the same extraction, with
 each stage first. Open it with **View → Section → Prepare**, or press Ctrl+1.
 
 1. Choose the movie with **Choose…** beside **Movie**. The dialog lists every movie container
-   that extraction reads, and **Preview** reads the movie the same way as **Extract…**. A
-   movie that extraction refuses gives the same message on both, under the form.
+   that extraction reads, and **Preview** reads the movie the same way as **Extract…**. The
+   line under **Movie** gives the file name and the number of frames. It also gives the frame
+   size, the bit depth and the frame time, or "frame time not given". A movie that no reader
+   opens shows the reason on that line instead. A movie that extraction refuses gives the same message on
+   **Preview** and **Extract…**, beside the two buttons. **Use in extraction** in the
+   **Import** dock fills the same **Movie** and the same layout rows.
 2. Choose the registration: a native fit, a saved channel map file (`.npz`), or a Deep-LASI
    `.tmap`. A map file or a `.tmap` needs its file in **Map file**. **Preview** and
    **Extract…** run the same [reuse check](../cli.md#reuse-a-map-file) on a map file. A map
-   made at another pixel size is refused on both, with the same message under the form. The
+   made at another pixel size is refused on both, with the same message beside the buttons. The
    page has no optics field, so the check does not compare the optics. Use
    `tether extract --optics` for that.
 3. Set the options. There is one row for each field of an
    [extraction profile](../cli.md#extraction-profiles), with the same name and the same default. A value that
-   Tether refuses shows its reason under the form, and nothing starts.
-4. Click **Preview**. The stage table gives the outcome of each stage: `ok`, `over-gate`,
-   `skipped` or `failed`. A failed stage gives its reason, and the stages after it are
-   `not run`. Nothing is written.
+   Tether refuses shows its reason beside **Preview** and **Extract…**, and nothing starts.
+4. Click **Preview**. **Preview** and **Extract…** stay at the foot of the page, however far
+   you scroll. Before a preview, every stage of the stage table is `not run yet`. The preview
+   gives the outcome of each stage: `ok`, `over-gate`, `skipped` or `failed`. A failed stage
+   gives its reason, and the stages after it are `not run`. Nothing is written. While the
+   preview runs, a busy mark and **Cancel** show beside the buttons. **Preview** and
+   **Extract…** stay disabled until the preview ends, so a second click starts nothing.
+   **Cancel** frees the page at once. The status bar then says `Preview cancelled`, and
+   nothing of that preview is shown. Its work still runs to its end in the background. A
+   preview or an extraction that you start next waits for it.
 5. Look at the movie viewer. **Detected spots** shows the spots of each half (donor green,
    acceptor red). **Control-point residuals** shows the control points in the acceptor half.
    Green is where the fit puts each donor control point. Red is the acceptor spot of its pair.
@@ -222,6 +232,50 @@ each stage first. Open it with **View → Section → Prepare**, or press Ctrl+1
    unless you saved there before. Tether refuses a name that already exists. The page then shows the molecule count and the result of the donor-side check. It
    is a warning with the evidence and the remedy when the halves look swapped, and a note
    otherwise. The check never changes the data. Click **Open the new project** to open it.
+
+### Read the preview result
+
+The **Preview result** panel under the stage table says what the preview found. Each count
+has one line on what it means:
+
+- **Donor spots**: `The spots that detection found in the donor half.`
+- **Acceptor spots**: `The spots that detection found in the acceptor half.`
+- **Control-point pairs**: `Donor and acceptor spots matched to each other, to fit the
+  channel map.` A map file or a `.tmap` shows `not used` instead, with `An imported map
+  needs no pairs: nothing is fitted.`
+- **Molecules**, twice. The first line is the colocalization rule in use, marked `(in use)`.
+  It ends with `Extract… keeps these molecules.` The second is the count of the other rule,
+  marked `(not in use)`. It ends with `Choose this rule in colocalization to keep these
+  molecules instead.` Each line also says what its rule keeps:
+    - `partner-in-both`: `A donor spot is a molecule only when an acceptor spot is found
+      where the map puts it.`
+    - `donor-anchored`: `Every donor spot whose window fits in both halves is a molecule,
+      with an acceptor spot found or not.`
+
+When the residual of the fit is over `rms_gate`, the `register` stage is `over-gate`. A note
+under the panel then gives the residual and the gate. It says what that means:
+
+`The two halves may not line up, so an acceptor may be read beside its spot.`
+
+Tether decides nothing for you. The note gives the two choices:
+
+`Choose one: use a channel map file or a Deep-LASI .tmap in Registration, or continue with
+Extract….`
+
+1. To use a channel map, click **Use a channel map file**. **Registration** becomes
+   **Channel map file (.npz)**. Choose the file in **Map file**, or choose **Deep-LASI .tmap**
+   in **Registration** instead. Then click **Preview** again.
+2. To continue, click **Extract…**. The note says what follows: `Extract… keeps every
+   molecule and tags each one low-confidence-registration. Nothing later in Tether removes a
+   tagged molecule.` See
+   [Registration was flagged low-confidence](../troubleshooting.md#registration-was-flagged-low-confidence).
+
+Click a spot in the movie viewer to read it. A line under the panel names the nearest
+detected spot and its channel. It gives the position of the spot in the frame, in pixels. It
+also gives the value of its pixel in the frame on show. A click farther than `disk_radius`
+from every spot says so, with the radius of the form:
+
+`No detected spot within 3 px of the click.`
 
 ### Check the apertures before the run
 

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 r"""What the application remembers between launches on this computer (#628, ADR-0122).
 
-The desktop application keeps seven things from one session to the next:
+The desktop application keeps eight things from one session to the next:
 
 * **Recent projects** — the last ten projects opened, newest first, for
   **File → Open recent**.
@@ -18,6 +18,9 @@ The desktop application keeps seven things from one session to the next:
 * **Movie locations** — where a project's movie was found again on this computer
   (**Locate movie…**, #638), by the movie's SHA-256 checksum, so the project file itself is
   never rewritten to point at it.
+* **Sidecar interpreter** — the Python of the sidecar environment, chosen with **Locate…**
+  in the **Idealize project** dialog (#1971). Unset means the usual search: the environment
+  variable, then the installer's ``envs/sidecar`` folder.
 * **Save folders** — the default work folder set in Preferences, and the folder each kind of
   file was last saved in, so that a save dialog starts there and not in the folder of a raw
   movie ([`DialogFolders`][], #1945).
@@ -45,9 +48,9 @@ absolute paths), ``resume`` (an object from a project identity to a ``molecule_k
 ``layout`` (an object with base64 ``geometry`` and ``state``, and the
 ``section_hidden`` dock names), ``curator_name`` (a string), ``reopen_last_project``
 (a boolean) and ``movie_locations`` (an object from a lower-case SHA-256 to an object with an
-absolute ``path``, an integer ``file_size`` and a number ``mtime``), ``work_folder`` (an
-absolute path) and ``last_folders`` (an object from a kind of file of [`FOLDER_KINDS`][] to an
-absolute folder). Each key is checked on
+absolute ``path``, an integer ``file_size`` and a number ``mtime``), ``sidecar_python``
+(an absolute path), ``work_folder`` (an absolute path) and ``last_folders`` (an object
+from a kind of file of [`FOLDER_KINDS`][] to an absolute folder). Each key is checked on
 its own when read: a key that is missing or not in that
 form reads as its default, and the other keys still read. A file that is not a JSON object
 of this ``schema`` reads as empty. Reading never raises, never creates a file and never
@@ -65,6 +68,10 @@ other failed write. Reading takes no lock. A key this version does not know is k
 newer version's keys survive a session of this one. A JSON object of another ``schema``, or a
 file too large to read, is never replaced: a write refuses with `OSError` and leaves it as it
 was.
+
+**The calibration band** (#1958). ``calibration_band`` (a boolean) holds whether the trace
+panel shows the calibration window's band ([`calibration_band_shown`][]); unset, or a value
+that is not a boolean, reads as shown.
 
 **A project's identity** is its resolved absolute path, case-folded on Windows
 ([`project_identity`][]). The ``.tether`` format has no identifier of its own, and the
@@ -105,6 +112,7 @@ __all__ = [
     "DialogFolders",
     "StoredMovieLocation",
     "add_recent_project",
+    "calibration_band_shown",
     "clear_layout",
     "curator_name",
     "documents_folder",
@@ -122,9 +130,12 @@ __all__ = [
     "remove_recent_project",
     "reopen_last_project",
     "resume_molecule",
+    "set_calibration_band_shown",
     "set_curator_name",
     "set_reopen_last_project",
+    "set_sidecar_python",
     "set_work_folder",
+    "sidecar_python",
     "stored_layout",
     "validate_curator_name",
     "work_folder",
@@ -162,6 +173,8 @@ _LAYOUT = "layout"
 _CURATOR = "curator_name"
 _REOPEN = "reopen_last_project"
 _MOVIES = "movie_locations"
+_SIDECAR = "sidecar_python"
+_CALIBRATION_BAND = "calibration_band"
 _SHA256_HEX = frozenset("0123456789abcdef")
 
 # The file holds up to RESUME_LIMIT paths plus Qt's layout bytes; anything far larger is
@@ -489,6 +502,10 @@ class StoredLayout(NamedTuple):
     Qt's state cannot tell such a dock from one the user closed, and the shell (#341) hides
     every dock of a section that is not showing; these docks count as shown on restore.
     """
+    docks: tuple[str, ...] = ()
+    """The object names of every dock the state places, so a dock that no longer exists
+    is found before Qt is given the state (#1933). Empty in a layout stored before it.
+    """
 
 
 def stored_layout(preferences_file: Path | None = None) -> StoredLayout | None:
@@ -499,9 +516,13 @@ def stored_layout(preferences_file: Path | None = None) -> StoredLayout | None:
     geometry, state = _decode(value.get("geometry")), _decode(value.get("state"))
     if geometry is None or state is None:
         return None
-    hidden = value.get("section_hidden", [])
-    names = tuple(n for n in hidden if isinstance(n, str)) if isinstance(hidden, list) else ()
-    return StoredLayout(geometry, state, names)
+    return StoredLayout(
+        geometry, state, _names(value.get("section_hidden")), _names(value.get("docks"))
+    )
+
+
+def _names(value: object) -> tuple[str, ...]:
+    return tuple(n for n in value if isinstance(n, str)) if isinstance(value, list) else ()
 
 
 def record_layout(
@@ -510,16 +531,19 @@ def record_layout(
     preferences_file: Path | None = None,
     *,
     section_hidden: Iterable[str] = (),
+    docks: Iterable[str] = (),
 ) -> Path:
     """Store the main window's ``saveGeometry`` and ``saveState`` bytes.
 
     ``section_hidden`` names the docks hidden only because their section was not current
-    ([`StoredLayout.section_hidden`][]).
+    ([`StoredLayout.section_hidden`][]), and ``docks`` every dock the state places
+    ([`StoredLayout.docks`][]).
     """
     encoded = {
         "geometry": base64.b64encode(bytes(geometry)).decode("ascii"),
         "state": base64.b64encode(bytes(state)).decode("ascii"),
         "section_hidden": sorted({str(name) for name in section_hidden}),
+        "docks": sorted({str(name) for name in docks}),
     }
 
     def mutate(data: dict[str, Any]) -> None:
@@ -533,6 +557,77 @@ def clear_layout(preferences_file: Path | None = None) -> Path:
 
     def mutate(data: dict[str, Any]) -> None:
         data.pop(_LAYOUT, None)
+
+    return _update(preferences_file, mutate)
+
+
+# --- the columns of the molecule table (#1928) ---------------------------------------
+
+#: The key of the molecule table's columns: an object with ``shown`` (the column names the
+#: user shows, in table order) and ``widths`` (an object from a column name to its width in
+#: pixels). It is checked on its own when read, like every other key.
+_MOLECULE_COLUMNS = "molecule_columns"
+
+#: The widest column the file keeps, in pixels: a larger stored width reads as no width.
+MOLECULE_COLUMN_MAX_WIDTH = 4000
+
+
+class StoredColumns(NamedTuple):
+    """The molecule table's columns as the user left them (#1928).
+
+    ``shown`` names the columns shown, in table order; ``widths`` maps a column name to its
+    width in pixels. A name this version does not know is kept as read, and the molecule
+    table ignores it.
+    """
+
+    shown: tuple[str, ...]
+    widths: dict[str, int]
+
+
+def molecule_columns(preferences_file: Path | None = None) -> StoredColumns | None:
+    """Return the stored columns of the molecule table, or ``None`` when none are stored.
+
+    A ``shown`` that is not a list of names reads as ``None``; a width that is not a whole
+    number from 1 to ``MOLECULE_COLUMN_MAX_WIDTH`` is left out.
+    """
+    value = _read(_resolve(preferences_file)).get(_MOLECULE_COLUMNS)
+    if not isinstance(value, dict):
+        return None
+    shown = value.get("shown")
+    if not isinstance(shown, list) or not all(isinstance(n, str) and n for n in shown):
+        return None
+    raw = value.get("widths")
+    widths = {
+        name: width
+        for name, width in (raw.items() if isinstance(raw, dict) else ())
+        if isinstance(name, str)
+        and isinstance(width, int)
+        and not isinstance(width, bool)
+        and 0 < width <= MOLECULE_COLUMN_MAX_WIDTH
+    }
+    return StoredColumns(tuple(dict.fromkeys(shown)), widths)
+
+
+def record_molecule_columns(
+    shown: Iterable[str],
+    widths: dict[str, int],
+    preferences_file: Path | None = None,
+) -> Path:
+    """Store the shown columns of the molecule table, in table order, and their widths.
+
+    Raises `ValueError` for an empty column name or a width outside 1 to
+    ``MOLECULE_COLUMN_MAX_WIDTH``.
+    """
+    names = [str(name) for name in dict.fromkeys(shown)]
+    if not all(names):
+        raise ValueError("a molecule table column needs a name")
+    sizes = {str(name): int(width) for name, width in widths.items()}
+    if not all(0 < width <= MOLECULE_COLUMN_MAX_WIDTH for width in sizes.values()):
+        raise ValueError(f"a molecule table column is 1 to {MOLECULE_COLUMN_MAX_WIDTH} pixels wide")
+    value = {"shown": names, "widths": sizes}
+
+    def mutate(data: dict[str, Any]) -> None:
+        data[_MOLECULE_COLUMNS] = value
 
     return _update(preferences_file, mutate)
 
@@ -581,6 +676,28 @@ def set_curator_name(name: str | None, preferences_file: Path | None = None) -> 
             data.pop(_CURATOR, None)
         else:
             data[_CURATOR] = value
+
+    return _update(preferences_file, mutate)
+
+
+# --- the calibration band of the trace panel (#1958) --------------------------------------
+
+
+def calibration_band_shown(preferences_file: Path | None = None) -> bool:
+    """Return whether the trace panel shows the calibration band; on unless turned off.
+
+    A value that is not a boolean reads as the default, shown.
+    """
+    value = _read(_resolve(preferences_file)).get(_CALIBRATION_BAND)
+    return value if isinstance(value, bool) else True
+
+
+def set_calibration_band_shown(shown: bool, preferences_file: Path | None = None) -> Path:
+    """Store whether the trace panel shows the calibration band (the **Calibration band** box)."""
+    value = bool(shown)
+
+    def mutate(data: dict[str, Any]) -> None:
+        data[_CALIBRATION_BAND] = value
 
     return _update(preferences_file, mutate)
 
@@ -687,6 +804,41 @@ def record_movie_location(
         locations.pop(key, None)
         locations[key] = value
         data[_MOVIES] = dict(list(locations.items())[-MOVIE_LOCATIONS_LIMIT:])
+
+    return _update(preferences_file, mutate)
+
+
+# --- the sidecar interpreter (#1971) -------------------------------------------------------
+
+
+def sidecar_python(preferences_file: Path | None = None) -> Path | None:
+    """Return the sidecar interpreter chosen with **Locate…**, or ``None`` when none is stored.
+
+    A value that is not an absolute path reads as ``None``. The file it names may have gone
+    since; the caller checks it before using it.
+    """
+    value = _read(_resolve(preferences_file)).get(_SIDECAR)
+    if not isinstance(value, str) or not value or not Path(value).is_absolute():
+        return None
+    return Path(value)
+
+
+def set_sidecar_python(
+    path: str | os.PathLike[str] | None, preferences_file: Path | None = None
+) -> Path:
+    """Store ``path`` as the sidecar interpreter; ``None`` returns to the usual search.
+
+    Raises `ValueError` (and writes nothing) for a path that is not absolute.
+    """
+    value = None if path is None else os.fspath(path)
+    if value is not None and not Path(value).is_absolute():
+        raise ValueError("the sidecar interpreter must be an absolute path")
+
+    def mutate(data: dict[str, Any]) -> None:
+        if value is None:
+            data.pop(_SIDECAR, None)
+        else:
+            data[_SIDECAR] = value
 
     return _update(preferences_file, mutate)
 

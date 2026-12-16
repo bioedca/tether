@@ -15,7 +15,12 @@ Headless ``pytest-qt`` tests (``QT_QPA_PLATFORM=offscreen``). The section builds
   whose molecules are missing and leave it out, and refuse a file of another version (#1438);
 * a model-derived plot badges each series that left stale fits out, the opt-out of one series
   draws them and says so, and the model-Gaussian overlay over stale fits shows a warning
-  above the figure (#375).
+  above the figure (#375);
+* each plot of the registry declares whether it reads E, and the apparent-E banner heads
+  exactly the plots that do: the state-number and cross-correlation plots carry none (#1977);
+* the dwell-time plot lists each state by its E level, lowest first, and choosing one draws
+  the curve of that state's index; the line above the figure gives the dwells and molecules
+  of the population function, and R² only where a fit is drawn, with no verdict (#1976).
 """
 
 from __future__ import annotations
@@ -158,12 +163,15 @@ def test_the_model_and_states_show_only_for_a_plot_that_reads_them(section, mode
     section.set_plot("population_apparent_e_histogram")
     assert section.model_combo.isHidden()
     assert all(box.isHidden() for box in boxes.values())
+    assert section.state_choice.isHidden()
     section.set_plot("population_transition_prob_histogram")
     assert not section.model_combo.isHidden()
     assert not boxes["init_state"].isHidden() and not boxes["final_state"].isHidden()
-    assert boxes["state"].isHidden()
+    assert section.state_choice.isHidden()
     section.set_plot("population_dwell_times")
-    assert not boxes["state"].isHidden() and boxes["init_state"].isHidden()
+    # The dwell-time state is chosen by its E level; its index box stays hidden (#1976).
+    assert not section.state_choice.isHidden() and boxes["init_state"].isHidden()
+    assert boxes["state"].isHidden()
 
 
 def test_a_state_box_draws_the_chosen_state(section, modelled) -> None:
@@ -365,6 +373,43 @@ def test_a_saved_composition_opens_again_to_the_same_layer_list(
     assert [(s.label, s.selection.molecule_keys) for s in section.series] == saved
     assert section.outcome.drawn
     assert [label for label, _ in section.outcome.results] == ["late", "early"]
+
+
+def test_save_and_open_say_what_a_composition_is(
+    section, modelled, tmp_path, monkeypatch, qtbot
+) -> None:
+    """Both buttons and the save dialog say what is saved: no data, no image (#1980)."""
+    from pyqtgraph.Qt import QtCore, QtWidgets
+
+    from tether.gui.analysis_section import OPEN_COMPOSITION_TIP, SAVE_COMPOSITION_TIP
+
+    for button, tip, verb in (
+        (section.save_button, SAVE_COMPOSITION_TIP, "Save"),
+        (section.open_button, OPEN_COMPOSITION_TIP, "Open"),
+    ):
+        assert button.toolTip() == tip
+        assert button.statusTip() == tip
+        assert tip.startswith(verb)
+        assert "the plot, its layer list and its settings" in tip
+        assert "no data and no image" in tip
+
+    path, keys = modelled
+    section.set_project(path)
+    section.add_series(_saved(path, "early", keys[:2]))
+    out = tmp_path / "composition.json"
+    titles: list[str] = []
+
+    def ask(_parent, title, *_args, **_kwargs):
+        titles.append(title)
+        return str(out), ""
+
+    monkeypatch.setattr(QtWidgets.QFileDialog, "getSaveFileName", ask)
+    qtbot.mouseClick(section.save_button, QtCore.Qt.MouseButton.LeftButton)
+    assert out.is_file(), section.notice_text
+    assert len(titles) == 1
+    assert titles[0].startswith("Save composition")
+    assert "its layers and its settings" in titles[0]
+    assert "no data, no image" in titles[0]
 
 
 def test_opening_names_missing_molecules_and_draws_nothing_for_them(
@@ -661,3 +706,194 @@ def test_a_saved_opt_out_opens_again_with_the_same_numbers(
     assert _row_texts(section) == rows
     section.layers.setCurrentRow(0)
     assert section.stale_box.isChecked()
+
+
+# --- the apparent-E banner follows each plot's declaration (#1977) ------------------------
+
+#: Two plots that draw no value of E, named in #1977: the banner must not head either.
+_PLOTS_WITHOUT_E = ("population_state_number", "population_cross_correlation")
+
+
+def _banner_shows(section) -> bool:
+    from pyqtgraph.Qt import QtWidgets
+
+    banner = section.widget.findChild(QtWidgets.QWidget, "analysis-apparent-e-warning")
+    assert banner is not None
+    return banner.isVisibleTo(section.widget)
+
+
+def test_the_plots_of_1977_declare_that_they_read_no_e() -> None:
+    from tether.services.plots import APPARENT_E_PLOTS
+
+    assert {spec.id for spec in PLOTS} >= set(_PLOTS_WITHOUT_E)
+    assert not set(_PLOTS_WITHOUT_E) & APPARENT_E_PLOTS
+
+
+@pytest.mark.parametrize("plot_id", [spec.id for spec in PLOTS])
+def test_the_apparent_e_banner_follows_the_plots_declaration(section, modelled, plot_id) -> None:
+    from tether.services.plots import APPARENT_E_PLOTS
+
+    path, keys = modelled
+    reads_e = plot_id in APPARENT_E_PLOTS
+    section.set_project(path)
+    section.add_series(_saved(path, "all", keys))
+    # Come to the plot from one that shows the opposite, through the plot list, so that a
+    # banner left over from the previous plot, or one not raised for this plot, fails.
+    start = "population_state_number" if reads_e else "population_apparent_e_histogram"
+    combo = section.plot_combo
+    combo.setCurrentIndex(combo.findData(start))
+    assert _banner_shows(section) is not reads_e
+    combo.setCurrentIndex(combo.findData(plot_id))
+    assert section.plot_id == plot_id
+    assert _banner_shows(section) is reads_e
+    assert (section.apparent_e_warning_text is not None) is reads_e
+
+
+# --- the dwell-time states by E level, and the counts behind the curve (#1976) -----------
+
+
+@pytest.fixture
+def three_levels(tmp_path):
+    """A store whose model's states are not in E order: state 0 at 0.6, 1 at -0.12, 2 at 0.35."""
+    from _analysis_store import build_store_with_model
+
+    n, t = 5, 48
+    states = np.array([[(j // (3 + i)) % 3 for j in range(t)] for i in range(n)])
+    project, keys = build_store_with_model(
+        tmp_path, states, np.array([0.6, -0.12, 0.35]), model_name=MODEL
+    )
+    return project.path, keys
+
+
+def _choices(combo) -> list[tuple[str, int]]:
+    return [(combo.itemText(i), combo.itemData(i)) for i in range(combo.count())]
+
+
+def test_the_dwell_state_chooser_lists_e_levels_in_ascending_order(section, three_levels) -> None:
+    from tether.analysis.dwell import population_dwell_times
+    from tether.analysis.plot_export import render_dwell_survival
+
+    path, _keys = three_levels
+    section.set_project(path)
+    section.set_plot("population_dwell_times")
+    section.add_series(PlotSeries(ALL_MOLECULES, None))
+    combo = section.state_choice
+    assert _choices(combo) == [
+        ("E ≈ -0.12 (state 1)", 1),
+        ("E ≈ 0.35 (state 2)", 2),
+        ("E ≈ 0.60 (state 0)", 0),
+    ]
+    # The plot starts on state 0, as before; the chooser shows it.
+    assert combo.currentText() == "E ≈ 0.60 (state 0)"
+    assert section.outcome.results[0][1].state == 0
+
+    # Choosing the lowest level draws the curve the state index 1 drew.
+    combo.setCurrentIndex(0)
+    assert section.state_boxes["state"].value() == 1
+    ((label, drawn),) = section.outcome.results
+    expected = population_dwell_times(path, MODEL, state=1)[1]
+    assert drawn.state == 1
+    np.testing.assert_array_equal(drawn.tau, expected.tau)
+    np.testing.assert_array_equal(drawn.survival, expected.survival)
+    reference = render_dwell_survival([(label, expected)])
+    assert _all_texts(section.figure) == _all_texts(reference)
+
+    # The index box set from elsewhere (an opened composition) moves the chooser too.
+    section.state_boxes["state"].setValue(2)
+    assert combo.currentText() == "E ≈ 0.35 (state 2)"
+    # A state the model does not have selects nothing, and the preview says why.
+    section.state_boxes["state"].setValue(7)
+    assert combo.currentIndex() == -1
+    assert section.figure is None and "the state 7 is not one" in section.empty_text
+
+
+def test_the_dwell_state_chooser_is_empty_without_a_model(section, tmp_path) -> None:
+    from _analysis_store import build_store_with_channels
+
+    rng = np.random.default_rng(3)
+    project, _keys = build_store_with_channels(
+        tmp_path, rng.uniform(1, 2, (2, 20)), rng.uniform(1, 2, (2, 20))
+    )
+    section.set_project(project.path)
+    section.set_plot("population_dwell_times")
+    assert section.state_choice.count() == 0
+    assert section.dwell_counts_text is None
+
+
+def test_the_dwell_plot_shows_the_counts_of_the_analysis_function(section, three_levels) -> None:
+    from tether.analysis.dwell import population_dwell_times
+
+    path, keys = three_levels
+    section.set_project(path)
+    section.set_plot("population_dwell_times")
+    assert section.dwell_counts_text is None  # nothing drawn yet
+    section.add_series(PlotSeries(ALL_MOLECULES, None))
+    section.add_series(_saved(path, "first two", keys[:2]))
+    section.state_choice.setCurrentIndex(1)  # E ≈ 0.35, state 2
+    text = section.dwell_counts_text
+    assert text is not None
+    from tether.analysis.saved_selection import SavedSelection
+
+    for label, selection in (
+        (ALL_MOLECULES, None),
+        ("first two", SavedSelection("first two", path, keys[:2])),
+    ):
+        expected = population_dwell_times(path, MODEL, state=2, molecule_keys=selection)[2]
+        assert expected.n_dwells > 0 and expected.n_molecules > 0
+        part = f"{label}: {expected.n_dwells} dwells from {expected.n_molecules} molecules"
+        assert part in text
+        fit = expected.fit
+        if fit is not None and fit.success:
+            assert f"{part}, {fit.model} exponential fit R² = {fit.r_squared:.3f}" in text
+        else:
+            assert f"{part}, no fit drawn" in text
+    assert [r.n_dwells for _l, r in section.outcome.results] == [
+        population_dwell_times(path, MODEL, state=2)[2].n_dwells,
+        population_dwell_times(
+            path, MODEL, state=2, molecule_keys=SavedSelection("first two", path, keys[:2])
+        )[2].n_dwells,
+    ]
+
+    # Another plot shows no such line.
+    section.set_plot("population_transition_density")
+    assert section.dwell_counts_text is None
+
+
+def test_the_dwell_counts_name_r_squared_only_where_a_fit_is_drawn() -> None:
+    from types import SimpleNamespace
+
+    from tether.gui.analysis_section import _dwell_counts
+    from tether.services.plots import PlotOutcome
+
+    fitted = SimpleNamespace(
+        n_dwells=6,
+        n_molecules=1,
+        fit=SimpleNamespace(model="single", r_squared=0.182, success=True),
+    )
+    failed = SimpleNamespace(
+        n_dwells=1,
+        n_molecules=1,
+        fit=SimpleNamespace(model="single", r_squared=0.0, success=False),
+    )
+    outcome = PlotOutcome(
+        "population_dwell_times",
+        figure=object(),  # type: ignore[arg-type]
+        results=(("a", fitted), ("b", failed)),
+    )
+    text = _dwell_counts(outcome)
+    assert text == (
+        "a: 6 dwells from 1 molecule, single exponential fit R² = 0.182; "
+        "b: 1 dwell from 1 molecule, no fit drawn"
+    )
+    # No word of the line grades the fit: the numbers are shown, and the user judges.
+    words = set(text.lower().replace(",", " ").replace(";", " ").split())
+    assert not words & {"good", "bad", "poor", "reliable", "unreliable", "weak", "strong", "ok"}
+
+
+def test_state_levels_reads_each_states_mean_by_index(three_levels) -> None:
+    from tether.services.plots import state_levels
+
+    path, _keys = three_levels
+    assert state_levels(path, MODEL) == pytest.approx([0.6, -0.12, 0.35])
+    with pytest.raises(KeyError):
+        state_levels(path, "no-such-model")

@@ -19,6 +19,7 @@ from __future__ import annotations
 import dataclasses
 import gc
 import os
+import re
 import weakref
 
 import pytest
@@ -368,7 +369,7 @@ def _table(section) -> list[tuple[str, str, str]]:
 @needs_qt
 def test_the_page_has_every_form_row_and_shows_every_stage(page) -> None:
     assert set(page.fields) == {spec.name for spec in sp.FORM_FIELDS}
-    assert [row[:2] for row in _table(page)] == [(name, "not run") for name in STAGES]
+    assert _table(page) == [(name, ex.NOT_RUN_YET, "") for name in STAGES]
 
 
 @pytest.mark.gui
@@ -428,7 +429,7 @@ def test_an_unreadable_movie_is_a_message_not_a_traceback(page, qtbot, tmp_path)
     assert page.preview() is True
     _wait(qtbot, page)
     assert "Preview failed: movie not found" in page.error_label.text()
-    assert {row[1] for row in _table(page)} == {"not run"}
+    assert {row[1:] for row in _table(page)} == {(ex.NOT_RUN_YET, "")}
 
 
 @pytest.mark.gui
@@ -464,7 +465,234 @@ def test_a_refused_preview_clears_the_last_movie_and_residuals(page, qtbot, tmp_
     assert page.panels[0].movies == []
     assert page._view_combo.count() == 0
     assert page._residual_label.text() == ""
-    assert all(row[1] == "not run" for row in _table(page))
+    assert all(row[1] == ex.NOT_RUN_YET for row in _table(page))
+
+
+# --- the busy state, the result panel and a clicked spot (#1948) -------------------------
+
+
+def _blocking_preview(monkeypatch):
+    """Make ``run_preview`` wait for a release; return the release, the calls and the readers."""
+    import threading
+
+    release, calls, readers = threading.Event(), [], []
+    real = sp.run_preview
+
+    def run_preview(movie, options, **kwargs):
+        calls.append(movie)
+        release.wait(30)
+        reader, preview = real(movie, options, **kwargs)
+        readers.append(reader)
+        return reader, preview
+
+    monkeypatch.setattr(sp, "run_preview", run_preview)
+    return release, calls, readers
+
+
+@pytest.mark.gui
+@needs_qt
+def test_a_running_preview_is_busy_and_a_second_click_starts_no_second_run(
+    page, qtbot, monkeypatch, tmp_path
+) -> None:
+    from pyqtgraph.Qt import QtCore
+
+    release, calls, _readers = _blocking_preview(monkeypatch)
+    page.set_movie(_write_movie(tmp_path / "movie.tif"))
+    qtbot.mouseClick(page.preview_button, QtCore.Qt.MouseButton.LeftButton)
+    assert page.busy
+    assert page.preview_busy.is_running()
+    assert page.preview_busy.task_name == "Previewing the extraction of movie.tif…"
+    assert page.preview_busy.cancel_button.isVisibleTo(page.widget)
+    assert not page.preview_button.isEnabled() and not page.extract_button.isEnabled()
+    qtbot.mouseClick(page.preview_button, QtCore.Qt.MouseButton.LeftButton)
+    assert page.preview() is False  # refused by the page too, not only by the button
+    release.set()
+    _wait(qtbot, page)
+    assert len(calls) == 1
+    assert not page.preview_busy.is_running()
+    assert page.preview_button.isEnabled() and page.extract_button.isEnabled()
+
+
+@pytest.mark.gui
+@needs_qt
+def test_cancel_frees_the_page_at_once_and_the_preview_closes_its_movie(
+    page, qtbot, monkeypatch, tmp_path
+) -> None:
+    from pyqtgraph.Qt import QtCore
+
+    release, _calls, readers = _blocking_preview(monkeypatch)
+    page.set_movie(_write_movie(tmp_path / "movie.tif"))
+    assert page.preview() is True
+    future = page._tasks.future
+    qtbot.mouseClick(page.preview_busy.cancel_button, QtCore.Qt.MouseButton.LeftButton)
+    assert not page.busy and not page.preview_busy.is_running()
+    assert page.preview_button.isEnabled()
+    assert page.messages[-1] == "Preview cancelled"
+    assert all(row[1] == ex.NOT_RUN_YET for row in _table(page))
+    release.set()
+    qtbot.waitUntil(future.done, timeout=60_000)
+    qtbot.wait(4 * ex._POLL_MS)
+    (reader,) = readers
+    assert reader.closed  # the cancelled preview kept no movie open
+    assert page.panels == [] and page.last_preview is None
+    assert page.result_box.isHidden()
+    assert page.cancel_preview() is False  # nothing runs now
+
+
+@pytest.mark.gui
+@needs_qt
+@pytest.mark.parametrize("rule", ["partner-in-both", "donor-anchored"])
+def test_the_result_panel_counts_the_spots_and_both_rules_naming_the_one_in_use(
+    page, qtbot, tmp_path, rule
+) -> None:
+    page.set_movie(_write_movie(tmp_path / "movie.tif"))
+    page.set_field("colocalization", rule)
+    assert page.preview() is True
+    _wait(qtbot, page)
+    assert not page.result_box.isHidden()
+    lines = page.result_lines
+    detect, coloc = page.last_preview.stage("detect"), page.last_preview.stage("colocalize")
+    other = next(r for r in coloc.outputs["rule_counts"] if r != rule)
+    assert lines[:3] == [
+        ("Donor spots", str(len(detect.outputs["donor_spots"])), ex.RESULT_TEXTS["donor"]),
+        ("Acceptor spots", str(len(detect.outputs["acceptor_spots"])), ex.RESULT_TEXTS["acceptor"]),
+        ("Control-point pairs", "3", ex.RESULT_TEXTS["pairs"]),
+    ]
+    in_use, not_in_use = lines[3:]
+    assert in_use[:2] == (f"Molecules, {rule} (in use)", str(coloc.outputs["rule_counts"][rule]))
+    assert in_use[2] == f"{ex.RULE_TEXTS[rule]} {ex.RESULT_TEXTS['in-use']}"
+    assert not_in_use[0] == f"Molecules, {other} (not in use)"
+    assert not_in_use[2] == f"{ex.RULE_TEXTS[other]} {ex.RESULT_TEXTS['not-in-use']}"
+    assert page.over_gate_box.isHidden()  # the fit is under its gate
+
+
+def test_the_panel_reads_the_outcomes_the_core_writes() -> None:
+    from tether.project import preview as core
+
+    assert (ex._FAILED, ex._SKIPPED, ex._OVER_GATE) == (
+        core.OUTCOME_FAILED,
+        core.OUTCOME_SKIPPED,
+        core.OUTCOME_OVER_GATE,
+    )
+
+
+def test_an_imported_map_says_it_needs_no_pairs() -> None:
+    from tether.project.preview import ExtractionPreview, StageResult
+
+    preview = ExtractionPreview(
+        (StageResult("pair", "skipped", message="the registration is imported"),)
+    )
+    assert ex.preview_result_lines(preview) == [
+        ("Control-point pairs", "not used", ex.RESULT_TEXTS["no-pairs"])
+    ]
+    assert ex.over_gate_text(preview) is None
+
+
+def _over_gate(monkeypatch) -> None:
+    """Make every preview's fit over its gate, as an over-gate native fit reads (ADR-0014)."""
+    real = sp.run_preview
+
+    def run_preview(movie, options, **kwargs):
+        reader, preview = real(movie, options, **kwargs)
+        stages = tuple(
+            dataclasses.replace(
+                s, outcome="over-gate", message="residual 0.750 px exceeds the 0.5 px gate"
+            )
+            if s.name == "register"
+            else s
+            for s in preview.stages
+        )
+        return reader, dataclasses.replace(preview, stages=stages)
+
+    monkeypatch.setattr(sp, "run_preview", run_preview)
+
+
+@pytest.mark.gui
+@needs_qt
+def test_an_over_gate_preview_explains_it_and_offers_both_choices_deciding_neither(
+    page, qtbot, monkeypatch, tmp_path
+) -> None:
+    _over_gate(monkeypatch)
+    page.set_movie(_write_movie(tmp_path / "movie.tif"))
+    texts = page.form_texts()
+    assert page.preview() is True
+    _wait(qtbot, page)
+    assert not page.over_gate_box.isHidden()
+    reg = page.last_preview.registration
+    text = page.over_gate_label.text()
+    assert text.startswith(
+        f"Registration over the gate: the channel map's residual is RMS {reg.rms_residual:.3f} "
+        f"px, larger than the {reg.gate_px:g} px gate (rms_gate)."
+    )
+    assert all(sentence in text for sentence in ex.OVER_GATE_TEXTS)
+    # Nothing is decided: the registration, the options and the project are as they were.
+    assert page._source_combo.currentData() == "native"
+    assert page.form_texts() == texts
+    assert page.last_result is None and not page.busy
+    # The first choice only sets the registration source; the user picks the file.
+    page.use_map_file()
+    assert page._source_combo.currentData() == "map-file"
+    assert page._source_field.text() == "" and page.form_texts() == texts
+    assert page.messages[-1] == "Choose the channel map file in Map file, then preview again"
+    page.set_movie("")
+    assert page.preview() is False
+    assert page.over_gate_box.isHidden() and page.result_box.isHidden()
+
+
+class _ClickPanel(_FakePanel):
+    """A fake viewer that keeps the click callback the page connects."""
+
+    def connect_spot_click(self, callback) -> None:
+        self.click = callback
+
+
+@pytest.mark.gui
+@needs_qt
+def test_a_click_on_the_movie_names_the_nearest_spot_its_position_and_intensity(
+    qtbot, tmp_path
+) -> None:
+    section = ex.ExtractionSection(status=lambda _m: None, panel_factory=_ClickPanel)
+    qtbot.addWidget(section.widget)
+    try:
+        section.set_movie(_write_movie(tmp_path / "movie.tif"))
+        assert section.preview() is True
+        _wait(qtbot, section)
+        x, y = _ACCEPTOR[1]
+        section.panel.click((y + 0.4, x - 0.4))
+        text = section.spot_label.text()
+        found = re.fullmatch(
+            r"Acceptor spot at x ([\d.]+) px, y ([\d.]+) px of the frame; "
+            r"intensity ([\d.e+]+) in frame 1\.",
+            text,
+        )
+        assert found, text
+        assert abs(float(found[1]) - x) < 0.5 and abs(float(found[2]) - y) < 0.5
+        assert float(found[3]) > _BG  # the peak of a spot, over the background
+        assert section.show_spot(0.0, 48.0) == "No detected spot within 3 px of the click."
+    finally:
+        section.close()
+
+
+def test_the_extraction_guide_quotes_every_text_of_the_result_panel() -> None:
+    """The docs guard of the extraction guide for the panel (#1948): each text is quoted."""
+    from pathlib import Path
+
+    guide = Path(__file__).resolve().parents[1] / "docs" / "how-to" / "extract-traces.md"
+    page = " ".join(guide.read_text(encoding="utf-8").split())
+    texts = [
+        *ex.RESULT_TEXTS.values(),
+        *ex.RULE_TEXTS.values(),
+        *ex.OVER_GATE_TEXTS,
+        "Preview result",
+        "Use a channel map file",
+        "No detected spot within",
+        "Preview cancelled",
+    ]
+    missing = [text for text in texts if text not in page]
+    assert not missing, missing
+    from tether.extract_choices import COLOCALIZATION_POLICIES
+
+    assert set(ex.RULE_TEXTS) == set(COLOCALIZATION_POLICIES)
 
 
 @pytest.mark.gui
@@ -574,7 +802,7 @@ def test_a_map_of_another_pixel_size_is_refused_under_the_form(page, qtbot, tmp_
         extract_movie(movie, tmp_path / "out.tether", map_path=map_path)
     assert page.error_label.text() == f"Preview failed: {by_extract.value}"
     # No stage table or overlay from the refused map, and nothing of the last preview.
-    assert {row[1] for row in _table(page)} == {"not run"}
+    assert {row[1] for row in _table(page)} == {ex.NOT_RUN_YET}
     assert page.overlay_views == ()
     assert page.panels[0].movies == []
 
@@ -670,6 +898,258 @@ def test_the_real_viewer_shows_the_overlays_as_napari_layers(qtbot, tmp_path) ->
         np.testing.assert_allclose(panel.acceptor_layer.data, residuals.acceptor_xy[:, ::-1])
     finally:
         section.close()
+
+
+# --- the movie summary, the stage table and the action bar (#1947) -----------------------
+
+
+def _description(**kwargs):
+    from pathlib import Path
+
+    from tether.services.movie_import import MovieDescription
+
+    values = {
+        "path": Path("/data/movie.tif"),
+        "reader": "TIFF",
+        "shape": (1000, 512, 1024),
+        "pixel_type": "uint16",
+        "frame_time": None,
+        "metadata": (),
+    }
+    return MovieDescription(**{**values, **kwargs})
+
+
+def test_the_summary_line_names_frames_size_depth_and_frame_time() -> None:
+    assert ex.movie_summary(_description()) == (
+        "movie.tif: 1000 frames, 1024 × 512 px, 16-bit, frame time not given"
+    )
+    one_float = _description(shape=(1, 64, 96), pixel_type="float32", frame_time=0.1)
+    assert ex.movie_summary(one_float) == (
+        "movie.tif: 1 frame, 96 × 64 px, 32-bit float, frame time 0.1 s"
+    )
+    assert ex.movie_summary(_description(pixel_type="int8")).endswith(
+        ", 8-bit signed, frame time not given"
+    )
+
+
+def _wait_summary(qtbot, section) -> str:
+    qtbot.waitUntil(lambda: not section.summary_busy, timeout=60_000)
+    return section.summary_label.text()
+
+
+@pytest.mark.gui
+@needs_qt
+def test_a_chosen_movie_shows_its_summary_under_the_chooser(page, qtbot, tmp_path) -> None:
+    assert page.summary_label.text() == "No movie chosen yet."
+    page.set_movie(_write_movie(tmp_path / "movie.tif"))
+    assert _wait_summary(qtbot, page) == (
+        f"movie.tif: {_N_FRAMES} frames, {_SHAPE[1]} × {_SHAPE[0]} px, 16-bit, frame time not given"
+    )
+    page.set_movie("")
+    assert page.summary_label.text() == "No movie chosen yet."
+
+
+@pytest.mark.gui
+@needs_qt
+def test_an_unreadable_movie_shows_the_refusal_in_the_same_place(page, qtbot, tmp_path) -> None:
+    page.set_movie(tmp_path / "missing.tif")
+    text = _wait_summary(qtbot, page)
+    assert text.startswith("Cannot read this movie: missing.tif:")
+    not_a_movie = tmp_path / "notes.tif"
+    not_a_movie.write_text("not a movie")
+    page.set_movie(not_a_movie)
+    assert _wait_summary(qtbot, page).startswith("Cannot read this movie: notes.tif:")
+
+
+@pytest.mark.gui
+@needs_qt
+def test_the_summary_is_of_the_movie_the_chooser_holds(page, qtbot, tmp_path) -> None:
+    page.set_movie(tmp_path / "missing.tif")
+    page.set_movie(_write_movie(tmp_path / "movie.tif"))
+    assert _wait_summary(qtbot, page).startswith("movie.tif: ")
+    # Typing reads the movie once the text settles.
+    page._movie_field.setText(str(tmp_path / "other.tif"))
+    qtbot.waitUntil(
+        lambda: page.summary_label.text().startswith("Cannot read this movie: other.tif:"),
+        timeout=60_000,
+    )
+
+
+@pytest.mark.gui
+@needs_qt
+def test_no_stage_says_an_earlier_stage_did_not_finish_before_a_run(page, qtbot, tmp_path) -> None:
+    def details() -> set[str]:
+        return {detail for _n, _o, detail in _table(page)}
+
+    assert "an earlier stage did not finish" not in details()
+    # A preview refused before it starts is no run either.
+    page.set_movie("")
+    assert page.preview() is False
+    assert _table(page) == [(name, ex.NOT_RUN_YET, "") for name in STAGES]
+    # After a run that stopped, the stages after the failed one do wait on it.
+    page.set_movie(_write_movie(tmp_path / "blank.tif", spots=False))
+    assert page.preview() is True
+    _wait(qtbot, page)
+    assert "an earlier stage did not finish" in details()
+
+
+@pytest.mark.gui
+@needs_qt
+def test_the_stage_table_shows_every_stage_without_a_scroll_bar(page, qtbot) -> None:
+    from pyqtgraph.Qt import QtCore
+
+    page.widget.resize(1366, 768)
+    page.widget.show()
+    qtbot.waitExposed(page.widget)
+    table = page.stage_table
+    off = QtCore.Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+    assert table.verticalScrollBarPolicy() == off
+    assert table.rowCount() == len(STAGES)
+    rows = sum(table.rowHeight(row) for row in range(table.rowCount()))
+    assert table.viewport().height() >= rows
+    assert table.verticalScrollBar().maximum() == 0
+
+
+def _input_writers(section) -> dict[str, list[str]]:
+    """Which input widgets of the page change each setting, found by changing each one.
+
+    A setting is a profile field of the form, the movie, the registration source or its
+    file. Each line edit, combo box, spin box and check box of the page is changed in turn,
+    and every setting whose value moved names it; the widget is then set back.
+    """
+    from pyqtgraph.Qt import QtWidgets
+
+    def settings() -> dict[str, str]:
+        return {
+            **section.form_texts(),
+            "movie": section._movie_field.text(),
+            "registration": str(section._source_combo.currentData()),
+            "registration file": section._source_field.text(),
+        }
+
+    writers: dict[str, list[str]] = {}
+    widget_types = (
+        QtWidgets.QLineEdit,
+        QtWidgets.QComboBox,
+        QtWidgets.QAbstractSpinBox,
+        QtWidgets.QCheckBox,
+    )
+    found = [w for kind in widget_types for w in section.widget.findChildren(kind)]
+    for index, widget in enumerate(found):
+        if isinstance(widget, QtWidgets.QLineEdit) and isinstance(
+            widget.parent(), (QtWidgets.QComboBox, QtWidgets.QAbstractSpinBox)
+        ):
+            continue  # the editor inside a combo or spin box is that widget
+        name = f"{type(widget).__name__} {widget.accessibleName() or index}"
+        before = settings()
+        if isinstance(widget, QtWidgets.QLineEdit):
+            old = widget.text()
+            widget.setText(old + "7")
+            widget.editingFinished.emit()
+            restore = lambda w=widget, v=old: w.setText(v)  # noqa: E731
+        elif isinstance(widget, QtWidgets.QComboBox):
+            if widget.count() < 2:
+                continue
+            old = widget.currentIndex()
+            widget.setCurrentIndex((old + 1) % widget.count())
+            restore = lambda w=widget, v=old: w.setCurrentIndex(v)  # noqa: E731
+        elif isinstance(widget, QtWidgets.QAbstractSpinBox):
+            widget.stepUp()
+            restore = widget.stepDown
+        else:
+            widget.toggle()
+            restore = widget.toggle
+        after = settings()
+        restore()
+        for key in before:
+            if before[key] != after[key]:
+                writers.setdefault(key, []).append(name)
+    return writers
+
+
+@pytest.mark.gui
+@needs_qt
+def test_the_page_has_one_control_per_setting(page) -> None:
+    writers = _input_writers(page)
+    expected = {spec.name for spec in sp.FORM_FIELDS} | {
+        "movie",
+        "registration",
+        "registration file",
+    }
+    assert set(writers) == expected
+    shared = {key: names for key, names in writers.items() if len(names) != 1}
+    assert shared == {}
+
+
+@pytest.mark.gui
+@needs_qt
+def test_a_second_control_of_a_setting_fails_the_check(page) -> None:
+    from pyqtgraph.Qt import QtWidgets
+
+    # A second widget that writes the window field, as a duplicate row would.
+    twin = QtWidgets.QLineEdit(page.widget)
+    twin.setAccessibleName("window twin")
+    twin.textChanged.connect(lambda text: page.set_field("window", text))
+    writers = _input_writers(page)
+    assert len(writers["window"]) == 2
+
+
+def _in_view(widget, window) -> bool:
+    """Whether ``widget`` shows whole inside ``window``, with no scrolling of an ancestor."""
+    from pyqtgraph.Qt import QtCore, QtWidgets
+
+    if not widget.isVisible() or widget.visibleRegion().isEmpty():
+        return False
+    top_left = widget.mapTo(window, QtCore.QPoint(0, 0))
+    if not window.rect().contains(QtCore.QRect(top_left, widget.size())):
+        return False
+    parent = widget.parentWidget()
+    while parent is not None and parent is not window:
+        if isinstance(parent, QtWidgets.QAbstractScrollArea):
+            return False
+        parent = parent.parentWidget()
+    return True
+
+
+@pytest.mark.gui
+@needs_qt
+@pytest.mark.parametrize("size", [(1366, 768), (1920, 1080)])
+def test_preview_and_extract_stay_in_view_before_and_after_a_run(
+    section_shell, qtbot, tmp_path, monkeypatch, size
+) -> None:
+    import tether.services as services
+    from tether.services import ExtractResult
+
+    shell = section_shell("prepare", project=False)
+    window = shell.window
+    window.resize(*size)
+    window.show()
+    qtbot.waitExposed(window)
+    assert (window.width(), window.height()) == size
+    page = shell.extraction
+    # The fake viewer stands in for napari, so the test needs no OpenGL (see the module note).
+    monkeypatch.setattr(page, "_panel_factory", _FakePanel)
+    buttons = (page._preview_button, page._extract_button)
+    assert all(_in_view(button, window) for button in buttons)
+
+    # After a preview and an extraction, with the result lines and Open the new project.
+    page.set_movie(_write_movie(tmp_path / "movie.tif"))
+    assert page.preview() is True
+    _wait(qtbot, page)
+    assert isinstance(page.panel, _FakePanel)
+    monkeypatch.setattr(
+        services,
+        "run",
+        lambda _request: ExtractResult(
+            summary=_summary("swapped", output_path=tmp_path / "x.tether")
+        ),
+    )
+    assert page.extract(tmp_path / "x.tether") is True
+    _wait(qtbot, page)
+    assert not page._open_button.isHidden() and page.donor_side_label.text()
+    qtbot.wait(50)
+    assert all(_in_view(button, window) for button in buttons)
+    assert page._preview_button.parentWidget() is page.action_bar
 
 
 # --- the page in the shell ---------------------------------------------------------------

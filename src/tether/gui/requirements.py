@@ -18,6 +18,12 @@ control may also have a rule of its own, read once its requirement is met: *Remo
 selected series. Its reason names what is missing where the control is, so it offers no
 **Go to this step**.
 
+A control that the correction state turns on (**Run correction pass…** and the buttons of
+the Corrected review dock, #1966) has its rule in a second table, [`STATE_REQUIREMENTS`][]:
+the correction states in which it is on and what it needs. Outside them,
+[`state_requirement_reason`][] says, in the words of the Corrected review page, what the
+control needs, where the corrections stand and what to do next.
+
 The words of each requirement are in one table, [`REQUIREMENTS`][], so every section says
 the same thing and the documentation cites this table. [`requirement_status`][] is Qt-free;
 the gate imports Qt only when it is made, as the rest of ``tether.gui`` does.
@@ -47,7 +53,10 @@ __all__ = [
     "Requirement",
     "RequirementGate",
     "RequirementStatus",
+    "STATE_REQUIREMENTS",
+    "StateRequirement",
     "requirement_status",
+    "state_requirement_reason",
 ]
 
 #: The text of the action that opens the section of the missing step.
@@ -144,6 +153,63 @@ def requirement_status(stage: str, readiness: object) -> RequirementStatus:
         f"Not available: the step “{requirement.step}” is {record.state.text}. {requirement.how}"
     )
     return RequirementStatus(False, reason, record.section)
+
+
+@dataclass(frozen=True)
+class StateRequirement:
+    """A control that is on only in some correction states (#1966)."""
+
+    #: The control's text, as the user sees it.
+    control: str
+    #: The correction states (G03) in which the service allows the control's command.
+    states: frozenset[str]
+    #: What the control needs, completing "<control> needs …".
+    needs: str
+
+
+#: The second table of requirement texts (#1966), by the object name of the control. The
+#: states are those of the services' refusals; a test keeps the two equal.
+STATE_REQUIREMENTS: dict[str, StateRequirement] = {
+    "correction-pass": StateRequirement(
+        "Run correction pass…",
+        frozenset(
+            {"BLEEDTHROUGH_REQUIRED", "GAMMA_REVIEW", "CALIBRATION_BLOCKED", "CALIBRATION_STALE"}
+        ),
+        "stored correction factors that are not approved yet",
+    ),
+    "apply-correction-version": StateRequirement(
+        "Apply version", frozenset({"CALIBRATION_APPROVED"}), "approved factors to apply"
+    ),
+    "finish-review": StateRequirement(
+        "Finish review", frozenset({"CORRECTED_REVIEW"}), "an applied version under review"
+    ),
+    "calibration-changed": StateRequirement(
+        "Mark stale",
+        frozenset({"CORRECTED_REVIEW"}),
+        "a review whose calibration evidence changed",
+    ),
+    "calculate-again": StateRequirement(
+        "Calculate again",
+        frozenset({"CALIBRATION_STALE"}),
+        "calibration evidence that is out of date",
+    ),
+}
+
+
+def state_requirement_reason(control: str, state: str) -> str | None:
+    """Return why ``control`` is off in the correction state ``state``, or ``None`` if it is not.
+
+    ``control`` is a key of [`STATE_REQUIREMENTS`][]. The reason says what the control
+    needs, then [`state_line`][tether.gui.corrected_review.state_line]: where the
+    corrections stand, the name of the state as ``tether status`` prints it, and what to do
+    next. ``None`` leaves the rest to the control's own rule.
+    """
+    from tether.gui.corrected_review import state_line  # noqa: PLC0415
+
+    requirement = STATE_REQUIREMENTS[control]
+    if state in requirement.states:
+        return None
+    return f"Not available: {requirement.control} needs {requirement.needs}. {state_line(state)}"
 
 
 class RequirementGate:

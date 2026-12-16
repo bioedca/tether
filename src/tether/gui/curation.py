@@ -113,6 +113,7 @@ class CurationAction(StrEnum):
     RESET_WINDOW = "reset_window"  # inherited: R
     PHOTOBLEACH = "photobleach"  # inherited: P
     GRID = "grid"  # inherited: G
+    RESET_VIEW = "reset_view"  # Tether-only: Home — the whole trace in both time plots (#1957)
     RESERVED = "reserved"  # C / V — tMAVEN split/collect, inert no-ops in v1
 
 
@@ -184,6 +185,7 @@ _ACTION_TEXT: dict[CurationAction, str] = {
     CurationAction.RESET_WINDOW: "Reset analysis window",
     CurationAction.PHOTOBLEACH: "Detect photobleach",
     CurationAction.GRID: "Toggle grid",
+    CurationAction.RESET_VIEW: "Reset trace view",
     CurationAction.RESERVED: "Reserved (no-op)",
 }
 
@@ -221,6 +223,7 @@ class CurationHandlers:
     next_undecided: Callable[[], Any] | None = None
     find_similar: Callable[[], Any] | None = None
     next_recommended: Callable[[], Any] | None = None
+    reset_view: Callable[[], Any] | None = None
 
 
 class CurationController:
@@ -293,6 +296,8 @@ class CurationController:
             _call(h.photobleach)
         elif a is CurationAction.GRID:
             _call(h.grid)
+        elif a is CurationAction.RESET_VIEW:
+            _call(h.reset_view)
         # RESERVED (C / V): recorded above, intentionally inert (PRD §7.3).
 
 
@@ -437,8 +442,9 @@ class Keymap:
         the first nine categories and ``0`` clears to *uncategorized*; ``-``/``=``
         nudge the analysis-window start, ``[``/``]`` the end; ``R`` resets the
         window, ``P`` detects photobleach, ``G`` toggles the grid. The Tether-only
-        ``Space``/``Backspace``/``Delete``/``Enter``/``I`` and the reserved
-        ``C``/``V`` no-ops complete the map. All defaults are bare (no modifier).
+        ``Space``/``Backspace``/``Delete``/``Enter``/``I``, ``Home`` (reset the
+        trace view, #1957) and the reserved ``C``/``V`` no-ops complete the map. All
+        defaults are bare (no modifier).
         """
         from pyqtgraph.Qt import QtCore
 
@@ -487,6 +493,8 @@ class Keymap:
         bind(k.Key_R, Command(CurationAction.RESET_WINDOW))
         bind(k.Key_P, Command(CurationAction.PHOTOBLEACH))
         bind(k.Key_G, Command(CurationAction.GRID))
+        # The way back from a zoom or a pan of the trace plots (#1957; no tMAVEN key).
+        bind(k.Key_Home, Command(CurationAction.RESET_VIEW))
 
         # Reserved no-ops (tMAVEN split/collect have no Tether analog in v1).
         bind(k.Key_C, Command(CurationAction.RESERVED))
@@ -645,6 +653,7 @@ _ACTION_ORDER: dict[CurationAction, int] = {
             CurationAction.RESET_WINDOW,
             CurationAction.PHOTOBLEACH,
             CurationAction.GRID,
+            CurationAction.RESET_VIEW,
             CurationAction.RESERVED,
         )
     )

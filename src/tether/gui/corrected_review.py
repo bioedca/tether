@@ -9,9 +9,11 @@ applied version's evidence is stale, **Mark stale** and **Calculate again** lead
 to a new approval (#1840). This module holds the page that says where the review stands and
 holds its controls:
 
+* [`state_line`][] — the correction state in plain words and what to do next in it, which
+  the Factor review dock shows too (#1969);
 * [`review_text`][] — the words of the page for a
-  [`ReviewStatus`][tether.services.review.ReviewStatus]: the correction state, what to do
-  in it, and the review snapshot in force or the last one stored;
+  [`ReviewStatus`][tether.services.review.ReviewStatus]: that state line, and the review
+  snapshot in force or the last one stored;
 * [`stale_warning`][] — the warning beside **Apply version** while the approved version has stale
   marks ([`approved_version_stale_marks`][
   tether.services.correction_versions.approved_version_stale_marks]): the apply is allowed,
@@ -19,7 +21,8 @@ holds its controls:
 * [`review_stale_warning`][] — the same label's text in CORRECTED_REVIEW while a version the
   review depends on is stale: what to click next (#1840);
 * [`CorrectedReviewPage`][] — the page: that text, **Apply version** with its
-  warning, **Finish review**, **Mark stale** and **Calculate again**. The window gates
+  warning, **Finish review**, **Mark stale** and **Calculate again**, each with a line beside
+  it that says what it does. The window gates
   each button with its requirement and the rule of
   [`apply_refusal`][tether.services.correction_versions.apply_refusal],
   [`finish_review_refusal`][tether.services.review.finish_review_refusal],
@@ -45,15 +48,21 @@ if TYPE_CHECKING:
     from tether.services.review import ReviewStatus
 
 __all__ = [
+    "AGAIN_HELP",
     "AGAIN_TEXT",
+    "APPLY_HELP",
     "APPLY_TEXT",
+    "CHANGED_HELP",
     "CHANGED_TEXT",
+    "FINISH_HELP",
     "FINISH_TEXT",
+    "STATE_WORDS",
     "TITLE",
     "CorrectedReviewPage",
     "review_stale_warning",
     "review_text",
     "stale_warning",
+    "state_line",
 ]
 
 #: The title of the page's dock.
@@ -67,25 +76,69 @@ CHANGED_TEXT = "Mark stale"
 #: The text of the control that sends *calculate again* (#1840).
 AGAIN_TEXT = "Calculate again"
 
-_IN_REVIEW = (
-    "Review the bleach boundaries, the analysis windows and the traces in corrected E, then "
-    "finish the review. Finishing stores a review snapshot."
-)
-_BEFORE = "The review starts once a correction version is applied (CORRECTED_REVIEW)."
-_APPROVED = "Apply the approved correction version to start the review."
+#: What each button does, in a short line beside it (#1969). Short, so that at the width the
+#: dock opens at each line takes no more height than its button.
+APPLY_HELP = "Applies the approved α and γ."
+FINISH_HELP = "Stores a review snapshot."
+CHANGED_HELP = "Records changed calibration evidence."
+AGAIN_HELP = "Returns to Factor review for a new approval."
+
+#: Each correction state of G03 in plain words, and what to do next in it (#1969).
+STATE_WORDS: dict[str, tuple[str, str]] = {
+    "APPARENT_REVIEW": (
+        "no correction factors yet, so E is apparent",
+        "Next: store a leakage factor α and a γ for each condition. The guide Apply "
+        "corrections says how.",
+    ),
+    "BLEEDTHROUGH_REQUIRED": (
+        "the leakage factor α waits for your confirmation",
+        "Next: confirm α for each condition on the Bleedthrough page of Factor review.",
+    ),
+    "GAMMA_REVIEW": (
+        "the γ evidence waits for your review",
+        "Next: exclude each bleach step that is not evidence, then click Approve on the Gamma "
+        "page of Factor review.",
+    ),
+    "CALIBRATION_BLOCKED": (
+        "blocked, because no usable bleach step or no valid factor is known",
+        "Next: load a donor-only sample, or enter α and γ, on the Blocked page of Factor review.",
+    ),
+    "CALIBRATION_APPROVED": (
+        "the factors are approved but not applied",
+        f"Next: click {APPLY_TEXT} on Corrected review to start the review.",
+    ),
+    "CORRECTED_REVIEW": (
+        "the traces in corrected E wait for your review",
+        "Next: check the bleach boundaries, the analysis windows and the traces in corrected "
+        f"E, then click {FINISH_TEXT}. Finishing stores a review snapshot.",
+    ),
+    "ANALYSIS_READY": (
+        "ready, so corrected analysis is allowed",
+        "An edit of a label, a category or an analysis window returns the project to the review.",
+    ),
+    "CALIBRATION_STALE": (
+        "out of date, because the calibration evidence changed",
+        f"Next: click {AGAIN_TEXT} on Corrected review, then approve a new version on Factor "
+        "review and apply it.",
+    ),
+}
 #: The way back from a stale approved version: the events of G03 and their buttons (#1840).
 _WAY_BACK = (
     f"The way back: apply it, then click {CHANGED_TEXT} and {AGAIN_TEXT} on this page, then "
     "approve a new version on Factor review and apply that."
 )
-_READY = (
-    "The review is finished: corrected analysis is allowed. An edit of a label, a category or "
-    "an analysis window returns the project to the review."
-)
-_STALE = (
-    f"The calibration evidence changed. Click {AGAIN_TEXT}, then approve a new version on "
-    "Factor review and apply that before the review."
-)
+
+
+def state_line(state: str | None) -> str:
+    """Return the correction state ``state`` in plain words, with what to do next (#1969).
+
+    The name of the state follows in brackets, as ``tether status`` prints it. ``None`` is a
+    state that could not be read.
+    """
+    if state is None:
+        return "Corrections: the correction state could not be read."
+    words, then = STATE_WORDS.get(state, (state, ""))
+    return f"Corrections: {words} ({state}). {then}".rstrip()
 
 
 def _snapshot_line(status: ReviewStatus) -> str:
@@ -105,17 +158,7 @@ def review_text(status: ReviewStatus | None) -> str:
     """Return the words of the page for ``status``, or for no open project (``None``)."""
     if status is None:
         return "No project is open."
-    if status.state == "CORRECTED_REVIEW":
-        what = _IN_REVIEW
-    elif status.state == "ANALYSIS_READY":
-        what = _READY
-    elif status.state == "CALIBRATION_STALE":
-        what = _STALE
-    elif status.state == "CALIBRATION_APPROVED":
-        what = _APPROVED
-    else:
-        what = _BEFORE
-    return f"Correction state: {status.state}.\n{what}\n{_snapshot_line(status)}"
+    return f"{state_line(status.state)}\n{_snapshot_line(status)}"
 
 
 def stale_warning(marks: Sequence[StaleMark]) -> str | None:
@@ -171,75 +214,75 @@ class CorrectedReviewPage:
     ) -> None:
         from pyqtgraph.Qt import QtWidgets
 
-        self._widget = QtWidgets.QWidget()
-        self._widget.setObjectName("corrected-review")
-        layout = QtWidgets.QVBoxLayout(self._widget)
+        content = QtWidgets.QWidget()
+        content.setObjectName("corrected-review")
+        layout = QtWidgets.QVBoxLayout(content)
         self._label = QtWidgets.QLabel(review_text(None))
         self._label.setWordWrap(True)
         self._label.setObjectName("corrected-review-status")
         layout.addWidget(self._label)
-        # One button a row: side by side they widened the smallest window (#931).
-        apply_row = QtWidgets.QHBoxLayout()
-        self._apply = QtWidgets.QPushButton(APPLY_TEXT)
-        self._apply.setObjectName("apply-correction-version")
-        self._apply.setToolTip("Give each molecule the α and γ of the approved version")
-        self._apply.clicked.connect(lambda _checked=False: apply())
-        apply_row.addWidget(self._apply)
-        apply_row.addStretch(1)
-        layout.addLayout(apply_row)
+        # One button a row: side by side they widened the smallest window (#931). The line
+        # beside each says what it does (#1969); where the dock is too narrow for it, the line
+        # goes under its button.
+        rows = QtWidgets.QFormLayout()
+        rows.setRowWrapPolicy(QtWidgets.QFormLayout.RowWrapPolicy.WrapLongRows)
+        rows.setFieldGrowthPolicy(QtWidgets.QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
+        layout.addLayout(rows)
+        self._apply = self._button(rows, APPLY_TEXT, "apply-correction-version", APPLY_HELP, apply)
         self._warning = QtWidgets.QLabel("")
         self._warning.setWordWrap(True)
         self._warning.setObjectName("apply-stale-warning")
         self._warning.setVisible(False)
-        layout.addWidget(self._warning)
-        row = QtWidgets.QHBoxLayout()
-        self._finish = QtWidgets.QPushButton(FINISH_TEXT)
-        self._finish.setObjectName("finish-review")
-        self._finish.setToolTip("Store a review snapshot and allow corrected analysis")
-        self._finish.clicked.connect(lambda _checked=False: finish())
-        row.addWidget(self._finish)
-        row.addStretch(1)
-        layout.addLayout(row)
+        rows.addRow(self._warning)
+        self._finish = self._button(rows, FINISH_TEXT, "finish-review", FINISH_HELP, finish)
         self._changed = self._button(
-            layout,
-            CHANGED_TEXT,
-            "calibration-changed",
-            "Send calibration evidence changes: the review's stale version stops being used",
-            changed,
+            rows, CHANGED_TEXT, "calibration-changed", CHANGED_HELP, changed
         )
-        self._again = self._button(
-            layout,
-            AGAIN_TEXT,
-            "calculate-again",
-            "Send calculate again: return to the factor review for a new version",
-            again,
-        )
+        self._again = self._button(rows, AGAIN_TEXT, "calculate-again", AGAIN_HELP, again)
         layout.addStretch(1)
+        # The page scrolls rather than raise the height the smallest window needs when a line
+        # wraps (#1969); it asks for no less height than before those lines.
+        self._widget = QtWidgets.QScrollArea()
+        self._widget.setObjectName("corrected-review-scroll")
+        self._widget.setWidgetResizable(True)
+        self._widget.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
+        self._widget.setWidget(content)
+        self._widget.setMinimumHeight(content.minimumSizeHint().height())
 
     @staticmethod
     def _button(
-        layout: QtWidgets.QVBoxLayout,
+        rows: QtWidgets.QFormLayout,
         text: str,
         name: str,
         tip: str,
         run: Callable[[], object],
     ) -> QtWidgets.QPushButton:
-        """Add ``text`` on a row of its own, running ``run`` when clicked."""
+        """Add ``text`` on a row of its own, running ``run`` when clicked, with ``tip`` beside it.
+
+        ``tip`` is also the tooltip and the accessible description: the window's requirement
+        gate shows its reason there while the button is off, and ``tip`` again once it is on.
+        """
         from pyqtgraph.Qt import QtWidgets
 
-        row = QtWidgets.QHBoxLayout()
         button = QtWidgets.QPushButton(text)
         button.setObjectName(name)
         button.setToolTip(tip)
+        button.setAccessibleDescription(tip)
         button.clicked.connect(lambda _checked=False: run())
-        row.addWidget(button)
-        row.addStretch(1)
-        layout.addLayout(row)
+        line = QtWidgets.QLabel(tip)
+        line.setObjectName(f"{name}-help")
+        line.setWordWrap(True)
+        # It asks for no width of its own, so it never widens the dock; below the width of
+        # ten average characters it goes under the button.
+        policy = QtWidgets.QSizePolicy.Policy
+        line.setSizePolicy(policy.Ignored, policy.Preferred)
+        line.setMinimumWidth(10 * line.fontMetrics().averageCharWidth())
+        rows.addRow(button, line)
         return button
 
     @property
     def widget(self) -> QtWidgets.QWidget:
-        """The page's widget."""
+        """The page's widget: a scroll area around its content."""
         return self._widget
 
     @property

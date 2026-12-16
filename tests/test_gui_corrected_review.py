@@ -79,6 +79,61 @@ def test_the_text_needs_no_qt_and_names_the_state_and_the_snapshot() -> None:
     assert "Last review snapshot 3" in text
 
 
+def test_each_correction_state_reads_in_plain_words_with_the_next_action() -> None:
+    """The state line names the state in words, and the next action unless corrected
+    analysis is allowed; the name of the state stays, as ``tether status`` prints it (#1969)."""
+    from tether.gui.corrected_review import state_line
+    from tether.project.correction_states import CorrectionState
+
+    for state in CorrectionState:
+        line = state_line(state.value)
+        assert line.startswith("Corrections: ") and f"({state.value})" in line
+        words = line.removeprefix("Corrections: ").split(f" ({state.value})")[0]
+        assert "_" not in words, line
+        assert ("Next: " in line) == (state is not CorrectionState.ANALYSIS_READY), line
+    assert "could not be read" in state_line(None)
+
+
+def test_each_button_has_a_line_that_says_what_it_does(shell, qtbot, tmp_path) -> None:
+    """A line beside each button says what it does in one sentence; it is the button's
+    tooltip and accessible description while the button is on (#1969). The window's gates
+    keep it: a gate puts its reason there only while the button is off."""
+    from pyqtgraph.Qt import QtWidgets
+
+    from tether.gui.corrected_review import FINISH_HELP
+
+    assert shell.load_project(_corrected_review(tmp_path)) is not None
+    shell.window.show()
+    qtbot.waitExposed(shell.window)
+    page = shell.review_page
+    buttons = (page.apply_button, page.finish_button, page.changed_button, page.again_button)
+    for button in buttons:
+        line = page.widget.findChild(QtWidgets.QLabel, f"{button.objectName()}-help")
+        assert line is not None and line.isVisibleTo(page.widget), button.text()
+        text = line.text()
+        assert text.endswith(".") and text.count(".") == 1 and text[0].isupper(), text
+        # The whole line shows: it has the height its wrapped text needs.
+        assert line.height() >= line.heightForWidth(line.width()), text
+    # The page scrolls rather than ask the smallest window for the height of the lines.
+    lines = [page.widget.findChild(QtWidgets.QLabel, f"{b.objectName()}-help") for b in buttons]
+    needed = shell.window.minimumSizeHint().height()
+    for line in lines:
+        line.hide()
+    assert shell.window.minimumSizeHint().height() == needed
+    for line in lines:
+        line.show()
+    # In CORRECTED_REVIEW, Finish review is on: its tooltip is its line again.
+    assert page.finish_button.isEnabled(), page.finish_button.toolTip()
+    assert page.finish_button.toolTip() == FINISH_HELP
+    assert page.finish_button.accessibleDescription() == FINISH_HELP
+    # Apply version is off there: the gate's reason takes the tooltip, the line stays.
+    assert not page.apply_button.isEnabled()
+    assert (
+        page.apply_button.toolTip()
+        != page.widget.findChild(QtWidgets.QLabel, "apply-correction-version-help").text()
+    )
+
+
 def test_finish_review_stores_the_snapshot_and_a_label_edit_returns_to_review(
     shell, tmp_path
 ) -> None:
