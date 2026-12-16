@@ -974,6 +974,26 @@ def test_the_dialog_states_the_rule_of_the_undecided_it_fits(shell, tmp_path, si
 
 @pytest.mark.gui
 @_needs_qt
+def test_an_open_dialog_follows_a_finish_and_a_reopen(
+    shell, tmp_path, sidecar, monkeypatch
+) -> None:
+    """Greptile review on #2056: the modeless dialog states the rule the fit will read."""
+    project, _keys = _store(tmp_path, n=4)
+    assert shell.load_project(project.path) is not None
+    assert shell.set_curator_name("A. Curator")
+    dialog = shell.show_idealize_dialog()
+    assert dialog is not None
+    before = dialog.scope
+    monkeypatch.setattr(shell, "ask_undecided", lambda _name, _n: "keep")
+    assert shell.finish_curation()
+    assert dialog.scope == "Fitted: accepted and undecided; 2 undecided kept."
+    assert shell.reopen_curation()
+    assert dialog.scope == before
+    dialog.dialog.close()
+
+
+@pytest.mark.gui
+@_needs_qt
 def test_a_window_modal_dialog_turns_modeless_when_its_fit_starts(qapp, qtbot) -> None:
     """Whoever opened it, the dialog does not block the window while the fit runs."""
     from pyqtgraph.Qt import QtCore, QtWidgets

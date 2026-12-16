@@ -845,6 +845,24 @@ def test_a_one_shot_selection_is_drawn_whole_under_a_finish(modelled) -> None:
     assert left_out == {} and words
 
 
+def test_an_unreadable_finish_record_is_shown_not_drawn_around(
+    section, modelled, monkeypatch
+) -> None:
+    """Greptile review on #2056: no plot silently draws molecules a finish leaves out."""
+    from tether.services import curation_finish
+
+    path, _keys = modelled
+    _open(section, path)
+
+    def broken(*_args, **_kwargs):
+        raise RuntimeError("record went away")
+
+    monkeypatch.setattr(curation_finish, "layer_rules", broken)
+    section.add_series(PlotSeries(ALL_MOLECULES, None))
+    assert section.figure is None
+    assert section.empty_text == "FRET-efficiency histogram (A1) cannot be drawn: record went away"
+
+
 def test_the_rule_series_without_a_finish_are_the_series_themselves(modelled) -> None:
     from tether.gui.analysis_section import undecided_rule_series
 

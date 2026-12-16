@@ -318,10 +318,9 @@ def undecided_rule_series(
     drawn = list(series)
     if project is None or not drawn:
         return drawn, {}, {}
-    try:
-        rules = layer_rules(project, [entry.selection for entry in drawn])
-    except Exception:  # noqa: BLE001 - an unreadable record leaves the layers as they are
-        return drawn, {}, {}
+    # An unreadable record raises: the plot then says why it cannot be drawn, rather than
+    # drawing molecules a finish leaves out without a word.
+    rules = layer_rules(project, [entry.selection for entry in drawn])
     if rules is None:
         return drawn, {}, {}
     words: dict[str, str] = {}
@@ -1336,6 +1335,7 @@ class AnalysisSection:
         self._reload_models(reset_states=False)
         spec = plot_spec(self.plot_id)
         states = {name: box.value() for name, box in self._state_boxes.items()}
+        self._rule_words, self._rule_left_out = {}, {}
         try:
             series, self._rule_words, self._rule_left_out = undecided_rule_series(
                 self._project, self._series, include_rejected=self._include_rejected

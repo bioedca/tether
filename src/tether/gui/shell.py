@@ -1083,6 +1083,8 @@ class TetherShell:
         self._readiness_refresh_timer.setInterval(_READINESS_REFRESH_DEBOUNCE_MS)
         self._readiness_refresh_timer.timeout.connect(self.refresh_readiness)
         self._readiness_refresh_timer.timeout.connect(self._refresh_states_if_due)
+        # A label edit can end a finish in force; an idle Idealize project dialog follows.
+        self._readiness_refresh_timer.timeout.connect(self._refresh_idealize_rule)
         self._states_refresh_due = False
 
         # Central surface: the pyqtgraph trace dock, behind the start page that shows
@@ -3581,6 +3583,7 @@ class TetherShell:
         self.refresh_readiness()
         # A drawn Analyze layer follows the new rule (its population and its words).
         self._queue_analysis_refresh()
+        self._refresh_idealize_rule()
         rule = {
             "leave_out": f"; {finish.n_undecided} undecided left out of idealization and plots",
             "keep": f"; {finish.n_undecided} undecided kept in idealization and plots",
@@ -3621,8 +3624,31 @@ class TetherShell:
             return False
         self.refresh_readiness()
         self._queue_analysis_refresh()
+        self._refresh_idealize_rule()
         self._status(f"Curation of {name} is open again")
         return True
+
+    def _refresh_idealize_rule(self) -> None:
+        """Give an idle "Idealize project…" dialog the undecided rule the record holds now.
+
+        The dialog is modeless, so a finish, a reopen or a label edit can land while it is
+        open; its scope line and its count of the molecules a fit takes then follow the rule
+        the fit reads when it starts (#1927). A dialog whose fit runs keeps what it ran on.
+        An unreadable record closes the dialog, as its choices no longer describe the fit.
+        """
+        from tether.services.curation_finish import undecided_rules
+
+        dialog = self._idealize_dialog
+        project = self._curation_project
+        if dialog is None or dialog.running or project is None:
+            return
+        try:
+            rules = undecided_rules(project, dialog.facts.conditions)
+        except Exception as exc:  # noqa: BLE001 - keep the GUI alive, report the read failure
+            self._drop_idealize_choice()
+            self._status(f"Idealize project closed: the curation record cannot be read: {exc}")
+            return
+        dialog.set_undecided(rules)
 
     def _offer_retrain(self, movie: str) -> None:
         self._retrain_movie = movie

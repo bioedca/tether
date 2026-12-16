@@ -786,6 +786,11 @@ class IdealizeProjectDialog:
         return self._state
 
     @property
+    def facts(self) -> FitFacts:
+        """The facts of the project the dialog read when it opened."""
+        return self._facts
+
+    @property
     def running(self) -> bool:
         """Whether the dialog shows a running fit."""
         return self._state == "running"
@@ -838,6 +843,16 @@ class IdealizeProjectDialog:
         """Follow the **Exclude rejected** box of the window while the dialog is open (#643)."""
         self._exclude_rejected = bool(exclude)
         self._rejected_note.setText(rejected_note(self._exclude_rejected))
+        self._sync()
+
+    def set_undecided(self, undecided: Mapping[str | None, UndecidedRule]) -> None:
+        """Follow the undecided rule of each choice after a finish, reopen or label edit (#1927).
+
+        The dialog is modeless, so curation goes on behind it; its scope line and its count of
+        the molecules a fit takes follow the record, as the fit itself does when it starts.
+        """
+        self._undecided = dict(undecided)
+        self._kept_counts = {c: len(rule.kept) for c, rule in self._undecided.items()}
         self._sync()
 
     @property
