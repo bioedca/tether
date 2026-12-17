@@ -557,7 +557,7 @@ class Job:
 
 
 def _same_file(a: str | os.PathLike[str], b: str | os.PathLike[str]) -> bool:
-    """Whether two paths name the same file, after links and case where the system folds it."""
+    """Whether two paths name one file, after symbolic links and case where the system folds it."""
     return os.path.normcase(os.path.realpath(os.fspath(a))) == os.path.normcase(
         os.path.realpath(os.fspath(b))
     )

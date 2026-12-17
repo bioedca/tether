@@ -143,7 +143,7 @@ def test_a_job_records_the_project_whose_section_its_result_is(tmp_path) -> None
     log.end(preview, _finished(runner))
     runner.shutdown()
     assert fit.project == tmp_path / "a.tether" and preview.project is None
-    # The same file however it is spelled is the job's project; another, or none, is not.
+    # The same file by another path is the job's project; another file, or none, is not.
     assert fit.result_elsewhere(tmp_path / "x" / ".." / "a.tether") is None
     assert fit.result_elsewhere(tmp_path / "b.tether") == "a.tether"
     assert fit.result_elsewhere(None) == "a.tether"
