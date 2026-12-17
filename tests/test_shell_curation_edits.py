@@ -653,6 +653,215 @@ def test_a_saved_window_whose_reread_fails_is_reported_as_saved(
     assert "could not reread it: disk went away" in shell.status_message
 
 
+# --- Mark photobleach for all molecules (#1959) ----------------------------------------
+
+
+def _bleach_store(tmp_path, name):
+    """Four molecules: 0 and 3 bleach, 1 does not, 2 bleaches inside a window set by hand."""
+    from _analysis_store import build_store_with_channels
+
+    rng = np.random.default_rng(11)
+    donor = rng.normal(600.0, 15.0, size=(4, N_FRAMES))
+    acceptor = rng.normal(400.0, 15.0, size=(4, N_FRAMES))
+    for row, frame in ((0, BLEACH), (2, 25), (3, 48)):
+        donor[row, frame:] = rng.normal(0.0, 15.0, size=N_FRAMES - frame)
+        acceptor[row, frame:] = rng.normal(0.0, 15.0, size=N_FRAMES - frame)
+    windows = [(0, N_FRAMES), (0, N_FRAMES), (0, 50), (0, N_FRAMES)]
+    sub = tmp_path / name
+    sub.mkdir()
+    return build_store_with_channels(sub, donor, acceptor, windows=windows, name="bleach.tether")
+
+
+def test_mark_photobleach_for_all_sets_what_p_sets_and_undoes_in_one_step(
+    shell, qtbot, tmp_path
+) -> None:
+    # The P path: press P on every molecule whose window is the whole trace.
+    by_p, keys = _bleach_store(tmp_path, "p")
+    assert shell.load_project(by_p.path) is not None
+    for row in (0, 1, 3):
+        shell.molecule_list.setCurrentRow(row)
+        _press(qtbot, shell, "Key_P")
+    expected = [_window(by_p, key) for key in keys]
+    assert expected[2] == (0, 50) and expected[1] == (0, N_FRAMES)
+    assert expected[0][1] < N_FRAMES and expected[3][1] < N_FRAMES
+
+    # The bulk path, on the same traces in another project.
+    bulk, bulk_keys = _bleach_store(tmp_path, "bulk")
+    assert bulk_keys == keys
+    assert shell.load_project(bulk.path) is not None
+    shell.molecule_list.setCurrentRow(0)
+    action = shell.mark_photobleach_action
+    assert action.isEnabled()
+    action.trigger()
+    assert [_window(bulk, key) for key in keys] == expected
+    assert "2 windows set, 1 skipped (window already set), 1 not found" in shell.status_message
+    start, stop = expected[0]
+    assert shell.trace_dock.analysis_window == (start, stop)  # the shown molecule is redrawn
+
+    # One undo gives every window back, and one redo sets them again.
+    assert shell.undo_action.text() == "&Undo photobleach mark of 2 molecules of " + (
+        shell._movie_name(shell.molecule_view.state(0).movie_id)
+    )
+    assert shell.undo()
+    assert [_window(bulk, key) for key in keys] == [
+        (0, N_FRAMES),
+        (0, N_FRAMES),
+        (0, 50),
+        (0, N_FRAMES),
+    ]
+    assert shell.redo()
+    assert [_window(bulk, key) for key in keys] == expected
+
+    # Run again: the marked windows are now set, so nothing is written.
+    action.trigger()
+    assert "0 windows set, 3 skipped (window already set), 1 not found" in shell.status_message
+    assert [_window(bulk, key) for key in keys] == expected
+
+
+def test_mark_photobleach_is_a_service_command_of_the_command_line_and_recipes(
+    tmp_path, capsys
+) -> None:
+    from tether.cli import main
+    from tether.services import registry
+    from tether.services.bleach_windows import MarkPhotobleachRequest, run
+
+    entry = registry.command("mark-photobleach")
+    assert entry.run is run
+    text = '{"command": "mark-photobleach", "version": 1, "fields": {"project": "x.tether"}}'
+    assert registry.request_from_text(text) == MarkPhotobleachRequest(project="x.tether")
+
+    project, keys = _bleach_store(tmp_path, "cli")
+    assert main(["mark-photobleach", str(project.path), "--by", "ana"]) == 0
+    out = capsys.readouterr().out
+    assert "2 windows set, 1 skipped (window already set), 1 with no photobleach found" in out
+    assert _window(project, keys[0])[1] < N_FRAMES
+    assert _window(project, keys[2]) == (0, 50)
+    assert main(["mark-photobleach", str(project.path), "--movie", "no-such-movie"]) == 2
+    assert "no molecule of movie 'no-such-movie'" in capsys.readouterr().err
+
+
+def test_mark_photobleach_refuses_before_any_write_and_names_what_a_failed_write_left(
+    tmp_path, monkeypatch
+) -> None:
+    from tether.project.core import Project
+    from tether.services import curation
+    from tether.services.base import CommandFailed, RequestRefused
+    from tether.services.bleach_windows import (
+        MarkPhotobleachIncomplete,
+        MarkPhotobleachRequest,
+        mark_photobleach_held,
+        run,
+    )
+
+    project, keys = _bleach_store(tmp_path, "refusals")
+    before = [_window(project, key) for key in keys]
+    with pytest.raises(RequestRefused, match="name of the curator"):
+        run(MarkPhotobleachRequest(project=str(project.path), by="  "))
+    with pytest.raises(RequestRefused, match="cannot open"):
+        run(MarkPhotobleachRequest(project=str(tmp_path / "missing.tether")))
+
+    handle = Project.open(project.path)
+    handle.acquire_lock()
+    try:
+        with pytest.raises(RequestRefused, match="name of the curator"):
+            mark_photobleach_held(handle, by="")
+
+        def _no_traces(path, stored):
+            raise KeyError("'no background-subtracted traces'")
+
+        monkeypatch.setattr(curation, "summed_bleach_frame", _no_traces)
+        with pytest.raises(RequestRefused, match="no background-subtracted traces"):
+            mark_photobleach_held(handle)
+
+        def _unreadable(path, stored):
+            raise OSError("bad block")
+
+        monkeypatch.setattr(curation, "summed_bleach_frame", _unreadable)
+        with pytest.raises(CommandFailed, match="cannot read the traces of"):
+            mark_photobleach_held(handle)
+        monkeypatch.undo()
+        assert [_window(project, key) for key in keys] == before
+
+        # The guard lets the first write through and stops the second.
+        calls = []
+
+        def _guard() -> None:
+            calls.append(None)
+            if len(calls) > 1:
+                raise RuntimeError("the session lock was lost")
+
+        with pytest.raises(MarkPhotobleachIncomplete, match="after 1 of 2") as failed:
+            mark_photobleach_held(handle, write_guard=_guard)
+        assert failed.value.written == (keys[0],)
+        assert _window(project, keys[0])[1] < N_FRAMES
+        assert _window(project, keys[3]) == before[3]
+    finally:
+        handle.release_lock()
+
+    not_hdf5 = tmp_path / "plain.tether"
+    not_hdf5.write_text("not a project")
+
+    class _Handle:
+        path = not_hdf5
+
+    with pytest.raises(CommandFailed, match="cannot read plain.tether"):
+        mark_photobleach_held(_Handle())
+
+
+def test_mark_photobleach_from_the_command_line_stops_when_its_lock_is_lost(
+    tmp_path, monkeypatch
+) -> None:
+    # Another writer steals the lock, edits and lets go while the detector runs: the
+    # lock file is then absent, and the command must not write its old plan over it.
+    from tether.project.lock import lock_path
+    from tether.services import curation
+    from tether.services.bleach_windows import (
+        MarkPhotobleachIncomplete,
+        MarkPhotobleachRequest,
+        run,
+    )
+
+    project, keys = _bleach_store(tmp_path, "stolen")
+    before = [_window(project, key) for key in keys]
+    detect = curation.summed_bleach_frame
+
+    def _detect_then_lose_the_lock(path, stored):
+        lock_path(path).unlink(missing_ok=True)
+        return detect(path, stored)
+
+    monkeypatch.setattr(curation, "summed_bleach_frame", _detect_then_lose_the_lock)
+    with pytest.raises(MarkPhotobleachIncomplete, match="after 0 of 2") as failed:
+        run(MarkPhotobleachRequest(project=str(project.path)))
+    assert failed.value.written == ()
+    assert [_window(project, key) for key in keys] == before
+
+
+def test_undo_of_a_photobleach_mark_checks_the_lock_before_each_molecule(
+    shell, qtbot, tmp_path, monkeypatch
+) -> None:
+    project, keys = _bleach_store(tmp_path, "undo-lock")
+    assert shell.load_project(project.path) is not None
+    shell.molecule_list.setCurrentRow(0)
+    shell.mark_photobleach_action.trigger()
+    marked = [_window(project, key) for key in keys]
+    assert marked[0][1] < N_FRAMES and marked[3][1] < N_FRAMES
+
+    calls = []
+    guard = shell._guard_session_write
+
+    def _lose_the_lock_at_the_second_molecule(handle, nonce):
+        calls.append(nonce)
+        if len(calls) == 3:  # the check before the step, then one per molecule
+            raise RuntimeError("the session lock was lost")
+        guard(handle, nonce)
+
+    monkeypatch.setattr(shell, "_guard_session_write", _lose_the_lock_at_the_second_molecule)
+    assert not shell.undo()
+    assert len(calls) == 3
+    assert _window(project, keys[0]) == (0, N_FRAMES)  # written before the lock was lost
+    assert _window(project, keys[3]) == marked[3]  # never written after it
+
+
 # --- Finish curation (#1927, ADR-0171) -------------------------------------------------------
 
 
