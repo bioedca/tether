@@ -91,6 +91,17 @@ def test_every_trace_token_reaches_3_to_1(name: str, palette: str) -> None:
         assert ratio >= LINE_FLOOR, (name, palette, token, round(ratio, 2))
 
 
+@pytest.mark.parametrize("palette", list(theme.TRACE_PALETTES))
+@pytest.mark.parametrize("name", theme.THEME_NAMES)
+def test_the_idealized_path_meets_the_floor_and_differs_from_e(name: str, palette: str) -> None:
+    # #1972: in every theme and palette the path reaches 3 : 1 against the plot and is not
+    # the E trace's colour, so it reads as its own line over the trace.
+    t = theme.theme(name)
+    path, e = t.trace("idealized", palette), t.trace("fret", palette)
+    assert theme.contrast_ratio(path, t.color("plot-background")) >= LINE_FLOOR
+    assert path.lower() != e.lower()
+
+
 # Machado et al. (2009), severity 1.0, applied to linear sRGB.
 _MACHADO = {
     "protanopia": [

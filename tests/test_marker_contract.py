@@ -121,8 +121,10 @@ def test_contract_glob_matches_workflow_glob():
 
     Binds this guard to the real CI command so the two cannot drift: the parity
     step must invoke ``pytest -m sidecar`` against ``tests/<SIDECAR_FILE_GLOB>``
-    and nothing else. (Comment mentions of other ``tests/*.py`` paths elsewhere
-    in the workflow are ignored -- only the ``pytest`` command line is checked.)
+    last, and before it only sidecar modules the glob already collects, which set
+    the order the workers take tests in (#1909). (Comment mentions of other
+    ``tests/*.py`` paths elsewhere in the workflow are ignored -- only the
+    ``pytest`` command line is checked.)
     """
     workflow = SIDECAR_WORKFLOW.read_text(encoding="utf-8")
     pytest_lines = [
@@ -132,10 +134,14 @@ def test_contract_glob_matches_workflow_glob():
     ]
     assert pytest_lines, "sidecar.yml must run `pytest -m sidecar`"
     globs = re.findall(r"tests/(\S+\.py)", " ".join(pytest_lines))
-    assert globs == [SIDECAR_FILE_GLOB], (
+    assert globs[-1:] == [SIDECAR_FILE_GLOB], (
         f"sidecar.yml's `pytest -m sidecar` must collect exactly "
         f"'tests/{SIDECAR_FILE_GLOB}'; found: {globs}"
     )
+    first = globs[:-1]
+    assert all(
+        fnmatch.fnmatch(name, SIDECAR_FILE_GLOB) and (TESTS_DIR / name).is_file() for name in first
+    ), f"a module named before the glob must be a sidecar module the glob collects: {first}"
 
 
 def test_sidecar_workflow_uses_no_explicit_exit():
@@ -491,32 +497,105 @@ def test_a_pinned_command_may_add_only_a_junit_report() -> None:
         assert not _runs_exactly(command + tail, command), tail
 
 
-def test_the_sidecar_parity_step_runs_the_whole_live_suite() -> None:
-    """The required ``sidecar / parity`` step is live, unnarrowed and cannot pass with no fit.
+#: The worker options of the ``sidecar / parity`` step (#1909, ADR-0170): three pytest-xdist
+#: workers, the ``load`` distribution two tests at a time, and no restart of a crashed worker,
+#: after the JUnit report. They change how the live tests are scheduled and nothing about which
+#: tests run.
+_SIDECAR_WORKERS = "-n 3 --dist load --maxschedchunk 1 --max-worker-restart 0"
+#: The modules named before the glob, so the workers take their tests first: they hold the three
+#: longest tests, which then start together (#1909). The glob collects them anyway, and pytest
+#: collects a module named twice only once, so the set of tests is the glob's.
+_SIDECAR_FIRST = ("test_ebfret_sessions_sidecar.py", "test_parity_sidecar.py")
+#: Each numeric library's thread count, fixed at one in each worker and the fits it starts, so a
+#: fit computes the same way whichever worker runs it and three workers never oversubscribe the
+#: runner's cores (#1909).
+_SIDECAR_THREADS = (
+    "OMP_NUM_THREADS",
+    "OPENBLAS_NUM_THREADS",
+    "MKL_NUM_THREADS",
+    "NUMBA_NUM_THREADS",
+)
 
-    DCS-F1. Its script is exactly two commands: export the interpreter, then
-    ``pytest -m sidecar tests/<glob> -q`` with no other option (a JUnit report aside) and nothing
-    after it, so the step's exit status is pytest's. The step sets ``TETHER_REQUIRE_SIDECAR=1``,
-    under which a missing interpreter fails the live tests instead of skipping them
-    (``tests/_sidecar_gate.py``; the next test proves that half).
-    """
-    step = _the_pytest_step(SIDECAR_WORKFLOW, "parity")
+
+def _assert_the_sidecar_parity_step(path: Path) -> None:
+    """The pin of the ``sidecar / parity`` step, read from the workflow at *path*."""
+    step = _the_pytest_step(path, "parity")
     assert step.get("if") == SIDECAR_STEP_GATE, (
         f"the parity step must run whenever the relevance gate says so: if: {step.get('if')!r}"
     )
-    assert (step.get("env") or {}).get(SIDECAR_REQUIRE_ENV) == "1", (
+    env = step.get("env") or {}
+    assert env.get(SIDECAR_REQUIRE_ENV) == "1", (
         f"the parity step must set {SIDECAR_REQUIRE_ENV}=1, or a lost interpreter skips every "
         "live test and the required check passes with zero fits"
     )
+    assert {name: env.get(name) for name in _SIDECAR_THREADS} == dict.fromkeys(
+        _SIDECAR_THREADS, "1"
+    ), f"the parity step must fix each numeric library at one thread: {env}"
     lines = _command_lines(step["run"])
     assert len(lines) == 2 and lines[0].startswith(f"export {SIDECAR_ENV}="), (
         f"the parity script must export {SIDECAR_ENV} and then run pytest, and nothing else: "
         f"{lines}"
     )
-    assert _runs_exactly(lines[1], f"pytest -m sidecar tests/{SIDECAR_FILE_GLOB} -q"), (
-        "the parity step must run the whole sidecar tier, unnarrowed and with its exit status "
-        f"intact: {lines[1]!r}"
+    first = "".join(f"tests/{name} " for name in _SIDECAR_FIRST)
+    command = f"pytest -m sidecar {first}tests/{SIDECAR_FILE_GLOB} -q"
+    workers = re.escape(f" {_SIDECAR_WORKERS}")
+    assert re.fullmatch(re.escape(command) + _JUNIT_REPORT + workers, lines[1]), (
+        "the parity step must run the whole sidecar tier, unnarrowed, in its workers and with its "
+        f"exit status intact: {lines[1]!r}"
     )
+
+
+def test_the_sidecar_parity_step_runs_the_whole_live_suite() -> None:
+    """The required ``sidecar / parity`` step is live, unnarrowed and cannot pass with no fit.
+
+    DCS-F1. Its script is exactly two commands: export the interpreter, then
+    ``pytest -m sidecar tests/<glob> -q`` with no other option (a JUnit report, and the worker
+    options and the two modules named first of #1909, aside) and nothing after it, so the step's
+    exit status is pytest's. The step sets ``TETHER_REQUIRE_SIDECAR=1``, under which a missing
+    interpreter fails the live tests instead of skipping them (``tests/_sidecar_gate.py``; the
+    next test proves that half), and fixes each numeric library at one thread.
+    """
+    _assert_the_sidecar_parity_step(SIDECAR_WORKFLOW)
+
+
+_SIDECAR_LINE = 'tests/test_*sidecar*.py -q --junitxml="$RUNNER_TEMP/pytest-junit.xml"'
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        # Workers that only collect, narrow or swallow the status.
+        (_SIDECAR_WORKERS, _SIDECAR_WORKERS + " --collect-only"),
+        (_SIDECAR_WORKERS, _SIDECAR_WORKERS + " -k not_ebfret"),
+        (_SIDECAR_WORKERS, _SIDECAR_WORKERS + " || true"),
+        (_SIDECAR_LINE + " -n", _SIDECAR_LINE + " -x -n"),
+        # The worker options themselves.
+        ("-n 3 --dist", "-n auto --dist"),
+        ("-n 3 --dist", "-n 0 --dist"),
+        ("--dist load ", "--dist loadfile "),
+        ("--max-worker-restart 0", "--max-worker-restart 2"),
+        ("--maxschedchunk 1 ", ""),
+        # The glob dropped, which would run only the two modules named first.
+        (" tests/test_*sidecar*.py -q", " -q"),
+        (" " + _SIDECAR_WORKERS, ""),
+        # A thread count left to the runner, or another count.
+        ('OMP_NUM_THREADS: "1"', 'OMP_NUM_THREADS: "4"'),
+        ('          NUMBA_NUM_THREADS: "1"\n', ""),
+    ],
+)
+def test_the_sidecar_pin_fails_on_a_changed_command(tmp_path: Path, old: str, new: str) -> None:
+    """The pin fails on each edit of the parity step that could change what runs (#1909).
+
+    Each case edits the real ``sidecar.yml`` once and checks the copy: collecting or narrowing
+    under workers, swallowing the status, other worker options, and a thread count not fixed at
+    one all fail.
+    """
+    text = SIDECAR_WORKFLOW.read_text(encoding="utf-8")
+    assert text.count(old) == 1, old
+    edited = tmp_path / "sidecar.yml"
+    edited.write_text(text.replace(old, new), encoding="utf-8")
+    with pytest.raises(AssertionError):
+        _assert_the_sidecar_parity_step(edited)
 
 
 def test_the_deep_smoke_step_runs_the_whole_deep_suite() -> None:

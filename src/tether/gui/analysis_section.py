@@ -10,8 +10,9 @@ things:
   model-derived plot reads;
 * the **layer list** — an ordered list of named series, each a selection of molecules
   ([ADR-0124](../adr/0124-the-plot-builder-s-composition-unit-renderer-and-staleness-and-frame-time-policies.md)).
-  *Add selection* offers every molecule of the project and the one-click presets (one
-  selection per condition, movie or source file); *Remove* takes the selected series out;
+  *Add selection* offers every molecule of the project, the one-click presets (one
+  selection per condition, movie or source file) and one selection per curation decision,
+  category or tag (#1973); *Remove* takes the selected series out;
 * the **preview** — a Matplotlib `FigureCanvasQTAgg` holding the `Figure` that
   [`compose_plot`][tether.services.plots.compose_plot] drew with the
   [`tether.analysis.plot_export`][] renderer. The preview and an export are therefore the
@@ -19,6 +20,18 @@ things:
   export's white background in a dark theme for the same reason.
 
 Each change of the plot, the model, a state or the layer list draws the plot again, once.
+
+**The default layer and the population line** (#1973). A project with molecules opens with
+one layer, *All molecules*, so the first plot is drawn with no further action; choosing *All
+molecules* from *Add selection* while that untouched default is the only layer keeps it
+rather than adding a copy. Until a project records a curation rule (#1927) the default is the
+population every plot reads today, and the page names it in words: the accepted and
+undecided molecules, the rejected ones left out while *Exclude rejected* is on. Under the
+figure, the **population line** says for each layer how many molecules it holds, which rule
+made it, and how many of them the plot draws; when the plot draws fewer, it gives each count
+left out with its reason — a rejected decision, no fit in the model, a stale fit, no valid
+correction, or nothing this plot can use — so N never changes between plots unexplained.
+Each layer row's tooltip says the same.
 *Save composition…* writes the plot, its project, the layer list and the plot parameters to
 a file through the ``save-composition`` service command, and *Open composition…* reads one
 back through ``open-composition`` to the same layer list (#1438,
@@ -81,6 +94,13 @@ function or the renderer — and never a placeholder result. A refusal that come
 stale fits were counted keeps each row's badge (#1485): a series whose molecules are all
 stale still says why the overlay has no fresh window for it.
 
+**A finished curation** (#1927, ADR-0171). When **Finish curation** recorded that a movie's
+undecided molecules are left out or kept, each layer that holds some of them states the rule
+beside its name, for example "All molecules — accepted only; 25 undecided left out", and a
+layer is drawn without the undecided molecules a finish leaves out
+([`undecided_rule_series`][]). The layer list itself, and so a saved composition, keeps its
+molecules.
+
 **Dwell-time states** (#1976). The dwell-time survival plot reads one state of the model,
 and the page lists each state by its apparent E level, the mean the model fitted for it, as
 *"E ≈ 0.35 (state 1)"*, lowest level first; choosing one draws the same curve as that state's
@@ -98,8 +118,9 @@ canvas on the first draw, so importing this module costs neither. Constructing a
 from __future__ import annotations
 
 import html
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from pathlib import Path
+from types import MappingProxyType
 from typing import TYPE_CHECKING, Any
 
 from tether.services.base import ServiceError
@@ -119,28 +140,84 @@ from tether.services.plots import (
     PRESET_TITLES,
     PlotOutcome,
     PlotSeries,
+    PopulationRow,
     compose_plot,
     idealization_models,
     plot_spec,
+    population_rows,
     selection_presets,
     state_levels,
+    value_selections,
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping
+    from collections.abc import Callable, Iterable, Mapping, Sequence
     from os import PathLike
 
     from matplotlib.figure import Figure
     from pyqtgraph.Qt import QtWidgets
 
+    from tether.analysis.saved_selection import SavedSelection
+
 __all__ = [
+    "CATEGORY_TITLE",
+    "DECISION_TITLE",
     "GO_TO_CORRECTIONS_TEXT",
     "NO_SERIES_TEXT",
     "OPEN_COMPOSITION_TIP",
     "SAVE_COMPOSITION_TIP",
     "SAVE_COMPOSITION_TITLE",
+    "TAG_TITLE",
     "AnalysisSection",
+    "SeriesPopulation",
+    "undecided_rule_series",
 ]
+
+#: The *Add selection* submenu of one selection per curation decision (#1973).
+DECISION_TITLE = "By decision"
+
+#: The *Add selection* submenu of one selection per category (#1973).
+CATEGORY_TITLE = "By category"
+
+#: The *Add selection* submenu of one selection per tag (#1973).
+TAG_TITLE = "By tag"
+
+#: The *Add selection* submenu of each grouping of ``value_selections`` (#1973).
+_VALUE_TITLES: Mapping[str, str] = MappingProxyType(
+    {"decision": DECISION_TITLE, "category": CATEGORY_TITLE, "tag": TAG_TITLE}
+)
+
+#: The ``curation_label`` code of a rejected molecule (``CurationLabel.REJECT``, §7.5).
+_REJECTED = -1
+
+#: Why a plot left molecules out beyond the counts the page can name, by plot (#1973). Each
+#: is the population function's own rule for its ``n_molecules``; a plot not listed uses
+#: ``_NOTHING_TO_DRAW``.
+_SHORTFALL_REASONS: Mapping[str, str] = MappingProxyType(
+    {
+        "population_apparent_e_histogram": "have no frame with a finite E",
+        "population_apparent_e_histogram_ci": "have no frame with a finite E",
+        "population_model_gaussian_overlay": "have no frame with a finite E",
+        "population_time_signal_histogram2d": "have no finite frame",
+        "population_raw_fret_cloud": "have no finite sample",
+        "population_anticorrelation_events": "are shorter than the scan window",
+        "population_transition_sync_histogram2d": "have no transition of the chosen kind",
+        "population_transition_density": "have no transition",
+        "population_dwell_times": "have no dwell in the chosen state",
+        "population_transition_prob_histogram": "have no observed step out of the from-state",
+        "population_state_number": "occupy no state",
+    }
+)
+
+#: The reason of a shortfall a plot does not name more precisely (#1973).
+_NOTHING_TO_DRAW = "give this plot nothing to draw"
+
+#: The plots whose population function reads only the molecules the model was fitted on: a
+#: molecule with no fit in the model is left out of them (the model-Gaussian overlay's
+#: histogram reads every molecule, so it is not one).
+_FITTED_ONLY = frozenset(
+    spec.id for spec in PLOTS if spec.needs_model and spec.id != "population_model_gaussian_overlay"
+)
 
 #: Why *Remove* is off while a project is open: no series of the layer list is selected.
 NO_SERIES_TEXT = "Not available: no series is selected. Select a series in the layer list first."
@@ -215,6 +292,52 @@ def _n_molecules(result: Any) -> int | None:
     return None if n is None else int(n)
 
 
+def undecided_rule_series(
+    project: str | PathLike[str] | None,
+    series: Sequence[PlotSeries],
+    *,
+    include_rejected: bool = False,
+) -> tuple[list[PlotSeries], dict[str, str], dict[str, frozenset[str]]]:
+    """Return the series to draw under a finished curation, their rules and the left out.
+
+    The three parts are the series to draw, each one's rule in words, and the undecided
+    molecules a finish leaves out of each.
+
+    **Finish curation** (#1927, ADR-0171) records, for each movie, whether its undecided
+    molecules are left out of plots or kept. Like the **Exclude rejected** filter, the rule
+    applies when a layer is drawn: a series that holds undecided molecules a finish leaves
+    out is drawn without them, and its layer row states the rule, for example "accepted
+    only; 25 undecided left out". With no finish in force that leaves out or keeps an
+    undecided molecule, the series come back as they are and no row says anything. The
+    stored layers never change, so a saved composition keeps the molecules it names.
+    ``include_rejected`` is the opposite of **Exclude rejected**: the words then name the
+    rejected molecules the layer draws as well, for example "accepted and rejected".
+    """
+    from tether.services.curation_finish import layer_rules  # noqa: PLC0415
+
+    drawn = list(series)
+    if project is None or not drawn:
+        return drawn, {}, {}
+    # An unreadable record raises: the plot then says why it cannot be drawn, rather than
+    # drawing molecules a finish leaves out without a word.
+    rules = layer_rules(project, [entry.selection for entry in drawn])
+    if rules is None:
+        return drawn, {}, {}
+    words: dict[str, str] = {}
+    left_out: dict[str, frozenset[str]] = {}
+    for index, (entry, (keys, rule)) in enumerate(zip(drawn, rules, strict=True)):
+        if keys is not None:
+            # The selection was read to find its rule: a one-shot iterable of keys is spent,
+            # so every layer draws the keys read here (without those a finish leaves out).
+            drawn[index] = replace(entry, selection=keys)
+        if not (rule.left_out or rule.kept):
+            continue
+        words[entry.label] = rule.text(undecided_join=True, include_rejected=include_rejected)
+        if rule.left_out:
+            left_out[entry.label] = rule.left_out
+    return drawn, words, left_out
+
+
 def _count(n: int, word: str) -> str:
     """Return ``1 dwell``, ``6 dwells``: a count with its noun."""
     return f"{n} {word}" if n == 1 else f"{n} {word}s"
@@ -273,6 +396,142 @@ def _drawn_message(outcome: PlotOutcome) -> str:
     return f"{plot_spec(outcome.plot_id).title} — {'; '.join(parts)}"
 
 
+def _selected_keys(selection: Any, project: Path) -> set[str] | None:
+    """Return the keys a series selects in ``project``, or ``None`` for every molecule.
+
+    A saved selection names its frozen keys in its own project and none in another
+    (ADR-0124); a plain iterable of keys names those keys. Anything else is refused, and
+    the population line then says it could not be counted.
+    """
+    if selection is None:
+        return None
+    if hasattr(selection, "is_in") and hasattr(selection, "molecule_keys"):
+        return set(selection.molecule_keys) if selection.is_in(project) else set()
+    if isinstance(selection, str | bytes):
+        raise TypeError("a selection is not a bare string")
+    return {str(k) for k in selection}
+
+
+def _count_n(result: Any) -> int | None:
+    """Return the N of one series' result as a count, or ``None`` when it reports none."""
+    try:
+        return _n_molecules(result)
+    except (TypeError, ValueError):
+        return None
+
+
+_SHARED_KEY = "not offered (a molecule in it shares its key with one outside it)"
+
+
+def _value_names(rows: Iterable[PopulationRow]) -> dict[str, tuple[str, ...]]:
+    """Every decision, category and tag the rows carry, in the menu's order (#1973)."""
+    rows = tuple(rows)
+    decisions = tuple(
+        name
+        for code, name in ((1, "Accepted"), (0, "Undecided"), (-1, "Rejected"))
+        if any(r.decision == code for r in rows)
+    )
+    categories = tuple(dict.fromkeys(r.category for r in rows if r.category))
+    tags = tuple(dict.fromkeys(t for r in rows for t in r.tags))
+    return {"decision": decisions, "category": categories, "tag": tags}
+
+
+def _n_uncorrected(result: Any) -> int:
+    """Return how many molecules a series' result left out for want of a valid correction.
+
+    A result with an overlay is a tuple whose first item is the histogram, and a histogram
+    with a confidence band keeps the count on the histogram it wraps (#1973).
+    """
+    base = result[0] if isinstance(result, tuple) else result
+    if not hasattr(base, "n_uncorrected"):
+        base = getattr(base, "histogram", base)
+    return int(getattr(base, "n_uncorrected", 0) or 0)
+
+
+@dataclass(frozen=True)
+class SeriesPopulation:
+    """What one layer holds and what the plot drew of it, in counts (#1973).
+
+    ``selected`` is how many molecules the series selects in the project, of every
+    decision; ``rejected`` how many of them the plot leaves out because curation rejected
+    them (``0`` while rejected molecules are drawn, ``include_rejected``); ``n`` is the
+    layer's population, ``selected - rejected``. ``drawn`` is the N the plot reports for
+    the series, or ``None`` when no figure was drawn or the plot reports no N; ``left_out``
+    holds each further count the plot left out, with its reason, and sums to ``n - drawn``.
+    ``undecided_left_out`` counts the undecided molecules a finished curation leaves out of
+    the layer (#1927, ADR-0171); they are not part of ``n`` either.
+    """
+
+    label: str
+    selected: int
+    rejected: int
+    include_rejected: bool
+    drawn: int | None = None
+    left_out: tuple[tuple[int, str], ...] = ()
+    reports_n: bool = True
+    undecided_left_out: int = 0
+
+    @property
+    def n(self) -> int:
+        """The layer's population: the selected molecules the plots may read."""
+        return self.selected - self.rejected - self.undecided_left_out
+
+    def layer_text(self) -> str:
+        """Say what the layer holds and by which rule, in words."""
+        finished = (
+            f"; {self.undecided_left_out} undecided left out (curation finished)"
+            if self.undecided_left_out
+            else ""
+        )
+        if self.include_rejected:
+            return (
+                f"{self.label}: {self.n} molecule(s) of every decision "
+                f"(Exclude rejected is off in Curate and correct){finished}"
+            )
+        text = f"{self.label}: {self.n} molecule(s), accepted and undecided"
+        if self.rejected:
+            text += (
+                f"; {self.rejected} rejected left out "
+                "(Exclude rejected is on in Curate and correct)"
+            )
+        return text + finished
+
+    def plot_text(self) -> str | None:
+        """Say how many of the layer the plot drew and why the rest is left out, or ``None``."""
+        if self.drawn is None:
+            return None if self.reports_n else "the plot reports no N"
+        if self.drawn >= self.n:
+            return f"the plot draws all {self.drawn}"
+        reasons = "; ".join(f"{count} {reason}" for count, reason in self.left_out)
+        return f"the plot draws {self.drawn} of {self.n}: {reasons}"
+
+    def text(self) -> str:
+        """Return the population line of this layer: the layer, then what the plot drew."""
+        plot = self.plot_text()
+        return f"{self.layer_text()}." if plot is None else f"{self.layer_text()}; {plot}."
+
+
+def _shortfall(
+    spec_id: str, n: int, drawn: int, known: list[tuple[int, str]]
+) -> tuple[tuple[int, str], ...]:
+    """Return the counts left out between ``n`` and ``drawn``, each with its reason.
+
+    ``known`` are the counts the page can name itself (no fit, a stale fit, no valid
+    correction); the rest takes the plot's own rule. Counts that do not add up to the
+    shortfall are not shown as if they did: the whole shortfall then takes the plot's rule.
+    """
+    gap = n - drawn
+    if gap <= 0:
+        return ()
+    named = [(count, reason) for count, reason in known if count > 0]
+    rest = gap - sum(count for count, _ in named)
+    if rest < 0:
+        named, rest = [], gap
+    if rest:
+        named.append((rest, _SHORTFALL_REASONS.get(spec_id, _NOTHING_TO_DRAW)))
+    return tuple(named)
+
+
 class AnalysisSection:
     """The Analyze section's page: plot choice, layer list and one Matplotlib preview.
 
@@ -301,6 +560,9 @@ class AnalysisSection:
         self._guide_url = about.docs_page_url(APPARENT_E_GUIDE)
         self._project: Path | None = None
         self._series: list[PlotSeries] = []
+        # The words of each layer's undecided rule at the last draw (#1927).
+        self._rule_words: dict[str, str] = {}
+        self._rule_left_out: dict[str, frozenset[str]] = {}
         self._outcome: PlotOutcome = PlotOutcome(PLOTS[0].id, missing="")
         self._canvas: Any | None = None
         self._closed = False
@@ -317,6 +579,10 @@ class AnalysisSection:
         self._efficiency_gate: Any | None = None
         # The Curate section's Exclude rejected toggle turned off (#643): draw rejected too.
         self._include_rejected = False
+        # The default layer a project opened with (#1973) is the only layer and untouched.
+        self._default_layer = False
+        # What each layer holds and what the plot drew of it, after the last draw (#1973).
+        self._populations: tuple[SeriesPopulation, ...] = ()
         # The E levels of the chosen model's states (#1976), with the file stamp they were
         # read at, so a refit under the same name is read again.
         self._levels_key: tuple[Any, ...] | None = None
@@ -467,6 +733,12 @@ class AnalysisSection:
         self._canvas_layout.setContentsMargins(0, 0, 0, 0)
         self._preview.addWidget(self._canvas_host)
         figure_column.addWidget(self._preview, 1)
+        # The population line (#1973): what each layer holds and what the plot drew of it.
+        self._population = QtWidgets.QLabel()
+        self._population.setObjectName("analysis-population")
+        self._population.setWordWrap(True)
+        self._population.setVisible(False)
+        figure_column.addWidget(self._population)
         row.addWidget(figure_side, 1)
 
         self._plot_combo.currentIndexChanged.connect(self._on_plot_changed)
@@ -674,6 +946,16 @@ class AnalysisSection:
         """The text that shows in place of a figure, or ``None`` while a figure shows."""
         return None if self._outcome.drawn else self._empty.text()
 
+    @property
+    def populations(self) -> tuple[SeriesPopulation, ...]:
+        """What each layer holds and what the last draw drew of it, in layer order (#1973)."""
+        return self._populations
+
+    @property
+    def population_text(self) -> str | None:
+        """The population line under the figure, or ``None`` while it does not show (#1973)."""
+        return self._population.text() or None
+
     # --- the project, the plot and the layer list ----------------------------
 
     def gate_buttons(self, require: Callable[..., Any]) -> None:
@@ -792,18 +1074,34 @@ class AnalysisSection:
         return None if 0 <= self._layers.currentRow() < len(self._series) else NO_SERIES_TEXT
 
     def set_project(self, project: str | PathLike[str] | None) -> None:
-        """Read plots from ``project`` (``None``: no project) and empty the layer list.
+        """Read plots from ``project`` (``None``: no project) and start its layer list.
 
         The series of another project are taken out: a saved selection names no molecule
-        outside its own project (ADR-0124), so keeping them would draw empty series.
+        outside its own project (ADR-0124), so keeping them would draw empty series. A
+        project with molecules then holds one default layer, *All molecules*, and the
+        current plot is drawn over it with no further action (#1973). The draw puts no
+        summary in the status bar: opening a project keeps its own message there.
         """
         self._project = None if project is None else Path(project)
         self._pinned_model = None
         self._series.clear()
         self._layers.clear()
+        self._default_layer = False
+        if self._project is not None and self._has_molecules():
+            self._series.append(PlotSeries(ALL_MOLECULES, None))
+            self._layers.addItem(ALL_MOLECULES)
+            self._layers.setCurrentRow(0)
+            self._default_layer = True
         self._reload_models(reset_states=True)
         self._rebuild_add_menu()
-        self.refresh()
+        self.refresh(announce=False)
+
+    def _has_molecules(self) -> bool:
+        """Whether the open project has at least one molecule (an unreadable one has none)."""
+        try:
+            return bool(population_rows(self._project)) if self._project is not None else False
+        except Exception:  # noqa: BLE001 - an unreadable project gets no default layer
+            return False
 
     def set_plot(self, plot_id: str) -> None:
         """Choose the plot ``plot_id``; raise `KeyError` for a name not in the registry."""
@@ -811,7 +1109,12 @@ class AnalysisSection:
         self._plot_combo.setCurrentIndex(self._plot_combo.findData(plot_id))
 
     def set_model(self, model_name: str) -> None:
-        """Choose the idealization model ``model_name``; raise `KeyError` if it is not one."""
+        """Choose the idealization model ``model_name``; raise `KeyError` if it is not one.
+
+        The model choices are read from the project again first, so a model a fit wrote
+        since the last draw can be chosen (#1971).
+        """
+        self._reload_models(reset_states=False)
         index = self._model_combo.findText(model_name)
         if index < 0:
             raise KeyError(f"the project has no idealization model {model_name!r}")
@@ -822,8 +1125,16 @@ class AnalysisSection:
         """Add ``series`` at the end of the layer list, draw again, and return it.
 
         A label that another series already has gets `` (2)``, `` (3)``… so every series
-        keeps a distinct name on the figure and in the export.
+        keeps a distinct name on the figure and in the export. *All molecules* added while
+        the project's untouched default layer is the only layer is that layer: it is
+        selected and drawn again, and returned, rather than added a second time (#1973).
         """
+        if self._default_layer and series == self._series[0]:
+            self._default_layer = False
+            self._layers.setCurrentRow(0)
+            self.refresh()
+            return self._series[0]
+        self._default_layer = False
         label = _unique(series.label, {s.label for s in self._series})
         added = replace(series, label=label)
         self._series.append(added)
@@ -834,6 +1145,7 @@ class AnalysisSection:
 
     def remove_series(self, index: int) -> PlotSeries:
         """Take the series at ``index`` out of the layer list, draw again, and return it."""
+        self._default_layer = False
         removed = self._series.pop(index)
         self._layers.takeItem(index)
         self.refresh()
@@ -846,6 +1158,7 @@ class AnalysisSection:
         is a choice of that one series, which an export's provenance records.
         """
         changed = replace(self._series[index], include_stale=bool(include))
+        self._default_layer = False
         self._series[index] = changed
         self.refresh()
         return changed
@@ -970,6 +1283,7 @@ class AnalysisSection:
             for widget, was in zip(blocked, previous, strict=True):
                 widget.blockSignals(was)
         self._series = list(result.found)
+        self._default_layer = False
         self._layers.clear()
         self._layers.addItems([s.label for s in self._series])
         # Only a plot that can pool either efficiency keeps the choice; any other leaves it.
@@ -1021,11 +1335,15 @@ class AnalysisSection:
         self._reload_models(reset_states=False)
         spec = plot_spec(self.plot_id)
         states = {name: box.value() for name, box in self._state_boxes.items()}
+        self._rule_words, self._rule_left_out = {}, {}
         try:
+            series, self._rule_words, self._rule_left_out = undecided_rule_series(
+                self._project, self._series, include_rejected=self._include_rejected
+            )
             outcome = compose_plot(
                 self._project,
                 spec.id,
-                self._series,
+                series,
                 model_name=self.model_name,
                 states=states,
                 frame_times=self._read_frame_times() if spec.time_keyword else None,
@@ -1070,6 +1388,7 @@ class AnalysisSection:
         self._apparent_warning.setVisible(self._shows_apparent_e())
         self._stale_warning.setText("\n".join(outcome.warnings))
         self._stale_warning.setVisible(bool(outcome.warnings))
+        self._sync_populations(outcome)
         counts = _dwell_counts(outcome)
         self._dwell_counts.setText(counts or "")
         self._dwell_counts.setVisible(counts is not None)
@@ -1078,6 +1397,75 @@ class AnalysisSection:
         self._sync_buttons()
         if announce and self._status is not None and outcome.drawn:
             self._status(_drawn_message(outcome))
+
+    # --- the population line (#1973) -----------------------------------------
+
+    def _sync_populations(self, outcome: PlotOutcome) -> None:
+        """Count what each layer holds and what ``outcome`` drew of it, and say it."""
+        self._populations = ()
+        text = ""
+        if self._project is not None and self._series:
+            try:
+                self._populations = self._count_populations(outcome)
+                text = "\n".join(p.text() for p in self._populations)
+            except Exception as exc:  # noqa: BLE001 - the line never stops the page
+                text = f"The population could not be counted: {exc}"
+        self._population.setText(text)
+        self._population.setVisible(bool(text))
+
+    def _count_populations(self, outcome: PlotOutcome) -> tuple[SeriesPopulation, ...]:
+        """Return one [`SeriesPopulation`][] per layer, in layer order, for ``outcome``."""
+        assert self._project is not None
+        spec = plot_spec(outcome.plot_id)
+        fitted = outcome.drawn and spec.id in _FITTED_ONLY and self.model_name is not None
+        rows = population_rows(self._project, self.model_name if fitted else None)
+        drawn_n = dict(outcome.results)
+        stale = {entry.label: entry.excluded for entry in outcome.staleness}
+        out: list[SeriesPopulation] = []
+        for series in self._series:
+            wanted = _selected_keys(series.selection, self._project)
+            chosen = [r for r in rows if wanted is None or r.molecule_key in wanted]
+            # The undecided molecules a finished curation leaves out of the layer (#1927).
+            finished = self._rule_left_out.get(series.label, frozenset())
+            rejected = 0 if self._include_rejected else sum(r.decision == _REJECTED for r in chosen)
+            population = SeriesPopulation(
+                series.label,
+                len(chosen),
+                rejected,
+                self._include_rejected,
+                undecided_left_out=sum(
+                    r.molecule_key in finished and r.decision == 0 for r in chosen
+                ),
+            )
+            if outcome.drawn and series.label in drawn_n:
+                result = drawn_n[series.label]
+                drawn = _count_n(result)
+                if drawn is None:
+                    population = replace(population, reports_n=False)
+                else:
+                    known: list[tuple[int, str]] = []
+                    if fitted:
+                        kept = [
+                            r
+                            for r in chosen
+                            if (self._include_rejected or r.decision != _REJECTED)
+                            and r.molecule_key not in finished
+                        ]
+                        known.append(
+                            (
+                                sum(not r.fitted for r in kept),
+                                f"have no fit in the model {self.model_name!r}",
+                            )
+                        )
+                    known.append((stale.get(series.label, 0), "have a stale fit (left out)"))
+                    known.append((_n_uncorrected(result), "have no valid correction"))
+                    population = replace(
+                        population,
+                        drawn=drawn,
+                        left_out=_shortfall(spec.id, population.n, drawn, known),
+                    )
+            out.append(population)
+        return tuple(out)
 
     # --- the apparent-E warning (#933) ----------------------------------------
 
@@ -1205,14 +1593,20 @@ class AnalysisSection:
         self._stale_box.blockSignals(blocker)
 
     def _sync_layer_texts(self) -> None:
-        """Write each layer row: the series' name, then its stale badge when it has one."""
+        """Write each layer row: the name, the rule of a finished curation, the stale badge.
+
+        The row's tooltip is the layer's population line (#1973).
+        """
         badges = {entry.label: entry.badge() for entry in self._outcome.staleness}
+        lines = {p.label: p.text() for p in self._populations}
         for row, series in enumerate(self._series):
             item = self._layers.item(row)
             if item is None:
                 continue
-            badge = badges.get(series.label)
-            item.setText(series.label if badge is None else f"{series.label} — {badge}")
+            # The rule of a finished curation, then the stale badge (#1927, #375).
+            extras = [self._rule_words.get(series.label), badges.get(series.label)]
+            item.setText(" — ".join([series.label, *(e for e in extras if e is not None)]))
+            item.setToolTip(lines.get(series.label, ""))
 
     def _on_stale_clicked(self, checked: bool) -> None:
         row = self._layers.currentRow()
@@ -1279,15 +1673,41 @@ class AnalysisSection:
             menu.addAction(f"Presets unavailable: {exc}").setEnabled(False)
             return
         for by, title in PRESET_TITLES.items():
-            sub = menu.addMenu(title)
-            groups = presets.get(by, ())
-            if not groups:
-                sub.addAction("(none)").setEnabled(False)
-            for selection in groups:
-                action = sub.addAction(f"{selection.name} ({selection.n_molecules})")
-                action.triggered.connect(
-                    lambda _checked=False, s=selection: self.add_series(PlotSeries(s.name, s))
-                )
+            self._add_group(menu.addMenu(title), presets.get(by, ()))
+        try:
+            groups = value_selections(self._project)
+            names = _value_names(population_rows(self._project))
+        except Exception as exc:  # noqa: BLE001 - optional like the presets; say why
+            menu.addAction(f"Decisions, categories and tags unavailable: {exc}").setEnabled(False)
+            return
+        for by, title in _VALUE_TITLES.items():
+            self._add_group(menu.addMenu(title), groups.get(by, ()), names[by])
+
+    def _add_group(
+        self,
+        sub: Any,
+        selections: tuple[SavedSelection, ...],
+        names: tuple[str, ...] | None = None,
+    ) -> None:
+        """Fill one *Add selection* submenu: one action per selection, named with its N.
+
+        ``names`` lists every value of the grouping; one with no selection is shown
+        disabled, with the reason the service left it out (a shared ``molecule_key``).
+        """
+        offered = {s.name: s for s in selections}
+        if names is None:
+            names = tuple(offered)
+        if not names:
+            sub.addAction("(none)").setEnabled(False)
+        for name in names:
+            selection = offered.get(name)
+            if selection is None:
+                sub.addAction(f"{name}: {_SHARED_KEY}").setEnabled(False)
+                continue
+            action = sub.addAction(f"{selection.name} ({selection.n_molecules})")
+            action.triggered.connect(
+                lambda _checked=False, s=selection: self.add_series(PlotSeries(s.name, s))
+            )
 
     # --- lifecycle -----------------------------------------------------------
 
