@@ -1512,7 +1512,8 @@ def _persist(
         map_path=map_path,
     )
     write_calibration(project_path, extracted.reg_map, calibration_id=calibration_id)
-    parsed = _named_condition(parse_filename(movie_path.name), condition)
+    from_file = parse_filename(movie_path.name)
+    parsed = _named_condition(from_file, condition)
     molecule_ids = write_extraction(
         project_path,
         movie=movie,
@@ -1529,6 +1530,7 @@ def _persist(
         from tether.project.conditions import register_condition  # noqa: PLC0415
 
         register_condition(project_path, parsed.key)
+        _keep_provisional_condition(project_path, molecule_ids, from_file.condition_id)
     _record_generation_inputs(
         project_path,
         active_generation(project_path, movie_id).generation_id,
@@ -1557,6 +1559,36 @@ def _persist(
             },
         )
     return movie_id, calibration_id, molecule_ids
+
+
+def _keep_provisional_condition(
+    project_path: Path, molecule_ids: list[str], provisional: str
+) -> None:
+    """Put the file name's condition back in the new rows' ``condition_id_provisional``.
+
+    #1951. ``write_extraction`` writes one condition into both columns. A named condition
+    is the active ``condition_id`` only: the provisional value keeps what the file name
+    gave, for provenance across any re-key (PRD §5.1). The rows are the last
+    ``len(molecule_ids)`` of ``/molecules``, which that write appended.
+    """
+    import h5py  # noqa: PLC0415
+
+    from tether.io.schema import TABLE  # noqa: PLC0415
+
+    n = len(molecule_ids)
+    if not n:
+        return
+    with h5py.File(project_path, "r+") as f:
+        table = f["molecules"][TABLE]
+        start = table.shape[0] - n
+        rows = table[start:]
+        if [_decode(m) for m in rows["molecule_id"]] != list(molecule_ids):
+            raise ExtractionError(
+                "the molecules just written are not the last rows of /molecules; "
+                "their provisional condition was not set"
+            )
+        rows["condition_id_provisional"] = provisional
+        table[start:] = rows
 
 
 def _named_condition(parsed: ParsedFilename, condition: str | None) -> ParsedFilename:

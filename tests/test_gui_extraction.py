@@ -330,6 +330,28 @@ def test_a_named_condition_has_its_row_and_is_not_dangling(tmp_path) -> None:
     assert (summary.condition_id, summary.condition_name) == (condition_id, "WT")
 
 
+def test_a_named_condition_keeps_the_file_names_as_the_provisional_one(tmp_path) -> None:
+    # PRD §5.1: condition_id_provisional keeps what the file name gave, for provenance;
+    # only the active condition_id takes the name (#1951).
+    import h5py
+
+    from tether.io.filename import parse_filename
+    from tether.project.extract import _decode
+    from tether.services import ExtractRequest
+    from tether.services import run as run_service
+
+    movie = _write_movie(tmp_path / "movie.tif")
+    output = tmp_path / "named.tether"
+    run_service(ExtractRequest(movie=str(movie), output=str(output), condition="WT"))
+    with h5py.File(output, "r") as f:
+        rows = f["molecules/table"][:]
+    active = {_decode(c) for c in rows["condition_id"]}
+    provisional = {_decode(c) for c in rows["condition_id_provisional"]}
+    from_file = parse_filename(movie.name).condition_id
+    assert provisional == {from_file}
+    assert active != provisional
+
+
 def test_without_a_name_the_condition_is_the_file_names(tmp_path) -> None:
     from tether.io.filename import parse_filename
     from tether.services import ExtractRequest
