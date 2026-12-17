@@ -61,6 +61,8 @@ It needs no write access to `bioedca/tether`.
 
 ::: tether.gui.indicators
 
+::: tether.gui.jobs_panel
+
 ::: tether.gui.keymap_editor
 
 ::: tether.gui.macos_app
