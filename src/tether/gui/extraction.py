@@ -826,7 +826,8 @@ class ExtractionSection:
         given = self.given_frame_time()
         self._frame_time_movie = movie
         self._frame_time_typed_by_user = False
-        field.setText("" if given is None else f"{given:g}")
+        # repr, not :g: the field is read back into the request, so it keeps every digit.
+        field.setText("" if given is None else repr(given))
         self._frame_time_origin.setText(
             _FRAME_TIME_NOT_GIVEN if given is None else _FRAME_TIME_FROM_DOCK
         )

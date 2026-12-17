@@ -1251,6 +1251,20 @@ def test_a_frame_time_typed_in_the_import_dock_fills_the_field(page, qtbot, tmp_
 
 @pytest.mark.gui
 @needs_qt
+def test_a_frame_time_from_the_import_dock_is_stored_with_every_digit(
+    page, qtbot, tmp_path
+) -> None:
+    page.set_movie(_write_movie(tmp_path / "movie.tif"), frame_time=0.0123456789)
+    _wait_summary(qtbot, page)
+    output = tmp_path / "digits.tether"
+    assert page.extract(output) is True
+    _wait(qtbot, page)
+    *_, record = _stored(output)
+    assert (record.frame_time, record.frame_time_origin) == (0.0123456789, "user")
+
+
+@pytest.mark.gui
+@needs_qt
 def test_a_frame_time_typed_for_one_movie_is_not_stored_for_the_next(page, qtbot, tmp_path) -> None:
     # Movie B is chosen and extracted before its summary is read: the 0.05 s still in the
     # field was typed for movie A and must not be recorded as B's frame time.
