@@ -34,6 +34,7 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -116,7 +117,11 @@ def test_a_fresh_fit_with_the_authors_priors_reproduces_their_model(fresh_fit, c
     assert fresh_fit.nstates == authors.nstates == 2
     metrics = compare_models(authors, fresh_fit)
     with capsys.disabled():
-        print(f"\n[rf2-arfa] fresh fit vs authors: {json.dumps(metrics.as_dict())}", flush=True)
+        print(
+            f"\n[rf2-arfa] fresh fit vs authors: {json.dumps(metrics.as_dict())}",
+            file=sys.stderr,
+            flush=True,
+        )
     frozen = load_frozen_tolerance(FROZEN)
     ok, failures = within_tolerance(metrics, frozen)
     assert not ok

@@ -17,6 +17,9 @@ shortcut can start the console-less ``tether-gui.exe`` directly (ADR-0076). The
 variable is changed for this process and the processes it starts; the user's
 persistent ``PATH`` is never edited (ADR-0051).
 
+[`env_interpreter`][] names the Python of an environment folder, so that **Locate…** in the
+**Idealize project** dialog (#1971) can take the sidecar's folder as well as its interpreter.
+
 This module imports nothing beyond the standard library, so calling it costs nothing
 and loads no DLL.
 """
@@ -29,7 +32,13 @@ import sys
 from collections.abc import MutableMapping, Sequence
 from pathlib import Path
 
-__all__ = ["ACTIVATION_SUBDIRS", "env_folders", "path_with_folders_first", "put_env_folders_first"]
+__all__ = [
+    "ACTIVATION_SUBDIRS",
+    "env_folders",
+    "env_interpreter",
+    "path_with_folders_first",
+    "put_env_folders_first",
+]
 
 #: The folders ``conda activate`` puts at the front of ``PATH`` on Windows, in its order,
 #: relative to the env prefix. ``()`` is the prefix itself. ``post_install.bat`` writes the
@@ -57,6 +66,19 @@ def env_folders(prefix: str | os.PathLike[str]) -> list[str]:
         if folder.is_dir():
             folders.append(str(folder))
     return folders
+
+
+def env_interpreter(prefix: str | os.PathLike[str], platform: str | None = None) -> Path:
+    """Return where the Python of the environment at ``prefix`` is, whether or not it exists.
+
+    A conda environment keeps it at ``python.exe`` in its folder on Windows and at
+    ``bin/python`` elsewhere, the layout the installer gives ``envs/sidecar`` (ADR-0049).
+    ``platform`` defaults to `sys.platform`; tests pass their own.
+    """
+    root = Path(prefix)
+    if (sys.platform if platform is None else platform) == "win32":
+        return root / "python.exe"
+    return root / "bin" / "python"
 
 
 def _key(entry: str) -> str:

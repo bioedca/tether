@@ -114,6 +114,7 @@ class CurationAction(StrEnum):
     PHOTOBLEACH = "photobleach"  # inherited: P
     GRID = "grid"  # inherited: G
     RESET_VIEW = "reset_view"  # Tether-only: Home — the whole trace in both time plots (#1957)
+    TOGGLE_IDEALIZED = "toggle_idealized"  # Tether-only: S — show/hide the idealized path (#1972)
     RESERVED = "reserved"  # C / V — tMAVEN split/collect, inert no-ops in v1
 
 
@@ -186,6 +187,7 @@ _ACTION_TEXT: dict[CurationAction, str] = {
     CurationAction.PHOTOBLEACH: "Detect photobleach",
     CurationAction.GRID: "Toggle grid",
     CurationAction.RESET_VIEW: "Reset trace view",
+    CurationAction.TOGGLE_IDEALIZED: "Show or hide the idealized path",
     CurationAction.RESERVED: "Reserved (no-op)",
 }
 
@@ -224,6 +226,7 @@ class CurationHandlers:
     find_similar: Callable[[], Any] | None = None
     next_recommended: Callable[[], Any] | None = None
     reset_view: Callable[[], Any] | None = None
+    toggle_idealized: Callable[[], Any] | None = None
 
 
 class CurationController:
@@ -298,6 +301,8 @@ class CurationController:
             _call(h.grid)
         elif a is CurationAction.RESET_VIEW:
             _call(h.reset_view)
+        elif a is CurationAction.TOGGLE_IDEALIZED:
+            _call(h.toggle_idealized)
         # RESERVED (C / V): recorded above, intentionally inert (PRD §7.3).
 
 
@@ -443,8 +448,8 @@ class Keymap:
         nudge the analysis-window start, ``[``/``]`` the end; ``R`` resets the
         window, ``P`` detects photobleach, ``G`` toggles the grid. The Tether-only
         ``Space``/``Backspace``/``Delete``/``Enter``/``I``, ``Home`` (reset the
-        trace view, #1957) and the reserved ``C``/``V`` no-ops complete the map. All
-        defaults are bare (no modifier).
+        trace view, #1957), ``S`` (show or hide the idealized path, #1972) and the
+        reserved ``C``/``V`` no-ops complete the map. All defaults are bare (no modifier).
         """
         from pyqtgraph.Qt import QtCore
 
@@ -495,6 +500,8 @@ class Keymap:
         bind(k.Key_G, Command(CurationAction.GRID))
         # The way back from a zoom or a pan of the trace plots (#1957; no tMAVEN key).
         bind(k.Key_Home, Command(CurationAction.RESET_VIEW))
+        # Show or hide the idealized path and its state markers (#1972; no tMAVEN key).
+        bind(k.Key_S, Command(CurationAction.TOGGLE_IDEALIZED))
 
         # Reserved no-ops (tMAVEN split/collect have no Tether analog in v1).
         bind(k.Key_C, Command(CurationAction.RESERVED))
@@ -654,6 +661,7 @@ _ACTION_ORDER: dict[CurationAction, int] = {
             CurationAction.PHOTOBLEACH,
             CurationAction.GRID,
             CurationAction.RESET_VIEW,
+            CurationAction.TOGGLE_IDEALIZED,
             CurationAction.RESERVED,
         )
     )

@@ -36,7 +36,7 @@ the `Fence` section as one glob per bullet, in backticks.
 
 ### Runs beside
 
-<The sprint id of the other lane in this wave, or solo.>
+<The sprint ids of the other lanes in this wave, or solo.>
 
 ### Exit criteria
 

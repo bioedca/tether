@@ -24,6 +24,7 @@ The conditions are fitted in parallel, one sidecar process each, because the 11 
 from __future__ import annotations
 
 import os
+import sys
 from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
@@ -125,4 +126,4 @@ def test_ebfret_path_reports_its_difference_from_stored_ebfret_sessions(tmp_path
     # Report only: the tables go to the job log, past pytest's capture of a passing test.
     with capsys.disabled():
         for key, session in sessions.items():
-            print(_table(key, session, fits[key]), flush=True)
+            print(_table(key, session, fits[key]), file=sys.stderr, flush=True)
