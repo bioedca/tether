@@ -31,6 +31,7 @@ The command line has these subcommands:
 | [`tether return-leg`](#tether-return-leg) | Reads what the SMD file that tMAVEN saved changes, and writes the changes that you name. |
 | [`tether deeplasi-import`](#tether-deeplasi-import) | Makes a project from a folder of Deep-LASI files, without re-extraction. |
 | [`tether label reject`](#tether-label-reject) | Rejects a molecule with a reason, or gives its reject another reason. |
+| [`tether mark-photobleach`](#tether-mark-photobleach) | Ends the analysis window of each molecule at its photobleach, as the **P** key does. |
 | [`tether finish-curation`](#tether-finish-curation) | Records that the curation of a movie is finished, and what happens to its undecided molecules. |
 | [`tether reopen-curation`](#tether-reopen-curation) | Returns a movie whose curation is finished to curation. |
 | [`tether info`](#tether-info) | Reads projects and prints a summary. It changes nothing. |
@@ -156,7 +157,8 @@ tether extract [-h] -o OUTPUT [--overwrite] [--donor-side {left,right}]
                [--map PATH] [--optics TEXT] [--confirm-optics]
                [--tdat PATH] [--profile PATH] [--frame-steps STEPS]
                [--map-frame-steps STEPS] [--donor-recipe RECIPE]
-               [--acceptor-recipe RECIPE]
+               [--acceptor-recipe RECIPE] [--condition NAME]
+               [--frame-time SECONDS]
                movie
 ```
 
@@ -197,6 +199,8 @@ tether extract [-h] -o OUTPUT [--overwrite] [--donor-side {left,right}]
 | `--map-frame-steps STEPS` | none | With `--tmap`: the default frame steps of the `.tmap`, which holds none of its own (note 8). |
 | `--donor-recipe RECIPE` | none | Turn, flip, move or crop the donor channel after the split, such as `flip h`. Beside `--tmap` or `--map` it may only turn and flip the channel (note 12). |
 | `--acceptor-recipe RECIPE` | none | The same for the acceptor channel (note 12). |
+| `--condition NAME` | the file name's condition | The name of the movie's condition. Tether writes the condition's row, so the condition is not left without a row (note 13). |
+| `--frame-time SECONDS` | none | The seconds per frame of a movie whose file records no frame time. Tether records it as *from you, not verified*. A frame time that the file records is kept (note 13). |
 
 **Notes**
 
@@ -230,6 +234,12 @@ tether extract [-h] -o OUTPUT [--overwrite] [--donor-side {left,right}]
 12. See [Channel recipes: turn one channel after the split](#channel-recipes-turn-one-channel-after-the-split).
     Like the frame steps, the recipes are not fields of an extraction profile, so you can give
     them beside `--profile`.
+13. The name replaces the construct/variant of the condition that the file name gives. The other
+    fields of that condition stay as the file name gives them. Without a frame time, the time
+    axis is in frames and rates in s⁻¹ are not available. You can give the frame time later
+    with [`tether metadata`](#tether-metadata) `--frame-time`. Only `--confirm-frame-time`
+    verifies it. The fields `condition` and `frame_time` of an `extract` step in a
+    [recipe](#tether-run) do the same.
 
 ### Get `--donor-side` right, and read the donor-side check
 
@@ -673,6 +683,14 @@ Extracted 412 molecule(s) -> movie.tether
 The second line names the [colocalization rule](#choose-the-colocalization-rule) and what the
 other rule would keep. The third line is the
 [donor-side check](#get-donor-side-right-and-read-the-donor-side-check).
+
+With `--condition` or `--frame-time`, a line after the first names the condition and the frame
+time with its origin. Without a frame time, it says what is not available (note 13):
+
+```console
+Extracted 412 molecule(s) -> movie.tether
+  condition WT (cond-3f9a1c0b7e21); frame time 0.05 s, from you, not verified
+```
 
 When the RMS residual of the registration is over `--rms-gate`, the extraction still succeeds
 and exits 0. A warning goes to stderr. Tether tags the affected molecules
@@ -2598,6 +2616,47 @@ exp.tether: rejected 9f3c2a71 with the reason artifact (drift at 40 s)
 On a molecule that is rejected already with another reason, the line reads
 `exp.tether: the reject of 9f3c2a71 now has the reason artifact (drift at 40 s)` instead.
 
+## `tether mark-photobleach`
+
+End the analysis window of each molecule at its photobleach, as the **P** key of the trace panel
+does for one molecule. **Curation → Mark photobleach for all molecules** in the application runs
+the same command on the molecules of one movie.
+
+```text
+tether mark-photobleach [-h] [--movie ID] [--by NAME] project
+```
+
+| Argument | Default | Meaning |
+|---|---|---|
+| `project` | required | The `.tether` project of the molecules. |
+| `--movie ID` | every molecule | Mark only the molecules of this `movie_id`. |
+| `--by NAME` | your login name | The name of the curator that the window edits are written for. |
+
+For each molecule, Tether finds the first frame where the summed donor and acceptor intensity
+bleaches. It uses the detector of the **P** key and ends the window there. The window start does
+not move. No new detection rule or threshold is used, and no stored E value changes.
+
+- A molecule whose window is narrower than its trace already is skipped. A curator or an earlier
+  pass set that window.
+- A molecule with no bleach step after the window start keeps its window.
+
+Each window edit is one row of the molecule edit log, as an edit with **P** is. Tether finds the
+bleach of every molecule before the first write, so a detection that fails writes nothing.
+
+**Exit codes:**
+
+- `0`: Tether wrote the windows, or there was no window to change.
+- `1`: a write failed, for example because the project is locked.
+- `2`: Tether refused the command before any write. It refuses a project that cannot be opened,
+  a movie with no molecule, a blank `--by` and a project with no background-subtracted traces.
+
+### Example — mark one movie
+
+```console
+$ tether mark-photobleach exp.tether --movie movie-0001
+exp.tether: 52 windows set, 3 skipped (window already set), 10 with no photobleach found
+```
+
 ## `tether finish-curation`
 
 Record that the curation of one movie is finished for now, as **Finish curation** does in the
@@ -3960,6 +4019,7 @@ The table comes from the registry in `tether.services.registry`. A test fails if
 | `tether return-leg` | `tether.services.handoff.ReturnLegRequest` (version 1) | `tether.services.handoff.ReturnLegResult` | read what a tMAVEN return leg changes, and write the changes a person names |
 | `tether deeplasi-import` | `tether.services.deeplasi.DeepLasiImportRequest` (version 1) | `tether.services.deeplasi.DeepLasiImportResult` | import the Deep-LASI acquisitions of a folder into a .tether project |
 | `tether label reject` | `tether.services.curation.LabelRejectRequest` (version 1) | `tether.services.curation.LabelRejectResult` | reject a molecule of a .tether project with a reason, or give its reject another |
+| `tether mark-photobleach` | `tether.services.bleach_windows.MarkPhotobleachRequest` (version 1) | `tether.services.bleach_windows.MarkPhotobleachResult` | end each molecule's analysis window at its photobleach, as the P key does |
 | `tether finish-curation` | `tether.services.curation_finish.FinishCurationRequest` (version 1) | `tether.services.curation_finish.FinishCurationResult` | record that the curation of a movie is finished, and its undecided rule |
 | `tether reopen-curation` | `tether.services.curation_finish.ReopenCurationRequest` (version 1) | `tether.services.curation_finish.FinishCurationResult` | return a movie whose curation is finished to curation |
 | `tether package create` | `tether.services.package.PackageCreateRequest` (version 1) | `tether.services.package.PackageCreateResult` | write the deposit package of one or more .tether projects into a new folder |
@@ -3981,8 +4041,8 @@ A break between two parts of JSON does not change it:
 "channel_layout":null,
 "channel_layout_acceptor_rect":null,"channel_layout_donor":null,
 "channel_layout_donor_rect":null,"coloc_distance":3.0,"colocalization":"partner-in-both",
-"confirm_optics":false,"count_only":false,"detection_block":50,"detection_mode":null,"detection_threshold":null,
-"disk_radius":3.0,"donor_recipe":null,"donor_side":"left","frame_steps":null,"map_frame_steps":null,
+"condition":null,"confirm_optics":false,"count_only":false,"detection_block":50,"detection_mode":null,"detection_threshold":null,
+"disk_radius":3.0,"donor_recipe":null,"donor_side":"left","frame_steps":null,"frame_time":null,"map_frame_steps":null,
 "map_optics":null,"map_path":null,
 "min_separation":null,"movie":"movie.tif","output":"movie.tether","overwrite":false,
 "pair_tol":2.0,"prealign":"translation","prealign_high_sigma":20.0,

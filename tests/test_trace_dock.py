@@ -1350,6 +1350,44 @@ def test_pixel_aligned_plots_with_unequal_ranges_label_both_time_axes(qtbot) -> 
         assert dock.intensity_plot.getAxis("bottom").style["showValues"] == unequal
 
 
+@pytest.mark.gui
+@_needs_qt
+def test_e_after_the_window_is_muted_and_does_not_set_the_y_range(qtbot) -> None:
+    """#1959: after a bleach, E is drawn faint and only the window's E sets the auto range."""
+    from tether.gui.trace_dock import TraceDock
+
+    # Ten frames of E about 0.5, then ten bleached frames whose E is a wild ratio of noise.
+    donor = np.concatenate([np.full(10, 500.0), [3.0, -2.0, 1.0, -4.0, 2.0] * 2])
+    acceptor = np.concatenate([np.full(10, 500.0), [-2.9, 2.2, -0.8, 4.1, -1.9] * 2])
+    trace = TraceView(donor=donor, acceptor=acceptor, frame_time=0.1, analysis_window=(0, 10))
+    assert np.nanmax(np.abs(trace.apparent_e[10:])) > 5  # the spikes this is about
+    with TraceDock() as dock:
+        qtbot.addWidget(dock.widget)
+        dock.set_trace(trace)
+        # The whole E stays on the faint layer; the full-contrast layer stops at the window.
+        np.testing.assert_allclose(dock.fret_curve.getData()[1], trace.apparent_e)
+        assert dock.fret_curve.opacity() < 0.5
+        assert dock.fret_window_curve.opacity() == 1.0
+        _, inside = dock.fret_window_curve.getData()
+        np.testing.assert_allclose(inside[:10], trace.apparent_e[:10])
+        assert np.isnan(inside[10:]).all()
+        assert dock.fret_window_curve.opts["connect"] == "finite"
+        # The default view is still 0-1, and an auto range reads only the window's E.
+        assert tuple(dock.fret_plot.viewRange()[1]) == pytest.approx((0.0, 1.0))
+        view = dock.fret_plot.getViewBox()
+        assert dock.fret_curve not in view.addedItems
+        view.autoRange(padding=0)
+        low, high = view.viewRange()[1]
+        assert low >= -1.0 and high <= 2.0  # around 0.5, not out at the spikes of +-40
+
+        # With no window the full-contrast layer draws the whole trace.
+        dock.set_analysis_window(None)
+        np.testing.assert_allclose(dock.fret_window_curve.getData()[1], trace.apparent_e)
+        dock.clear()
+        xdata, _ = dock.fret_window_curve.getData()
+        assert xdata is None or len(xdata) == 0
+
+
 # --- the idealized path is easy to see (#1972) ---------------------------------
 
 

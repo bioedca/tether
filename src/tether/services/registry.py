@@ -18,6 +18,7 @@ from typing import Any
 from tether.services import (
     approve,
     batch,
+    bleach_windows,
     compositions,
     correction_commands,
     correction_events,
@@ -257,6 +258,13 @@ COMMANDS: tuple[ServiceCommand, ...] = (
         result_type=curation.LabelRejectResult,
         run=curation.run,
         summary="reject a molecule of a .tether project with a reason, or give its reject another",
+    ),
+    ServiceCommand(
+        name="mark-photobleach",
+        request_type=bleach_windows.MarkPhotobleachRequest,
+        result_type=bleach_windows.MarkPhotobleachResult,
+        run=bleach_windows.run,
+        summary="end each molecule's analysis window at its photobleach, as the P key does",
     ),
     ServiceCommand(
         name="finish-curation",

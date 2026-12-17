@@ -50,7 +50,7 @@ PAGE = Path(__file__).resolve().parents[1] / "docs" / "cli.md"
 # an option without touching the page fails loudly rather than silently under-documenting
 # it. Positionals (`movie`, `movies`) are checked separately below.
 _EXPECTED_OPTION_COUNTS = {
-    "extract": 30,
+    "extract": 32,
     "reextract": 10,
     "batch": 28,
     "import": 19,
@@ -77,6 +77,7 @@ _EXPECTED_OPTION_COUNTS = {
     "return-leg": 6,
     "deeplasi-import": 3,
     "label reject": 4,
+    "mark-photobleach": 2,
     "compute-feature-values": 1,
     "run": 2,
     "info": 2,
@@ -295,6 +296,7 @@ def test_every_subcommand_is_documented() -> None:
         "return-leg",
         "deeplasi-import",
         "label reject",
+        "mark-photobleach",
         "finish-curation",
         "reopen-curation",
         "run",
