@@ -25,7 +25,10 @@ Deep-LASI ``.tmap``), sets the extraction options, and then:
   same command as ``tether extract`` (ADR-0100). The page then shows the summary and the
   result of the advisory donor-side check (#646, ADR-0070): a warning with the evidence and
   the remedy when the halves look swapped, and a note otherwise. The check never changes the
-  data and never blocks. Publishing into the open project is #352.
+  data and never blocks. Publishing into the open project is #352. With **Compute the
+  feature values after the extraction** on (the default), the page then runs the
+  ``compute-feature-values`` command on the new project, so the ranker and **Find similar
+  traces** can read it at once (#1967).
 * The **Apertures and background** view
   ([`ApertureSection`][tether.gui.apertures.ApertureSection], #922) draws the signal aperture
   and the background ring of every spot, marks the spots at an edge and the overlapping ones,
@@ -406,6 +409,7 @@ class ExtractionSection:
         scroll.setWidgetResizable(True)
         scroll.setWidget(options_box)
         left_layout.addWidget(scroll, 1)
+        self._build_feature_option(left_layout)
         splitter.addWidget(left)
         # Preview and Extract… sit in a bar under the scrolled content, so they stay in view
         # whatever the content holds and however far it is scrolled (#1947). The line that
@@ -591,6 +595,11 @@ class ExtractionSection:
     def action_bar(self) -> Any:
         """The bar under the scrolled content that holds **Preview** and **Extract…**."""
         return self._action_bar
+
+    @property
+    def features_box(self) -> Any:
+        """**Compute the feature values after the extraction**, on by default (#1967)."""
+        return self._features_box
 
     @property
     def summary_busy(self) -> bool:
@@ -1083,6 +1092,55 @@ class ExtractionSection:
             self._donor_side_label.setText(f"{prefix}{sentence}.")
         self._open_button.setHidden(self._open_project is None)
         self._status(text)
+        self._after_extract(result)
+
+    def _build_feature_option(self, layout: Any) -> None:
+        """Add the check box that computes the feature values after an extraction (#1967)."""
+        from pyqtgraph.Qt import QtWidgets
+
+        box = self._features_box = QtWidgets.QCheckBox(
+            "Compute the feature values after the extraction"
+        )
+        box.setChecked(True)
+        box.setToolTip(
+            "The ranker and Find similar traces read the feature values. Without them, "
+            "Compute now in Curate and correct computes them later."
+        )
+        layout.addWidget(box)
+
+    def _after_extract(self, result: ExtractResult) -> None:
+        """Compute the new project's feature values when the option is on (#1967).
+
+        The ``compute-feature-values`` command runs on the page's worker; **Open the new
+        project** waits for it, so the project opens with its values. A failure leaves the
+        project as the extraction wrote it and says so on the result line.
+        """
+        from tether.services.feature_values import ComputeFeatureValuesRequest
+        from tether.services.feature_values import run as compute
+
+        if not self._features_box.isChecked() or result.summary is None:
+            return
+        text = self._result_label.text().rstrip(".")
+        request = ComputeFeatureValuesRequest(project=str(result.summary.output_path))
+        self._open_button.setHidden(True)
+        self._result_label.setText(f"{text}. Computing the feature values…")
+        self._tasks.start(compute, request, context=text, on_finished=self._finish_features)
+
+    def _finish_features(self, outcome: TaskOutcome) -> None:
+        """Show how the feature values of the new project went, and offer to open it."""
+        from tether.gui.tasks import TaskState
+
+        if outcome.state is TaskState.DONE:
+            note = f"Computed the feature values of {outcome.value.n_computed} molecule(s)"
+        else:
+            note = (
+                f"Feature values not computed: {outcome.error}. Compute now in Curate and "
+                "correct computes them"
+            )
+        line = f"{outcome.context}. {note}"
+        self._result_label.setText(line)
+        self._open_button.setHidden(self._open_project is None or self._result is None)
+        self._status(line)
 
     def open_result(self) -> object:
         """Open the project of the last extraction in the shell; return what the shell returns."""

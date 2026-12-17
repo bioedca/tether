@@ -47,6 +47,8 @@ It needs no write access to `bioedca/tether`.
 
 ::: tether.services.extract
 
+::: tether.services.feature_values
+
 ::: tether.services.handoff
 
 ::: tether.services.idealize
