@@ -55,7 +55,11 @@ transition-density and dwell-time analyses read that fit.
 4. Choose the **State count**: **Automatic** tries one to four states and keeps the count with
    the largest ELBO. **Fixed** uses the count you type.
 5. Choose the **Molecules**: **Accepted molecules** by default. When the project holds several
-   conditions, you can choose the accepted molecules of one condition.
+   conditions, you can choose the accepted molecules of one condition. A line below says what
+   the fit takes, for example `Fitted: accepted only; 25 undecided left out.`. Undecided
+   molecules join the fit only when you
+   [finished the curation](curate-traces.md#6-finish-the-curation-of-a-movie) of their movie
+   with **Keep them**.
 6. Click **Run**. The status bar reads `Idealizing project` and the method.
 
 The fit runs in the background, and the dialog stays open. It shows the stage of the fit, the
@@ -74,6 +78,9 @@ its number of states. It also gives the molecules skipped and why. For example:
 Fitted 2 molecules with consensus VB-HMM. Model vbconhmm: 2 states (chosen by the largest ELBO).
 Skipped: 1 rejected (Exclude rejected is on), 3 not accepted yet.
 ```
+
+Undecided molecules that a finished curation leaves out are counted as
+`undecided and left out by a finished curation`.
 
 **Show in Analyze** opens the Analyze section, where the plots read the new model. After a
 cancelled or failed fit, the dialog says so and names the models the project keeps. The status
@@ -113,6 +120,26 @@ interpreter](../troubleshooting.md#idealization-cannot-find-the-sidecar-interpre
 
 The fit is the same as `tether idealize` with the same choices. A fit from the dialog stores
 the same model as `idealize_molecules` with the same arguments.
+
+### See the fit in the Jobs panel
+
+The **Jobs** button is at the right end of the status bar. It reads `1 running` while the fit
+runs. A fit, a preview, an extraction and an export are each a job.
+
+Click **Jobs** to open the **Jobs** panel. When the button has the focus, **Space** opens it
+too. The panel gives each job of the session, newest first:
+
+- its name
+- its progress, for example `2 of 4`
+- the time since it started
+- its result line
+
+**Cancel** in the panel does the same as **Cancel** in the status bar. A job that cannot stop
+has no **Cancel**.
+
+When a job ends, the button reads `● finished` until you open the panel. The status bar also
+gives one line on how the job ended. **Go to result** of a finished fit opens the **Curate and
+correct** section. The panel keeps the jobs until you close Tether.
 
 ## Fit the whole project from the command line
 

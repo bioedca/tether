@@ -651,3 +651,213 @@ def test_a_saved_window_whose_reread_fails_is_reported_as_saved(
     assert _window(project, keys[0]) == (11, 50)
     assert shell.status_message.startswith("Analysis window saved for")
     assert "could not reread it: disk went away" in shell.status_message
+
+
+# --- Finish curation (#1927, ADR-0171) -------------------------------------------------------
+
+
+def _finishes(project):
+    from tether.project import curation_finishes as cf
+
+    return cf.read_curation_finishes(project.path)
+
+
+def test_finish_curation_asks_about_the_undecided_and_records_the_answer(
+    shell, tmp_path, monkeypatch
+) -> None:
+    from tether.project import curation_finishes as cf
+
+    project, _keys = _loaded(shell, tmp_path)
+    assert shell.set_curator_name("A. Curator")
+    assert shell.readiness.stage("curation").state.value == "not_started"
+    asked = []
+    monkeypatch.setattr(
+        shell, "ask_undecided", lambda name, n: asked.append((name, n)) or "leave_out"
+    )
+
+    assert shell.finish_curation()
+    assert asked == [("mov-1", 3)]
+    (finish,) = _finishes(project)
+    assert finish.undecided is cf.Undecided.LEAVE_OUT and finish.by.name == "A. Curator"
+    assert finish.n_undecided == 3 and finish.at
+    assert shell.readiness.stage("curation").state.value == "ready"
+    assert shell.readiness.next_step.stage != "curation"
+    assert "accept or reject the undecided" not in shell.next_step_text
+
+
+def test_a_cancelled_question_writes_nothing(shell, tmp_path, monkeypatch) -> None:
+    project, _keys = _loaded(shell, tmp_path)
+    monkeypatch.setattr(shell, "ask_undecided", lambda name, n: None)
+    assert not shell.finish_curation()
+    assert _finishes(project) == []
+    assert shell.status_message == "Finish curation cancelled: the curation of mov-1 stays open"
+
+
+def test_with_no_undecided_molecule_the_finish_asks_nothing(
+    shell, qtbot, tmp_path, monkeypatch
+) -> None:
+    from tether.project import curation_finishes as cf
+
+    project, keys = _loaded(shell, tmp_path)
+    for row in range(len(keys)):
+        shell.molecule_list.setCurrentRow(row)
+        _press(qtbot, shell, "Key_Space")
+
+    def never(name, n):
+        raise AssertionError("no question without undecided molecules")
+
+    monkeypatch.setattr(shell, "ask_undecided", never)
+    assert shell.finish_curation()
+    (finish,) = _finishes(project)
+    assert finish.undecided is cf.Undecided.NONE
+
+
+def test_a_later_decision_and_reopen_return_the_movie_to_curation(
+    shell, qtbot, tmp_path, monkeypatch
+) -> None:
+    from tether.project import curation_finishes as cf
+
+    project, _keys = _loaded(shell, tmp_path)
+    monkeypatch.setattr(shell, "ask_undecided", lambda name, n: "keep")
+    assert shell.finish_curation()
+    assert cf.finishes_in_force(project.path)
+
+    _press(qtbot, shell, "Key_Space")  # accept the selected molecule
+    assert cf.finishes_in_force(project.path) == {}
+    assert shell.refresh_readiness().stage("curation").state.value != "ready"
+
+    assert not shell.reopen_curation()
+    assert (
+        shell.status_message == "Reopen curation unavailable: the curation of mov-1 is not finished"
+    )
+    assert shell.finish_curation()
+    assert shell.reopen_curation()
+    assert shell.status_message == "Curation of mov-1 is open again"
+    assert _finishes(project)[-1].event is cf.FinishEvent.REOPEN
+    assert shell.readiness.stage("curation").state.value != "ready"
+
+
+def test_finish_and_reopen_draw_the_analyze_layers_again(shell, tmp_path, monkeypatch) -> None:
+    # A drawn layer follows the new rule at once: its population and its words (#1927).
+    _loaded(shell, tmp_path)
+    queued = []
+    monkeypatch.setattr(shell, "_queue_analysis_refresh", lambda: queued.append(True))
+    monkeypatch.setattr(shell, "ask_undecided", lambda name, n: "leave_out")
+    assert shell.finish_curation()
+    assert len(queued) == 1
+    assert shell.reopen_curation()
+    assert len(queued) == 2
+    # A refused reopen writes nothing and draws nothing again.
+    assert not shell.reopen_curation()
+    assert len(queued) == 2
+
+
+def test_finish_curation_with_no_movie_open_is_refused(shell) -> None:
+    assert not shell.finish_curation()
+    assert shell.status_message == "Finish curation unavailable: no movie is open"
+    assert not shell.reopen_curation()
+
+
+def test_the_curation_menu_has_finish_and_reopen(shell) -> None:
+    finish, reopen = shell._act_finish_curation, shell._act_reopen_curation
+    assert (finish.text(), reopen.text()) == ("F&inish curation…", "Reo&pen curation")
+    menu = finish.parent()
+    assert finish in menu.actions() and reopen in menu.actions()
+
+
+def test_the_button_beside_the_counts_finishes_the_curation(shell, tmp_path, monkeypatch) -> None:
+    from tether.project import curation_finishes as cf
+
+    project, _keys = _loaded(shell, tmp_path)
+    monkeypatch.setattr(shell, "ask_undecided", lambda name, n: "keep")
+    button = shell.molecule_view.finish_button
+    assert button.isEnabled() and not button.isHidden()
+    button.click()
+    (finish,) = _finishes(project)
+    assert finish.undecided is cf.Undecided.KEEP
+
+
+def test_the_question_names_the_count_and_offers_leave_out_keep_and_cancel(qapp) -> None:
+    from tether.gui.shell import undecided_question
+
+    box, choices = undecided_question(None, "movie_01.tif", 25)
+    assert box.text() == "Finish the curation of movie_01.tif?"
+    assert box.informativeText().startswith(
+        "25 molecules of movie_01.tif are undecided. Leave them out of idealization and plots, "
+        "or keep them?"
+    )
+    assert sorted(choices.values()) == ["keep", "leave_out"]
+    assert {b.text() for b in choices} == {"Leave them out", "Keep them"}
+    assert box.defaultButton() not in choices
+    box.deleteLater()
+
+
+# --- the name of a molecule in messages and in the Edit menu (#1934) ---------------
+
+
+def test_messages_and_the_edit_menu_name_a_molecule_as_the_list_does(
+    shell, qtbot, tmp_path
+) -> None:
+    project, keys = _loaded(shell, tmp_path)
+    assert [shell.molecule_name(key) for key in keys] == ["mol-0", "mol-1", "mol-2"]
+
+    _press(qtbot, shell, "Key_Backspace")
+    assert shell.status_message == "Rejected mol-0"
+    assert shell.undo_action.text() == "&Undo reject mol-0"
+    assert shell.undo()
+    assert shell.status_message == "Undo reject mol-0"
+    assert shell.redo_action.text() == "&Redo reject mol-0"
+    assert shell.redo()
+    assert shell.status_message == "Redo reject mol-0"
+
+    _press(qtbot, shell, "Key_1")
+    assert shell.status_message == f"Category 1 ({CATEGORIES[0]}) set for mol-0"
+    assert shell.undo_action.text() == f"&Undo category 1 ({CATEGORIES[0]}) for mol-0"
+    _press(qtbot, shell, "Key_Equal")
+    assert shell.status_message.endswith(" for mol-0")
+    assert shell.undo_action.text().endswith(" for mol-0")
+
+    # The message log keeps the key, in one line that ties it to the name, so a
+    # support request can still quote it; no other message carries it.
+    texts = [message.text for message in shell.messages.history]
+    assert [text for text in texts if keys[0] in text] == [f"Molecule mol-0 has the key {keys[0]}"]
+
+
+def test_a_molecule_keeps_its_list_name_when_the_list_is_reordered(shell, qtbot, tmp_path) -> None:
+    project, keys = _loaded(shell, tmp_path)
+    # The ranker can show the rows in another order (#639); a row keeps its name.
+    shell._apply_list_order([2, 0, 1])
+    shell.molecule_list.setCurrentRow(0)
+
+    _press(qtbot, shell, "Key_Space")
+
+    assert shell.molecule_name(keys[2]) == "mol-2"
+    assert shell.status_message == "Accepted mol-2"
+    assert shell.undo_action.text() == "&Undo accept mol-2"
+
+
+def test_a_key_no_row_shows_is_named_by_the_key(shell, tmp_path) -> None:
+    _loaded(shell, tmp_path)
+    assert shell.molecule_name("f" * 64) == "f" * 64
+
+
+def test_the_key_line_comes_back_once_the_messages_panel_has_dropped_it(
+    shell, qtbot, tmp_path
+) -> None:
+    from tether.gui.messages import _HISTORY_LIMIT
+
+    project, keys = _loaded(shell, tmp_path)
+    line = f"Molecule mol-0 has the key {keys[0]}"
+
+    _press(qtbot, shell, "Key_Space")
+    _press(qtbot, shell, "Key_Backspace")
+    assert [m.text for m in shell.messages.history].count(line) == 1
+
+    # A long session pushes the line out of the panel, which keeps its latest messages.
+    for i in range(_HISTORY_LIMIT):
+        shell.messages.post(f"Filler {i}")
+    assert line not in [m.text for m in shell.messages.history]
+
+    _press(qtbot, shell, "Key_Space")
+    texts = [m.text for m in shell.messages.history]
+    assert texts[-2:] == [line, "Accepted mol-0"]

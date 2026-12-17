@@ -65,6 +65,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from functools import partial
 from os import PathLike
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -74,7 +75,7 @@ from tether.services import preview as preview_service
 
 if TYPE_CHECKING:
     from tether.gui.movie_panel import MovieOverlay
-    from tether.gui.tasks import CancelToken, TaskOutcome
+    from tether.gui.tasks import CancelToken, JobLog, TaskOutcome
     from tether.project.extract import ExtractOptions
     from tether.project.preview import ExtractionPreview
     from tether.services import ExtractResult
@@ -280,7 +281,10 @@ class ExtractionSection:
     [`DialogFolders`][tether.gui.preferences.DialogFolders] the save dialog of **Extract…**
     starts in (#1945), one that remembers nothing by default. ``panel_factory`` makes
     the movie viewer, a [`NapariMoviePanel`][tether.gui.movie_panel.NapariMoviePanel] by
-    default; it is called on the first preview that has spots to show. Create this on the
+    default; it is called on the first preview that has spots to show. With ``jobs``, a
+    [`JobLog`][tether.gui.tasks.JobLog], each preview and extraction is a job of the
+    session's **Jobs** panel (#1926): **Go to result** of a preview opens ``section``, the
+    id of the section that shows this page, and of an extraction the new project. Create this on the
     main thread, after the ``QApplication``. The page is [`widget`][].
     """
 
@@ -296,6 +300,8 @@ class ExtractionSection:
         window: Any = None,
         folders: DialogFolders | None = None,
         panel_factory: Callable[[], Any] | None = None,
+        jobs: JobLog | None = None,
+        section: str | None = None,
     ) -> None:
         from tether.gui.task_service import TaskService
 
@@ -304,7 +310,8 @@ class ExtractionSection:
         self._window = window
         self._folders = folders if folders is not None else DialogFolders()
         self._panel_factory = panel_factory or _napari_panel
-        self._tasks = TaskService(poll_ms=_POLL_MS)
+        self._section = section
+        self._tasks = TaskService(poll_ms=_POLL_MS, jobs=jobs)
         self._panel: Any = None
         self._reader: PreviewMovie | None = None
         self._preview: ExtractionPreview | None = None
@@ -802,8 +809,12 @@ class ExtractionSection:
         task = self._tasks.start(
             _preview_task(preview_service.run_preview, inputs.movie, options, kwargs),
             context=inputs,
+            label=f"Preview of {Path(inputs.movie).name}",
             on_finished=self._finish_preview,
             cancellable=True,
+            # The Jobs panel's Cancel does what the page's own Cancel does (#1926).
+            cancel=self.cancel_preview,
+            go_to=self._section,
         )
         if task is None:  # pragma: no cover - the busy check above refuses first
             self._set_previewing(None)
@@ -1030,12 +1041,15 @@ class ExtractionSection:
         self._result_label.setText("")
         self._donor_side_label.setText("")
         self._status(f"Extracting {Path(inputs.movie).name}…")
+        opened = None if self._open_project is None else partial(self._open_project, Path(output))
         task = self._tasks.start(
             _extract_task,
             request,
             self.given_frame_time(),
             context=inputs,
+            label=f"Extraction of {Path(inputs.movie).name}",
             on_finished=self._finish_extract,
+            go_to=opened,
         )
         return task is not None
 

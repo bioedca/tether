@@ -225,6 +225,7 @@ Tether rejects a file that is missing one as not a project. Do not assume that a
 | `/settings/leakage_factors` | absent | `set_leakage_factor` / `confirm_leakage_factor` (`src/tether/project/leakage_factors.py`), and `rekey_condition` (`src/tether/project/conditions.py`) for a re-key's destination |
 | `/settings/correction_versions` | absent | `approve_correction_version` (`src/tether/project/correction_versions.py`) |
 | `/settings/review_snapshots` | absent | `finish_review` (`src/tether/project/review_snapshots.py`), which **Finish review** and `tether finish-review` call |
+| `/settings/curation_finishes` | absent | `finish_curation` / `reopen_curation` (`src/tether/project/curation_finishes.py`), which **Finish curation**, **Reopen curation**, `tether finish-curation` and `tether reopen-curation` call |
 | `/models/<condition_id>` | no | `record_model_reference` (`src/tether/project/model_artifact.py`) |
 
 **Notes**
@@ -1188,10 +1189,10 @@ have no coordinates.
 ## `/settings` — provenance of each pipeline stage
 
 Empty until a stage runs. Every child is a **group carrying scalar attributes and no datasets**,
-with fourteen exceptions. `condition_audit`, `molecule_audit`, `tag_audit`, `lock_takeovers`, `jobs`,
+with fifteen exceptions. `condition_audit`, `molecule_audit`, `tag_audit`, `lock_takeovers`, `jobs`,
 `recorded_inputs`, `stale_marks`, `correction_transitions`, `gamma_contributors`,
-`gamma_contributor_decisions`, `approvals`, `leakage_factors`, `correction_versions` and
-`review_snapshots` are datasets.
+`gamma_contributor_decisions`, `approvals`, `leakage_factors`, `correction_versions`,
+`review_snapshots` and `curation_finishes` are datasets.
 
 | Child | Written by | Lifecycle |
 |---|---|---|
@@ -1214,6 +1215,7 @@ with fourteen exceptions. `condition_audit`, `molecule_audit`, `tag_audit`, `loc
 | `leakage_factors` | `tether.project.leakage_factors` | A **dataset**: the append-only versions of the bleedthrough factor α of each condition and their confirmations, created when it is first needed. |
 | `correction_versions` | `tether.project.correction_versions` | A **dataset**: the append-only frozen correction versions, one for each approval of the factors, created when it is first needed. |
 | `review_snapshots` | `tether.project.review_snapshots` | A **dataset**: the append-only review snapshots, one for each finished review, created when it is first needed ([review snapshots](#review-snapshots)). |
+| `curation_finishes` | `tether.project.curation_finishes` | A **dataset**: the append-only finishes and reopens of the curation of each movie, created when it is first needed ([curation finishes](#curation-finishes), ADR-0171). |
 
 **Notes**
 
@@ -1739,6 +1741,34 @@ as its `review_snapshot`. The rows are append-only:
 - **The order of the writes.** The snapshot row is written first and the transition second.
   A failed transition leaves a snapshot that no transition names, and it is never in force.
 - **Names.** A subset export with `curator_alias` aliases the `actor` of a person.
+
+### Curation finishes
+
+`/settings/curation_finishes` holds one row for each **Finish curation** or **Reopen curation**
+of a movie ([#1927](https://github.com/bioedca/tether/issues/1927), ADR-0171). A finish records
+what happens to the undecided molecules of the movie. It is in force while it is the last row of
+its movie and the `labels_sha256` of the movie is the same now. So an accept, a reject or a clear
+of one of the movie's molecules returns the movie to curation. The rows are append-only:
+
+| Field | Type | Shape | Unit | Empty value | Meaning |
+|---|---|---|---|---|---|
+| `number` | `i8` | scalar | — | — | The row: 1, 2, … |
+| `movie_id` | `str:utf-8` | scalar | — | — | The movie, as `/molecules.movie_id` names it. |
+| `event` | `str:utf-8` | scalar | — | — | `finish` or `reopen`. |
+| `undecided` | `str:utf-8` | scalar | — | — | `leave_out` (left out of idealization and plots), `keep` (kept), or `none` (no undecided molecule, and each `reopen` row). |
+| `n_accepted` | `i8` | scalar | — | — | The accepted molecules of the movie at the time of the row. |
+| `n_rejected` | `i8` | scalar | — | — | The rejected molecules of the movie at the time of the row. |
+| `n_undecided` | `i8` | scalar | — | — | The undecided molecules of the movie at the time of the row. |
+| `labels_sha256` | `str:utf-8` | scalar | — | — | The SHA-256 of the `curation_label` of each molecule of the movie (note 1). |
+| `by` | `str:utf-8` | scalar | — | — | `person` or `policy`. |
+| `actor` | `str:utf-8` | scalar | — | — | The person's name, or the policy text of the recipe. |
+| `timestamp` | `str:utf-8` | scalar | — | — | When the row was written (ISO-8601 UTC). |
+| `app_version` | `str:utf-8` | scalar | — | — | The writing Tether version. |
+
+**Notes**
+
+1. The SHA-256 of a JSON list of `[molecule_id, curation_label]` pairs for the rows of the movie,
+   sorted. The JSON text has sorted keys and no spaces.
 
 ## `/idealization` — one subgroup per fitted model
 

@@ -15,6 +15,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import h5py
@@ -197,7 +198,7 @@ def test_vbgmm_key_agrees_with_the_independent_reference(tmp_path, capsys):
 
     found = deviations(model.means, model.frac, reference)
     with capsys.disabled():
-        print(f"\n[parity] vbgmm smd_4mol vs scikit-learn reference: {found}")
+        print(f"\n[parity] vbgmm smd_4mol vs scikit-learn reference: {found}", file=sys.stderr)
     problem = disagreement(model.means, model.frac, reference)
     if problem is not None:
         raise VbgmmDisagreement(problem)

@@ -161,7 +161,7 @@ def test_an_undo_after_a_reason_change_gives_back_the_earlier_reason_row(
     _choose(shell, "artifact", "drift at 40 s")
     _choose(shell, "low-signal")
     assert _reason(project.path, keys[0]) == ("low-signal", "")
-    assert shell.undo_action.text() == f"&Undo reject reason of {keys[0]}"
+    assert shell.undo_action.text() == "&Undo reject reason of mol-0"
     labels_before, log_before = _rows(project.path)
 
     assert shell.undo(), shell.status_message
@@ -257,7 +257,7 @@ def test_an_undo_after_a_second_reject_key_press_leaves_the_molecule_as_before_i
     _choose(shell, "low-signal")
     shell.molecule_list.setFocus()
     _reject(qtbot, shell)
-    assert shell.undo_action.text() == f"&Undo reject {keys[0]}"
+    assert shell.undo_action.text() == "&Undo reject mol-0"
 
     assert shell.undo(), shell.status_message
 
@@ -333,7 +333,7 @@ def test_the_row_is_off_for_a_molecule_that_is_not_rejected(shell, qtbot, tmp_pa
 
     assert not shell.set_reject_reason("artifact")
 
-    assert shell.status_message == f"Reject reason unavailable: {keys[0]} is not rejected"
+    assert shell.status_message == "Reject reason unavailable: mol-0 is not rejected"
     assert _rows(project.path) == before
 
 
@@ -347,9 +347,7 @@ def test_the_same_reason_again_writes_nothing(shell, qtbot, tmp_path) -> None:
     assert not shell.set_reject_reason("artifact")
 
     assert _rows(project.path) == before
-    assert (
-        shell.status_message == f"Reject reason of {keys[0]} is artifact already; nothing written"
-    )
+    assert shell.status_message == "Reject reason of mol-0 is artifact already; nothing written"
     assert shell.undo_action.text() == undo_text
 
 
@@ -421,7 +419,7 @@ def test_enter_in_the_note_field_sets_the_reason_and_jumps_nowhere(
     assert dispatched == []
     qtbot.waitUntil(lambda: QtWidgets.QApplication.focusWidget() is shell.molecule_list)
     assert _reason(project.path, keys[0]) == ("low-signal", "dim acceptor")
-    assert shell.status_message == f"Reject reason of {keys[0]}: low-signal"
+    assert shell.status_message == "Reject reason of mol-0: low-signal"
     assert shell.molecule_list.currentRow() == 0
 
 
