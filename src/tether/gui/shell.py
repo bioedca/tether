@@ -194,11 +194,13 @@ __all__ = [
     "PREPARE_SECTION",
     "CheatSheetOverlay",
     "OverflowCategoryPicker",
+    "UNDECIDED_QUESTION",
     "TetherShell",
     "launch",
     "make_store_handoff",
     "make_store_idealizer",
     "make_store_overlap",
+    "undecided_question",
 ]
 
 _APP_NAME = "Tether"
@@ -1081,6 +1083,8 @@ class TetherShell:
         self._readiness_refresh_timer.setInterval(_READINESS_REFRESH_DEBOUNCE_MS)
         self._readiness_refresh_timer.timeout.connect(self.refresh_readiness)
         self._readiness_refresh_timer.timeout.connect(self._refresh_states_if_due)
+        # A label edit can end a finish in force; an idle Idealize project dialog follows.
+        self._readiness_refresh_timer.timeout.connect(self._refresh_idealize_rule)
         self._states_refresh_due = False
         # The state counts of each model a fit wrote this session (#1972): the project they
         # belong to, and per model name, oldest first, each fitted molecule key's count.
@@ -1158,6 +1162,7 @@ class TetherShell:
                 None if preferences_file is None else preferences.molecule_columns(preferences_file)
             ),
             on_columns_changed=self._remember_molecule_columns,
+            on_finish=lambda: self.finish_curation(),
         )
         self._molecule_list = self._molecule_view.table
         self._molecule_list.currentRowChanged.connect(self._on_list_row_changed)
@@ -1318,7 +1323,9 @@ class TetherShell:
         vbox.addWidget(self._conflict_copy_banner)
         vbox.addWidget(self._failure_banner)
         vbox.addWidget(molecules_title)
-        vbox.addWidget(self._molecule_view.header)
+        # The counts, with **Finish curation** beside them (#1927).
+        vbox.addWidget(self._molecule_view.progress_row)
+        self.require(self._molecule_view.finish_button, "traces")
         vbox.addWidget(self._molecule_view.filter_box)
         self.require(self._molecule_view.filter_box, "traces")
         vbox.addWidget(self._file_order_box)
@@ -2586,6 +2593,14 @@ class TetherShell:
         self._act_next_undecided = menu.addAction("Next &undecided molecule")
         self._act_next_undecided.triggered.connect(self.select_next_undecided)
         self.require(self._act_next_undecided, "traces")
+        # Finish curation (#1927, ADR-0171): the open movie's curation is finished for now,
+        # with a rule for its undecided molecules; Reopen curation returns it to curation.
+        self._act_finish_curation = menu.addAction("F&inish curation…")
+        self._act_finish_curation.triggered.connect(lambda: self.finish_curation())
+        self.require(self._act_finish_curation, "traces")
+        self._act_reopen_curation = menu.addAction("Reo&pen curation")
+        self._act_reopen_curation.triggered.connect(lambda: self.reopen_curation())
+        self.require(self._act_reopen_curation, "traces")
         # The opt-in threshold reject (#643): the dialog of the selected molecule's movie.
         self._act_threshold_reject = menu.addAction("&Threshold-reject…")
         self._act_threshold_reject.triggered.connect(lambda: self.show_threshold_reject())
@@ -3502,6 +3517,154 @@ class TetherShell:
             return False
         self._offer_retrain(movie)
         return True
+
+    # --- Finish curation (#1927, ADR-0171) ------------------------------------------
+
+    def _curation_finish_project(self, feature: str) -> tuple[Any, str, Any] | None:
+        """The session project, the open movie and a lock guard for a finish; else ``None``.
+
+        A refusal is a status message: no movie is open, the session is busy or read-only,
+        or the session lock is not this window's.
+        """
+        movie = self._open_movie
+        if movie is None:
+            self._status(f"{feature} unavailable: no movie is open")
+            return None
+        if self._curation_project is not None:
+            self._refresh_project_lock()
+        reason = self._correction_write_unavailable()
+        project = self._curation_project
+        nonce = None
+        if reason is None and project is not None:
+            try:
+                nonce = project._assert_held_lock()
+            except Exception:  # noqa: BLE001 - fail closed: any doubt about ownership refuses
+                self._refresh_project_lock()
+                reason = self._curation_read_only_reason or "the session lock is not held"
+        if reason is not None or project is None:
+            self._status(f"{feature} unavailable: {reason}")
+            return None
+
+        def guard() -> None:
+            project._assert_held_lock(expected_nonce=nonce)
+
+        return project, movie, guard
+
+    def finish_curation(self, undecided: str | None = None) -> bool:
+        """Finish the curation of the open movie; return whether the finish was recorded.
+
+        With undecided molecules left and no ``undecided`` (``"leave_out"`` or ``"keep"``),
+        [`ask_undecided`][] asks the question: leave them out of idealization and plots, or
+        keep them. The answer is recorded by the curator ([`curator_name`][]) with the time,
+        through [`finish_movie_curation`][tether.services.curation_finish.finish_movie_curation]
+        under the session lock (#1927). The next-step strip then moves on, and the Ranker
+        dock offers to retrain the movie's condition as **Finish movie** does (#640).
+        """
+        from tether.gui.messages import Level
+        from tether.services.base import ServiceError
+        from tether.services.curation_finish import finish_movie_curation, movie_curation
+
+        feature = "Finish curation"
+        held = self._curation_finish_project(feature)
+        if held is None:
+            return False
+        project, movie, guard = held
+        name = self._movie_name(movie)
+        try:
+            state = movie_curation(project.path).get(movie)
+        except Exception as exc:  # noqa: BLE001 - keep the GUI alive, report the cause
+            self._status(f"{feature} failed: the molecules cannot be read: {exc}", Level.ERROR)
+            return False
+        n_undecided = 0 if state is None else state.n_undecided
+        if n_undecided and undecided is None:
+            undecided = self.ask_undecided(name, n_undecided)
+            if undecided is None:
+                self._status(f"{feature} cancelled: the curation of {name} stays open")
+                return False
+        try:
+            finish = finish_movie_curation(
+                project, movie, undecided, by=self.curator_name, write_guard=guard
+            )
+        except ServiceError as exc:
+            self._refresh_project_lock()
+            self._status(f"{feature} failed: {exc}", Level.ERROR)
+            self.refresh_readiness()
+            return False
+        self.refresh_readiness()
+        # A drawn Analyze layer follows the new rule (its population and its words).
+        self._queue_analysis_refresh()
+        self._refresh_idealize_rule()
+        rule = {
+            "leave_out": f"; {finish.n_undecided} undecided left out of idealization and plots",
+            "keep": f"; {finish.n_undecided} undecided kept in idealization and plots",
+        }.get(finish.undecided.value, "")
+        self._status(f"Curation of {name} finished by {finish.by.name}{rule}")
+        self._offer_retrain(movie)
+        return True
+
+    def ask_undecided(self, movie_name: str, n_undecided: int) -> str | None:  # pragma: no cover
+        """Ask what happens to ``n_undecided`` molecules; ``"leave_out"``, ``"keep"`` or ``None``.
+
+        The question is [`undecided_question`][]; ``None`` is **Cancel**.
+        """
+        box, choices = undecided_question(self._window, movie_name, n_undecided)
+        box.exec()
+        return choices.get(box.clickedButton())
+
+    def reopen_curation(self) -> bool:
+        """Return the open movie to curation; return whether the reopen was recorded (#1927)."""
+        from tether.gui.messages import Level
+        from tether.services.base import RequestRefused, ServiceError
+        from tether.services.curation_finish import reopen_movie_curation
+
+        feature = "Reopen curation"
+        held = self._curation_finish_project(feature)
+        if held is None:
+            return False
+        project, movie, guard = held
+        name = self._movie_name(movie)
+        try:
+            reopen_movie_curation(project, movie, by=self.curator_name, write_guard=guard)
+        except RequestRefused:
+            self._status(f"{feature} unavailable: the curation of {name} is not finished")
+            return False
+        except ServiceError as exc:
+            self._refresh_project_lock()
+            self._status(f"{feature} failed: {exc}", Level.ERROR)
+            return False
+        self.refresh_readiness()
+        self._queue_analysis_refresh()
+        self._refresh_idealize_rule()
+        self._status(f"Curation of {name} is open again")
+        return True
+
+    def _refresh_idealize_rule(self) -> None:
+        """Give an idle "Idealize project…" dialog the curation the project holds now.
+
+        The dialog is modeless, so a finish, a reopen or a label edit can land while it is
+        open; its accepted, rejected and kept counts, its scope line and whether it may run
+        then follow what the fit reads when it starts (#1927). A dialog whose fit runs keeps
+        what it ran on. An unreadable project closes the dialog, as its choices no longer
+        describe the fit.
+        """
+        from tether.gui.idealize_project import accepted_counts
+        from tether.services.curation_finish import undecided_rules
+        from tether.services.ranking_reject import rejected_counts
+
+        dialog = self._idealize_dialog
+        project = self._curation_project
+        if dialog is None or dialog.running or project is None:
+            return
+        conditions = dialog.facts.conditions
+        try:
+            accepted = accepted_counts(project, conditions)
+            rejected = rejected_counts(project, conditions)
+            rules = undecided_rules(project, conditions)
+        except Exception as exc:  # noqa: BLE001 - keep the GUI alive, report the read failure
+            self._drop_idealize_choice()
+            self._status(f"Idealize project closed: the curation cannot be read: {exc}")
+            return
+        dialog.set_curation(accepted, rejected, rules)
 
     def _offer_retrain(self, movie: str) -> None:
         self._retrain_movie = movie
@@ -10113,6 +10276,7 @@ class TetherShell:
             located_sidecar,
             read_fit_facts,
         )
+        from tether.services.curation_finish import undecided_rules
         from tether.services.ranking_reject import rejected_counts
 
         if self._idealize_dialog is not None and self._idealize_dialog.running:
@@ -10127,6 +10291,8 @@ class TetherShell:
         try:
             facts = read_fit_facts(project)
             rejected = rejected_counts(project, facts.conditions)
+            # The rule of each choice's undecided molecules, which the dialog states (#1927).
+            undecided = undecided_rules(project, facts.conditions)
         except Exception as exc:  # noqa: BLE001 - keep the GUI alive, report the read failure
             self._status(f"Idealize project unavailable: {exc}")
             return None
@@ -10136,6 +10302,7 @@ class TetherShell:
             facts,
             exclude_rejected=self._exclude_rejected,
             rejected=rejected,
+            undecided=undecided,
             sidecar_python=located_sidecar(),
             on_run=lambda fit: self._idealize_from_dialog(project, fit),
             on_show_analyze=self._show_idealized_in_analyze,
@@ -10660,6 +10827,37 @@ def make_store_handoff(
         model_name=model_name,
         overwrite=overwrite,
     )
+
+
+#: The question of **Finish curation** when undecided molecules remain (#1927).
+UNDECIDED_QUESTION = (
+    "{n} molecules of {movie} are undecided. Leave them out of idealization and plots, or keep "
+    "them? The answer is recorded with your name and the time, and each plot states it. A later "
+    "decision on a molecule of this movie, or Reopen curation, returns the movie to curation."
+)
+
+
+def undecided_question(parent: Any, movie_name: str, n_undecided: int) -> tuple[Any, dict]:
+    """The **Finish curation** question box, and the stored rule of each of its buttons.
+
+    The box asks what happens to ``n_undecided`` molecules of ``movie_name``: **Leave them
+    out** (``"leave_out"``), **Keep them** (``"keep"``) or **Cancel**, which is the default
+    and maps to no rule (#1927).
+    """
+    from pyqtgraph.Qt import QtWidgets
+
+    box = QtWidgets.QMessageBox(parent)
+    box.setWindowTitle("Finish curation")
+    box.setIcon(QtWidgets.QMessageBox.Icon.Question)
+    box.setText(f"Finish the curation of {movie_name}?")
+    box.setInformativeText(UNDECIDED_QUESTION.format(n=n_undecided, movie=movie_name))
+    role = QtWidgets.QMessageBox.ButtonRole
+    leave = box.addButton("Leave them out", role.AcceptRole)
+    keep = box.addButton("Keep them", role.AcceptRole)
+    cancel = box.addButton(QtWidgets.QMessageBox.StandardButton.Cancel)
+    box.setDefaultButton(cancel)
+    box.setEscapeButton(cancel)
+    return box, {leave: "leave_out", keep: "keep"}
 
 
 def _movie_frame_times(path: str | PathLike[str]) -> dict[str, float | None]:
