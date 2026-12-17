@@ -55,7 +55,11 @@ transition-density and dwell-time analyses read that fit.
 4. Choose the **State count**: **Automatic** tries one to four states and keeps the count with
    the largest ELBO. **Fixed** uses the count you type.
 5. Choose the **Molecules**: **Accepted molecules** by default. When the project holds several
-   conditions, you can choose the accepted molecules of one condition.
+   conditions, you can choose the accepted molecules of one condition. A line below says what
+   the fit takes, for example `Fitted: accepted only; 25 undecided left out.`. Undecided
+   molecules join the fit only when you
+   [finished the curation](curate-traces.md#6-finish-the-curation-of-a-movie) of their movie
+   with **Keep them**.
 6. Click **Run**. The status bar reads `Idealizing project` and the method.
 
 The fit runs in the background, and the dialog stays open. It shows the stage of the fit, the
@@ -74,6 +78,9 @@ its number of states. It also gives the molecules skipped and why. For example:
 Fitted 2 molecules with consensus VB-HMM. Model vbconhmm: 2 states (chosen by the largest ELBO).
 Skipped: 1 rejected (Exclude rejected is on), 3 not accepted yet.
 ```
+
+Undecided molecules that a finished curation leaves out are counted as
+`undecided and left out by a finished curation`.
 
 **Show in Analyze** opens the Analyze section, where the plots read the new model. After a
 cancelled or failed fit, the dialog says so and names the models the project keeps. The status

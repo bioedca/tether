@@ -137,6 +137,8 @@ class IdealizeResult:
     project: Path
     fitted: StoredIdealization | None = None
     refits: tuple[ModelRefit, ...] = ()
+    #: How many undecided molecules a finished curation left out of the fit (#1927).
+    undecided_left_out: int = 0
 
 
 def parse_nstates_grid(text: str) -> tuple[int, ...]:
@@ -218,6 +220,31 @@ def _selected_keys(project: Any, conditions: tuple[str, ...]) -> list[str] | Non
     for condition in dict.fromkeys(conditions):
         keys.extend(by_condition[condition])
     return list(dict.fromkeys(keys))
+
+
+def _without_left_out(project: Any, keys: list[str] | None) -> tuple[list[str] | None, int]:
+    """Drop the undecided molecules a finished curation leaves out (#1927, ADR-0171).
+
+    Without a selection (``keys`` is ``None``) the fit takes every molecule that is not
+    rejected, so the undecided ones a finish leaves out are taken away from that set. Returns
+    the keys and how many undecided molecules were left out; with no finish that leaves any
+    out, ``keys`` comes back unchanged.
+    """
+    from tether.imaging.extract import read_molecules
+    from tether.project.curation_finishes import undecided_rule_of
+
+    rule = undecided_rule_of(project.path, keys)
+    if not rule.left_out:
+        return keys, 0
+    if keys is None:
+        keys = list(
+            dict.fromkeys(
+                k.decode() if isinstance(k, bytes) else str(k)
+                for k in read_molecules(project.path)["molecule_key"]
+            )
+        )
+    kept = [k for k in keys if k not in rule.left_out]
+    return kept, len(keys) - len(kept)
 
 
 def _refuse_bad_model_name(name: str, core: Any) -> None:
@@ -384,6 +411,9 @@ def _fit(
                 if molecule_keys is not None
                 else _selected_keys(project, request.conditions)
             )
+            left_out = 0
+            if molecule_keys is None:
+                keys, left_out = _without_left_out(project, keys)
             total[0] = 1 if request.nstates is not None else len(plan.grid)
             fitted = supervise_idealize(
                 core.idealize_molecules,
@@ -403,7 +433,7 @@ def _fit(
                 seed=request.seed,
                 **runner,
             )
-            return IdealizeResult(project=project.path, fitted=fitted)
+            return IdealizeResult(project=project.path, fitted=fitted, undecided_left_out=left_out)
         # Under the lock, so the models refitted are the ones stale now.
         if request.model_name is None:
             names = project.list_idealizations()

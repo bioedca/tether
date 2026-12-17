@@ -909,6 +909,30 @@ Each accept, reject, un-reject and reason change goes to the project's
 undo or redo. A category or window edit, and its undo or redo, goes to the molecule edit log
 `/settings/molecule_audit`.
 
+## 6. Finish the curation of a movie
+
+You do not have to decide every molecule. When you have decided the molecules that matter,
+choose **Curation → Finish curation…**. The **Finish curation…** button beside the counts
+above the molecule list does the same. It finishes the curation of the open movie.
+
+- When undecided molecules remain, a question gives their count. Click **Leave them out** to
+  leave them out of idealization and plots, or **Keep them** to keep them. **Cancel** changes
+  nothing.
+- When no molecule is undecided, Tether asks nothing.
+
+Tether records the answer with the curator name and the time. The status bar names the rule,
+and the next-step strip then moves to the next step. The Ranker dock also offers to retrain the
+model of the condition, as **Finish movie** does.
+
+After the finish, each layer of Analyze states the rule beside its name, for example
+`All molecules — accepted only; 25 undecided left out`. The idealization of the project follows
+it too ([Idealize](idealize.md)).
+
+An accept, a reject or an un-reject of a molecule of the movie returns the movie to curation.
+To do that without a decision, choose **Curation → Reopen curation**. Finish the movie again
+when you are done. The command line has the same two actions, `tether finish-curation` and
+`tether reopen-curation` ([command line](../cli.md#tether-finish-curation)).
+
 ## Change a key
 
 You can move every curation key, for example to a key that is easier to reach. Choose
@@ -964,6 +988,10 @@ gets its first key, unless you already use that key.
   trace matrix and subset exports. The molecule-table CSV still lists it, with `reject` in
   its `curation_label` column. That table is a full inventory
   ([Exports: selection](../reference/exports.md#selection)).
+
+- **Finish curation** of a movie decides what its undecided molecules do. **Leave them out**
+  keeps them out of idealization and plots. **Keep them** keeps them in
+  ([Finish the curation of a movie](#6-finish-the-curation-of-a-movie)).
 
 Accepts and rejects are also the training labels for the quality ranker that orders molecules
 for review ([curation label](../glossary.md#curation-label-category-quality-class)).
