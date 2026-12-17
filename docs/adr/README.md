@@ -224,6 +224,7 @@ else would make it a worse historical record in exchange for a working link.
 | [0169](0169-a-standard-library-client-deposits-a-package-on-zenodo-and-only-publish-publishes.md) | A standard-library client deposits a package on Zenodo, and only publish publishes | accepted | §7.14 (FR-DEPOSIT-3, FR-DEPOSIT-5, FR-DEPOSIT-6, FR-DEPOSIT-7), §2.2 (N5), §7.12 (outbound network), §12.8 (security) |
 | [0170](0170-each-required-test-leg-runs-in-three-pytest-xdist-workers.md) | The required test legs run in three pytest-xdist workers, Linux and macOS once #2037 and #2007 are fixed | accepted | §12.6 (CI merge gate); NFR-REPRO |
 | [0171](0171-finish-curation-record.md) | Finish curation is a record of each movie in `/settings/curation_finishes` | accepted | §7.13 (FR-WORKFLOW-2, FR-WORKFLOW-3), §7.5 (the curation filter) |
+| [0172](0172-text-only-modules-and-tests-of-linux-runner-scripts-run-on-the-linux-leg-only.md) | Text-only modules and tests of Linux-runner scripts run on the Linux leg only | accepted | §12.6 (CI merge gate) |
 
 <!-- gen:adr-index end -->
 

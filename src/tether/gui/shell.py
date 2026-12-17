@@ -879,6 +879,9 @@ class TetherShell:
         self._recommend_movie: str | None = None
         self._recommend_gates: list[Any] = []
         self._presort_token = 0
+        # Why the ranker and Find similar lack feature values, in plain words, while they do;
+        # the Ranker dock then offers Compute now (#1967).
+        self._feature_gap: str | None = None
         self._ranker_panel: Any | None = None
         self._ranker_dock: Any | None = None
         # The model of each condition of the open project, with the model file's lock when
@@ -3088,6 +3091,7 @@ class TetherShell:
         """Forget the scores of the previous list: a new list starts in file order."""
         self._presort_token += 1
         self._rank_tasks.abandon()
+        self._feature_gap = None
         self._presort_read = None
         self._presort_fit = None
         self._recommended = ()
@@ -3113,6 +3117,7 @@ class TetherShell:
         if self._ranker_panel is not None:
             self._ranker_panel.set_model("No model loaded: no project is open.")
             self._ranker_panel.set_offer("")
+            self._ranker_panel.set_missing(None)
             self._ranker_panel.clear()
             self._show_condition_model(-1)
 
@@ -3127,6 +3132,7 @@ class TetherShell:
         self._ranker_panel.button("finish").clicked.connect(self.finish_movie)
         self._ranker_panel.button("retrain").clicked.connect(self.retrain_model)
         self._ranker_panel.button("seed").clicked.connect(self._seed_model_dialog)
+        self._ranker_panel.button("compute").clicked.connect(lambda: self.compute_feature_values())
         self._ranker_dock = self._attach_section_dock(
             CURATE_SECTION, "Ranker", self._ranker_panel.widget, DockArea.RIGHT
         )
@@ -3138,6 +3144,126 @@ class TetherShell:
         if self._ranker_panel is not None:
             self._ranker_panel.set_model(text)
         self._status(f"Ranker: {text}", level or Level.INFO)
+
+    def _feature_gap_text(self, path: Path, reason: str | None = None) -> str | None:
+        """Why molecules lack feature values, in plain words, else ``None`` (#1967).
+
+        Some molecules have no row in the feature cache, or ``reason`` (a ranking reason)
+        asks for the values to be computed again. The text names no Python function.
+        """
+        from tether.services.feature_values import feature_coverage
+
+        try:
+            coverage = feature_coverage(path)
+        except Exception:  # noqa: BLE001 - the ranker's own read reports an unreadable project
+            coverage = None
+        if coverage is not None and not coverage.complete:
+            return coverage.describe()
+        if reason is not None and "compute_features" in reason:
+            return "the feature values must be computed again"
+        return None
+
+    def _show_feature_gap(self, path: Path, reason: str | None) -> None:
+        """Show in the Ranker dock which molecules lack feature values, with Compute now."""
+        gap = self._feature_gap = self._feature_gap_text(path, reason)
+        if self._ranker_panel is not None:
+            text = None
+            if gap is not None:
+                text = f"{gap[0].upper()}{gap[1:]}. The ranker and Find similar traces read them."
+            self._ranker_panel.set_missing(text)
+
+    @property
+    def feature_values_busy(self) -> bool:
+        """Whether **Compute now** is computing the feature values (#1967)."""
+        task = self._tasks.active
+        return task is not None and task.context == ("feature-values", self._project_path)
+
+    def compute_feature_values(self) -> bool:
+        """Compute the feature values of the open project (**Compute now**, #1967).
+
+        The values are those of the ``compute-feature-values`` service command
+        ([`compute_feature_values`][tether.services.feature_values.compute_feature_values]),
+        written into the open project under the session lock: the write guard asserts the
+        exact lock nonce held when the job started. The job runs on the background-task
+        service with its progress and **Cancel**; a cancel writes nothing. When it ends, the
+        ranker reads the values and fits again, and a Similar traces search that had no
+        values runs again. Returns whether the job started; a refusal is a status message.
+        """
+        from tether.gui.tasks import TaskCancelled
+        from tether.services.feature_values import FeatureValuesStopped, compute_feature_values
+
+        verb = "Compute feature values"
+        if self._curation_project is not None:
+            self._refresh_project_lock()
+        reason = self._correction_write_unavailable()
+        if reason is None and self._tasks.busy:
+            reason = "a background task is running; wait for it to finish"
+        project = self._curation_project
+        if reason is None and project is not None:
+            try:
+                nonce = project._assert_held_lock()
+            except Exception:  # noqa: BLE001 - fail closed: any doubt about ownership refuses
+                self._refresh_project_lock()
+                reason = self._curation_read_only_reason or "the session lock is not held"
+        if reason is not None or project is None:
+            self._status(f"{verb} unavailable: {reason}")
+            return False
+
+        def guard() -> None:
+            project._assert_held_lock(expected_nonce=nonce)
+
+        def task(*, cancel: Any, progress: Any) -> Any:
+            try:
+                return compute_feature_values(
+                    project,
+                    write_guard=guard,
+                    stop=lambda: cancel.cancelled,
+                    progress=progress.report,
+                )
+            except FeatureValuesStopped:
+                raise TaskCancelled from None
+
+        self._status("Computing the feature values…")
+        started = self._tasks.start(
+            task,
+            context=("feature-values", project.path),
+            label="Computing feature values",
+            on_finished=self._finish_feature_values,
+            cancellable=True,
+            reports_progress=True,
+        )
+        self._sync_project_write_controls()
+        return started is not None
+
+    def _finish_feature_values(self, outcome: TaskOutcome) -> None:
+        """Apply finished feature values on the main thread: rank and search again."""
+        from tether.gui.messages import Level
+        from tether.gui.tasks import TaskState
+
+        verb = "Compute feature values"
+        self._sync_project_write_controls()
+        if self._curation_project is None:
+            self._retry_session_release()
+        if outcome.state is TaskState.CANCELLED:
+            self._status(f"{verb}: cancelled, nothing was written")
+            return
+        if outcome.state is not TaskState.DONE:
+            # A lost lock is one way to fail: the refresh turns the window read-only then.
+            self._refresh_project_lock()
+            self._status(f"{verb} failed: {outcome.error}", Level.ERROR)
+            return
+        path = self._project_path
+        if path is None or outcome.context[1] != path:
+            return  # the project the values are for is no longer open
+        result = outcome.value
+        self._reset_presort()
+        self._start_presort(path)
+        similar = self._similar
+        if similar is not None and similar.reason is not None:
+            name, _state, _category = self._similar_cells(similar.row)
+            self._run_similar(path, similar.row, similar.scope, name)
+        noun = "molecule" if result.n_computed == 1 else "molecules"
+        self._status(f"Computed the feature values of {result.n_computed} {noun}")
 
     def _start_presort(self, path: Path) -> None:
         """Read the feature values, then fit the ranker on a worker (PRD §7.5, #639).
@@ -3158,6 +3284,7 @@ class TetherShell:
             )
             return
         self._presort_read = read
+        self._show_feature_gap(path, read.reason)
         self._open_model_sessions(path, read)
         row = self._molecule_list.currentRow()
         self._open_movie = self._traces[row].movie_id if 0 <= row < len(self._traces) else None
@@ -3196,6 +3323,7 @@ class TetherShell:
         A condition whose model loaded (#640) is scored by that model; the other molecules
         by the fit of the project at open (#639), when there is one.
         """
+        from tether.gui.ranker_panel import plain_reason
         from tether.services.ranking import combined_fit, model_scores
 
         read = self._presort_read
@@ -3211,6 +3339,10 @@ class TetherShell:
                 continue
             used.append(cid)
         if fit is None and not scores:
+            if self._feature_gap is not None:
+                reason = f"{self._feature_gap}; press Compute now to compute them"
+            elif reason is not None:
+                reason = plain_reason(reason)
             self._set_ranker_model(f"No model loaded: {reason}. The list is in file order.", level)
             return
         self._presort_fit = combined_fit(read, fit, scores)
@@ -4376,9 +4508,9 @@ class TetherShell:
         finally:
             QtWidgets.QApplication.restoreOverrideCursor()
         self._similar = result
-        self._show_similar(name)
-        if result.reason is not None:
-            self._status(f"{verb}: no result: {result.reason}")
+        reason = self._show_similar(name)
+        if reason is not None:
+            self._status(f"{verb}: no result: {reason}")
         else:
             where = "its movie" if scope == "movie" else "its condition"
             self._status(
@@ -4401,6 +4533,7 @@ class TetherShell:
             assign=self.assign_similar_category,
             back=self.back_to_list,
             close=self.close_similar,
+            compute=lambda: self.compute_feature_values(),
         )
         self._similar_dock = self._attach_section_dock(
             CURATE_SECTION, "Similar traces", self._similar_panel.widget, DockArea.RIGHT
@@ -4437,11 +4570,23 @@ class TetherShell:
             return name, "", ""
         return name, STATE_TEXT[state.curation], state.category
 
-    def _show_similar(self, name: str) -> None:
-        """Show ``self._similar`` in the Similar traces dock, and show the dock."""
+    def _show_similar(self, name: str) -> str | None:
+        """Show ``self._similar`` in the Similar traces dock, and show the dock.
+
+        Returns why there is no result, as the header says it, else ``None``. A result with no
+        feature values says so in plain words and offers **Compute now** (#1967).
+        """
+        from tether.gui.ranker_panel import plain_reason
         from tether.gui.similar_panel import distance_text, header_text
 
         result = self._similar
+        reason, offer = result.reason, False
+        if reason is not None and self._project_path is not None:
+            gap = self._feature_gap_text(self._project_path, reason)
+            if gap is not None:
+                reason, offer = f"{gap}; press Compute now to compute them", True
+            else:
+                reason = plain_reason(reason)
         self._ensure_similar_dock()
         assert self._similar_panel is not None and self._similar_dock is not None
         rows = []
@@ -4455,13 +4600,18 @@ class TetherShell:
             features=result.features,
             constant_features=result.constant_features,
             n_unsearchable=result.n_unsearchable,
-            reason=result.reason,
+            reason=reason,
         )
         self._similar_panel.show_result(
-            header, result.scope, rows, self._similar_categories(result.row)
+            header,
+            result.scope,
+            rows,
+            self._similar_categories(result.row),
+            offer_compute=offer,
         )
         self._similar_dock.setVisible(True)
         self._similar_dock.raise_()
+        return reason
 
     def _similar_categories(self, store_row: int) -> list[str]:
         """The category list of the condition of ``store_row``'s molecule, or ``[]``."""
