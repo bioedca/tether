@@ -121,6 +121,26 @@ interpreter](../troubleshooting.md#idealization-cannot-find-the-sidecar-interpre
 The fit is the same as `tether idealize` with the same choices. A fit from the dialog stores
 the same model as `idealize_molecules` with the same arguments.
 
+### See the fit in the Jobs panel
+
+The **Jobs** button is at the right end of the status bar. It reads `1 running` while the fit
+runs. A fit, a preview, an extraction and an export are each a job.
+
+Click **Jobs** to open the **Jobs** panel. When the button has the focus, **Space** opens it
+too. The panel gives each job of the session, newest first:
+
+- its name
+- its progress, for example `2 of 4`
+- the time since it started
+- its result line
+
+**Cancel** in the panel does the same as **Cancel** in the status bar. A job that cannot stop
+has no **Cancel**.
+
+When a job ends, the button reads `● finished` until you open the panel. The status bar also
+gives one line on how the job ended. **Go to result** of a finished fit opens the **Curate and
+correct** section. The panel keeps the jobs until you close Tether.
+
 ## Fit the whole project from the command line
 
 1. Close the project in the desktop application.

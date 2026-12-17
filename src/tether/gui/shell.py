@@ -954,6 +954,12 @@ class TetherShell:
         # None (the synthetic/no-project default) makes "Idealize project…" report that
         # a project must be loaded; make_store_idealizer(project) wires the real command.
         self._idealizer = idealizer
+        # The jobs of the session (#1926): every named background task, running and finished,
+        # for the Jobs indicator and panel of the status bar. Made first, so each task
+        # service and page built below can record into it.
+        from tether.gui.tasks import JobLog
+
+        self._jobs = JobLog()
         # The open "Idealize project…" dialog, retained while it shows, or None.
         self._idealize_dialog: Any | None = None
         # The open "Threshold-reject…" dialog (#643), retained while it shows, or None.
@@ -1704,19 +1710,25 @@ class TetherShell:
         # sidecar can block for a cold-JIT first run), polled by a main-thread QTimer so
         # the GUI stays live and the overlay draw + status update happen on the main
         # thread. The service sets the wait cursor and drives the busy indicator.
-        self._tasks = TaskService(poll_ms=_IDEALIZE_POLL_MS, indicator=self._busy_indicator)
+        self._tasks = TaskService(
+            poll_ms=_IDEALIZE_POLL_MS, indicator=self._busy_indicator, jobs=self._jobs
+        )
         # Locate / download a movie (#638) reads files only, never the project's lock, so it
         # has a worker of its own: a long checksum read never holds up a curation write. It
         # has an indicator of its own too, beside the fit's, so two tasks that overlap each
         # keep their name, progress and Cancel until their own end (#1463).
         self._movie_indicator = BusyIndicator()
         self._window.statusBar().addPermanentWidget(self._movie_indicator)
-        self._movie_tasks = TaskService(poll_ms=_IDEALIZE_POLL_MS, indicator=self._movie_indicator)
+        self._movie_tasks = TaskService(
+            poll_ms=_IDEALIZE_POLL_MS, indicator=self._movie_indicator, jobs=self._jobs
+        )
         # The ranker's fit (#639) opens no project file, so it has a worker of its own too:
         # it never holds up a curation write or the project fit.
         self._rank_indicator = BusyIndicator()
         self._window.statusBar().addPermanentWidget(self._rank_indicator)
-        self._rank_tasks = TaskService(poll_ms=_IDEALIZE_POLL_MS, indicator=self._rank_indicator)
+        self._rank_tasks = TaskService(
+            poll_ms=_IDEALIZE_POLL_MS, indicator=self._rank_indicator, jobs=self._jobs
+        )
         self._curator_label = QtWidgets.QLabel()
         self._curator_label.setAccessibleName("Curator name")
         self._window.statusBar().addPermanentWidget(self._curator_label)
@@ -1727,6 +1739,17 @@ class TetherShell:
         self._personal_copy_label.hide()
         self._window.statusBar().addPermanentWidget(self._personal_copy_label)
         self._sync_curator_label()
+        # The Jobs indicator (#1926), at the right of the status bar: it counts the jobs of
+        # the session and opens their panel. The first line a job's outcome posts is its
+        # result line; a job whose outcome posts none gets one line from the panel.
+        from tether.gui.jobs_panel import JobsIndicator, JobsPanel
+
+        self._jobs_panel = JobsPanel(
+            self._jobs, self._window, open_section=self.set_section, post=self._status
+        )
+        self._jobs_indicator = JobsIndicator(self._jobs, self._jobs_panel)
+        self._window.statusBar().addPermanentWidget(self._jobs_indicator)
+        self._messages.subscribe(lambda message: self._jobs.note_line(message.text))
 
         # The stored layout, last: every dock built at startup exists by now (#628).
         self._restore_layout()
@@ -2473,7 +2496,11 @@ class TetherShell:
         from tether.gui.extraction import ExtractionSection
 
         self._extraction = ExtractionSection(
-            status=self._status, open_project=self.load_project, window=self._window
+            status=self._status,
+            open_project=self.load_project,
+            window=self._window,
+            jobs=self._jobs,
+            section=PREPARE_SECTION,
         )
         return self._extraction.widget
 
@@ -2800,6 +2827,21 @@ class TetherShell:
     def movie_indicator(self) -> Any:
         """The status-bar `BusyIndicator` of a movie locate or download (#638, #1463)."""
         return self._movie_indicator
+
+    @property
+    def jobs(self) -> Any:
+        """The [`JobLog`][tether.gui.tasks.JobLog] of the session's named tasks (#1926)."""
+        return self._jobs
+
+    @property
+    def jobs_indicator(self) -> Any:
+        """The **Jobs** button: `JobsIndicator` of [`tether.gui.jobs_panel`][]."""
+        return self._jobs_indicator
+
+    @property
+    def jobs_panel(self) -> Any:
+        """The **Jobs** panel, a `JobsPanel` of [`tether.gui.jobs_panel`][] (#1926)."""
+        return self._jobs_panel
 
     def _apply_menu_icons(self, active: Any) -> None:
         """Set each menu icon for ``active``; called again after each change of theme."""
@@ -10401,6 +10443,7 @@ class TetherShell:
             fit,
             context=fit,
             label=what,
+            go_to=CURATE_SECTION,
             on_finished=self._finish_idealize,
             cancellable=True,
             reports_progress=True,
@@ -10626,6 +10669,7 @@ class TetherShell:
             self._correction_summary.close()
             self._correction_summary = None
         self._close_manual_factor_dialog()
+        self._jobs_panel.close()  # the Jobs panel is a window of its own (#1926)
         if session_project is not None and future is not None and not future.done():
             # Keep both lifecycle ownership records until the abandoned writer
             # settles. The repeating timer then attempts release and keeps retrying
