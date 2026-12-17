@@ -1229,6 +1229,23 @@ def test_a_frame_time_typed_in_the_import_dock_fills_the_field(page, qtbot, tmp_
 
 @pytest.mark.gui
 @needs_qt
+def test_a_frame_time_typed_for_one_movie_is_not_stored_for_the_next(page, qtbot, tmp_path) -> None:
+    # Movie B is chosen and extracted before its summary is read: the 0.05 s still in the
+    # field was typed for movie A and must not be recorded as B's frame time.
+    page.set_movie(_write_movie(tmp_path / "a.tif"))
+    _wait_summary(qtbot, page)
+    page.set_frame_time("0.05")
+    page.set_movie(_write_movie(tmp_path / "b.tif"))
+    output = tmp_path / "b.tether"
+    assert page.extract(output) is True
+    _wait(qtbot, page)
+    *_, record = _stored(output)
+    assert record.frame_time_origin == "unknown"
+    assert "frame time not given" in page.result_label.text()
+
+
+@pytest.mark.gui
+@needs_qt
 @pytest.mark.parametrize("text", ["abc", "0", "-1", "nan", "inf"])
 def test_a_frame_time_that_is_not_seconds_above_zero_is_refused(page, tmp_path, text) -> None:
     page.set_movie(_write_movie(tmp_path / "movie.tif"))

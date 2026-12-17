@@ -846,10 +846,14 @@ class ExtractionSection:
         if not name:
             self._error_label.setText("Not extracted: name the condition under New project first")
             return None
+        # The field counts only for the movie it was filled or typed for: one chosen since
+        # then, its summary not yet read, takes the Import dock's value, else none.
+        own = self._frame_time_movie == (self._movie_field.text().strip() or None)
+        typed = own and self._frame_time_typed_by_user
         # A frame time typed in the Import dock counts before the movie's summary is read.
-        frame_time = None if self._frame_time_typed_by_user else self.given_frame_time()
+        frame_time = None if typed else self.given_frame_time()
         text = self._frame_time_field.text().strip()
-        if text and not self._frame_time_field.isReadOnly():
+        if own and text and not self._frame_time_field.isReadOnly():
             try:
                 frame_time = float(text)
             except ValueError:
