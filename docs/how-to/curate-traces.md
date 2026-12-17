@@ -32,13 +32,24 @@ On Windows and Linux, you can also start Tether from the Start menu or applicati
 application window then shows the start page. To open the project, do one of these:
 
 - Click **Open project…** on the start page.
+- Click the project under **Recent projects** on the start page.
 - Choose **File → Open project…**.
 - Drop the `.tether` file on the application window.
 
 A dropped file of a different type does not open, and the status bar says why.
 
 **File → Open recent** lists the last ten projects you opened on this computer. A project
-whose file was moved or deleted shows grayed out, with its path.
+whose file was moved or deleted shows grayed out, with its path. **Recent projects** on the
+start page shows the same list. If you have not opened a project yet, it says so.
+
+The start page also has these entries:
+
+- **New project from a movie** opens the **Prepare** section and asks for the movies
+  ([Import movies](import-movies.md)).
+- **Import existing analysis** opens the Deep-LASI wizard of **Import → Deep-LASI bundle…**.
+
+Each entry has one line under it that says what it does. Press Tab to move to an entry.
+Press Enter or Space to select it.
 
 When the project opens, the status bar at the bottom of the application window names it and its molecule
 count:
@@ -129,6 +140,11 @@ The intensity and FRET plots go back to the whole trace, and the FRET axis to 0 
 molecule also shows its whole trace, unless the **Keep zoom** box is on. While the two time
 plots show different time ranges, the intensity plot shows its own time values too.
 
+After [Idealize project](idealize.md), the fitted path of the selected molecule is a wide
+stepped line drawn over the FRET trace. The E histogram beside it has a line at each state
+level that the path visits. Press the S key, or choose **Curation → Show idealized path**, to
+hide or show the path and its lines. This changes the view only. The path stays in the project.
+
 1. Press **Right arrow** or **Down arrow** for the next molecule.
 2. Press **Left arrow** or **Up arrow** for the previous one.
 3. Or click a name in the list.
@@ -159,7 +175,8 @@ The table can show these columns:
 - **Total intensity**: the mean of D + A in the analysis window.
 - **Window**: the length of the analysis window, in frames.
 - **Bleach frame**: the first frame of the trace where the donor or the acceptor bleaches.
-- **States**: the number of states of the idealized path.
+- **States**: the number of states that the molecule's idealized path visits. It fills in
+  when a fit from **Idealize project** ends.
 - **Score**: the ranker's score, from 0 to 1.
 
 A cell is empty when its value does not exist. For example, a score is empty before the
@@ -870,6 +887,30 @@ Each accept, reject, un-reject and reason change goes to the project's
 undo or redo. A category or window edit, and its undo or redo, goes to the molecule edit log
 `/settings/molecule_audit`.
 
+## 6. Finish the curation of a movie
+
+You do not have to decide every molecule. When you have decided the molecules that matter,
+choose **Curation → Finish curation…**. The **Finish curation…** button beside the counts
+above the molecule list does the same. It finishes the curation of the open movie.
+
+- When undecided molecules remain, a question gives their count. Click **Leave them out** to
+  leave them out of idealization and plots, or **Keep them** to keep them. **Cancel** changes
+  nothing.
+- When no molecule is undecided, Tether asks nothing.
+
+Tether records the answer with the curator name and the time. The status bar names the rule,
+and the next-step strip then moves to the next step. The Ranker dock also offers to retrain the
+model of the condition, as **Finish movie** does.
+
+After the finish, each layer of Analyze states the rule beside its name, for example
+`All molecules — accepted only; 25 undecided left out`. The idealization of the project follows
+it too ([Idealize](idealize.md)).
+
+An accept, a reject or an un-reject of a molecule of the movie returns the movie to curation.
+To do that without a decision, choose **Curation → Reopen curation**. Finish the movie again
+when you are done. The command line has the same two actions, `tether finish-curation` and
+`tether reopen-curation` ([command line](../cli.md#tether-finish-curation)).
+
 ## Change a key
 
 You can move every curation key, for example to a key that is easier to reach. Choose
@@ -925,6 +966,10 @@ gets its first key, unless you already use that key.
   trace matrix and subset exports. The molecule-table CSV still lists it, with `reject` in
   its `curation_label` column. That table is a full inventory
   ([Exports: selection](../reference/exports.md#selection)).
+
+- **Finish curation** of a movie decides what its undecided molecules do. **Leave them out**
+  keeps them out of idealization and plots. **Keep them** keeps them in
+  ([Finish the curation of a movie](#6-finish-the-curation-of-a-movie)).
 
 Accepts and rejects are also the training labels for the quality ranker that orders molecules
 for review ([curation label](../glossary.md#curation-label-category-quality-class)).

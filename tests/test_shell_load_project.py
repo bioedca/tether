@@ -1716,6 +1716,7 @@ def test_curation_does_not_refresh_an_empty_layer_list(shell, qtbot, tmp_path) -
 
     project, *_ = _round_trip_store(tmp_path, n=3, t=12)
     assert shell.load_project(project.path) is not None
+    shell.analysis_section.remove_series(0)  # the default layer (#1973): an empty list
     shell.set_section("curate")
     qtbot.keyClick(shell.molecule_list, QtCore.Qt.Key.Key_Backspace)
     assert "Rejected" in shell.status_message

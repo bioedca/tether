@@ -31,6 +31,8 @@ The command line has these subcommands:
 | [`tether return-leg`](#tether-return-leg) | Reads what the SMD file that tMAVEN saved changes, and writes the changes that you name. |
 | [`tether deeplasi-import`](#tether-deeplasi-import) | Makes a project from a folder of Deep-LASI files, without re-extraction. |
 | [`tether label reject`](#tether-label-reject) | Rejects a molecule with a reason, or gives its reject another reason. |
+| [`tether finish-curation`](#tether-finish-curation) | Records that the curation of a movie is finished, and what happens to its undecided molecules. |
+| [`tether reopen-curation`](#tether-reopen-curation) | Returns a movie whose curation is finished to curation. |
 | [`tether info`](#tether-info) | Reads projects and prints a summary. It changes nothing. |
 | [`tether status`](#tether-status) | Reads a project and prints which steps are complete, which are stale and what to do next. |
 | [`tether idealize`](#tether-idealize) | Fits the traces of a project that exists. |
@@ -1722,7 +1724,8 @@ make a recipe not valid:
 - a policy with a missing value,
 - a **publish step**. A recipe can make and upload a deposit draft, but it can never publish.
 - an `approve` step. A recipe approves only with a policy.
-- a `finish-review` step with no `policy` field. The field holds the text of the rule.
+- a `finish-review`, `finish-curation` or `reopen-curation` step with no `policy` field. The
+  field holds the text of the rule.
 - a field that names an account secret.
 
 **A recipe from a later version of Tether.** A request holds every field, even a field that holds
@@ -2610,6 +2613,77 @@ exp.tether: rejected 9f3c2a71 with the reason artifact (drift at 40 s)
 
 On a molecule that is rejected already with another reason, the line reads
 `exp.tether: the reject of 9f3c2a71 now has the reason artifact (drift at 40 s)` instead.
+
+## `tether finish-curation`
+
+Record that the curation of one movie is finished for now, as **Finish curation** does in the
+application. The record names who finished and when. When undecided molecules remain, give
+`--undecided` to say what happens to them. After the finish of each movie that has undecided
+molecules, `tether status` no longer names curation as the next step.
+
+```text
+tether finish-curation [-h] [--movie MOVIE] [--by NAME]
+                       [--undecided {leave-out,keep}]
+                       project
+```
+
+| Argument | Default | Meaning |
+|---|---|---|
+| `project` | required | The `.tether` project. |
+| `--movie MOVIE` | the one movie | The movie, by its `movie_id` or its file name. You can leave it out when only one movie of the project has molecules. |
+| `--by NAME` | your login name | The name of the person who finished. |
+| `--undecided {leave-out,keep}` | none | What happens to the undecided molecules of the movie. `leave-out` leaves them out of idealization and plots. `keep` keeps them. It is necessary when undecided molecules remain. |
+
+The record is one row of `/settings/curation_finishes`. It holds the rule, the accepted, rejected
+and undecided counts, and one SHA-256 of the curation labels of the movie. A later accept, reject
+or clear of a molecule of the movie changes that SHA-256. The movie then returns to curation, and
+you finish it again. A category change does not return the movie to curation.
+
+A recipe step must give the field `policy` in place of `by`. The record then names that rule, not
+a person.
+
+`tether idealize` fits every molecule that is not rejected. It leaves out the undecided molecules
+of a movie finished with `leave-out`, and its report says how many it left out. ADR-0171 gives
+the full rule.
+
+**Exit codes:**
+
+- `0`: Tether stored the finish, or the same finish was in force already.
+- `1`: the write failed, for example because the project is locked.
+- `2`: Tether refused before any write. The movie has undecided molecules and no `--undecided`,
+  the movie has no molecules, or the project has more than one movie and no `--movie`.
+
+### Example — finish a movie and leave out its undecided molecules
+
+```console
+$ tether finish-curation exp.tether --movie movie_01.tif --undecided leave-out --by "A. Curator"
+exp.tether: the curation of movie_01.tif is finished by A. Curator (32 accepted, 8 rejected, 25 undecided); the 25 undecided are left out of idealization and plots
+```
+
+## `tether reopen-curation`
+
+Return a movie whose curation is finished to curation, as **Reopen curation** does in the
+application. `tether status` then names curation as the next step again.
+
+```text
+tether reopen-curation [-h] [--movie MOVIE] [--by NAME] project
+```
+
+| Argument | Default | Meaning |
+|---|---|---|
+| `project` | required | The `.tether` project. |
+| `--movie MOVIE` | the one movie | The movie, by its `movie_id` or its file name. |
+| `--by NAME` | your login name | The name of the person who reopened. |
+
+The command adds one `reopen` row to `/settings/curation_finishes`. The earlier finish stays on
+record.
+
+**Exit codes:**
+
+- `0`: Tether stored the reopen.
+- `1`: the write failed, for example because the project is locked.
+- `2`: Tether refused before any write, for example because the curation of the movie is not
+  finished.
 
 ## `tether info`
 
@@ -3859,6 +3933,8 @@ The table comes from the registry in `tether.services.registry`. A test fails if
 | `tether return-leg` | `tether.services.handoff.ReturnLegRequest` (version 1) | `tether.services.handoff.ReturnLegResult` | read what a tMAVEN return leg changes, and write the changes a person names |
 | `tether deeplasi-import` | `tether.services.deeplasi.DeepLasiImportRequest` (version 1) | `tether.services.deeplasi.DeepLasiImportResult` | import the Deep-LASI acquisitions of a folder into a .tether project |
 | `tether label reject` | `tether.services.curation.LabelRejectRequest` (version 1) | `tether.services.curation.LabelRejectResult` | reject a molecule of a .tether project with a reason, or give its reject another |
+| `tether finish-curation` | `tether.services.curation_finish.FinishCurationRequest` (version 1) | `tether.services.curation_finish.FinishCurationResult` | record that the curation of a movie is finished, and its undecided rule |
+| `tether reopen-curation` | `tether.services.curation_finish.ReopenCurationRequest` (version 1) | `tether.services.curation_finish.FinishCurationResult` | return a movie whose curation is finished to curation |
 | `tether package create` | `tether.services.package.PackageCreateRequest` (version 1) | `tether.services.package.PackageCreateResult` | write the deposit package of one or more .tether projects into a new folder |
 | `tether package check` | `tether.services.package.PackageCheckRequest` (version 1) | `tether.services.package.PackageCheckResult` | check the sources and the size of a deposit package before it is written |
 | `tether package verify` | `tether.services.package.PackageVerifyRequest` (version 1) | `tether.services.package.PackageVerifyResult` | read a written deposit package again and list each problem |
