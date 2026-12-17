@@ -16,13 +16,25 @@ criteria of #641:
    stored for each, with one audit row for each molecule; a "No" writes nothing.
 5. With no feature values, the dock and the status say why there is no result.
 
+And the rules of #1967, which computes the feature values from the application:
+
+6. On a project with no feature values, the Similar traces dock and the Ranker dock say so in
+   plain words and offer **Compute now**, which fills them; **Find similar traces** then
+   returns molecules (the tutorial movie, extracted as the tutorial does).
+7. The values are equal to those of a direct call of ``compute_features``; the job reports
+   its progress, and a stop or a **Cancel** writes nothing.
+8. The ``compute-feature-values`` command is registered and has a command-line route.
+9. No text the docks or the status show names a Python function.
+
 All tests run headless over real ``.tether`` stores (``ranked_store`` of
-``tests/test_services_ranking.py``).
+``tests/test_services_ranking.py``, and the tutorial movie of ``docs/tutorial``).
 """
 
 from __future__ import annotations
 
 import importlib.util
+import shutil
+from pathlib import Path
 
 import pytest
 
@@ -364,8 +376,323 @@ def test_no_feature_values_says_why(qtbot, shell, tmp_path) -> None:
     assert "no feature values" in shell.similar_panel.header
     assert shell.similar_panel.rows() == []
     assert shell.status_message.startswith("Find similar: no result: ")
+    # Plain words, and the action that fills them (#1967).
+    assert "compute_features" not in shell.similar_panel.header
+    assert "compute_features" not in shell.status_message
+    assert "Compute now" in shell.similar_panel.header
+    assert not shell.similar_panel.compute_button.isHidden()
 
 
 def test_no_project_says_so(qtbot, shell) -> None:
     assert shell.find_similar() is None
     assert shell.status_message.startswith("Find similar unavailable")
+
+
+# --- 6 to 9. compute the feature values from the application (#1967) -------------------------
+
+_ROOT = Path(__file__).resolve().parents[1]
+TUTORIAL_MOVIE = _ROOT / "docs" / "tutorial" / "data" / "tutorial_movie.tif"
+
+
+def _tutorial_project(tmp_path, monkeypatch) -> Path:
+    """Extract the tutorial movie as ``docs/tutorial.md`` does: a project with no values."""
+    from tether.cli import main
+
+    shutil.copyfile(TUTORIAL_MOVIE, tmp_path / "tutorial_movie.tif")
+    monkeypatch.chdir(tmp_path)
+    assert main(["extract", "tutorial_movie.tif", "-o", "tutorial.tether"]) == 0
+    return tmp_path / "tutorial.tether"
+
+
+def _has_table(path) -> bool:
+    import h5py
+
+    with h5py.File(path, "r") as f:
+        return "features" in f and "table" in f["features"]
+
+
+def test_compute_now_fills_the_values_and_find_similar_then_returns_molecules(
+    qtbot, shell, tmp_path, monkeypatch
+) -> None:
+    path = _tutorial_project(tmp_path, monkeypatch)
+    _open(qtbot, shell, path)
+    ranker = shell.ranker_panel
+    assert ranker.missing_text == (
+        "The project has no feature values yet. The ranker and Find similar traces read them."
+    )
+    assert ranker.button("compute").isVisibleTo(ranker.widget)
+    assert "Compute now" in ranker.model_text
+    assert "compute_features" not in ranker.model_text
+
+    shell.molecule_list.setCurrentRow(0)
+    assert shell.find_similar().results == ()
+    panel = shell.similar_panel
+    assert not panel.compute_button.isHidden()
+
+    panel.compute_button.click()
+    assert shell.feature_values_busy
+    qtbot.waitUntil(lambda: not shell.feature_values_busy, timeout=60000)
+    qtbot.waitUntil(lambda: not shell.ranker_busy, timeout=20000)
+
+    assert _has_table(path)
+    # The search that had no values ran again, from the same molecule, with molecules now.
+    result = shell.similar_result
+    assert result.reason is None and len(result.results) == 2
+    assert panel.compute_button.isHidden()
+    assert panel.header.startswith("Traces like ")
+    assert ranker.missing_text is None
+    assert not ranker.button("compute").isVisibleTo(ranker.widget)
+    assert "compute_features" not in ranker.model_text
+    texts = [m.text for m in shell.messages.history]
+    assert "Computed the feature values of 3 molecules" in texts
+    assert not any("compute_features" in text for text in texts)
+    # And F finds them from the list again.
+    assert len(shell.find_similar().results) == 2
+
+
+def test_the_values_are_those_of_a_direct_call(tmp_path) -> None:
+    from tether.project.features import compute_features, read_features
+    from tether.services import run as run_service
+    from tether.services.feature_values import ComputeFeatureValuesRequest, compute_feature_values
+
+    project, _ = _store(tmp_path, features=False)
+    seen: list[tuple[int, int]] = []
+    result = compute_feature_values(
+        project, progress=lambda done, total: seen.append((done, total))
+    )
+    ours = read_features(project.path)
+    assert result.n_computed == len(ours) == 20 and result.n_missing_before == 20
+    assert seen == [(i, 20) for i in range(1, 21)]
+
+    compute_features(project)
+    direct = read_features(project.path)
+    _assert_same_table(ours, direct)
+    # The registered command writes the same table.
+    run_service(ComputeFeatureValuesRequest(project=str(project.path)))
+    _assert_same_table(read_features(project.path), direct)
+
+
+def _assert_same_table(ours, direct) -> None:
+    """Every column equal, an undefined (NaN) value at the same places."""
+    import numpy as np
+
+    assert ours.dtype == direct.dtype
+    for name in ours.dtype.names:
+        if ours.dtype[name].kind in "fi":
+            np.testing.assert_array_equal(ours[name], direct[name], err_msg=name)
+        else:
+            assert [_text(v) for v in ours[name]] == [_text(v) for v in direct[name]], name
+
+
+def test_missing_only_writes_nothing_when_every_molecule_has_values(tmp_path) -> None:
+    from tether.services import run as run_service
+    from tether.services.feature_values import ComputeFeatureValuesRequest, feature_coverage
+
+    project, _ = _store(tmp_path, features=False)
+    assert feature_coverage(project.path).describe() == "the project has no feature values yet"
+    request = ComputeFeatureValuesRequest(project=str(project.path), missing_only=True)
+    first = run_service(request)
+    assert first.written and first.n_computed == 20
+    assert feature_coverage(project.path).complete
+    second = run_service(request)
+    assert not second.written and second.n_computed == 0
+
+
+def test_a_stop_writes_nothing(tmp_path) -> None:
+    from tether.services.feature_values import FeatureValuesStopped, compute_feature_values
+
+    project, _ = _store(tmp_path, features=False)
+    calls: list[int] = []
+
+    def stop() -> bool:
+        calls.append(1)
+        return len(calls) > 5
+
+    with pytest.raises(FeatureValuesStopped):
+        compute_feature_values(project, stop=stop)
+    assert not _has_table(project.path)
+
+
+def test_cancel_in_the_application_writes_nothing(qtbot, shell, tmp_path, monkeypatch) -> None:
+    import threading
+
+    from tether.services import feature_values
+
+    project, _ = _store(tmp_path, features=False)
+    _open(qtbot, shell, project.path)
+    started = threading.Event()
+
+    def slow(project, *, stop, progress, **_kwargs):
+        progress(1, 4)
+        started.set()
+        while not stop():
+            threading.Event().wait(0.01)
+        raise feature_values.FeatureValuesStopped("stopped; nothing was written")
+
+    monkeypatch.setattr(feature_values, "compute_feature_values", slow)
+    assert shell.compute_feature_values()
+    assert started.wait(10)
+    indicator = shell.busy_indicator
+    qtbot.waitUntil(lambda: not indicator.progress_row.isHidden(), timeout=10000)
+    assert indicator.progress_row.value() == 25
+    assert not indicator.cancel_button.isHidden()
+    indicator.cancel_button.click()
+    qtbot.waitUntil(lambda: not shell.feature_values_busy, timeout=10000)
+    assert shell.status_message == "Compute feature values: cancelled, nothing was written"
+    assert not _has_table(project.path)
+
+
+def test_compute_now_is_refused_with_no_project(shell) -> None:
+    assert not shell.compute_feature_values()
+    assert shell.status_message.startswith("Compute feature values unavailable: ")
+
+
+def test_the_command_line_route_computes_the_values(tmp_path, capsys) -> None:
+    from tether.cli import main
+    from tether.services import command
+
+    entry = command("compute-feature-values")
+    assert entry.request_type.COMMAND == "compute-feature-values"
+    project, _ = _store(tmp_path, features=False)
+    assert main(["compute-feature-values", str(project.path)]) == 0
+    assert capsys.readouterr().out.endswith("computed the feature values of 20 molecules\n")
+    assert main(["compute-feature-values", str(project.path), "--missing-only"]) == 0
+    assert "nothing written" in capsys.readouterr().out
+    assert main(["compute-feature-values", str(tmp_path / "absent.tether")]) == 2
+
+
+def test_a_recipe_can_name_the_command(tmp_path) -> None:
+    from tether.services.feature_values import ComputeFeatureValuesRequest
+    from tether.services.recipe import recipe_from_text, recipe_to_text
+
+    request = ComputeFeatureValuesRequest(project=str(tmp_path / "p.tether"), missing_only=True)
+    text = recipe_to_text([request], folder=tmp_path)
+    assert '"command": "compute-feature-values"' in text
+    (step,) = recipe_from_text(text, folder=tmp_path).steps
+    assert step.request == request
+
+
+def test_a_ranking_reason_names_no_python_function() -> None:
+    from tether.gui.ranker_panel import plain_reason
+
+    assert plain_reason("the project has no feature values (run compute_features on it)") == (
+        "the project has no feature values (press Compute now)"
+    )
+    assert plain_reason("the molecule has no condition") == "the molecule has no condition"
+
+
+def test_the_coverage_says_how_many_molecules_lack_values(tmp_path) -> None:
+    import h5py
+
+    from tether.services.feature_values import FeatureCoverage, feature_coverage
+
+    assert FeatureCoverage(5, 1).describe() == "1 of 5 molecules has no feature values yet"
+    assert FeatureCoverage(5, 2).describe() == "2 of 5 molecules have no feature values yet"
+    empty = tmp_path / "empty.tether"
+    h5py.File(empty, "w").close()
+    assert feature_coverage(empty) == FeatureCoverage(0, 0)
+
+
+def test_a_stop_before_the_write_writes_nothing(tmp_path) -> None:
+    from tether.services.feature_values import FeatureValuesStopped, compute_feature_values
+
+    project, _ = _store(tmp_path, features=False)
+    calls: list[int] = []
+
+    def stop() -> bool:  # True only at the last check, after the 20 molecules
+        calls.append(1)
+        return len(calls) > 20
+
+    with pytest.raises(FeatureValuesStopped):
+        compute_feature_values(project, stop=stop)
+    assert not _has_table(project.path)
+
+
+def test_a_molecule_with_no_spatial_row_gets_undefined_spatial_values(
+    tmp_path, monkeypatch
+) -> None:
+    import math
+
+    from tether.project import features as store
+    from tether.project.features import read_features
+    from tether.services.feature_values import compute_feature_values
+
+    project, _ = _store(tmp_path, features=False)
+    monkeypatch.setattr(store, "_spatial_features_by_id", lambda _path: {})
+    compute_feature_values(project)
+    table = read_features(project.path)
+    assert all(math.isnan(v) for v in table["aperture_overlap"])
+
+
+def _raise(error):
+    def fail(*_args, **_kwargs):
+        raise error
+
+    return fail
+
+
+@pytest.mark.parametrize(
+    ("target", "error", "refusal", "words"),
+    [
+        ("feature_coverage", OSError("disk"), False, "cannot read"),
+        ("feature_coverage", None, True, "has no molecules"),
+        ("_windowed_rows_and_windows", ValueError("no layer"), True, "cannot compute"),
+        ("_windowed_rows_and_windows", OSError("disk"), False, "cannot read"),
+        ("_write_features_table", RuntimeError("window"), False, "analysis window changed"),
+        ("_write_features_table", OSError("disk"), False, "cannot write"),
+    ],
+)
+def test_a_read_or_write_problem_is_a_refusal_or_a_failure(
+    tmp_path, monkeypatch, target, error, refusal, words
+) -> None:
+    from tether.project import features as store
+    from tether.services import feature_values
+    from tether.services.base import CommandFailed, RequestRefused
+
+    project, _ = _store(tmp_path, features=False)
+    if target == "feature_coverage":
+        fake = (
+            _raise(error)
+            if error is not None
+            else (lambda _path: feature_values.FeatureCoverage(0, 0))
+        )
+        monkeypatch.setattr(feature_values, target, fake)
+    else:
+        monkeypatch.setattr(store, target, _raise(error))
+    expected = RequestRefused if refusal else CommandFailed
+    with pytest.raises(expected, match=words):
+        feature_values.compute_feature_values(project)
+    assert not _has_table(project.path)
+
+
+def test_a_lock_it_cannot_take_fails_the_command(tmp_path, monkeypatch, capsys) -> None:
+    from tether.cli import main
+    from tether.project.core import Project
+
+    project, _ = _store(tmp_path, features=False)
+    monkeypatch.setattr(Project, "acquire_lock", _raise(OSError("held by another writer")))
+    assert main(["compute-feature-values", str(project.path)]) == 1
+    assert "cannot take the lock" in capsys.readouterr().err
+    assert not _has_table(project.path)
+
+
+def test_a_lock_taken_over_during_the_computation_writes_nothing(
+    tmp_path, monkeypatch, capsys
+) -> None:
+    from tether.cli import main
+    from tether.project import lock
+    from tether.project.core import Project
+
+    project, _ = _store(tmp_path, features=False)
+    held = Project._assert_held_lock
+
+    def taken_over(self, *, expected_nonce=None):
+        nonce = held(self)
+        if expected_nonce is not None:  # the check just before the write: another owner now
+            raise lock.LockedError(None, path=self.lock_path)
+        return nonce
+
+    monkeypatch.setattr(Project, "_assert_held_lock", taken_over)
+    assert main(["compute-feature-values", str(project.path)]) == 1
+    assert "lost the lock" in capsys.readouterr().err
+    assert not _has_table(project.path)

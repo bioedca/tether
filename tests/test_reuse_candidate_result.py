@@ -300,7 +300,11 @@ def _guarded(name: str, job_id: str, job: dict) -> None:
         if step.get("name") == "Rest on the candidate's result":
             assert condition == "needs.reuse.outputs.verdict == 'reuse'", (name, job_id)
             assert "$RUN" in step["run"] and step["env"]["RUN"] == "${{ needs.reuse.outputs.run }}"
-        elif "steps.pytest.outcome ==" not in condition:  # those follow the guarded pytest step
+        elif "steps.pytest.outcome ==" in condition:  # those follow the guarded pytest step
+            continue
+        elif condition == "runner.os != 'Linux'":  # a reused leg runs on ubuntu (below), so never
+            assert job_id == "test", (name, job_id, step)
+        else:
             assert "needs.reuse.outputs.verdict != 'reuse'" in condition, (name, job_id, step)
 
 
