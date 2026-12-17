@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 r"""What the application remembers between launches on this computer (#628, ADR-0122).
 
-The desktop application keeps six things from one session to the next:
+The desktop application keeps seven things from one session to the next:
 
 * **Recent projects** — the last ten projects opened, newest first, for
   **File → Open recent**.
@@ -18,6 +18,9 @@ The desktop application keeps six things from one session to the next:
 * **Movie locations** — where a project's movie was found again on this computer
   (**Locate movie…**, #638), by the movie's SHA-256 checksum, so the project file itself is
   never rewritten to point at it.
+* **Sidecar interpreter** — the Python of the sidecar environment, chosen with **Locate…**
+  in the **Idealize project** dialog (#1971). Unset means the usual search: the environment
+  variable, then the installer's ``envs/sidecar`` folder.
 
 **Not in the project file.** None of it is written into a ``.tether``: it describes this
 computer and this user, not the data. A project shared with a collaborator carries none of it.
@@ -42,7 +45,8 @@ absolute paths), ``resume`` (an object from a project identity to a ``molecule_k
 ``layout`` (an object with base64 ``geometry`` and ``state``, and the
 ``section_hidden`` dock names), ``curator_name`` (a string), ``reopen_last_project``
 (a boolean) and ``movie_locations`` (an object from a lower-case SHA-256 to an object with an
-absolute ``path``, an integer ``file_size`` and a number ``mtime``). Each key is checked on
+absolute ``path``, an integer ``file_size`` and a number ``mtime``) and ``sidecar_python``
+(an absolute path). Each key is checked on
 its own when read: a key that is missing or not in that
 form reads as its default, and the other keys still read. A file that is not a JSON object
 of this ``schema`` reads as empty. Reading never raises, never creates a file and never
@@ -64,6 +68,11 @@ was.
 **The calibration band** (#1958). ``calibration_band`` (a boolean) holds whether the trace
 panel shows the calibration window's band ([`calibration_band_shown`][]); unset, or a value
 that is not a boolean, reads as shown.
+
+**The trace panel's view options** (#1960). ``trace_hidden_parts`` (a list of names) holds the
+optional parts of the trace panel that **View options** hides ([`hidden_trace_parts`][]);
+unset, or a value that is not a list of names, reads as nothing hidden. This module does not
+know the names: the trace panel ignores one it does not know.
 
 **The first-use hints** (#1938). ``hints_shown`` (a list of section ids) holds the sections
 whose first-use hint has shown on this computer ([`hints_shown`][]), so each hint shows once.
@@ -111,6 +120,7 @@ __all__ = [
     "clear_layout",
     "curator_name",
     "effective_curator_name",
+    "hidden_trace_parts",
     "hints_shown",
     "login_name",
     "movie_location",
@@ -126,8 +136,11 @@ __all__ = [
     "reset_hints",
     "resume_molecule",
     "set_calibration_band_shown",
+    "set_hidden_trace_parts",
     "set_curator_name",
     "set_reopen_last_project",
+    "set_sidecar_python",
+    "sidecar_python",
     "stored_layout",
     "validate_curator_name",
 ]
@@ -164,7 +177,12 @@ _LAYOUT = "layout"
 _CURATOR = "curator_name"
 _REOPEN = "reopen_last_project"
 _MOVIES = "movie_locations"
+_SIDECAR = "sidecar_python"
 _CALIBRATION_BAND = "calibration_band"
+_TRACE_HIDDEN_PARTS = "trace_hidden_parts"
+# A stored part name longer than this, or more names than this, is not one this module wrote.
+_TRACE_PART_MAX_LENGTH = 64
+_TRACE_PARTS_MAX = 32
 _HINTS = "hints_shown"
 _SHA256_HEX = frozenset("0123456789abcdef")
 
@@ -552,6 +570,77 @@ def clear_layout(preferences_file: Path | None = None) -> Path:
     return _update(preferences_file, mutate)
 
 
+# --- the columns of the molecule table (#1928) ---------------------------------------
+
+#: The key of the molecule table's columns: an object with ``shown`` (the column names the
+#: user shows, in table order) and ``widths`` (an object from a column name to its width in
+#: pixels). It is checked on its own when read, like every other key.
+_MOLECULE_COLUMNS = "molecule_columns"
+
+#: The widest column the file keeps, in pixels: a larger stored width reads as no width.
+MOLECULE_COLUMN_MAX_WIDTH = 4000
+
+
+class StoredColumns(NamedTuple):
+    """The molecule table's columns as the user left them (#1928).
+
+    ``shown`` names the columns shown, in table order; ``widths`` maps a column name to its
+    width in pixels. A name this version does not know is kept as read, and the molecule
+    table ignores it.
+    """
+
+    shown: tuple[str, ...]
+    widths: dict[str, int]
+
+
+def molecule_columns(preferences_file: Path | None = None) -> StoredColumns | None:
+    """Return the stored columns of the molecule table, or ``None`` when none are stored.
+
+    A ``shown`` that is not a list of names reads as ``None``; a width that is not a whole
+    number from 1 to ``MOLECULE_COLUMN_MAX_WIDTH`` is left out.
+    """
+    value = _read(_resolve(preferences_file)).get(_MOLECULE_COLUMNS)
+    if not isinstance(value, dict):
+        return None
+    shown = value.get("shown")
+    if not isinstance(shown, list) or not all(isinstance(n, str) and n for n in shown):
+        return None
+    raw = value.get("widths")
+    widths = {
+        name: width
+        for name, width in (raw.items() if isinstance(raw, dict) else ())
+        if isinstance(name, str)
+        and isinstance(width, int)
+        and not isinstance(width, bool)
+        and 0 < width <= MOLECULE_COLUMN_MAX_WIDTH
+    }
+    return StoredColumns(tuple(dict.fromkeys(shown)), widths)
+
+
+def record_molecule_columns(
+    shown: Iterable[str],
+    widths: dict[str, int],
+    preferences_file: Path | None = None,
+) -> Path:
+    """Store the shown columns of the molecule table, in table order, and their widths.
+
+    Raises `ValueError` for an empty column name or a width outside 1 to
+    ``MOLECULE_COLUMN_MAX_WIDTH``.
+    """
+    names = [str(name) for name in dict.fromkeys(shown)]
+    if not all(names):
+        raise ValueError("a molecule table column needs a name")
+    sizes = {str(name): int(width) for name, width in widths.items()}
+    if not all(0 < width <= MOLECULE_COLUMN_MAX_WIDTH for width in sizes.values()):
+        raise ValueError(f"a molecule table column is 1 to {MOLECULE_COLUMN_MAX_WIDTH} pixels wide")
+    value = {"shown": names, "widths": sizes}
+
+    def mutate(data: dict[str, Any]) -> None:
+        data[_MOLECULE_COLUMNS] = value
+
+    return _update(preferences_file, mutate)
+
+
 # --- curator name ----------------------------------------------------------------------
 
 
@@ -661,6 +750,42 @@ def reset_hints(preferences_file: Path | None = None) -> Path:
     return _update(preferences_file, mutate)
 
 
+# --- the view options of the trace panel (#1960) -----------------------------------------
+
+
+def hidden_trace_parts(preferences_file: Path | None = None) -> frozenset[str]:
+    """Return the names of the trace panel's parts that **View options** hides; none if unset.
+
+    A value that is not a list of short names reads as the default, nothing hidden.
+    """
+    value = _read(_resolve(preferences_file)).get(_TRACE_HIDDEN_PARTS)
+    if not isinstance(value, list) or len(value) > _TRACE_PARTS_MAX:
+        return frozenset()
+    if not all(_is_trace_part_name(name) for name in value):
+        return frozenset()
+    return frozenset(value)
+
+
+def _is_trace_part_name(name: object) -> bool:
+    return isinstance(name, str) and 0 < len(name) <= _TRACE_PART_MAX_LENGTH
+
+
+def set_hidden_trace_parts(parts: Iterable[str], preferences_file: Path | None = None) -> Path:
+    """Store the names of the trace panel's parts that **View options** hides.
+
+    Raises `ValueError` (and writes nothing) for a name that is not a short, non-empty string.
+    """
+    given = list(parts)
+    if len(given) > _TRACE_PARTS_MAX or not all(_is_trace_part_name(name) for name in given):
+        raise ValueError(f"not a list of trace part names: {given!r}")
+    names = sorted(set(given))
+
+    def mutate(data: dict[str, Any]) -> None:
+        data[_TRACE_HIDDEN_PARTS] = names
+
+    return _update(preferences_file, mutate)
+
+
 # --- reopen the last project at launch (#1159) -------------------------------------------
 
 
@@ -763,5 +888,40 @@ def record_movie_location(
         locations.pop(key, None)
         locations[key] = value
         data[_MOVIES] = dict(list(locations.items())[-MOVIE_LOCATIONS_LIMIT:])
+
+    return _update(preferences_file, mutate)
+
+
+# --- the sidecar interpreter (#1971) -------------------------------------------------------
+
+
+def sidecar_python(preferences_file: Path | None = None) -> Path | None:
+    """Return the sidecar interpreter chosen with **Locate…**, or ``None`` when none is stored.
+
+    A value that is not an absolute path reads as ``None``. The file it names may have gone
+    since; the caller checks it before using it.
+    """
+    value = _read(_resolve(preferences_file)).get(_SIDECAR)
+    if not isinstance(value, str) or not value or not Path(value).is_absolute():
+        return None
+    return Path(value)
+
+
+def set_sidecar_python(
+    path: str | os.PathLike[str] | None, preferences_file: Path | None = None
+) -> Path:
+    """Store ``path`` as the sidecar interpreter; ``None`` returns to the usual search.
+
+    Raises `ValueError` (and writes nothing) for a path that is not absolute.
+    """
+    value = None if path is None else os.fspath(path)
+    if value is not None and not Path(value).is_absolute():
+        raise ValueError("the sidecar interpreter must be an absolute path")
+
+    def mutate(data: dict[str, Any]) -> None:
+        if value is None:
+            data.pop(_SIDECAR, None)
+        else:
+            data[_SIDECAR] = value
 
     return _update(preferences_file, mutate)

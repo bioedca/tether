@@ -23,7 +23,6 @@ import logging
 import os
 import pickle
 import re
-import socket
 import subprocess
 import sys
 import time
@@ -811,15 +810,29 @@ def test_offline_is_silent_quiet_and_quick(rig: Rig, caplog: pytest.LogCaptureFi
     # session the heap holds about 7 million objects that earlier tests left, and one full
     # pass over them took 37.8 s on the macOS runner and 4.4 s on the Linux one (#1825). An
     # automatic pass that starts inside the timed call is what failed this test, so the
-    # objects that exist now are frozen out of every pass until the call returns.
+    # objects that exist now are frozen out of every pass until the calls return.
+    #
+    # Nor is it on how much of the machine this worker gets (#2027). On the Windows leg in
+    # three workers, late in the session, the runner had 3.3 of its 16 GiB free and 6.7 GiB
+    # in its pagefile, and another worker's full collection took 4.6 s. The call itself does
+    # almost no computing: there it took 0.18 s of wall time and no measurable CPU time, so
+    # the rest was waiting. Calls that failed took 3.5 to 5.5 s, and two of the three came
+    # while the whole runner stalled, no worker reporting a result for 14 and 21 s.
+    # A wait of the verifier's own happens on every call; a stall of the runner does not.
+    # So the call runs five times and the quickest one counts, as the `timeit` documentation
+    # advises for timings that other processes disturb.
+    results, durations = [], []
     gc.freeze()
     try:
-        started = time.perf_counter()
-        result = rig.run()
-        elapsed = time.perf_counter() - started
+        for _ in range(5):
+            started = time.perf_counter()
+            results.append(rig.run())
+            durations.append(time.perf_counter() - started)
     finally:
         gc.unfreeze()
-    assert result.outcome is Outcome.UNAVAILABLE
+    elapsed = min(durations)
+    for result in results:
+        assert result.outcome is Outcome.UNAVAILABLE
     assert all(record.levelno <= logging.DEBUG for record in caplog.records)
     assert elapsed < 2.0
 
@@ -835,16 +848,23 @@ def test_a_refusal_carries_a_sentence_and_logs_nothing_above_debug(
     assert all(record.levelno <= logging.DEBUG for record in caplog.records)
 
 
-def _closed_port() -> int:
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        return sock.getsockname()[1]
+_NO_PROXY_HERE = "http://127.0.0.1:0"
+"""A proxy address that no process can listen on, so the request never meets a listener.
+
+Port 0 is never a listening port: binding to it asks the system for some free port instead.
+The test used to bind a port and release it at once. Under parallel workers (#1904) another
+test's listener could take the freed port, and a request that met it waited out its whole
+5 s timeout (#2009). Holding the port bound without listening does not serve instead: the
+macOS runner did not refuse a connection to such a socket, and the request timed out there.
+For the record, a refused connection to a closed port took 2.0 to 2.1 s on the Windows
+runner, serially and in 4 workers alike.
+"""
 
 
 def test_the_real_request_with_no_network_is_silent(
     rig: Rig, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    closed = f"http://127.0.0.1:{_closed_port()}"
+    closed = _NO_PROXY_HERE
     for name in (
         "HTTPS_PROXY",
         "https_proxy",

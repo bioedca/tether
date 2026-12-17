@@ -32,13 +32,24 @@ On Windows and Linux, you can also start Tether from the Start menu or applicati
 application window then shows the start page. To open the project, do one of these:
 
 - Click **Open project…** on the start page.
+- Click the project under **Recent projects** on the start page.
 - Choose **File → Open project…**.
 - Drop the `.tether` file on the application window.
 
 A dropped file of a different type does not open, and the status bar says why.
 
 **File → Open recent** lists the last ten projects you opened on this computer. A project
-whose file was moved or deleted shows grayed out, with its path.
+whose file was moved or deleted shows grayed out, with its path. **Recent projects** on the
+start page shows the same list. If you have not opened a project yet, it says so.
+
+The start page also has these entries:
+
+- **New project from a movie** opens the **Prepare** section and asks for the movies
+  ([Import movies](import-movies.md)).
+- **Import existing analysis** opens the Deep-LASI wizard of **Import → Deep-LASI bundle…**.
+
+Each entry has one line under it that says what it does. Press Tab to move to an entry.
+Press Enter or Space to select it.
 
 When the project opens, the status bar at the bottom of the application window names it and its molecule
 count:
@@ -121,6 +132,13 @@ When the calibration window is the whole trace, no band shows and the legend rea
 **Calibration window: whole trace**. To hide the band, clear the **Calibration band** box at the
 right end of the legend. The application remembers this choice on this computer.
 
+The cross-correlation plot below the FRET plot shows how the donor and acceptor change
+together. A histogram beside each time plot counts its values. To hide one of these plots, click
+**View options** at the right end of the legend and clear its box. The boxes are
+**Cross-correlation**, **Intensity histogram** and **E histogram**. The time plots then use the
+space that it leaves, and Tether does not compute the hidden plot. The application remembers
+this choice on this computer.
+
 Press **G** to hide or show the grid of the plots.
 
 The mouse wheel zooms a plot and a drag pans it. To see the whole trace again, click
@@ -129,23 +147,82 @@ The intensity and FRET plots go back to the whole trace, and the FRET axis to 0 
 molecule also shows its whole trace, unless the **Keep zoom** box is on. While the two time
 plots show different time ranges, the intensity plot shows its own time values too.
 
+After [Idealize project](idealize.md), the fitted path of the selected molecule is a wide
+stepped line drawn over the FRET trace. The E histogram beside it has a line at each state
+level that the path visits. Press the S key, or choose **Curation → Show idealized path**, to
+hide or show the path and its lines. This changes the view only. The path stays in the project.
+
 1. Press **Right arrow** or **Down arrow** for the next molecule.
 2. Press **Left arrow** or **Up arrow** for the previous one.
 3. Or click a name in the list.
 
 ### See the state of each molecule
 
-Each row of the list shows the name of the molecule and then its state. The state is
-`Accepted`, `Rejected` or `Undecided`.
+The list is a table. Each row is one molecule. The **Name** column always shows. The
+**Decision** column shows the state: `Accepted`, `Rejected` or `Undecided`.
 
-A mark at the start of the row also shows the state. The mark for accepted is a filled circle. The mark for rejected is a filled square. The mark
+A mark before the name also shows the state. The mark for accepted is a filled circle. The mark for rejected is a filled square. The mark
 for undecided is a ring. The shape and the words tell the states apart, so you do not need
 to see the colors.
 
-The row also shows the category of the molecule, for example `category bound`. When an
-idealization of the molecule exists, the row ends with `idealized`. When its trace or its
-analysis window changed after the fit, the row ends with `idealized, stale`. Refit the stale
-models to make them current.
+The **Category** column shows the category of the molecule, for example `bound`. When an
+idealization of the molecule exists, the decision ends with `idealized`. When its trace or
+its analysis window changed after the fit, the decision ends with `idealized, stale`. Refit
+the stale models to make them current.
+
+### Choose the columns of the list
+
+The table can show these columns:
+
+- **Name**: the name of the molecule.
+- **Decision**: the state, and the marks of the molecule.
+- **Category**: the category.
+- **Tags**: the tags, in the order they were added.
+- **Mean E**: the mean apparent E, A / (D + A), in the analysis window.
+- **Total intensity**: the mean of D + A in the analysis window.
+- **Window**: the length of the analysis window, in frames.
+- **Bleach frame**: the first frame of the trace where the donor or the acceptor bleaches.
+- **States**: the number of states that the molecule's idealized path visits. It fills in
+  when a fit from **Idealize project** ends.
+- **Score**: the ranker's score, from 0 to 1.
+
+A cell is empty when its value does not exist. For example, a score is empty before the
+ranker runs. A bleach frame is empty before photobleach detection runs. An empty cell is
+never a zero. Tether reads these values from the traces of the open project. It reads no
+file to show them.
+
+To show or hide a column, click **Columns** above the list, or right-click the header of the
+table. Then select the column. Drag the edge of a column header to change its width. Tether
+keeps the columns and their widths on this computer, for the next time you start it.
+
+### Sort the list
+
+Click the header of a column to sort the list by that column. Click it again to sort in the
+other direction. Text sorts from A to Z first, and numbers from low to high first. Empty
+cells are always last. Molecules with the same value keep their order.
+
+A sort changes only what the list shows. It does not change the ranker's order. It writes
+nothing to the project, and it does not change the recommended molecules. While a column
+sorts the list, a line above the list names the order, for example
+`Order: sorted by Mean E, high to low`. To see the ranker's order again, click
+**Ranker order** on that line.
+
+The arrow keys and **Next undecided molecule** go through the molecules in the order that the
+list shows. So does the move to the next molecule after an accept or a reject. The status bar
+says which order that is, for example `Molecule mol-7 (1/412, sorted by Score, high to low)`.
+
+The sort is done when you click. A later accept or reject does not move the row, so the
+list does not move under the selection. Click the header again to sort with the new
+values.
+
+### Go to a molecule
+
+Type a number or a name in **Go to molecule**, above the list, and press Enter. A number
+selects the molecule with that number: `12` selects `mol-12`. When the box above the list
+hides that molecule, the list shows all molecules first. When no molecule has that name, the
+status bar says so.
+
+### Count and filter the molecules
 
 Above the list, two lines count the molecules. The first line counts the molecules of the
 movie of the selected molecule. The second line counts all the molecules of the project.
@@ -158,7 +235,7 @@ with one tag ([Tag a molecule or a condition](#tag-a-molecule-or-a-condition)).
 
 The arrow keys then move only
 through the molecules that the list shows. The box only hides rows. It does not change the
-order of the list. When the selected molecule is hidden, Tether selects the next molecule
+order of the list, and it keeps a sort. When the selected molecule is hidden, Tether selects the next molecule
 that the list shows.
 
 To find the next molecule that has no decision, press **U**. Or select **Curation → Next
@@ -189,8 +266,8 @@ its movie.
 
 The ranker works in the background. Until its scores arrive, the list is in file order and
 you can curate as usual. Then the list sorts one time, and the selected molecule stays
-selected. Each row then ends with its score, from 0 to 1. A higher score means that the
-ranker expects a good trace.
+selected. The **Score** column then shows the score of each molecule, from 0 to 1. A higher
+score means that the ranker expects a good trace.
 
 The order stays the same for this pass, whatever you accept or reject. A retrain uses your new
 decisions to sort the next movies
@@ -207,6 +284,13 @@ dock says so.
 
 The ranker needs the feature values of the project, and at least one accept and one reject.
 When it cannot fit, the list stays in file order, and the status bar and the dock say why.
+
+When molecules have no feature values, the dock says how many have none. Click **Compute now**
+to compute them.
+
+The computation runs as a job. The status bar shows its progress and a **Cancel** button. A
+cancel writes nothing. When the job ends, the ranker fits again. The command line does the same
+with [`tether compute-feature-values`](../cli.md#tether-compute-feature-values).
 
 <a id="keep-the-conditions-model"></a>
 
@@ -370,7 +454,8 @@ Each molecule gets its own entry in the edit log of the project, and its own ste
 **Edit → Undo**. The dock does not accept or reject several molecules at once.
 
 The search needs the feature values of the project. When they are missing, the dock and the
-status bar say why there is no result.
+status bar say why there is no result. The dock then shows **Compute now**. When the values are
+computed, the search runs again.
 
 <a id="label-the-recommended-traces-first"></a>
 
@@ -833,6 +918,30 @@ Each accept, reject, un-reject and reason change goes to the project's
 undo or redo. A category or window edit, and its undo or redo, goes to the molecule edit log
 `/settings/molecule_audit`.
 
+## 6. Finish the curation of a movie
+
+You do not have to decide every molecule. When you have decided the molecules that matter,
+choose **Curation → Finish curation…**. The **Finish curation…** button beside the counts
+above the molecule list does the same. It finishes the curation of the open movie.
+
+- When undecided molecules remain, a question gives their count. Click **Leave them out** to
+  leave them out of idealization and plots, or **Keep them** to keep them. **Cancel** changes
+  nothing.
+- When no molecule is undecided, Tether asks nothing.
+
+Tether records the answer with the curator name and the time. The status bar names the rule,
+and the next-step strip then moves to the next step. The Ranker dock also offers to retrain the
+model of the condition, as **Finish movie** does.
+
+After the finish, each layer of Analyze states the rule beside its name, for example
+`All molecules — accepted only; 25 undecided left out`. The idealization of the project follows
+it too ([Idealize](idealize.md)).
+
+An accept, a reject or an un-reject of a molecule of the movie returns the movie to curation.
+To do that without a decision, choose **Curation → Reopen curation**. Finish the movie again
+when you are done. The command line has the same two actions, `tether finish-curation` and
+`tether reopen-curation` ([command line](../cli.md#tether-finish-curation)).
+
 ## Change a key
 
 You can move every curation key, for example to a key that is easier to reach. Choose
@@ -888,6 +997,10 @@ gets its first key, unless you already use that key.
   trace matrix and subset exports. The molecule-table CSV still lists it, with `reject` in
   its `curation_label` column. That table is a full inventory
   ([Exports: selection](../reference/exports.md#selection)).
+
+- **Finish curation** of a movie decides what its undecided molecules do. **Leave them out**
+  keeps them out of idealization and plots. **Keep them** keeps them in
+  ([Finish the curation of a movie](#6-finish-the-curation-of-a-movie)).
 
 Accepts and rejects are also the training labels for the quality ranker that orders molecules
 for review ([curation label](../glossary.md#curation-label-category-quality-class)).

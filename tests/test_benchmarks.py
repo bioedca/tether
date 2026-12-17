@@ -11,6 +11,7 @@ matches the API fails here and not first in the comparison job.
 from __future__ import annotations
 
 import contextlib
+import errno
 import json
 import os
 import signal
@@ -252,6 +253,66 @@ def test_a_persistent_communication_error_is_re_raised_after_reaping(monkeypatch
     assert caught.value is failure
     assert len(attempts) == 1
     assert returncode is not None
+
+
+def _eperm(pgid: int, sig: int) -> None:
+    """``os.killpg`` as macOS answers it for a group whose only member exited unreaped."""
+    raise PermissionError(errno.EPERM, os.strerror(errno.EPERM))
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="process groups are POSIX; the job is Linux")
+def test_the_error_is_re_raised_when_the_exited_childs_group_answers_eperm(monkeypatch) -> None:
+    # Under load the child has already exited when the read fails; macOS then refuses the
+    # group kill with EPERM, which must not replace the error run_child re-raises (#2008).
+    failure = OSError("pipe read failed")
+    attempts = []
+    real_popen = subprocess.Popen
+
+    class ExitedThenBroken(real_popen):  # type: ignore[misc, valid-type]
+        def communicate(self, *args, **kwargs):
+            if attempts:  # the ps calls of _gone below, not run_child's own wait
+                return super().communicate(*args, **kwargs)
+            attempts.append(self)
+            deadline = time.monotonic() + 20
+            while not _gone(self.pid):  # exited, and left unreaped: a zombie
+                assert time.monotonic() < deadline, "the child never exited"
+                time.sleep(0.05)
+            raise failure
+
+    monkeypatch.setattr(subprocess, "Popen", ExitedThenBroken)
+    monkeypatch.setattr(os, "killpg", _eperm)
+    with pytest.raises(OSError) as caught:
+        bench.run_child([sys.executable, "-c", "pass"])
+    assert caught.value is failure
+    assert attempts[0].returncode is not None
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="process groups are POSIX; the job is Linux")
+def test_eperm_from_the_group_of_a_running_child_is_raised(monkeypatch) -> None:
+    # The child still runs, so EPERM is a real permission problem and is not hidden; the
+    # original error stays attached to it, and the child itself is still killed and reaped.
+    failure = OSError("pipe read failed")
+    attempts = []
+    real_popen = subprocess.Popen
+
+    class Broken(real_popen):  # type: ignore[misc, valid-type]
+        def communicate(self, *args, **kwargs):
+            attempts.append(self)
+            raise failure
+
+    monkeypatch.setattr(subprocess, "Popen", Broken)
+    monkeypatch.setattr(os, "killpg", _eperm)
+    start = time.monotonic()
+    try:
+        with pytest.raises(PermissionError) as caught:
+            bench.run_child([sys.executable, "-c", "import time; time.sleep(60)"])
+        assert time.monotonic() - start < 20  # not left to sleep out its sixty seconds
+        assert caught.value.__context__ is failure
+        assert attempts[0].returncode is not None
+    finally:  # a failing run must not leave a sixty-second sleeper behind
+        if attempts and attempts[0].returncode is None:
+            attempts[0].kill()
+            attempts[0].wait(timeout=5)
 
 
 def test_a_timed_out_case_is_not_run_again_on_the_same_tree(monkeypatch, tmp_path) -> None:

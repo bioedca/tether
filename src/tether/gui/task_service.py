@@ -11,7 +11,10 @@
   **Cancel** button when the task can be cancelled (#627);
 * when the task finishes, it stops the timer, restores the cursor, stops the indicator and
   calls ``on_finished`` with the [`TaskOutcome`][tether.gui.tasks.TaskOutcome], on the main
-  thread.
+  thread;
+* with a [`JobLog`][tether.gui.tasks.JobLog], a task that has a name is a job of the session
+  from its start to its end, for the **Jobs** panel (#1926). The log reads the task and
+  changes nothing about how it runs.
 
 The caller decides what the result means, for example that a result for a molecule that is no
 longer selected is not drawn. A task that
@@ -28,6 +31,8 @@ from tether.gui.tasks import BackgroundTask, TaskOutcome, TaskRunner
 if TYPE_CHECKING:
     from collections.abc import Callable
     from concurrent.futures import Future
+
+    from tether.gui.tasks import Job, JobLog
 
 __all__ = ["TaskService"]
 
@@ -49,11 +54,17 @@ class TaskService:
         default is ``None``, no indicator. The indicator is this service's own: a second
         service that drove it too would replace the name and the **Cancel** of a running task
         and stop the indicator at its own end (#1463).
+    jobs : JobLog, optional
+        The jobs of the session (#1926). A task started with a ``label`` is added to it as
+        a job and ended there when its outcome is applied or it is abandoned. The default
+        is ``None``, no log. Several services may share one log.
     """
 
-    def __init__(self, *, poll_ms: int, indicator: Any = None) -> None:
+    def __init__(self, *, poll_ms: int, indicator: Any = None, jobs: JobLog | None = None) -> None:
         self._poll_ms = poll_ms
         self._indicator = indicator
+        self._jobs = jobs
+        self._job: Job | None = None
         self._runner = TaskRunner()
         self._timer: Any = None
         self._on_finished: Callable[[TaskOutcome], None] | None = None
@@ -90,6 +101,8 @@ class TaskService:
         on_finished: Callable[[TaskOutcome], None],
         cancellable: bool = False,
         reports_progress: bool = False,
+        cancel: Callable[[], object] | None = None,
+        go_to: Any = None,
     ) -> BackgroundTask | None:
         """Start ``fn(*args)`` on the worker thread, with the wait cursor and the indicator.
 
@@ -105,8 +118,9 @@ class TaskService:
         context : object, optional
             A value that identifies the task, returned on its outcome.
         label : str, optional
-            The name that the busy indicator shows. The default is ``None``, which leaves
-            the indicator as it is.
+            The name that the busy indicator shows, and the name of the task's job in the
+            **Jobs** panel. The default is ``None``, which leaves the indicator as it is and
+            makes no job.
         on_finished : callable
             Called on the main thread with the [`TaskOutcome`][tether.gui.tasks.TaskOutcome]
             when the task finishes. The service is not busy when it is called.
@@ -116,6 +130,14 @@ class TaskService:
         reports_progress : bool, optional
             Whether the task reports its progress (see
             [`ProgressReport`][tether.gui.tasks.ProgressReport]). The default is ``False``.
+        cancel : callable, optional
+            What **Cancel** calls for a cancellable task, in the indicator and in the
+            **Jobs** panel alike: the caller's own cancel, such as one that also forgets
+            the task. The default is ``None``, the service's
+            [`cancel`][tether.gui.task_service.TaskService.cancel].
+        go_to : object, optional
+            What the **Jobs** panel's **Go to result** opens once the task is done: a
+            section id, or a callable that opens a file. The default is ``None``.
 
         Returns
         -------
@@ -146,10 +168,13 @@ class TaskService:
             return None
         self._on_finished = on_finished
         self._shown = shown
+        cancel_action = (cancel or self.cancel) if cancellable else None
         if self._shown:
             offer_cancel = getattr(self._indicator, "offer_cancel", None)
-            if cancellable and offer_cancel is not None:
-                offer_cancel(self.cancel)
+            if cancel_action is not None and offer_cancel is not None:
+                offer_cancel(cancel_action)
+        if self._jobs is not None and label is not None:
+            self._job = self._jobs.begin(label, task, cancel=cancel_action, go_to=go_to)
         QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.CursorShape.WaitCursor)
         self._timer = QtCore.QTimer()
         self._timer.setInterval(self._poll_ms)
@@ -167,9 +192,19 @@ class TaskService:
             self._show_progress()
             return
         on_finished = self._on_finished
+        job = self._job
         self._end()
-        if on_finished is not None:
-            on_finished(outcome)
+        if self._jobs is None or job is None:
+            if on_finished is not None:
+                on_finished(outcome)
+            return
+        try:
+            # The first status-bar line the outcome posts is the job's result line.
+            with self._jobs.applying(job):
+                if on_finished is not None:
+                    on_finished(outcome)
+        finally:
+            self._jobs.end(job, outcome)
 
     def cancel(self) -> bool:
         """Ask the active task to stop; the stop is a request the work answers.
@@ -206,7 +241,10 @@ class TaskService:
         """
         task = self._runner.abandon()
         if task is not None:
+            job = self._job
             self._end()
+            if self._jobs is not None and job is not None:
+                self._jobs.forget(job)
         return task
 
     def shutdown(self) -> None:
@@ -221,6 +259,7 @@ class TaskService:
             self._timer.stop()
             self._timer = None
         self._on_finished = None
+        self._job = None
         self._shown = False
         if self._indicator is not None:
             self._indicator.stop()

@@ -49,6 +49,13 @@ _SKIPPED_OK = frozenset({"commitlint"})
 
 _ACCEPTED = frozenset({"success"})
 
+#: The job that a workflow run on `main` reports when it rested on the result of the merge-queue
+#: candidate with the same tree instead of running (#1908, ADR-0173). A tagged commit needs a full
+#: run of its own, so a required context whose workflow run (its check suite) holds this job, with
+#: any conclusion but ``skipped``, is a violation here. A re-run of that workflow run never
+#: reuses, so it gives the full run.
+REUSED_MARKER = "reused result"
+
 #: The check-runs endpoint considers only the 1000 most recent check suites on a ref
 #: (docs.github.com/en/rest/checks/runs — a property of the endpoint, not of its
 #: ``filter`` parameter), and the scheduled reaper/triage workflows pile suites onto
@@ -136,6 +143,20 @@ def accepted(context: str) -> frozenset[str]:
     return _ACCEPTED | ({"skipped"} if context in _SKIPPED_OK else frozenset())
 
 
+def _rests_on_candidate(runs: list[dict], run: dict) -> bool:
+    """Whether the workflow run of ``run`` reported a ``REUSED_MARKER`` that did not skip.
+
+    The suite is the workflow run, and a re-run's jobs join the same suite, so the marker's
+    deciding run there says how the latest attempt went. A marker still running counts as reuse.
+    """
+    suite = (run.get("check_suite") or {}).get("id")
+    if suite is None:
+        return False
+    same = [r for r in runs if (r.get("check_suite") or {}).get("id") == suite]
+    marker = deciding_run(same, REUSED_MARKER)
+    return marker is not None and marker.get("conclusion") != "skipped"
+
+
 def evaluate(runs: list[dict], contexts: list[str], commit: str, suite_count: int = 0) -> list[str]:
     """One verdict per required context; the returned list holds the violations."""
     violations: list[str] = []
@@ -167,6 +188,12 @@ def evaluate(runs: list[dict], contexts: list[str], commit: str, suite_count: in
             violations.append(
                 f"required context '{context}' latest completed run concluded "
                 f"'{conclusion}' at {commit}"
+            )
+        elif _rests_on_candidate(runs, latest):
+            violations.append(
+                f"required context '{context}' rests on a merge-queue candidate's result at "
+                f"{commit}, and a tagged commit needs a full run of its own: re-run all jobs of "
+                f"that workflow run ({latest.get('html_url') or 'its run'})"
             )
     return violations
 

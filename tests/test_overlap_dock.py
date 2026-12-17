@@ -213,3 +213,31 @@ def test_dock_rejected_patch_leaves_prior_molecule_intact(qtbot) -> None:
         assert dock.info is good
         assert "good" in dock.readout
         assert "NN 6.0 px" in dock.readout
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_the_shell_names_the_molecule_in_the_dock_as_the_list_does(qtbot) -> None:
+    from tether.gui.shell import TetherShell
+    from tether.gui.trace_dock import TraceView
+
+    # Store-backed molecules have no name of their own: the list calls them mol-<row>,
+    # and the overlap seam names them by their 64-hex key (#1934).
+    keys = [f"{i:064x}" for i in (0xA1, 0xB2)]
+    traces = [
+        TraceView(
+            donor=np.full(20, 400.0), acceptor=np.full(20, 600.0), frame_time=0.1, molecule_key=k
+        )
+        for k in keys
+    ]
+    payloads = {
+        k: OverlapInfo(nn_distance=4.0, overlaps=False, aperture_radius=3.0, patch=_patch(), name=k)
+        for k in keys
+    }
+    with TetherShell(overlap=payloads.get) as shell:
+        qtbot.addWidget(shell.window)
+        shell.set_molecules(traces)
+        assert shell.overlap_dock.readout == "mol-0 · NN 4.0 px"
+        shell.molecule_list.setCurrentRow(1)
+        assert shell.overlap_dock.readout == "mol-1 · NN 4.0 px"
+        assert keys[1] not in shell.overlap_dock.readout
