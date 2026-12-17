@@ -654,6 +654,16 @@ def test_the_sidecar_tests_fail_rather_than_skip_where_the_job_requires_them() -
 #: Linux has none until #2037 is fixed, and macOS none until #2007 is fixed.
 _MATRIX_WORKERS = r"-n [1-9][0-9]* --dist load --max-worker-restart 0"
 _WORKERS_ON_WINDOWS = r"\$\{\{ runner\.os == 'Windows' && '(" + _MATRIX_WORKERS + r")' \|\| '' \}\}"
+#: The deselection of the modules that run on the Linux leg only (#1905, ADR-0172): one step,
+#: off on Linux, writes the options from ``tests/os_scope.toml`` and nothing else does, so the
+#: macOS and Windows legs can deselect no module that the list does not hold.
+_OS_SCOPE_STEP = {
+    "name": "Read the modules that run on the Linux leg only",
+    "id": "os_scope",
+    "if": "runner.os != 'Linux'",
+    "run": 'python scripts/os_scope.py --github-output "$GITHUB_OUTPUT"',
+}
+_OS_SCOPE_OPTIONS = "${{ steps.os_scope.outputs.options }}"
 
 
 def _assert_the_required_matrix(path: Path) -> None:
@@ -673,11 +683,17 @@ def _assert_the_required_matrix(path: Path) -> None:
     assert re.fullmatch(_WORKERS_ON_WINDOWS, options), (
         f"TEST_WORKER_OPTIONS must give the worker options to the Windows leg alone: {options!r}"
     )
+    scope = str((step.get("env") or {}).get("TEST_OS_SCOPE_OPTIONS"))
+    assert scope == _OS_SCOPE_OPTIONS, f"TEST_OS_SCOPE_OPTIONS must come from the list: {scope!r}"
+    steps = _job_steps(path.read_text(encoding="utf-8"), "test")
+    scoped = [s for s in steps if s.get("id") == "os_scope" or "os_scope.py" in str(s.get("run"))]
+    assert scoped == [_OS_SCOPE_STEP], f"the os_scope step must be {_OS_SCOPE_STEP}: {scoped}"
+    assert steps.index(scoped[0]) < steps.index(step), "the os_scope step must run before pytest"
     assert lines == [
         'if [ "${RUNNER_OS}" = "Linux" ]; then',
         f'xvfb-run -a coverage run -m pytest -v -m "{expression}"{report}',
         "else",
-        f'pytest -v -m "{expression}"{report} $TEST_WORKER_OPTIONS',
+        f'pytest -v -m "{expression}"{report} $TEST_WORKER_OPTIONS $TEST_OS_SCOPE_OPTIONS',
         "fi",
     ], f"the matrix script must be exactly the two pytest commands and nothing else: {lines}"
     terms = expression.split(" and ")
@@ -701,7 +717,8 @@ def test_the_required_matrix_runs_every_test_but_the_tier_markers() -> None:
 
     On each platform the ``test`` job runs ``pytest -v -m "not A and not B ..."`` over the whole
     tree -- no path argument, no option but a JUnit report and, on Windows, the worker options,
-    nothing after them -- and the markers it excludes are
+    and on macOS and Windows the deselection of ``tests/os_scope.toml``, nothing after them --
+    and the markers it excludes are
     exactly the tiers another workflow selects with ``-m``. So a new exclusion (``and not gui``)
     or a typo (``not largge``, which excludes nothing) fails here, and so does a tier that the
     matrix stops excluding.
@@ -737,6 +754,13 @@ _REPORT_IN_CI = ' --junitxml="$RUNNER_TEMP/pytest-junit.xml"'
         ("runner.os == 'Windows' && '-n", "runner.os != 'Linux' && '-n", 1),
         ("runner.os == 'Windows' && '-n", "runner.os == 'macOS' && '-n", 1),
         ("&& " + _OPTIONS_IN_CI + " || ''", "&& " + _OPTIONS_IN_CI + " || " + _OPTIONS_IN_CI, 1),
+        # A module deselected that tests/os_scope.toml does not list, or the list on Linux.
+        ("$TEST_OS_SCOPE_OPTIONS", "--deselect tests/test_cli.py::", 1),
+        ("$TEST_OS_SCOPE_OPTIONS", "$TEST_OS_SCOPE_OPTIONS --deselect tests/test_cli.py::", 1),
+        (_OS_SCOPE_OPTIONS, "'--deselect tests/test_cli.py::'", 1),
+        ('--github-output "$GITHUB_OUTPUT"', '--github-output "$GITHUB_OUTPUT" --list x.toml', 1),
+        ("if: runner.os != 'Linux'\n        run: python scripts/os_", "run: python scripts/os_", 1),
+        ("$TEST_WORKER_OPTIONS $TEST_OS_SCOPE_OPTIONS", "$TEST_WORKER_OPTIONS", 1),
         # The marker expression: a tier dropped, a test excluded, a typo.
         (" and not reference_download", "", -1),
         ('-m "not large and', '-m "not gui and not large and', -1),

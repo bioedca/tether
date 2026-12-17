@@ -1754,6 +1754,59 @@ def _run_idealize(args: argparse.Namespace) -> int:
     return 0
 
 
+def _add_compute_feature_values_parser(
+    subparsers: argparse._SubParsersAction, summary: str
+) -> None:
+    """Register ``tether compute-feature-values`` (the ranker's feature values, #1967)."""
+    compute = subparsers.add_parser(
+        "compute-feature-values",
+        help=summary,
+        description=(
+            "Compute the feature values of every molecule of a project: the input of the "
+            "quality ranker and of the similar-trace search. The values come from the "
+            "background-subtracted traces, each in its analysis window, rejected molecules "
+            "included. Exit codes: 0 done (also when nothing was missing with "
+            "--missing-only); 1 failed; 2 refused (nothing written)."
+        ),
+    )
+    compute.add_argument("project", help="the .tether project of the molecules")
+    compute.add_argument(
+        "--missing-only",
+        action="store_true",
+        help=(
+            "write nothing when every molecule has its values already (default: compute "
+            "them all again)"
+        ),
+    )
+
+
+def _compute_feature_values_request(args: argparse.Namespace) -> Request:
+    """Build the ``compute-feature-values`` request from the parsed options."""
+    from tether.services.feature_values import ComputeFeatureValuesRequest  # noqa: PLC0415
+
+    return ComputeFeatureValuesRequest(project=args.project, missing_only=args.missing_only)
+
+
+def _run_compute_feature_values(args: argparse.Namespace) -> int:
+    """Handle ``tether compute-feature-values``; exit 2 on a refusal, 1 on a failed write."""
+    from tether.services.feature_values import ComputeFeatureValuesResult  # noqa: PLC0415
+
+    try:
+        result: ComputeFeatureValuesResult = run_service(_compute_feature_values_request(args))
+    except RequestRefused as exc:
+        print(f"tether compute-feature-values: {exc}", file=sys.stderr)
+        return 2
+    except CommandFailed as exc:
+        print(f"tether compute-feature-values: {exc}", file=sys.stderr)
+        return 1
+    if not result.written:
+        print(f"{result.project}: every molecule has its feature values; nothing written")
+    else:
+        noun = "molecule" if result.n_computed == 1 else "molecules"
+        print(f"{result.project}: computed the feature values of {result.n_computed} {noun}")
+    return 0
+
+
 def _add_approve_parser(subparsers: argparse._SubParsersAction, summary: str) -> None:
     """Register the ``approve`` subcommand (a person approves an approval step, ADR-0102)."""
     from tether.services.recipe import APPROVAL_STEPS  # noqa: PLC0415
@@ -2497,6 +2550,11 @@ _ROUTES: dict[str, _Route] = {
     "batch": _Route(_add_batch_parser, _batch_request, _run_batch),
     "import": _Route(_add_import_parser, _import_request, _run_import),
     "idealize": _Route(_add_idealize_parser, _idealize_request, _run_idealize),
+    "compute-feature-values": _Route(
+        _add_compute_feature_values_parser,
+        _compute_feature_values_request,
+        _run_compute_feature_values,
+    ),
     "map": _Route(add_map_create_parser, map_create_request, run_map_create),
     "map check": _Route(add_map_check_parser, map_check_request, run_map_check),
     "map show": _Route(add_map_show_parser, map_show_request, run_map_show),

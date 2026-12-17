@@ -1673,3 +1673,75 @@ def test_no_page_a_test_let_go_is_freed_on_a_worker_thread() -> None:
     # thread, the worker finds nothing left to free.
     assert result.returncode == 0, result.stderr[-2000:]
     assert result.stdout.strip() == "worker freed [0]", result.stderr[-2000:]
+
+
+# --- the feature values after an extraction (#1967) ------------------------------------------
+
+
+def _has_feature_table(path) -> bool:
+    import h5py
+
+    with h5py.File(path, "r") as f:
+        return "features" in f and "table" in f["features"]
+
+
+@pytest.mark.gui
+@needs_qt
+def test_an_extraction_computes_the_feature_values_when_the_option_is_on(
+    page, qtbot, tmp_path
+) -> None:
+    from tether.project.features import compute_features, read_features
+
+    box = page.features_box
+    assert box.text() == "Compute the feature values after the extraction"
+    assert box.isChecked()  # on by default
+    page.set_movie(_write_movie(tmp_path / "movie.tif"))
+    output = tmp_path / "new.tether"
+    assert page.extract(output) is True
+    _wait(qtbot, page)
+    assert _has_feature_table(output)
+    assert page.result_label.text().startswith("Extracted 3 molecule(s) into new.tether")
+    assert page.result_label.text().endswith("Computed the feature values of 3 molecule(s)")
+    assert not page._open_button.isHidden()
+    # They are the values of a direct call.
+    ours = read_features(output)
+    compute_features(output)
+    direct = read_features(output)
+    for name in ours.dtype.names[2:]:
+        np.testing.assert_array_equal(ours[name], direct[name], err_msg=name)
+
+
+@pytest.mark.gui
+@needs_qt
+def test_with_the_option_off_an_extraction_writes_no_feature_values(page, qtbot, tmp_path) -> None:
+    page.features_box.setChecked(False)
+    page.set_movie(_write_movie(tmp_path / "movie.tif"))
+    output = tmp_path / "new.tether"
+    assert page.extract(output) is True
+    _wait(qtbot, page)
+    assert output.is_file() and not _has_feature_table(output)
+    assert "feature values" not in page.result_label.text()
+
+
+@pytest.mark.gui
+@needs_qt
+def test_a_failed_feature_computation_keeps_the_project_and_says_so(
+    page, qtbot, tmp_path, monkeypatch
+) -> None:
+    from tether.services import feature_values
+    from tether.services.base import CommandFailed
+
+    def fail(_request):
+        raise CommandFailed("the disk is full")
+
+    monkeypatch.setattr(feature_values, "run", fail)
+    page.set_movie(_write_movie(tmp_path / "movie.tif"))
+    output = tmp_path / "new.tether"
+    assert page.extract(output) is True
+    _wait(qtbot, page)
+    assert output.is_file() and page.last_result.summary.n_molecules == 3
+    assert page.result_label.text().endswith(
+        "Feature values not computed: the disk is full. Compute now in Curate and correct "
+        "computes them"
+    )
+    assert not page._open_button.isHidden()
