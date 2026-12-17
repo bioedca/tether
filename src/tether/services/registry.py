@@ -22,6 +22,7 @@ from tether.services import (
     correction_commands,
     correction_events,
     curation,
+    curation_finish,
     deeplasi,
     deposit,
     extract,
@@ -248,6 +249,20 @@ COMMANDS: tuple[ServiceCommand, ...] = (
         result_type=curation.LabelRejectResult,
         run=curation.run,
         summary="reject a molecule of a .tether project with a reason, or give its reject another",
+    ),
+    ServiceCommand(
+        name="finish-curation",
+        request_type=curation_finish.FinishCurationRequest,
+        result_type=curation_finish.FinishCurationResult,
+        run=curation_finish.run,
+        summary="record that the curation of a movie is finished, and its undecided rule",
+    ),
+    ServiceCommand(
+        name="reopen-curation",
+        request_type=curation_finish.ReopenCurationRequest,
+        result_type=curation_finish.FinishCurationResult,
+        run=curation_finish.run_reopen,
+        summary="return a movie whose curation is finished to curation",
     ),
     ServiceCommand(
         name="package create",

@@ -95,6 +95,14 @@ _SECRET_WORDS = ("password", "passwd", "secret", "token", "api_key", "apikey", "
 #: page (#656).
 _PERSON_ONLY = frozenset({"calibration-changed", "calculate-again"}) | _CORRECT_PERSON_ONLY
 
+#: The commands whose actor a recipe step gives as a ``policy`` text, never as a person, and
+#: what each one does, for the refusal.
+_POLICY_ACTOR = {
+    "finish-review": "finish a review",
+    "finish-curation": "finish curation",
+    "reopen-curation": "reopen curation",
+}
+
 
 class RecipeError(RequestError):
     """A recipe file is not a valid recipe; the message names the step and the reason."""
@@ -372,10 +380,11 @@ def _check_step(number: int, data: Any, folder: Path, policy_source: str | None)
         request = request_from_mapping(request_data, entry.request_type)
     except RequestError as exc:
         raise RecipeError(f"{where}: {exc}") from exc
-    if name == "finish-review" and getattr(request, "policy", None) is None:
-        # ADR-0102 §4: a recipe records its rule, never a person who did not finish (#931).
+    if name in _POLICY_ACTOR and getattr(request, "policy", None) is None:
+        # ADR-0102 §4: a recipe records its rule, never a person who did not finish (#931);
+        # a finished or reopened curation is recorded the same way (#1927, ADR-0171).
         raise RecipeError(
-            f"{where}: a recipe cannot finish a review for a person; give the step's "
+            f"{where}: a recipe cannot {_POLICY_ACTOR[name]} for a person; give the step's "
             "'policy' field the text of the rule it follows"
         )
     policy = None

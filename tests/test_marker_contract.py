@@ -121,8 +121,10 @@ def test_contract_glob_matches_workflow_glob():
 
     Binds this guard to the real CI command so the two cannot drift: the parity
     step must invoke ``pytest -m sidecar`` against ``tests/<SIDECAR_FILE_GLOB>``
-    and nothing else. (Comment mentions of other ``tests/*.py`` paths elsewhere
-    in the workflow are ignored -- only the ``pytest`` command line is checked.)
+    last, and before it only sidecar modules the glob already collects, which set
+    the order the workers take tests in (#1909). (Comment mentions of other
+    ``tests/*.py`` paths elsewhere in the workflow are ignored -- only the
+    ``pytest`` command line is checked.)
     """
     workflow = SIDECAR_WORKFLOW.read_text(encoding="utf-8")
     pytest_lines = [
@@ -132,10 +134,14 @@ def test_contract_glob_matches_workflow_glob():
     ]
     assert pytest_lines, "sidecar.yml must run `pytest -m sidecar`"
     globs = re.findall(r"tests/(\S+\.py)", " ".join(pytest_lines))
-    assert globs == [SIDECAR_FILE_GLOB], (
+    assert globs[-1:] == [SIDECAR_FILE_GLOB], (
         f"sidecar.yml's `pytest -m sidecar` must collect exactly "
         f"'tests/{SIDECAR_FILE_GLOB}'; found: {globs}"
     )
+    first = globs[:-1]
+    assert all(
+        fnmatch.fnmatch(name, SIDECAR_FILE_GLOB) and (TESTS_DIR / name).is_file() for name in first
+    ), f"a module named before the glob must be a sidecar module the glob collects: {first}"
 
 
 def test_sidecar_workflow_uses_no_explicit_exit():
@@ -491,32 +497,105 @@ def test_a_pinned_command_may_add_only_a_junit_report() -> None:
         assert not _runs_exactly(command + tail, command), tail
 
 
-def test_the_sidecar_parity_step_runs_the_whole_live_suite() -> None:
-    """The required ``sidecar / parity`` step is live, unnarrowed and cannot pass with no fit.
+#: The worker options of the ``sidecar / parity`` step (#1909, ADR-0170): three pytest-xdist
+#: workers, the ``load`` distribution two tests at a time, and no restart of a crashed worker,
+#: after the JUnit report. They change how the live tests are scheduled and nothing about which
+#: tests run.
+_SIDECAR_WORKERS = "-n 3 --dist load --maxschedchunk 1 --max-worker-restart 0"
+#: The modules named before the glob, so the workers take their tests first: they hold the three
+#: longest tests, which then start together (#1909). The glob collects them anyway, and pytest
+#: collects a module named twice only once, so the set of tests is the glob's.
+_SIDECAR_FIRST = ("test_ebfret_sessions_sidecar.py", "test_parity_sidecar.py")
+#: Each numeric library's thread count, fixed at one in each worker and the fits it starts, so a
+#: fit computes the same way whichever worker runs it and three workers never oversubscribe the
+#: runner's cores (#1909).
+_SIDECAR_THREADS = (
+    "OMP_NUM_THREADS",
+    "OPENBLAS_NUM_THREADS",
+    "MKL_NUM_THREADS",
+    "NUMBA_NUM_THREADS",
+)
 
-    DCS-F1. Its script is exactly two commands: export the interpreter, then
-    ``pytest -m sidecar tests/<glob> -q`` with no other option (a JUnit report aside) and nothing
-    after it, so the step's exit status is pytest's. The step sets ``TETHER_REQUIRE_SIDECAR=1``,
-    under which a missing interpreter fails the live tests instead of skipping them
-    (``tests/_sidecar_gate.py``; the next test proves that half).
-    """
-    step = _the_pytest_step(SIDECAR_WORKFLOW, "parity")
+
+def _assert_the_sidecar_parity_step(path: Path) -> None:
+    """The pin of the ``sidecar / parity`` step, read from the workflow at *path*."""
+    step = _the_pytest_step(path, "parity")
     assert step.get("if") == SIDECAR_STEP_GATE, (
         f"the parity step must run whenever the relevance gate says so: if: {step.get('if')!r}"
     )
-    assert (step.get("env") or {}).get(SIDECAR_REQUIRE_ENV) == "1", (
+    env = step.get("env") or {}
+    assert env.get(SIDECAR_REQUIRE_ENV) == "1", (
         f"the parity step must set {SIDECAR_REQUIRE_ENV}=1, or a lost interpreter skips every "
         "live test and the required check passes with zero fits"
     )
+    assert {name: env.get(name) for name in _SIDECAR_THREADS} == dict.fromkeys(
+        _SIDECAR_THREADS, "1"
+    ), f"the parity step must fix each numeric library at one thread: {env}"
     lines = _command_lines(step["run"])
     assert len(lines) == 2 and lines[0].startswith(f"export {SIDECAR_ENV}="), (
         f"the parity script must export {SIDECAR_ENV} and then run pytest, and nothing else: "
         f"{lines}"
     )
-    assert _runs_exactly(lines[1], f"pytest -m sidecar tests/{SIDECAR_FILE_GLOB} -q"), (
-        "the parity step must run the whole sidecar tier, unnarrowed and with its exit status "
-        f"intact: {lines[1]!r}"
+    first = "".join(f"tests/{name} " for name in _SIDECAR_FIRST)
+    command = f"pytest -m sidecar {first}tests/{SIDECAR_FILE_GLOB} -q"
+    workers = re.escape(f" {_SIDECAR_WORKERS}")
+    assert re.fullmatch(re.escape(command) + _JUNIT_REPORT + workers, lines[1]), (
+        "the parity step must run the whole sidecar tier, unnarrowed, in its workers and with its "
+        f"exit status intact: {lines[1]!r}"
     )
+
+
+def test_the_sidecar_parity_step_runs_the_whole_live_suite() -> None:
+    """The required ``sidecar / parity`` step is live, unnarrowed and cannot pass with no fit.
+
+    DCS-F1. Its script is exactly two commands: export the interpreter, then
+    ``pytest -m sidecar tests/<glob> -q`` with no other option (a JUnit report, and the worker
+    options and the two modules named first of #1909, aside) and nothing after it, so the step's
+    exit status is pytest's. The step sets ``TETHER_REQUIRE_SIDECAR=1``, under which a missing
+    interpreter fails the live tests instead of skipping them (``tests/_sidecar_gate.py``; the
+    next test proves that half), and fixes each numeric library at one thread.
+    """
+    _assert_the_sidecar_parity_step(SIDECAR_WORKFLOW)
+
+
+_SIDECAR_LINE = 'tests/test_*sidecar*.py -q --junitxml="$RUNNER_TEMP/pytest-junit.xml"'
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        # Workers that only collect, narrow or swallow the status.
+        (_SIDECAR_WORKERS, _SIDECAR_WORKERS + " --collect-only"),
+        (_SIDECAR_WORKERS, _SIDECAR_WORKERS + " -k not_ebfret"),
+        (_SIDECAR_WORKERS, _SIDECAR_WORKERS + " || true"),
+        (_SIDECAR_LINE + " -n", _SIDECAR_LINE + " -x -n"),
+        # The worker options themselves.
+        ("-n 3 --dist", "-n auto --dist"),
+        ("-n 3 --dist", "-n 0 --dist"),
+        ("--dist load ", "--dist loadfile "),
+        ("--max-worker-restart 0", "--max-worker-restart 2"),
+        ("--maxschedchunk 1 ", ""),
+        # The glob dropped, which would run only the two modules named first.
+        (" tests/test_*sidecar*.py -q", " -q"),
+        (" " + _SIDECAR_WORKERS, ""),
+        # A thread count left to the runner, or another count.
+        ('OMP_NUM_THREADS: "1"', 'OMP_NUM_THREADS: "4"'),
+        ('          NUMBA_NUM_THREADS: "1"\n', ""),
+    ],
+)
+def test_the_sidecar_pin_fails_on_a_changed_command(tmp_path: Path, old: str, new: str) -> None:
+    """The pin fails on each edit of the parity step that could change what runs (#1909).
+
+    Each case edits the real ``sidecar.yml`` once and checks the copy: collecting or narrowing
+    under workers, swallowing the status, other worker options, and a thread count not fixed at
+    one all fail.
+    """
+    text = SIDECAR_WORKFLOW.read_text(encoding="utf-8")
+    assert text.count(old) == 1, old
+    edited = tmp_path / "sidecar.yml"
+    edited.write_text(text.replace(old, new), encoding="utf-8")
+    with pytest.raises(AssertionError):
+        _assert_the_sidecar_parity_step(edited)
 
 
 def test_the_deep_smoke_step_runs_the_whole_deep_suite() -> None:
@@ -568,30 +647,37 @@ def test_the_sidecar_tests_fail_rather_than_skip_where_the_job_requires_them() -
     assert output.count(message) >= counts["failed"], output
 
 
-def test_the_required_matrix_runs_every_test_but_the_tier_markers() -> None:
-    """The one command that gates every merge, pinned (DCS-F2).
+#: The worker options of the required matrix (#1904, ADR-0170): a stated number of pytest-xdist
+#: workers, the ``load`` distribution, and no restart of a crashed worker, so a worker that dies
+#: fails the leg. They change how the tests are scheduled and nothing about which tests run. They
+#: reach the non-Linux command through the step's ``TEST_WORKER_OPTIONS``, set on Windows alone:
+#: Linux has none until #2037 is fixed, and macOS none until #2007 is fixed.
+_MATRIX_WORKERS = r"-n [1-9][0-9]* --dist load --max-worker-restart 0"
+_WORKERS_ON_WINDOWS = r"\$\{\{ runner\.os == 'Windows' && '(" + _MATRIX_WORKERS + r")' \|\| '' \}\}"
 
-    On each platform the ``test`` job runs ``pytest -v -m "not A and not B ..."`` over the whole
-    tree -- no path argument, no option but a JUnit report, nothing after it -- and the
-    markers it excludes are
-    exactly the tiers another workflow selects with ``-m``. So a new exclusion (``and not gui``)
-    or a typo (``not largge``, which excludes nothing) fails here, and so does a tier that the
-    matrix stops excluding.
-    """
-    job = _parsed_job(CI_WORKFLOW, "test")
+
+def _assert_the_required_matrix(path: Path) -> None:
+    """The pin of the required matrix's command, read from the workflow at *path*."""
+    job = _parsed_job(path, "test")
     assert (job.get("strategy") or {}).get("matrix", {}).get("os") == REQUIRED_MATRIX_OS, job
-    step = _the_pytest_step(CI_WORKFLOW, "test")
+    step = _the_pytest_step(path, "test")
     lines = _command_lines(step["run"])
-    # The Linux leg alone runs the same command under `coverage run -m` (#724, ADR-0072).
+    # The Linux leg alone runs the same command under `coverage run -m` (#724, ADR-0072), in one
+    # process until #2037 is fixed; the other legs end it with the worker options, which only the
+    # Windows leg sets until #2007 is fixed (ADR-0170).
     linux = r'xvfb-run -a coverage run -m pytest -v -m "([^"]+)"(' + _JUNIT_REPORT + ")"
     match = re.fullmatch(linux, lines[1]) if len(lines) > 1 else None
     assert match, f"the matrix step must keep its Linux/other two-line form: {lines}"
     expression, report = match.groups()
+    options = str((step.get("env") or {}).get("TEST_WORKER_OPTIONS"))
+    assert re.fullmatch(_WORKERS_ON_WINDOWS, options), (
+        f"TEST_WORKER_OPTIONS must give the worker options to the Windows leg alone: {options!r}"
+    )
     assert lines == [
         'if [ "${RUNNER_OS}" = "Linux" ]; then',
         f'xvfb-run -a coverage run -m pytest -v -m "{expression}"{report}',
         "else",
-        f'pytest -v -m "{expression}"{report}',
+        f'pytest -v -m "{expression}"{report} $TEST_WORKER_OPTIONS',
         "fi",
     ], f"the matrix script must be exactly the two pytest commands and nothing else: {lines}"
     terms = expression.split(" and ")
@@ -608,6 +694,70 @@ def test_the_required_matrix_runs_every_test_but_the_tier_markers() -> None:
         f"the matrix must exclude exactly the tiers another job runs; excluded and run nowhere: "
         f"{sorted(excluded - homes)}; run elsewhere but not excluded: {sorted(homes - excluded)}"
     )
+
+
+def test_the_required_matrix_runs_every_test_but_the_tier_markers() -> None:
+    """The one command that gates every merge, pinned (DCS-F2).
+
+    On each platform the ``test`` job runs ``pytest -v -m "not A and not B ..."`` over the whole
+    tree -- no path argument, no option but a JUnit report and, on Windows, the worker options,
+    nothing after them -- and the markers it excludes are
+    exactly the tiers another workflow selects with ``-m``. So a new exclusion (``and not gui``)
+    or a typo (``not largge``, which excludes nothing) fails here, and so does a tier that the
+    matrix stops excluding.
+    """
+    _assert_the_required_matrix(CI_WORKFLOW)
+
+
+_WORKERS_IN_CI = " $TEST_WORKER_OPTIONS"
+_OPTIONS_IN_CI = "'-n 3 --dist load --max-worker-restart 0'"
+_REPORT_IN_CI = ' --junitxml="$RUNNER_TEMP/pytest-junit.xml"'
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "count"),
+    [
+        # A worker run that only collects: every test "passes" and none runs.
+        (_WORKERS_IN_CI, _WORKERS_IN_CI + " --collect-only", -1),
+        (_REPORT_IN_CI, _REPORT_IN_CI + " --collect-only", 1),
+        (_OPTIONS_IN_CI, "'--collect-only -n 3 --dist load --max-worker-restart 0'", 1),
+        (_WORKERS_IN_CI, _WORKERS_IN_CI + " -k not_slow", -1),
+        (_WORKERS_IN_CI, _WORKERS_IN_CI + " || true", -1),
+        # The worker options themselves.
+        ("'-n 3 ", "'-n 0 ", -1),
+        ("'-n 3 ", "'-n auto ", -1),
+        ("--dist load", "--dist loadfile", -1),
+        ("--max-worker-restart 0", "--max-worker-restart 2", -1),
+        (_WORKERS_IN_CI, "", 1),
+        (_OPTIONS_IN_CI, _OPTIONS_IN_CI + " -k not_slow", 1),
+        # The Linux leg in workers before #2037 is fixed.
+        (_REPORT_IN_CI, _REPORT_IN_CI + _WORKERS_IN_CI, 1),
+        (_REPORT_IN_CI, _REPORT_IN_CI + " -n 3 --dist load --max-worker-restart 0", 1),
+        # The macOS leg in workers before #2007 is fixed.
+        ("runner.os == 'Windows' && '-n", "runner.os != 'Linux' && '-n", 1),
+        ("runner.os == 'Windows' && '-n", "runner.os == 'macOS' && '-n", 1),
+        ("&& " + _OPTIONS_IN_CI + " || ''", "&& " + _OPTIONS_IN_CI + " || " + _OPTIONS_IN_CI, 1),
+        # The marker expression: a tier dropped, a test excluded, a typo.
+        (" and not reference_download", "", -1),
+        ('-m "not large and', '-m "not gui and not large and', -1),
+        ("not sidecar", "not sidcar", -1),
+    ],
+)
+def test_the_matrix_pin_fails_on_a_changed_command(
+    tmp_path: Path, old: str, new: str, count: int
+) -> None:
+    """The pin fails on each edit of the matrix command that could change what runs (#1904).
+
+    Each case edits the real ``ci.yml`` (*count* -1: every match; 1: the first match) and
+    checks the copy: collecting under workers, narrowing, swallowing the status, other worker
+    options, and a changed marker expression all fail.
+    """
+    text = CI_WORKFLOW.read_text(encoding="utf-8")
+    assert old in text, old
+    edited = tmp_path / "ci.yml"
+    edited.write_text(text.replace(old, new, count), encoding="utf-8")
+    with pytest.raises(AssertionError):
+        _assert_the_required_matrix(edited)
 
 
 def test_marker_typos_fail_collection() -> None:
