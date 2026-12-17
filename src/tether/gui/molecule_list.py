@@ -730,6 +730,8 @@ class MoleculeListView:
     order shown changes; ``on_go_to`` with the text of **Go to molecule**.
     ``stored_columns`` are the columns the preferences file keeps, and ``on_columns_changed``
     is called with the shown columns and their widths when the user changes them.
+    ``on_finish`` is called by a press of **Finish curation** ([`finish_button`][]), which
+    shows beside the counts while they show ([`progress_row`][]).
     """
 
     def __init__(
@@ -741,6 +743,7 @@ class MoleculeListView:
         on_go_to: Callable[[str], None] | None = None,
         stored_columns: Any = None,
         on_columns_changed: Callable[[tuple[str, ...], dict[str, int]], None] | None = None,
+        on_finish: Callable[[], None] | None = None,
     ) -> None:
         from pyqtgraph.Qt import QtCore, QtWidgets
 
@@ -768,6 +771,21 @@ class MoleculeListView:
         self._header.setAccessibleName("Curation progress")
         self._header.setWordWrap(True)
         self._header.setTextFormat(QtCore.Qt.TextFormat.PlainText)
+        # **Finish curation** sits beside the counts (#1927): a push button, so Space and
+        # Enter on it press it and never accept a molecule (#832). It shows with the counts.
+        self._finish_button = QtWidgets.QPushButton("Finish curation…")
+        self._finish_button.setAccessibleName("Finish curation")
+        self._finish_button.setToolTip(
+            "Finish the curation of the open movie, and say what happens to its undecided molecules"
+        )
+        if on_finish is not None:
+            self._finish_button.clicked.connect(lambda: on_finish())
+        self._progress_row = QtWidgets.QWidget()
+        progress = QtWidgets.QHBoxLayout(self._progress_row)
+        progress.setContentsMargins(0, 0, 0, 0)
+        progress.addWidget(self._header, stretch=1)
+        progress.addWidget(self._finish_button, alignment=QtCore.Qt.AlignmentFlag.AlignTop)
+        self._finish_button.setVisible(False)
         self._filter_box = QtWidgets.QComboBox()
         self._filter_box.setAccessibleName("Show molecules")
         self._filter_box.setToolTip(
@@ -875,6 +893,16 @@ class MoleculeListView:
     def header(self) -> Any:
         """The ``QLabel`` with the counts for the current movie and for the project."""
         return self._header
+
+    @property
+    def progress_row(self) -> Any:
+        """The [`header`][] and the **Finish curation** button in one row (#1927)."""
+        return self._progress_row
+
+    @property
+    def finish_button(self) -> Any:
+        """The **Finish curation** ``QPushButton``, beside the counts; it calls ``on_finish``."""
+        return self._finish_button
 
     @property
     def filter_box(self) -> Any:
@@ -1457,3 +1485,4 @@ class MoleculeListView:
         text = self.header_text(current_row)
         self._header.setText(text)
         self._header.setVisible(bool(text))
+        self._finish_button.setVisible(bool(text))
