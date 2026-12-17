@@ -1473,3 +1473,178 @@ def test_the_markers_change_colour_with_the_theme(qtbot) -> None:
             dock.apply_theme(active)
             for marker in dock.state_markers:
                 assert QtGui.QPen(marker.pen).color().name() == active.trace("idealized")
+
+
+# --- View options: the optional parts can be hidden (#1960) ----------------------------------
+
+
+def _layout_holds(dock, plot) -> bool:
+    return plot in dock.graphics.ci.items
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_view_options_lists_every_optional_part_and_shows_them_all_by_default(qtbot) -> None:
+    from pyqtgraph.Qt import QtCore
+
+    from tether.gui.trace_dock import TRACE_PART_LABELS, TRACE_PARTS, VIEW_OPTIONS_TEXT, TraceDock
+
+    with TraceDock() as dock:
+        qtbot.addWidget(dock.widget)
+        button = dock.view_options_button
+        assert button.text() == "View options" and button.toolTip() == VIEW_OPTIONS_TEXT
+        assert button.menu() is dock.view_options_menu
+        # It takes no focus, so Space stays the accept key of curation.
+        assert button.focusPolicy() == QtCore.Qt.FocusPolicy.NoFocus
+        actions = dock.view_options_menu.actions()
+        assert [a.text() for a in actions] == [
+            "Cross-correlation",
+            "Intensity histogram",
+            "E histogram",
+        ]
+        assert [TRACE_PART_LABELS[p] for p in TRACE_PARTS] == [a.text() for a in actions]
+        # The default shows what was shown before the menu existed.
+        assert all(a.isCheckable() and a.isChecked() for a in actions)
+        assert dock.hidden_parts == frozenset()
+        for plot in (dock.crosscorr_plot, dock.intensity_histogram, dock.fret_histogram):
+            assert _layout_holds(dock, plot)
+        with pytest.raises(ValueError, match="part must be one of"):
+            dock.set_part_shown("legend", False)  # type: ignore[arg-type]
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_a_hidden_part_gives_its_area_to_the_traces_and_comes_back(qtbot) -> None:
+    from tether.gui.trace_dock import TraceDock
+
+    with TraceDock() as dock:
+        qtbot.addWidget(dock.widget)
+        dock.widget.resize(900, 700)
+        dock.widget.show()
+        qtbot.waitExposed(dock.widget)
+        dock.set_trace(TraceView(donor=np.arange(80.0) + 1, acceptor=np.arange(80.0)[::-1] + 1))
+
+        def size(plot):
+            dock.graphics.ci.layout.activate()
+            return plot.geometry().width(), plot.geometry().height()
+
+        width, height = size(dock.fret_plot)
+        told: list[frozenset[str]] = []
+        dock.connect_hidden_parts(told.append)
+
+        dock.part_action("crosscorr").trigger()  # a click: the shell is told to store it
+        assert told == [frozenset({"crosscorr"})] and not dock.part_shown("crosscorr")
+        assert not _layout_holds(dock, dock.crosscorr_plot)
+        assert size(dock.fret_plot)[1] > height  # the time plots take the freed rows
+
+        dock.part_action("intensity_histogram").trigger()
+        dock.part_action("fret_histogram").trigger()
+        assert told[-1] == frozenset({"crosscorr", "intensity_histogram", "fret_histogram"})
+        assert not _layout_holds(dock, dock.intensity_histogram)
+        assert not _layout_holds(dock, dock.fret_histogram)
+        assert size(dock.fret_plot)[0] > width  # and the freed column
+        assert size(dock.intensity_plot)[0] > width
+
+        # Shown again, each part is back in its cell, drawn for the shown trace.
+        dock.part_action("crosscorr").trigger()
+        dock.part_action("intensity_histogram").trigger()
+        dock.part_action("fret_histogram").trigger()
+        assert told[-1] == frozenset() and dock.hidden_parts == frozenset()
+        cells = dock.graphics.ci.items
+        assert cells[dock.crosscorr_plot] == [(2, 0)]
+        assert cells[dock.intensity_histogram] == [(0, 1)]
+        assert cells[dock.fret_histogram] == [(1, 1)]
+        assert dock.crosscorr is not None and len(dock.crosscorr_curve.getData()[0]) > 0
+        assert dock.fret_histogram_bars is not None and dock.intensity_histogram_bars is not None
+        assert size(dock.fret_plot) == pytest.approx((width, height), abs=2.0)
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_a_hidden_part_is_not_computed_when_a_molecule_is_selected(qtbot, monkeypatch) -> None:
+    import tether.gui.trace_dock as trace_dock
+    from tether.gui.trace_dock import TraceDock
+
+    crosscorr_calls: list[int] = []
+    real_crosscorr = trace_dock.cross_correlation
+
+    def counting_crosscorr(donor, acceptor, **kwargs):
+        crosscorr_calls.append(len(donor))
+        return real_crosscorr(donor, acceptor, **kwargs)
+
+    hist_calls: list[int] = []
+    real_hist = trace_dock._marginal_histogram
+
+    def counting_hist(values, *args):
+        hist_calls.append(len(values))
+        return real_hist(values, *args)
+
+    monkeypatch.setattr(trace_dock, "cross_correlation", counting_crosscorr)
+    monkeypatch.setattr(trace_dock, "_marginal_histogram", counting_hist)
+    trace = TraceView(donor=np.arange(80.0) + 1, acceptor=np.arange(80.0)[::-1] + 1)
+    with TraceDock() as dock:
+        qtbot.addWidget(dock.widget)
+        dock.set_trace(trace)
+        assert crosscorr_calls == [80] and hist_calls  # shown: both computed
+        dock.set_hidden_parts(["crosscorr", "intensity_histogram", "fret_histogram"])
+        assert dock.crosscorr is None and dock.crosscorr_message is None
+        assert len(dock.crosscorr_curve.getData()[0] or []) == 0
+        assert dock.intensity_histogram_bars is None and dock.fret_histogram_bars is None
+        crosscorr_calls.clear()
+        hist_calls.clear()
+
+        dock.set_trace(TraceView(donor=np.arange(60.0) + 1, acceptor=np.arange(60.0)[::-1] + 1))
+        dock.set_intensity_mode("relative")
+        assert crosscorr_calls == [] and hist_calls == []  # hidden: neither is computed
+
+        # Showing the cross-correlation computes it for the molecule now shown.
+        dock.set_part_shown("crosscorr", True)
+        assert crosscorr_calls == [60] and dock.crosscorr is not None
+        assert hist_calls == []
+        dock.set_part_shown("fret_histogram", True)
+        assert hist_calls == [60] and dock.fret_histogram_bars is not None
+        assert dock.intensity_histogram_bars is None
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_setting_the_hidden_parts_is_a_call_that_tells_nobody(qtbot) -> None:
+    from tether.gui.trace_dock import TraceDock
+
+    with TraceDock() as dock:
+        qtbot.addWidget(dock.widget)
+        told: list[frozenset[str]] = []
+        dock.connect_hidden_parts(told.append)
+        dock.set_hidden_parts({"fret_histogram"})
+        assert told == []
+        assert dock.hidden_parts == frozenset({"fret_histogram"})
+        assert not dock.part_action("fret_histogram").isChecked()
+        assert dock.part_action("crosscorr").isChecked()
+        with pytest.raises(ValueError, match="part must be one of"):
+            dock.set_hidden_parts({"fret_histogram", "movie"})  # type: ignore[arg-type]
+        assert dock.hidden_parts == frozenset({"fret_histogram"})  # nothing changed
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_a_part_shown_again_takes_the_theme_chosen_while_it_was_hidden(qtbot) -> None:
+    # Codex on PR 2050: a theme change reaches only the plots in the grid, so a part hidden
+    # across one must take the current theme when it comes back.
+    from pyqtgraph.Qt import QtGui
+
+    from tether.gui import theme
+    from tether.gui.trace_dock import TraceDock
+
+    names = list(theme.THEME_NAMES)
+    first = theme.theme(names[0])
+    axis_colour = first.color("plot-axis")
+    second = next(t for t in map(theme.theme, names[1:]) if t.color("plot-axis") != axis_colour)
+    with TraceDock() as dock:
+        qtbot.addWidget(dock.widget)
+        dock.apply_theme(first)
+        dock.set_hidden_parts(["crosscorr", "fret_histogram"])
+        dock.apply_theme(second)
+        dock.set_hidden_parts([])
+        for plot in (dock.crosscorr_plot, dock.fret_histogram):
+            axis = plot.getAxis("bottom")
+            assert QtGui.QPen(axis.pen()).color() == QtGui.QColor(second.color("plot-axis"))
