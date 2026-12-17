@@ -810,15 +810,29 @@ def test_offline_is_silent_quiet_and_quick(rig: Rig, caplog: pytest.LogCaptureFi
     # session the heap holds about 7 million objects that earlier tests left, and one full
     # pass over them took 37.8 s on the macOS runner and 4.4 s on the Linux one (#1825). An
     # automatic pass that starts inside the timed call is what failed this test, so the
-    # objects that exist now are frozen out of every pass until the call returns.
+    # objects that exist now are frozen out of every pass until the calls return.
+    #
+    # Nor is it on how much of the machine this worker gets (#2027). On the Windows leg in
+    # three workers, late in the session, the runner had 3.3 of its 16 GiB free and 6.7 GiB
+    # in its pagefile, and another worker's full collection took 4.6 s. The call itself does
+    # almost no computing: there it took 0.18 s of wall time and no measurable CPU time, so
+    # the rest was waiting. Calls that failed took 3.5 to 5.5 s, and two of the three came
+    # while the whole runner stalled, no worker reporting a result for 14 and 21 s.
+    # A wait of the verifier's own happens on every call; a stall of the runner does not.
+    # So the call runs five times and the quickest one counts, as the `timeit` documentation
+    # advises for timings that other processes disturb.
+    results, durations = [], []
     gc.freeze()
     try:
-        started = time.perf_counter()
-        result = rig.run()
-        elapsed = time.perf_counter() - started
+        for _ in range(5):
+            started = time.perf_counter()
+            results.append(rig.run())
+            durations.append(time.perf_counter() - started)
     finally:
         gc.unfreeze()
-    assert result.outcome is Outcome.UNAVAILABLE
+    elapsed = min(durations)
+    for result in results:
+        assert result.outcome is Outcome.UNAVAILABLE
     assert all(record.levelno <= logging.DEBUG for record in caplog.records)
     assert elapsed < 2.0
 

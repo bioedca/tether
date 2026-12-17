@@ -1329,6 +1329,8 @@ class TetherShell:
         self._analysis_section.connect_efficiency(self._trace_dock.set_efficiency)
         # The calibration band's view option (#1958): as stored, and each click stored.
         self._follow_calibration_band_preference()
+        # The trace panel's View options (#1960): as stored, and each click stored.
+        self._follow_trace_parts_preference()
         vbox.addWidget(self._read_only_banner)
         lock_actions = QtWidgets.QHBoxLayout()
         lock_actions.addWidget(self._recover_button)
@@ -10432,6 +10434,24 @@ class TetherShell:
         self._trace_dock.connect_calibration_band(
             lambda shown: self._remember(
                 lambda: preferences.set_calibration_band_shown(shown, self._preferences_file)
+            )
+        )
+
+    def _follow_trace_parts_preference(self) -> None:
+        """Show the trace panel's optional parts as stored; store each click (#1960).
+
+        A stored name this version does not know is ignored. With no preferences file every
+        part shows and nothing is stored. A failed write is a status message (see
+        `_remember`), and the panel still follows the click.
+        """
+        from tether.gui.trace_dock import TRACE_PARTS
+
+        if self._preferences_file is not None:
+            stored = preferences.hidden_trace_parts(self._preferences_file)
+            self._trace_dock.set_hidden_parts(stored & frozenset(TRACE_PARTS))
+        self._trace_dock.connect_hidden_parts(
+            lambda hidden: self._remember(
+                lambda: preferences.set_hidden_trace_parts(hidden, self._preferences_file)
             )
         )
 

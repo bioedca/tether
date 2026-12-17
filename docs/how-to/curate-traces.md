@@ -132,6 +132,13 @@ When the calibration window is the whole trace, no band shows and the legend rea
 **Calibration window: whole trace**. To hide the band, clear the **Calibration band** box at the
 right end of the legend. The application remembers this choice on this computer.
 
+The cross-correlation plot below the FRET plot shows how the donor and acceptor change
+together. A histogram beside each time plot counts its values. To hide one of these plots, click
+**View options** at the right end of the legend and clear its box. The boxes are
+**Cross-correlation**, **Intensity histogram** and **E histogram**. The time plots then use the
+space that it leaves, and Tether does not compute the hidden plot. The application remembers
+this choice on this computer.
+
 Press **G** to hide or show the grid of the plots.
 
 The mouse wheel zooms a plot and a drag pans it. To see the whole trace again, click
