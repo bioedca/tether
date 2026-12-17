@@ -132,6 +132,13 @@ When the calibration window is the whole trace, no band shows and the legend rea
 **Calibration window: whole trace**. To hide the band, clear the **Calibration band** box at the
 right end of the legend. The application remembers this choice on this computer.
 
+The cross-correlation plot below the FRET plot shows how the donor and acceptor change
+together. A histogram beside each time plot counts its values. To hide one of these plots, click
+**View options** at the right end of the legend and clear its box. The boxes are
+**Cross-correlation**, **Intensity histogram** and **E histogram**. The time plots then use the
+space that it leaves, and Tether does not compute the hidden plot. The application remembers
+this choice on this computer.
+
 Press **G** to hide or show the grid of the plots.
 
 The mouse wheel zooms a plot and a drag pans it. To see the whole trace again, click
@@ -736,6 +743,27 @@ status bar says so.
 project's photobleach detection
 ([Estimate the factors with a script](apply-corrections.md#estimate-the-factors-with-a-script)).
 
+After the window, the FRET plot draws E faint. After both dyes bleach, E is a ratio of two
+values near zero. Drawn at full contrast, these frames fill the plot with spikes. When you
+auto-scale the FRET plot, only the E inside the window sets the range.
+
+### Mark the photobleach point of every molecule
+
+To do what **P** does for each molecule of a movie at once:
+
+1. Select a molecule of the movie.
+2. Choose **Curation → Mark photobleach for all molecules**.
+
+Tether runs the detection of **P** on each molecule of the movie. It ends each analysis window
+at the bleach. A molecule whose window you set already is skipped, so your windows stay.
+The status bar gives the counts, for example
+`Photobleach marked for movie movie-1: 52 windows set, 3 skipped (window already set), 10 not found`.
+A molecule is *not found* when its trace has no bleach step after the window start. Its window
+does not change.
+
+To take back the whole action, choose **Edit → Undo**. One undo gives every window back. On the
+command line, [`tether mark-photobleach`](../cli.md#tether-mark-photobleach) does the same.
+
 ### Edit the categories of a condition
 
 Each condition has its own list of categories. Tether gives no categories of its own: you
@@ -864,6 +892,7 @@ on macOS). To do it again, choose **Edit → Redo** or press **Ctrl+Shift+Z**. O
 - The analysis-window keys **-**, **=**, **[**, **]** and **R**, and the photobleach key **P**.
 - A reason you set in the **Reject reason** row.
 - A threshold reject. One undo takes back all of its molecules.
+- **Mark photobleach for all molecules**. One undo gives back all of its windows.
 
 The menu names the action, for example **Undo reject mol-0412**. You can undo several
 actions, one at a time, newest first. After an undo, the list selects the molecule again, so

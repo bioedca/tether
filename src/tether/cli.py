@@ -1986,6 +1986,62 @@ def _run_label_reject(args: argparse.Namespace) -> int:
     return 0
 
 
+def _add_mark_photobleach_parser(subparsers: argparse._SubParsersAction, summary: str) -> None:
+    """Register ``tether mark-photobleach`` (the P key over a movie, #1959, PRD §7.3)."""
+    mark = subparsers.add_parser(
+        "mark-photobleach",
+        help=summary,
+        description=(
+            "End the analysis window of each molecule at its summed-intensity photobleach, "
+            "with the detection the P key of the application runs on one molecule. A molecule "
+            "whose window is already narrower than its trace is skipped, and one with no "
+            "bleach step keeps its window. Exit codes: 0 done (also when nothing changed); 1 "
+            "failed; 2 refused (nothing written)."
+        ),
+    )
+    mark.add_argument("project", help="the .tether project of the molecules")
+    mark.add_argument(
+        "--movie",
+        default=None,
+        metavar="ID",
+        help="mark only the molecules of this movie_id (default: every molecule)",
+    )
+    mark.add_argument(
+        "--by",
+        default=None,
+        metavar="NAME",
+        help=(
+            "the name of the curator the window edits are written for (default: your login name)"
+        ),
+    )
+
+
+def _mark_photobleach_request(args: argparse.Namespace) -> Request:
+    """Build the ``mark-photobleach`` request from the parsed options."""
+    from tether.services.bleach_windows import MarkPhotobleachRequest  # noqa: PLC0415
+
+    return MarkPhotobleachRequest(project=args.project, movie=args.movie, by=args.by)
+
+
+def _run_mark_photobleach(args: argparse.Namespace) -> int:
+    """Handle ``tether mark-photobleach``; exit 2 on a refused request, 1 on a failed write."""
+    from tether.services.bleach_windows import MarkPhotobleachResult  # noqa: PLC0415
+
+    try:
+        result: MarkPhotobleachResult = run_service(_mark_photobleach_request(args))
+    except RequestRefused as exc:
+        print(f"tether mark-photobleach: {exc}", file=sys.stderr)
+        return 2
+    except CommandFailed as exc:
+        print(f"tether mark-photobleach: {exc}", file=sys.stderr)
+        return 1
+    print(
+        f"{result.project}: {len(result.marked)} windows set, {len(result.skipped)} skipped "
+        f"(window already set), {len(result.not_found)} with no photobleach found"
+    )
+    return 0
+
+
 # --- tether finish-curation and tether reopen-curation (#1927, ADR-0171) ---------------------
 
 
@@ -2593,6 +2649,9 @@ _ROUTES: dict[str, _Route] = {
         add_deeplasi_import_parser, deeplasi_import_request, run_deeplasi_import
     ),
     "label reject": _Route(_add_label_reject_parser, _label_reject_request, _run_label_reject),
+    "mark-photobleach": _Route(
+        _add_mark_photobleach_parser, _mark_photobleach_request, _run_mark_photobleach
+    ),
     "finish-curation": _Route(
         _add_finish_curation_parser, _finish_curation_request, _run_finish_curation
     ),

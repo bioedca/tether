@@ -110,6 +110,7 @@ from tether.gui.undo import (
     CURATION,
     CURATION_BULK,
     WINDOW,
+    WINDOW_BULK,
     UndoEntry,
     UndoStack,
     WindowState,
@@ -475,6 +476,20 @@ def _window_state(rows: Sequence[StoredMolecule], row: int) -> WindowState:
         whole=all(m.window == m.frame_range for m in rows),
         rows=tuple((m.molecule_id, m.window) for m in rows),
     )
+
+
+def _bulk_window_states(
+    path: str | Path, keys: Sequence[str]
+) -> tuple[tuple[str, WindowState], ...]:
+    """Each molecule's ``(molecule_key, WindowState)`` for a bulk window entry (#1959).
+
+    One read for all of ``keys``; each state is taken from the molecule's first row. Raises
+    ``KeyError`` when a key has no stored row.
+    """
+    rows: dict[str, list[StoredMolecule]] = {}
+    for stored in stored_rows(path, keys):
+        rows.setdefault(stored.molecule_key, []).append(stored)
+    return tuple((key, _window_state(rows[key], -1)) for key in keys)
 
 
 def _category_state(rows: Sequence[StoredMolecule]) -> tuple[tuple[str, str], ...]:
@@ -1322,6 +1337,8 @@ class TetherShell:
         self._analysis_section.connect_efficiency(self._trace_dock.set_efficiency)
         # The calibration band's view option (#1958): as stored, and each click stored.
         self._follow_calibration_band_preference()
+        # The trace panel's View options (#1960): as stored, and each click stored.
+        self._follow_trace_parts_preference()
         vbox.addWidget(self._read_only_banner)
         lock_actions = QtWidgets.QHBoxLayout()
         lock_actions.addWidget(self._recover_button)
@@ -2639,6 +2656,14 @@ class TetherShell:
                 self._act_threshold_reject, "traces", rule=self._threshold_reject_unavailable
             )
         )
+        # The P key over the selected molecule's movie (#1959): one service command, one undo.
+        self._act_mark_photobleach = menu.addAction("Mark &photobleach for all molecules")
+        self._act_mark_photobleach.triggered.connect(lambda: self.mark_photobleach_all())
+        self._act_mark_photobleach.setStatusTip(
+            "End the analysis window of each molecule of the movie at its photobleach, as P "
+            "does; windows you set are kept"
+        )
+        self.require(self._act_mark_photobleach, "traces")
         # A search beside the list (#641): it never reorders the list either. Its key is
         # the curation key F.
         self._act_find_similar = menu.addAction("Find &similar traces")
@@ -9600,7 +9625,13 @@ class TetherShell:
             return False
         try:
             self._guard_session_write(project, nonce)
-            self._write_undo_state(project, entry, state, verb.lower())
+            self._write_undo_state(
+                project,
+                entry,
+                state,
+                verb.lower(),
+                write_guard=lambda: self._guard_session_write(project, nonce),
+            )
         except Exception as exc:  # noqa: BLE001 - keep the GUI alive and surface the failure
             # The store refused this step, so it stays refused: drop it, so the steps
             # before it can still be taken. A lost lock has emptied both lists already,
@@ -9637,18 +9668,27 @@ class TetherShell:
             return curation_snapshot(project.path, key)
         if entry.kind == CURATION_BULK:
             return tuple((k, curation_snapshot(project.path, k)) for k in entry.keys)
+        if entry.kind == WINDOW_BULK:
+            return _bulk_window_states(project.path, entry.keys)
         if entry.kind == CATEGORY:
             return _category_state(stored_rows(project.path, (key,)))
         return _window_state(stored_rows(project.path, (key,)), entry.row)
 
     def _write_undo_state(
-        self, project: Project, entry: UndoEntry, state: Any, reason: str
+        self,
+        project: Project,
+        entry: UndoEntry,
+        state: Any,
+        reason: str,
+        write_guard: Callable[[], None] | None = None,
     ) -> None:
         """Write ``state`` back for ``entry``'s molecule by the action's own setters.
 
         Each write appends to its log: ``/labels`` (and ``/labels/reject_log``) for an
         accept or reject, ``/settings/molecule_audit`` for a category or a window, whose
-        ``reason`` column then reads ``undo`` or ``redo``.
+        ``reason`` column then reads ``undo`` or ``redo``. ``write_guard``, when given, runs
+        before each molecule's window write of a photobleach mark, so a lock lost part way
+        stops the writes.
         """
         key = entry.molecule_key
         labeler = self._labeler_kwargs()
@@ -9679,6 +9719,17 @@ class TetherShell:
             )
         elif entry.kind == CATEGORY:
             project.restore_categories(key, dict(state), reason=reason, **labeler)
+        elif entry.kind == WINDOW_BULK:
+            # One step for every window of a photobleach mark (#1959), each by new rows.
+            for each, window in state:
+                if write_guard is not None:
+                    write_guard()
+                if window.whole:
+                    project.reset_analysis_window(each, reason=reason, **labeler)
+                else:
+                    project.restore_analysis_windows(
+                        each, dict(window.rows), reason=reason, **labeler
+                    )
         else:
             window: WindowState = state
             if window.whole:
@@ -9717,7 +9768,7 @@ class TetherShell:
                 self._queue_analysis_refresh()
                 self._queue_readiness_refresh()
                 self._queue_states_refresh()
-                self._show_stored_windows(project.path, (key,))
+                self._show_stored_windows(project.path, entry.molecule_keys)
         except Exception:  # noqa: BLE001 - the next full read shows it; the write stands
             self._queue_states_refresh()
 
@@ -10305,6 +10356,121 @@ class TetherShell:
             "photobleach edit",
         )
 
+    @property
+    def mark_photobleach_action(self) -> Any:
+        """The **Curation → Mark photobleach for all molecules** action (#1959)."""
+        return self._act_mark_photobleach
+
+    def mark_photobleach_all(self, movie_id: str | None = None) -> int:
+        """Mark the photobleach of every molecule of a movie, as ``P`` does on one (#1959).
+
+        **Curation → Mark photobleach for all molecules.** The movie is ``movie_id``, else the
+        selected molecule's. It runs the registered service command ``mark-photobleach``
+        ([`mark_photobleach_held`][tether.services.bleach_windows.mark_photobleach_held]) under
+        the session lock: the detection of ``P``, on each molecule whose window is still its
+        whole trace, and the window ends at the bleach with its start kept. A window the user
+        set is skipped. The action is one step on the undo list. The status line names how
+        many windows were set, how many were skipped and in how many no photobleach was
+        found. Refused, with a status message and nothing written, in a read-only project,
+        while idealization runs and with no project molecule listed. Returns how many windows
+        were set.
+        """
+        from tether.services import RequestRefused
+        from tether.services.bleach_windows import (
+            MarkPhotobleachIncomplete,
+            mark_photobleach_held,
+            movie_molecule_keys,
+        )
+
+        verb = "Mark photobleach"
+        writable = self._writable_project(verb)
+        if writable is None:
+            return 0
+        project, nonce = writable
+        movie = self._threshold_movie(movie_id)
+        if movie is None:
+            self._status(f"{verb} unavailable: no molecule of the project is listed")
+            return 0
+        name = self._movie_name(movie)
+        keys = _read_or_none(lambda: movie_molecule_keys(project.path, movie)) or ()
+        before = dict(_read_or_none(lambda: _bulk_window_states(project.path, keys)) or ())
+        result = None
+        failure: Exception | None = None
+        written: tuple[str, ...] = ()
+        try:
+            self._guard_session_write(project, nonce)
+            result = mark_photobleach_held(
+                project,
+                movie=movie,
+                by=self._curator_name,
+                write_guard=lambda: self._guard_session_write(project, nonce),
+            )
+            written = result.marked_keys
+        except RequestRefused as exc:
+            self._status(f"{verb} refused: {exc}")
+            return 0
+        except MarkPhotobleachIncomplete as exc:
+            written, failure = exc.written, exc
+        except Exception as exc:  # noqa: BLE001 - keep the GUI alive and surface the failure
+            failure = exc
+        if failure is not None:
+            # A write that failed part way can have changed its molecule.
+            for key in keys:
+                if key not in written:
+                    self._keep_history_if_unchanged(
+                        key,
+                        before.get(key),
+                        lambda key=key: _bulk_window_states(project.path, (key,))[0][1],
+                    )
+        self._record_window_bulk_undo(project, written, before, name)
+        if written:
+            self._queue_analysis_refresh()
+            self._queue_readiness_refresh()
+            self._queue_states_refresh()  # a window edit can make a row's fit stale
+            try:
+                self._show_stored_windows(project.path, written)
+            except Exception:  # noqa: BLE001 - the writes stand; the next read shows them
+                self._queue_states_refresh()
+        if failure is not None:
+            self._status(f"{verb} failed after {len(written)} windows: {failure}")
+            return len(written)
+        assert result is not None
+        self._status(
+            f"Photobleach marked for movie {name}: {len(result.marked)} windows set, "
+            f"{len(result.skipped)} skipped (window already set), {len(result.not_found)} "
+            "not found" + (". Edit > Undo takes them back" if written else "; nothing written")
+        )
+        return len(written)
+
+    def _record_window_bulk_undo(
+        self,
+        project: Project,
+        keys: Sequence[str],
+        before: Mapping[str, WindowState],
+        movie_name: str,
+    ) -> None:
+        """Put a photobleach mark of ``keys`` on the undo list as one step (#1959).
+
+        When a state cannot be read, the action is stored but cannot be undone, and the
+        entries of its molecules leave both lists.
+        """
+        if not keys:
+            return
+        prior = tuple((key, before.get(key)) for key in keys)
+        after = _read_or_none(lambda: _bulk_window_states(project.path, keys))
+        first = _read_or_none(lambda: stored_rows(project.path, keys[:1])[0].row)
+        if after is None or first is None or any(state is None for _, state in prior):
+            for key in keys:
+                self._undo.forget(key)
+            self._undo.clear_redo()
+            self._sync_undo_actions()
+            return
+        n = len(keys)
+        description = f"photobleach mark of {n} molecule{'s' if n != 1 else ''} of {movie_name}"
+        entry = UndoEntry(WINDOW_BULK, keys[0], first, description, prior, after, keys=tuple(keys))
+        self._undo.push(entry)
+        self._sync_undo_actions()
+
     def _write_window(
         self,
         project: Project,
@@ -10418,6 +10584,24 @@ class TetherShell:
         self._trace_dock.connect_calibration_band(
             lambda shown: self._remember(
                 lambda: preferences.set_calibration_band_shown(shown, self._preferences_file)
+            )
+        )
+
+    def _follow_trace_parts_preference(self) -> None:
+        """Show the trace panel's optional parts as stored; store each click (#1960).
+
+        A stored name this version does not know is ignored. With no preferences file every
+        part shows and nothing is stored. A failed write is a status message (see
+        `_remember`), and the panel still follows the click.
+        """
+        from tether.gui.trace_dock import TRACE_PARTS
+
+        if self._preferences_file is not None:
+            stored = preferences.hidden_trace_parts(self._preferences_file)
+            self._trace_dock.set_hidden_parts(stored & frozenset(TRACE_PARTS))
+        self._trace_dock.connect_hidden_parts(
+            lambda hidden: self._remember(
+                lambda: preferences.set_hidden_trace_parts(hidden, self._preferences_file)
             )
         )
 
