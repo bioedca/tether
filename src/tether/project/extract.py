@@ -195,6 +195,8 @@ from tether.project.sources import project_movie_uri
 if TYPE_CHECKING:
     import numpy as np
 
+    from tether.io.filename import ParsedFilename
+
 # Channel-id convention for the native two-channel split: the donor is the
 # registration *reference* (channel 0), the acceptor the *moving* channel (1).
 _DONOR_CHANNEL = 0
@@ -359,6 +361,15 @@ class ExtractionSummary:
     #: ``None`` for a channel given none.
     donor_recipe: ChannelRecipe | None = None
     acceptor_recipe: ChannelRecipe | None = None
+    #: The ``condition_id`` of the movie's molecules, and the condition name given to
+    #: [`extract_movie`][] (#1951); the name is ``None`` when the condition is the one the
+    #: file name parses to. The id is ``None`` only for a summary built without it.
+    condition_id: str | None = None
+    condition_name: str | None = None
+    #: The frame time recorded for the movie, in seconds per frame (``0.0``: unknown), and
+    #: its origin, ``"file"``, ``"user"`` or ``"unknown"`` (#911, #1951).
+    frame_time: float = 0.0
+    frame_time_origin: str = "unknown"
 
 
 def resolve_channel_layout(options: ExtractOptions) -> ChannelLayout:
@@ -909,6 +920,22 @@ def _roles_from_file(tmap: object, map_path: object) -> bool:
     return tmap is not None or map_path is not None
 
 
+def _recorded_frame_time(file_time: float, given: float | None) -> tuple[float, str]:
+    """Return the frame time a new movie record holds and its origin (#911, #1951).
+
+    A frame time the movie's file records is kept, with origin ``file``. Otherwise a
+    frame time ``given`` with the extraction is recorded with origin ``user``; with
+    neither the frame time is unknown (``0.0``).
+    """
+    from tether.project import movie_metadata as mm  # noqa: PLC0415
+
+    if file_time > 0.0:
+        return file_time, mm.ORIGIN_FILE
+    if given is not None:
+        return float(given), mm.ORIGIN_USER
+    return 0.0, mm.ORIGIN_UNKNOWN
+
+
 def _write_metadata_origins(
     path: Path,
     movie_id: str,
@@ -916,10 +943,14 @@ def _write_metadata_origins(
     pixel_size_um: float | None,
     *,
     roles_from_file: bool,
+    given_frame_time: float | None = None,
 ) -> None:
     """Record where frame time, pixel size and channel roles came from (#911).
 
     A value read off the movie is origin ``file`` (a file frame time is verified).
+    A frame time ``given_frame_time`` for a movie whose file records none is origin
+    ``user`` and **not** verified, as
+    [`set_frame_time`][tether.project.movie_metadata.set_frame_time] records one (#1951).
     Channel roles are ``file`` from an imported ``.tmap`` or a map file (#353), whose
     geometry names the halves, and ``user`` on the native path, where the run's
     ``donor_side`` option names the donor half.
@@ -928,12 +959,12 @@ def _write_metadata_origins(
 
     from tether.project import movie_metadata as mm  # noqa: PLC0415
 
-    known_time = frame_time > 0.0
+    seconds, origin = _recorded_frame_time(frame_time, given_frame_time)
     record = mm.MovieMetadataRecord(
         movie_id=movie_id,
-        frame_time=frame_time if known_time else 0.0,
-        frame_time_origin=mm.ORIGIN_FILE if known_time else mm.ORIGIN_UNKNOWN,
-        frame_time_verified=known_time,
+        frame_time=seconds,
+        frame_time_origin=origin,
+        frame_time_verified=origin == mm.ORIGIN_FILE,
         pixel_size_um=pixel_size_um or 0.0,
         pixel_size_origin=mm.ORIGIN_FILE if pixel_size_um else mm.ORIGIN_UNKNOWN,
         channel_roles_origin=mm.ORIGIN_FILE if roles_from_file else mm.ORIGIN_USER,
@@ -1454,6 +1485,8 @@ def _persist(
     tmap: str | os.PathLike[str] | None,
     tdat: str | os.PathLike[str] | None,
     map_path: str | os.PathLike[str] | None = None,
+    condition: str | None = None,
+    frame_time: float | None = None,
 ) -> tuple[str, str, list[str]]:
     """Write one movie's calibration + extraction into an existing project.
 
@@ -1461,6 +1494,10 @@ def _persist(
     append-capable and write-once per id, and ``write_extraction`` keeps its own
     write-once-per-``movie_id`` and same-aperture checks, so the append path goes
     through exactly the rules a new project does (#347).
+
+    ``condition`` names the movie's condition and ``frame_time`` is the frame time the
+    user gave for a movie whose file records none ([`extract_movie`][], #1951); ``None``
+    keeps the file name's condition and the file's frame time.
     """
     movie_id = f"mov-{uuid4()}"
     calibration_id = f"cal-{uuid4()}"
@@ -1475,15 +1512,25 @@ def _persist(
         map_path=map_path,
     )
     write_calibration(project_path, extracted.reg_map, calibration_id=calibration_id)
+    from_file = parse_filename(movie_path.name)
+    parsed = _named_condition(from_file, condition)
     molecule_ids = write_extraction(
         project_path,
         movie=movie,
         molecules=extracted.molecules,
         traces=extracted.traces,
-        parsed=parse_filename(movie_path.name),
+        parsed=parsed,
         registration_map=extracted.reg_map,
         settings=settings,
     )
+    if condition is not None:
+        # The named condition gets its /conditions row now, so it never reads as
+        # dangling (#1951); the row is built from the key its id hashes, so it is
+        # self-consistent (PRD §5.1).
+        from tether.project.conditions import register_condition  # noqa: PLC0415
+
+        register_condition(project_path, parsed.key)
+        _keep_provisional_condition(project_path, molecule_ids, from_file.condition_id)
     _record_generation_inputs(
         project_path,
         active_generation(project_path, movie_id).generation_id,
@@ -1497,6 +1544,7 @@ def _persist(
         extracted.frame_time,
         extracted.pixel_size_um,
         roles_from_file=_roles_from_file(tmap, map_path),
+        given_frame_time=frame_time,
     )
     if extracted.is_pair:
         # Both files of the acquisition, with their roles and checksums (#909, #912).
@@ -1511,6 +1559,69 @@ def _persist(
             },
         )
     return movie_id, calibration_id, molecule_ids
+
+
+def _keep_provisional_condition(
+    project_path: Path, molecule_ids: list[str], provisional: str
+) -> None:
+    """Put the file name's condition back in the new rows' ``condition_id_provisional``.
+
+    #1951. ``write_extraction`` writes one condition into both columns. A named condition
+    is the active ``condition_id`` only: the provisional value keeps what the file name
+    gave, for provenance across any re-key (PRD §5.1). The rows are the last
+    ``len(molecule_ids)`` of ``/molecules``, which that write appended.
+    """
+    import h5py  # noqa: PLC0415
+
+    from tether.io.schema import TABLE  # noqa: PLC0415
+
+    n = len(molecule_ids)
+    if not n:
+        return
+    with h5py.File(project_path, "r+") as f:
+        table = f["molecules"][TABLE]
+        start = table.shape[0] - n
+        rows = table[start:]
+        if [_decode(m) for m in rows["molecule_id"]] != list(molecule_ids):
+            raise ExtractionError(
+                "the molecules just written are not the last rows of /molecules; "
+                "their provisional condition was not set"
+            )
+        rows["condition_id_provisional"] = provisional
+        table[start:] = rows
+
+
+def _named_condition(parsed: ParsedFilename, condition: str | None) -> ParsedFilename:
+    """Return ``parsed`` with its condition named ``condition``, or ``parsed`` for ``None``.
+
+    #1951. The name is the condition key's ``construct_variant``, the field the Conditions window
+    shows first; the other key fields keep what the file name gave, so two movies given
+    one name are one condition only when their file names agree on the rest of the key
+    (keep-separate, PRD §5.1).
+    """
+    if condition is None:
+        return parsed
+    return replace(parsed, key=replace(parsed.key, construct_variant=condition))
+
+
+def _check_condition_and_frame_time(condition: object, frame_time: object) -> None:
+    """Refuse a condition name or a frame time that [`extract_movie`][] cannot record (#1951)."""
+    if condition is not None and (
+        not isinstance(condition, str) or not condition.strip() or "\x00" in condition
+    ):
+        raise ExtractionError(
+            f"condition must be a name with at least one character that is not a space "
+            f"and no NUL character, not {condition!r}"
+        )
+    if frame_time is not None and not (
+        isinstance(frame_time, (int, float))
+        and not isinstance(frame_time, bool)
+        and math.isfinite(frame_time)
+        and frame_time > 0.0
+    ):
+        raise ExtractionError(
+            f"frame_time must be a finite number of seconds above zero, not {frame_time!r}"
+        )
 
 
 def _record_generation_inputs(
@@ -1603,8 +1714,12 @@ def _summary(
     molecule_ids: list[str],
     *,
     map_path: str | os.PathLike[str] | None = None,
+    condition_id: str | None = None,
+    condition: str | None = None,
+    frame_time: float | None = None,
 ) -> ExtractionSummary:
     reg_map = extracted.reg_map
+    seconds, origin = _recorded_frame_time(extracted.frame_time, frame_time)
     return ExtractionSummary(
         output_path=output_path,
         movie_id=movie_id,
@@ -1626,6 +1741,10 @@ def _summary(
         frame_steps_source=extracted.frame_steps_source,
         donor_recipe=extracted.donor_recipe,
         acceptor_recipe=extracted.acceptor_recipe,
+        condition_id=condition_id,
+        condition_name=condition,
+        frame_time=seconds,
+        frame_time_origin=origin,
     )
 
 
@@ -1647,6 +1766,8 @@ def extract_movie(
     map_frame_steps: ChannelRecipe | None = None,
     donor_recipe: ChannelRecipe | None = None,
     acceptor_recipe: ChannelRecipe | None = None,
+    condition: str | None = None,
+    frame_time: float | None = None,
 ) -> ExtractionSummary:
     """Extract traces from a dual-channel ``movie_path`` into a new ``.tether``.
 
@@ -1761,6 +1882,21 @@ def extract_movie(
         in the movie's settings profile (a channel given none as ``"none"``), with the cut
         each ran on and the map they ran beside; with neither, nothing is recorded there. The
         ``/calibration`` record keeps a map as it was given.
+    condition:
+        The name of the movie's condition (#1951). Every molecule of the movie takes the
+        condition whose key is the file name's parse
+        ([`parse_filename`][tether.io.filename.parse_filename]) with this name as its
+        ``construct_variant`` (spaces at either end removed), and that condition's
+        ``/conditions`` row is written, so it is never *dangling*. ``None`` (default)
+        keeps the file name's condition, whose row the annotation step writes
+        ([`tether.project.conditions`][]). A name of spaces only, or one with a NUL
+        character, is refused.
+    frame_time:
+        Seconds per frame for a movie whose file records no frame time (#1951): it is
+        recorded with origin ``user`` and **not** verified (#911). A frame time the file
+        records is kept with origin ``file``, and this one is not used. ``None`` (default)
+        leaves an unrecorded frame time unknown, so the time axis is in frames and rates in
+        s⁻¹ are not available. A value that is not a finite number above zero is refused.
 
     Returns
     -------
@@ -1793,6 +1929,9 @@ def extract_movie(
 
     _check_inputs(movie_path, tmap, tdat, map_path, acceptor_path)
     _check_recipes(donor_recipe, acceptor_recipe)
+    _check_condition_and_frame_time(condition, frame_time)
+    if condition is not None:
+        condition = condition.strip()
     if output_path.exists() and not overwrite:
         raise ExtractionError(f"output exists: {output_path} (use overwrite=True / --overwrite)")
     try:
@@ -1830,7 +1969,14 @@ def extract_movie(
     try:
         Project.create(tmp_path, overwrite=True)
         movie_id, calibration_id, molecule_ids = _persist(
-            tmp_path, extracted, movie_path, tmap=tmap, tdat=tdat, map_path=map_path
+            tmp_path,
+            extracted,
+            movie_path,
+            tmap=tmap,
+            tdat=tdat,
+            map_path=map_path,
+            condition=condition,
+            frame_time=frame_time,
         )
         publish_staged_project(tmp_path, output_path, publish_guard=publish_guard)
     except ExtractionError:
@@ -1841,7 +1987,15 @@ def extract_movie(
         raise ExtractionError(f"failed to write {output_path.name}: {exc}") from exc
 
     return _summary(
-        output_path, extracted, movie_id, calibration_id, molecule_ids, map_path=map_path
+        output_path,
+        extracted,
+        movie_id,
+        calibration_id,
+        molecule_ids,
+        map_path=map_path,
+        condition_id=_named_condition(parse_filename(movie_path.name), condition).condition_id,
+        condition=condition,
+        frame_time=frame_time,
     )
 
 

@@ -881,11 +881,17 @@ def test_a_frame_time_typed_before_a_project_reaches_the_new_project(
     assert extraction.given_frame_time() == 0.05
     qtbot.waitUntil(lambda: "spots.tif:" in extraction.summary_label.text(), timeout=10_000)
     assert "frame time 0.05 s, from you" in extraction.summary_label.text()
+    # The New project group shows the frame time with its origin (#1951).
+    assert extraction.frame_time_field.text() == "0.05"
+    assert extraction.frame_time_origin.text().startswith("From you, typed in the Import dock")
     output = tmp_path / "spots.tether"
+    extraction.set_condition("WT")
     assert extraction.extract(output)
     qtbot.waitUntil(lambda: not extraction.busy, timeout=60_000)
     assert extraction.last_result.summary.n_molecules == 3
-    assert "Frame time 0.05 s: from you, not verified" in extraction.result_label.text()
+    assert "Condition WT; frame time 0.05 s, from you, not verified" in (
+        extraction.result_label.text()
+    )
     (time,) = mi.read_frame_times(output)
     assert (time.seconds, time.origin, time.verified) == (0.05, "user", False)
     with h5py.File(output, "r") as f:

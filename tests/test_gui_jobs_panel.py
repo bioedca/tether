@@ -427,6 +427,7 @@ def test_a_preview_and_an_extraction_of_the_page_are_jobs(
     qtbot.waitUntil(lambda: not page.busy, timeout=5000)
     assert preview.state is TaskState.FAILED
     assert preview.result_line == "Preview failed: no spots"  # the page's own line
+    page.set_condition("WT")  # Extract… needs a condition name (#1951)
     assert page.extract(tmp_path / "new.tether") is True
     qtbot.waitUntil(lambda: not page.busy, timeout=5000)
     extraction = log.jobs[-1]
