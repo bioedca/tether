@@ -49,6 +49,14 @@ the project's photobleach pass stores it in ``/molecules.bleach_frames``
 ([`TraceView.bleach_frames`][tether.gui.trace_dock.TraceView]). The calibration window keeps its
 own mark, a band in the acceptor colour.
 
+**Muted E outside the window** (#1959). After both dyes bleach, E is a ratio of two values near
+zero and the FRET panel fills with full-height spikes. So E is drawn in two layers: the whole
+trace faint ([`TraceDock.fret_curve`][], at a low opacity), and the frames inside the analysis
+window over it at full contrast ([`TraceDock.fret_window_curve`][]). Only the part inside the
+window sets the FRET panel's auto range: the faint layer is added with ``ignoreBounds``, so an
+auto-range of the panel never zooms out to the spikes. The default view stays ``0-1``
+(PRD §7.3). It is a view: no stored E value changes.
+
 **Calibration band** (#1958). The legend names the calibration window's band
 (**Calibration window**), and the **Calibration band** box at the right end of the legend
 hides and shows it
@@ -240,6 +248,9 @@ _INTENSITY_LABELS: dict[IntensityMode, tuple[str, str]] = {
     "normalized": ("Normalized intensity", ""),
 }
 _SHADE_ALPHA = 40  # opacity of the out-of-window shade (0-255)
+#: The opacity of E drawn outside the analysis window (#1959): faint, so the post-bleach
+#: spikes do not catch the eye, but still there to read.
+_MUTED_E_OPACITY = 0.3
 _GRID_ALPHA = 0.2
 
 #: The legend's entries, left to right: each curve of the intensity panel by its theme token
@@ -468,6 +479,16 @@ def _checked_window(
             f"{name} must satisfy 0 <= start < stop <= {n_frames}, got ({start}, {stop})"
         )
     return start, stop
+
+
+def _inside_window(values: np.ndarray, window: tuple[int, int] | None) -> np.ndarray:
+    """``values`` with ``NaN`` on each frame outside ``window`` (all of them kept for ``None``)."""
+    if window is None:
+        return values
+    inside = np.full(values.shape, np.nan, dtype=np.float64)
+    start, stop = window
+    inside[start:stop] = values[start:stop]
+    return inside
 
 
 def _checked_bleach_frames(frames: object, n_frames: int) -> tuple[int, int]:
@@ -900,7 +921,13 @@ class TraceDock:
         self._donor_curve = self._intensity_plot.plot([], [])
         self._acceptor_curve = self._intensity_plot.plot([], [])
         self._total_curve = self._intensity_plot.plot([], [])
-        self._fret_curve = self._fret_plot.plot([], [], connect="finite")
+        # E over the whole trace, faint, and the frames inside the analysis window over it at
+        # full contrast (#1959). The faint layer ignores bounds, so the spikes after a bleach
+        # never set the panel's auto range; the window layer does.
+        self._fret_curve = pg.PlotDataItem([], [], connect="finite")
+        self._fret_curve.setOpacity(_MUTED_E_OPACITY)
+        self._fret_plot.addItem(self._fret_curve, ignoreBounds=True)
+        self._fret_window_curve = self._fret_plot.plot([], [], connect="finite")
         # The idealization step overlay (empty/hidden until a fit draws one). Its z-value puts
         # it above every E curve, whatever order they were added in (#1972).
         self._idealization_curve = self._fret_plot.plot([], [], stepMode="center")
@@ -1002,6 +1029,7 @@ class TraceDock:
             (self._acceptor_curve, "acceptor", 1.0),
             (self._total_curve, "total", 1.0),
             (self._fret_curve, "fret", 1.0),
+            (self._fret_window_curve, "fret", 1.0),
             (self._idealization_curve, "idealized", IDEALIZED_PATH_WIDTH),
             (self._crosscorr_curve, "total", 1.5),
         ):
@@ -1350,9 +1378,21 @@ class TraceDock:
     def fret_curve(self) -> pg.PlotDataItem:
         """The blue FRET-efficiency curve in the FRET panel, broken at non-finite samples.
 
-        It draws [`displayed_e`][]: apparent E, or corrected E on the corrected side (#362).
+        It draws [`displayed_e`][] over the whole trace: apparent E, or corrected E on the
+        corrected side (#362). It is drawn faint and does not set the panel's auto range;
+        [`fret_window_curve`][] draws the frames inside the analysis window over it (#1959).
         """
         return self._fret_curve
+
+    @property
+    def fret_window_curve(self) -> pg.PlotDataItem:
+        """The part of [`fret_curve`][] inside the analysis window, at full contrast (#1959).
+
+        The same values, with ``NaN`` on each frame outside the window, so the curve breaks
+        there. It is the only E curve that sets the FRET panel's auto range. With no window it
+        draws the whole trace.
+        """
+        return self._fret_window_curve
 
     @property
     def idealization_curve(self) -> pg.PlotDataItem:
@@ -1843,7 +1883,13 @@ class TraceDock:
                 shade.setVisible(False)
         self._calibration_band.setVisible(False)
         self._legend_entries["calibration"].setVisible(False)
-        for curve in (self._donor_curve, self._acceptor_curve, self._total_curve, self._fret_curve):
+        for curve in (
+            self._donor_curve,
+            self._acceptor_curve,
+            self._total_curve,
+            self._fret_curve,
+            self._fret_window_curve,
+        ):
             curve.setData([], [])
         self._idealization_curve.setData([], [])
         self._idealization_curve.setVisible(False)
@@ -1991,6 +2037,9 @@ class TraceDock:
         # One array for the curve and its marginal, so the two never disagree (#362).
         efficiency = self._displayed(trace)
         self._fret_curve.setData(x, efficiency, connect="finite")
+        self._fret_window_curve.setData(
+            x, _inside_window(efficiency, self._window), connect="finite"
+        )
         self._fret_plot.setLabel("left", self.fret_label)
 
         self._fret_plot.setLabel(

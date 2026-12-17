@@ -21,6 +21,8 @@ It needs no write access to `bioedca/tether`.
 
 ::: tether.services.batch
 
+::: tether.services.bleach_windows
+
 ::: tether.services.compositions
 
 ::: tether.services.correction_commands
