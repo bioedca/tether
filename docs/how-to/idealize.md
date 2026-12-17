@@ -139,10 +139,11 @@ has no **Cancel**.
 
 When a job ends, the button reads `● finished` until you open the panel. The status bar also
 gives one line on how the job ended. **Go to result** of a finished fit opens the **Curate and
-correct** section. That section shows the project that is open, so after you open another
-project, **Go to result** of the earlier project's fit is not available. Its tooltip names the
-project of the result. Open that project again to use it. The panel keeps the jobs until you
-close Tether.
+correct** section. The panel keeps the jobs until you close Tether.
+
+A section shows the project that is open now. So after you open another project, **Go to
+result** of an earlier project's fit is not available. Its tooltip names the project of the
+result. Open that project again to use it.
 
 ## Fit the whole project from the command line
 
