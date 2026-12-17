@@ -94,6 +94,13 @@ function or the renderer — and never a placeholder result. A refusal that come
 stale fits were counted keeps each row's badge (#1485): a series whose molecules are all
 stale still says why the overlay has no fresh window for it.
 
+**A finished curation** (#1927, ADR-0171). When **Finish curation** recorded that a movie's
+undecided molecules are left out or kept, each layer that holds some of them states the rule
+beside its name, for example "All molecules — accepted only; 25 undecided left out", and a
+layer is drawn without the undecided molecules a finish leaves out
+([`undecided_rule_series`][]). The layer list itself, and so a saved composition, keeps its
+molecules.
+
 **Dwell-time states** (#1976). The dwell-time survival plot reads one state of the model,
 and the page lists each state by its apparent E level, the mean the model fitted for it, as
 *"E ≈ 0.35 (state 1)"*, lowest level first; choosing one draws the same curve as that state's
@@ -144,7 +151,7 @@ from tether.services.plots import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable, Mapping
+    from collections.abc import Callable, Iterable, Mapping, Sequence
     from os import PathLike
 
     from matplotlib.figure import Figure
@@ -163,6 +170,7 @@ __all__ = [
     "TAG_TITLE",
     "AnalysisSection",
     "SeriesPopulation",
+    "undecided_rule_series",
 ]
 
 #: The *Add selection* submenu of one selection per curation decision (#1973).
@@ -282,6 +290,52 @@ def _n_molecules(result: Any) -> int | None:
         result = result[0]
     n = getattr(result, "n_molecules", None)
     return None if n is None else int(n)
+
+
+def undecided_rule_series(
+    project: str | PathLike[str] | None,
+    series: Sequence[PlotSeries],
+    *,
+    include_rejected: bool = False,
+) -> tuple[list[PlotSeries], dict[str, str], dict[str, frozenset[str]]]:
+    """Return the series to draw under a finished curation, their rules and the left out.
+
+    The three parts are the series to draw, each one's rule in words, and the undecided
+    molecules a finish leaves out of each.
+
+    **Finish curation** (#1927, ADR-0171) records, for each movie, whether its undecided
+    molecules are left out of plots or kept. Like the **Exclude rejected** filter, the rule
+    applies when a layer is drawn: a series that holds undecided molecules a finish leaves
+    out is drawn without them, and its layer row states the rule, for example "accepted
+    only; 25 undecided left out". With no finish in force that leaves out or keeps an
+    undecided molecule, the series come back as they are and no row says anything. The
+    stored layers never change, so a saved composition keeps the molecules it names.
+    ``include_rejected`` is the opposite of **Exclude rejected**: the words then name the
+    rejected molecules the layer draws as well, for example "accepted and rejected".
+    """
+    from tether.services.curation_finish import layer_rules  # noqa: PLC0415
+
+    drawn = list(series)
+    if project is None or not drawn:
+        return drawn, {}, {}
+    # An unreadable record raises: the plot then says why it cannot be drawn, rather than
+    # drawing molecules a finish leaves out without a word.
+    rules = layer_rules(project, [entry.selection for entry in drawn])
+    if rules is None:
+        return drawn, {}, {}
+    words: dict[str, str] = {}
+    left_out: dict[str, frozenset[str]] = {}
+    for index, (entry, (keys, rule)) in enumerate(zip(drawn, rules, strict=True)):
+        if keys is not None:
+            # The selection was read to find its rule: a one-shot iterable of keys is spent,
+            # so every layer draws the keys read here (without those a finish leaves out).
+            drawn[index] = replace(entry, selection=keys)
+        if not (rule.left_out or rule.kept):
+            continue
+        words[entry.label] = rule.text(undecided_join=True, include_rejected=include_rejected)
+        if rule.left_out:
+            left_out[entry.label] = rule.left_out
+    return drawn, words, left_out
 
 
 def _count(n: int, word: str) -> str:
@@ -404,6 +458,8 @@ class SeriesPopulation:
     layer's population, ``selected - rejected``. ``drawn`` is the N the plot reports for
     the series, or ``None`` when no figure was drawn or the plot reports no N; ``left_out``
     holds each further count the plot left out, with its reason, and sums to ``n - drawn``.
+    ``undecided_left_out`` counts the undecided molecules a finished curation leaves out of
+    the layer (#1927, ADR-0171); they are not part of ``n`` either.
     """
 
     label: str
@@ -413,18 +469,24 @@ class SeriesPopulation:
     drawn: int | None = None
     left_out: tuple[tuple[int, str], ...] = ()
     reports_n: bool = True
+    undecided_left_out: int = 0
 
     @property
     def n(self) -> int:
         """The layer's population: the selected molecules the plots may read."""
-        return self.selected - self.rejected
+        return self.selected - self.rejected - self.undecided_left_out
 
     def layer_text(self) -> str:
         """Say what the layer holds and by which rule, in words."""
+        finished = (
+            f"; {self.undecided_left_out} undecided left out (curation finished)"
+            if self.undecided_left_out
+            else ""
+        )
         if self.include_rejected:
             return (
                 f"{self.label}: {self.n} molecule(s) of every decision "
-                "(Exclude rejected is off in Curate and correct)"
+                f"(Exclude rejected is off in Curate and correct){finished}"
             )
         text = f"{self.label}: {self.n} molecule(s), accepted and undecided"
         if self.rejected:
@@ -432,7 +494,7 @@ class SeriesPopulation:
                 f"; {self.rejected} rejected left out "
                 "(Exclude rejected is on in Curate and correct)"
             )
-        return text
+        return text + finished
 
     def plot_text(self) -> str | None:
         """Say how many of the layer the plot drew and why the rest is left out, or ``None``."""
@@ -498,6 +560,9 @@ class AnalysisSection:
         self._guide_url = about.docs_page_url(APPARENT_E_GUIDE)
         self._project: Path | None = None
         self._series: list[PlotSeries] = []
+        # The words of each layer's undecided rule at the last draw (#1927).
+        self._rule_words: dict[str, str] = {}
+        self._rule_left_out: dict[str, frozenset[str]] = {}
         self._outcome: PlotOutcome = PlotOutcome(PLOTS[0].id, missing="")
         self._canvas: Any | None = None
         self._closed = False
@@ -1270,11 +1335,15 @@ class AnalysisSection:
         self._reload_models(reset_states=False)
         spec = plot_spec(self.plot_id)
         states = {name: box.value() for name, box in self._state_boxes.items()}
+        self._rule_words, self._rule_left_out = {}, {}
         try:
+            series, self._rule_words, self._rule_left_out = undecided_rule_series(
+                self._project, self._series, include_rejected=self._include_rejected
+            )
             outcome = compose_plot(
                 self._project,
                 spec.id,
-                self._series,
+                series,
                 model_name=self.model_name,
                 states=states,
                 frame_times=self._read_frame_times() if spec.time_keyword else None,
@@ -1356,9 +1425,17 @@ class AnalysisSection:
         for series in self._series:
             wanted = _selected_keys(series.selection, self._project)
             chosen = [r for r in rows if wanted is None or r.molecule_key in wanted]
+            # The undecided molecules a finished curation leaves out of the layer (#1927).
+            finished = self._rule_left_out.get(series.label, frozenset())
             rejected = 0 if self._include_rejected else sum(r.decision == _REJECTED for r in chosen)
             population = SeriesPopulation(
-                series.label, len(chosen), rejected, self._include_rejected
+                series.label,
+                len(chosen),
+                rejected,
+                self._include_rejected,
+                undecided_left_out=sum(
+                    r.molecule_key in finished and r.decision == 0 for r in chosen
+                ),
             )
             if outcome.drawn and series.label in drawn_n:
                 result = drawn_n[series.label]
@@ -1369,7 +1446,10 @@ class AnalysisSection:
                     known: list[tuple[int, str]] = []
                     if fitted:
                         kept = [
-                            r for r in chosen if self._include_rejected or r.decision != _REJECTED
+                            r
+                            for r in chosen
+                            if (self._include_rejected or r.decision != _REJECTED)
+                            and r.molecule_key not in finished
                         ]
                         known.append(
                             (
@@ -1513,7 +1593,7 @@ class AnalysisSection:
         self._stale_box.blockSignals(blocker)
 
     def _sync_layer_texts(self) -> None:
-        """Write each layer row: the series' name, then its stale badge when it has one.
+        """Write each layer row: the name, the rule of a finished curation, the stale badge.
 
         The row's tooltip is the layer's population line (#1973).
         """
@@ -1523,8 +1603,9 @@ class AnalysisSection:
             item = self._layers.item(row)
             if item is None:
                 continue
-            badge = badges.get(series.label)
-            item.setText(series.label if badge is None else f"{series.label} — {badge}")
+            # The rule of a finished curation, then the stale badge (#1927, #375).
+            extras = [self._rule_words.get(series.label), badges.get(series.label)]
+            item.setText(" — ".join([series.label, *(e for e in extras if e is not None)]))
             item.setToolTip(lines.get(series.label, ""))
 
     def _on_stale_clicked(self, checked: bool) -> None:

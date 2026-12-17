@@ -215,6 +215,36 @@ def test_the_header_counts_are_the_store_counts(shell, qtbot, tmp_path) -> None:
 
 
 @_needs_qt
+def test_finish_curation_sits_beside_the_counts_and_calls_on_finish(qapp) -> None:
+    from tether.gui.molecule_list import MoleculeListView
+    from tether.services.curation import UNDECIDED, MoleculeState
+
+    pressed = []
+    view = MoleculeListView(on_finish=lambda: pressed.append(True))
+    try:
+        row = view.progress_row
+        button = view.finish_button
+        assert button.text() == "Finish curation…"
+        assert button.accessibleName() == "Finish curation"
+        assert view.header.parent() is row and button.parent() is row
+        row.show()
+        # No counts, no button: there is nothing to finish.
+        assert not button.isVisible()
+        view.populate(["a"], [MoleculeState(0, "a", "m1", UNDECIDED)])
+        view.sync_header(0)
+        assert button.isVisible() and view.header.isVisible()
+        button.click()
+        assert pressed == [True]
+        view.populate(["x"], [])
+        view.sync_header(0)
+        assert not button.isVisible()
+    finally:
+        view.close()
+        view.table.deleteLater()
+        view.progress_row.deleteLater()
+
+
+@_needs_qt
 def test_the_header_counts_the_movie_of_the_selected_row(qapp) -> None:
     from tether.gui.molecule_list import MoleculeListView
     from tether.services.curation import ACCEPTED, REJECTED, UNDECIDED, MoleculeState
