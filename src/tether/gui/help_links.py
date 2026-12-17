@@ -357,7 +357,7 @@ def _title_bar_class() -> type:
             super().__init__(dock)
             self._dock = dock
             row = QtWidgets.QHBoxLayout(self)
-            row.setContentsMargins(6, 1, 1, 1)
+            row.setContentsMargins(6, 0, 1, 0)
             row.setSpacing(1)
             self.title = QtWidgets.QLabel(dock.windowTitle())
             self.title.setTextFormat(QtCore.Qt.TextFormat.PlainText)
@@ -375,6 +375,12 @@ def _title_bar_class() -> type:
             self.close_button = self._tool(pixmap.SP_TitleBarCloseButton, "Close")
             self.close_button.clicked.connect(dock.close)
             row.addWidget(self.close_button)
+            # As tall as Qt's own title bar, so the bar adds no height to a dock: two docks
+            # stacked in one area would otherwise make the window taller than a small screen.
+            side = self.fontMetrics().height() + 2
+            for button in (self.help, self.float_button, self.close_button):
+                button.setFixedSize(side, side)
+                button.setIconSize(QtCore.QSize(side - 4, side - 4))
             dock.windowTitleChanged.connect(self._sync)
             dock.featuresChanged.connect(self._sync)
             self._sync()

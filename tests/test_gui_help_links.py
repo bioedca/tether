@@ -269,6 +269,21 @@ def test_the_dock_title_bar_follows_the_features_and_the_title(shell, qtbot) -> 
     assert dock.isHidden()
 
 
+def test_the_dock_title_bar_is_no_taller_than_qts_own(shell) -> None:
+    """Two docks stacked on the left made the default window taller than a small screen
+    (macOS CI, PR 2049): the bar must not add height to a dock."""
+    from pyqtgraph.Qt import QtWidgets
+
+    dock = shell.browser_dock
+    ours = dock.titleBarWidget().sizeHint().height()
+    plain = QtWidgets.QDockWidget("Browser")
+    try:
+        native = plain.minimumSizeHint().height()
+    finally:
+        plain.deleteLater()
+    assert ours <= max(native, dock.fontMetrics().height() + 2)
+
+
 def test_the_float_button_floats_and_docks_again(shell, qtbot) -> None:
     shell.show()
     qtbot.waitExposed(shell.window)
