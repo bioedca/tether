@@ -51,6 +51,7 @@ if TYPE_CHECKING:
 __all__ = [
     "DIALOG_TOPICS",
     "DOCK_TOPICS",
+    "HELP_CONTROL_PROPERTY",
     "HELP_PROPERTY",
     "SECTION_HINTS",
     "SECTION_TOPICS",
@@ -68,6 +69,9 @@ __all__ = [
 
 #: The dynamic property that holds the topic key on a widget that got its help control.
 HELP_PROPERTY: Final = "tetherHelpTopic"
+#: The dynamic property on each tool button this module makes. The curation event filter
+#: reads it, so a focused one keeps Space and Enter instead of curating the trace.
+HELP_CONTROL_PROPERTY: Final = "tetherHelpControl"
 
 
 @dataclass(frozen=True)
@@ -194,6 +198,7 @@ _DIALOGS = (
         "the-wizard-and-opening-a-project-live",
     ),
     ("About Tether", "about", "docs/index.md", "cite-tether"),
+    ("Jobs", "jobs", "docs/how-to/idealize.md", "see-the-fit-in-the-jobs-panel"),
 )
 
 #: The guide of each section page, by the section's id (``tether.gui.shell``).
@@ -295,6 +300,7 @@ def help_button(
     button.setAccessibleName(topic.accessible_name)
     button.setToolTip(f"Open the guide to {topic.name} in your web browser (F1)")
     button.setProperty(HELP_PROPERTY, topic.key)
+    button.setProperty(HELP_CONTROL_PROPERTY, True)
     button.clicked.connect(lambda _checked=False: open_topic(topic))
     return button
 
@@ -390,6 +396,7 @@ def _title_bar_class() -> type:
             button.setAutoRaise(True)
             button.setIcon(self.style().standardIcon(icon, None, self))
             button.setProperty("tetherVerb", verb)
+            button.setProperty(HELP_CONTROL_PROPERTY, True)
             return button
 
         def _sync(self, *_args: object) -> None:

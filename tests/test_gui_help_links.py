@@ -113,12 +113,24 @@ def _dialog_titles() -> list[tuple[str, str]]:
                 and ast.unparse(node.value.func) == "QtWidgets.QDialog"
             ):
                 dialogs.update(ast.unparse(target) for target in node.targets)
-        for node in ast.walk(tree):
+        # A subclass of QDialog sets its own title on ``self``.
+        subclasses = [
+            node
+            for node in ast.walk(tree)
+            if isinstance(node, ast.ClassDef)
+            and any(ast.unparse(base) == "QtWidgets.QDialog" for base in node.bases)
+        ]
+        calls = [
+            (node, dialogs)
+            for node in ast.walk(tree)
+            if not any(node in set(ast.walk(c)) for c in subclasses)
+        ] + [(node, {"self"}) for c in subclasses for node in ast.walk(c)]
+        for node, names in calls:
             if not (
                 isinstance(node, ast.Call)
                 and isinstance(node.func, ast.Attribute)
                 and node.func.attr == "setWindowTitle"
-                and ast.unparse(node.func.value) in dialogs
+                and ast.unparse(node.func.value) in names
             ):
                 continue
             arg = node.args[0]
@@ -150,6 +162,7 @@ def test_every_dialog_of_the_gui_has_a_guide() -> None:
         "exports",
         "generation_reconcile",
         "idealize_project",
+        "jobs_panel",
         "keymap_editor",
         "reconcile",
         "seed_dialog",
@@ -346,6 +359,50 @@ def test_a_shell_dialog_gets_its_help_when_it_shows(shell, qtbot, opened, open_d
     _f1(dialog).activated.emit()
     assert opened == [topic.url(), topic.url()]
     dialog.close()
+
+
+def test_the_jobs_panel_gets_its_help(shell, qtbot, opened) -> None:
+    from tether.gui import help_links
+
+    panel = shell.jobs_panel
+    panel.show()
+    qtbot.waitExposed(panel)
+    [button] = _box_help(panel)
+    topic = help_links.dialog_topic("Jobs")
+    assert button.accessibleName() == topic.accessible_name
+    _f1(panel).activated.emit()
+    assert opened == [topic.url()]
+    panel.close()
+
+
+def test_space_and_enter_on_a_focused_help_control_open_help_and_do_not_curate(
+    shell, qtbot, opened, tmp_path
+) -> None:
+    """A focused ? keeps Space and Enter, as a push button does (#832): with a writable
+    project open in Curate, Space must not accept the trace (Codex review on PR 2049)."""
+    from pyqtgraph.Qt import QtCore
+
+    from test_shell_basics import _store
+    from tether.gui import help_links
+
+    project = _store(tmp_path)
+    assert shell.load_project(project.path) is not None
+    shell.set_section("curate")
+    shell.show()
+    qtbot.waitExposed(shell.window)
+    history = len(shell.controller.history)
+    bar = shell.browser_dock.titleBarWidget()
+    topic = help_links.DOCK_TOPICS["curate-browser"]
+    for key in (QtCore.Qt.Key.Key_Space, QtCore.Qt.Key.Key_Return):
+        bar.help.setFocus()
+        qtbot.keyClick(bar.help, key)
+    assert len(shell.controller.history) == history
+    assert opened == [topic.url(), topic.url()]
+    section = shell.section_help_button("curate")
+    section.setFocus()
+    qtbot.keyClick(section, QtCore.Qt.Key.Key_Space)
+    assert len(shell.controller.history) == history
+    assert opened[-1] == help_links.SECTION_TOPICS["curate"].url()
 
 
 def test_the_about_box_gets_its_help(shell, qtbot, opened) -> None:

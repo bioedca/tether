@@ -915,7 +915,10 @@ class CurationEventFilter:
             if key == self._space_key:
                 return False  # QAbstractButton presses on Space, clicks on release
             if key in self._activate_keys:
-                if not button.autoDefault() and button.isEnabled():
+                auto_default = isinstance(button, self._qtwidgets.QPushButton) and (
+                    button.autoDefault()
+                )
+                if not auto_default and button.isEnabled():
                     # Qt ignores Enter on a non-auto-default button; click it here.
                     # Record the key first: a click that opens a modal dialog runs
                     # its event loop inside this call, and the release must not
@@ -951,8 +954,16 @@ class CurationEventFilter:
         return True
 
     def _push_button(self, widget: Any) -> Any:
-        """``widget`` if it is a ``QPushButton``, else ``None`` (#832)."""
-        if isinstance(widget, self._qtwidgets.QPushButton):
+        """``widget`` if it is a ``QPushButton`` or a help control, else ``None`` (#832).
+
+        A help control is a ``QToolButton`` of [`tether.gui.help_links`][]: a **?**, or the
+        Float or Close button of a dock's title bar (#1938). It carries the dynamic property
+        ``tetherHelpControl``, and it keeps Space and Enter as a push button does.
+        """
+        widgets = self._qtwidgets
+        if isinstance(widget, widgets.QPushButton):
+            return widget
+        if isinstance(widget, widgets.QToolButton) and widget.property("tetherHelpControl"):
             return widget
         return None
 
