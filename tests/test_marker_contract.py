@@ -650,10 +650,10 @@ def test_the_sidecar_tests_fail_rather_than_skip_where_the_job_requires_them() -
 #: The worker options of the required matrix (#1904, ADR-0170): a stated number of pytest-xdist
 #: workers, the ``load`` distribution, and no restart of a crashed worker, so a worker that dies
 #: fails the leg. They change how the tests are scheduled and nothing about which tests run. They
-#: reach the non-Linux command through the step's ``TEST_WORKER_OPTIONS``, set on Windows alone:
-#: Linux has none until #2037 is fixed, and macOS none until #2007 is fixed.
+#: reach the non-Linux command through the step's ``TEST_WORKER_OPTIONS``, set on Windows and
+#: macOS (#2074) and empty on Linux, which has none until #2037 is fixed.
 _MATRIX_WORKERS = r"-n [1-9][0-9]* --dist load --max-worker-restart 0"
-_WORKERS_ON_WINDOWS = r"\$\{\{ runner\.os == 'Windows' && '(" + _MATRIX_WORKERS + r")' \|\| '' \}\}"
+_WORKERS_OFF_LINUX = r"\$\{\{ runner\.os != 'Linux' && '(" + _MATRIX_WORKERS + r")' \|\| '' \}\}"
 #: The deselection of the modules that run on the Linux leg only (#1905, ADR-0172): one step,
 #: off on Linux, writes the options from ``tests/os_scope.toml`` and nothing else does, so the
 #: macOS and Windows legs can deselect no module that the list does not hold.
@@ -673,15 +673,16 @@ def _assert_the_required_matrix(path: Path) -> None:
     step = _the_pytest_step(path, "test")
     lines = _command_lines(step["run"])
     # The Linux leg alone runs the same command under `coverage run -m` (#724, ADR-0072), in one
-    # process until #2037 is fixed; the other legs end it with the worker options, which only the
-    # Windows leg sets until #2007 is fixed (ADR-0170).
+    # process until #2037 is fixed; the Windows and macOS legs end it with the worker options
+    # (ADR-0170).
     linux = r'xvfb-run -a coverage run -m pytest -v -m "([^"]+)"(' + _JUNIT_REPORT + ")"
     match = re.fullmatch(linux, lines[1]) if len(lines) > 1 else None
     assert match, f"the matrix step must keep its Linux/other two-line form: {lines}"
     expression, report = match.groups()
     options = str((step.get("env") or {}).get("TEST_WORKER_OPTIONS"))
-    assert re.fullmatch(_WORKERS_ON_WINDOWS, options), (
-        f"TEST_WORKER_OPTIONS must give the worker options to the Windows leg alone: {options!r}"
+    assert re.fullmatch(_WORKERS_OFF_LINUX, options), (
+        f"TEST_WORKER_OPTIONS must give the worker options to the Windows and macOS legs and not "
+        f"to Linux: {options!r}"
     )
     scope = str((step.get("env") or {}).get("TEST_OS_SCOPE_OPTIONS"))
     assert scope == _OS_SCOPE_OPTIONS, f"TEST_OS_SCOPE_OPTIONS must come from the list: {scope!r}"
@@ -716,12 +717,11 @@ def test_the_required_matrix_runs_every_test_but_the_tier_markers() -> None:
     """The one command that gates every merge, pinned (DCS-F2).
 
     On each platform the ``test`` job runs ``pytest -v -m "not A and not B ..."`` over the whole
-    tree -- no path argument, no option but a JUnit report and, on Windows, the worker options,
-    and on macOS and Windows the deselection of ``tests/os_scope.toml``, nothing after them --
-    and the markers it excludes are
-    exactly the tiers another workflow selects with ``-m``. So a new exclusion (``and not gui``)
-    or a typo (``not largge``, which excludes nothing) fails here, and so does a tier that the
-    matrix stops excluding.
+    tree -- no path argument, no option but a JUnit report and, on macOS and Windows, the worker
+    options and the deselection of ``tests/os_scope.toml``, nothing after them -- and the markers
+    it excludes are exactly the tiers another workflow selects with ``-m``. So a new exclusion
+    (``and not gui``) or a typo (``not largge``, which excludes nothing) fails here, and so does a
+    tier that the matrix stops excluding.
     """
     _assert_the_required_matrix(CI_WORKFLOW)
 
@@ -750,9 +750,11 @@ _REPORT_IN_CI = ' --junitxml="$RUNNER_TEMP/pytest-junit.xml"'
         # The Linux leg in workers before #2037 is fixed.
         (_REPORT_IN_CI, _REPORT_IN_CI + _WORKERS_IN_CI, 1),
         (_REPORT_IN_CI, _REPORT_IN_CI + " -n 3 --dist load --max-worker-restart 0", 1),
-        # The macOS leg in workers before #2007 is fixed.
-        ("runner.os == 'Windows' && '-n", "runner.os != 'Linux' && '-n", 1),
-        ("runner.os == 'Windows' && '-n", "runner.os == 'macOS' && '-n", 1),
+        # The worker options dropped from macOS or from Windows (#2074).
+        ("runner.os != 'Linux' && '-n", "runner.os == 'Windows' && '-n", 1),
+        ("runner.os != 'Linux' && '-n", "runner.os == 'macOS' && '-n", 1),
+        # The worker options given to Linux as well (#2037).
+        ("runner.os != 'Linux' && '-n", "runner.os != 'none' && '-n", 1),
         ("&& " + _OPTIONS_IN_CI + " || ''", "&& " + _OPTIONS_IN_CI + " || " + _OPTIONS_IN_CI, 1),
         # A module deselected that tests/os_scope.toml does not list, or the list on Linux.
         ("$TEST_OS_SCOPE_OPTIONS", "--deselect tests/test_cli.py::", 1),

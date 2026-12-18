@@ -420,15 +420,14 @@ jobs:
           # the process with pytest's exit status at that point (tests/conftest.py). Not on
           # Linux, where coverage saves its data at exit.
           TETHER_PYTEST_FAST_EXIT: ${{ runner.os != 'Linux' && '1' || '' }}
-          # Three pytest-xdist workers on the Windows leg (#1904, ADR-0170). With four, the audit
-          # of #1903 used up to 15.4 of the 16 GiB of the Windows runner. `--dist load` hands
-          # each test to the next free worker, the order the audit checked.
+          # Three pytest-xdist workers on the Windows and macOS legs (#1904, #2074, ADR-0170).
+          # With four, the audit of #1903 used up to 15.4 of the 16 GiB of the Windows runner.
+          # `--dist load` hands each test to the next free worker, the order the audit checked.
           # `--max-worker-restart 0` fails the leg when a worker dies, and no other worker runs
           # the test again. The workers' results go to one JUnit report, which the skip budget
           # and the test times read. The Linux leg stays in one process until #2037 (a Qt crash
-          # in a worker under coverage) is fixed, and the macOS leg until #2007 (a GUI test that
-          # times out in workers) is fixed; then each takes the same options.
-          TEST_WORKER_OPTIONS: ${{ runner.os == 'Windows' && '-n 3 --dist load --max-worker-restart 0' || '' }}
+          # in a worker under coverage) is fixed; then it takes the same options.
+          TEST_WORKER_OPTIONS: ${{ runner.os != 'Linux' && '-n 3 --dist load --max-worker-restart 0' || '' }}
           # Empty on Linux, where the step above does not run.
           TEST_OS_SCOPE_OPTIONS: ${{ steps.os_scope.outputs.options }}
         run: |

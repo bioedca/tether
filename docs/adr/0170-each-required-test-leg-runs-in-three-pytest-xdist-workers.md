@@ -3,7 +3,7 @@ SPDX-FileCopyrightText: 2026 The Tether Authors <bioedca@u.northwestern.edu>
 SPDX-License-Identifier: GPL-3.0-or-later
 -->
 
-# 0170 — The required test legs run in three pytest-xdist workers, Linux and macOS once #2037 and #2007 are fixed
+# 0170 — The required test legs run in three pytest-xdist workers, Linux once #2037 is fixed
 
 - **Status:** accepted
 - **Date:** 2026-12-13
@@ -135,6 +135,33 @@ one line.
   until #2007 is fixed.
 - **E3. A CI-only start-up hook.** No `pyproject.toml` line, but more workflow code that nothing
   in the repository does yet, and a second copy of the coverage settings.
+
+## Amendment, 2026-12-18 — the macOS leg runs in workers (#2074)
+
+The macOS leg now takes the same worker options as Windows: `TEST_WORKER_OPTIONS` is
+`-n 3 --dist load --max-worker-restart 0` on every leg but Linux, and the contract pin requires
+them on macOS and Windows and refuses them on Linux. The Linux leg keeps its serial command
+until #2037 is fixed, as above. No test, marker, floor, budget, `faulthandler_timeout` or time limit
+changes; the macOS `timeout-minutes` of #2069 stays 150.
+
+Why it is safe now. The macOS leg stayed in one process for #2007, and the #1903 audit had one
+more macOS worker finding, #2008. Both are fixed:
+
+- **#2007** (PR #2087, merged 2026-12-18 as `cea2fc6`). The cause was not the fake fit, which
+  ends in about 0.3 seconds, but the wait: pytest-qt's `waitUntil` fails when one turn of the
+  event loop holds the main thread past its 10 seconds, and on a loaded macOS runner single turns
+  of 3.6 to 7.2 seconds were measured. The tests of `tests/test_shell_idealize_project.py` now
+  wait for the fit's own future first, with no event loop, and then for the window to apply it,
+  each with a 60-second limit; no assertion changed. In that PR's verification run the module
+  passed 40 times of 40 on macOS (20 serial, 20 in three workers beside three busy processes), and
+  the whole tier passed twice of twice in three workers.
+- **#2008** (PR #2079, merged 2026-12-17 as `d658fae`). `run_child` in `benchmarks/bench.py`
+  keeps the original error when macOS answers `EPERM` for the process group of a child that has
+  already exited, so that test no longer fails at random under workers.
+
+The pull request of #2074 records ten runs of the macOS leg in workers at its head, each job with
+its time, and the comparison of test ids and outcomes with a serial macOS run of `main`
+(`scripts/compare_test_reports.py`).
 
 ## More information
 
