@@ -362,11 +362,13 @@ jobs:
           retention-days: 14
 
   # A job of its own, so that the release guard can tell from the check runs that this workflow
-  # run rested on a candidate (scripts/verify_postmerge_checks.py).
+  # run rested on a candidate (scripts/verify_postmerge_checks.py). `!cancelled()` because
+  # classify-dispatch, before parity, skips on a push, and a skip makes the implicit success()
+  # false (#2085).
   reused:
     name: reused result
     needs: parity
-    if: ${{ needs.parity.outputs.reused == 'reuse' }}
+    if: ${{ !cancelled() && needs.parity.outputs.reused == 'reuse' }}
     runs-on: ubuntu-latest
     permissions: {}
     steps:
