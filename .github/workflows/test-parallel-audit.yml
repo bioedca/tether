@@ -38,7 +38,7 @@ jobs:
   # SCRATCH (#2007 diagnosis): macOS only; reverted before review.
   diag:
     name: diag 2007 (macos-latest)
-    timeout-minutes: 170
+    timeout-minutes: 175
     runs-on: macos-latest
     defaults:
       run:
@@ -57,31 +57,29 @@ jobs:
         uses: ./.github/actions/setup-env
       - name: Install test tooling
         run: python -m pip install "pytest==9.1.1" "pytest-qt==4.5.0" "markdown-it-py==4.2.0" "pytest-xdist==3.9.0"
-      - name: Module alone, serial then three workers, each with a 6-minute limit
+      - name: The default tier in three workers, twice, this module traced
         continue-on-error: true
         run: |
           python - <<'PY'
-          import os, subprocess, sys, glob
+          import os, subprocess, glob
           tmp = os.environ["RUNNER_TEMP"]
           markers = os.environ["MARKERS"]
-          plan = [("serial", [])] * 4 + [("workers", ["-n", "3", "--dist", "load"])] * 4
-          for i, (mode, extra) in enumerate(plan, 1):
-              d = f"{tmp}/tr/{mode}-{i}"
+          for i in (1, 2):
+              d = f"{tmp}/tr/full-{i}"
               os.makedirs(d, exist_ok=True)
-              cmd = ["pytest", "tests/test_shell_idealize_project.py", "-v", "-p", "no:cacheprovider",
-                     "-m", markers, "--durations=15", *extra]
-              print(f"::group::run {i} {mode}", flush=True)
+              cmd = ["pytest", "-v", "-p", "no:cacheprovider", "-m", markers, "-n", "3",
+                     "--dist", "load", "--max-worker-restart", "0", "--durations=30"]
+              print(f"::group::run {i}", flush=True)
               try:
-                  rc = subprocess.run(cmd, env={**os.environ, "TETHER_2007_TRACE": d}, timeout=360).returncode
+                  rc = subprocess.run(cmd, env={**os.environ, "TETHER_2007_TRACE": d}, timeout=80 * 60).returncode
               except subprocess.TimeoutExpired:
                   rc = "TIMEOUT"
-                  subprocess.run(["pkill", "-9", "-f", "pytest tests/test_shell_idealize_project.py"])
+                  subprocess.run(["pkill", "-9", "-f", "pytest"])
               print("::endgroup::", flush=True)
-              print(f"::notice title=run {i} {mode}::rc {rc}", flush=True)
+              print(f"::notice title=full run {i}::rc {rc}", flush=True)
               for f in sorted(glob.glob(f"{d}/*.log")):
                   lines = open(f, errors="replace").read().splitlines()
-                  print(f"::group::trace {i} {mode} {os.path.basename(f)} ({len(lines)} lines)")
-                  keep = lines if len(lines) < 4000 else lines[:1500] + ["... cut ..."] + lines[-2500:]
-                  print("\n".join(keep), flush=True)
+                  print(f"::group::trace {i} {os.path.basename(f)} ({len(lines)} lines)")
+                  print("\n".join(lines[-6000:]), flush=True)
                   print("::endgroup::", flush=True)
           PY

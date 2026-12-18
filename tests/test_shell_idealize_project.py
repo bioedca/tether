@@ -1139,12 +1139,13 @@ def test_a_refit_without_a_molecule_empties_its_states_cell(
 # --- SCRATCH (#2007 diagnosis, reverted before review) ------------------------------------
 
 if os.environ.get("TETHER_2007_TRACE"):
-    import faulthandler
     import time
+    import traceback
 
     @pytest.fixture(autouse=True)
     def _trace_2007(request, monkeypatch):
         from pytestqt.qtbot import QtBot
+        from pyqtgraph.Qt import QtCore
 
         from tether.gui.shell import TetherShell
         from tether.gui.task_service import TaskService
@@ -1155,9 +1156,11 @@ if os.environ.get("TETHER_2007_TRACE"):
         )
         name = request.node.name
         t0 = time.perf_counter()
+        lock = threading.Lock()
 
         def log(msg: str) -> None:
-            out.write(f"[2007] {name} +{time.perf_counter() - t0:.3f} {msg}\n")
+            with lock:
+                out.write(f"[2007] {name} +{time.perf_counter() - t0:.3f} {msg}\n")
 
         def timed(owner, attr, label):
             real = getattr(owner, attr)
@@ -1171,28 +1174,53 @@ if os.environ.get("TETHER_2007_TRACE"):
 
             monkeypatch.setattr(owner, attr, wrapper)
 
+        main = threading.main_thread().ident
         real_wait = QtBot.waitUntil
 
         def wait(self, callback, *, timeout=5000):
             log(f"wait start timeout={timeout}")
+            gaps = {"last": time.perf_counter(), "max": 0.0}
+
+            def beat():
+                now = time.perf_counter()
+                gaps["max"] = max(gaps["max"], now - gaps["last"])
+                gaps["last"] = now
+
+            heart = QtCore.QTimer()
+            heart.setInterval(20)
+            heart.timeout.connect(beat)
+            heart.start()
+            stop = threading.Event()
+
+            def sample():
+                started = time.perf_counter()
+                while not stop.wait(1.0):
+                    if time.perf_counter() - started < 2.0:
+                        continue
+                    frame = sys._current_frames().get(main)
+                    if frame is None:
+                        continue
+                    stack = traceback.format_stack(frame)
+                    keep = [line for line in stack if "/tether/" in line and "_pytest" not in line]
+                    log("main-thread sample:\n" + "".join((keep or stack)[-8:]))
+
+            sampler = threading.Thread(target=sample, daemon=True)
+            sampler.start()
             try:
                 return real_wait(self, callback, timeout=timeout)
             finally:
-                log("wait end")
+                stop.set()
+                heart.stop()
+                beat()
+                log(f"wait end, longest main-thread gap {gaps['max']:.3f} s")
 
         monkeypatch.setattr(QtBot, "waitUntil", wait)
         timed(TetherShell, "load_project", "load_project")
-        timed(TetherShell, "show_idealize_dialog", "show_idealize_dialog")
         timed(TetherShell, "_finish_idealize", "finish_idealize")
         timed(TaskService, "start", "task_start")
-        timed(TaskService, "_end", "task_end")
-        timed(_Sidecar, "__call__", "sidecar_fit")
-        timed(service, "run_held", "service_run_held")
-        timed(service, "_fit", "service_fit")
-        timed(service, "_require_sidecar", "service_require_sidecar")
+        timed(TaskService, "_end", "task_end (poll applies the outcome)")
+        timed(service, "run_held", "worker: run_held")
         log("call begins")
-        faulthandler.dump_traceback_later(3.0, repeat=True, file=out)
         yield
-        faulthandler.cancel_dump_traceback_later()
-        log(f"call ends: {request.node.rep_call.outcome if hasattr(request.node, 'rep_call') else ''}")
+        log("call ends")
         out.close()
