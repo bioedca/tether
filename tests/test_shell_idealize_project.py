@@ -1134,3 +1134,65 @@ def test_a_refit_without_a_molecule_empties_its_states_cell(
     assert stored.molecule_keys == [keys[0]]
     assert _states_cell(shell, rows[keys[2]]) in ("", None)
     assert _states_cell(shell, rows[keys[0]]) == "1"  # the first molecule of the fit
+
+
+# --- SCRATCH (#2007 diagnosis, reverted before review) ------------------------------------
+
+if os.environ.get("TETHER_2007_TRACE"):
+    import faulthandler
+    import time
+
+    @pytest.fixture(autouse=True)
+    def _trace_2007(request, monkeypatch):
+        from pytestqt.qtbot import QtBot
+
+        from tether.gui.shell import TetherShell
+        from tether.gui.task_service import TaskService
+
+        worker = os.environ.get("PYTEST_XDIST_WORKER", "serial")
+        out = open(  # noqa: SIM115
+            Path(os.environ["TETHER_2007_TRACE"]) / f"trace-{worker}.log", "a", buffering=1
+        )
+        name = request.node.name
+        t0 = time.perf_counter()
+
+        def log(msg: str) -> None:
+            out.write(f"[2007] {name} +{time.perf_counter() - t0:.3f} {msg}\n")
+
+        def timed(owner, attr, label):
+            real = getattr(owner, attr)
+
+            def wrapper(*args, **kwargs):
+                log(f"{label} start [{threading.current_thread().name}]")
+                try:
+                    return real(*args, **kwargs)
+                finally:
+                    log(f"{label} end")
+
+            monkeypatch.setattr(owner, attr, wrapper)
+
+        real_wait = QtBot.waitUntil
+
+        def wait(self, callback, *, timeout=5000):
+            log(f"wait start timeout={timeout}")
+            try:
+                return real_wait(self, callback, timeout=timeout)
+            finally:
+                log("wait end")
+
+        monkeypatch.setattr(QtBot, "waitUntil", wait)
+        timed(TetherShell, "load_project", "load_project")
+        timed(TetherShell, "show_idealize_dialog", "show_idealize_dialog")
+        timed(TetherShell, "_finish_idealize", "finish_idealize")
+        timed(TaskService, "start", "task_start")
+        timed(TaskService, "_end", "task_end")
+        timed(_Sidecar, "__call__", "sidecar_fit")
+        timed(service, "run_held", "service_run_held")
+        timed(service, "_fit", "service_fit")
+        timed(service, "_require_sidecar", "service_require_sidecar")
+        log("call begins")
+        faulthandler.dump_traceback_later(3.0, repeat=True, file=out)
+        yield
+        faulthandler.cancel_dump_traceback_later()
+        log(f"call ends: {request.node.rep_call.outcome if hasattr(request.node, 'rep_call') else ''}")
+        out.close()
