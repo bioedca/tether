@@ -195,6 +195,11 @@ a line starting `detection: mode`. Each line names what was applied. Then check 
 The **Prepare** section of the application window does the same extraction, with a preview of
 each stage first. Open it with **View → Section → Prepare**, or press Ctrl+1.
 
+The mouse wheel scrolls the page. It changes a box only after you click the box or move to it
+with Tab. To zoom an image, hold Ctrl (Command on macOS) and turn the wheel. The movie viewer
+and the frame of **Apertures and background** are images. The first time that you turn the
+wheel over an image, a hint near it tells you this.
+
 1. Choose the movie with **Choose…** beside **Movie**. The dialog lists every movie container
    that extraction reads, and **Preview** reads the movie the same way as **Extract…**. The
    line under **Movie** gives the file name and the number of frames. It also gives the frame
@@ -211,6 +216,23 @@ each stage first. Open it with **View → Section → Prepare**, or press Ctrl+1
 3. Set the options. There is one row for each field of an
    [extraction profile](../cli.md#extraction-profiles), with the same name and the same default. A value that
    Tether refuses shows its reason beside **Preview** and **Extract…**, and nothing starts.
+
+   Fill the **New project** group under **Movie**. It asks for the two values that the new
+   project needs from you:
+
+   - **Condition** is the name of the movie's condition. **Extract…** does not start without
+     one. The project then holds a row for that condition, so the **Conditions** window shows
+     it as *named*. A name that you used before on the page is in the list.
+   - **Frame time (s)** shows the frame time of the movie's file. It is marked *From the movie's
+     file*, and you cannot change it. Otherwise it shows a frame time that you typed in the
+     **Import** dock. If neither is there, type the seconds per frame, or leave the field empty.
+     Tether records a frame time that you give as *from you, not verified*. Without a frame
+     time, the time axis is in frames, and rates in s⁻¹ are not available. The result line
+     after the run says so. You can give the frame time later in the **Open project** group of
+     the **Import** dock.
+
+   `tether extract --condition NAME --frame-time SECONDS` does the same from the
+   [command line](../cli.md#tether-extract).
 4. Click **Preview**. **Preview** and **Extract…** stay at the foot of the page, however far
    you scroll. Before a preview, every stage of the stage table is `not run yet`. The preview
    gives the outcome of each stage: `ok`, `over-gate`, `skipped` or `failed`. A failed stage
@@ -229,6 +251,9 @@ each stage first. Open it with **View → Section → Prepare**, or press Ctrl+1
    exists. The page then shows the molecule count and the result of the donor-side check. It
    is a warning with the evidence and the remedy when the halves look swapped, and a note
    otherwise. The check never changes the data. Click **Open the new project** to open it.
+   The option **Compute the feature values after the extraction** is on by default. Tether
+   then computes the feature values that the ranker and **Find similar traces** read.
+   **Open the new project** waits for them.
 
 ### Read the preview result
 
