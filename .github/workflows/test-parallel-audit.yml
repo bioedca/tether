@@ -35,15 +35,25 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # SCRATCH (#2007 verification): macOS only; reverted before review.
-  verify:
-    name: verify 2007 (${{ matrix.kind }})
-    timeout-minutes: 175
+  audit:
+    name: audit (${{ matrix.os }}, ${{ matrix.mode }})
+    # macOS ran the serial tier in up to 84 minutes; the workers job runs the tier three times.
+    timeout-minutes: 180
     strategy:
       fail-fast: false
       matrix:
-        kind: [module-loops, full-tier]
-    runs-on: macos-latest
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        mode: [serial, workers]
+        # One worker per core of the standard runner (4 on Linux and Windows, 3 on the arm64
+        # macOS runner), the counts the lane C plan gives #1904.
+        include:
+          - os: ubuntu-latest
+            workers: 4
+          - os: windows-latest
+            workers: 4
+          - os: macos-latest
+            workers: 3
+    runs-on: ${{ matrix.os }}
     defaults:
       run:
         shell: bash -el {0}
@@ -51,44 +61,177 @@ jobs:
       QT_QPA_PLATFORM: offscreen
       NAPARI_ASYNC: "0"
       TETHER_REQUIRE_WINDOW_ACTIVATION: "1"
-      TETHER_PYTEST_FAST_EXIT: "1"
-      MARKERS: not large and not sidecar and not deep and not bioformats and not workstation and not reference_download
-      KIND: ${{ matrix.kind }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Restore env + install tether
         uses: ./.github/actions/setup-env
+      - name: Install xvfb (Linux headless GL for napari)
+        if: runner.os == 'Linux'
+        shell: bash -e {0}
+        run: sudo apt-get update && sudo apt-get install -y xvfb
+      # The tooling of the `test` job, plus pytest-xdist pinned to the exact version #1904 adopts
+      # (3.9.0, 2026-12-08: its usage errors keep exit code 4 under workers, pytest-xdist#109).
+      # It is pip-installed here only, never in a conda lock.
       - name: Install test tooling
         run: python -m pip install "pytest==9.1.1" "pytest-qt==4.5.0" "markdown-it-py==4.2.0" "pytest-xdist==3.9.0"
-      - name: Run
+      - name: Fetch main for the ratchet tests (Linux leg only)
+        if: runner.os == 'Linux'
+        run: git fetch --no-tags --depth=1 origin +refs/heads/main:refs/remotes/origin/main
+      # Each run samples memory once a second: the resident memory of the whole pytest process
+      # tree (the controller and its workers; shared pages count once per process, so the sum
+      # is an upper bound) and the memory the runner has in use. `--max-worker-restart 0` makes
+      # a crashed worker fail the run instead of being replaced, and `--dist load` scatters
+      # tests across workers in no fixed order, which is what the audit looks for.
+      - name: Run tests
+        id: pytest
+        env:
+          TETHER_COVERAGE_BASE_REF: ${{ runner.os == 'Linux' && 'origin/main' || '' }}
+          TETHER_DOCSTRING_BASE_REF: ${{ runner.os == 'Linux' && 'origin/main' || '' }}
+          # As in ci.yml (#1997): macOS and Windows end right after pytest's summary. Under workers
+          # this also shows whether the hook holds in the controller and each worker (#1904).
+          TETHER_PYTEST_FAST_EXIT: ${{ runner.os != 'Linux' && '1' || '' }}
+          MODE: ${{ matrix.mode }}
+          WORKERS: ${{ matrix.workers }}
+          RUNS: ${{ inputs.runs || 3 }}
         run: |
-          python - <<'PY'
-          import os, subprocess, time
-          markers = os.environ["MARKERS"]
-          module = "tests/test_shell_idealize_project.py"
-          if os.environ["KIND"] == "module-loops":
-              # 20 serial runs, then 20 runs in three workers with three busy loops beside them.
-              plan = [("serial", [module], False)] * 20 + [("workers+load", [module, "-n", "3", "--dist", "load"], True)] * 20
-              limit = 600
-          else:
-              plan = [("full tier, workers", ["-n", "3", "--dist", "load", "--max-worker-restart", "0"], False)] * 2
-              limit = 80 * 60
-          failed = 0
-          for i, (label, args, load) in enumerate(plan, 1):
-              hogs = [subprocess.Popen(["yes"], stdout=subprocess.DEVNULL) for _ in range(3)] if load else []
-              started = time.time()
-              print(f"::group::run {i} {label}", flush=True)
+          XVFB=""
+          if [ "${RUNNER_OS}" = "Linux" ]; then XVFB="xvfb-run -a"; fi
+          if [ "$MODE" = "serial" ]; then RUNS=1; fi
+          mkdir -p "$RUNNER_TEMP/audit"
+          status=0
+          for run in $(seq 1 "$RUNS"); do
+            report="$RUNNER_TEMP/audit/$MODE-$run.xml"
+            python - "$report" "$report.memory.json" <<'PY' &
+          import json, os, sys, time
+          from pathlib import Path
+
+          import psutil
+
+          report, out = sys.argv[1], Path(sys.argv[2])
+          stop = Path(report + ".done")
+          peak = {"tree_rss_bytes": 0, "processes": 0, "system_used_bytes": 0}
+          baseline = psutil.virtual_memory().used
+
+
+          def matches(proc):
+              # The sampler's own command line names the report too; it is not part of the run.
+              if proc.pid == os.getpid():
+                  return False
               try:
-                  rc = subprocess.run(["pytest", "-v", "-p", "no:cacheprovider", "-m", markers, *args], timeout=limit).returncode
-              except subprocess.TimeoutExpired:
-                  rc = "TIMEOUT"
-                  subprocess.run(["pkill", "-9", "-f", "pytest"])
-              for h in hogs:
-                  h.kill()
-              print("::endgroup::", flush=True)
-              failed += rc != 0
-              print(f"::notice title=run {i} {label}::rc {rc} in {time.time() - started:.0f} s", flush=True)
-          print(f"::notice title=summary {os.environ['KIND']}::{len(plan) - failed} of {len(plan)} runs passed", flush=True)
+                  return report in " ".join(proc.cmdline())
+              except psutil.Error:
+                  return False
+
+
+          while not stop.exists():
+              tree, roots = 0, 0
+              for proc in psutil.process_iter():
+                  if not matches(proc):
+                      continue
+                  try:
+                      parent = proc.parent()
+                  except psutil.Error:
+                      parent = None
+                  if parent is not None and matches(parent):
+                      continue
+                  roots += 1
+                  try:
+                      family = [proc, *proc.children(recursive=True)]
+                  except psutil.Error:
+                      family = [proc]
+                  for member in family:
+                      try:
+                          tree += member.memory_info().rss
+                      except psutil.Error:
+                          pass
+                  peak["processes"] = max(peak["processes"], len(family))
+              peak["tree_rss_bytes"] = max(peak["tree_rss_bytes"], tree)
+              peak["system_used_bytes"] = max(peak["system_used_bytes"], psutil.virtual_memory().used)
+              time.sleep(1)
+          peak["system_baseline_bytes"] = baseline
+          peak["system_total_bytes"] = psutil.virtual_memory().total
+          out.write_text(json.dumps(peak, indent=2) + "\n", encoding="utf-8")
+          g = 2**30
+          Path(report + ".memory.txt").write_text(
+              f"memory: tree {peak['tree_rss_bytes'] / g:.2f} GiB over {peak['processes']} processes,"
+              f" runner {peak['system_used_bytes'] / g:.2f} of {peak['system_total_bytes'] / g:.2f} GiB"
+              f" (before {baseline / g:.2f})",
+              encoding="utf-8",
+          )
           PY
+            sampler=$!
+            started=$(date +%s)
+            rc=0
+            if [ "$MODE" = "serial" ]; then
+              $XVFB pytest -v -m "not large and not sidecar and not deep and not bioformats and not workstation and not reference_download" --junitxml="$report" || rc=$?
+            else
+              $XVFB pytest -v -m "not large and not sidecar and not deep and not bioformats and not workstation and not reference_download" -n "$WORKERS" --dist load --max-worker-restart 0 --junitxml="$report" || rc=$?
+            fi
+            echo "$(( $(date +%s) - started ))" > "$report.seconds"
+            if [ "$rc" -ne 0 ]; then status=1; fi
+            touch "$report.done"
+            wait "$sampler" || true
+            echo "::notice title=audit $MODE run $run (${RUNNER_OS})::pytest exit $rc, $(cat "$report.seconds") s; $(cat "$report.memory.txt")"
+          done
+          # The status is the last command's, not an `exit`: under `bash -el` on the Linux runner an
+          # explicit `exit 0` ended the step with 1 (audit run 49064673055, job 150924082308).
+          [ "$status" -eq 0 ]
+      - name: Summarize the test times
+        if: ${{ !cancelled() && (steps.pytest.outcome == 'success' || steps.pytest.outcome == 'failure') }}
+        continue-on-error: true
+        env:
+          LABEL: ${{ matrix.os }} ${{ matrix.mode }}
+        run: |
+          for report in "$RUNNER_TEMP"/audit/*.xml; do
+            python scripts/test_times.py --report "$report" --label "$LABEL $(basename "$report" .xml)"
+          done
+      - name: Upload the reports
+        if: ${{ !cancelled() && (steps.pytest.outcome == 'success' || steps.pytest.outcome == 'failure') }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: audit-${{ matrix.os }}-${{ matrix.mode }}
+          path: ${{ runner.temp }}/audit/
+          if-no-files-found: error
+          retention-days: 30
+
+  compare:
+    name: compare
+    needs: audit
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Download the reports
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: reports
+          pattern: audit-*
+      # Each workers run against the serial run of its operating system. A missing report (a
+      # leg that crashed or timed out) is a difference too: the script cannot read it.
+      - name: Compare each workers run with the serial run
+        env:
+          RUNS: ${{ inputs.runs || 3 }}
+        run: |
+          status=0
+          for os in ubuntu-latest macos-latest windows-latest; do
+            serial="reports/audit-$os-serial/serial-1.xml"
+            for run in $(seq 1 "$RUNS"); do
+              echo "::group::$os workers run $run against serial"
+              if python scripts/compare_test_reports.py "$serial" "reports/audit-$os-workers/workers-$run.xml"; then
+                echo "::notice title=compare $os run $run::no difference"
+              else
+                echo "::error title=compare $os run $run::differs from the serial run; read this step's log"
+                status=1
+              fi
+              echo "::endgroup::"
+            done
+          done
+          exit "$status"
