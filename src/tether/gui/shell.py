@@ -974,10 +974,11 @@ class TetherShell:
         self._idealizer = idealizer
         # The jobs of the session (#1926): every named background task, running and finished,
         # for the Jobs indicator and panel of the status bar. Made first, so each task
-        # service and page built below can record into it.
+        # service and page built below can record into it. Each job records the project open
+        # when it starts, whose section its Go to result opens (#2063).
         from tether.gui.tasks import JobLog
 
-        self._jobs = JobLog()
+        self._jobs = JobLog(project=lambda: self._project_path)
         # The open "Idealize project…" dialog, retained while it shows, or None.
         self._idealize_dialog: Any | None = None
         # The open "Threshold-reject…" dialog (#643), retained while it shows, or None.
@@ -6518,6 +6519,7 @@ class TetherShell:
         self._project_path = Path(proj_path)
         self._analysis_section.set_project(self._project_path)
         self._import_page.set_project(self._project_path, self._curation_project)
+        self._jobs_panel.refresh()  # a Go to result of this project's section is offered (#2063)
         self._traces_layer = None
         self.refresh_readiness()
         # A project made from imported traces starts in Curate and correct (#897).
@@ -7328,6 +7330,7 @@ class TetherShell:
         self._pending_seeds = {}
         self._analysis_section.set_project(None)
         self._import_page.set_project(None, None)
+        self._jobs_panel.refresh()  # no section result is offered with no project (#2063)
         self._readiness = None
         self._corrections_unread = False
         self._sync_guided()
