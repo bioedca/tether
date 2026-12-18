@@ -730,6 +730,41 @@ def test_a_shell_without_a_preferences_file_shows_the_band_and_stores_nothing(
     assert not prefs.exists()
 
 
+def test_the_trace_panel_view_options_are_kept_for_the_next_launch(launch, prefs) -> None:
+    # #1960: a click in the trace panel's View options is stored, and the next launch shows
+    # the parts as they were left. A stored name this version does not know is ignored.
+    from tether.gui import preferences
+
+    shell = launch()
+    dock = shell.trace_dock
+    assert dock.hidden_parts == frozenset()
+    dock.part_action("crosscorr").trigger()
+    dock.part_action("fret_histogram").trigger()
+    assert preferences.hidden_trace_parts(prefs) == {"crosscorr", "fret_histogram"}
+    shell.close()
+
+    again = launch()
+    assert again.trace_dock.hidden_parts == {"crosscorr", "fret_histogram"}
+    assert not again.trace_dock.part_action("crosscorr").isChecked()
+    again.trace_dock.part_action("crosscorr").trigger()
+    assert preferences.hidden_trace_parts(prefs) == {"fret_histogram"}
+    again.close()
+
+    preferences.set_hidden_trace_parts(["fret_histogram", "from_a_newer_version"], prefs)
+    third = launch()
+    assert third.trace_dock.hidden_parts == {"fret_histogram"}
+
+
+def test_a_shell_without_a_preferences_file_shows_every_trace_part_and_stores_nothing(
+    launch, prefs
+) -> None:
+    shell = launch(None)
+    assert shell.trace_dock.hidden_parts == frozenset()
+    shell.trace_dock.part_action("crosscorr").trigger()
+    assert shell.trace_dock.hidden_parts == {"crosscorr"}
+    assert not prefs.exists()
+
+
 def test_nothing_is_written_into_the_project_file(launch, tmp_path) -> None:
     path = _store(tmp_path)
     before = _digest(path)

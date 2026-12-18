@@ -265,7 +265,7 @@ def test_the_edit_menu_names_the_action_and_a_new_action_ends_the_redo(
     assert QtGui.QKeySequence("Ctrl+Shift+Z") in shell.redo_action.shortcuts()
     assert _redo_keys("win32") == ("Ctrl+Shift+Z", "Ctrl+Y")
     assert _redo_keys("linux") == ("Ctrl+Shift+Z",)
-    name = shell._traces[0].name or shell._traces[0].molecule_key
+    name = "mol-0"  # the list's name, never the 64-hex key (#1934)
 
     _press(qtbot, shell, "Key_Backspace")
     assert shell.undo_action.text() == f"&Undo reject {name}"

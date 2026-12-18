@@ -59,16 +59,16 @@ OPEN_LINE = "Opened tutorial.tether — 3 molecule(s)"
 BROWSE_LINE = "Molecule mol-1 (2/3)"
 #: Step 5's movie panel (#604): Enter on ``mol-1`` centres its spot in the sample movie.
 JUMP_LINE = "Jumped to mol-1 in movie tutorial_movie.tif"
-REJECTED_ID = "b4d11875527ee175c9c0e414d154db7a81a9bca669d3573f66cb1184a511a09d"
 ACCEPTED_IDS = (
     "463104a0a9ee0dca67d4eb2981655e11d79ac500d70fbb3cdc5c388de7a77392",
     "7336bcd251ba30a5eed2781067a1c4c3025f7d854f1ecf7c109b0859eadf4057",
 )
 #: Step 6's lines: each decision is followed by the molecule shown next (#631).
-REJECT_LINE = f"Rejected {REJECTED_ID}; Molecule mol-1 (2/3)"
+#: A decision names the molecule as the list does; the key stays in the message log (#1934).
+REJECT_LINE = "Rejected mol-0; Molecule mol-1 (2/3)"
 ACCEPT_LINES = (
-    f"Accepted {ACCEPTED_IDS[0]}; Molecule mol-2 (3/3)",
-    f"Accepted {ACCEPTED_IDS[1]}; end of the list reached",
+    "Accepted mol-1; Molecule mol-2 (3/3)",
+    "Accepted mol-2; end of the list reached",
 )
 HISTOGRAM_LINE = "FRET-efficiency histogram (A1) — All molecules: 2 molecule(s)"
 #: Step 9's line: the molecule table of the two accepted molecules (#621).

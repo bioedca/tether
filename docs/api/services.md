@@ -21,6 +21,8 @@ It needs no write access to `bioedca/tether`.
 
 ::: tether.services.batch
 
+::: tether.services.bleach_windows
+
 ::: tether.services.compositions
 
 ::: tether.services.correction_commands
@@ -37,6 +39,8 @@ It needs no write access to `bioedca/tether`.
 
 ::: tether.services.curation
 
+::: tether.services.curation_finish
+
 ::: tether.services.deeplasi
 
 ::: tether.services.deposit
@@ -44,6 +48,8 @@ It needs no write access to `bioedca/tether`.
 ::: tether.services.exports
 
 ::: tether.services.extract
+
+::: tether.services.feature_values
 
 ::: tether.services.handoff
 

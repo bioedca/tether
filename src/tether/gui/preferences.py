@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 r"""What the application remembers between launches on this computer (#628, ADR-0122).
 
-The desktop application keeps six things from one session to the next:
+The desktop application keeps seven things from one session to the next:
 
 * **Recent projects** — the last ten projects opened, newest first, for
   **File → Open recent**.
@@ -18,6 +18,9 @@ The desktop application keeps six things from one session to the next:
 * **Movie locations** — where a project's movie was found again on this computer
   (**Locate movie…**, #638), by the movie's SHA-256 checksum, so the project file itself is
   never rewritten to point at it.
+* **Sidecar interpreter** — the Python of the sidecar environment, chosen with **Locate…**
+  in the **Idealize project** dialog (#1971). Unset means the usual search: the environment
+  variable, then the installer's ``envs/sidecar`` folder.
 
 **Not in the project file.** None of it is written into a ``.tether``: it describes this
 computer and this user, not the data. A project shared with a collaborator carries none of it.
@@ -42,7 +45,8 @@ absolute paths), ``resume`` (an object from a project identity to a ``molecule_k
 ``layout`` (an object with base64 ``geometry`` and ``state``, and the
 ``section_hidden`` dock names), ``curator_name`` (a string), ``reopen_last_project``
 (a boolean) and ``movie_locations`` (an object from a lower-case SHA-256 to an object with an
-absolute ``path``, an integer ``file_size`` and a number ``mtime``). Each key is checked on
+absolute ``path``, an integer ``file_size`` and a number ``mtime``) and ``sidecar_python``
+(an absolute path). Each key is checked on
 its own when read: a key that is missing or not in that
 form reads as its default, and the other keys still read. A file that is not a JSON object
 of this ``schema`` reads as empty. Reading never raises, never creates a file and never
@@ -64,6 +68,11 @@ was.
 **The calibration band** (#1958). ``calibration_band`` (a boolean) holds whether the trace
 panel shows the calibration window's band ([`calibration_band_shown`][]); unset, or a value
 that is not a boolean, reads as shown.
+
+**The trace panel's view options** (#1960). ``trace_hidden_parts`` (a list of names) holds the
+optional parts of the trace panel that **View options** hides ([`hidden_trace_parts`][]);
+unset, or a value that is not a list of names, reads as nothing hidden. This module does not
+know the names: the trace panel ignores one it does not know.
 
 **A project's identity** is its resolved absolute path, case-folded on Windows
 ([`project_identity`][]). The ``.tether`` format has no identifier of its own, and the
@@ -106,6 +115,7 @@ __all__ = [
     "clear_layout",
     "curator_name",
     "effective_curator_name",
+    "hidden_trace_parts",
     "login_name",
     "movie_location",
     "preferences_path",
@@ -118,8 +128,11 @@ __all__ = [
     "reopen_last_project",
     "resume_molecule",
     "set_calibration_band_shown",
+    "set_hidden_trace_parts",
     "set_curator_name",
     "set_reopen_last_project",
+    "set_sidecar_python",
+    "sidecar_python",
     "stored_layout",
     "validate_curator_name",
 ]
@@ -156,7 +169,12 @@ _LAYOUT = "layout"
 _CURATOR = "curator_name"
 _REOPEN = "reopen_last_project"
 _MOVIES = "movie_locations"
+_SIDECAR = "sidecar_python"
 _CALIBRATION_BAND = "calibration_band"
+_TRACE_HIDDEN_PARTS = "trace_hidden_parts"
+# A stored part name longer than this, or more names than this, is not one this module wrote.
+_TRACE_PART_MAX_LENGTH = 64
+_TRACE_PARTS_MAX = 32
 _SHA256_HEX = frozenset("0123456789abcdef")
 
 # The file holds up to RESUME_LIMIT paths plus Qt's layout bytes; anything far larger is
@@ -684,6 +702,42 @@ def set_calibration_band_shown(shown: bool, preferences_file: Path | None = None
     return _update(preferences_file, mutate)
 
 
+# --- the view options of the trace panel (#1960) -----------------------------------------
+
+
+def hidden_trace_parts(preferences_file: Path | None = None) -> frozenset[str]:
+    """Return the names of the trace panel's parts that **View options** hides; none if unset.
+
+    A value that is not a list of short names reads as the default, nothing hidden.
+    """
+    value = _read(_resolve(preferences_file)).get(_TRACE_HIDDEN_PARTS)
+    if not isinstance(value, list) or len(value) > _TRACE_PARTS_MAX:
+        return frozenset()
+    if not all(_is_trace_part_name(name) for name in value):
+        return frozenset()
+    return frozenset(value)
+
+
+def _is_trace_part_name(name: object) -> bool:
+    return isinstance(name, str) and 0 < len(name) <= _TRACE_PART_MAX_LENGTH
+
+
+def set_hidden_trace_parts(parts: Iterable[str], preferences_file: Path | None = None) -> Path:
+    """Store the names of the trace panel's parts that **View options** hides.
+
+    Raises `ValueError` (and writes nothing) for a name that is not a short, non-empty string.
+    """
+    given = list(parts)
+    if len(given) > _TRACE_PARTS_MAX or not all(_is_trace_part_name(name) for name in given):
+        raise ValueError(f"not a list of trace part names: {given!r}")
+    names = sorted(set(given))
+
+    def mutate(data: dict[str, Any]) -> None:
+        data[_TRACE_HIDDEN_PARTS] = names
+
+    return _update(preferences_file, mutate)
+
+
 # --- reopen the last project at launch (#1159) -------------------------------------------
 
 
@@ -786,5 +840,40 @@ def record_movie_location(
         locations.pop(key, None)
         locations[key] = value
         data[_MOVIES] = dict(list(locations.items())[-MOVIE_LOCATIONS_LIMIT:])
+
+    return _update(preferences_file, mutate)
+
+
+# --- the sidecar interpreter (#1971) -------------------------------------------------------
+
+
+def sidecar_python(preferences_file: Path | None = None) -> Path | None:
+    """Return the sidecar interpreter chosen with **Locate…**, or ``None`` when none is stored.
+
+    A value that is not an absolute path reads as ``None``. The file it names may have gone
+    since; the caller checks it before using it.
+    """
+    value = _read(_resolve(preferences_file)).get(_SIDECAR)
+    if not isinstance(value, str) or not value or not Path(value).is_absolute():
+        return None
+    return Path(value)
+
+
+def set_sidecar_python(
+    path: str | os.PathLike[str] | None, preferences_file: Path | None = None
+) -> Path:
+    """Store ``path`` as the sidecar interpreter; ``None`` returns to the usual search.
+
+    Raises `ValueError` (and writes nothing) for a path that is not absolute.
+    """
+    value = None if path is None else os.fspath(path)
+    if value is not None and not Path(value).is_absolute():
+        raise ValueError("the sidecar interpreter must be an absolute path")
+
+    def mutate(data: dict[str, Any]) -> None:
+        if value is None:
+            data.pop(_SIDECAR, None)
+        else:
+            data[_SIDECAR] = value
 
     return _update(preferences_file, mutate)

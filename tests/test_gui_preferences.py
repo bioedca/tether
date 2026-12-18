@@ -277,6 +277,42 @@ def test_a_calibration_band_value_that_is_not_a_boolean_reads_as_shown(
     assert preferences.calibration_band_shown(prefs) is True
 
 
+def test_the_trace_panel_hides_no_part_unless_told(prefs: Path) -> None:
+    # #1960: unset hides nothing, a stored answer is read back, and nothing else is touched.
+    assert preferences.hidden_trace_parts(prefs) == frozenset()
+    assert not prefs.exists()  # reading creates nothing
+    set_curator_name("Ana", prefs)
+    preferences.set_hidden_trace_parts(["fret_histogram", "crosscorr", "crosscorr"], prefs)
+    assert preferences.hidden_trace_parts(prefs) == frozenset({"crosscorr", "fret_histogram"})
+    assert json.loads(prefs.read_text(encoding="utf-8"))["trace_hidden_parts"] == [
+        "crosscorr",
+        "fret_histogram",
+    ]
+    assert curator_name(prefs) == "Ana"
+    preferences.set_hidden_trace_parts(frozenset(), prefs)
+    assert preferences.hidden_trace_parts(prefs) == frozenset()
+
+
+@pytest.mark.parametrize(
+    "value", ["crosscorr", 0, None, {"crosscorr": True}, [1], [""], ["x" * 65]]
+)
+def test_a_hidden_trace_parts_value_that_is_not_a_list_of_names_hides_nothing(
+    prefs: Path, value: object
+) -> None:
+    prefs.parent.mkdir(parents=True)
+    prefs.write_text(json.dumps({"schema": 1, "trace_hidden_parts": value}), encoding="utf-8")
+    assert preferences.hidden_trace_parts(prefs) == frozenset()
+
+
+@pytest.mark.parametrize("bad", [[1], [""], ["x" * 65], ["p"] * 33])
+def test_a_bad_hidden_trace_parts_value_is_refused_and_nothing_is_written(
+    prefs: Path, bad: list[object]
+) -> None:
+    with pytest.raises(ValueError, match="trace part names"):
+        preferences.set_hidden_trace_parts(bad, prefs)  # type: ignore[arg-type]
+    assert not prefs.exists()
+
+
 def test_a_write_keeps_keys_this_version_does_not_know(prefs: Path) -> None:
     prefs.parent.mkdir(parents=True)
     prefs.write_text(json.dumps({"schema": 1, "from_a_newer_version": [1, 2]}), encoding="utf-8")
@@ -459,3 +495,30 @@ def test_a_lock_held_by_another_instance_fails_the_write_and_dies_with_it(
     assert preferences._lock_path(prefs).exists()
     set_curator_name("after", prefs)
     assert curator_name(prefs) == "after"
+
+
+def test_the_sidecar_interpreter_is_stored_absolute_and_forgotten_on_none(
+    prefs: Path, tmp_path: Path
+) -> None:
+    """**Locate…** of the Idealize project dialog stores the sidecar's Python (#1971)."""
+    assert preferences.sidecar_python(prefs) is None
+    interpreter = tmp_path / "envs" / "sidecar" / "bin" / "python"
+    preferences.set_curator_name("Ada", prefs)
+    preferences.set_sidecar_python(interpreter, prefs)
+    assert preferences.sidecar_python(prefs) == interpreter
+    assert curator_name(prefs) == "Ada"  # the other keys are kept
+    with pytest.raises(ValueError, match="absolute"):
+        preferences.set_sidecar_python("python", prefs)
+    assert preferences.sidecar_python(prefs) == interpreter  # a refused value writes nothing
+    preferences.set_sidecar_python(None, prefs)
+    assert preferences.sidecar_python(prefs) is None
+    assert "sidecar_python" not in json.loads(prefs.read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize("value", [3, "", "relative/python", ["/a/python"], None])
+def test_a_stored_sidecar_that_is_not_an_absolute_path_reads_as_none(
+    prefs: Path, value: object
+) -> None:
+    prefs.parent.mkdir(parents=True)
+    prefs.write_text(json.dumps({"schema": 1, "sidecar_python": value}), encoding="utf-8")
+    assert preferences.sidecar_python(prefs) is None
