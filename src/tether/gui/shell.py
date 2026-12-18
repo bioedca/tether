@@ -851,7 +851,10 @@ class TetherShell:
     and moves on; ``advance_after_curation=False`` keeps the selection in place
     instead. ``keymap_file`` is where the curation keymap is loaded from at start and
     saved to by the shortcut editor (#635); ``None`` starts with the defaults and saves
-    nothing. Use as a context manager or call [`close`][].
+    nothing. ``first_use_hints=True`` shows the first-use hint of each section once on this
+    computer (#1938, [`tether.gui.help_links`][]); it needs a ``preferences_file``, where the
+    shown hints are kept, and ``tether-gui`` turns it on. Use as a context manager or call
+    [`close`][].
     """
 
     def __init__(
@@ -865,6 +868,7 @@ class TetherShell:
         advance_after_curation: bool = True,
         preferences_file: Path | None = None,
         keymap_file: Path | None = None,
+        first_use_hints: bool = False,
     ) -> None:
         from pyqtgraph.Qt import QtCore, QtGui, QtWidgets
 
@@ -1415,6 +1419,11 @@ class TetherShell:
         self._section: str = _DEFAULT_SECTION
         # The menus of each section (#342), filled when the menu bar is built below.
         self._section_menus: dict[str, list[Any]] = {s.id: [] for s in self._shown_sections}
+        # The help (#1938): the ? of each section on the section bar, filled with the View
+        # menu; the first-use hint that shows, if any; and whether hints show at all.
+        self._section_help: dict[str, Any] = {}
+        self._hint_card: Any | None = None
+        self._first_use_hints = bool(first_use_hints)
         dock_widgets: dict[tuple[str, str], Any] = {}
         for spec in self._shown_sections:
             page = spec.central(self)
@@ -1453,6 +1462,17 @@ class TetherShell:
             getattr(QtCore.Qt.DockWidgetArea, DockArea.BOTTOM.qt_name), self._messages_dock
         )
         self._messages_dock.hide()
+        self._give_dock_help(self._messages_dock)
+        # Each dialog of the window gets its ? and F1 when it first shows (#1938); the first
+        # show of the window shows the hint of its section.
+        from tether.gui.help_links import HelpWatcher
+
+        self._help_watcher = HelpWatcher(
+            self._window,
+            self.open_help,
+            shown=lambda: self._show_hint(self._section),
+            resized=self._place_hint,
+        )
         # The default layout, kept before a stored one is restored, for View -> Reset
         # layout (#628). A window never shown reports Qt's placeholder size and takes its
         # real one from its size hint on the first show; adjustSize applies that sizing now,
@@ -1661,6 +1681,15 @@ class TetherShell:
         self._next_step_label.setWordWrap(False)
         self._section_bar.addWidget(self._next_step_label)
         self._section_bar.addAction(self._act_next_step)
+        # The ? of each section (#1938): it shows while its section shows.
+        from tether.gui import help_links
+
+        for spec in self._shown_sections:
+            topic = help_links.SECTION_TOPICS.get(spec.id)
+            if topic is not None:
+                button = help_links.help_button(topic, self.open_help)
+                self._section_help[spec.id] = self._section_bar.addWidget(button)
+        self._sync_section_help()
         self._sync_guided()
         self._view_menu.addAction(self._messages_dock.toggleViewAction())
         # View -> Reset layout (#628): the default window size and dock positions, and
@@ -1692,8 +1721,11 @@ class TetherShell:
         # cheat-sheet (the same action as Curation's), the log folder once a log
         # exists, and the About box with the build a bug report needs.
         self._help_menu = self._window.menuBar().addMenu("&Help")
+        # F1 opens the guide of what has the focus (#1938); Documentation opens the start.
+        self._act_page_help = self._help_menu.addAction("Help for this &page")
+        _set_standard_shortcuts(self._act_page_help, std.HelpContents, "F1")
+        self._act_page_help.triggered.connect(self.open_page_help)
         self._act_documentation = self._help_menu.addAction("&Documentation")
-        _set_standard_shortcuts(self._act_documentation, std.HelpContents, "F1")
         self._act_documentation.triggered.connect(self.open_documentation)
         self._help_menu.addAction(self._act_shortcuts)
         self._act_log_folder = self._help_menu.addAction("Open &log folder")
@@ -2041,6 +2073,8 @@ class TetherShell:
             self._fit_section_docks(section_id)
         elif self._fitted_sections is not None:
             self._set_side_widths(section_id, self._fitted_sections[section_id])
+        self._sync_section_help()
+        self._show_hint(section_id)
 
     def _attach_section_dock(
         self, section_id: str, title: str, widget: Any, area: DockArea
@@ -2055,6 +2089,7 @@ class TetherShell:
         dock_widget = QtWidgets.QDockWidget(title, self._window)
         dock_widget.setObjectName(f"{section_id}-{title.lower().replace(' ', '-')}")
         dock_widget.setWidget(widget)
+        self._give_dock_help(dock_widget)
         default_area = getattr(QtCore.Qt.DockWidgetArea, area.qt_name)
         self._dock_default_area[dock_widget] = default_area
         # A dock built after the stored layout was restored takes its stored place (#628);
@@ -7439,6 +7474,115 @@ class TetherShell:
         self._status(f"Opened {url}" if opened else f"Could not open {url}")
         return opened
 
+    # --- help of each page, dock and dialog, and the first-use hints (#1938) --------------
+
+    def open_help(self, topic: Any) -> bool:
+        """Open the guide of ``topic`` (a [`HelpTopic`][tether.gui.help_links.HelpTopic]).
+
+        This is the one place that opens a help address, and only a help control or F1 calls
+        it, so the window makes no request for help before the user asks for it.
+        """
+        from tether.gui import about
+
+        url = topic.url()
+        opened = about.open_external(url)
+        self._status(f"Opened {url}" if opened else f"Could not open {url}")
+        return opened
+
+    def page_help_topic(self) -> Any | None:
+        """The topic F1 opens: the dock that has the keyboard focus, else the section shown."""
+        from pyqtgraph.Qt import QtWidgets
+
+        from tether.gui import help_links
+
+        widget = QtWidgets.QApplication.focusWidget() or self._window.focusWidget()
+        while widget is not None:
+            if isinstance(widget, QtWidgets.QDockWidget):
+                topic = help_links.DOCK_TOPICS.get(widget.objectName())
+                if topic is not None:
+                    return topic
+            widget = widget.parentWidget()
+        return help_links.SECTION_TOPICS.get(self._section)
+
+    def open_page_help(self) -> bool:
+        """**Help → Help for this page** (F1): open the guide of [`page_help_topic`][]."""
+        topic = self.page_help_topic()
+        return self.open_documentation() if topic is None else self.open_help(topic)
+
+    def section_help_button(self, section_id: str) -> Any | None:
+        """The ? of ``section_id`` on the section bar, or ``None`` when it has no guide."""
+        action = self._section_help.get(section_id)
+        return None if action is None else self._section_bar.widgetForAction(action)
+
+    def _sync_section_help(self) -> None:
+        for section_id, action in self._section_help.items():
+            action.setVisible(section_id == self._section)
+
+    def _give_dock_help(self, dock_widget: Any) -> None:
+        """Give a dock its title bar with a ? when the help table names it (#1938)."""
+        from tether.gui import help_links
+
+        topic = help_links.DOCK_TOPICS.get(dock_widget.objectName())
+        if topic is not None:
+            help_links.dock_title_bar(dock_widget, topic, self.open_help)
+
+    @property
+    def hint_card(self) -> Any | None:
+        """The first-use hint that shows now, or ``None``."""
+        card = self._hint_card
+        return card if card is not None and not card.isHidden() else None
+
+    def _show_hint(self, section_id: str) -> None:
+        """Show the first-use hint of ``section_id`` if it has never shown here (#1938).
+
+        A hint shows only while the window shows, only when the shell was built with
+        ``first_use_hints`` and a preferences file, and once on this computer: it is kept as
+        shown when it shows. Another section's hint goes away first.
+        """
+        from tether.gui import help_links
+
+        if self._hint_card is not None:
+            self._hint_card.hide()
+            self._hint_card.deleteLater()
+            self._hint_card = None
+        if (
+            not self._first_use_hints
+            or self._preferences_file is None
+            or not self._window.isVisible()
+        ):
+            return
+        hint = help_links.SECTION_HINTS.get(section_id)
+        if hint is None or section_id in preferences.hints_shown(self._preferences_file):
+            return
+        if not self._remember(
+            lambda: preferences.record_hint_shown(section_id, self._preferences_file)
+        ):
+            return
+        title = self._sections.get(section_id).title
+        self._hint_card = help_links.hint_card(
+            self._window, title, hint, lambda: self._status(f"The {title} hint is hidden")
+        )
+        self._place_hint()
+        self._hint_card.show()
+
+    def _place_hint(self) -> None:
+        if self._hint_card is not None:
+            from tether.gui.help_links import place_hint_card
+
+            place_hint_card(self._hint_card, self._window)
+
+    def show_hints_again(self) -> bool:
+        """Forget which first-use hints have shown, so each shows again (#1938).
+
+        The hint of the section that shows now shows at once. ``False`` when the shell keeps
+        no preferences or the write fails.
+        """
+        if not self._remember(lambda: preferences.reset_hints(self._preferences_file)):
+            return False
+        self._status("The first-use hints will show again")
+        self._show_hint(self._section)
+        return True
+
     def open_log_folder(self) -> bool:
         """Open the log folder in the file manager, when it exists."""
         from pyqtgraph.Qt import QtCore
@@ -10952,6 +11096,7 @@ class TetherShell:
         self._reject_active_conditions_dialog()
         self._window.removeEventFilter(self._window_close_filter)
         self._window_close_filter = None
+        self._help_watcher.remove()
         if self._app is not None:
             with suppress(RuntimeError, TypeError):
                 self._app.aboutToQuit.disconnect(self.close)

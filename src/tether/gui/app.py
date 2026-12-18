@@ -426,7 +426,11 @@ def create_shell(
 
         # The application remembers the session on this computer (#628, ADR-0122), and
         # starts with the keyboard shortcuts the user saved (#635).
-        shell = TetherShell(preferences_file=preferences_path(), keymap_file=default_keymap_path())
+        shell = TetherShell(
+            preferences_file=preferences_path(),
+            keymap_file=default_keymap_path(),
+            first_use_hints=True,
+        )
         if args.project is not None:
             shell.load_project(args.project)
         elif not file_open.pending:

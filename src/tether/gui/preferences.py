@@ -74,6 +74,11 @@ optional parts of the trace panel that **View options** hides ([`hidden_trace_pa
 unset, or a value that is not a list of names, reads as nothing hidden. This module does not
 know the names: the trace panel ignores one it does not know.
 
+**The first-use hints** (#1938). ``hints_shown`` (a list of section ids) holds the sections
+whose first-use hint has shown on this computer ([`hints_shown`][]), so each hint shows once.
+[`reset_hints`][] forgets the list, and every hint shows again. A value that is not a list of
+strings reads as empty.
+
 **A project's identity** is its resolved absolute path, case-folded on Windows
 ([`project_identity`][]). The ``.tether`` format has no identifier of its own, and the
 inode changes when a project is rewritten, so a path is the stable key that exists. A
@@ -116,16 +121,19 @@ __all__ = [
     "curator_name",
     "effective_curator_name",
     "hidden_trace_parts",
+    "hints_shown",
     "login_name",
     "movie_location",
     "preferences_path",
     "project_identity",
     "recent_projects",
+    "record_hint_shown",
     "record_layout",
     "record_movie_location",
     "record_resume",
     "remove_recent_project",
     "reopen_last_project",
+    "reset_hints",
     "resume_molecule",
     "set_calibration_band_shown",
     "set_hidden_trace_parts",
@@ -175,6 +183,7 @@ _TRACE_HIDDEN_PARTS = "trace_hidden_parts"
 # A stored part name longer than this, or more names than this, is not one this module wrote.
 _TRACE_PART_MAX_LENGTH = 64
 _TRACE_PARTS_MAX = 32
+_HINTS = "hints_shown"
 _SHA256_HEX = frozenset("0123456789abcdef")
 
 # The file holds up to RESUME_LIMIT paths plus Qt's layout bytes; anything far larger is
@@ -698,6 +707,45 @@ def set_calibration_band_shown(shown: bool, preferences_file: Path | None = None
 
     def mutate(data: dict[str, Any]) -> None:
         data[_CALIBRATION_BAND] = value
+
+    return _update(preferences_file, mutate)
+
+
+# --- the first-use hint of each section (#1938) ----------------------------------------
+
+
+def hints_shown(preferences_file: Path | None = None) -> frozenset[str]:
+    """Return the ids of the sections whose first-use hint has shown on this computer.
+
+    A value that is not a list reads as empty, and an item that is not a string is skipped.
+    """
+    value = _read(_resolve(preferences_file)).get(_HINTS)
+    if not isinstance(value, list):
+        return frozenset()
+    return frozenset(item for item in value if isinstance(item, str))
+
+
+def record_hint_shown(section_id: str, preferences_file: Path | None = None) -> Path:
+    """Add ``section_id`` to the sections whose first-use hint has shown."""
+    section = str(section_id)
+
+    def mutate(data: dict[str, Any]) -> None:
+        current = data.get(_HINTS)
+        kept = (
+            [item for item in current if isinstance(item, str)] if isinstance(current, list) else []
+        )
+        if section not in kept:
+            kept.append(section)
+        data[_HINTS] = sorted(kept)
+
+    return _update(preferences_file, mutate)
+
+
+def reset_hints(preferences_file: Path | None = None) -> Path:
+    """Forget which first-use hints have shown, so each one shows again."""
+
+    def mutate(data: dict[str, Any]) -> None:
+        data.pop(_HINTS, None)
 
     return _update(preferences_file, mutate)
 
