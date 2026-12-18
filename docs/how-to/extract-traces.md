@@ -384,6 +384,17 @@ tether apertures movie.tif --json apertures.json --png apertures.png --profile p
 `--disk-radius`, `--ring-inner`, `--ring-outer` and `--window` change one option of the
 profile. The command refuses to replace an existing report without `--overwrite`.
 
+### Read the movie viewer
+
+The **Overlay** box above the movie viewer chooses the view. Its text names the color of each
+channel, as **View → Trace colors** sets it. For example, it reads
+`Detected spots (green: donor, magenta: acceptor)`.
+
+Above the movie, **Contrast** sets the brightness shown as white. **Fit to view** shows the whole
+movie again. The spots cannot be moved, deleted or recolored from the viewer. The viewer inside
+the page is napari. At the Expert detail level, **Layer controls** shows its layer list and its
+layer controls.
+
 ## Add another movie to a project
 
 A project can hold several movies of one experiment

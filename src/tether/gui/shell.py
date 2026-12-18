@@ -5059,8 +5059,8 @@ class TetherShell:
 
         napari's own menu bar is hidden: inside the Tether window its actions would carry
         shortcuts (``Ctrl+W``, ``Ctrl+Q``) that collide with the File menu's, and a hidden
-        menu bar's actions do not fire. The viewer itself (canvas, layer list, layer
-        controls) shows as it does in napari.
+        menu bar's actions do not fire. The panel hides napari's layer list, layer controls,
+        console and hints itself, and shows its own contrast and fit-to-view bar (#1949).
         """
         if not self._movie_rows:
             panel.close()

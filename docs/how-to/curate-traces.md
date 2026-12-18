@@ -62,9 +62,16 @@ If that line ends in `(read-only)` after the file name, another writer holds the
 Then nothing you mark will be saved. Close the other writer and open the project again.
 
 The **Movie** box above the list names each movie of the project by its file name. The
-**Movie** panel on the right shows the chosen movie. A green dot marks each donor spot, and a
-red dot marks each acceptor spot. The ring around each dot is the integration aperture, at the
-radius the extraction used. To show another movie, choose it in the **Movie** box.
+**Movie** panel on the right shows the chosen movie. A green dot marks each donor spot. A
+magenta dot marks each acceptor spot, or a red dot with the classic set of
+**View → Trace colors**. The ring around each dot is the integration aperture, at the radius
+the extraction used. To show another movie, choose it in the **Movie** box.
+
+Above the movie, **Contrast** sets the brightness shown as white: slide it to the left to see
+dim spots. **Fit to view** shows the whole movie again after you zoom or pan. The time slider
+under the movie moves through the frames. The spots and rings cannot be moved, deleted or
+recolored from the panel. The viewer inside the panel is napari. At the Expert detail level,
+**Layer controls** shows its layer list and its layer controls.
 
 Tether looks for each movie file at the path recorded when the traces were extracted. A
 relative path is looked up in the project's folder first. A movie whose file was moved or

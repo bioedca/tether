@@ -56,6 +56,23 @@ never materializes. Movies already in native order are passed through untouched
 (zero copy). Explicit ``contrast_limits`` (sampled from the first frame) keep
 napari from scanning the whole array to auto-range it.
 
+**Detail level** (#1949). napari's own window carries a menu bar, a layer list, layer
+controls, a console, hints in its status bar and buttons for 3-D, grid and a new layer. None of
+that is Tether's, and with it a user could delete or restyle the overlays. The panel hides it
+all and adds a bar of its own: a **Contrast** slider, which sets the white point of the image,
+and **Fit to view**. At the **Simple** level (the default) that is all there is: the overlay
+layers cannot be edited, and the keys napari binds on the canvas do nothing there except the
+arrow keys, which step the frame. A refused key goes on to the dock that holds the panel, so a
+curation key still reaches the Tether window. At the **Expert** level
+([`set_expert`][tether.gui.movie_panel.NapariMoviePanel.set_expert]) a **Layer controls**
+button of the bar shows napari's layer list, layer controls and status bar, and napari's keys
+act as in napari. The menu bar stays hidden at both levels: its actions carry shortcuts
+(``Ctrl+W``, ``Ctrl+Q``) that would collide with the File menu's.
+
+**Surround.** napari draws the canvas around the image in its theme's colour, white in the light
+theme. The panel draws it in the Tether window colour of the active theme instead, so the movie
+sits on the window as the trace plots do.
+
 **Qt binding.** This module is the boundary with napari, so its one Qt import, the
 [`switcher`][tether.gui.movie_panel.NapariMoviePanel.switcher] combo box, comes from
 ``qtpy``, not ``pyqtgraph.Qt`` (the convention of the rest of [`tether.gui`][]).
@@ -67,6 +84,7 @@ from __future__ import annotations
 
 import math
 import sys
+import weakref
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -79,7 +97,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
 
     import napari
-    from qtpy.QtWidgets import QComboBox
+    from qtpy.QtWidgets import QAbstractButton, QComboBox, QSlider, QWidget
 
     from tether.io.adapters import MovieSource
 
@@ -101,6 +119,15 @@ _TRANSPARENT = theme.TRANSPARENT
 # the PSF-disk diameter (2 × radius).
 _CENTER_MARKER_DIAMETER = 3.0
 _DEFAULT_APERTURE_RADIUS = 3.0  # Deep-LASI PSF disk radius (PRD Appendix E, §11.2)
+
+#: The names of the panel's own bar and its controls (#1949).
+TOOLBAR_TITLE = "Movie controls"
+CONTRAST_LABEL = "Contrast"
+FIT_LABEL = "Fit to view"
+LAYER_CONTROLS_LABEL = "Layer controls"
+#: How far above the first frame's brightest value the Contrast slider reaches, as a multiple of
+#: that frame's range: a white point up to twice the range dims a bright movie.
+_CONTRAST_REACH = 2
 
 
 class _NativeDisplayArray:
@@ -258,9 +285,14 @@ class NapariMoviePanel:
     (each optionally with a [`MovieOverlay`][]) and [`set_active_movie`][]
     between them. Use as a context manager or call [`close`][]. The napari Qt
     main window is exposed as [`qt_window`][], which the Tether shell docks (#356).
+
+    ``expert`` is the detail level the panel starts at (#1949): ``False``, the Simple level,
+    hides napari's own controls and locks the overlays; [`set_expert`][] changes it.
     """
 
-    def __init__(self, *, title: str = "Tether — movie", show: bool = False) -> None:
+    def __init__(
+        self, *, title: str = "Tether — movie", show: bool = False, expert: bool = False
+    ) -> None:
         # napari (and the Qt stack) is imported lazily so the pure-numpy display
         # helpers above stay importable without a GUI environment, and a headless
         # ``import tether.gui.movie_panel`` does not drag in Qt.
@@ -290,6 +322,12 @@ class NapariMoviePanel:
         self._told: tuple[int, int] | None = None
         self._swapping = False
         self._viewer.dims.events.current_step.connect(self._on_dims_step)
+        self._expert = bool(expert)
+        # The layers whose editable state the Simple level holds (#1949); weak, so a movie
+        # layer removed by a switch is not kept alive by it.
+        self._watched_layers: weakref.WeakSet = weakref.WeakSet()
+        self._build_chrome()
+        self.set_expert(self._expert)
         self.apply_theme(self._theme)
         theme.subscribe(self.apply_theme)
 
@@ -301,6 +339,8 @@ class NapariMoviePanel:
         """
         self._theme = active
         self._viewer.theme = active.name
+        # The surround of the image in the window colour, not napari's white or black (#1949).
+        self._qt_viewer.canvas.bgcolor = active.color("window")
         for layer, token, filled in (
             (self._donor_layer, "donor", True),
             (self._acceptor_layer, "acceptor", True),
@@ -393,6 +433,40 @@ class NapariMoviePanel:
     def qt_window(self):  # qtpy QMainWindow
         """The napari Qt main window, for embedding/showing in the Tether shell."""
         return self._viewer.window._qt_window
+
+    @property
+    def _qt_viewer(self):  # napari QtViewer: the canvas, the dims slider and the layer docks
+        return self._viewer.window._qt_viewer
+
+    @property
+    def expert(self) -> bool:
+        """Whether the panel is at the Expert detail level (#1949)."""
+        return self._expert
+
+    @property
+    def toolbar(self) -> QWidget:
+        """The panel's own bar: **Contrast**, **Fit to view** and, at Expert, **Layer controls**."""
+        return self._toolbar
+
+    @property
+    def contrast_slider(self) -> QSlider:
+        """The **Contrast** slider: the white point of the image, in the movie's units."""
+        return self._contrast
+
+    @property
+    def fit_button(self) -> QAbstractButton:
+        """The **Fit to view** button: it frames the whole movie."""
+        return self._fit_button
+
+    @property
+    def layer_controls_button(self) -> QAbstractButton:
+        """The checkable **Layer controls** button; shown at the Expert level only."""
+        return self._layers_button
+
+    @property
+    def layer_controls_shown(self) -> bool:
+        """Whether napari's layer list, layer controls and status bar are shown."""
+        return self._expert and self._layers_button.isChecked()
 
     @property
     def switcher(self) -> QComboBox:
@@ -493,6 +567,8 @@ class NapariMoviePanel:
         try:
             self._set_image(entry.display, entry.contrast)
             self._render_overlay(entry.overlay)
+            self._lock_layers()
+            self._sync_contrast(entry.contrast)
             self._active_index = index
             if self._switcher is not None and self._switcher.currentIndex() != index:
                 self._switcher.blockSignals(True)
@@ -536,11 +612,178 @@ class NapariMoviePanel:
         finally:
             self._swapping = False
         self._told = None
+        self._contrast.setEnabled(False)
         self._movie_layer = None
         self._donor_layer = None
         self._acceptor_layer = None
         self._donor_aperture_layer = None
         self._acceptor_aperture_layer = None
+
+    # --- the detail level (#1949) ---------------------------------------------
+
+    def set_expert(self, expert: bool) -> None:
+        """Set the detail level: ``True`` is Expert, ``False`` is Simple.
+
+        At Simple napari's layer list, layer controls and status bar are hidden, the
+        **Layer controls** button with them, the overlay layers cannot be edited, nothing
+        can be dropped on the viewer, and napari's canvas keys do nothing but step the
+        frame. At Expert the button shows; napari's controls show while it is checked, and
+        the layers and keys behave as in napari. Going back to Simple hides them again.
+        """
+        self._expert = bool(expert)
+        if not self._expert:
+            self._layers_button.blockSignals(True)
+            self._layers_button.setChecked(False)
+            self._layers_button.blockSignals(False)
+        self._qt_viewer.setAcceptDrops(self._expert)
+        self._show_layer_controls()
+        self._lock_layers()
+
+    def _build_chrome(self) -> None:
+        """Hide napari's own window chrome and add the panel's bar (#1949)."""
+        from qtpy.QtCore import QEvent, QObject, Qt
+        from qtpy.QtWidgets import (
+            QHBoxLayout,
+            QLabel,
+            QSlider,
+            QToolButton,
+            QVBoxLayout,
+            QWidget,
+        )
+
+        window = self.qt_window
+        window.menuBar().hide()
+        qt_viewer = self._qt_viewer
+        qt_viewer.dockConsole.hide()
+        # napari's own toggle of a dock, the View menu entry, stays out of reach.
+        for dock in (qt_viewer.dockConsole, qt_viewer.dockLayerList, qt_viewer.dockLayerControls):
+            dock.toggleViewAction().setVisible(False)
+
+        # The bar sits above napari's viewer in the window's central widget: a widget row, not
+        # a QToolBar, which would fold the slider into an overflow menu in a narrow dock.
+        bar = QWidget()
+        bar.setObjectName("tether-movie-controls")
+        bar.setAccessibleName(TOOLBAR_TITLE)
+        row = QHBoxLayout(bar)
+        row.setContentsMargins(4, 2, 4, 2)
+        label = QLabel(CONTRAST_LABEL)
+        row.addWidget(label)
+        contrast = QSlider(Qt.Orientation.Horizontal)
+        contrast.setAccessibleName(CONTRAST_LABEL)
+        contrast.setToolTip("The brightness shown as white: slide left to brighten the movie")
+        contrast.setEnabled(False)
+        contrast.valueChanged.connect(self._on_contrast)
+        label.setBuddy(contrast)
+        row.addWidget(contrast, 1)
+        fit = QToolButton()
+        fit.setText(FIT_LABEL)
+        fit.setAccessibleName(FIT_LABEL)
+        fit.setToolTip("Show the whole movie")
+        fit.clicked.connect(self._viewer.reset_view)
+        row.addWidget(fit)
+        layers = QToolButton()
+        layers.setText(LAYER_CONTROLS_LABEL)
+        layers.setAccessibleName(LAYER_CONTROLS_LABEL)
+        layers.setToolTip("Show napari's layer list and layer controls (Expert)")
+        layers.setCheckable(True)
+        layers.toggled.connect(self._show_layer_controls)
+        row.addWidget(layers)
+        # napari's central widget lays out its viewer alone in a row; the bar goes above it.
+        central = window.centralWidget().layout()
+        central.removeWidget(qt_viewer)
+        column = QVBoxLayout()
+        column.setContentsMargins(0, 0, 0, 0)
+        column.setSpacing(0)
+        column.addWidget(bar)
+        column.addWidget(qt_viewer, 1)
+        central.addLayout(column)
+        self._toolbar = bar
+        self._contrast = contrast
+        self._fit_button = fit
+        self._layers_button = layers
+
+        outer = self
+
+        class _CanvasKeys(QObject):
+            """Refuse napari's canvas keys at the Simple level, and pass them on."""
+
+            def eventFilter(self, watched: object, event: QEvent) -> bool:  # noqa: N802
+                if event.type() not in (QEvent.Type.KeyPress, QEvent.Type.KeyRelease):
+                    return False
+                if outer._expert or outer._allowed_key(event):
+                    return False
+                # Ignored and filtered: napari never sees it, and Qt passes it to the parent
+                # widget, so the dock and the Tether window still get it.
+                event.ignore()
+                return True
+
+        self._key_filter = _CanvasKeys(window)
+        # The canvas, the viewer and napari's main window each hand a key to napari's keymap.
+        self._key_targets = (qt_viewer.canvas.native, qt_viewer, window)
+        for target in self._key_targets:
+            target.installEventFilter(self._key_filter)
+
+    @staticmethod
+    def _allowed_key(event: object) -> bool:
+        """Whether napari may have ``event`` at Simple: a bare Left or Right arrow, a frame step."""
+        from qtpy.QtCore import Qt
+
+        key = event.key()  # type: ignore[attr-defined]
+        bare = event.modifiers() & ~Qt.KeyboardModifier.KeypadModifier  # type: ignore[attr-defined]
+        arrows = (Qt.Key.Key_Left, Qt.Key.Key_Right)
+        return key in arrows and bare == Qt.KeyboardModifier.NoModifier
+
+    def _show_layer_controls(self, _checked: bool = False) -> None:
+        """Show napari's layer list, controls and status bar exactly while they are wanted."""
+        self._layers_button.setVisible(self._expert)
+        shown = self.layer_controls_shown
+        qt_viewer = self._qt_viewer
+        for dock in (qt_viewer.dockLayerList, qt_viewer.dockLayerControls):
+            dock.setVisible(shown)
+        self.qt_window.statusBar().setVisible(shown)
+
+    def _lock_layers(self) -> None:
+        """Make the panel's layers editable only at Expert (an uneditable layer only pans).
+
+        napari makes a layer editable again whenever its data is set, so at Simple each
+        layer is watched and locked again at once.
+        """
+        for layer in (
+            self._movie_layer,
+            self._donor_layer,
+            self._acceptor_layer,
+            self._donor_aperture_layer,
+            self._acceptor_aperture_layer,
+        ):
+            if layer is None:
+                continue
+            if layer not in self._watched_layers:
+                layer.events.editable.connect(self._keep_locked)
+                self._watched_layers.add(layer)
+            layer.editable = self._expert
+
+    def _keep_locked(self, event: object) -> None:
+        layer = event.source  # type: ignore[attr-defined]
+        if not self._expert and layer.editable:
+            layer.editable = False
+
+    def _sync_contrast(self, contrast: list[int]) -> None:
+        """Range the **Contrast** slider for a movie whose first frame spans ``contrast``."""
+        lo, hi = int(contrast[0]), int(contrast[1])
+        slider = self._contrast
+        slider.blockSignals(True)
+        slider.setRange(lo + 1, lo + _CONTRAST_REACH * (hi - lo))
+        slider.setSingleStep(max(1, (hi - lo) // 100))
+        slider.setPageStep(max(1, (hi - lo) // 10))
+        slider.setValue(hi)
+        slider.blockSignals(False)
+        slider.setEnabled(True)
+
+    def _on_contrast(self, value: int) -> None:
+        layer = self._movie_layer
+        if layer is not None:
+            lo = float(layer.contrast_limits[0])
+            layer.contrast_limits = [lo, max(float(value), lo + 1.0)]
 
     # --- internals -----------------------------------------------------------
 
@@ -770,6 +1013,8 @@ class NapariMoviePanel:
         self.disconnect_spot_clicks()
         self.disconnect_frame_changed()
         self._viewer.dims.events.current_step.disconnect(self._on_dims_step)
+        for target in self._key_targets:
+            target.removeEventFilter(self._key_filter)
         if self._switcher is not None:
             self._switcher.deleteLater()
             self._switcher = None
