@@ -854,7 +854,7 @@ class ImportPage:
         status = lines[0] + (
             f" Not applied: {len(refused)}, listed on the Import panel." if refused else ""
         )
-        self._say("\n".join(lines), status=status)
+        self._say("\n".join(lines), status=status, entries=lines[1:])
         return bool(applied)
 
     def _finish_apply(self, layout: mi.LayoutChoice, steps: str, applied: list[int]) -> None:
@@ -1441,11 +1441,18 @@ class ImportPage:
         return True
 
     def _say(
-        self, text: str, *, status: str | None = None, refused: Sequence[Refusal] = ()
+        self,
+        text: str,
+        *,
+        status: str | None = None,
+        refused: Sequence[Refusal] = (),
+        entries: Sequence[str] = (),
     ) -> None:
         """Show ``text`` under the page and ``status`` (default ``text``) in the status bar.
 
         The guide link and **Details** show only with the message of the files ``refused``.
+        In the window's Messages panel, each refused file, and each of ``entries`` (one per
+        affected movie), is an entry of its own under the status line (#1925).
         """
         self._message.setText(text)
         self._guide_link.setVisible(any(r.storage for r in refused))
@@ -1453,7 +1460,16 @@ class ImportPage:
         self._details_button.setVisible(bool(refused))
         if not refused:
             self._details_button.setChecked(False)
-        self._status(text if status is None else status)
+        shown = text if status is None else status
+        details = [r.line for r in refused] + list(entries)
+        if details and self._window is not None:
+            # The status callback takes a line only, so the entries go through the window's
+            # message center, which the callback reaches too.
+            from tether.gui import messages
+
+            messages.post(self._window, shown, details=details)
+        else:
+            self._status(shown)
 
     def close(self) -> None:
         """Forget a running read or link without applying it, and stop the worker."""

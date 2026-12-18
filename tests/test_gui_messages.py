@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 The Tether Authors <bioedca@u.northwestern.edu>
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The message log of the window (#627): panel, sticky warnings, log file, task progress."""
+"""The message log of the window (#627, #1925): panel, held warnings, log file, task progress."""
 
 from __future__ import annotations
 
@@ -126,25 +126,188 @@ def test_markup_in_a_message_is_shown_as_typed(shell) -> None:
     assert _rows(shell)[-1][1] == "Closed <b>a</b>.tether"
 
 
-def test_a_warning_survives_a_later_information_line(shell) -> None:
+def test_a_later_line_replaces_a_held_warning_which_stays_reachable(shell) -> None:
+    # #1925: a held warning no longer hides every later line.
     bar = shell.window.statusBar()
-    shell._status("Idealize unavailable: wait for idealization to finish")
-    shell._status("Molecule mol-1 (2/3)")
-    assert bar.currentMessage() == "Idealize unavailable: wait for idealization to finish"
-    # The latest message is still the information line, and the panel has both.
-    assert shell.status_message == "Molecule mol-1 (2/3)"
-    assert _rows(shell)[-1] == ("Information", "Molecule mol-1 (2/3)")
-    assert not shell.messages.dismiss_button.isHidden()
-    # The next warning replaces it.
-    shell._status("Open project failed: no such file")
-    shell._status("Molecule mol-2 (3/3)")
-    assert bar.currentMessage() == "Open project failed: no such file"
-    # Dismiss releases it, and the bar shows the latest line again.
-    shell.messages.dismiss_button.click()
-    assert bar.currentMessage() == "Molecule mol-2 (3/3)"
-    assert shell.messages.dismiss_button.isHidden()
+    center = shell.messages
+    warned = "Idealize unavailable: wait for idealization to finish"
+    shell._status(warned)
+    assert bar.currentMessage() == warned
+    assert center.show_button.isHidden()  # the bar shows the warning itself
     shell._status("Molecule mol-1 (2/3)")
     assert bar.currentMessage() == "Molecule mol-1 (2/3)"
+    assert shell.status_message == "Molecule mol-1 (2/3)"
+    # The warning stays held and in the panel, and Show warning opens it there.
+    assert center.sticky.text == warned
+    assert not center.dismiss_button.isHidden()
+    assert not center.show_button.isHidden() and center.show_button.text() == "Show warning"
+    assert _rows(shell)[-2:] == [("Warning", warned), ("Information", "Molecule mol-1 (2/3)")]
+    assert shell.messages_dock.isHidden()
+    center.show_button.click()
+    assert not shell.messages_dock.isHidden()
+    current = shell.messages_panel.table.currentItem()
+    assert current.text(2) == warned and current.isSelected()
+    # A second one adds to what is held; Dismiss releases both.
+    shell._status("Open project failed: no such file")
+    shell._status("Molecule mol-2 (3/3)")
+    assert bar.currentMessage() == "Molecule mol-2 (3/3)"
+    assert center.show_button.text() == "Show 2 warnings and errors"
+    assert [m.text for m in center.held] == [warned, "Open project failed: no such file"]
+    center.dismiss_button.click()
+    assert center.sticky is None and center.held == []
+    assert center.dismiss_button.isHidden() and center.show_button.isHidden()
+    assert bar.currentMessage() == "Molecule mol-2 (3/3)"
+
+
+def test_a_held_warning_keeps_its_panel_row_past_the_history_limit(qapp, qtbot, monkeypatch):
+    # Codex review on PR #2053: the panel drops its oldest rows past the limit, but never
+    # one that is held, so Show warning still opens it.
+    from pyqtgraph.Qt import QtWidgets
+
+    monkeypatch.setattr(messages, "_HISTORY_LIMIT", 5)
+    window = QtWidgets.QMainWindow()
+    qtbot.addWidget(window)
+    center = messages.MessageCenter(window, log_folder=None)
+    panel = messages.MessagesPanel(center)
+    center.post("Closed a.tether")
+    warned = center.post("Idealize unavailable: wait for idealization to finish")
+    for i in range(12):
+        center.post(f"Molecule mol-{i} (1/12)")
+    table = panel.table
+    assert table.topLevelItemCount() == 5
+    assert panel.item_of(warned) is not None
+    center.show_button.click()
+    assert table.currentItem().text(2) == warned.text
+    # Once dismissed, it ages out like any other row.
+    center.acknowledge()
+    center.post("Molecule mol-0 (1/12)")
+    assert panel.item_of(warned) is None and table.topLevelItemCount() == 5
+    center.close()
+
+
+def test_show_names_what_is_held(shell) -> None:
+    shell._status("Hand-off failed: disk full")
+    shell._status("Molecule mol-1 (2/3)")
+    assert shell.messages.show_button.text() == "Show error"
+    shell._status("Open project failed: no such file")
+    shell._status("Molecule mol-2 (3/3)")
+    assert shell.messages.show_button.text() == "Show 2 errors"
+    shell.messages.acknowledge()
+    shell._status("Idealize unavailable: wait for idealization to finish")
+    shell._status("Drop refused: drop one .tether project file at a time")
+    shell._status("Molecule mol-1 (2/3)")
+    assert shell.messages.show_button.text() == "Show 2 warnings"
+
+
+def _shown_window(qtbot, width: int):
+    """A shown main window with a message center and a Messages dock."""
+    from pyqtgraph.Qt import QtCore, QtWidgets
+
+    window = QtWidgets.QMainWindow()
+    qtbot.addWidget(window)
+    window.setCentralWidget(QtWidgets.QWidget())
+    center = messages.MessageCenter(window, log_folder=None)
+    panel = messages.MessagesPanel(center)
+    dock = QtWidgets.QDockWidget("Messages", window)
+    dock.setWidget(panel.widget)
+    window.addDockWidget(QtCore.Qt.DockWidgetArea.BottomDockWidgetArea, dock)
+    dock.hide()
+    window.resize(width, 400)
+    window.show()
+    qtbot.waitExposed(window)
+    return window, center, panel, dock
+
+
+def test_a_long_line_is_elided_with_a_mark_and_opens_whole(qtbot) -> None:
+    from pyqtgraph.Qt import QtCore
+
+    window, center, panel, dock = _shown_window(qtbot, 480)
+    bar = window.statusBar()
+    long = "Add movies refused: " + ", ".join(f"movie-{i}.tif cannot be read" for i in range(12))
+    center.post(long)
+    shown = bar.currentMessage()
+    assert shown.endswith("…") and long.startswith(shown[:-1]) and len(shown) < len(long)
+    width = center.message_width()
+    assert bar.fontMetrics().horizontalAdvance(shown) <= width
+    assert bar.toolTip() == long
+    assert center.latest.text == long  # the message is kept whole
+    # A short line is not elided, and the tool tip goes.
+    center.post("Closed a.tether")
+    assert bar.currentMessage() == "Closed a.tether" and bar.toolTip() == ""
+    center.post(long)
+    # A wider window gives the line more room.
+    window.resize(1600, 400)
+    qtbot.waitUntil(lambda: len(bar.currentMessage()) > len(shown), timeout=2000)
+    # A click on the line opens it whole in the panel.
+    window.resize(480, 400)
+    qtbot.waitUntil(lambda: bar.currentMessage().endswith("…"), timeout=2000)
+    qtbot.mouseClick(
+        bar, QtCore.Qt.MouseButton.LeftButton, pos=QtCore.QPoint(20, bar.height() // 2)
+    )
+    assert dock.isVisible()
+    assert panel.table.currentItem().text(2) == long
+    center.close()
+
+
+def test_a_wider_progress_row_elides_the_line_again(qtbot) -> None:
+    # Greptile review on PR #2053: a busy indicator that starts to show its progress takes
+    # more of the bar without resizing it; the line is elided again to the room left.
+    from tether.gui.indicators import BusyIndicator
+
+    window, center, _panel, _dock = _shown_window(qtbot, 700)
+    bar = window.statusBar()
+    busy = BusyIndicator()
+    bar.addPermanentWidget(busy)
+    long = "Add movies refused: " + ", ".join(f"movie-{i}.tif cannot be read" for i in range(12))
+    center.post(long)
+    busy.start("Idealizing project")
+    qtbot.waitUntil(
+        lambda: bar.fontMetrics().horizontalAdvance(bar.currentMessage()) <= center.message_width(),
+        timeout=2000,
+    )
+    before = center.message_width()
+    busy.set_progress(0.5)
+    qtbot.waitUntil(lambda: center.message_width() < before, timeout=2000)
+    qtbot.waitUntil(
+        lambda: bar.fontMetrics().horizontalAdvance(bar.currentMessage()) <= center.message_width(),
+        timeout=2000,
+    )
+    assert bar.currentMessage().endswith("…")
+    busy.stop()
+    center.close()
+
+
+def test_the_panel_wraps_a_long_message_onto_lines_of_its_own(qtbot) -> None:
+    window, center, panel, dock = _shown_window(qtbot, 600)
+    dock.show()
+    table = panel.table
+    assert table.wordWrap() and not table.uniformRowHeights()
+    center.post("Closed a.tether")
+    center.post(" ".join(["Idealize failed for a molecule whose trace is long:"] * 12))
+    qtbot.waitUntil(lambda: table.visualItemRect(table.topLevelItem(1)).height() > 0, timeout=2000)
+    short = table.visualItemRect(table.topLevelItem(0)).height()
+    assert table.visualItemRect(table.topLevelItem(1)).height() >= 2 * short
+    center.close()
+
+
+def test_each_affected_file_is_an_entry_of_its_own(shell, qapp) -> None:
+    files = [
+        f"movie-{i}.tif: Tether cannot read how this file stores its frames." for i in range(6)
+    ]
+    messages.post(shell.window, "Not added: 6 file(s), listed on the Import panel.", details=files)
+    table = shell.messages_panel.table
+    item = table.topLevelItem(table.topLevelItemCount() - 1)
+    assert item.text(2) == "Not added: 6 file(s), listed on the Import panel."
+    assert [item.child(i).text(2) for i in range(item.childCount())] == files
+    assert item.isExpanded()
+    # Copy of a selected entry gives its whole message, one line per file after it.
+    item.child(3).setSelected(True)
+    copied = shell.messages_panel.copy().splitlines()
+    assert copied[0].endswith("WARNING Not added: 6 file(s), listed on the Import panel.")
+    assert [line.split(" WARNING   - ", 1)[1] for line in copied[1:]] == files
+    # The log has the same lines.
+    logged = shell.messages.log_file.read_text(encoding="utf-8").splitlines()
+    assert logged[-7:] == copied
 
 
 def test_space_on_the_focused_dismiss_button_dismisses_and_does_not_curate(shell, qtbot) -> None:
@@ -339,3 +502,37 @@ def test_a_log_whose_close_fails_too_still_delivers_the_message(qapp, qtbot, tmp
     assert center.log_file is None
     assert [m.text for m in received] == ["Closed b.tether"]
     center.close()
+
+
+def test_add_movies_lists_each_refused_file_in_the_panel(qapp, qtbot, tmp_path) -> None:
+    # The six-movie refusal of #1925: the status line is short, the panel has every file.
+    from pyqtgraph.Qt import QtWidgets
+
+    from tether.gui.import_page import ImportPage
+
+    window = QtWidgets.QMainWindow()
+    qtbot.addWidget(window)
+    center = messages.MessageCenter(window, log_folder=None)
+    panel = messages.MessagesPanel(center)
+    lines: list[str] = []
+    page = ImportPage(status=lines.append, window=window)
+    qtbot.addWidget(page.widget)
+    junk = []
+    for i in range(6):
+        path = tmp_path / f"junk-{i}.tif"
+        path.write_bytes(b"not a movie")
+        junk.append(path)
+    try:
+        assert page.add_movies(junk)
+        qtbot.waitUntil(lambda: not page.busy, timeout=10_000)
+        assert center.latest.text == "Not added: 6 file(s), listed on the Import panel."
+        # The window's center took the line with its entries; the callback, only the "Reading" one.
+        assert lines == ["Reading 6 movie(s)…"]
+        table = panel.table
+        item = table.topLevelItem(table.topLevelItemCount() - 1)
+        entries = [item.child(i).text(2) for i in range(item.childCount())]
+        assert len(entries) == 6
+        assert [e.split(":", 1)[0] for e in entries] == [p.name for p in junk]
+    finally:
+        page.close()
+        center.close()

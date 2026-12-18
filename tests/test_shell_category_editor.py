@@ -466,6 +466,47 @@ def test_a_starter_set_gives_keys_1_upward(shell, qtbot, tmp_path, monkeypatch) 
     assert _category(project, keys[2]) == "dynamic"
 
 
+def test_a_number_key_on_an_empty_list_offers_add_categories(
+    shell, qtbot, tmp_path, monkeypatch
+) -> None:
+    # The held warning of a missing category offers the way out (#1925).
+    project, keys, (_cid_a, cid_b) = _empty_b(shell, tmp_path)
+    before = _categories_of(project, keys)
+    _press(qtbot, shell, "Key_1")
+    center = shell.messages
+    assert center.sticky.text == "Category 1 assignment unavailable: its condition has 0 categories"
+    button = center.action_button
+    assert not button.isHidden() and button.text() == "Add categories…"
+    assert _categories_of(project, keys) == before
+    # A later line covers the warning, and the button stays while it is held.
+    shell._status("Molecule mol-2 (3/3)")
+    assert not button.isHidden()
+
+    # The button opens the list of the condition that gave the warning, even after the
+    # selection moved to a molecule of another condition.
+    shell.molecule_list.setCurrentRow(0)
+    opened = []
+    monkeypatch.setattr(shell, "show_category_editor", lambda **kw: opened.append(kw))
+    button.click()
+    assert opened == [{"condition_id": cid_b}]
+    assert button.isHidden() and center.sticky is None
+
+
+def test_add_categories_is_refused_once_its_project_is_closed(
+    shell, qtbot, tmp_path, monkeypatch
+) -> None:
+    _empty_b(shell, tmp_path)
+    _press(qtbot, shell, "Key_1")
+    button = shell.messages.action_button
+    assert not button.isHidden()
+    monkeypatch.setattr(shell, "show_category_editor", lambda **kw: pytest.fail("opened"))
+    shell.close_project()
+    button.click()
+    assert shell.status_message == (
+        "Add categories unavailable: the project of that warning is closed"
+    )
+
+
 def test_copy_from_makes_the_list_equal_to_the_sources(shell, tmp_path, monkeypatch) -> None:
     from tether.project.conditions import read_class_lookup
 
