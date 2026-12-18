@@ -34,6 +34,7 @@ from os import PathLike
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from tether.gui.preferences import DialogFolders
 from tether.gui.task_service import TaskService
 from tether.services import (
     ExtractRequest,
@@ -73,7 +74,9 @@ class ChannelMapActions:
     ``.tether`` in the shell (the shell's ``load_project``); ``window`` parents the
     file dialogs; ``indicator`` is the busy indicator a running command shows (an
     object with ``start(name)`` and ``stop()``, default none).
-    ``warning`` shows extraction warnings and defaults to ``status``.
+    ``warning`` shows extraction warnings and defaults to ``status``. ``folders`` is the
+    [`DialogFolders`][tether.gui.preferences.DialogFolders] the save dialogs start in
+    (#1945), one that remembers nothing by default.
 
     [`make_map`][tether.gui.calibration.ChannelMapActions.make_map] and
     [`extract_with_map`][tether.gui.calibration.ChannelMapActions.extract_with_map]
@@ -91,8 +94,10 @@ class ChannelMapActions:
         window: Any = None,
         indicator: Any = None,
         warning: Callable[[str], None] | None = None,
+        folders: DialogFolders | None = None,
     ) -> None:
         self._status = status
+        self._folders = folders if folders is not None else DialogFolders()
         self._warning = warning if warning is not None else status
         self._open_project = open_project
         self._window = window
@@ -248,7 +253,7 @@ class ChannelMapActions:
 
     # --- dialogs ----------------------------------------------------------------
 
-    def make_map_dialog(self) -> None:  # pragma: no cover - interactive file dialog
+    def make_map_dialog(self) -> None:
         """Menu entry: pick a bead file and a map file name, then make the map."""
         from pyqtgraph.Qt import QtWidgets
 
@@ -258,9 +263,7 @@ class ChannelMapActions:
         if not source:
             self._status("Channel map cancelled")
             return
-        output, _ = QtWidgets.QFileDialog.getSaveFileName(
-            self._window, "Save channel map", str(Path(source).with_suffix(".npz")), _MAP_FILTER
-        )
+        output = self._save_name("channel_map", "Save channel map", source, ".npz", _MAP_FILTER)
         if not output:
             self._status("Channel map cancelled")
             return
@@ -296,15 +299,30 @@ class ChannelMapActions:
         if not movie:
             self._status("Extract cancelled")
             return
-        output, _ = QtWidgets.QFileDialog.getSaveFileName(
-            self._window, "New project", str(Path(movie).with_suffix(".tether")), _TETHER_FILTER
-        )
+        output = self._save_name("project", "New project", movie, ".tether", _TETHER_FILTER)
         if not output:
             self._status("Extract cancelled")
             return
         if not output.lower().endswith(".tether"):
             output += ".tether"
         self.extract_with_map(movie, output)
+
+    def _save_name(self, kind: str, title: str, source: str, suffix: str, filters: str) -> str:
+        """Ask for the file to save, named after ``source``, in the folder of ``folders``.
+
+        The dialog starts in the open project's folder, else the last folder of ``kind``,
+        else the work folder (#1945), never in the folder of ``source`` unless it is one of
+        those. A chosen file's folder is remembered for the next dialog of ``kind``.
+        """
+        from pyqtgraph.Qt import QtWidgets
+
+        name = Path(source).with_suffix(suffix).name
+        output, _ = QtWidgets.QFileDialog.getSaveFileName(
+            self._window, title, self._folders.suggest(kind, name), filters
+        )
+        if output:
+            self._folders.remember(kind, output)
+        return output
 
 
 def _extraction_warnings(summary: ExtractionSummary) -> str:

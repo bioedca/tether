@@ -247,10 +247,14 @@ wheel over an image, a hint near it tells you this.
    Green is where the fit puts each donor control point. Red is the acceptor spot of its pair.
    The distance between the two is the residual of that pair. A map file or a `.tmap` has no
    fit, so it has no residual view.
-6. Click **Extract…** and give a name for the new project. Tether refuses a name that already
-   exists. The page then shows the molecule count and the result of the donor-side check. It
-   is a warning with the evidence and the remedy when the halves look swapped, and a note
-   otherwise. The check never changes the data. Click **Open the new project** to open it.
+6. Click **Extract…** and give a name for the new project. The dialog proposes the movie's
+   name in the folder of the open project. With no project open, it proposes the folder of
+   your last project. Else it proposes the default work folder of **Preferences**. That is
+   your documents folder unless you set another. It does not propose the movie's folder
+   unless you saved there before. Tether refuses a name that already exists. The page then
+   shows the molecule count and the result of the donor-side check. It is a warning with the
+   evidence and the remedy when the halves look swapped, and a note otherwise. The check never
+   changes the data. Click **Open the new project** to open it.
    The option **Compute the feature values after the extraction** is on by default. Tether
    then computes the feature values that the ranker and **Find similar traces** read.
    **Open the new project** waits for them.

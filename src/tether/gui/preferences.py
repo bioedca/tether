@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 r"""What the application remembers between launches on this computer (#628, ADR-0122).
 
-The desktop application keeps seven things from one session to the next:
+The desktop application keeps eight things from one session to the next:
 
 * **Recent projects** — the last ten projects opened, newest first, for
   **File → Open recent**.
@@ -21,6 +21,9 @@ The desktop application keeps seven things from one session to the next:
 * **Sidecar interpreter** — the Python of the sidecar environment, chosen with **Locate…**
   in the **Idealize project** dialog (#1971). Unset means the usual search: the environment
   variable, then the installer's ``envs/sidecar`` folder.
+* **Save folders** — the default work folder set in Preferences, and the folder each kind of
+  file was last saved in, so that a save dialog starts there and not in the folder of a raw
+  movie ([`DialogFolders`][], #1945).
 
 **Not in the project file.** None of it is written into a ``.tether``: it describes this
 computer and this user, not the data. A project shared with a collaborator carries none of it.
@@ -45,8 +48,9 @@ absolute paths), ``resume`` (an object from a project identity to a ``molecule_k
 ``layout`` (an object with base64 ``geometry`` and ``state``, and the
 ``section_hidden`` dock names), ``curator_name`` (a string), ``reopen_last_project``
 (a boolean) and ``movie_locations`` (an object from a lower-case SHA-256 to an object with an
-absolute ``path``, an integer ``file_size`` and a number ``mtime``) and ``sidecar_python``
-(an absolute path). Each key is checked on
+absolute ``path``, an integer ``file_size`` and a number ``mtime``), ``sidecar_python``
+(an absolute path), ``work_folder`` (an absolute path) and ``last_folders`` (an object
+from a kind of file of [`FOLDER_KINDS`][] to an absolute folder). Each key is checked on
 its own when read: a key that is missing or not in that
 form reads as its default, and the other keys still read. A file that is not a JSON object
 of this ``schema`` reads as empty. Reading never raises, never creates a file and never
@@ -102,6 +106,7 @@ from typing import Any, NamedTuple
 
 __all__ = [
     "CURATOR_NAME_MAX_LENGTH",
+    "FOLDER_KINDS",
     "PREFERENCES_ENV",
     "PREFERENCES_FILENAME",
     "PREFERENCES_SCHEMA",
@@ -109,18 +114,22 @@ __all__ = [
     "MOVIE_LOCATIONS_LIMIT",
     "RESUME_LIMIT",
     "StoredLayout",
+    "DialogFolders",
     "StoredMovieLocation",
     "add_recent_project",
     "calibration_band_shown",
     "clear_layout",
     "curator_name",
+    "documents_folder",
     "effective_curator_name",
     "hidden_trace_parts",
+    "last_folder",
     "login_name",
     "movie_location",
     "preferences_path",
     "project_identity",
     "recent_projects",
+    "record_last_folder",
     "record_layout",
     "record_movie_location",
     "record_resume",
@@ -132,9 +141,11 @@ __all__ = [
     "set_curator_name",
     "set_reopen_last_project",
     "set_sidecar_python",
+    "set_work_folder",
     "sidecar_python",
     "stored_layout",
     "validate_curator_name",
+    "work_folder",
 ]
 
 PREFERENCES_FILENAME = "preferences.json"
@@ -877,3 +888,141 @@ def set_sidecar_python(
             data[_SIDECAR] = value
 
     return _update(preferences_file, mutate)
+
+
+# --- where a save dialog starts (#1945) ---------------------------------------------------
+
+FOLDER_KINDS = ("project", "channel_map", "handoff", "recipe")
+"""The kinds of file whose save dialog remembers the folder it was last used in."""
+
+_WORK_FOLDER = "work_folder"
+_LAST_FOLDERS = "last_folders"
+
+
+def documents_folder() -> Path:
+    """Return ``~/Documents`` when it is a folder, else the home folder.
+
+    The window passes Qt's own documents location instead, which knows a moved or
+    localized documents folder; this is the fallback of code that runs without Qt.
+    """
+    documents = Path.home() / "Documents"
+    return documents if documents.is_dir() else Path.home()
+
+
+def _absolute_folder(value: object) -> Path | None:
+    return Path(value) if isinstance(value, str) and value and Path(value).is_absolute() else None
+
+
+def work_folder(preferences_file: Path | None = None) -> Path | None:
+    """Return the default work folder set in Preferences, or ``None`` for the default.
+
+    ``None`` means the documents folder. A value that is not an absolute path reads as unset.
+    """
+    return _absolute_folder(_read(_resolve(preferences_file)).get(_WORK_FOLDER))
+
+
+def set_work_folder(
+    folder: str | os.PathLike[str] | None, preferences_file: Path | None = None
+) -> Path:
+    """Store the default work folder; ``None`` returns to the documents folder.
+
+    Raises `ValueError` (and writes nothing) for a path that is not absolute.
+    """
+    value = None if folder is None else os.fspath(folder)
+    if value is not None and not Path(value).is_absolute():
+        raise ValueError("the work folder must be an absolute path")
+
+    def mutate(data: dict[str, Any]) -> None:
+        if value is None:
+            data.pop(_WORK_FOLDER, None)
+        else:
+            data[_WORK_FOLDER] = value
+
+    return _update(preferences_file, mutate)
+
+
+def _last_folders(data: dict[str, Any]) -> dict[str, str]:
+    value = data.get(_LAST_FOLDERS)
+    if not isinstance(value, dict):
+        return {}
+    return {
+        kind: folder
+        for kind, folder in value.items()
+        if kind in FOLDER_KINDS and _absolute_folder(folder) is not None
+    }
+
+
+def last_folder(kind: str, preferences_file: Path | None = None) -> Path | None:
+    """Return the folder a file of ``kind`` ([`FOLDER_KINDS`][]) was last saved in, or ``None``."""
+    folder = _last_folders(_read(_resolve(preferences_file))).get(kind)
+    return None if folder is None else Path(folder)
+
+
+def record_last_folder(
+    kind: str, saved_file: str | os.PathLike[str], preferences_file: Path | None = None
+) -> Path:
+    """Remember the folder of ``saved_file`` as the last folder of ``kind``.
+
+    Raises `ValueError` for a kind not in [`FOLDER_KINDS`][] or a path that is not absolute.
+    """
+    if kind not in FOLDER_KINDS:
+        raise ValueError(f"the kind of file must be one of {FOLDER_KINDS}, got {kind!r}")
+    path = os.fspath(saved_file)
+    if not Path(path).is_absolute():
+        raise ValueError("a saved file must be an absolute path")
+    folder = os.path.dirname(path)
+
+    def mutate(data: dict[str, Any]) -> None:
+        data[_LAST_FOLDERS] = {**_last_folders(data), kind: folder}
+
+    return _update(preferences_file, mutate)
+
+
+class DialogFolders:
+    """Where each save dialog of the window starts (#1945).
+
+    A save dialog starts in the folder of the open project, if one is open; else in the folder
+    a file of the same kind was last saved in; else in the default work folder of Preferences;
+    else in the documents folder. So a dialog never starts in the folder of a raw movie unless
+    the user saved there before. The suggested file name is the caller's.
+
+    ``preferences_file`` is the file the folders are read from and remembered in; ``None``
+    remembers nothing. ``project`` returns the open project's path, or ``None``. ``documents``
+    returns the documents folder, [`documents_folder`][] by default. A folder that no longer
+    exists is passed over, and a failed write is ignored: a start folder is a convenience,
+    never a reason for a save to fail.
+    """
+
+    def __init__(
+        self,
+        preferences_file: Path | None = None,
+        *,
+        project: Callable[[], str | os.PathLike[str] | None] = lambda: None,
+        documents: Callable[[], Path] = documents_folder,
+    ) -> None:
+        self._file = preferences_file
+        self._project = project
+        self._documents = documents
+
+    def start(self, kind: str) -> Path:
+        """Return the folder the save dialog of ``kind`` starts in."""
+        project = self._project()
+        if project is not None:
+            return Path(os.path.abspath(os.fspath(project))).parent
+        if self._file is not None:
+            for folder in (last_folder(kind, self._file), work_folder(self._file)):
+                if folder is not None and folder.is_dir():
+                    return folder
+        return self._documents()
+
+    def suggest(self, kind: str, name: str = "") -> str:
+        """Return the path the save dialog of ``kind`` opens at: its start folder and ``name``."""
+        start = self.start(kind)
+        return str(start / name) if name else str(start)
+
+    def remember(self, kind: str, saved_file: str | os.PathLike[str]) -> None:
+        """Remember the folder of ``saved_file`` for the next save dialog of ``kind``."""
+        if self._file is None:
+            return
+        with contextlib.suppress(OSError, ValueError):
+            record_last_folder(kind, os.path.abspath(os.fspath(saved_file)), self._file)

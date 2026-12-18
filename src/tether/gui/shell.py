@@ -1122,6 +1122,13 @@ class TetherShell:
         self._trace_dock = TraceDock()
         # The path of the project load_project opened, or None (no project open).
         self._project_path: Path | None = None
+        # Where each save dialog starts: the open project's folder, else the last folder of
+        # that kind of file, else the work folder of Preferences (#1945).
+        self._folders = preferences.DialogFolders(
+            self._preferences_file,
+            project=lambda: self._project_path,
+            documents=_documents_folder,
+        )
         # The readiness of each stage of the open project (#896), read on each open.
         self._readiness: Any | None = None
         # The controls that declare a stage as their requirement (#898), in the order made.
@@ -2522,6 +2529,7 @@ class TetherShell:
             window=self._window,
             jobs=self._jobs,
             section=PREPARE_SECTION,
+            folders=self._folders,
         )
         return self._extraction.widget
 
@@ -2613,6 +2621,7 @@ class TetherShell:
             open_project=self.load_project,
             window=self._window,
             warning=lambda message: self._status(message, Level.WARNING),
+            folders=self._folders,
         )
         self._calibration_menu = menu
         self._act_make_map = menu.addAction("&Make channel map…")
@@ -7715,11 +7724,12 @@ class TetherShell:
             self._status("Hand-off: load a project with extracted molecules first")
             return
         out_path, _ = QtWidgets.QFileDialog.getSaveFileName(
-            self._window, "Hand to tMAVEN (SMD)", "", _SMD_FILTER
+            self._window, "Hand to tMAVEN (SMD)", self._folders.suggest("handoff"), _SMD_FILTER
         )
         if not out_path:
             self._status("Hand-off cancelled")
             return
+        self._folders.remember("handoff", out_path)
         smd_path = _with_smd_suffix(out_path)
         if smd_path != out_path and Path(smd_path).exists():
             buttons = QtWidgets.QMessageBox.StandardButton
@@ -7865,16 +7875,20 @@ class TetherShell:
         else:
             self._status(export_message(outcome.value))
 
-    def _save_recipe_dialog(self) -> None:  # pragma: no cover - interactive file dialog
+    def _save_recipe_dialog(self) -> None:
         """Menu entry: choose where the recipe goes, then [`save_recipe`][]."""
         from pyqtgraph.Qt import QtWidgets
 
         out_path, _ = QtWidgets.QFileDialog.getSaveFileName(
-            self._window, "Save as recipe", "", "Tether recipe (*.json)"
+            self._window,
+            "Save as recipe",
+            self._folders.suggest("recipe"),
+            "Tether recipe (*.json)",
         )
         if not out_path:
             self._status("Save as recipe cancelled")
             return
+        self._folders.remember("recipe", out_path)
         add_suffix = not out_path.lower().endswith(".json")
         recipe_path = Path(out_path + ".json" if add_suffix else out_path)
         if add_suffix and recipe_path.exists():
@@ -11083,6 +11097,18 @@ def make_store_overlap(
     ``/patches`` still yields the NN readouts, with a ``None`` patch (§7.4).
     """
     return overlap_lookup(getattr(project, "path", project), aperture_radius=aperture_radius)
+
+
+def _documents_folder() -> Path:
+    """Qt's documents folder, which knows a moved or localized one; else the stdlib guess."""
+    from pyqtgraph.Qt import QtCore
+
+    location = QtCore.QStandardPaths.writableLocation(
+        QtCore.QStandardPaths.StandardLocation.DocumentsLocation
+    )
+    return (
+        Path(location) if location and Path(location).is_dir() else preferences.documents_folder()
+    )
 
 
 def _with_smd_suffix(path: str) -> str:

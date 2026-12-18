@@ -1949,3 +1949,48 @@ def test_a_failed_feature_computation_keeps_the_project_and_says_so(
         "computes them"
     )
     assert not page._open_button.isHidden()
+
+
+@pytest.mark.gui
+@needs_qt
+def test_extract_asks_in_the_remembered_folder_not_the_movies(qtbot, tmp_path, monkeypatch) -> None:
+    """**Extract…** names the project after the movie, in the folder of ``folders`` (#1945)."""
+    from pyqtgraph.Qt import QtWidgets
+
+    from tether.gui.preferences import DialogFolders
+
+    raw = tmp_path / "raw"
+    raw.mkdir()
+    work, results = tmp_path / "work", tmp_path / "results"
+    work.mkdir()
+    results.mkdir()
+    prefs = tmp_path / "cfg" / "preferences.json"
+    folders = DialogFolders(prefs, documents=lambda: work)
+    section = ex.ExtractionSection(status=lambda _m: None, folders=folders)
+    qtbot.addWidget(section.widget)
+    asked: list[str] = []
+    answer = {"path": str(results / "chosen")}
+
+    def save(_parent, _title, start, _filter):
+        asked.append(start)
+        return answer["path"], ""
+
+    monkeypatch.setattr(QtWidgets.QFileDialog, "getSaveFileName", staticmethod(save))
+    extracted: list[str] = []
+    monkeypatch.setattr(section, "extract", extracted.append)
+    button = next(
+        b for b in section.widget.findChildren(QtWidgets.QPushButton) if b.text() == "&Extract…"
+    )
+    section.set_movie(raw / "movie.tif")
+    try:
+        button.click()
+        # Nothing remembered yet: the work folder, with the movie's name, never its folder.
+        assert asked == [str(work / "movie.tether")]
+        assert extracted == [str(results / "chosen.tether")]
+        button.click()  # the next one starts where the last project was saved
+        assert asked[-1] == str(results / "movie.tether")
+        answer["path"] = ""  # a cancelled dialog remembers nothing
+        button.click()
+        assert len(extracted) == 2
+    finally:
+        section.close()
