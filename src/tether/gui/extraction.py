@@ -29,7 +29,9 @@ Deep-LASI ``.tmap``), sets the extraction options, and then:
   same command as ``tether extract`` (ADR-0100). The page then shows the summary and the
   result of the advisory donor-side check (#646, ADR-0070): a warning with the evidence and
   the remedy when the halves look swapped, and a note otherwise. The check never changes the
-  data and never blocks. Publishing into the open project is #352. With **Compute the
+  data and never blocks. When it cannot decide (too few bleach events, no clear majority, or
+  not run), the note adds the next check: what to look at in Curate, with a link to the guide
+  (#1952). Publishing into the open project is #352. With **Compute the
   feature values after the extraction** on (the default), the page then runs the
   ``compute-feature-values`` command on the new project, so the ranker and **Find similar
   traces** can read it at once (#1967). The **New project** group asks once for the two
@@ -48,7 +50,9 @@ Deep-LASI ``.tmap``), sets the extraction options, and then:
   meanwhile waits for it.
   The **Preview result** panel then gives the spots of each channel, the control-point pairs
   and the molecule count of both colocalization rules, the rule in use named, each with one
-  line of explanation ([`preview_result_lines`][]). An over-gate registration adds what the
+  line of explanation ([`preview_result_lines`][]), then the mean intensity of each half of
+  the previewed frames ([`half_lines`][]), with one line that says these describe the halves
+  and are no verdict on which half is the donor (#1952). An over-gate registration adds what the
   number means and the two choices, and decides nothing ([`over_gate_text`][]). A click on
   the movie gives the position and the intensity of the nearest detected spot.
 
@@ -95,6 +99,11 @@ if TYPE_CHECKING:
 
 __all__ = [
     "COLOUR_WORDS",
+    "DONOR_SIDE_GUIDE",
+    "HALF_TEXTS",
+    "HALVES_NOTE",
+    "INCONCLUSIVE_VERDICTS",
+    "NEXT_CHECK_TEXT",
     "NOT_RUN_YET",
     "OVER_GATE_TEXTS",
     "REGISTRATION_SOURCES",
@@ -102,12 +111,15 @@ __all__ = [
     "RULE_TEXTS",
     "VIEW_NAMES",
     "ExtractionSection",
+    "half_lines",
+    "half_means",
     "movie_filter",
     "movie_summary",
     "over_gate_text",
     "preview_overlays",
     "preview_result_lines",
     "view_label",
+    "with_next_check",
 ]
 
 #: The registration sources the page offers: a native fit, a map file, a ``.tmap``.
@@ -201,6 +213,32 @@ OVER_GATE_TEXTS = (
     "later in Tether removes a tagged molecule.",
 )
 
+# The two halves of the previewed frames (#1952). The extraction guide quotes each text.
+#: The explanation of the mean intensity of each half, by the half it explains.
+HALF_TEXTS = {
+    "donor": "The mean intensity of the previewed frames in the half set as donor.",
+    "acceptor": "The mean intensity of the previewed frames in the half set as acceptor.",
+}
+#: The line under the two means: they describe the halves and are never a verdict.
+HALVES_NOTE = "These numbers describe the two halves. They do not say which half is the donor."
+
+# The next check when the donor-side check cannot decide (#1952). No new verdict: the text
+# names what to look at, as the extraction guide's "check a trace yourself" does.
+#: The verdicts of the donor-side check that decide nothing, as the core names them.
+INCONCLUSIVE_VERDICTS = ("insufficient", "mixed", "not-run")
+#: What to look at in Curate when the donor-side check cannot decide.
+#: Only a whole bleach sequence settles it: a FRET change can also move the two traces
+#: apart, but it is not followed by both traces at background (side_check's rule).
+NEXT_CHECK_TEXT = (
+    "Next check: open the new project in Curate. Look at a few molecules whose two traces "
+    "both end at background. See which channel falls first. When the acceptor bleaches "
+    "first, the acceptor trace falls and stays at background, and the donor trace rises "
+    "before it falls too. When the donor bleaches first, both traces fall together."
+)
+#: The guide, and its section, that the next check links to.
+DONOR_SIDE_GUIDE = "docs/how-to/extract-traces.md"
+_NEXT_CHECK_SECTION = "#when-the-donor-side-check-cannot-decide"
+
 # The stage outcomes the panel reads, as the stage table shows them; the page reaches the
 # core only through tether.services (ADR-0100), and a test keeps these equal to the core's.
 _FAILED, _SKIPPED, _OVER_GATE = "failed", "skipped", "over-gate"
@@ -234,6 +272,52 @@ def preview_result_lines(preview: ExtractionPreview) -> list[tuple[str, str, str
             text = f"{RULE_TEXTS[rule]} {RESULT_TEXTS[explain]}"
             lines.append((f"Molecules, {rule} ({use})", str(counts[rule]), text))
     return lines
+
+
+def half_means(preview: ExtractionPreview) -> tuple[float, float] | None:
+    """Return the mean intensity of the donor and the acceptor half of the previewed frames.
+
+    The halves are the ``split`` stage's two stacks, as the layout of the preview sets them
+    (#1952). ``None`` when that stage did not split the movie. The page computes this on the
+    background worker, since it reads every previewed frame.
+    """
+    import numpy as np
+
+    split = preview.stage("split")
+    if split is None or split.outcome == _FAILED:
+        return None
+    stacks = [split.outputs.get(f"{side}_stack") for side in ("donor", "acceptor")]
+    if any(stack is None for stack in stacks):
+        return None
+    donor, acceptor = (float(np.mean(stack, dtype=np.float64)) for stack in stacks)
+    return donor, acceptor
+
+
+def half_lines(means: tuple[float, float] | None) -> list[tuple[str, str, str]]:
+    """Return the ``(label, mean, explanation)`` lines of the two halves, or none (#1952)."""
+    if means is None:
+        return []
+    return [
+        (f"{side.capitalize()} half, mean intensity", f"{mean:.4g}", HALF_TEXTS[side])
+        for side, mean in zip(("donor", "acceptor"), means, strict=True)
+    ]
+
+
+def with_next_check(text: str) -> str:
+    """Return the donor-side ``text`` and the next check after it, as rich text (#1952).
+
+    ``text`` is escaped, so a file name in it shows as typed. The next check names what to
+    look at in Curate and links to the guide's section on it.
+    """
+    import html
+
+    from tether.gui import about
+
+    url = f"{about.docs_page_url(DONOR_SIDE_GUIDE)}{_NEXT_CHECK_SECTION}"
+    return (
+        f"{html.escape(text)}<br>{html.escape(NEXT_CHECK_TEXT)} "
+        f'<a href="{url}">Open the guide: when the donor-side check cannot decide</a>'
+    )
 
 
 def over_gate_text(preview: ExtractionPreview) -> str | None:
@@ -337,6 +421,8 @@ class ExtractionSection:
     # The movie that **Use in extraction** gave with a frame time typed for it, and that
     # frame time (#1944); ``None`` when no frame time came with the movie.
     _given_frame_time: tuple[str, float] | None = None
+    # The mean intensity of the two halves of the preview on show (#1952), or ``None``.
+    _half_means: tuple[float, float] | None = None
 
     def __init__(
         self,
@@ -753,6 +839,11 @@ class ExtractionSection:
         return list(self._result_lines)
 
     @property
+    def half_lines(self) -> list[tuple[str, str, str]]:
+        """The ``(label, mean, explanation)`` lines of the two halves of the preview (#1952)."""
+        return [] if self._preview is None else half_lines(self._half_means)
+
+    @property
     def over_gate_label(self) -> Any:
         """The text of an over-gate registration: what it means and the two choices (#1948)."""
         return self._over_gate_label
@@ -1030,7 +1121,7 @@ class ExtractionSection:
             self._error_label.setText(f"Preview failed: {outcome.error}")
             self._status(f"Preview failed: {outcome.error}")
             return
-        reader, preview = outcome.value
+        reader, preview, self._half_means = outcome.value
         self._preview = preview
         self._show_stages(preview)
         self._show_result(preview)
@@ -1061,7 +1152,16 @@ class ExtractionSection:
             field = QtWidgets.QLabel(f"{count}. {explanation}")
             field.setWordWrap(True)
             form.addRow(f"{label}:", field)
-        self._result_box.setHidden(not lines)
+        halves = [] if preview is None else half_lines(self._half_means)
+        for label, mean, explanation in halves:
+            field = QtWidgets.QLabel(f"{mean}. {explanation}")
+            field.setWordWrap(True)
+            form.addRow(f"{label}:", field)
+        if halves:
+            note = QtWidgets.QLabel(HALVES_NOTE)
+            note.setWordWrap(True)
+            form.addRow(note)
+        self._result_box.setHidden(not lines and not halves)
         over_gate = None if preview is None else over_gate_text(preview)
         self._over_gate_label.setText(over_gate or "")
         self._over_gate_box.setHidden(over_gate is None)
@@ -1287,7 +1387,7 @@ class ExtractionSection:
         else:
             level, sentence = note
             prefix = "Warning: " if level == "warning" else "Donor side: "
-            self._donor_side_label.setText(f"{prefix}{sentence}.")
+            self._show_donor_side(f"{prefix}{sentence}.", summary)
         self._open_button.setHidden(self._open_project is None)
         self._status(text)
         self._after_extract(result)
@@ -1339,6 +1439,23 @@ class ExtractionSection:
         self._result_label.setText(line)
         self._open_button.setHidden(self._open_project is None or self._result is None)
         self._status(line)
+
+    def _show_donor_side(self, text: str, summary: ExtractionSummary) -> None:
+        """Show the donor-side ``text``; a check that decides nothing adds the next check.
+
+        A conclusive verdict shows ``text`` as before, as plain text (#1952).
+        """
+        from pyqtgraph.Qt import QtCore
+
+        label = self._donor_side_label
+        check = summary.donor_side_check
+        if check is None or check.verdict not in INCONCLUSIVE_VERDICTS:
+            label.setTextFormat(QtCore.Qt.TextFormat.PlainText)
+            label.setText(text)
+            return
+        label.setTextFormat(QtCore.Qt.TextFormat.RichText)
+        label.setOpenExternalLinks(True)
+        label.setText(with_next_check(text))
 
     def open_result(self) -> object:
         """Open the project of the last extraction in the shell; return what the shell returns."""
@@ -1464,7 +1581,8 @@ def _preview_task(
         if cancel is not None and cancel.cancelled:
             reader.close()
             raise TaskCancelled
-        return reader, preview
+        # The two means read every previewed frame, so they are taken here (#1952).
+        return reader, preview, half_means(preview)
 
     return work
 

@@ -22,7 +22,10 @@ user:
   selected movie and names the count and each movie that refused it (#1942). A movie with
   no layout of its own shows the layout last applied, marked as not applied yet. The frame
   view fits the frame when a movie is shown, sets its contrast from the frame, and has a
-  black and a white level to change the contrast and a slider to show any frame (#1944);
+  black and a white level to change the contrast and a slider to show any frame (#1944).
+  The **Halves** row gives the mean intensity of each half of the frame on show, as the
+  layout sets them now, as plain numbers that describe the frame and are no verdict on which
+  half is the donor (#1952);
 * **saves a recipe** (#899) with one ``extract`` step for each applied movie, or **uses a
   movie in the extraction page** beside it, which receives the movie, its layout and a frame
   time typed for it. These two buttons stay in view below the page while it scrolls;
@@ -54,7 +57,16 @@ if TYPE_CHECKING:
     from tether.gui.tasks import TaskOutcome
     from tether.project.core import Project
 
-__all__ = ["IMPORT_GUIDE", "ImportEntry", "ImportPage", "Refusal", "refusal_text"]
+__all__ = [
+    "HALVES_NOTE",
+    "IMPORT_GUIDE",
+    "ImportEntry",
+    "ImportPage",
+    "Refusal",
+    "half_means",
+    "halves_text",
+    "refusal_text",
+]
 
 #: The interval of the main-thread poll of a running read or link, in ms.
 _POLL_MS = 50
@@ -89,6 +101,9 @@ _CONTRAST_PERCENTILES = (0.5, 99.5)
 
 #: The most decimals a contrast field shows, for the narrowest range of values.
 _MAX_LEVEL_DECIMALS = 10
+
+#: The line under the mean intensity of the two halves (#1952): a description, never a verdict.
+HALVES_NOTE = "These numbers describe the frame. They do not say which half is the donor."
 
 _HIDDEN_LAYOUT = (
     "the movie pair shown hides the layout boxes. Select this movie on its own to see and "
@@ -196,6 +211,29 @@ def _parse_rect(text: str, name: str) -> tuple[int, int, int, int]:
     return values  # type: ignore[return-value]
 
 
+def half_means(view: mi.FrameView) -> tuple[float, float]:
+    """Return the mean intensity of the donor and the acceptor rectangle of ``view`` (#1952).
+
+    Each rectangle is ``(y1, x1, y2, x2)``, 1-based and inclusive, in ``view.frame``: the
+    two halves as the layout sets them now, on the frame shown.
+    """
+    import numpy as np
+
+    means = []
+    for y1, x1, y2, x2 in (view.donor_rect, view.acceptor_rect):
+        means.append(float(np.mean(view.frame[y1 - 1 : y2, x1 - 1 : x2], dtype=np.float64)))
+    return means[0], means[1]
+
+
+def halves_text(means: tuple[float, float]) -> str:
+    """Return the **Halves** line of the layout: the two means, then [`HALVES_NOTE`][] (#1952)."""
+    donor, acceptor = means
+    return (
+        f"Mean intensity on this frame: {donor:.4g} in the half set as donor, {acceptor:.4g} "
+        f"in the half set as acceptor. {HALVES_NOTE}"
+    )
+
+
 class ImportPage:
     """The Import dock of the Prepare section.
 
@@ -243,6 +281,8 @@ class ImportPage:
         # The layout and frame steps last applied in this session: the start of a movie
         # that has none of its own (#1942).
         self._last_applied: tuple[mi.LayoutChoice, str] | None = None
+        # The mean intensity of the two halves of the frame on show (#1952).
+        self._halves: tuple[float, float] | None = None
         self._loading = False
         # The frame time typed for each movie file whose file records none (#1944).
         self._typed: dict[Path, float] = {}
@@ -337,6 +377,12 @@ class ImportPage:
         self._steps_field.setAccessibleName("Frame steps")
         self._steps_field.setPlaceholderText("none, or for example: rotate 90, flip h")
         form.addRow("Frame steps", self._steps_field)
+        # The mean intensity of each half of the frame on show, as set now (#1952).
+        self._halves_label = QtWidgets.QLabel()
+        self._halves_label.setWordWrap(True)
+        self._halves_label.setTextFormat(QtCore.Qt.TextFormat.PlainText)
+        self._halves_label.setAccessibleName("Halves")
+        form.addRow("Halves", self._halves_label)
         buttons = QtWidgets.QHBoxLayout()
         self._swap_button = QtWidgets.QPushButton("&Swap donor and acceptor")
         self._swap_button.clicked.connect(self.swap_roles)
@@ -488,6 +534,20 @@ class ImportPage:
     def view(self) -> mi.FrameView | None:
         """What the frame view shows now: the stepped frame and the two rectangles."""
         return self._view
+
+    @property
+    def halves(self) -> tuple[float, float] | None:
+        """The mean intensity of the donor and the acceptor half on show, as set (#1952).
+
+        ``None`` with no frame view, and for a movie pair, whose two files are each one
+        whole channel.
+        """
+        return self._halves
+
+    @property
+    def halves_label(self) -> Any:
+        """The **Halves** row of the layout: the two means and that they are no verdict."""
+        return self._halves_label
 
     @property
     def message(self) -> str:
@@ -825,6 +885,7 @@ class ImportPage:
         form.setRowVisible(self._donor_combo, not pair and not rects)
         form.setRowVisible(self._donor_rect, not pair and rects)
         form.setRowVisible(self._acceptor_rect, not pair and rects)
+        form.setRowVisible(self._halves_label, not pair)
 
     def _kind_changed(self, *_args: object) -> None:
         if self._loading:
@@ -839,6 +900,7 @@ class ImportPage:
             return
         entry = self._current()
         self._view = None
+        self._show_halves(None)
         if entry is None:
             self._draw(None)
             self._view_note.setText("Add a movie to see its first frame.")
@@ -851,6 +913,7 @@ class ImportPage:
             self._view_note.setText(f"Cannot show this layout: {exc}")
             return
         self._draw(self._view)
+        self._show_halves(None if entry.is_pair else self._view)
         pending = (layout, steps) != (entry.layout, entry.frame_steps) or not entry.applied
         state = "Preview, not applied yet." if pending else "Applied."
         what = (
@@ -860,6 +923,11 @@ class ImportPage:
         )
         warning = f" Warning: {self._view.warning}" if self._view.warning else ""
         self._view_note.setText(f"{state} {what}{warning}")
+
+    def _show_halves(self, view: mi.FrameView | None) -> None:
+        """Show the mean intensity of each half of ``view``; clear for ``None`` (#1952)."""
+        self._halves = None if view is None else half_means(view)
+        self._halves_label.setText("" if self._halves is None else halves_text(self._halves))
 
     def _draw(self, view: mi.FrameView | None) -> None:
         from pyqtgraph.Qt import QtCore

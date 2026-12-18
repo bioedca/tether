@@ -332,7 +332,21 @@ def test_sidecar_decides_inside_parity_and_a_failed_decision_runs_the_live_suite
     assert parity["outputs"]["reused"] == "${{ steps.decide.outputs.verdict }}"
     marker = jobs["reused"]
     assert (marker["name"], marker["needs"]) == ("reused result", "parity")
-    assert marker["if"] == "${{ needs.parity.outputs.reused == 'reuse' }}"
+    assert marker["if"] == "${{ !cancelled() && needs.parity.outputs.reused == 'reuse' }}"
+
+
+def test_the_sidecar_marker_runs_although_classify_dispatch_skipped() -> None:
+    """A skipped job before ``parity`` makes the implicit ``success()`` false (#2085).
+
+    ``classify-dispatch`` skips on every event but ``workflow_dispatch``, so on a push to ``main``
+    a marker ``if`` without a status function skips whatever the decision says, and the release
+    guard never sees that parity rested on a candidate.
+    """
+    jobs = _load("sidecar.yml")["jobs"]
+    assert jobs["classify-dispatch"]["if"] == "${{ github.event_name == 'workflow_dispatch' }}"
+    assert jobs["parity"]["needs"] == "classify-dispatch"
+    condition = jobs["reused"]["if"]
+    assert condition.startswith("${{ !cancelled() && "), condition
 
 
 def test_a_reused_test_leg_takes_no_macos_or_windows_runner() -> None:
