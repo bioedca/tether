@@ -1020,3 +1020,45 @@ def test_auto_contrast_gives_the_fields_the_decimals_of_the_frame_on_show(
     low, high = page.levels
     assert 0.0 < low < high < 0.01
     assert (black.value(), white.value()) == pytest.approx((low, high), abs=(high - low) * 1e-3)
+
+
+# --- the two halves of the frame on show (#1952) ----------------------------------------
+
+
+def _halves_movie(path, left: int = 300, right: int = 100):
+    """Known halves: ``left`` on the left half and ``right`` on the right, 60 more on frame 4."""
+    data = np.empty((_FRAMES, _H, _W), dtype="uint16")
+    data[:, :, : _W // 2] = left
+    data[:, :, _W // 2 :] = right
+    data[3, :, : _W // 2] += 60
+    tifffile.imwrite(path, data, photometric="minisblack")
+    return path
+
+
+@needs_qt
+def test_the_layout_shows_the_mean_of_each_half_as_set_and_no_verdict(page, qtbot, tmp_path):
+    from tether.gui.import_page import HALVES_NOTE, halves_text
+
+    _add(page, qtbot, _halves_movie(tmp_path / "a.tif"))
+    assert page.halves == (300.0, 100.0)  # the donor is the left half by default
+    assert page.halves_label.text() == halves_text((300.0, 100.0))
+    assert page.halves_label.text().endswith(HALVES_NOTE)
+    assert "300" in page.halves_label.text() and "100" in page.halves_label.text()
+    assert page._layout_form.isRowVisible(page.halves_label)
+    page.set_frame(3)  # another frame on show
+    assert page.halves == (360.0, 100.0)
+    assert page.swap_roles()  # the halves as set, not by position
+    assert page.halves == (100.0, 360.0)
+    page.set_layout(mi.LayoutChoice(kind="top-bottom", donor="top"))
+    assert page.halves == (230.0, 230.0)
+    assert page.entries[0].applied is False  # a description changes no layout
+
+
+@needs_qt
+def test_a_movie_pair_has_no_halves_row(page, qtbot, tmp_path) -> None:
+    _add(page, qtbot, _halves_movie(tmp_path / "d.tif"), _halves_movie(tmp_path / "a.tif"))
+    page.movie_list.selectAll()
+    assert page.pair_selected()
+    assert page.entries[0].is_pair
+    assert page.halves is None and page.halves_label.text() == ""
+    assert not page._layout_form.isRowVisible(page.halves_label)

@@ -273,6 +273,11 @@ has one line on what it means:
       where the map puts it.`
     - `donor-anchored`: `Every donor spot whose window fits in both halves is a molecule,
       with an acceptor spot found or not.`
+- **Donor half, mean intensity**: `The mean intensity of the previewed frames in the half set
+  as donor.`
+- **Acceptor half, mean intensity**: `The mean intensity of the previewed frames in the half
+  set as acceptor.` A line under the two means says: `These numbers describe the two halves.
+  They do not say which half is the donor.`
 
 When the residual of the fit is over `rms_gate`, the `register` stage is `over-gate`. A note
 under the panel then gives the residual and the gate. It says what that means:
@@ -298,6 +303,52 @@ also gives the value of its pixel in the frame on show. A click farther than `di
 from every spot says so, with the radius of the form:
 
 `No detected spot within 3 px of the click.`
+
+### Help to choose the donor half
+
+Tether does not choose the donor half for you. Two places give numbers that describe each
+half, and nothing more:
+
+- In the **Import** dock, look at the **Halves** row of **Channels**. It gives the mean
+  intensity of each half of the frame on show. The halves are the ones the layout sets now.
+  The row changes when you change the layout, swap the roles, or show another frame. It ends
+  with `These numbers describe the frame. They do not say which half is the donor.` A movie
+  pair has no **Halves** row, because each file is one whole channel.
+- After a preview, look at the **Preview result** panel. It gives the spots and the mean
+  intensity of each half of the previewed frames
+  ([Read the preview result](#read-the-preview-result)).
+
+Use these numbers with what you know of the setup ([Before you start](#before-you-start)).
+
+### When the donor-side check cannot decide
+
+After **Extract…**, the donor-side check can end without a decision:
+
+- `not enough bleach events to check the donor side`.
+- A result that is not a clear majority either way.
+- A check that did not run.
+
+The note on the page then adds the next check, with a link to this section:
+
+`Next check: open the new project in Curate. Look at a few molecules whose two traces both
+end at background. See which channel falls first. When the acceptor bleaches first, the
+acceptor trace falls and stays at background, and the donor trace rises before it falls too.
+When the donor bleaches first, both traces fall together.`
+
+1. Click **Open the new project**, and go to **Curate**.
+2. Find a molecule whose two traces both end at background. One trace falls first, and the
+   other trace falls later.
+3. Look at the first step. One trace falls to background and stays there. The other trace
+   rises at the same frame, and falls to background later. Then the trace that fell first is
+   the acceptor. If that trace is the one marked donor, the halves are swapped. Extract again
+   with the other half as the donor.
+4. Some molecules cannot tell the halves apart. Look at another one when:
+    - Both traces fall together. The donor bleached first.
+    - A trace falls but does not stay at background. That can be a change of FRET state.
+    - The other trace never reaches background. That can be a change of FRET state too.
+
+This is the trace check of [step 5](#5-check-that-it-worked). A conclusive result does not add
+the next check.
 
 ### Check the apertures before the run
 

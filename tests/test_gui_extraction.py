@@ -1728,6 +1728,157 @@ def test_no_page_a_test_let_go_is_freed_on_a_worker_thread() -> None:
     assert result.stdout.strip() == "worker freed [0]", result.stderr[-2000:]
 
 
+# --- the two halves and the next check (#1952) ------------------------------------------
+
+_LEFT_OFFSET, _RIGHT_OFFSET = 220, 20  # added to the donor (left) and acceptor (right) half
+
+
+def _halves_array() -> np.ndarray:
+    """The spot movie with a known offset added to each 48-px half."""
+    movie = _movie_array().astype(np.float64)
+    movie[:, :, :48] += _LEFT_OFFSET
+    movie[:, :, 48:] += _RIGHT_OFFSET
+    return np.ascontiguousarray(movie, dtype=">u2")
+
+
+def test_the_half_means_are_the_means_of_the_two_split_stacks() -> None:
+    movie = _halves_array()
+    means = ex.half_means(preview_extraction(movie))
+    assert means == pytest.approx((movie[:, :, :48].mean(), movie[:, :, 48:].mean()))
+    swapped = ex.half_means(preview_extraction(movie, options=ExtractOptions(donor_side="right")))
+    assert swapped == pytest.approx(means[::-1])  # the halves as set, not by position
+
+
+def test_no_split_is_no_half_lines() -> None:
+    from tether.project.preview import ExtractionPreview, StageResult
+
+    failed = ExtractionPreview((StageResult("split", "failed", message="no"),))
+    assert ex.half_means(failed) is None
+    assert ex.half_lines(None) == []
+    assert ex.half_lines((812.44, 0.004567)) == [
+        ("Donor half, mean intensity", "812.4", ex.HALF_TEXTS["donor"]),
+        ("Acceptor half, mean intensity", "0.004567", ex.HALF_TEXTS["acceptor"]),
+    ]
+
+
+def _known_halves_movie(path):
+    tifffile.imwrite(path, _halves_array(), photometric="minisblack", byteorder=">")
+    return path
+
+
+def _result_panel_texts(page) -> list[str]:
+    from pyqtgraph.Qt import QtWidgets
+
+    return [label.text() for label in page.result_box.findChildren(QtWidgets.QLabel)]
+
+
+@pytest.mark.gui
+@needs_qt
+def test_a_preview_gives_the_mean_and_the_spots_of_each_half_as_a_description(
+    page, qtbot, tmp_path
+) -> None:
+    movie = _halves_array()
+    page.set_movie(_known_halves_movie(tmp_path / "movie.tif"))
+    assert page.half_lines == []  # nothing before a preview
+    assert page.preview() is True
+    _wait(qtbot, page)
+    donor, acceptor = movie[:, :, :48].mean(), movie[:, :, 48:].mean()
+    assert page.half_lines == [
+        ("Donor half, mean intensity", f"{donor:.4g}", ex.HALF_TEXTS["donor"]),
+        ("Acceptor half, mean intensity", f"{acceptor:.4g}", ex.HALF_TEXTS["acceptor"]),
+    ]
+    # The spots of each half stay in the same panel, as #1948 counts them.
+    assert [line[:2] for line in page.result_lines[:2]] == [
+        ("Donor spots", "3"),
+        ("Acceptor spots", "3"),
+    ]
+    texts = _result_panel_texts(page)
+    assert f"{donor:.4g}. {ex.HALF_TEXTS['donor']}" in texts
+    assert ex.HALVES_NOTE in texts
+    page._clear_preview()
+    assert page.half_lines == [] and ex.HALVES_NOTE not in _result_panel_texts(page)
+
+
+def test_the_inconclusive_verdicts_are_the_cores() -> None:
+    from tether.imaging import side_check
+
+    assert set(ex.INCONCLUSIVE_VERDICTS) == {
+        side_check.VERDICT_INSUFFICIENT,
+        side_check.VERDICT_MIXED,
+        side_check.VERDICT_NOT_RUN,
+    }
+    conclusive = {side_check.VERDICT_CONSISTENT, side_check.VERDICT_SWAPPED}
+    assert conclusive.isdisjoint(ex.INCONCLUSIVE_VERDICTS)
+
+
+def test_the_next_check_escapes_the_note_and_links_to_the_guide() -> None:
+    from tether.gui import about
+
+    text = ex.with_next_check("Donor side: map a<b&c.npz.")
+    assert text.startswith("Donor side: map a&lt;b&amp;c.npz.<br>")
+    assert ex.NEXT_CHECK_TEXT in text
+    url = about.docs_page_url(ex.DONOR_SIDE_GUIDE)
+    assert f'href="{url}#when-the-donor-side-check-cannot-decide"' in text
+
+
+@pytest.mark.gui
+@needs_qt
+@pytest.mark.parametrize("verdict", ["insufficient", "mixed", "not-run", "consistent", "swapped"])
+def test_only_an_inconclusive_check_adds_the_next_check(
+    page, qtbot, tmp_path, monkeypatch, verdict
+) -> None:
+    from pyqtgraph.Qt import QtCore
+
+    import tether.services as services
+    from tether.services import ExtractResult
+
+    summary = _summary(verdict, output_path=tmp_path / "x.tether")
+    monkeypatch.setattr(services, "run", lambda request: ExtractResult(summary=summary))
+    page.set_movie(tmp_path / "movie.tif")
+    assert page.extract(tmp_path / "x.tether") is True
+    _wait(qtbot, page)
+    level, sentence = sp.donor_side_note(summary, donor_side="left")
+    note = f"{'Warning: ' if level == 'warning' else 'Donor side: '}{sentence}."
+    label = page.donor_side_label
+    if verdict in ex.INCONCLUSIVE_VERDICTS:
+        assert label.text() == ex.with_next_check(note)
+        assert label.textFormat() == QtCore.Qt.TextFormat.RichText
+        assert label.openExternalLinks()
+    else:  # a conclusive check is unchanged
+        assert label.text() == note
+        assert ex.NEXT_CHECK_TEXT not in label.text()
+        assert label.textFormat() == QtCore.Qt.TextFormat.PlainText
+
+
+def test_no_text_of_the_halves_or_the_next_check_names_a_half_as_the_donor() -> None:
+    from tether.gui import import_page
+
+    texts = [
+        *ex.HALF_TEXTS.values(),
+        ex.HALVES_NOTE,
+        ex.NEXT_CHECK_TEXT,
+        import_page.HALVES_NOTE,
+        import_page.halves_text((812.4, 405.1)),
+    ]
+    for text in texts:
+        words = set(re.findall(r"[a-z]+", text.lower()))
+        assert words.isdisjoint({"left", "right", "top", "bottom", "brighter", "dimmer"}), text
+
+
+def test_the_extraction_guide_quotes_the_halves_and_the_next_check() -> None:
+    from pathlib import Path
+
+    from tether.gui import import_page
+
+    guide = Path(__file__).resolve().parents[1] / "docs" / "how-to" / "extract-traces.md"
+    text = guide.read_text(encoding="utf-8")
+    page = " ".join(text.split())
+    texts = [*ex.HALF_TEXTS.values(), ex.HALVES_NOTE, ex.NEXT_CHECK_TEXT, import_page.HALVES_NOTE]
+    missing = [quoted for quoted in texts if quoted not in page]
+    assert not missing, missing
+    assert "### When the donor-side check cannot decide" in text  # the link's section
+
+
 # --- the feature values after an extraction (#1967) ------------------------------------------
 
 
