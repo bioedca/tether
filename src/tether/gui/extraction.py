@@ -932,7 +932,7 @@ class ExtractionSection:
         [`option_tooltip`][], on the label and on the input. Over the groups sit **Reset to
         defaults** and, at the Simple level, the line on the options it hides.
         """
-        from pyqtgraph.Qt import QtWidgets
+        from pyqtgraph.Qt import QtCore, QtWidgets
 
         options_box = QtWidgets.QGroupBox("Options")
         options_box.setAccessibleName("Extraction options")
@@ -957,7 +957,10 @@ class ExtractionSection:
             box = QtWidgets.QGroupBox(group)
             box.setAccessibleName(f"{group} options")
             self._group_boxes[group] = box
-            self._group_forms[group] = QtWidgets.QFormLayout(box)
+            form = self._group_forms[group] = QtWidgets.QFormLayout(box)
+            # A long label (Expert adds the code name) puts its input under it, so the
+            # input is never cut off at the side of a narrow column.
+            form.setRowWrapPolicy(QtWidgets.QFormLayout.RowWrapPolicy.WrapLongRows)
             options_layout.addWidget(box)
             if group == _CHANNELS:
                 # Which options the layout leaves out, and why, under the Channels rows.
@@ -989,6 +992,7 @@ class ExtractionSection:
         scroll = QtWidgets.QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setWidget(options_box)
+        scroll.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self._refresh_options()
         return scroll
 
