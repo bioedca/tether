@@ -13,7 +13,9 @@ that log:
 * `JobsPanel` lists each job of the session: what it is, how far it is (`12 of 32`), its
   elapsed time, **Cancel**, its result line, and **Go to result** where the result is a
   section or a file. A job that ends with no line of its own in the status bar gets one line
-  there, so every job's end is said once.
+  there, so every job's end is said once. A section is a section of the project open now, so
+  the **Go to result** of a section of another project is disabled, and its tooltip names that
+  project, until it opens again (#2063).
 
 The panel only reads the log. **Cancel** calls the same cancel as the window's own **Cancel**
 for that task, and nothing here starts, stops or changes a task.
@@ -33,7 +35,14 @@ if TYPE_CHECKING:
     from tether.gui.tasks import Job, JobLog
 
 # The two widget classes are defined on first use by the module __getattr__ below.
-__all__ = ["COLUMNS", "JobsIndicator", "JobsPanel", "elapsed_text", "indicator_text"]  # noqa: F822
+__all__ = [  # noqa: F822
+    "COLUMNS",
+    "JobsIndicator",
+    "JobsPanel",
+    "elapsed_text",
+    "elsewhere_text",
+    "indicator_text",
+]
 
 #: The columns of the panel's table, in order.
 COLUMNS = ("Job", "Progress", "Elapsed", "Result", "", "")
@@ -57,6 +66,18 @@ def elapsed_text(seconds: float) -> str:
     hours, rest = divmod(whole, 3600)
     minutes, secs = divmod(rest, 60)
     return f"{hours}:{minutes:02d}:{secs:02d}" if hours else f"{minutes}:{secs:02d}"
+
+
+def elsewhere_text(project: str) -> str:
+    """Return the tooltip of a **Go to result** whose result is in ``project`` (#2063).
+
+    Examples
+    --------
+    >>> from tether.gui.jobs_panel import elsewhere_text
+    >>> elsewhere_text("a.tether")
+    'The result is in the project a.tether. Open a.tether to go to it.'
+    """
+    return f"The result is in the project {project}. Open {project} to go to it."
 
 
 def indicator_text(log: JobLog) -> tuple[str, str]:
@@ -213,9 +234,12 @@ def _widget_classes() -> dict[str, type]:
             self._update_times()
 
         def go_to_result(self, job: Job) -> bool:
-            """Open the result of ``job``, as its **Go to result** does; return whether it did."""
+            """Open the result of ``job``, as its **Go to result** does; return whether it did.
+
+            A section of a project that is not open now is not opened (#2063).
+            """
             target = job.result_target
-            if target is None:
+            if target is None or job.result_elsewhere(self._log.open_project()) is not None:
                 return False
             if callable(target):
                 target()
@@ -231,6 +255,7 @@ def _widget_classes() -> dict[str, type]:
 
         def _update_times(self) -> None:
             now = self._log.now()
+            open_project = self._log.open_project()
             table = self._table
             for row, job in enumerate(self._shown_jobs):
                 texts = (
@@ -254,6 +279,13 @@ def _widget_classes() -> dict[str, type]:
                     else "Cancel"
                 )
                 go.setVisible(job.result_target is not None)
+                # A section shows the project open now: one of another project waits for it.
+                elsewhere = job.result_elsewhere(open_project)
+                why = "" if elsewhere is None else elsewhere_text(elsewhere)
+                go.setEnabled(elsewhere is None)
+                if go.toolTip() != why:
+                    go.setToolTip(why)
+                    go.setAccessibleDescription(why)
             if self._log.running and self.isVisible():
                 self._tick.start()
             else:

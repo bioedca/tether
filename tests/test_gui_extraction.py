@@ -284,6 +284,210 @@ def test_no_check_is_no_note() -> None:
     assert sp.donor_side_note(_summary(None), donor_side="left") is None
 
 
+# --- the condition name and the frame time of an extraction (#1951) -----------------------
+
+
+def _write_timed_movie(path, seconds: float):
+    """The synthetic movie as an ImageJ TIFF whose file records ``seconds`` per frame."""
+    tifffile.imwrite(
+        path,
+        _movie_array().astype("<u2"),
+        imagej=True,
+        metadata={"axes": "TYX", "finterval": seconds},
+    )
+    return path
+
+
+def _stored(project):
+    """The conditions, the molecules' condition ids and the frame time record of ``project``."""
+    import h5py
+
+    from tether.project.conditions import read_condition_keys, validate_conditions
+    from tether.project.extract import _decode
+    from tether.project.movie_metadata import read_movie_metadata
+
+    with h5py.File(project, "r") as f:
+        ids = {_decode(c) for c in f["molecules/table"]["condition_id"][:]}
+    (record,) = read_movie_metadata(project).values()
+    return read_condition_keys(project), ids, validate_conditions(project), record
+
+
+def test_a_named_condition_has_its_row_and_is_not_dangling(tmp_path) -> None:
+    from tether.services import ExtractRequest
+    from tether.services import run as run_service
+
+    output = tmp_path / "named.tether"
+    request = ExtractRequest(
+        movie=str(_write_movie(tmp_path / "movie.tif")), output=str(output), condition=" WT "
+    )
+    summary = run_service(request).summary
+    keys, ids, report, _record = _stored(output)
+    (condition_id,) = ids
+    # The name, spaces at either end removed, is the condition's construct/variant, and its
+    # row is in the store: the molecules' condition is not dangling (#1951).
+    assert keys[condition_id].construct_variant == "WT"
+    assert report.dangling == {} and report.inconsistent == ()
+    assert (summary.condition_id, summary.condition_name) == (condition_id, "WT")
+
+
+def test_a_named_condition_keeps_the_file_names_as_the_provisional_one(tmp_path) -> None:
+    # PRD §5.1: condition_id_provisional keeps what the file name gave, for provenance;
+    # only the active condition_id takes the name (#1951).
+    import h5py
+
+    from tether.io.filename import parse_filename
+    from tether.project.extract import _decode
+    from tether.services import ExtractRequest
+    from tether.services import run as run_service
+
+    movie = _write_movie(tmp_path / "movie.tif")
+    output = tmp_path / "named.tether"
+    run_service(ExtractRequest(movie=str(movie), output=str(output), condition="WT"))
+    with h5py.File(output, "r") as f:
+        rows = f["molecules/table"][:]
+    active = {_decode(c) for c in rows["condition_id"]}
+    provisional = {_decode(c) for c in rows["condition_id_provisional"]}
+    from_file = parse_filename(movie.name).condition_id
+    assert provisional == {from_file}
+    assert active != provisional
+
+
+def test_without_a_name_the_condition_is_the_file_names(tmp_path) -> None:
+    from tether.io.filename import parse_filename
+    from tether.services import ExtractRequest
+    from tether.services import run as run_service
+
+    output = tmp_path / "plain.tether"
+    movie = _write_movie(tmp_path / "movie.tif")
+    summary = run_service(ExtractRequest(movie=str(movie), output=str(output))).summary
+    keys, ids, report, _record = _stored(output)
+    assert ids == {parse_filename(movie.name).condition_id} == {summary.condition_id}
+    # As before #1951: the annotation step writes the row, so the condition dangles here.
+    assert keys == {} and set(report.dangling) == ids
+    assert summary.condition_name is None
+
+
+def test_a_given_frame_time_is_from_you_and_not_verified(tmp_path) -> None:
+    from tether.services import ExtractRequest
+    from tether.services import run as run_service
+
+    output = tmp_path / "timed.tether"
+    request = ExtractRequest(
+        movie=str(_write_movie(tmp_path / "movie.tif")), output=str(output), frame_time=0.05
+    )
+    summary = run_service(request).summary
+    *_, record = _stored(output)
+    assert (record.frame_time, record.frame_time_origin, record.frame_time_verified) == (
+        0.05,
+        "user",
+        False,
+    )
+    assert (summary.frame_time, summary.frame_time_origin) == (0.05, "user")
+
+
+def test_a_frame_time_the_file_records_keeps_its_origin(tmp_path) -> None:
+    from tether.services import ExtractRequest
+    from tether.services import run as run_service
+
+    output = tmp_path / "file.tether"
+    movie = _write_timed_movie(tmp_path / "movie.tif", 0.1)
+    summary = run_service(ExtractRequest(movie=str(movie), output=str(output))).summary
+    *_, record = _stored(output)
+    assert (record.frame_time, record.frame_time_origin, record.frame_time_verified) == (
+        pytest.approx(0.1),
+        "file",
+        True,
+    )
+    # A frame time given beside one the file records does not replace it.
+    again = tmp_path / "again.tether"
+    request = ExtractRequest(movie=str(movie), output=str(again), frame_time=0.05)
+    summary = run_service(request).summary
+    *_, record = _stored(again)
+    assert (record.frame_time_origin, summary.frame_time_origin) == ("file", "file")
+    assert record.frame_time == pytest.approx(0.1)
+
+
+def test_no_frame_time_is_allowed_and_unknown(tmp_path) -> None:
+    from tether.services import ExtractRequest
+    from tether.services import run as run_service
+
+    output = tmp_path / "untimed.tether"
+    request = ExtractRequest(movie=str(_write_movie(tmp_path / "movie.tif")), output=str(output))
+    summary = run_service(request).summary
+    *_, record = _stored(output)
+    assert (record.frame_time, record.frame_time_origin) == (0.0, "unknown")
+    assert (summary.frame_time, summary.frame_time_origin) == (0.0, "unknown")
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "message"),
+    [
+        ("condition", "   ", "condition must be a name"),
+        ("condition", "W\x00T", "condition must be a name"),
+        ("frame_time", 0.0, "frame_time must be a finite number of seconds above zero"),
+        ("frame_time", -0.1, "frame_time must be a finite number of seconds above zero"),
+        ("frame_time", float("nan"), "frame_time must be a finite number of seconds above zero"),
+    ],
+)
+def test_a_name_or_frame_time_that_cannot_be_recorded_is_refused(
+    tmp_path, field, value, message
+) -> None:
+    from tether.services import CommandFailed, ExtractRequest
+    from tether.services import run as run_service
+
+    output = tmp_path / "refused.tether"
+    request = ExtractRequest(
+        movie=str(_write_movie(tmp_path / "movie.tif")), output=str(output), **{field: value}
+    )
+    with pytest.raises(CommandFailed, match=message):
+        run_service(request)
+    assert not output.exists()
+
+
+def test_the_command_line_gives_the_same_two_values(tmp_path, capsys) -> None:
+    from tether import cli
+
+    movie = _write_movie(tmp_path / "movie.tif")
+    output = tmp_path / "cli.tether"
+    argv = ["extract", str(movie), "-o", str(output), "--condition", "WT", "--frame-time", "0.05"]
+    request = cli._extract_request(cli.build_parser().parse_args(argv))
+    assert (request.condition, request.frame_time) == ("WT", 0.05)
+    assert cli.main(argv) == 0
+    keys, (condition_id,), _report, record = _stored(output)
+    assert keys[condition_id].construct_variant == "WT"
+    assert (record.frame_time, record.frame_time_origin) == (0.05, "user")
+    line = capsys.readouterr().out.splitlines()[1]
+    assert line == (f"  condition WT ({condition_id}); frame time 0.05 s, from you, not verified")
+    # A condition alone: the line says the frame time is not given and what stays unavailable.
+    named = tmp_path / "named.tether"
+    assert cli.main(["extract", str(movie), "-o", str(named), "--condition", "WT"]) == 0
+    line = capsys.readouterr().out.splitlines()[1]
+    assert "; frame time not given: the time axis is in frames" in line
+    # Neither flag: the output is as it was before #1951.
+    plain = tmp_path / "plain.tether"
+    assert cli.main(["extract", str(movie), "-o", str(plain)]) == 0
+    assert not any("frame time" in x for x in capsys.readouterr().out.splitlines())
+
+
+def test_a_recipe_gives_the_same_two_values(tmp_path) -> None:
+    from tether.services import ExtractRequest
+    from tether.services import recipe as rc
+
+    movie = _write_movie(tmp_path / "movie.tif")
+    output = tmp_path / "recipe.tether"
+    step = ExtractRequest(movie=str(movie), output=str(output), condition="WT", frame_time=0.05)
+    recipe = rc.read_recipe(rc.write_recipe(tmp_path / "recipe.json", [step]))
+    (read,) = (s.request for s in recipe.steps)
+    assert (read.condition, read.frame_time) == ("WT", 0.05)
+    assert not rc.run_recipe(recipe).failed
+    keys, (condition_id,), report, record = _stored(output)
+    assert keys[condition_id].construct_variant == "WT" and report.dangling == {}
+    assert (record.frame_time, record.frame_time_origin) == (0.05, "user")
+    # Save as recipe gives them back from the project's job (#1951).
+    (saved,) = rc.recipe_from_project(output)
+    assert (saved.condition, saved.frame_time) == ("WT", 0.05)
+
+
 # --- the page ----------------------------------------------------------------------------
 
 
@@ -350,6 +554,8 @@ def page(qtbot):
     )
     qtbot.addWidget(section.widget)
     section.messages, section.opened, section.panels = messages, opened, panels
+    # Extract… needs a condition name (#1951); the tests of its refusal clear it.
+    section.set_condition("WT")
     yield section
     section.close()
 
@@ -937,6 +1143,157 @@ def _wait_summary(qtbot, section) -> str:
     return section.summary_label.text()
 
 
+# --- the New project group: the condition name and the frame time (#1951) ------------------
+
+
+@pytest.mark.gui
+@needs_qt
+def test_extract_needs_a_condition_name_and_starts_nothing_without_one(page, tmp_path) -> None:
+    page.set_movie(_write_movie(tmp_path / "movie.tif"))
+    page.set_condition("   ")
+    output = tmp_path / "unnamed.tether"
+    assert page.extract(output) is False
+    assert not page.busy and not output.exists()
+    assert page.error_label.text() == "Not extracted: name the condition under New project first"
+
+
+@pytest.mark.gui
+@needs_qt
+def test_the_named_condition_reaches_the_store_and_is_offered_again(page, qtbot, tmp_path) -> None:
+    page.set_movie(_write_movie(tmp_path / "movie.tif"))
+    page.set_condition("Tbox WT")
+    output = tmp_path / "named.tether"
+    assert page.extract(output) is True
+    _wait(qtbot, page)
+    keys, (condition_id,), report, _record = _stored(output)
+    assert keys[condition_id].construct_variant == "Tbox WT"
+    assert report.dangling == {}  # not "dangling", "(no condition row)"
+    assert "Condition Tbox WT; frame time not given" in page.result_label.text()
+    # The name is offered for the next extraction.
+    names = [page.condition_combo.itemText(i) for i in range(page.condition_combo.count())]
+    assert names == ["Tbox WT"]
+
+
+@pytest.mark.gui
+@needs_qt
+def test_a_typed_frame_time_is_stored_from_you_and_said_in_the_result(
+    page, qtbot, tmp_path
+) -> None:
+    page.set_movie(_write_movie(tmp_path / "movie.tif"))
+    _wait_summary(qtbot, page)
+    assert page.frame_time_field.text() == "" and not page.frame_time_field.isReadOnly()
+    assert page.frame_time_origin.text().startswith("Not given: you may leave it empty")
+    page.set_frame_time("0.05")
+    assert page.frame_time_origin.text() == "From you: recorded as not verified."
+    output = tmp_path / "typed.tether"
+    assert page.extract(output) is True
+    _wait(qtbot, page)
+    *_, record = _stored(output)
+    assert (record.frame_time, record.frame_time_origin, record.frame_time_verified) == (
+        0.05,
+        "user",
+        False,
+    )
+    assert "Condition WT; frame time 0.05 s, from you, not verified" in page.result_label.text()
+
+
+@pytest.mark.gui
+@needs_qt
+def test_an_empty_frame_time_is_allowed_and_the_result_says_what_is_missing(
+    page, qtbot, tmp_path
+) -> None:
+    page.set_movie(_write_movie(tmp_path / "movie.tif"))
+    _wait_summary(qtbot, page)
+    output = tmp_path / "untimed.tether"
+    assert page.extract(output) is True
+    _wait(qtbot, page)
+    *_, record = _stored(output)
+    assert record.frame_time_origin == "unknown"
+    assert (
+        "frame time not given: the time axis is in frames and rates in s⁻¹ are not available"
+        in page.result_label.text()
+    )
+
+
+@pytest.mark.gui
+@needs_qt
+def test_a_frame_time_from_the_file_is_shown_with_its_origin_and_kept(
+    page, qtbot, tmp_path
+) -> None:
+    page.set_movie(_write_timed_movie(tmp_path / "movie.tif", 0.1))
+    _wait_summary(qtbot, page)
+    assert page.frame_time_field.text() == "0.1" and page.frame_time_field.isReadOnly()
+    assert page.frame_time_origin.text() == "From the movie's file."
+    page.set_frame_time("0.05")  # a value from the file cannot be typed over
+    assert page.frame_time_field.text() == "0.1"
+    output = tmp_path / "file.tether"
+    assert page.extract(output) is True
+    _wait(qtbot, page)
+    *_, record = _stored(output)
+    assert (record.frame_time_origin, record.frame_time_verified) == ("file", True)
+    assert "frame time 0.1 s, from the file" in page.result_label.text()
+
+
+@pytest.mark.gui
+@needs_qt
+def test_a_frame_time_typed_in_the_import_dock_fills_the_field(page, qtbot, tmp_path) -> None:
+    movie = _write_movie(tmp_path / "movie.tif")
+    page.set_movie(movie, frame_time=0.02)
+    _wait_summary(qtbot, page)
+    assert page.frame_time_field.text() == "0.02"
+    assert page.frame_time_origin.text().startswith("From you, typed in the Import dock")
+    # A frame time the user typed stays when the same movie's summary is read again.
+    page.set_frame_time("0.03")
+    page.refresh_summary()
+    _wait_summary(qtbot, page)
+    assert page.frame_time_field.text() == "0.03"
+
+
+@pytest.mark.gui
+@needs_qt
+def test_a_frame_time_from_the_import_dock_is_stored_with_every_digit(
+    page, qtbot, tmp_path
+) -> None:
+    page.set_movie(_write_movie(tmp_path / "movie.tif"), frame_time=0.0123456789)
+    _wait_summary(qtbot, page)
+    output = tmp_path / "digits.tether"
+    assert page.extract(output) is True
+    _wait(qtbot, page)
+    *_, record = _stored(output)
+    assert (record.frame_time, record.frame_time_origin) == (0.0123456789, "user")
+
+
+@pytest.mark.gui
+@needs_qt
+def test_a_frame_time_typed_for_one_movie_is_not_stored_for_the_next(page, qtbot, tmp_path) -> None:
+    # Movie B is chosen and extracted before its summary is read: the 0.05 s still in the
+    # field was typed for movie A and must not be recorded as B's frame time.
+    page.set_movie(_write_movie(tmp_path / "a.tif"))
+    _wait_summary(qtbot, page)
+    page.set_frame_time("0.05")
+    page.set_movie(_write_movie(tmp_path / "b.tif"))
+    output = tmp_path / "b.tether"
+    assert page.extract(output) is True
+    _wait(qtbot, page)
+    *_, record = _stored(output)
+    assert record.frame_time_origin == "unknown"
+    assert "frame time not given" in page.result_label.text()
+
+
+@pytest.mark.gui
+@needs_qt
+@pytest.mark.parametrize("text", ["abc", "0", "-1", "nan", "inf"])
+def test_a_frame_time_that_is_not_seconds_above_zero_is_refused(page, tmp_path, text) -> None:
+    page.set_movie(_write_movie(tmp_path / "movie.tif"))
+    page.set_frame_time(text)
+    output = tmp_path / "refused.tether"
+    assert page.extract(output) is False
+    assert not output.exists()
+    assert page.error_label.text().startswith(
+        "Not extracted: the frame time must be a number of seconds above zero, or empty"
+    )
+
+
 @pytest.mark.gui
 @needs_qt
 def test_a_chosen_movie_shows_its_summary_under_the_chooser(page, qtbot, tmp_path) -> None:
@@ -1025,6 +1382,7 @@ def _input_writers(section) -> dict[str, list[str]]:
             "movie": section._movie_field.text(),
             "registration": str(section._source_combo.currentData()),
             "registration file": section._source_field.text(),
+            "frame time": section.frame_time_field.text(),
         }
 
     writers: dict[str, list[str]] = {}
@@ -1075,6 +1433,7 @@ def test_the_page_has_one_control_per_setting(page) -> None:
         "movie",
         "registration",
         "registration file",
+        "frame time",
     }
     assert set(writers) == expected
     shared = {key: names for key, names in writers.items() if len(names) != 1}
@@ -1144,6 +1503,7 @@ def test_preview_and_extract_stay_in_view_before_and_after_a_run(
             summary=_summary("swapped", output_path=tmp_path / "x.tether")
         ),
     )
+    page.set_condition("WT")
     assert page.extract(tmp_path / "x.tether") is True
     _wait(qtbot, page)
     assert not page._open_button.isHidden() and page.donor_side_label.text()
@@ -1366,6 +1726,157 @@ def test_no_page_a_test_let_go_is_freed_on_a_worker_thread() -> None:
     # thread, the worker finds nothing left to free.
     assert result.returncode == 0, result.stderr[-2000:]
     assert result.stdout.strip() == "worker freed [0]", result.stderr[-2000:]
+
+
+# --- the two halves and the next check (#1952) ------------------------------------------
+
+_LEFT_OFFSET, _RIGHT_OFFSET = 220, 20  # added to the donor (left) and acceptor (right) half
+
+
+def _halves_array() -> np.ndarray:
+    """The spot movie with a known offset added to each 48-px half."""
+    movie = _movie_array().astype(np.float64)
+    movie[:, :, :48] += _LEFT_OFFSET
+    movie[:, :, 48:] += _RIGHT_OFFSET
+    return np.ascontiguousarray(movie, dtype=">u2")
+
+
+def test_the_half_means_are_the_means_of_the_two_split_stacks() -> None:
+    movie = _halves_array()
+    means = ex.half_means(preview_extraction(movie))
+    assert means == pytest.approx((movie[:, :, :48].mean(), movie[:, :, 48:].mean()))
+    swapped = ex.half_means(preview_extraction(movie, options=ExtractOptions(donor_side="right")))
+    assert swapped == pytest.approx(means[::-1])  # the halves as set, not by position
+
+
+def test_no_split_is_no_half_lines() -> None:
+    from tether.project.preview import ExtractionPreview, StageResult
+
+    failed = ExtractionPreview((StageResult("split", "failed", message="no"),))
+    assert ex.half_means(failed) is None
+    assert ex.half_lines(None) == []
+    assert ex.half_lines((812.44, 0.004567)) == [
+        ("Donor half, mean intensity", "812.4", ex.HALF_TEXTS["donor"]),
+        ("Acceptor half, mean intensity", "0.004567", ex.HALF_TEXTS["acceptor"]),
+    ]
+
+
+def _known_halves_movie(path):
+    tifffile.imwrite(path, _halves_array(), photometric="minisblack", byteorder=">")
+    return path
+
+
+def _result_panel_texts(page) -> list[str]:
+    from pyqtgraph.Qt import QtWidgets
+
+    return [label.text() for label in page.result_box.findChildren(QtWidgets.QLabel)]
+
+
+@pytest.mark.gui
+@needs_qt
+def test_a_preview_gives_the_mean_and_the_spots_of_each_half_as_a_description(
+    page, qtbot, tmp_path
+) -> None:
+    movie = _halves_array()
+    page.set_movie(_known_halves_movie(tmp_path / "movie.tif"))
+    assert page.half_lines == []  # nothing before a preview
+    assert page.preview() is True
+    _wait(qtbot, page)
+    donor, acceptor = movie[:, :, :48].mean(), movie[:, :, 48:].mean()
+    assert page.half_lines == [
+        ("Donor half, mean intensity", f"{donor:.4g}", ex.HALF_TEXTS["donor"]),
+        ("Acceptor half, mean intensity", f"{acceptor:.4g}", ex.HALF_TEXTS["acceptor"]),
+    ]
+    # The spots of each half stay in the same panel, as #1948 counts them.
+    assert [line[:2] for line in page.result_lines[:2]] == [
+        ("Donor spots", "3"),
+        ("Acceptor spots", "3"),
+    ]
+    texts = _result_panel_texts(page)
+    assert f"{donor:.4g}. {ex.HALF_TEXTS['donor']}" in texts
+    assert ex.HALVES_NOTE in texts
+    page._clear_preview()
+    assert page.half_lines == [] and ex.HALVES_NOTE not in _result_panel_texts(page)
+
+
+def test_the_inconclusive_verdicts_are_the_cores() -> None:
+    from tether.imaging import side_check
+
+    assert set(ex.INCONCLUSIVE_VERDICTS) == {
+        side_check.VERDICT_INSUFFICIENT,
+        side_check.VERDICT_MIXED,
+        side_check.VERDICT_NOT_RUN,
+    }
+    conclusive = {side_check.VERDICT_CONSISTENT, side_check.VERDICT_SWAPPED}
+    assert conclusive.isdisjoint(ex.INCONCLUSIVE_VERDICTS)
+
+
+def test_the_next_check_escapes_the_note_and_links_to_the_guide() -> None:
+    from tether.gui import about
+
+    text = ex.with_next_check("Donor side: map a<b&c.npz.")
+    assert text.startswith("Donor side: map a&lt;b&amp;c.npz.<br>")
+    assert ex.NEXT_CHECK_TEXT in text
+    url = about.docs_page_url(ex.DONOR_SIDE_GUIDE)
+    assert f'href="{url}#when-the-donor-side-check-cannot-decide"' in text
+
+
+@pytest.mark.gui
+@needs_qt
+@pytest.mark.parametrize("verdict", ["insufficient", "mixed", "not-run", "consistent", "swapped"])
+def test_only_an_inconclusive_check_adds_the_next_check(
+    page, qtbot, tmp_path, monkeypatch, verdict
+) -> None:
+    from pyqtgraph.Qt import QtCore
+
+    import tether.services as services
+    from tether.services import ExtractResult
+
+    summary = _summary(verdict, output_path=tmp_path / "x.tether")
+    monkeypatch.setattr(services, "run", lambda request: ExtractResult(summary=summary))
+    page.set_movie(tmp_path / "movie.tif")
+    assert page.extract(tmp_path / "x.tether") is True
+    _wait(qtbot, page)
+    level, sentence = sp.donor_side_note(summary, donor_side="left")
+    note = f"{'Warning: ' if level == 'warning' else 'Donor side: '}{sentence}."
+    label = page.donor_side_label
+    if verdict in ex.INCONCLUSIVE_VERDICTS:
+        assert label.text() == ex.with_next_check(note)
+        assert label.textFormat() == QtCore.Qt.TextFormat.RichText
+        assert label.openExternalLinks()
+    else:  # a conclusive check is unchanged
+        assert label.text() == note
+        assert ex.NEXT_CHECK_TEXT not in label.text()
+        assert label.textFormat() == QtCore.Qt.TextFormat.PlainText
+
+
+def test_no_text_of_the_halves_or_the_next_check_names_a_half_as_the_donor() -> None:
+    from tether.gui import import_page
+
+    texts = [
+        *ex.HALF_TEXTS.values(),
+        ex.HALVES_NOTE,
+        ex.NEXT_CHECK_TEXT,
+        import_page.HALVES_NOTE,
+        import_page.halves_text((812.4, 405.1)),
+    ]
+    for text in texts:
+        words = set(re.findall(r"[a-z]+", text.lower()))
+        assert words.isdisjoint({"left", "right", "top", "bottom", "brighter", "dimmer"}), text
+
+
+def test_the_extraction_guide_quotes_the_halves_and_the_next_check() -> None:
+    from pathlib import Path
+
+    from tether.gui import import_page
+
+    guide = Path(__file__).resolve().parents[1] / "docs" / "how-to" / "extract-traces.md"
+    text = guide.read_text(encoding="utf-8")
+    page = " ".join(text.split())
+    texts = [*ex.HALF_TEXTS.values(), ex.HALVES_NOTE, ex.NEXT_CHECK_TEXT, import_page.HALVES_NOTE]
+    missing = [quoted for quoted in texts if quoted not in page]
+    assert not missing, missing
+    assert "### When the donor-side check cannot decide" in text  # the link's section
 
 
 # --- the feature values after an extraction (#1967) ------------------------------------------

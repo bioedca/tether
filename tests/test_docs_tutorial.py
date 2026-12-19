@@ -196,9 +196,10 @@ def test_unavailable_movie_panel_warning_is_dismissed_before_step_5(
         warned = f"{OPEN_LINE}; movie panel unavailable: {reason}"
         assert status.currentMessage() == warned
 
-        # Without Dismiss, the warning holds the status bar and step 5's line is hidden.
+        # Step 5's line replaces the warning, which stays held until Dismiss (#1925).
         qtbot.keyClick(lst, QtCore.Qt.Key.Key_Right)
-        assert status.currentMessage() == warned
+        assert status.currentMessage() == BROWSE_LINE
+        assert shell.messages.sticky.text == warned
         qtbot.keyClick(lst, QtCore.Qt.Key.Key_Left)
 
         _dismiss_as_the_page_says(qtbot, shell, warned=True)

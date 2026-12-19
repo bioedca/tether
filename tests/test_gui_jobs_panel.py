@@ -130,6 +130,29 @@ def test_a_forgotten_job_is_cancelled_or_stopped_and_raises_no_mark() -> None:
     runner.shutdown()
 
 
+def test_a_job_records_the_project_whose_section_its_result_is(tmp_path) -> None:
+    """A section result is offered only while its job's project is open (#2063)."""
+    runner, opened = TaskRunner(), {"path": tmp_path / "a.tether"}
+    log = JobLog(project=lambda: opened["path"])
+    fit = log.begin("Idealizing project", runner.submit(lambda: 1), go_to="curate")
+    log.end(fit, _finished(runner))
+    extraction = log.begin("Extraction of movie.tif", runner.submit(lambda: 2), go_to=print)
+    log.end(extraction, _finished(runner))
+    opened["path"] = None
+    preview = log.begin("Preview of movie.tif", runner.submit(lambda: 3), go_to="prepare")
+    log.end(preview, _finished(runner))
+    runner.shutdown()
+    assert fit.project == tmp_path / "a.tether" and preview.project is None
+    # The same file by another path is the job's project; another file, or none, is not.
+    assert fit.result_elsewhere(tmp_path / "x" / ".." / "a.tether") is None
+    assert fit.result_elsewhere(tmp_path / "b.tether") == "a.tether"
+    assert fit.result_elsewhere(None) == "a.tether"
+    # A callable opens its own file, and a job of no project shows the section open now.
+    assert extraction.result_elsewhere(tmp_path / "b.tether") is None
+    assert preview.result_elsewhere(tmp_path / "b.tether") is None
+    assert JobLog().open_project() is None
+
+
 def test_the_indicator_text_counts_the_jobs() -> None:
     runner, log = TaskRunner(), JobLog()
     assert indicator_text(log) == ("Jobs", "Jobs: 0 running, 0 finished")
@@ -365,6 +388,42 @@ def test_a_finished_job_keeps_its_result_and_goes_to_it(jobs_window, qtbot) -> N
 
 
 @pytest.mark.gui
+def test_go_to_result_waits_for_the_project_of_its_section(qtbot, tmp_path) -> None:
+    """While another project is open, a section result is disabled and names its project."""
+    from pyqtgraph.Qt import QtWidgets
+
+    from tether.gui.jobs_panel import JobsPanel, elsewhere_text
+
+    runner, opened = TaskRunner(), {"path": tmp_path / "a.tether"}
+    log = JobLog(project=lambda: opened["path"])
+    window = QtWidgets.QMainWindow()
+    qtbot.addWidget(window)
+    sections: list[str] = []
+    panel = JobsPanel(log, window, open_section=sections.append)
+    try:
+        job = log.begin("Idealizing project", runner.submit(lambda: 1), go_to="curate")
+        log.end(job, _finished(runner))
+        go = panel.result_button(0)
+        assert go.isEnabled() and go.toolTip() == ""
+        opened["path"] = tmp_path / "b.tether"
+        panel.refresh()
+        go = panel.result_button(0)
+        assert not go.isHidden() and not go.isEnabled()
+        assert go.toolTip() == elsewhere_text("a.tether") == go.accessibleDescription()
+        assert "a.tether" in go.toolTip()
+        assert panel.go_to_result(job) is False and sections == []
+        opened["path"] = tmp_path / "a.tether"
+        panel.refresh()
+        go = panel.result_button(0)
+        assert go.isEnabled() and go.toolTip() == ""
+        go.click()
+        assert sections == ["curate"]
+    finally:
+        panel.close()
+        runner.shutdown()
+
+
+@pytest.mark.gui
 def test_the_indicator_is_reached_by_keyboard(jobs_window, qtbot) -> None:
     from pyqtgraph.Qt import QtCore
 
@@ -427,6 +486,7 @@ def test_a_preview_and_an_extraction_of_the_page_are_jobs(
     qtbot.waitUntil(lambda: not page.busy, timeout=5000)
     assert preview.state is TaskState.FAILED
     assert preview.result_line == "Preview failed: no spots"  # the page's own line
+    page.set_condition("WT")  # Extract… needs a condition name (#1951)
     assert page.extract(tmp_path / "new.tether") is True
     qtbot.waitUntil(lambda: not page.busy, timeout=5000)
     extraction = log.jobs[-1]
@@ -492,6 +552,53 @@ def test_the_window_lists_a_project_fit_and_its_cancel_stops_it(
         assert job.result_line == "Idealize project cancelled: the project is unchanged"
         assert shell.status_message == job.result_line  # one line, the window's own
         assert panel.rows()[0][3] == job.result_line
+    finally:
+        shell.close()
+
+
+@pytest.mark.gui
+def test_the_window_offers_a_fit_s_result_only_while_its_project_is_open(
+    qapp, qtbot, tmp_path, monkeypatch
+) -> None:
+    """Steps of #2063: fit project A, open project B, then open A again."""
+    pytest.importorskip("h5py")
+    from test_shell_idealize_project import _Sidecar, _store
+    from tether.gui.idealize_project import ProjectFit
+    from tether.gui.jobs_panel import elsewhere_text
+    from tether.gui.shell import TetherShell
+    from tether.idealize.supervisor import ProbeResult
+    from tether.services import idealize as idealize_service
+
+    monkeypatch.setattr(idealize_service, "_runner", _Sidecar())
+    monkeypatch.setattr(idealize_service, "_probe", lambda _s: ProbeResult(True, "fake"))
+    monkeypatch.setattr(idealize_service, "sidecar_problem", lambda *_args: None)
+    first, _keys = _store(tmp_path, name="first.tether")
+    second, _keys = _store(tmp_path, name="second.tether")
+    shell = TetherShell()
+    qtbot.addWidget(shell.window)
+    try:
+        assert shell.load_project(first.path) is not None
+        assert shell.idealize_project(ProjectFit())
+        qtbot.waitUntil(lambda: not shell.is_idealizing, timeout=10_000)
+        (job,) = shell.jobs.jobs
+        assert job.state is TaskState.DONE and job.project == Path(first.path)
+        panel = shell.jobs_panel
+        shell.jobs_indicator.click()
+        assert panel.result_button(0).isEnabled()
+        assert shell.load_project(second.path) is not None
+        go = panel.result_button(0)
+        assert not go.isHidden() and not go.isEnabled()
+        assert go.toolTip() == elsewhere_text("first.tether")
+        shell.set_section("prepare")
+        assert panel.go_to_result(job) is False and shell.section == "prepare"
+        assert shell.close_project()
+        assert not panel.result_button(0).isEnabled()  # no project open: still not offered
+        assert shell.load_project(first.path) is not None
+        go = panel.result_button(0)
+        assert go.isEnabled() and go.toolTip() == ""
+        shell.set_section("prepare")
+        go.click()
+        assert shell.section == "curate"
     finally:
         shell.close()
 

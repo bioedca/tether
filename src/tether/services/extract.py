@@ -96,6 +96,15 @@ class ExtractRequest(ExtractionFields, Request):
         as ``"flip h"``: each runs on its channel after the cut of the map, the layout or
         the pair file. Beside ``tmap`` or ``map_path`` a recipe may only turn and flip its
         channel (ADR-0164). ``None`` is no recipe for that channel.
+    condition
+        The name of the movie's condition (``--condition``, #1951): the molecules take the
+        condition the file name parses to with this name, and its ``/conditions`` row is
+        written ([`extract_movie`][tether.project.extract.extract_movie]). ``None`` keeps
+        the file name's condition.
+    frame_time
+        Seconds per frame for a movie whose file records no frame time (``--frame-time``,
+        #1951), recorded with origin ``user`` and not verified (#911); a frame time the
+        file records is kept. ``None`` leaves an unrecorded frame time unknown.
     """
 
     COMMAND: ClassVar[str] = "extract"
@@ -125,6 +134,8 @@ class ExtractRequest(ExtractionFields, Request):
     adapter: str | None = None
     donor_recipe: str | None = None
     acceptor_recipe: str | None = None
+    condition: str | None = None
+    frame_time: float | None = None
 
     def writes_project(self) -> bool:
         """Whether the request writes ``output``: not with ``count_only`` (#1755)."""
@@ -243,6 +254,8 @@ def run(request: ExtractRequest) -> ExtractResult:
                 confirm_optics=request.confirm_optics,
                 publish_guard=guard,
                 acceptor_movie=request.acceptor_movie,
+                condition=request.condition,
+                frame_time=request.frame_time,
                 **steps,
             )
     except (ExtractionError, LockError, OSError) as exc:

@@ -754,6 +754,12 @@ class CheatSheetOverlay:
             self._table.setItem(row, 1, QtWidgets.QTableWidgetItem(description))
         self._table.resizeColumnsToContents()
 
+    def set_note(self, note: str) -> None:
+        """Replace the note line under the rows, such as the advance preference (#1923)."""
+        self._note = note
+        if self._note_label is not None:
+            self._note_label.setText(note)
+
     def show(self) -> None:
         self.refresh()
         self._dialog.show()
@@ -865,7 +871,7 @@ class TetherShell:
         handoff: HandoffSeam | None = None,
         overlap: OverlapSeam | None = None,
         conditions: Project | None = None,
-        advance_after_curation: bool = True,
+        advance_after_curation: bool | None = None,
         preferences_file: Path | None = None,
         keymap_file: Path | None = None,
         first_use_hints: bool = False,
@@ -930,8 +936,12 @@ class TetherShell:
         self._similar_away = False
         self._current_index = -1
         # "Advance after accept or reject" (#631): a stored accept or reject selects
-        # the next listed molecule. On by default; the settings store (#330) will
-        # carry the preference, until then the caller passes it here.
+        # the next listed molecule. On by default; a value passed here wins, else the
+        # preferences file carries it (#1923, Edit -> Preferences...).
+        if advance_after_curation is None:
+            advance_after_curation = preferences_file is None or preferences.advance_after_curation(
+                preferences_file
+            )
         self._advance_after_curation = bool(advance_after_curation)
         # The writable project behind Space/Backspace/Delete. It is set only by a
         # successful load_project call: synthetic/demo traces and a bare shell must
@@ -978,10 +988,11 @@ class TetherShell:
         self._idealizer = idealizer
         # The jobs of the session (#1926): every named background task, running and finished,
         # for the Jobs indicator and panel of the status bar. Made first, so each task
-        # service and page built below can record into it.
+        # service and page built below can record into it. Each job records the project open
+        # when it starts, whose section its Go to result opens (#2063).
         from tether.gui.tasks import JobLog
 
-        self._jobs = JobLog()
+        self._jobs = JobLog(project=lambda: self._project_path)
         # The open "Idealize project…" dialog, retained while it shows, or None.
         self._idealize_dialog: Any | None = None
         # The open "Threshold-reject…" dialog (#643), retained while it shows, or None.
@@ -1083,6 +1094,14 @@ class TetherShell:
         self._curator_name: str | None = (
             None if preferences_file is None else preferences.curator_name(preferences_file)
         )
+        # How much detail the window shows, Simple or Expert (#1923): one object with the
+        # level and its changed signal, which each page that follows it reads (``detail``).
+        self._detail = preferences.DetailLevel(
+            preferences.DEFAULT_DETAIL_LEVEL
+            if preferences_file is None
+            else preferences.detail_level(preferences_file)
+        )
+        self._preferences_dialog: Any | None = None
 
         self._window = QtWidgets.QMainWindow()
         self._window.setWindowTitle(_APP_NAME)
@@ -1608,6 +1627,14 @@ class TetherShell:
         self._act_redo.setShortcuts([QtGui.QKeySequence(key) for key in _redo_keys()])
         self._act_redo.triggered.connect(self.redo)
         self._sync_undo_actions()
+        # Edit -> Preferences... (#1923): every setting in one window. On macOS Qt moves it
+        # to the application menu by its role; the menu entries of each setting stay.
+        self._edit_menu.addSeparator()
+        self._act_preferences = self._edit_menu.addAction("&Preferences…")
+        self._act_preferences.setObjectName("preferences")
+        self._act_preferences.setMenuRole(QtGui.QAction.MenuRole.PreferencesRole)
+        _set_standard_shortcuts(self._act_preferences, std.Preferences, "Ctrl+,")
+        self._act_preferences.triggered.connect(self.show_preferences)
 
         # The shipped cheat-sheet: it lists the keys that act in the current section (#342).
         self._cheatsheet = CheatSheetOverlay(
@@ -1637,8 +1664,8 @@ class TetherShell:
                 self._section_menus[spec.id].append(section_menu)
         self._sync_section_menus()
 
-        # View menu: View -> Theme -> System / Light / Dark (#675). The choice lasts
-        # for the session until the settings store (#330) can keep it.
+        # View menu: View -> Theme -> System / Light / Dark (#675). The choice is kept in
+        # the preferences file (#1923) and create_shell applies it at the next start.
         self._view_menu = self._window.menuBar().addMenu("&View")
         self._theme_menu = self._view_menu.addMenu("&Theme")
         self._theme_group = QtGui.QActionGroup(self._window)
@@ -1648,7 +1675,7 @@ class TetherShell:
             action.setCheckable(True)
             action.setData(value)
             self._theme_group.addAction(action)
-            action.triggered.connect(lambda _checked=False, v=value: theme.set_mode(v))
+            action.triggered.connect(lambda _checked=False, v=value: self.set_theme_mode(v))
             self._theme_actions[value] = action
         self._theme_menu.aboutToShow.connect(self._sync_theme_menu)
         self._sync_theme_menu()
@@ -2856,6 +2883,19 @@ class TetherShell:
         """The checkable **View → Trace colors** actions, by palette (``safe``/``classic``)."""
         return dict(self._trace_colors_actions)
 
+    def set_theme_mode(self, mode: str) -> bool:
+        """Show the window in the theme ``mode`` now and keep it for later starts (#1923).
+
+        ``mode`` is ``system``, ``light`` or ``dark``, as **View → Theme** offers. The window
+        changes at once; if the preferences file cannot be written, the choice still holds for
+        this session and the messages say it was not kept. Return whether it was stored.
+        """
+        from tether.gui import theme
+
+        theme.set_mode(mode)
+        self._sync_theme_menu()
+        return self._remember(lambda: preferences.set_theme_mode(mode, self._preferences_file))
+
     def set_trace_colors(self, name: str) -> None:
         """Draw the traces in the palette ``name`` now and keep the choice for later starts.
 
@@ -2995,8 +3035,9 @@ class TetherShell:
     def status_message(self) -> str:
         """The latest status message (#627).
 
-        The status bar shows it, unless the bar holds an earlier warning or error until the
-        user dismisses it; [`messages`][tether.gui.shell.TetherShell.messages] has both.
+        The status bar shows it, elided when it is too long for the bar (#1925); an earlier
+        warning or error stays held until the user dismisses it, and
+        [`messages`][tether.gui.shell.TetherShell.messages] has both.
         """
         latest = self._messages.latest
         return "" if latest is None else latest.text
@@ -5763,6 +5804,53 @@ class TetherShell:
         return {} if self._curator_name is None else {"labeler": self._curator_name}
 
     @property
+    def stored_curator_name(self) -> str | None:
+        """The curator name set for new labels, or ``None`` when the login name is used."""
+        return self._curator_name
+
+    # --- the detail level and the Preferences window (#1923) ---------------------------
+
+    @property
+    def detail(self) -> Any:
+        """The detail level, Simple or Expert, that a page follows (#1923).
+
+        A [`DetailLevel`][tether.gui.preferences.DetailLevel]: read ``detail.level``
+        (``"simple"`` or ``"expert"``) or ``detail.expert`` when the page is built, and connect
+        ``detail.changed`` to follow a change with no restart. Change it with
+        [`set_detail_level`][]; the object itself stores nothing.
+        """
+        return self._detail
+
+    @property
+    def detail_level(self) -> str:
+        """The current detail level: ``"simple"`` (the default) or ``"expert"``."""
+        return str(self._detail.level)
+
+    def set_detail_level(self, level: str) -> bool:
+        """Make ``level`` (``"simple"`` or ``"expert"``) current and keep it for later starts.
+
+        ``detail.changed`` is emitted once when the level changes. If the preferences file
+        cannot be written, the level still holds for this session. Return whether it was
+        stored. Raises `ValueError` for a value that is not a detail level.
+        """
+        self._detail.set_level(level)
+        return self._remember(lambda: preferences.set_detail_level(level, self._preferences_file))
+
+    @property
+    def preferences_action(self) -> Any:
+        """The **Edit → Preferences…** action (the application menu on macOS)."""
+        return self._act_preferences
+
+    def show_preferences(self) -> Any:
+        """Open the Preferences window, showing the values in effect now; return it."""
+        if self._preferences_dialog is None:
+            self._preferences_dialog = preferences.PreferencesDialog(self)
+        self._preferences_dialog.open()
+        self._preferences_dialog.raise_()
+        self._preferences_dialog.activateWindow()
+        return self._preferences_dialog
+
+    @property
     def curator_label(self) -> QtWidgets.QLabel:
         """The status-bar label that names the curator new labels are written for."""
         return self._curator_label
@@ -6553,6 +6641,7 @@ class TetherShell:
         self._project_path = Path(proj_path)
         self._analysis_section.set_project(self._project_path)
         self._import_page.set_project(self._project_path, self._curation_project)
+        self._jobs_panel.refresh()  # a Go to result of this project's section is offered (#2063)
         self._traces_layer = None
         self.refresh_readiness()
         # A project made from imported traces starts in Curate and correct (#897).
@@ -7363,6 +7452,7 @@ class TetherShell:
         self._pending_seeds = {}
         self._analysis_section.set_project(None)
         self._import_page.set_project(None, None)
+        self._jobs_panel.refresh()  # no section result is offered with no project (#2063)
         self._readiness = None
         self._corrections_unread = False
         self._sync_guided()
@@ -9479,9 +9569,22 @@ class TetherShell:
     def advance_after_curation(self) -> bool:
         """Whether a stored accept or reject selects the next listed molecule.
 
-        Set once by the ``advance_after_curation`` constructor argument, on by default.
+        The ``advance_after_curation`` constructor argument, else the preferences file, on by
+        default; [`set_advance_after_curation`][] changes it.
         """
         return self._advance_after_curation
+
+    def set_advance_after_curation(self, on: bool) -> bool:
+        """Turn on or off the move to the next molecule after a stored accept or reject.
+
+        It takes effect at once, the cheat-sheet says so, and it is kept for later starts.
+        Return whether it was stored.
+        """
+        self._advance_after_curation = bool(on)
+        self._cheatsheet.set_note(self._advance_note())
+        return self._remember(
+            lambda: preferences.set_advance_after_curation(on, self._preferences_file)
+        )
 
     def _advance_note(self) -> str:
         """The cheat-sheet line that states the advance-after-curation preference."""
@@ -9955,7 +10058,13 @@ class TetherShell:
         name = classes.get(integer_class)
         if name is None:
             count = f"{len(classes)} " + ("category" if len(classes) == 1 else "categories")
-            self._status(f"{verb} unavailable: its condition has {count}")
+            # The warning is held until it is dismissed, so it offers the way out (#1925),
+            # bound to the condition and the project that gave it: the selection may move.
+            cid, path = stored.condition_id, project.path
+            self._messages.post(
+                f"{verb} unavailable: its condition has {count}",
+                action=("Add categories…", lambda: self._add_categories_for(cid, path)),
+            )
             return
 
         def read() -> tuple[tuple[str, str], ...]:
@@ -10331,17 +10440,30 @@ class TetherShell:
             if names
         )
 
-    def show_category_editor(self) -> CategoryEditor | None:
+    def _add_categories_for(self, condition_id: str, path: Path) -> None:
+        """**Add categories…** of a missing-category warning: open that condition's list.
+
+        Refused, with a status message, when the project that gave the warning is no
+        longer the open one (#1925).
+        """
+        if self._project_path is None or Path(self._project_path) != Path(path):
+            self._status("Add categories unavailable: the project of that warning is closed")
+            return
+        self.show_category_editor(condition_id=condition_id)
+
+    def show_category_editor(self, *, condition_id: str | None = None) -> CategoryEditor | None:
         """Open the editor of the list of the selected molecule's condition (#633).
 
         **Curation → Categories…** and the **Categories…** button of the browser panel.
         Returns the editor after it closes, or ``None`` (with a status message) when no
         project molecule with a condition is selected. A read-only project shows the list,
-        and each change then says why it is unavailable.
+        and each change then says why it is unavailable. ``condition_id`` opens that
+        condition's list instead of the selected molecule's (the **Add categories…** of a
+        held warning, #1925).
         """
         from tether.gui.category_editor import CategoryEditor
 
-        condition_id = self._selected_condition_id()
+        condition_id = condition_id or self._selected_condition_id()
         if condition_id is None:
             self._status("Categories: select a molecule of a condition in an open project first")
             return None
