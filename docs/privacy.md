@@ -138,7 +138,8 @@ network requests for two purposes only:
   It holds the paths of the last ten projects you opened. For up to 50 projects it also
   holds the path and the molecule you last selected there. A path can therefore stay in the
   file after it has left **Open recent**. It also holds the window layout, the curator
-  name if you set one, and whether to open the last project at start. For up to 200
+  name if you set one, whether to open the last project at start, the theme, whether to
+  advance after accept or reject, and the detail level (Simple or Expert). For up to 200
   movies found again with **Locate movie…**, it holds the movie's path on this computer and
   its SHA-256 checksum. This file
   is never written into a `.tether` file and is **never transmitted by Tether**. Delete it
