@@ -1662,6 +1662,19 @@ def test_reset_restores_the_defaults_and_a_changed_option_is_marked(page) -> Non
 
 @pytest.mark.gui
 @needs_qt
+def test_a_reset_of_numbers_only_tells_the_aperture_view_once(page, monkeypatch) -> None:
+    """A line edit set by the reset emits no editingFinished; the view is told anyway."""
+    told: list[None] = []
+    monkeypatch.setattr(page.apertures, "inputs_changed", lambda: told.append(None))
+    page.set_field("disk_radius", "5")
+    page.set_field("bg_window", "11")
+    page.reset_button.click()
+    assert page.form_texts() == sp.default_texts()
+    assert len(told) == 1
+
+
+@pytest.mark.gui
+@needs_qt
 def test_the_page_follows_the_shells_detail_level(section_shell) -> None:
     shell = section_shell("prepare", project=False)
     page = shell.extraction

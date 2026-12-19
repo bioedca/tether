@@ -1020,9 +1020,12 @@ class ExtractionSection:
 
         The defaults are those of the extraction profile, the defaults of the command line.
         The movie, the registration and the **New project** group are not options and stay.
+        The Apertures and background view is told once, as an edit of an option tells it:
+        a line edit set here emits no ``editingFinished``, so a review on show is redone.
         """
         for name, text in self._defaults.items():
             self.set_field(name, text)
+        self._apertures.inputs_changed()
         self._status("Extraction options reset to their defaults")
 
     def changed_options(self) -> list[str]:
