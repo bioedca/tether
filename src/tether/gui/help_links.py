@@ -199,6 +199,12 @@ _DIALOGS = (
     ),
     ("About Tether", "about", "docs/index.md", "cite-tether"),
     ("Jobs", "jobs", "docs/how-to/idealize.md", "see-the-fit-in-the-jobs-panel"),
+    (
+        "Preferences",
+        "preferences",
+        _CURATE,
+        "what-the-application-remembers-on-this-computer",
+    ),
 )
 
 #: The guide of each section page, by the section's id (``tether.gui.shell``).

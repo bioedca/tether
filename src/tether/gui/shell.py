@@ -7658,6 +7658,11 @@ class TetherShell:
 
             place_hint_card(self._hint_card, self._window)
 
+    @property
+    def first_use_hints(self) -> bool:
+        """Whether this shell shows first-use hints: built with them and keeping preferences."""
+        return self._first_use_hints and self._preferences_file is not None
+
     def show_hints_again(self) -> bool:
         """Forget which first-use hints have shown, so each shows again (#1938).
 

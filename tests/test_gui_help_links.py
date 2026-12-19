@@ -624,6 +624,44 @@ def test_show_hints_again_brings_every_hint_back(hinted, qtbot) -> None:
     assert preferences.hints_shown(hinted.prefs) == {"curate"}
 
 
+def test_the_preferences_window_brings_the_hints_back(hinted, qtbot) -> None:
+    from pyqtgraph.Qt import QtWidgets
+
+    from tether.gui import help_links, preferences
+
+    shell = hinted()
+    _shown(shell, qtbot)
+    shell.set_section("prepare")
+    shell.set_section("curate")
+    assert shell.hint_card is None
+    window = shell.show_preferences()
+    button = window.findChild(QtWidgets.QPushButton, "preferences-show-hints")
+    assert button is window.hints
+    assert button.accessibleName() == "Show first-use hints again"
+    assert button.isEnabled() and not button.autoDefault()
+    button.click()
+    assert not window.isVisible()  # The hint shows on the main window, behind this one.
+    assert shell.hint_card is not None
+    assert preferences.hints_shown(hinted.prefs) == {"curate"}
+    # The control has its own guide, like every dialog.
+    assert any(
+        b.property(help_links.HELP_PROPERTY) == "dialog:preferences"
+        for b in window.findChildren(QtWidgets.QToolButton)
+    )
+
+
+def test_the_preferences_control_is_off_without_hints(qapp, qtbot, tmp_path) -> None:
+    from tether.gui.shell import TetherShell
+
+    shell = TetherShell(preferences_file=tmp_path / "preferences.json")
+    qtbot.addWidget(shell.window)
+    try:
+        assert shell.first_use_hints is False
+        assert not shell.show_preferences().hints.isEnabled()
+    finally:
+        shell.close()
+
+
 def test_a_shell_without_hints_shows_none_and_writes_none(qapp, qtbot, tmp_path) -> None:
     from tether.gui.shell import TetherShell
 

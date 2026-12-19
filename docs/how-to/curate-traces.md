@@ -611,6 +611,7 @@ no web page until you click a **?** button or press F1.
 
 The first time a section shows, a short hint names its three main actions. It shows at the top
 right of the window. **Don't show again** closes it. Each hint shows once on this computer.
+To see the hints again, click **Show first-use hints again** in **Edit → Preferences…**.
 
 Tether saves each mark when you make it, so **File → Close project** has nothing to save. It
 releases the project so that another application window can open it, and it shows the start page again. **File → Quit** releases the project in the

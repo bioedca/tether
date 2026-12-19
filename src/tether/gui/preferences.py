@@ -31,8 +31,9 @@ The desktop application keeps ten things from one session to the next:
 **The Preferences window.** [`PreferencesDialog`][] (**Edit → Preferences…**) shows the
 curator name, reopen at launch, theme, advance after accept or reject and detail level, with the
 trace colors and the update-check answer of ``settings.json``, and changes each through the
-shell's own setter. [`DetailLevel`][] holds the session's detail level and
-emits one ``changed`` signal per change, so a page can follow it with no restart. Both are Qt
+shell's own setter. Its **Show first-use hints again** button turns the hints back on
+(#1938). [`DetailLevel`][] holds the session's detail level and emits one ``changed`` signal
+per change, so a page can follow it with no restart. Both are Qt
 classes, built on first use: importing this module still loads no Qt.
 
 **Not in the project file.** None of it is written into a ``.tether``: it describes this
@@ -1155,6 +1156,16 @@ def _make_dialog_class() -> type:  # noqa: C901 - one window, one builder
             self.shortcuts.setAutoDefault(False)
             self.shortcuts.clicked.connect(self._edit_shortcuts)
 
+            # The first-use hint of each section shows once on this computer (#1938).
+            self.hints = QtWidgets.QPushButton("Show first-use hints again")
+            self.hints.setObjectName("preferences-show-hints")
+            self.hints.setAccessibleName("Show first-use hints again")
+            self.hints.setToolTip(
+                "Show the first-use hint of each section again, starting with this one."
+            )
+            self.hints.setAutoDefault(False)
+            self.hints.clicked.connect(self._show_hints_again)
+
             form = QtWidgets.QFormLayout()
             for text, field in (
                 ("&Curator name:", self.curator),
@@ -1172,6 +1183,7 @@ def _make_dialog_class() -> type:  # noqa: C901 - one window, one builder
             for box in (self.reopen, self.advance, self.update_check):
                 form.addRow("", box)
             form.addRow("", self.shortcuts)
+            form.addRow("", self.hints)
 
             buttons = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.StandardButton.Close)
             buttons.rejected.connect(self.reject)
@@ -1188,7 +1200,8 @@ def _make_dialog_class() -> type:  # noqa: C901 - one window, one builder
             self.setTabOrder(self.reopen, self.advance)
             self.setTabOrder(self.advance, self.update_check)
             self.setTabOrder(self.update_check, self.shortcuts)
-            self.setTabOrder(self.shortcuts, self.close_button)
+            self.setTabOrder(self.shortcuts, self.hints)
+            self.setTabOrder(self.hints, self.close_button)
             self.refresh()
 
         def refresh(self) -> None:
@@ -1207,6 +1220,7 @@ def _make_dialog_class() -> type:  # noqa: C901 - one window, one builder
             select(self.trace_colors, theme.trace_palette())
             check(self.advance, shell.advance_after_curation)
             select(self.detail, shell.detail_level)
+            self.hints.setEnabled(bool(getattr(shell, "first_use_hints", False)))
             action = self._update_action()
             check(self.update_check, action is not None and action.isChecked())
             self.update_check.setEnabled(action is not None and action.isEnabled())
@@ -1240,6 +1254,11 @@ def _make_dialog_class() -> type:  # noqa: C901 - one window, one builder
             self.accept()
             self._shell.show_keymap_editor()
 
+        def _show_hints_again(self) -> None:
+            # The hint shows on the main window, so close this modal window first.
+            self.accept()
+            self._shell.show_hints_again()
+
         def _set_update_check(self, on: bool) -> None:
             action = self._update_action()
             if action is not None and action.isEnabled() and action.isChecked() != on:
@@ -1269,7 +1288,9 @@ def PreferencesDialog(shell: Any, parent: Any | None = None) -> Any:  # noqa: N8
 
     It shows the curator name, whether the last project reopens at start, the theme, the trace
     colors, whether accept and reject show the next trace, the detail level and the update
-    check, and opens the keyboard-shortcut editor. Each change takes effect at once and is
+    check, and opens the keyboard-shortcut editor. **Show first-use hints again** forgets
+    which section hints have shown and closes the window, so the current section's hint shows;
+    it is disabled when the shell shows no hints. Each change takes effect at once and is
     stored through the shell's own setter, so it is stored where its menu entry stores it and
     the menu shows the same value. The update check is changed through **Help → Check for new
     releases at startup**, the update notice's own action; a copy without that action shows
