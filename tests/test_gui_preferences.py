@@ -5,6 +5,11 @@
 Qt-free tests of [`tether.gui.preferences`][] (ADR-0122): where the file lives, that every key
 reads on its own and a bad key reads as its default, that the one writer is atomic and keeps
 keys it does not know, and that the update-check consent file of ADR-0095 is never touched.
+
+The ``gui`` tests at the end are the acceptance criteria of #1923, headless with pytest-qt:
+**Edit → Preferences…** shows and changes each setting, a change is stored and survives a
+restart, the menu entries show the same values, the detail level emits one signal per change,
+and the window is usable by keyboard alone with an accessible name on each control.
 """
 
 from __future__ import annotations
@@ -497,6 +502,425 @@ def test_a_lock_held_by_another_instance_fails_the_write_and_dies_with_it(
     assert curator_name(prefs) == "after"
 
 
+# --- theme, advance after curation and detail level (#1923), Qt-free ----------------------
+
+
+def test_the_new_settings_read_as_their_defaults_until_set(prefs: Path) -> None:
+    assert preferences.theme_mode(prefs) is None
+    assert preferences.advance_after_curation(prefs) is True
+    assert preferences.detail_level(prefs) == preferences.DEFAULT_DETAIL_LEVEL == "simple"
+    assert not prefs.parent.exists()
+
+    preferences.set_theme_mode("dark", prefs)
+    preferences.set_advance_after_curation(False, prefs)
+    preferences.set_detail_level("expert", prefs)
+    assert preferences.theme_mode(prefs) == "dark"
+    assert preferences.advance_after_curation(prefs) is False
+    assert preferences.detail_level(prefs) == "expert"
+    stored = json.loads(prefs.read_text("utf-8"))
+    assert (stored["theme"], stored["advance_after_curation"], stored["detail_level"]) == (
+        "dark",
+        False,
+        "expert",
+    )
+
+
+@pytest.mark.parametrize(
+    ("key", "bad"),
+    [("theme", "purple"), ("theme", 1), ("advance_after_curation", "no"), ("detail_level", 2)],
+)
+def test_a_bad_new_value_reads_as_its_default_and_spoils_no_other_key(
+    prefs: Path, key: str, bad: object
+) -> None:
+    set_curator_name("ana", prefs)
+    data = json.loads(prefs.read_text("utf-8"))
+    data[key] = bad
+    prefs.write_text(json.dumps(data), "utf-8")
+    assert preferences.theme_mode(prefs) is None
+    assert preferences.advance_after_curation(prefs) is True
+    assert preferences.detail_level(prefs) == "simple"
+    assert curator_name(prefs) == "ana"
+
+
+@pytest.mark.parametrize(
+    ("setter", "bad"),
+    [
+        (preferences.set_theme_mode, "purple"),
+        (preferences.set_detail_level, "Expert"),
+        (preferences.set_detail_level, ""),
+    ],
+)
+def test_a_value_outside_the_set_is_refused_and_writes_nothing(
+    prefs: Path, setter, bad: str
+) -> None:
+    with pytest.raises(ValueError):
+        setter(bad, prefs)
+    assert not prefs.parent.exists()
+
+
+def test_the_named_values_match_the_gui_modules_they_mirror() -> None:
+    from tether.gui import theme, update_notice
+
+    assert preferences.THEME_MODES == theme.MODES
+    assert preferences._UPDATE_ACTION_NAME == update_notice.ACTION_OBJECT_NAME
+    assert {value for value, _ in preferences._TRACE_LABELS} == set(theme.TRACE_PALETTES)
+
+
+# --- the Preferences window and the detail level (#1923), headless pytest-qt ---------------
+
+_HAS_QT = all(
+    __import__("importlib").util.find_spec(m) is not None for m in ("pyqtgraph", "PySide6")
+)
+_needs_qt = pytest.mark.skipif(not _HAS_QT, reason="pyqtgraph/PySide6 not installed")
+
+
+@pytest.fixture
+def session_theme():
+    """Each window test starts and ends on the default theme and trace colors (module state)."""
+    from tether.gui import theme
+
+    theme.set_mode("system")
+    theme.set_trace_palette(theme.DEFAULT_TRACE_PALETTE)
+    yield theme
+    theme.set_mode("system")
+    theme.set_trace_palette(theme.DEFAULT_TRACE_PALETTE)
+
+
+def _open(shell, qtbot):
+    from pyqtgraph.Qt import QtWidgets
+
+    shell.preferences_action.trigger()
+    dialog = shell.window.findChild(QtWidgets.QDialog, preferences.DIALOG_OBJECT_NAME)
+    assert dialog is not None
+    qtbot.waitUntil(dialog.isVisible, timeout=2000)
+    return dialog
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_edit_preferences_opens_one_window_with_every_setting(qtbot, session_theme) -> None:
+    from pyqtgraph.Qt import QtGui
+
+    from tether.gui.shell import TetherShell
+
+    with TetherShell(preferences_file=None) as shell:
+        qtbot.addWidget(shell.window)
+        action = shell.preferences_action
+        assert action in shell.edit_menu.actions()
+        assert action.text() == "&Preferences…"
+        assert action.menuRole() == QtGui.QAction.MenuRole.PreferencesRole
+        assert not action.shortcut().isEmpty()
+        dialog = _open(shell, qtbot)
+        assert dialog.windowTitle() == "Preferences"
+        assert dialog.theme.currentData() == "system"
+        assert dialog.trace_colors.currentData() == "safe"
+        assert dialog.detail.currentData() == "simple"
+        assert dialog.advance.isChecked()
+        assert dialog.curator.text() == ""
+        assert preferences.login_name() in dialog.curator.placeholderText()
+        # A bare shell remembers nothing, so reopening at start cannot be set, and it has no
+        # update notice, so the update check cannot be set either.
+        assert not dialog.reopen.isEnabled()
+        assert not dialog.update_check.isEnabled()
+        # A second open shows the same window again.
+        dialog.close()
+        assert shell.show_preferences() is dialog
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_each_change_is_stored_shown_in_its_menu_and_survives_a_restart(
+    qtbot, session_theme, tmp_path: Path
+) -> None:
+    from tether.gui import app_settings
+    from tether.gui.app import create_shell
+
+    prefs_file = preferences.preferences_path()
+    _app, shell = create_shell([], splash=False)
+    qtbot.addWidget(shell.window)
+    try:
+        dialog = _open(shell, qtbot)
+        dialog.curator.setText("Ana Ruiz")
+        dialog.curator.editingFinished.emit()
+        dialog.reopen.setChecked(False)
+        dialog.theme.setCurrentIndex(dialog.theme.findData("dark"))
+        dialog.trace_colors.setCurrentIndex(dialog.trace_colors.findData("classic"))
+        dialog.advance.setChecked(False)
+        dialog.detail.setCurrentIndex(dialog.detail.findData("expert"))
+
+        # In effect at once, and every menu entry shows the same value.
+        assert shell.curator_name == "Ana Ruiz"
+        assert shell.curator_label.text() == "Curator: Ana Ruiz"
+        assert not shell.reopen_last_action.isChecked()
+        assert session_theme.mode() == "dark"
+        assert shell.theme_actions["dark"].isChecked()
+        assert session_theme.trace_palette() == "classic"
+        assert shell.trace_colors_actions["classic"].isChecked()
+        assert shell.advance_after_curation is False
+        assert "Advance after accept or reject: off" in shell.cheatsheet.note
+        assert shell.detail_level == "expert"
+
+        # Stored where each menu stores it.
+        assert preferences.curator_name(prefs_file) == "Ana Ruiz"
+        assert preferences.reopen_last_project(prefs_file) is False
+        assert preferences.theme_mode(prefs_file) == "dark"
+        assert preferences.advance_after_curation(prefs_file) is False
+        assert preferences.detail_level(prefs_file) == "expert"
+        assert app_settings.stored_trace_colors() == "classic"
+        dialog.close()
+    finally:
+        shell.close()
+
+    # A restart: the session state is back to the defaults, the files are not.
+    session_theme.set_mode("system")
+    session_theme.set_trace_palette(session_theme.DEFAULT_TRACE_PALETTE)
+    _app, shell = create_shell([], splash=False)
+    qtbot.addWidget(shell.window)
+    try:
+        assert shell.curator_name == "Ana Ruiz"
+        assert not shell.reopen_last_action.isChecked()
+        assert session_theme.mode() == "dark"
+        assert session_theme.trace_palette() == "classic"
+        assert shell.advance_after_curation is False
+        assert shell.detail_level == "expert"
+        dialog = _open(shell, qtbot)
+        assert dialog.curator.text() == "Ana Ruiz"
+        assert not dialog.reopen.isChecked()
+        assert dialog.theme.currentData() == "dark"
+        assert dialog.trace_colors.currentData() == "classic"
+        assert not dialog.advance.isChecked()
+        assert dialog.detail.currentData() == "expert"
+        # Clearing the name returns to the login name.
+        dialog.curator.clear()
+        dialog.close()  # closing commits a name typed but not left yet
+        assert shell.stored_curator_name is None
+        assert preferences.curator_name(prefs_file) is None
+    finally:
+        shell.close()
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_a_menu_change_shows_in_the_window_the_next_time_it_opens(
+    qtbot, session_theme, tmp_path: Path
+) -> None:
+    from tether.gui.shell import TetherShell
+
+    with TetherShell(preferences_file=tmp_path / "p.json") as shell:
+        qtbot.addWidget(shell.window)
+        dialog = _open(shell, qtbot)
+        dialog.close()
+        shell.theme_actions["light"].trigger()
+        shell.trace_colors_actions["classic"].trigger()
+        shell.reopen_last_action.trigger()
+        shell.set_curator_name("Bo")
+        dialog = _open(shell, qtbot)
+        assert dialog.theme.currentData() == "light"
+        assert dialog.trace_colors.currentData() == "classic"
+        assert dialog.reopen.isChecked() is shell.reopen_last_action.isChecked()
+        assert dialog.curator.text() == "Bo"
+        assert preferences.theme_mode(tmp_path / "p.json") == "light"
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_a_refused_curator_name_says_why_and_changes_nothing(qtbot, session_theme) -> None:
+    from tether.gui.shell import TetherShell
+
+    with TetherShell() as shell:
+        qtbot.addWidget(shell.window)
+        dialog = _open(shell, qtbot)
+        dialog.curator.setText("ana‮")
+        dialog.curator.editingFinished.emit()
+        assert not dialog.curator_error.isHidden()
+        assert "control characters" in dialog.curator_error.text()
+        assert shell.stored_curator_name is None
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_the_detail_level_emits_one_signal_per_change_and_a_page_follows_it(
+    qtbot, session_theme, tmp_path: Path
+) -> None:
+    from pyqtgraph.Qt import QtWidgets
+
+    from tether.gui.shell import TetherShell
+
+    with TetherShell(preferences_file=tmp_path / "p.json") as shell:
+        qtbot.addWidget(shell.window)
+        # A test page: it reads the level when built and follows each change.
+        page = QtWidgets.QLabel(shell.detail.level)
+        shell.detail.changed.connect(page.setText)
+        seen: list[str] = []
+        shell.detail.changed.connect(seen.append)
+
+        assert shell.detail_level == "simple" and not shell.detail.expert
+        with qtbot.waitSignal(shell.detail.changed, timeout=1000) as blocker:
+            shell.set_detail_level("expert")
+        assert blocker.args == ["expert"]
+        assert page.text() == "expert" and shell.detail.expert
+        shell.set_detail_level("expert")  # no change, no signal
+        assert seen == ["expert"]
+
+        dialog = _open(shell, qtbot)
+        dialog.detail.setCurrentIndex(dialog.detail.findData("simple"))
+        assert seen == ["expert", "simple"]
+        assert page.text() == "simple"
+        assert preferences.detail_level(tmp_path / "p.json") == "simple"
+        with pytest.raises(ValueError):
+            shell.set_detail_level("advanced")
+        assert seen == ["expert", "simple"]
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_the_window_changes_the_update_check_through_its_help_menu_action(
+    qtbot, session_theme, tmp_path: Path
+) -> None:
+    from tether.gui import app_settings
+    from tether.gui.shell import TetherShell
+    from tether.gui.update_notice import UpdateNotice
+
+    settings = tmp_path / "settings" / "settings.json"
+    override = tmp_path / "machine" / "disable-update-check"
+    with TetherShell() as shell:
+        qtbot.addWidget(shell.window)
+        notice = UpdateNotice(
+            shell.window,
+            help_menu=shell.help_menu,
+            settings_file=settings,
+            override_file=override,
+            check=lambda: None,
+        )
+        dialog = _open(shell, qtbot)
+        assert dialog.update_check.isEnabled()
+        assert not dialog.update_check.isChecked()
+        dialog.update_check.setChecked(True)
+        assert notice.action.isChecked()
+        assert app_settings.update_check_state(settings, override).network_allowed
+        thread = notice.check_thread
+        if thread is not None:
+            thread.join(5)
+        dialog.update_check.setChecked(False)
+        assert not notice.action.isChecked()
+        assert not app_settings.update_check_state(settings, override).network_allowed
+        # The Help menu entry changes what the window shows.
+        dialog.close()
+        notice.action.setChecked(True)
+        dialog = _open(shell, qtbot)
+        assert dialog.update_check.isChecked()
+        thread = notice.check_thread
+        if thread is not None:
+            thread.join(5)
+        qtbot.wait(20)
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_the_window_is_usable_by_keyboard_and_names_each_control(
+    qtbot, session_theme, tmp_path: Path
+) -> None:
+    from pyqtgraph.Qt import QtCore, QtWidgets
+
+    from tether.gui.shell import TetherShell
+
+    with TetherShell(preferences_file=tmp_path / "p.json") as shell:
+        qtbot.addWidget(shell.window)
+        dialog = _open(shell, qtbot)
+        controls = [
+            dialog.curator,
+            dialog.theme,
+            dialog.trace_colors,
+            dialog.detail,
+            dialog.work_folder,
+            dialog.work_folder_choose,
+            dialog.work_folder_reset,
+            dialog.reopen,
+            dialog.advance,
+            dialog.update_check,
+            dialog.shortcuts,
+            dialog.close_button,
+        ]
+        # The reset is enabled once a work folder is set, so Tab reaches it too.
+        shell.set_work_folder(tmp_path)
+        dialog.refresh()
+        for widget in controls:
+            assert widget.accessibleName(), widget.objectName()
+            assert widget.focusPolicy() & QtCore.Qt.FocusPolicy.TabFocus, widget.objectName()
+        # Tab walks every control in order and comes back to the first.
+        chain = [dialog.curator]
+        widget = dialog.curator.nextInFocusChain()
+        while widget is not dialog.curator and len(chain) < 50:
+            if widget in controls:
+                chain.append(widget)
+            widget = widget.nextInFocusChain()
+        assert chain == controls
+        # Each labelled field has a mnemonic buddy, so Alt+letter reaches it.
+        buddies = {
+            label.buddy() for label in dialog.findChildren(QtWidgets.QLabel) if label.buddy()
+        }
+        assert {
+            dialog.curator,
+            dialog.theme,
+            dialog.trace_colors,
+            dialog.detail,
+            dialog.work_folder_choose,
+        } <= buddies
+        # The keyboard changes a setting: the detail level by arrow key.
+        dialog.detail.setFocus()
+        qtbot.keyClick(dialog.detail, QtCore.Qt.Key.Key_Down)
+        assert shell.detail_level == "expert"
+        # Escape closes the window.
+        qtbot.keyClick(dialog, QtCore.Qt.Key.Key_Escape)
+        assert not dialog.isVisible()
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_a_failed_reopen_write_shows_the_stored_answer_in_the_window(
+    qtbot, session_theme, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tether.gui.shell import TetherShell
+
+    prefs_file = tmp_path / "p.json"
+    with TetherShell(preferences_file=prefs_file) as shell:
+        qtbot.addWidget(shell.window)
+        dialog = _open(shell, qtbot)
+        assert dialog.reopen.isChecked()
+
+        def refuse(on: bool, preferences_file: Path | None = None) -> Path:
+            raise PermissionError("read-only folder")
+
+        monkeypatch.setattr(preferences, "set_reopen_last_project", refuse)
+        dialog.reopen.setChecked(False)
+        # The next launch still reopens, so the window and the menu both say so.
+        assert shell.reopen_last_action.isChecked()
+        assert dialog.reopen.isChecked()
+        assert preferences.reopen_last_project(prefs_file) is True
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_edit_keyboard_shortcuts_opens_an_editor_that_takes_input(
+    qtbot, session_theme, tmp_path: Path
+) -> None:
+    from pyqtgraph.Qt import QtCore, QtWidgets
+
+    from tether.gui.shell import TetherShell
+
+    with TetherShell(preferences_file=tmp_path / "p.json") as shell:
+        qtbot.addWidget(shell.window)
+        shell.window.show()
+        dialog = _open(shell, qtbot)
+        qtbot.mouseClick(dialog.shortcuts, QtCore.Qt.MouseButton.LeftButton)
+        editor = shell._keymap_editor.dialog
+        qtbot.waitUntil(editor.isVisible, timeout=2000)
+        # Preferences closed first, so no modal window is left to block the editor.
+        assert not dialog.isVisible()
+        qtbot.waitUntil(lambda: QtWidgets.QApplication.activeModalWidget() is None, timeout=2000)
+        editor.close()
+
+
 def test_the_sidecar_interpreter_is_stored_absolute_and_forgotten_on_none(
     prefs: Path, tmp_path: Path
 ) -> None:
@@ -614,3 +1038,64 @@ def test_a_bad_stored_folder_reads_as_unset_and_other_keys_still_read(prefs: Pat
     stored = json.loads(prefs.read_text(encoding="utf-8"))
     assert stored["last_folders"] == {"recipe": str(prefs.parent)}
     assert stored["curator_name"] == "kept"
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_the_window_sets_the_default_work_folder_the_save_dialogs_start_in(
+    qtbot, session_theme, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """**Default work folder** in Preferences is where Extract… starts with nothing else (#1945)."""
+    from pyqtgraph.Qt import QtWidgets
+
+    from tether.gui.shell import TetherShell
+
+    prefs_file = tmp_path / "cfg" / "preferences.json"
+    work = tmp_path / "work"
+    work.mkdir()
+    asked: list[str] = []
+
+    def choose(_parent, _title, start):
+        asked.append(start)
+        return str(work)
+
+    monkeypatch.setattr(QtWidgets.QFileDialog, "getExistingDirectory", staticmethod(choose))
+    with TetherShell(preferences_file=prefs_file) as shell:
+        qtbot.addWidget(shell.window)
+        dialog = _open(shell, qtbot)
+        # Unset: the field is empty and names the documents folder; nothing to reset.
+        assert dialog.work_folder.text() == ""
+        assert str(shell.documents_folder) in dialog.work_folder.placeholderText()
+        assert not dialog.work_folder_reset.isEnabled()
+        dialog.work_folder_choose.click()
+        assert asked == [str(shell.documents_folder)]
+        assert dialog.work_folder.text() == str(work)
+        assert preferences.work_folder(prefs_file) == work
+        assert dialog.work_folder_reset.isEnabled()
+        # The save dialogs start there when no project is open and nothing is remembered.
+        assert shell._folders.start("project") == work
+        dialog.close()
+    # It survives a restart, and the window shows it again.
+    with TetherShell(preferences_file=prefs_file) as later:
+        qtbot.addWidget(later.window)
+        dialog = _open(later, qtbot)
+        assert dialog.work_folder.text() == str(work)
+        dialog.work_folder_reset.click()
+        assert preferences.work_folder(prefs_file) is None
+        assert dialog.work_folder.text() == ""
+        assert not dialog.work_folder_reset.isEnabled()
+        dialog.close()
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_a_shell_that_remembers_nothing_cannot_set_a_work_folder(qtbot, session_theme) -> None:
+    from tether.gui.shell import TetherShell
+
+    with TetherShell(preferences_file=None) as shell:
+        qtbot.addWidget(shell.window)
+        dialog = _open(shell, qtbot)
+        assert not dialog.work_folder_choose.isEnabled()
+        assert not dialog.work_folder_reset.isEnabled()
+        assert shell.work_folder is None
+        dialog.close()

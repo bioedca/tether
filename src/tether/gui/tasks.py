@@ -27,6 +27,7 @@ back a task later with no change for the callers of [`TaskRunner`][].
 
 from __future__ import annotations
 
+import os
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -452,6 +453,10 @@ class Job:
         The progress text the job showed when it ended.
     cancellable : bool
         Whether the job started with a **Cancel**; it keeps that after the job ends.
+    project : str or os.PathLike or None
+        The project that was open when the job started, or ``None`` (#2063). A section that
+        **Go to result** opens is a section of that project, so the result is offered only
+        while that project is open; see [`result_elsewhere`][tether.gui.tasks.Job.result_elsewhere].
     """
 
     number: int
@@ -466,6 +471,7 @@ class Job:
     posted: bool = False
     announced: bool = False
     final_progress: str = field(default="", repr=False)
+    project: str | os.PathLike[str] | None = None
     cancellable: bool = field(init=False, default=False)
 
     def __post_init__(self) -> None:
@@ -525,6 +531,37 @@ class Job:
         """What **Go to result** opens: ``go_to`` once the job is done, else ``None``."""
         return self.go_to if self.state is TaskState.DONE else None
 
+    def result_elsewhere(self, open_project: str | os.PathLike[str] | None) -> str | None:
+        """Name the project of the result when it is not ``open_project``, else ``None`` (#2063).
+
+        A section that **Go to result** opens shows the project open now, so a section result
+        of another project is not offered: this returns the file name of the job's project
+        while another project, or none, is open. A result that a callable opens, such as the
+        project an extraction wrote, opens its own file and is offered whatever is open, as
+        is a result of a job that started with no project open.
+
+        Examples
+        --------
+        >>> from tether.gui.tasks import Job, TaskState
+        >>> job = Job(1, "Idealizing project", None, 0.0, go_to="curate", project="a.tether")
+        >>> job.state = TaskState.DONE
+        >>> job.result_elsewhere("a.tether"), job.result_elsewhere("b.tether")
+        (None, 'a.tether')
+        """
+        target = self.result_target
+        if target is None or callable(target) or self.project is None:
+            return None
+        if open_project is not None and _same_file(self.project, open_project):
+            return None
+        return os.path.basename(os.fspath(self.project))
+
+
+def _same_file(a: str | os.PathLike[str], b: str | os.PathLike[str]) -> bool:
+    """Whether two paths name one file, after symbolic links and case where the system folds it."""
+    return os.path.normcase(os.path.realpath(os.fspath(a))) == os.path.normcase(
+        os.path.realpath(os.fspath(b))
+    )
+
 
 _END_WORDS = {
     TaskState.DONE: "finished",
@@ -546,6 +583,9 @@ class JobLog:
     ----------
     clock : callable, optional
         The clock of the elapsed times, in seconds. The default is ``time.monotonic``.
+    project : callable, optional
+        Returns the project open now, or ``None``. Each job records it when it begins
+        (#2063). The default is ``None``: no job records a project.
 
     Examples
     --------
@@ -560,8 +600,14 @@ class JobLog:
     >>> runner.shutdown()
     """
 
-    def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
+    def __init__(
+        self,
+        clock: Callable[[], float] = time.monotonic,
+        *,
+        project: Callable[[], str | os.PathLike[str] | None] | None = None,
+    ) -> None:
         self._clock = clock
+        self._project = project
         self._jobs: list[Job] = []
         self._listeners: list[Callable[[Job | None], object]] = []
         self._applying: Job | None = None
@@ -585,6 +631,10 @@ class JobLog:
     def now(self) -> float:
         """Return the time of the log's clock."""
         return self._clock()
+
+    def open_project(self) -> str | os.PathLike[str] | None:
+        """Return the project open now, or ``None`` when none is or the log reads none."""
+        return None if self._project is None else self._project()
 
     def subscribe(self, listener: Callable[[Job | None], object]) -> None:
         """Call ``listener(job)`` when a job begins or ends, and ``listener(None)`` when seen."""
@@ -616,9 +666,17 @@ class JobLog:
             The window's own cancel of the task. The default is ``None``: no **Cancel**.
         go_to : object, optional
             What **Go to result** opens once the job is done: a section id or a callable.
-            The default is ``None``.
+            The default is ``None``. The job records the project open now with it (#2063).
         """
-        job = Job(len(self._jobs) + 1, name, task, self._clock(), cancel, go_to)
+        job = Job(
+            len(self._jobs) + 1,
+            name,
+            task,
+            self._clock(),
+            cancel,
+            go_to,
+            project=self.open_project(),
+        )
         self._jobs.append(job)
         self._notify(job)
         return job

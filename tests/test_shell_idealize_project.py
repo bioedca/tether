@@ -21,6 +21,7 @@ The sidecar is not in this tier: its startup probe and its runner are the privat
 
 from __future__ import annotations
 
+import concurrent.futures
 import importlib.util
 import os
 import re
@@ -498,6 +499,34 @@ def test_a_cancel_before_the_write_leaves_the_project_unchanged(tmp_path, sideca
 # --- the window ---------------------------------------------------------------------------
 
 
+#: How long a fit may run on the worker thread: the guard of the gate in `_Sidecar`.
+FIT_LIMIT_S = 60.0
+#: How long the window may take to apply a fit that has ended, its own queued work included.
+APPLY_LIMIT_MS = 60_000
+
+
+def _wait_for_the_fit(shell, qtbot) -> None:
+    """Wait for the running fit to end, then for the window to apply its outcome (#2007).
+
+    Each half waits on what the code already does. The fit runs on the worker thread and
+    settles the future of its task, and needs nothing from the main thread: the first wait
+    blocks on that future and runs no event loop. The window applies the outcome when its
+    poll timer next fires on the main thread: the second wait runs the event loop until it
+    has, and its limit covers the window's own queued work as well.
+
+    One 10 s wait on ``is_idealizing`` used to count both. On macOS, in three workers late in
+    the tier, the fake fit took up to 1.9 s and single turns of the event loop took up to
+    7.2 s on the window's own work, so the poll could get its turn after the 10 s. That work
+    is bounded and only slower under load, so the window has a minute, as the gate has.
+    """
+    future = shell._idealize_future
+    if future is not None:
+        done, _ = concurrent.futures.wait([future], timeout=FIT_LIMIT_S)
+        if not done:
+            pytest.fail(f"the fit did not end within {FIT_LIMIT_S:.0f} s")
+    qtbot.waitUntil(lambda: not shell.is_idealizing, timeout=APPLY_LIMIT_MS)
+
+
 @pytest.fixture
 def shell(qapp, qtbot):
     from pyqtgraph.Qt import QtCore
@@ -585,7 +614,7 @@ def test_the_i_key_opens_the_dialog_and_fits_the_project(shell, qtbot, tmp_path,
         assert shell.show_idealize_dialog() is dialog and dialog.dialog.isVisible()
     finally:
         sidecar.gate.set()
-    qtbot.waitUntil(lambda: not shell.is_idealizing, timeout=10_000)
+    _wait_for_the_fit(shell, qtbot)
     assert [c[0] for c in sidecar.calls] == [1, 2, 3, 4], shell.status_message
     assert list_idealizations(project) == ["vbconhmm"]
     assert shell.status_message == (
@@ -626,7 +655,7 @@ def test_cancel_in_the_window_leaves_the_project_unchanged(shell, qtbot, tmp_pat
         shell.busy_indicator.cancel_button.click()
     finally:
         sidecar.gate.set()
-    qtbot.waitUntil(lambda: not shell.is_idealizing, timeout=10_000)
+    _wait_for_the_fit(shell, qtbot)
     assert len(sidecar.calls) == 1  # it stopped before the next state count
     assert list_idealizations(project) == []
     assert shell.status_message == "Idealize project cancelled: the project is unchanged"
@@ -650,7 +679,7 @@ def test_cancel_in_the_dialog_says_what_was_kept(shell, qtbot, tmp_path, sidecar
         assert dialog.stage.startswith("Cancelling")
     finally:
         sidecar.gate.set()
-    qtbot.waitUntil(lambda: not shell.is_idealizing, timeout=10_000)
+    _wait_for_the_fit(shell, qtbot)
     assert list_idealizations(project) == []
     assert dialog.summary == (
         "The fit was cancelled. No model was written. The project has no idealization model."
@@ -671,7 +700,7 @@ def test_refit_stale_only_from_the_dialog(shell, qtbot, tmp_path, sidecar) -> No
     dialog.set_choice(_fit(stale_only=True))
     assert dialog.ok_button.isEnabled()
     dialog.ok_button.click()
-    qtbot.waitUntil(lambda: not shell.is_idealizing, timeout=10_000)
+    _wait_for_the_fit(shell, qtbot)
     assert shell.status_message == (
         "Refitted the vbconhmm model (consensus VB-HMM): 2 states, 3 molecules fitted, "
         "1 of them stale"
@@ -694,7 +723,7 @@ def test_show_in_analyze_chooses_the_model_the_fit_wrote(shell, qtbot, tmp_path,
     dialog = shell.show_idealize_dialog()
     dialog.set_choice(_fit(method="ebhmm"))
     dialog.ok_button.click()
-    qtbot.waitUntil(lambda: not shell.is_idealizing, timeout=10_000)
+    _wait_for_the_fit(shell, qtbot)
     assert dialog.state == "done" and "Model ebhmm" in dialog.summary
     assert section.model_name == "vbconhmm"  # the choice stands until the button
     dialog.analyze_button.click()
@@ -832,12 +861,12 @@ def test_the_located_sidecar_is_used_at_the_next_start(
     assert dialog.located == f"Using {interpreter}, chosen with Locate…."
     assert not dialog.locate_button.isHidden()
     dialog.ok_button.click()
-    qtbot.waitUntil(lambda: not shell.is_idealizing, timeout=10_000)
+    _wait_for_the_fit(shell, qtbot)
     assert [str(p) for p in probed] == [str(interpreter)]
     assert dialog.state == "done" and dialog.summary.startswith("Fitted 1 molecules")
     # A fit started without the dialog uses it too.
     assert shell.idealize_project(_fit(nstates=2))
-    qtbot.waitUntil(lambda: not shell.is_idealizing, timeout=10_000)
+    _wait_for_the_fit(shell, qtbot)
     assert [str(p) for p in probed] == [str(interpreter)] * 2
 
 
@@ -853,7 +882,7 @@ def test_a_failed_probe_writes_nothing_and_gives_the_remedy(
     assert shell.load_project(project.path) is not None
     monkeypatch.setattr(service, "_probe", lambda _s: ProbeResult(False, "it did not start"))
     assert shell.idealize_project(_fit())
-    qtbot.waitUntil(lambda: not shell.is_idealizing, timeout=10_000)
+    _wait_for_the_fit(shell, qtbot)
     assert sidecar.calls == []
     assert list_idealizations(project) == []
     assert shell.status_message == (
@@ -874,7 +903,7 @@ def test_a_failed_fit_in_the_dialog_says_what_was_kept(
     monkeypatch.setattr(service, "_probe", lambda _s: ProbeResult(False, detail))
     dialog = shell.show_idealize_dialog()
     dialog.ok_button.click()
-    qtbot.waitUntil(lambda: not shell.is_idealizing, timeout=10_000)
+    _wait_for_the_fit(shell, qtbot)
     assert dialog.summary == (
         f"The fit failed: the sidecar did not start. {SIDECAR_REMEDY} No model was written. "
         "The project keeps its models: vbconhmm."
@@ -911,7 +940,7 @@ def test_a_fixed_state_count_from_the_dialog_is_the_count_stored(
     assert dialog.choice() == _fit(nstates=3)
     assert dialog.ok_button.isEnabled()
     dialog.ok_button.click()
-    qtbot.waitUntil(lambda: not shell.is_idealizing, timeout=10_000)
+    _wait_for_the_fit(shell, qtbot)
     assert sidecar.calls == [(3, "vbconhmm", [keys[0]])]  # one fit, at nstates=3
     stored = read_idealization(project, "vbconhmm")
     assert stored.nstates == 3
@@ -935,7 +964,7 @@ def test_a_located_sidecar_that_does_not_start_can_be_replaced_or_forgotten(
     monkeypatch.setattr(service, "_probe", lambda _s: ProbeResult(False, "no module tmaven"))
     dialog = shell.show_idealize_dialog()
     dialog.ok_button.click()
-    qtbot.waitUntil(lambda: not shell.is_idealizing, timeout=10_000)
+    _wait_for_the_fit(shell, qtbot)
     assert dialog.summary.startswith("The fit failed: the sidecar did not start.")
     dialog.dialog.close()
     # The remedy the failure names is there when the dialog opens again.
@@ -1084,7 +1113,7 @@ def test_the_states_column_counts_the_states_of_each_stored_path(
     assert all(_states_cell(shell, row) in ("", None) for row in rows.values())
 
     assert shell.idealize_project(_fit(nstates=3))
-    qtbot.waitUntil(lambda: not shell.is_idealizing, timeout=10_000)
+    _wait_for_the_fit(shell, qtbot)
     stored = read_idealization(project, "vbconhmm")
     assert len(stored.molecule_keys) == 4
     counts = []
@@ -1120,7 +1149,7 @@ def test_a_refit_without_a_molecule_empties_its_states_cell(
     assert shell.load_project(project.path) is not None
     rows = {trace.molecule_key: row for row, trace in enumerate(shell._traces)}
     assert shell.idealize_project(_fit(nstates=3))
-    qtbot.waitUntil(lambda: not shell.is_idealizing, timeout=10_000)
+    _wait_for_the_fit(shell, qtbot)
     assert _states_cell(shell, rows[keys[0]]) not in ("", None)
     assert _states_cell(shell, rows[keys[2]]) not in ("", None)
 
@@ -1129,7 +1158,7 @@ def test_a_refit_without_a_molecule_empties_its_states_cell(
     shell.molecule_list.setCurrentRow(rows[keys[2]])
     qtbot.keyClick(shell.molecule_list, QtCore.Qt.Key.Key_Backspace)
     assert shell.idealize_project(_fit(nstates=3))
-    qtbot.waitUntil(lambda: not shell.is_idealizing, timeout=10_000)
+    _wait_for_the_fit(shell, qtbot)
     stored = read_idealization(project, "vbconhmm")
     assert stored.molecule_keys == [keys[0]]
     assert _states_cell(shell, rows[keys[2]]) in ("", None)

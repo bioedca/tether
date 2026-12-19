@@ -623,10 +623,11 @@ not move the selection:
   shows. Moving on never changes the order of the list.
 
 This behavior is the preference **Advance after accept or reject**, which is on by default.
-**Curation → Keyboard shortcuts…** shows whether it is on. There is no settings window for it
-yet. A script that opens the window can turn it off with
-`TetherShell(advance_after_curation=False)`. Then Space and Backspace store the decision and
-keep the same molecule selected.
+**Curation → Keyboard shortcuts…** shows whether it is on. To turn it off, choose
+**Edit → Preferences…** and clear **Show the next trace after accept or reject**. Then Space and
+Backspace store the decision and keep the same molecule selected. The application keeps the
+setting for the next start. A script that opens the window can also set it with
+`TetherShell(advance_after_curation=False)`.
 
 When a button has the keyboard focus, **Space** and **Enter** push that button. They do not
 accept the molecule or jump to it. Click the molecule list to curate with the keys again.
@@ -1119,6 +1120,23 @@ computer:
 - The size of the window and the positions of its panels.
 - The curator name, if you set one.
 - Whether the application opens your last project when it starts.
+- The theme, whether accept and reject show the next trace, and the detail level.
+- The default work folder, and the folder where you last saved each kind of file.
+
+**Edit → Preferences…** shows these settings in one window, with the trace colors and the
+update check. On macOS the item is in the application menu, **Tether**. A change
+takes effect at once. The menu items of each setting still work, for example **View → Theme**.
+They show the same value as the window.
+
+**Default work folder** is where a save dialog starts when no project is open. **Extract…**
+and **Make channel map…** use it, and so do the other save dialogs. A dialog uses this folder
+only if you have not saved that kind of file before. Click **Choose…** to set the folder. Click
+**Use Documents** to go back to your documents folder, the default. With a project open, a save
+dialog starts in the folder of the project.
+
+**Detail level** is **Simple** or **Expert**, and Simple is the default. Expert is for more
+options and the full identifiers. In this version the application keeps the setting, but no
+page changes with it yet.
 
 When you start the application without a project, it opens the top project of
 **File → Open recent** again. Then it shows the section of the next step that `tether status`
