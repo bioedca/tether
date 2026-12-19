@@ -2548,6 +2548,8 @@ class TetherShell:
             window=self._window,
             jobs=self._jobs,
             section=PREPARE_SECTION,
+            # The options form shows the Simple or the Expert level and follows it (#1946).
+            detail=self._detail,
         )
         return self._extraction.widget
 

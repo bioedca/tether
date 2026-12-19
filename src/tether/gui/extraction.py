@@ -55,7 +55,14 @@ Deep-LASI ``.tmap``), sets the extraction options, and then:
 The options form has one row for each field of
 [`ExtractionFields`][tether.services.profile.ExtractionFields], the fields of an extraction
 profile (#349): every field of [`ExtractOptions`][tether.project.extract.ExtractOptions], with
-the channel layout as its four profile fields. A value is checked by the same
+the channel layout as its four profile fields. Each row has a label in plain words with its
+unit, and a tooltip with one sentence and the field's code name ([`OPTION_TEXTS`][]); the
+rows sit in the groups of [`OPTION_GROUPS`][] (#1946). At the Simple detail level the form
+shows the [`BASIC_OPTIONS`][] and one line on the others; at Expert, every option with its
+code name. The level changes only what shows: both read the same profile. An option the
+channel layout does not use ([`unused_options`][]) is not offered, a line says why, and the
+run reads it at its default. **Reset to defaults** sets every option back to its default,
+and a changed option is marked ([`CHANGED_MARK`][]). A value is checked by the same
 [`ExtractionError`][tether.project.extract.ExtractionError] path as the command line, and the
 error shows beside **Preview** and **Extract…**; it is never a raw traceback.
 
@@ -94,25 +101,35 @@ if TYPE_CHECKING:
     from tether.services.profile import ExtractionProfile
 
 __all__ = [
+    "BASIC_OPTIONS",
+    "CHANGED_MARK",
     "DONOR_SIDE_GUIDE",
     "HALF_TEXTS",
     "HALVES_NOTE",
     "INCONCLUSIVE_VERDICTS",
     "NEXT_CHECK_TEXT",
     "NOT_RUN_YET",
+    "OPTION_GROUPS",
+    "OPTION_TEXTS",
+    "OTHERS_AT_DEFAULTS",
     "OVER_GATE_TEXTS",
     "REGISTRATION_SOURCES",
     "RESULT_TEXTS",
     "RULE_TEXTS",
     "VIEW_NAMES",
     "ExtractionSection",
+    "OptionText",
     "half_lines",
     "half_means",
     "movie_filter",
     "movie_summary",
+    "option_label",
+    "option_tooltip",
     "over_gate_text",
     "preview_overlays",
     "preview_result_lines",
+    "unused_options",
+    "unused_text",
     "with_next_check",
 ]
 
@@ -205,6 +222,254 @@ NEXT_CHECK_TEXT = (
 #: The guide, and its section, that the next check links to.
 DONOR_SIDE_GUIDE = "docs/how-to/extract-traces.md"
 _NEXT_CHECK_SECTION = "#when-the-donor-side-check-cannot-decide"
+
+
+@dataclass(frozen=True)
+class OptionText:
+    """The words of one extraction option on the page (#1946).
+
+    ``label`` names the option in plain words and ``unit`` is its unit, empty for a choice or
+    a plain number. ``tip`` is one sentence on what it does; the tooltip adds the code name.
+    ``group`` is one of [`OPTION_GROUPS`][].
+    """
+
+    label: str
+    unit: str
+    tip: str
+    group: str
+
+
+#: The groups of the options form, in their order (#1946).
+OPTION_GROUPS: tuple[str, ...] = (
+    "Channels",
+    "Detection",
+    "Registration",
+    "Colocalization",
+    "Apertures and background",
+)
+
+_CHANNELS, _DETECTION, _REGISTRATION, _COLOC, _APERTURES = OPTION_GROUPS
+
+#: The label, unit, tooltip and group of each option, by its code name (#1946). A test fails
+#: when a field of the extraction profile has no entry. The units are those of
+#: ``ExtractionFields``; the extraction guide lists each label beside its code name.
+OPTION_TEXTS: dict[str, OptionText] = {
+    "donor_side": OptionText(
+        "Donor half",
+        "",
+        "Which half of a side-by-side frame holds the donor, when no channel layout is set.",
+        _CHANNELS,
+    ),
+    "channel_layout": OptionText(
+        "Channel layout",
+        "",
+        "Where the two channels are in each frame: side by side, top and bottom, or two "
+        "rectangles.",
+        _CHANNELS,
+    ),
+    "channel_layout_donor": OptionText(
+        "Donor half of the layout",
+        "",
+        "Which half of the channel layout holds the donor.",
+        _CHANNELS,
+    ),
+    "channel_layout_donor_rect": OptionText(
+        "Donor rectangle",
+        "px",
+        "The donor rectangle of a rectangles layout as y1, x1, y2, x2, counted from 1.",
+        _CHANNELS,
+    ),
+    "channel_layout_acceptor_rect": OptionText(
+        "Acceptor rectangle",
+        "px",
+        "The acceptor rectangle of a rectangles layout as y1, x1, y2, x2, counted from 1.",
+        _CHANNELS,
+    ),
+    "detection_mode": OptionText(
+        "Detection method",
+        "",
+        "How spots are found; empty uses wavelet.",
+        _DETECTION,
+    ),
+    "detection_threshold": OptionText(
+        "Detection threshold",
+        "fraction of the maximum",
+        "The share of the detection image's maximum that a spot must reach, from 0 to below 1; "
+        "the intensity, bandpass and zmw methods use it, and empty uses the method's own.",
+        _DETECTION,
+    ),
+    "detection_block": OptionText(
+        "Frames averaged for detection",
+        "frames",
+        "How many frames are averaged into the image that spots are found in.",
+        _DETECTION,
+    ),
+    "min_separation": OptionText(
+        "Minimum spot separation",
+        "px",
+        "The smallest distance between two spots; empty uses the method's own.",
+        _DETECTION,
+    ),
+    "prealign": OptionText(
+        "Prealignment",
+        "",
+        "How the two halves are first lined up: a shift only, or a shift, a turn and a scale.",
+        _REGISTRATION,
+    ),
+    "prealign_upsample": OptionText(
+        "Prealignment upsampling",
+        "",
+        "How finely the first lining-up resolves a shift: 10 resolves a tenth of a pixel.",
+        _REGISTRATION,
+    ),
+    "prealign_low_sigma": OptionText(
+        "Prealignment low sigma",
+        "px",
+        "The smaller blur of the filter applied before the first lining-up.",
+        _REGISTRATION,
+    ),
+    "prealign_high_sigma": OptionText(
+        "Prealignment high sigma",
+        "px",
+        "The larger blur of the filter applied before the first lining-up.",
+        _REGISTRATION,
+    ),
+    "pair_tol": OptionText(
+        "Pairing tolerance",
+        "px",
+        "How far apart a donor and an acceptor spot may be to pair them for the channel map.",
+        _REGISTRATION,
+    ),
+    "rms_gate": OptionText(
+        "Registration gate",
+        "px",
+        "The largest RMS residual of the channel map that passes; over it, every molecule is "
+        "tagged low-confidence-registration.",
+        _REGISTRATION,
+    ),
+    "coloc_distance": OptionText(
+        "Colocalization distance",
+        "px",
+        "How far from where the map puts it an acceptor spot may be found.",
+        _COLOC,
+    ),
+    "colocalization": OptionText(
+        "Colocalization rule",
+        "",
+        "Which donor spots are molecules: only those with an acceptor spot where the map puts "
+        "it, or every donor spot.",
+        _COLOC,
+    ),
+    "window": OptionText(
+        "Aperture window",
+        "px",
+        "The side of the square cut around each spot; an odd number.",
+        _APERTURES,
+    ),
+    "disk_radius": OptionText(
+        "Signal disk radius",
+        "px",
+        "The radius of the disk whose pixels are summed as the signal of a spot.",
+        _APERTURES,
+    ),
+    "ring_inner": OptionText(
+        "Background ring inner radius",
+        "px",
+        "The inner radius of the ring whose pixels give the background of a spot.",
+        _APERTURES,
+    ),
+    "ring_outer": OptionText(
+        "Background ring outer radius",
+        "px",
+        "The outer radius of the ring whose pixels give the background of a spot.",
+        _APERTURES,
+    ),
+    "bg_window": OptionText(
+        "Background window",
+        "frames",
+        "How many frames the moving average of the background spans.",
+        _APERTURES,
+    ),
+}
+
+#: The options the Simple detail level shows: the ones a first extraction needs (#1946).
+#: The layout and its donor, the detection method and its threshold (only three methods use
+#: the threshold), and the colocalization rule. The others keep their values when hidden.
+BASIC_OPTIONS: frozenset[str] = frozenset(
+    {
+        "donor_side",
+        "channel_layout",
+        "channel_layout_donor",
+        "channel_layout_donor_rect",
+        "channel_layout_acceptor_rect",
+        "detection_mode",
+        "detection_threshold",
+        "colocalization",
+    }
+)
+
+#: The line under the basic options at the Simple level when the others are at their defaults.
+OTHERS_AT_DEFAULTS = (
+    "Other options at their defaults. Choose Expert in Preferences to see every option."
+)
+#: The mark before the label of an option that differs from its default (#1946).
+CHANGED_MARK = "• "
+
+# Why the chosen channel layout does not use an option (#1946).
+_LAYOUT_NAMES_DONOR = "the channel layout names the donor"
+_NEEDS_LAYOUT = "only a channel layout with two halves uses it"
+_RECTANGLES_ONLY = "only a rectangles layout uses it"
+_RECTANGLES_NAME = "the two rectangles name the channels"
+_RECTS = ("channel_layout_donor_rect", "channel_layout_acceptor_rect")
+
+
+def unused_options(layout: str) -> dict[str, str]:
+    """Return the options the channel ``layout`` does not use, each with why (#1946).
+
+    ``layout`` is the text of ``channel_layout``: empty for none, which is the side-by-side
+    split ``donor_side`` names, or ``side-by-side``, ``top-bottom`` or ``rectangles``. A
+    layout names its own donor, so ``donor_side`` is unused beside one; the donor half needs
+    a half layout, and the two rectangles a rectangles layout. An unknown kind uses all.
+    """
+    if not layout:
+        return {"channel_layout_donor": _NEEDS_LAYOUT, **dict.fromkeys(_RECTS, _RECTANGLES_ONLY)}
+    if layout in ("side-by-side", "top-bottom"):
+        return {"donor_side": _LAYOUT_NAMES_DONOR, **dict.fromkeys(_RECTS, _RECTANGLES_ONLY)}
+    if layout == "rectangles":
+        return {"donor_side": _LAYOUT_NAMES_DONOR, "channel_layout_donor": _RECTANGLES_NAME}
+    return {}
+
+
+def unused_text(unused: Mapping[str, str]) -> str:
+    """Return the line that names each option the layout does not use and why, or ``""``."""
+    if not unused:
+        return ""
+    lines = [f"{OPTION_TEXTS[name].label}: {why}." for name, why in unused.items()]
+    return "\n".join(["Not offered with this channel layout:", *lines])
+
+
+def option_label(name: str, *, expert: bool = False, changed: bool = False) -> str:
+    """Return the label of option ``name``: plain words and unit, at Expert its code name.
+
+    An option that differs from its default starts with [`CHANGED_MARK`][] (#1946).
+    """
+    words = OPTION_TEXTS[name]
+    text = f"{words.label} ({words.unit})" if words.unit else words.label
+    if expert:
+        text = f"{text} · {name}"
+    return f"{CHANGED_MARK}{text}" if changed else text
+
+
+def option_tooltip(name: str, default: str | None = None) -> str:
+    """Return the tooltip of option ``name``: its sentence and its code name (#1946).
+
+    With ``default``, the option differs from it, and the tooltip says so.
+    """
+    text = f"{OPTION_TEXTS[name].tip} Code name: {name}."
+    if default is not None:
+        text += f" Changed from its default, {default or 'none'}."
+    return text
+
 
 # The stage outcomes the panel reads, as the stage table shows them; the page reaches the
 # core only through tether.services (ADR-0100), and a test keeps these equal to the core's.
@@ -381,8 +646,10 @@ class ExtractionSection:
     default; it is called on the first preview that has spots to show. With ``jobs``, a
     [`JobLog`][tether.gui.tasks.JobLog], each preview and extraction is a job of the
     session's **Jobs** panel (#1926): **Go to result** of a preview opens ``section``, the
-    id of the section that shows this page, and of an extraction the new project. Create this on the
-    main thread, after the ``QApplication``. The page is [`widget`][].
+    id of the section that shows this page, and of an extraction the new project. ``detail``
+    is the shell's [`DetailLevel`][tether.gui.preferences.DetailLevel]: the options form
+    shows its level and follows a change (#1946); without one it shows the Simple level.
+    Create this on the main thread, after the ``QApplication``. The page is [`widget`][].
     """
 
     # The movie that **Use in extraction** gave with a frame time typed for it, and that
@@ -400,9 +667,13 @@ class ExtractionSection:
         panel_factory: Callable[[], Any] | None = None,
         jobs: JobLog | None = None,
         section: str | None = None,
+        detail: Any = None,
     ) -> None:
         from tether.gui.task_service import TaskService
 
+        # The options form follows the detail level (#1946): the shell's DetailLevel, read
+        # now and followed on its ``changed``; Simple, the default level, without one.
+        self._expert = detail is not None and bool(detail.expert)
         self._status = status
         self._open_project = open_project
         self._window = window
@@ -416,6 +687,9 @@ class ExtractionSection:
         self._overlay_views: tuple[str, ...] = ()
         self._inputs: dict[str, Any] = {}
         self._build()
+        self._detail = detail
+        if detail is not None:
+            detail.changed.connect(self.set_detail_level)
 
     # --- widgets ------------------------------------------------------------------
 
@@ -486,29 +760,7 @@ class ExtractionSection:
         left_layout.addWidget(movie_box)
         left_layout.addWidget(self._build_project_box())
 
-        options_box = QtWidgets.QGroupBox("Options")
-        options_form = QtWidgets.QFormLayout(options_box)
-        self._fields: dict[str, Any] = {}
-        texts = preview_service.default_texts()
-        for spec in preview_service.FORM_FIELDS:
-            if spec.kind == "choice":
-                widget = QtWidgets.QComboBox()
-                if spec.optional:
-                    widget.addItem("(none)", "")
-                for choice in spec.choices:
-                    widget.addItem(choice, choice)
-                widget.setCurrentIndex(max(widget.findData(texts[spec.name]), 0))
-            else:
-                widget = QtWidgets.QLineEdit(texts[spec.name])
-                if spec.optional:
-                    widget.setPlaceholderText("(none)")
-            widget.setAccessibleName(spec.name)
-            options_form.addRow(spec.name, widget)
-            self._fields[spec.name] = widget
-        scroll = QtWidgets.QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setWidget(options_box)
-        left_layout.addWidget(scroll, 1)
+        left_layout.addWidget(self._build_options(), 1)
         self._build_feature_option(left_layout)
         splitter.addWidget(left)
         # Preview and Extract… sit in a bar under the scrolled content, so they stay in view
@@ -672,6 +924,183 @@ class ExtractionSection:
         self._frame_time_typed_by_user = False
         self._show_frame_time(None, None)
         return box
+
+    def _build_options(self) -> Any:
+        """Build the options form: one group per [`OPTION_GROUPS`][], one row per option (#1946).
+
+        Each row has the label of [`option_label`][] and the tooltip of
+        [`option_tooltip`][], on the label and on the input. Over the groups sit **Reset to
+        defaults** and, at the Simple level, the line on the options it hides.
+        """
+        from pyqtgraph.Qt import QtWidgets
+
+        options_box = QtWidgets.QGroupBox("Options")
+        options_box.setAccessibleName("Extraction options")
+        options_layout = QtWidgets.QVBoxLayout(options_box)
+        top = QtWidgets.QHBoxLayout()
+        self._reset_button = QtWidgets.QPushButton("Reset to defaults")
+        self._reset_button.setToolTip("Set every option back to its default.")
+        self._reset_button.clicked.connect(self.reset_options)
+        top.addWidget(self._reset_button)
+        top.addStretch(1)
+        options_layout.addLayout(top)
+        self._others_label = QtWidgets.QLabel()
+        self._others_label.setWordWrap(True)
+        self._others_label.setAccessibleName("Other options")
+        options_layout.addWidget(self._others_label)
+        self._fields: dict[str, Any] = {}
+        self._labels: dict[str, Any] = {}
+        self._defaults = preview_service.default_texts()
+        self._group_boxes: dict[str, Any] = {}
+        self._group_forms: dict[str, Any] = {}
+        for group in OPTION_GROUPS:
+            box = QtWidgets.QGroupBox(group)
+            box.setAccessibleName(f"{group} options")
+            self._group_boxes[group] = box
+            self._group_forms[group] = QtWidgets.QFormLayout(box)
+            options_layout.addWidget(box)
+            if group == _CHANNELS:
+                # Which options the layout leaves out, and why, under the Channels rows.
+                self._unused_label = QtWidgets.QLabel()
+                self._unused_label.setWordWrap(True)
+                self._unused_label.setAccessibleName("Options not offered with this layout")
+        for spec in preview_service.FORM_FIELDS:
+            if spec.kind == "choice":
+                widget = QtWidgets.QComboBox()
+                if spec.optional:
+                    widget.addItem("(none)", "")
+                for choice in spec.choices:
+                    widget.addItem(choice, choice)
+                widget.setCurrentIndex(max(widget.findData(self._defaults[spec.name]), 0))
+                widget.currentIndexChanged.connect(self._refresh_options)
+            else:
+                widget = QtWidgets.QLineEdit(self._defaults[spec.name])
+                if spec.optional:
+                    widget.setPlaceholderText("(none)")
+                widget.textChanged.connect(self._refresh_options)
+            widget.setAccessibleName(spec.name)
+            label = QtWidgets.QLabel(option_label(spec.name))
+            label.setBuddy(widget)
+            self._group_forms[OPTION_TEXTS[spec.name].group].addRow(label, widget)
+            self._fields[spec.name] = widget
+            self._labels[spec.name] = label
+        self._group_forms[_CHANNELS].addRow(self._unused_label)
+        options_layout.addStretch(1)
+        scroll = QtWidgets.QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setWidget(options_box)
+        self._refresh_options()
+        return scroll
+
+    # --- the detail level and the options form (#1946) ------------------------------
+
+    @property
+    def detail_level(self) -> str:
+        """The detail level the options form shows: ``"simple"`` or ``"expert"`` (#1946)."""
+        return "expert" if self._expert else "simple"
+
+    def set_detail_level(self, level: str) -> None:
+        """Show the basic options (``"simple"``) or every option with its code name (``"expert"``).
+
+        Only what shows changes: every option keeps its value, so a preview and **Extract…**
+        read the same profile at both levels. The shell calls this when its detail level
+        changes. Raises `ValueError` for another value.
+        """
+        if level not in ("simple", "expert"):
+            raise ValueError(f"the detail level must be 'simple' or 'expert', not {level!r}")
+        self._expert = level == "expert"
+        self._refresh_options()
+
+    def reset_options(self) -> None:
+        """Set every option back to its registered default, as **Reset to defaults** does.
+
+        The defaults are those of the extraction profile, the defaults of the command line.
+        The movie, the registration and the **New project** group are not options and stay.
+        """
+        for name, text in self._defaults.items():
+            self.set_field(name, text)
+        self._status("Extraction options reset to their defaults")
+
+    def changed_options(self) -> list[str]:
+        """Return the options whose value differs from its default, in form order (#1946)."""
+        texts = self.form_texts()
+        return [name for name in self._fields if texts[name].strip() != self._defaults[name]]
+
+    def shown_options(self) -> list[str]:
+        """Return the options the form offers now, in form order (#1946).
+
+        At Simple, the [`BASIC_OPTIONS`][]; at Expert, every option. Neither offers an
+        option that the channel layout does not use ([`unused_options`][]).
+        """
+        unused = unused_options(self.form_texts()["channel_layout"])
+        return [
+            name
+            for name in self._fields
+            if (self._expert or name in BASIC_OPTIONS) and name not in unused
+        ]
+
+    def option_texts(self) -> dict[str, str]:
+        """Return the text of each option as a preview and **Extract…** read it (#1946).
+
+        The text of each form row ([`form_texts`][]), except that an option the channel
+        layout does not use reads as its default, so a value left in a row the form no
+        longer offers cannot clash with the layout.
+        """
+        texts = self.form_texts()
+        for name in unused_options(texts["channel_layout"]):
+            texts[name] = self._defaults[name]
+        return texts
+
+    @property
+    def option_labels(self) -> Mapping[str, Any]:
+        """The label of each form row, by option name (#1946)."""
+        return dict(self._labels)
+
+    @property
+    def others_label(self) -> Any:
+        """The line on the options the Simple level hides, empty at Expert (#1946)."""
+        return self._others_label
+
+    @property
+    def unused_label(self) -> Any:
+        """The line that names the options the channel layout does not use, and why."""
+        return self._unused_label
+
+    @property
+    def reset_button(self) -> Any:
+        """**Reset to defaults** over the options (#1946)."""
+        return self._reset_button
+
+    def _refresh_options(self, *_args: object) -> None:
+        """Show the rows of the level and layout, and mark each option that was changed."""
+        shown = set(self.shown_options())
+        changed = set(self.changed_options())
+        for name, widget in self._fields.items():
+            mark = name in changed
+            self._labels[name].setText(option_label(name, expert=self._expert, changed=mark))
+            tip = option_tooltip(name, self._defaults[name] if mark else None)
+            self._labels[name].setToolTip(tip)
+            widget.setToolTip(tip)
+            group = OPTION_TEXTS[name].group
+            self._group_forms[group].setRowVisible(widget, name in shown)
+        for group, box in self._group_boxes.items():
+            box.setHidden(not any(OPTION_TEXTS[name].group == group for name in shown))
+        unused = unused_text(unused_options(self.form_texts()["channel_layout"]))
+        self._unused_label.setText(unused)
+        self._group_forms[_CHANNELS].setRowVisible(self._unused_label, bool(unused))
+        hidden_changed = [name for name in changed if name not in BASIC_OPTIONS]
+        if self._expert:
+            others = ""
+        elif hidden_changed:
+            n = len(hidden_changed)
+            others = (
+                f"{n} other option{'s' if n > 1 else ''} not at {'their' if n > 1 else 'its'} "
+                "default. Choose Expert in Preferences to see every option."
+            )
+        else:
+            others = OTHERS_AT_DEFAULTS
+        self._others_label.setText(others)
+        self._others_label.setHidden(not others)
 
     # --- the state a test reads ---------------------------------------------------
 
@@ -996,7 +1425,7 @@ class ExtractionSection:
                 raise RequestError("choose a movie first")
             if source != "native" and source_path is None:
                 raise RequestError(f"choose the {_SOURCE_LABELS[source]} first")
-            profile = preview_service.profile_from_texts(self.form_texts())
+            profile = preview_service.profile_from_texts(self.option_texts())
         except RequestError as exc:
             self._error_label.setText(f"Not started: {exc}")
             return None
@@ -1414,6 +1843,10 @@ class ExtractionSection:
         The last preview is cleared too: its stages hold views of the movie's frames, so
         keeping it would keep the movie's memory map or temporary copy (#1415).
         """
+        if self._detail is not None:
+            # The shell's level outlives the page: it no longer reaches a closed form.
+            self._detail.changed.disconnect(self.set_detail_level)
+            self._detail = None
         self._tasks.cancel()  # a preview then closes its movie when its work returns
         self._tasks.abandon()
         self._tasks.shutdown()
