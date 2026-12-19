@@ -229,8 +229,10 @@ wheel over an image, a hint near it tells you this.
    The channel layout decides which donor options the page offers. With no layout,
    **Donor half** names the donor half. A layout names its own donor, so **Donor half** is
    then not offered. A line under **Channels** says which options are not offered, and why.
-   Tether reads such an option at its default. A dot before a label marks an option that
-   differs from its default. **Reset to defaults** sets every option back to its default.
+   Tether reads such an option at its default.
+
+   A dot before a label marks an option that differs from its default. **Reset to defaults**
+   sets every option back to its default.
 
    Fill the **New project** group under **Movie**. It asks for the two values that the new
    project needs from you:
