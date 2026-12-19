@@ -33,6 +33,8 @@ import importlib.util
 import sys
 from pathlib import Path
 
+import pytest
+
 _REPO = Path(__file__).resolve().parents[1]
 SCRIPT = _REPO / "scripts" / "verify_postmerge_checks.py"
 
@@ -268,6 +270,72 @@ def test_skipped_is_accepted_for_commitlint_and_nothing_else() -> None:
     runs.append(_run("commitlint", "failure"))
     violations = guard.evaluate(runs, CONTEXTS, V070_COMMIT)
     assert len(violations) == 1 and "commitlint" in violations[0]
+
+
+CI_SUITE, SIDECAR_SUITE, SCHEMA_SUITE = 134040312444, 134040312425, 134040312714
+
+
+def _suites(runs: list[dict], reused: dict[int, str]) -> list[dict]:
+    """Put each run in its workflow's suite, as on `main`, and add a marker per suite in ``reused``.
+
+    The suites are those of the candidate run of #2021 (2026-12-15); a reused run on `main` (#1908,
+    ADR-0173) adds the job ``reused result`` to the suite of each workflow that rested on it.
+    """
+    for run in runs:
+        suite = {"sidecar / parity": SIDECAR_SUITE, "schema-guard": SCHEMA_SUITE}
+        run["check_suite"] = {"id": suite.get(run["name"], CI_SUITE)}
+    for suite, conclusion in reused.items():
+        runs.append(_run(guard.REUSED_MARKER, conclusion) | {"check_suite": {"id": suite}})
+    return runs
+
+
+def test_a_full_run_of_its_own_passes_a_tagged_commit() -> None:
+    """A marker that skipped means the workflow ran in full: nothing changes for that run."""
+    runs = _suites(_all_green(), {CI_SUITE: "skipped", SIDECAR_SUITE: "skipped"})
+    assert guard.evaluate(runs, CONTEXTS, V070_COMMIT) == []
+
+
+@pytest.mark.parametrize("conclusion", ["success", "failure", "cancelled"])
+def test_a_tagged_commit_that_rests_on_a_candidate_is_refused(conclusion: str) -> None:
+    """ADR-0173: every context of the reused workflow run is a violation until a re-run."""
+    runs = _suites(_all_green(), {SIDECAR_SUITE: conclusion})
+    (violation,) = guard.evaluate(runs, CONTEXTS, V070_COMMIT)
+    assert "'sidecar / parity' rests on a merge-queue candidate's result" in violation
+    assert V070_COMMIT in violation and "re-run all jobs" in violation
+    runs = _suites(_all_green(), {CI_SUITE: conclusion})
+    assert len(guard.evaluate(runs, CONTEXTS, V070_COMMIT)) == 9, "all nine ci.yml contexts"
+
+
+def test_a_marker_still_running_counts_as_reuse() -> None:
+    runs = _suites(_all_green(), {})
+    marker = _run(guard.REUSED_MARKER, status="in_progress") | {"check_suite": {"id": SCHEMA_SUITE}}
+    assert len(guard.evaluate([*runs, marker], CONTEXTS, V070_COMMIT)) == 1
+
+
+def test_a_re_run_in_the_same_suite_clears_the_reuse() -> None:
+    """Re-run all jobs: the marker's later attempt skips, so the suite ran in full."""
+    runs = _suites(_all_green(), {SCHEMA_SUITE: "success"})
+    later = _run(guard.REUSED_MARKER, "skipped", started="2026-07-12T09:00:00Z")
+    runs.append(later | {"check_suite": {"id": SCHEMA_SUITE}})
+    assert guard.evaluate(runs, CONTEXTS, V070_COMMIT) == []
+
+
+def test_a_later_full_run_in_another_suite_clears_the_reuse() -> None:
+    """The nightly sidecar run lands a newer suite on the tagged commit; it decides."""
+    runs = _suites(_all_green(), {SIDECAR_SUITE: "success"})
+    nightly = _run(
+        "sidecar / parity", started="2026-07-13T06:37:00Z", completed="2026-07-13T07:00:00Z"
+    )
+    runs.append(nightly | {"check_suite": {"id": 1}})
+    assert guard.evaluate(runs, CONTEXTS, V070_COMMIT) == []
+
+
+def test_a_marker_refuses_nothing_that_was_already_refused_or_unrelated() -> None:
+    """The rule only adds a refusal: a red context keeps its own message, and runs with no suite
+    (every fixture above) are judged as before."""
+    runs = _suites(_v070_shape(), {SIDECAR_SUITE: "success"})
+    (violation,) = guard.evaluate(runs, CONTEXTS, V070_COMMIT)
+    assert "concluded 'failure'" in violation
 
 
 def test_paginated_page_stream_is_flattened() -> None:

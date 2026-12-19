@@ -1,0 +1,89 @@
+# SPDX-FileCopyrightText: 2026 The Tether Authors <bioedca@u.northwestern.edu>
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# The test modules that run on the Linux leg of the required `test` matrix only (#1905,
+# ADR-0172). On macOS and Windows the `test` job deselects each module below with the options
+# `scripts/os_scope.py --github-output` writes; the Linux leg and every local run still run them.
+# A module that is not listed runs on all three systems, so a new module does by default.
+#
+# Each entry names its module (`path`), its rule (`rule`) and why it gives the same result on
+# every system (`reason`). The two rules, decided by the maintainer on 2026-12-12:
+#
+#   text-only     the module only reads files of the repository and runs no product code;
+#   linux-runner  the module tests one script (`script`) that only a Linux runner starts.
+#
+# tests/test_os_scope.py holds each entry to its rule, so a module that breaks it fails there.
+# A change to this list needs the maintainer's approval on the Decision Desk before it merges,
+# and lowers (or raises back) `min_collected` of the macOS and Windows legs in
+# tests/skip_budget.toml by the number of tests it moves.
+
+[[module]]
+path = "tests/test_docs_ai_use.py"
+rule = "text-only"
+reason = "Reads README.md, docs/ai-use.md, the pull request template and mkdocs.yml as text."
+
+[[module]]
+path = "tests/test_docs_ai_use_policy.py"
+rule = "text-only"
+reason = "Reads CONTRIBUTING.md, the AI-use pages and mkdocs.yml as text."
+
+[[module]]
+path = "tests/test_docs_citing_references.py"
+rule = "text-only"
+reason = "Reads docs/citing.md and CITATION.cff as text."
+
+[[module]]
+path = "tests/test_docs_export_columns.py"
+rule = "text-only"
+reason = "Reads the exports reference page, mkdocs.yml and the source of the export code as text (ast); runs none of it."
+
+[[module]]
+path = "tests/test_docs_feature_claims.py"
+rule = "text-only"
+reason = "Reads README.md, two site pages and the package source as text (ast); runs none of it."
+
+[[module]]
+path = "tests/test_docs_install_release.py"
+rule = "text-only"
+reason = "Reads docs/install.md, docs/compatibility.md and docs/release.md as text."
+
+[[module]]
+path = "tests/test_docs_launcher_path.py"
+rule = "text-only"
+reason = "Reads README.md and every docs page as text."
+
+[[module]]
+path = "tests/test_docs_prd_pointers.py"
+rule = "text-only"
+reason = "Reads every docs page and mkdocs.yml as text."
+
+[[module]]
+path = "tests/test_docs_release_deploy.py"
+rule = "text-only"
+reason = "Reads docs/release.md and docs.yml as text."
+
+[[module]]
+path = "tests/test_docs_release_read.py"
+rule = "text-only"
+reason = "Reads docs/release.md, README.md, docs/ai-use.md and mkdocs.yml as text."
+
+[[module]]
+path = "tests/test_docs_release_status.py"
+rule = "text-only"
+reason = "Reads docs/stability.md, docs/release.md and SECURITY.md as text."
+
+[[module]]
+path = "tests/test_docs_schema_reference.py"
+rule = "text-only"
+reason = "Reads the store-format reference page and schema/schema_frozen.json as text."
+
+[[module]]
+path = "tests/test_docs_update_procedure.py"
+rule = "text-only"
+reason = "Reads the install, packaging and troubleshooting pages, packaging.yml and the source of the update notice as text (ast); runs none of it."
+
+[[module]]
+path = "tests/test_merge_queue.py"
+rule = "linux-runner"
+script = "scripts/merge_queue.py"
+reason = "Only merge-queue.yml starts the script, on ubuntu-latest; people and agents join by workflow dispatch (AGENTS.md, docs/maintainers/merge-queue.md), never by running it."

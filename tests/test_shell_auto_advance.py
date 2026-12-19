@@ -119,7 +119,7 @@ def test_preference_off_keeps_the_selection_as_before(shell_off, qtbot, tmp_path
     project, keys = _store(tmp_path)
     assert shell.load_project(project.path) is not None
     shell.molecule_list.setCurrentRow(0)
-    target = shell._traces[0].name or keys[0]
+    target = "mol-0"  # the list's name, never the 64-hex key (#1934)
 
     qtbot.keyClick(shell.molecule_list, QtCore.Qt.Key.Key_Space)
     assert project.curation_label(keys[0]) == 1
@@ -191,7 +191,7 @@ def test_unreject_does_not_advance(shell, qtbot, tmp_path) -> None:
 
     assert project.curation_label(keys[1]) == 0
     assert shell.molecule_list.currentRow() == 1
-    assert shell.status_message == f"Un-rejected {shell._traces[1].name or keys[1]}"
+    assert shell.status_message == "Un-rejected mol-1"
 
 
 @pytest.mark.parametrize("key_name", ["Key_1", "Key_9", "Key_0"])

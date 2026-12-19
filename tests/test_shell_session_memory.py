@@ -730,6 +730,41 @@ def test_a_shell_without_a_preferences_file_shows_the_band_and_stores_nothing(
     assert not prefs.exists()
 
 
+def test_the_trace_panel_view_options_are_kept_for_the_next_launch(launch, prefs) -> None:
+    # #1960: a click in the trace panel's View options is stored, and the next launch shows
+    # the parts as they were left. A stored name this version does not know is ignored.
+    from tether.gui import preferences
+
+    shell = launch()
+    dock = shell.trace_dock
+    assert dock.hidden_parts == frozenset()
+    dock.part_action("crosscorr").trigger()
+    dock.part_action("fret_histogram").trigger()
+    assert preferences.hidden_trace_parts(prefs) == {"crosscorr", "fret_histogram"}
+    shell.close()
+
+    again = launch()
+    assert again.trace_dock.hidden_parts == {"crosscorr", "fret_histogram"}
+    assert not again.trace_dock.part_action("crosscorr").isChecked()
+    again.trace_dock.part_action("crosscorr").trigger()
+    assert preferences.hidden_trace_parts(prefs) == {"fret_histogram"}
+    again.close()
+
+    preferences.set_hidden_trace_parts(["fret_histogram", "from_a_newer_version"], prefs)
+    third = launch()
+    assert third.trace_dock.hidden_parts == {"fret_histogram"}
+
+
+def test_a_shell_without_a_preferences_file_shows_every_trace_part_and_stores_nothing(
+    launch, prefs
+) -> None:
+    shell = launch(None)
+    assert shell.trace_dock.hidden_parts == frozenset()
+    shell.trace_dock.part_action("crosscorr").trigger()
+    assert shell.trace_dock.hidden_parts == {"crosscorr"}
+    assert not prefs.exists()
+
+
 def test_nothing_is_written_into_the_project_file(launch, tmp_path) -> None:
     path = _store(tmp_path)
     before = _digest(path)
@@ -789,9 +824,10 @@ def test_a_failed_preferences_write_is_a_status_message_not_an_error(
     assert shell.project_path == path
     assert shell.set_curator_name("Ana")
     assert shell.curator_name == "Ana"
-    # The success message of the same action does not hide the failed save: the error
-    # stays in the status bar until dismissed (#627), and the success line stays
-    # information rather than carrying the error along.
+    # The success message of the same action does not lose the failed save: the error
+    # stays held until dismissed (#627), and Show error opens it while the later line
+    # covers it (#1925). The success line stays information rather than carrying the
+    # error along.
     sticky = shell.messages.sticky
     assert sticky is not None and sticky.level is Level.ERROR
     assert sticky.text == "Could not save preferences: read-only home"
@@ -799,8 +835,10 @@ def test_a_failed_preferences_write_is_a_status_message_not_an_error(
     assert shell.messages.latest.level is Level.INFO
     shell.reset_layout()
     assert shell.messages.sticky is not None
-    assert "Could not save preferences: read-only home" in shell.window.statusBar().currentMessage()
+    assert shell.window.statusBar().currentMessage() == shell.status_message
     assert "Could not save preferences" not in shell.status_message
+    assert shell.messages.show_button.text().startswith("Show ")
+    assert shell.messages.show_button.text().endswith(("error", "errors"))
     shell.close()  # the layout and position saves fail quietly too
 
 

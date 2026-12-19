@@ -21,6 +21,7 @@ The sidecar is not in this tier: its startup probe and its runner are the privat
 
 from __future__ import annotations
 
+import concurrent.futures
 import importlib.util
 import os
 import re
@@ -165,6 +166,77 @@ def test_a_choice_that_cannot_start_says_why() -> None:
     assert "imported from standalone tMAVEN" in fit_refusal(_fit(stale_only=True), imported)
     stale = _facts(models={"vbconhmm": service.ModelFacts(3, 1, False)})
     assert fit_refusal(_fit(stale_only=True), stale) is None
+
+
+# --- a finished curation (#1927, ADR-0171) ----------------------------------------------
+
+
+def _finish(project, undecided: str) -> None:
+    """Finish the curation of the store's one movie with *undecided* as its rule."""
+    from tether.services.curation_finish import finish_movie_curation, movie_curation
+
+    (movie,) = movie_curation(project.path)
+    with project.write_lock():
+        finish_movie_curation(project, movie, undecided, by="A. Curator")
+
+
+def test_the_scope_note_states_the_rule_of_the_undecided() -> None:
+    from tether.gui.idealize_project import scope_note
+    from tether.project.curation_finishes import UndecidedRule
+
+    none = frozenset()
+    assert scope_note(None, False) == "Fitted: accepted only."
+    assert scope_note(UndecidedRule(none, none, none), True) == "Fitted: accepted and rejected."
+    left_out = UndecidedRule(frozenset({"a", "b"}), none, none)
+    assert scope_note(left_out, False) == "Fitted: accepted only; 2 undecided left out."
+    kept = UndecidedRule(none, frozenset({"a"}), none)
+    assert scope_note(kept, True) == ("Fitted: accepted, rejected and undecided; 1 undecided kept.")
+    still = UndecidedRule(none, none, frozenset({"a"}))
+    assert scope_note(still, False) == (
+        "Fitted: accepted only; 1 undecided left out (curation not finished)."
+    )
+
+
+def test_kept_undecided_molecules_let_a_fit_start() -> None:
+    from tether.gui.idealize_project import fit_refusal
+
+    facts = _facts(accepted={None: 0})
+    assert fit_refusal(_fit(), facts) == "No molecule is accepted. Accept molecules first."
+    assert fit_refusal(_fit(), facts, kept={None: 2}) is None
+
+
+def test_a_finish_that_keeps_the_undecided_adds_them_to_the_fit(tmp_path, sidecar) -> None:
+    from tether.gui.idealize_project import fit_project, skipped_molecules
+
+    project, keys = _store(tmp_path, n=4)  # 0 accepted, 1 rejected, 2 and 3 undecided
+    _finish(project, "keep")
+    project.acquire_lock()
+    try:
+        result = fit_project(project, _fit(nstates=2))
+    finally:
+        project.release_lock()
+    assert result.fitted.molecule_keys == [keys[0], *sorted(keys[2:])]
+    assert skipped_molecules(project, _fit(nstates=2), result, keys) == {"rejected": 1}
+
+
+def test_a_finish_that_leaves_the_undecided_out_names_them_as_skipped(tmp_path, sidecar) -> None:
+    from tether.gui.idealize_project import fit_project, fit_summary, skipped_molecules
+
+    project, keys = _store(tmp_path, n=4)
+    _finish(project, "leave_out")
+    fit = _fit(nstates=2)
+    project.acquire_lock()
+    try:
+        result = fit_project(project, fit)
+    finally:
+        project.release_lock()
+    assert result.fitted.molecule_keys == [keys[0]]
+    skipped = skipped_molecules(project, fit, result, keys)
+    assert skipped == {"rejected": 1, "left_out": 2}
+    assert fit_summary(fit, result, skipped).endswith(
+        "Skipped: 1 rejected (Exclude rejected is on), 2 undecided and left out by a finished "
+        "curation."
+    )
 
 
 def test_a_fit_takes_only_the_methods_of_the_command() -> None:
@@ -427,6 +499,34 @@ def test_a_cancel_before_the_write_leaves_the_project_unchanged(tmp_path, sideca
 # --- the window ---------------------------------------------------------------------------
 
 
+#: How long a fit may run on the worker thread: the guard of the gate in `_Sidecar`.
+FIT_LIMIT_S = 60.0
+#: How long the window may take to apply a fit that has ended, its own queued work included.
+APPLY_LIMIT_MS = 60_000
+
+
+def _wait_for_the_fit(shell, qtbot) -> None:
+    """Wait for the running fit to end, then for the window to apply its outcome (#2007).
+
+    Each half waits on what the code already does. The fit runs on the worker thread and
+    settles the future of its task, and needs nothing from the main thread: the first wait
+    blocks on that future and runs no event loop. The window applies the outcome when its
+    poll timer next fires on the main thread: the second wait runs the event loop until it
+    has, and its limit covers the window's own queued work as well.
+
+    One 10 s wait on ``is_idealizing`` used to count both. On macOS, in three workers late in
+    the tier, the fake fit took up to 1.9 s and single turns of the event loop took up to
+    7.2 s on the window's own work, so the poll could get its turn after the 10 s. That work
+    is bounded and only slower under load, so the window has a minute, as the gate has.
+    """
+    future = shell._idealize_future
+    if future is not None:
+        done, _ = concurrent.futures.wait([future], timeout=FIT_LIMIT_S)
+        if not done:
+            pytest.fail(f"the fit did not end within {FIT_LIMIT_S:.0f} s")
+    qtbot.waitUntil(lambda: not shell.is_idealizing, timeout=APPLY_LIMIT_MS)
+
+
 @pytest.fixture
 def shell(qapp, qtbot):
     from pyqtgraph.Qt import QtCore
@@ -514,7 +614,7 @@ def test_the_i_key_opens_the_dialog_and_fits_the_project(shell, qtbot, tmp_path,
         assert shell.show_idealize_dialog() is dialog and dialog.dialog.isVisible()
     finally:
         sidecar.gate.set()
-    qtbot.waitUntil(lambda: not shell.is_idealizing, timeout=10_000)
+    _wait_for_the_fit(shell, qtbot)
     assert [c[0] for c in sidecar.calls] == [1, 2, 3, 4], shell.status_message
     assert list_idealizations(project) == ["vbconhmm"]
     assert shell.status_message == (
@@ -555,7 +655,7 @@ def test_cancel_in_the_window_leaves_the_project_unchanged(shell, qtbot, tmp_pat
         shell.busy_indicator.cancel_button.click()
     finally:
         sidecar.gate.set()
-    qtbot.waitUntil(lambda: not shell.is_idealizing, timeout=10_000)
+    _wait_for_the_fit(shell, qtbot)
     assert len(sidecar.calls) == 1  # it stopped before the next state count
     assert list_idealizations(project) == []
     assert shell.status_message == "Idealize project cancelled: the project is unchanged"
@@ -579,7 +679,7 @@ def test_cancel_in_the_dialog_says_what_was_kept(shell, qtbot, tmp_path, sidecar
         assert dialog.stage.startswith("Cancelling")
     finally:
         sidecar.gate.set()
-    qtbot.waitUntil(lambda: not shell.is_idealizing, timeout=10_000)
+    _wait_for_the_fit(shell, qtbot)
     assert list_idealizations(project) == []
     assert dialog.summary == (
         "The fit was cancelled. No model was written. The project has no idealization model."
@@ -600,7 +700,7 @@ def test_refit_stale_only_from_the_dialog(shell, qtbot, tmp_path, sidecar) -> No
     dialog.set_choice(_fit(stale_only=True))
     assert dialog.ok_button.isEnabled()
     dialog.ok_button.click()
-    qtbot.waitUntil(lambda: not shell.is_idealizing, timeout=10_000)
+    _wait_for_the_fit(shell, qtbot)
     assert shell.status_message == (
         "Refitted the vbconhmm model (consensus VB-HMM): 2 states, 3 molecules fitted, "
         "1 of them stale"
@@ -623,7 +723,7 @@ def test_show_in_analyze_chooses_the_model_the_fit_wrote(shell, qtbot, tmp_path,
     dialog = shell.show_idealize_dialog()
     dialog.set_choice(_fit(method="ebhmm"))
     dialog.ok_button.click()
-    qtbot.waitUntil(lambda: not shell.is_idealizing, timeout=10_000)
+    _wait_for_the_fit(shell, qtbot)
     assert dialog.state == "done" and "Model ebhmm" in dialog.summary
     assert section.model_name == "vbconhmm"  # the choice stands until the button
     dialog.analyze_button.click()
@@ -761,12 +861,12 @@ def test_the_located_sidecar_is_used_at_the_next_start(
     assert dialog.located == f"Using {interpreter}, chosen with Locate…."
     assert not dialog.locate_button.isHidden()
     dialog.ok_button.click()
-    qtbot.waitUntil(lambda: not shell.is_idealizing, timeout=10_000)
+    _wait_for_the_fit(shell, qtbot)
     assert [str(p) for p in probed] == [str(interpreter)]
     assert dialog.state == "done" and dialog.summary.startswith("Fitted 1 molecules")
     # A fit started without the dialog uses it too.
     assert shell.idealize_project(_fit(nstates=2))
-    qtbot.waitUntil(lambda: not shell.is_idealizing, timeout=10_000)
+    _wait_for_the_fit(shell, qtbot)
     assert [str(p) for p in probed] == [str(interpreter)] * 2
 
 
@@ -782,7 +882,7 @@ def test_a_failed_probe_writes_nothing_and_gives_the_remedy(
     assert shell.load_project(project.path) is not None
     monkeypatch.setattr(service, "_probe", lambda _s: ProbeResult(False, "it did not start"))
     assert shell.idealize_project(_fit())
-    qtbot.waitUntil(lambda: not shell.is_idealizing, timeout=10_000)
+    _wait_for_the_fit(shell, qtbot)
     assert sidecar.calls == []
     assert list_idealizations(project) == []
     assert shell.status_message == (
@@ -803,7 +903,7 @@ def test_a_failed_fit_in_the_dialog_says_what_was_kept(
     monkeypatch.setattr(service, "_probe", lambda _s: ProbeResult(False, detail))
     dialog = shell.show_idealize_dialog()
     dialog.ok_button.click()
-    qtbot.waitUntil(lambda: not shell.is_idealizing, timeout=10_000)
+    _wait_for_the_fit(shell, qtbot)
     assert dialog.summary == (
         f"The fit failed: the sidecar did not start. {SIDECAR_REMEDY} No model was written. "
         "The project keeps its models: vbconhmm."
@@ -840,7 +940,7 @@ def test_a_fixed_state_count_from_the_dialog_is_the_count_stored(
     assert dialog.choice() == _fit(nstates=3)
     assert dialog.ok_button.isEnabled()
     dialog.ok_button.click()
-    qtbot.waitUntil(lambda: not shell.is_idealizing, timeout=10_000)
+    _wait_for_the_fit(shell, qtbot)
     assert sidecar.calls == [(3, "vbconhmm", [keys[0]])]  # one fit, at nstates=3
     stored = read_idealization(project, "vbconhmm")
     assert stored.nstates == 3
@@ -864,7 +964,7 @@ def test_a_located_sidecar_that_does_not_start_can_be_replaced_or_forgotten(
     monkeypatch.setattr(service, "_probe", lambda _s: ProbeResult(False, "no module tmaven"))
     dialog = shell.show_idealize_dialog()
     dialog.ok_button.click()
-    qtbot.waitUntil(lambda: not shell.is_idealizing, timeout=10_000)
+    _wait_for_the_fit(shell, qtbot)
     assert dialog.summary.startswith("The fit failed: the sidecar did not start.")
     dialog.dialog.close()
     # The remedy the failure names is there when the dialog opens again.
@@ -885,6 +985,67 @@ def test_a_located_sidecar_that_does_not_start_can_be_replaced_or_forgotten(
 
 @pytest.mark.gui
 @_needs_qt
+def test_the_dialog_states_the_rule_of_the_undecided_it_fits(shell, tmp_path, sidecar) -> None:
+    project, _keys = _store(tmp_path, n=4)
+    _finish(project, "leave_out")
+    assert shell.load_project(project.path) is not None
+    dialog = shell.show_idealize_dialog()
+    assert dialog is not None
+    assert dialog.scope == "Fitted: accepted only; 2 undecided left out."
+    dialog.set_exclude_rejected(False)
+    assert dialog.scope == "Fitted: accepted and rejected; 2 undecided left out."
+    # A refit uses the settings the model stored: the line does not apply.
+    dialog.set_choice(_fit(stale_only=True))
+    assert dialog.scope == ""
+    _assert_plain(dialog.texts())
+    dialog.dialog.close()
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_an_open_dialog_follows_a_finish_and_a_reopen(
+    shell, tmp_path, sidecar, monkeypatch
+) -> None:
+    """Greptile review on #2056: the modeless dialog states the rule the fit will read."""
+    project, _keys = _store(tmp_path, n=4)
+    assert shell.load_project(project.path) is not None
+    assert shell.set_curator_name("A. Curator")
+    dialog = shell.show_idealize_dialog()
+    assert dialog is not None
+    before = dialog.scope
+    monkeypatch.setattr(shell, "ask_undecided", lambda _name, _n: "keep")
+    assert shell.finish_curation()
+    assert dialog.scope == "Fitted: accepted and undecided; 2 undecided kept."
+    assert shell.reopen_curation()
+    assert dialog.scope == before
+    dialog.dialog.close()
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_an_open_dialog_follows_an_accept_that_ends_a_finish(shell, tmp_path, sidecar) -> None:
+    """Codex review on #2056: the counts that decide whether Run starts follow curation too."""
+    from _analysis_store import build_store_with_channels
+
+    rng = np.random.default_rng(3)
+    donor = rng.uniform(400.0, 800.0, size=(3, N_FRAMES))
+    acceptor = rng.uniform(200.0, 600.0, size=(3, N_FRAMES))
+    project, keys = build_store_with_channels(tmp_path, donor, acceptor, name="fit.tether")
+    project.reject(keys[1])
+    _finish(project, "keep")  # no molecule accepted; the 2 undecided kept
+    assert shell.load_project(project.path) is not None
+    dialog = shell.show_idealize_dialog()
+    assert dialog is not None and dialog.reason == ""
+    # An accept behind the modeless dialog ends the finish: 1 accepted, none kept.
+    shell._curation_project.accept(keys[0])
+    shell._refresh_idealize_rule()
+    assert dialog.reason == ""
+    assert dialog.scope == "Fitted: accepted only; 1 undecided left out (curation not finished)."
+    dialog.dialog.close()
+
+
+@pytest.mark.gui
+@_needs_qt
 def test_a_window_modal_dialog_turns_modeless_when_its_fit_starts(qapp, qtbot) -> None:
     """Whoever opened it, the dialog does not block the window while the fit runs."""
     from pyqtgraph.Qt import QtCore, QtWidgets
@@ -900,3 +1061,105 @@ def test_a_window_modal_dialog_turns_modeless_when_its_fit_starts(qapp, qtbot) -
     assert dialog.dialog.windowModality() == QtCore.Qt.WindowModality.NonModal
     assert dialog.dialog.isVisible() and dialog.running
     dialog.dialog.close()
+
+
+# --- the state count of each molecule after a fit (#1972) -------------------------------
+
+
+class _ManyStateSidecar(_Sidecar):
+    """The fake sidecar, but molecule ``j`` of the fit visits ``j + 1`` of its states."""
+
+    def __call__(self, smd_path, *, nstates, model_type="vbconhmm", **kwargs):
+        result = super().__call__(smd_path, nstates=nstates, model_type=model_type, **kwargs)
+        means = result.model.means
+        idealized = np.empty_like(result.model.idealized)
+        for j in range(idealized.shape[0]):
+            visited = means[: min(j + 1, means.size)]
+            idealized[j] = np.resize(visited, idealized.shape[1])
+        result.model.idealized = idealized
+        return result
+
+
+def _states_cell(shell, row: int) -> str:
+    """The **States** cell of list row ``row``, as the table draws it."""
+    from pyqtgraph.Qt import QtCore
+
+    from tether.gui.molecule_list import COLUMNS
+
+    table = shell.molecule_list
+    column = [c.key for c in COLUMNS].index("states")
+    index = table.model().index(table.table_row(row), column)
+    return table.model().data(index, QtCore.Qt.ItemDataRole.DisplayRole)
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_the_states_column_counts_the_states_of_each_stored_path(
+    shell, qtbot, tmp_path, monkeypatch
+) -> None:
+    from tether.idealize import NO_STATE
+    from tether.project.idealize import read_idealization
+
+    fake = _ManyStateSidecar()
+    monkeypatch.setattr(service, "_runner", fake)
+    monkeypatch.setattr(service, "_probe", lambda _supervision: ProbeResult(True, "fake"))
+    monkeypatch.setattr(service, "sidecar_problem", lambda *_args: None)
+    project, keys = _store(tmp_path, n=5)
+    for key in keys[2:]:
+        project.accept(key)  # molecules 0, 2, 3 and 4 are accepted; 1 is rejected
+    assert shell.load_project(project.path) is not None
+    shell.molecule_list.setCurrentRow(3)
+    rows = {trace.molecule_key: row for row, trace in enumerate(shell._traces)}
+    assert all(_states_cell(shell, row) in ("", None) for row in rows.values())
+
+    assert shell.idealize_project(_fit(nstates=3))
+    _wait_for_the_fit(shell, qtbot)
+    stored = read_idealization(project, "vbconhmm")
+    assert len(stored.molecule_keys) == 4
+    counts = []
+    for index, key in enumerate(stored.molecule_keys):
+        path = stored.state_paths[index]
+        expected = np.unique(path[path != NO_STATE]).size
+        counts.append(expected)
+        assert _states_cell(shell, rows[key]) == str(expected), key
+    assert sorted(counts) == [1, 2, 3, 3]  # the fake gives each molecule its own count
+    # The rejected molecule was not fitted: its cell stays empty, never a zero.
+    assert _states_cell(shell, rows[keys[1]]) in ("", None)
+    # The selected molecule's path is drawn, and its histogram marks each state it visits.
+    dock = shell.trace_dock
+    selected = stored.molecule_keys.index(shell._traces[3].molecule_key)
+    np.testing.assert_allclose(dock.state_marker_levels, np.unique(stored.idealized[selected]))
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_a_refit_without_a_molecule_empties_its_states_cell(
+    shell, qtbot, tmp_path, monkeypatch
+) -> None:
+    from pyqtgraph.Qt import QtCore
+
+    from tether.project.idealize import read_idealization
+
+    fake = _ManyStateSidecar()
+    monkeypatch.setattr(service, "_runner", fake)
+    monkeypatch.setattr(service, "_probe", lambda _supervision: ProbeResult(True, "fake"))
+    monkeypatch.setattr(service, "sidecar_problem", lambda *_args: None)
+    project, keys = _store(tmp_path, n=4)
+    project.accept(keys[2])  # molecules 0 and 2 are accepted
+    assert shell.load_project(project.path) is not None
+    rows = {trace.molecule_key: row for row, trace in enumerate(shell._traces)}
+    assert shell.idealize_project(_fit(nstates=3))
+    _wait_for_the_fit(shell, qtbot)
+    assert _states_cell(shell, rows[keys[0]]) not in ("", None)
+    assert _states_cell(shell, rows[keys[2]]) not in ("", None)
+
+    # Reject molecule 2, and fit the same method again: the new model replaces the old one
+    # and leaves molecule 2 out, so its count goes too.
+    shell.molecule_list.setCurrentRow(rows[keys[2]])
+    qtbot.keyClick(shell.molecule_list, QtCore.Qt.Key.Key_Backspace)
+    assert shell.idealize_project(_fit(nstates=3))
+    _wait_for_the_fit(shell, qtbot)
+    stored = read_idealization(project, "vbconhmm")
+    assert stored.molecule_keys == [keys[0]]
+    assert _states_cell(shell, rows[keys[2]]) in ("", None)
+    assert _states_cell(shell, rows[keys[0]]) == "1"  # the first molecule of the fit

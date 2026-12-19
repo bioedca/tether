@@ -84,6 +84,11 @@ was.
 panel shows the calibration window's band ([`calibration_band_shown`][]); unset, or a value
 that is not a boolean, reads as shown.
 
+**The trace panel's view options** (#1960). ``trace_hidden_parts`` (a list of names) holds the
+optional parts of the trace panel that **View options** hides ([`hidden_trace_parts`][]);
+unset, or a value that is not a list of names, reads as nothing hidden. This module does not
+know the names: the trace panel ignores one it does not know.
+
 **A project's identity** is its resolved absolute path, case-folded on Windows
 ([`project_identity`][]). The ``.tether`` format has no identifier of its own, and the
 inode changes when a project is rewritten, so a path is the stable key that exists. A
@@ -133,6 +138,7 @@ __all__ = [
     "curator_name",
     "detail_level",
     "effective_curator_name",
+    "hidden_trace_parts",
     "login_name",
     "movie_location",
     "preferences_path",
@@ -146,6 +152,7 @@ __all__ = [
     "resume_molecule",
     "set_advance_after_curation",
     "set_calibration_band_shown",
+    "set_hidden_trace_parts",
     "set_curator_name",
     "set_detail_level",
     "set_reopen_last_project",
@@ -207,6 +214,10 @@ _ADVANCE = "advance_after_curation"
 _DETAIL = "detail_level"
 _SIDECAR = "sidecar_python"
 _CALIBRATION_BAND = "calibration_band"
+_TRACE_HIDDEN_PARTS = "trace_hidden_parts"
+# A stored part name longer than this, or more names than this, is not one this module wrote.
+_TRACE_PART_MAX_LENGTH = 64
+_TRACE_PARTS_MAX = 32
 _SHA256_HEX = frozenset("0123456789abcdef")
 
 # The file holds up to RESUME_LIMIT paths plus Qt's layout bytes; anything far larger is
@@ -730,6 +741,42 @@ def set_calibration_band_shown(shown: bool, preferences_file: Path | None = None
 
     def mutate(data: dict[str, Any]) -> None:
         data[_CALIBRATION_BAND] = value
+
+    return _update(preferences_file, mutate)
+
+
+# --- the view options of the trace panel (#1960) -----------------------------------------
+
+
+def hidden_trace_parts(preferences_file: Path | None = None) -> frozenset[str]:
+    """Return the names of the trace panel's parts that **View options** hides; none if unset.
+
+    A value that is not a list of short names reads as the default, nothing hidden.
+    """
+    value = _read(_resolve(preferences_file)).get(_TRACE_HIDDEN_PARTS)
+    if not isinstance(value, list) or len(value) > _TRACE_PARTS_MAX:
+        return frozenset()
+    if not all(_is_trace_part_name(name) for name in value):
+        return frozenset()
+    return frozenset(value)
+
+
+def _is_trace_part_name(name: object) -> bool:
+    return isinstance(name, str) and 0 < len(name) <= _TRACE_PART_MAX_LENGTH
+
+
+def set_hidden_trace_parts(parts: Iterable[str], preferences_file: Path | None = None) -> Path:
+    """Store the names of the trace panel's parts that **View options** hides.
+
+    Raises `ValueError` (and writes nothing) for a name that is not a short, non-empty string.
+    """
+    given = list(parts)
+    if len(given) > _TRACE_PARTS_MAX or not all(_is_trace_part_name(name) for name in given):
+        raise ValueError(f"not a list of trace part names: {given!r}")
+    names = sorted(set(given))
+
+    def mutate(data: dict[str, Any]) -> None:
+        data[_TRACE_HIDDEN_PARTS] = names
 
     return _update(preferences_file, mutate)
 

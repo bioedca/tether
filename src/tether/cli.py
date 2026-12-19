@@ -181,6 +181,7 @@ if TYPE_CHECKING:
     # Annotation-only: the summary module pulls in h5py, which ``--version`` must not.
     from tether.project.batch import BatchSummary
     from tether.project.deposits import DepositRecord
+    from tether.project.extract import ExtractionSummary
     from tether.project.readiness import ProjectReadiness
     from tether.project.summary import CurationCounts, ProjectSummary
     from tether.services.import_movies import ImportedMovie
@@ -622,6 +623,27 @@ def _add_extract_parser(subparsers: argparse._SubParsersAction, summary: str) ->
     )
     _add_frame_steps_arguments(extract)
     _add_recipe_arguments(extract)
+    extract.add_argument(
+        "--condition",
+        default=None,
+        metavar="NAME",
+        help=(
+            "the name of the movie's condition: its molecules take the condition the file "
+            "name parses to with this name, and the condition's row is written, so it is "
+            "not left dangling (default: the condition the file name parses to)"
+        ),
+    )
+    extract.add_argument(
+        "--frame-time",
+        type=float,
+        default=None,
+        metavar="SECONDS",
+        help=(
+            "seconds per frame for a movie whose file records none, recorded with origin "
+            "user and not verified (tether metadata --confirm-frame-time verifies it); a "
+            "movie whose file records one keeps it"
+        ),
+    )
 
 
 class _ProfileRefused(Exception):
@@ -693,8 +715,28 @@ def _extract_request(args: argparse.Namespace) -> ExtractRequest:
         adapter=args.adapter,
         donor_recipe=args.donor_recipe,
         acceptor_recipe=args.acceptor_recipe,
+        condition=args.condition,
+        frame_time=args.frame_time,
         **values,  # type: ignore[arg-type]
     )
+
+
+def _describe_condition_and_frame_time(summary: ExtractionSummary) -> str:
+    """One line naming the movie's condition and its frame time with the origin (#1951)."""
+    if summary.condition_name is not None:
+        condition = f"condition {summary.condition_name} ({summary.condition_id})"
+    else:
+        condition = f"condition {summary.condition_id} (from the file name)"
+    if summary.frame_time_origin == "unknown":
+        time = (
+            "frame time not given: the time axis is in frames and rates in s^-1 are not "
+            "available (tether metadata --frame-time gives one)"
+        )
+    elif summary.frame_time_origin == "user":
+        time = f"frame time {summary.frame_time:g} s, from you, not verified"
+    else:
+        time = f"frame time {summary.frame_time:g} s, from the file"
+    return f"{condition}; {time}"
 
 
 def _layout_values(args: argparse.Namespace) -> dict[str, object]:
@@ -742,6 +784,8 @@ def _run_extract(args: argparse.Namespace) -> int:
             print(f"  {rule}: {count}{chosen}")
         return 0
     print(f"Extracted {summary.n_molecules} molecule(s) -> {summary.output_path}")
+    if request.condition is not None or request.frame_time is not None:
+        print(f"  {_describe_condition_and_frame_time(summary)}")
     print(f"  colocalization: {_describe_rule_counts(summary.colocalization, result.rule_counts)}")
     if request.acceptor_movie is not None:
         print(f"  movie pair: acceptor movie {os.path.basename(request.acceptor_movie)}")
@@ -1665,6 +1709,11 @@ def _format_idealize(result: IdealizeResult) -> str:
         else:
             lines.append(f"  ELBO: {_format_elbo(fitted.elbo)}")
         lines.append(f"  molecules fitted: {fitted.n_molecules}")
+        if result.undecided_left_out:
+            lines.append(
+                f"  undecided left out: {result.undecided_left_out} (their movies' curation "
+                "is finished with the rule to leave them out)"
+            )
         return "\n".join(lines)
     if not result.refits:
         lines.append("  no idealization model to check")
@@ -1702,6 +1751,59 @@ def _run_idealize(args: argparse.Namespace) -> int:
     print(_format_idealize(result))
     if result.fitted is not None or any(r.refit is not None for r in result.refits):
         _warn_apparent_e()
+    return 0
+
+
+def _add_compute_feature_values_parser(
+    subparsers: argparse._SubParsersAction, summary: str
+) -> None:
+    """Register ``tether compute-feature-values`` (the ranker's feature values, #1967)."""
+    compute = subparsers.add_parser(
+        "compute-feature-values",
+        help=summary,
+        description=(
+            "Compute the feature values of every molecule of a project: the input of the "
+            "quality ranker and of the similar-trace search. The values come from the "
+            "background-subtracted traces, each in its analysis window, rejected molecules "
+            "included. Exit codes: 0 done (also when nothing was missing with "
+            "--missing-only); 1 failed; 2 refused (nothing written)."
+        ),
+    )
+    compute.add_argument("project", help="the .tether project of the molecules")
+    compute.add_argument(
+        "--missing-only",
+        action="store_true",
+        help=(
+            "write nothing when every molecule has its values already (default: compute "
+            "them all again)"
+        ),
+    )
+
+
+def _compute_feature_values_request(args: argparse.Namespace) -> Request:
+    """Build the ``compute-feature-values`` request from the parsed options."""
+    from tether.services.feature_values import ComputeFeatureValuesRequest  # noqa: PLC0415
+
+    return ComputeFeatureValuesRequest(project=args.project, missing_only=args.missing_only)
+
+
+def _run_compute_feature_values(args: argparse.Namespace) -> int:
+    """Handle ``tether compute-feature-values``; exit 2 on a refusal, 1 on a failed write."""
+    from tether.services.feature_values import ComputeFeatureValuesResult  # noqa: PLC0415
+
+    try:
+        result: ComputeFeatureValuesResult = run_service(_compute_feature_values_request(args))
+    except RequestRefused as exc:
+        print(f"tether compute-feature-values: {exc}", file=sys.stderr)
+        return 2
+    except CommandFailed as exc:
+        print(f"tether compute-feature-values: {exc}", file=sys.stderr)
+        return 1
+    if not result.written:
+        print(f"{result.project}: every molecule has its feature values; nothing written")
+    else:
+        noun = "molecule" if result.n_computed == 1 else "molecules"
+        print(f"{result.project}: computed the feature values of {result.n_computed} {noun}")
     return 0
 
 
@@ -1882,6 +1984,184 @@ def _run_label_reject(args: argparse.Namespace) -> int:
     else:
         print(f"{result.project}: rejected {result.molecule} with the reason {reason}")
     return 0
+
+
+def _add_mark_photobleach_parser(subparsers: argparse._SubParsersAction, summary: str) -> None:
+    """Register ``tether mark-photobleach`` (the P key over a movie, #1959, PRD §7.3)."""
+    mark = subparsers.add_parser(
+        "mark-photobleach",
+        help=summary,
+        description=(
+            "End the analysis window of each molecule at its summed-intensity photobleach, "
+            "with the detection the P key of the application runs on one molecule. A molecule "
+            "whose window is already narrower than its trace is skipped, and one with no "
+            "bleach step keeps its window. Exit codes: 0 done (also when nothing changed); 1 "
+            "failed; 2 refused (nothing written)."
+        ),
+    )
+    mark.add_argument("project", help="the .tether project of the molecules")
+    mark.add_argument(
+        "--movie",
+        default=None,
+        metavar="ID",
+        help="mark only the molecules of this movie_id (default: every molecule)",
+    )
+    mark.add_argument(
+        "--by",
+        default=None,
+        metavar="NAME",
+        help=(
+            "the name of the curator the window edits are written for (default: your login name)"
+        ),
+    )
+
+
+def _mark_photobleach_request(args: argparse.Namespace) -> Request:
+    """Build the ``mark-photobleach`` request from the parsed options."""
+    from tether.services.bleach_windows import MarkPhotobleachRequest  # noqa: PLC0415
+
+    return MarkPhotobleachRequest(project=args.project, movie=args.movie, by=args.by)
+
+
+def _run_mark_photobleach(args: argparse.Namespace) -> int:
+    """Handle ``tether mark-photobleach``; exit 2 on a refused request, 1 on a failed write."""
+    from tether.services.bleach_windows import MarkPhotobleachResult  # noqa: PLC0415
+
+    try:
+        result: MarkPhotobleachResult = run_service(_mark_photobleach_request(args))
+    except RequestRefused as exc:
+        print(f"tether mark-photobleach: {exc}", file=sys.stderr)
+        return 2
+    except CommandFailed as exc:
+        print(f"tether mark-photobleach: {exc}", file=sys.stderr)
+        return 1
+    print(
+        f"{result.project}: {len(result.marked)} windows set, {len(result.skipped)} skipped "
+        f"(window already set), {len(result.not_found)} with no photobleach found"
+    )
+    return 0
+
+
+# --- tether finish-curation and tether reopen-curation (#1927, ADR-0171) ---------------------
+
+
+def _add_curation_actor_options(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--movie",
+        default=None,
+        metavar="MOVIE",
+        help=(
+            "the movie, by its movie_id or its file name (default: the one movie of the "
+            "project that has molecules)"
+        ),
+    )
+    parser.add_argument(
+        "--by",
+        default=None,
+        metavar="NAME",
+        help=(
+            "the name of the person (default: your operating-system login name, as for the "
+            "labeler of a label written from the command line)"
+        ),
+    )
+
+
+def _add_finish_curation_parser(subparsers: argparse._SubParsersAction, summary: str) -> None:
+    """Register the ``finish-curation`` subcommand (#1927)."""
+    from tether.services.curation_finish import UNDECIDED_CHOICES  # noqa: PLC0415
+
+    finish = subparsers.add_parser(
+        "finish-curation",
+        help=summary,
+        description=(
+            "Record that the curation of one movie is finished for now, with who finished and "
+            "when. When undecided molecules remain, --undecided says what happens to them: "
+            "leave-out leaves them out of idealization and plots, keep keeps them. The next "
+            "step of tether status then moves on. A later accept or reject of one of the "
+            "movie's molecules, or tether reopen-curation, returns the movie to curation. "
+            "Exit codes: 0 finished, 1 failed, 2 refused (nothing written)."
+        ),
+    )
+    finish.add_argument("project", help="the .tether project")
+    _add_curation_actor_options(finish)
+    finish.add_argument(
+        "--undecided",
+        default=None,
+        choices=tuple(UNDECIDED_CHOICES),
+        help=(
+            "what happens to the undecided molecules of the movie: leave them out of "
+            "idealization and plots, or keep them (needed when any remain)"
+        ),
+    )
+
+
+def _finish_curation_request(args: argparse.Namespace) -> Request:
+    """Build the ``finish-curation`` request from the parsed options."""
+    from tether.services.curation_finish import FinishCurationRequest  # noqa: PLC0415
+
+    return FinishCurationRequest(
+        project=args.project, movie=args.movie, undecided=args.undecided, by=args.by
+    )
+
+
+def _add_reopen_curation_parser(subparsers: argparse._SubParsersAction, summary: str) -> None:
+    """Register the ``reopen-curation`` subcommand (#1927)."""
+    reopen = subparsers.add_parser(
+        "reopen-curation",
+        help=summary,
+        description=(
+            "Return a movie whose curation is finished to curation: the next step of tether "
+            "status names curation again, and its undecided molecules follow no finished "
+            "rule. Exit codes: 0 reopened, 1 failed, 2 refused (nothing written)."
+        ),
+    )
+    reopen.add_argument("project", help="the .tether project")
+    _add_curation_actor_options(reopen)
+
+
+def _reopen_curation_request(args: argparse.Namespace) -> Request:
+    """Build the ``reopen-curation`` request from the parsed options."""
+    from tether.services.curation_finish import ReopenCurationRequest  # noqa: PLC0415
+
+    return ReopenCurationRequest(project=args.project, movie=args.movie, by=args.by)
+
+
+def _run_curation_finish(name: str, request: Request) -> int:
+    try:
+        result = run_service(request)
+    except RequestRefused as exc:
+        print(f"tether {name}: {exc}", file=sys.stderr)
+        return 2
+    except CommandFailed as exc:
+        print(f"tether {name}: {exc}", file=sys.stderr)
+        return 1
+    finish = result.finish
+    if finish.event.value == "reopen":
+        print(f"{result.project}: the curation of {result.movie_name} is open again")
+        return 0
+    counts = (
+        f"{finish.n_accepted} accepted, {finish.n_rejected} rejected, "
+        f"{finish.n_undecided} undecided"
+    )
+    rule = {
+        "leave_out": f"; the {finish.n_undecided} undecided are left out of idealization and plots",
+        "keep": f"; the {finish.n_undecided} undecided are kept in idealization and plots",
+    }.get(finish.undecided.value, "")
+    print(
+        f"{result.project}: the curation of {result.movie_name} is finished by "
+        f"{finish.by.name} ({counts}){rule}"
+    )
+    return 0
+
+
+def _run_finish_curation(args: argparse.Namespace) -> int:
+    """Handle ``tether finish-curation``; exit 2 on a refused request, 1 on a failed write."""
+    return _run_curation_finish("finish-curation", _finish_curation_request(args))
+
+
+def _run_reopen_curation(args: argparse.Namespace) -> int:
+    """Handle ``tether reopen-curation``; exit 2 on a refused request, 1 on a failed write."""
+    return _run_curation_finish("reopen-curation", _reopen_curation_request(args))
 
 
 def _add_finish_review_parser(subparsers: argparse._SubParsersAction, summary: str) -> None:
@@ -2326,6 +2606,11 @@ _ROUTES: dict[str, _Route] = {
     "batch": _Route(_add_batch_parser, _batch_request, _run_batch),
     "import": _Route(_add_import_parser, _import_request, _run_import),
     "idealize": _Route(_add_idealize_parser, _idealize_request, _run_idealize),
+    "compute-feature-values": _Route(
+        _add_compute_feature_values_parser,
+        _compute_feature_values_request,
+        _run_compute_feature_values,
+    ),
     "map": _Route(add_map_create_parser, map_create_request, run_map_create),
     "map check": _Route(add_map_check_parser, map_check_request, run_map_check),
     "map show": _Route(add_map_show_parser, map_show_request, run_map_show),
@@ -2364,6 +2649,15 @@ _ROUTES: dict[str, _Route] = {
         add_deeplasi_import_parser, deeplasi_import_request, run_deeplasi_import
     ),
     "label reject": _Route(_add_label_reject_parser, _label_reject_request, _run_label_reject),
+    "mark-photobleach": _Route(
+        _add_mark_photobleach_parser, _mark_photobleach_request, _run_mark_photobleach
+    ),
+    "finish-curation": _Route(
+        _add_finish_curation_parser, _finish_curation_request, _run_finish_curation
+    ),
+    "reopen-curation": _Route(
+        _add_reopen_curation_parser, _reopen_curation_request, _run_reopen_curation
+    ),
     "package create": _Route(add_package_create_parser, package_create_request, run_package_create),
     "package check": _Route(add_package_check_parser, package_check_request, run_package_check),
     "package verify": _Route(add_package_verify_parser, package_verify_request, run_package_verify),

@@ -282,6 +282,42 @@ def test_a_calibration_band_value_that_is_not_a_boolean_reads_as_shown(
     assert preferences.calibration_band_shown(prefs) is True
 
 
+def test_the_trace_panel_hides_no_part_unless_told(prefs: Path) -> None:
+    # #1960: unset hides nothing, a stored answer is read back, and nothing else is touched.
+    assert preferences.hidden_trace_parts(prefs) == frozenset()
+    assert not prefs.exists()  # reading creates nothing
+    set_curator_name("Ana", prefs)
+    preferences.set_hidden_trace_parts(["fret_histogram", "crosscorr", "crosscorr"], prefs)
+    assert preferences.hidden_trace_parts(prefs) == frozenset({"crosscorr", "fret_histogram"})
+    assert json.loads(prefs.read_text(encoding="utf-8"))["trace_hidden_parts"] == [
+        "crosscorr",
+        "fret_histogram",
+    ]
+    assert curator_name(prefs) == "Ana"
+    preferences.set_hidden_trace_parts(frozenset(), prefs)
+    assert preferences.hidden_trace_parts(prefs) == frozenset()
+
+
+@pytest.mark.parametrize(
+    "value", ["crosscorr", 0, None, {"crosscorr": True}, [1], [""], ["x" * 65]]
+)
+def test_a_hidden_trace_parts_value_that_is_not_a_list_of_names_hides_nothing(
+    prefs: Path, value: object
+) -> None:
+    prefs.parent.mkdir(parents=True)
+    prefs.write_text(json.dumps({"schema": 1, "trace_hidden_parts": value}), encoding="utf-8")
+    assert preferences.hidden_trace_parts(prefs) == frozenset()
+
+
+@pytest.mark.parametrize("bad", [[1], [""], ["x" * 65], ["p"] * 33])
+def test_a_bad_hidden_trace_parts_value_is_refused_and_nothing_is_written(
+    prefs: Path, bad: list[object]
+) -> None:
+    with pytest.raises(ValueError, match="trace part names"):
+        preferences.set_hidden_trace_parts(bad, prefs)  # type: ignore[arg-type]
+    assert not prefs.exists()
+
+
 def test_a_write_keeps_keys_this_version_does_not_know(prefs: Path) -> None:
     prefs.parent.mkdir(parents=True)
     prefs.write_text(json.dumps({"schema": 1, "from_a_newer_version": [1, 2]}), encoding="utf-8")

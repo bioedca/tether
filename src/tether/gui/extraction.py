@@ -25,7 +25,16 @@ Deep-LASI ``.tmap``), sets the extraction options, and then:
   same command as ``tether extract`` (ADR-0100). The page then shows the summary and the
   result of the advisory donor-side check (#646, ADR-0070): a warning with the evidence and
   the remedy when the halves look swapped, and a note otherwise. The check never changes the
-  data and never blocks. Publishing into the open project is #352.
+  data and never blocks. When it cannot decide (too few bleach events, no clear majority, or
+  not run), the note adds the next check: what to look at in Curate, with a link to the guide
+  (#1952). Publishing into the open project is #352. With **Compute the
+  feature values after the extraction** on (the default), the page then runs the
+  ``compute-feature-values`` command on the new project, so the ranker and **Find similar
+  traces** can read it at once (#1967). The **New project** group asks once for the two
+  values the project needs from the user (#1951): the **Condition** name, required, which the
+  run writes as the condition's row so it is never *dangling*, and the **Frame time**, filled
+  from the movie's file or from the Import dock with its origin, typed otherwise, and allowed
+  empty; the result line says what stays unavailable without one.
 * The **Apertures and background** view
   ([`ApertureSection`][tether.gui.apertures.ApertureSection], #922) draws the signal aperture
   and the background ring of every spot, marks the spots at an edge and the overlapping ones,
@@ -37,7 +46,9 @@ Deep-LASI ``.tmap``), sets the extraction options, and then:
   meanwhile waits for it.
   The **Preview result** panel then gives the spots of each channel, the control-point pairs
   and the molecule count of both colocalization rules, the rule in use named, each with one
-  line of explanation ([`preview_result_lines`][]). An over-gate registration adds what the
+  line of explanation ([`preview_result_lines`][]), then the mean intensity of each half of
+  the previewed frames ([`half_lines`][]), with one line that says these describe the halves
+  and are no verdict on which half is the donor (#1952). An over-gate registration adds what the
   number means and the two choices, and decides nothing ([`over_gate_text`][]). A click on
   the movie gives the position and the intensity of the nearest detected spot.
 
@@ -65,6 +76,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from functools import partial
 from os import PathLike
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -73,8 +85,8 @@ from tether.services import preview as preview_service
 
 if TYPE_CHECKING:
     from tether.gui.movie_panel import MovieOverlay
-    from tether.gui.tasks import CancelToken, TaskOutcome
-    from tether.project.extract import ExtractOptions
+    from tether.gui.tasks import CancelToken, JobLog, TaskOutcome
+    from tether.project.extract import ExtractionSummary, ExtractOptions
     from tether.project.preview import ExtractionPreview
     from tether.services import ExtractResult
     from tether.services.movie_import import MovieDescription
@@ -82,6 +94,11 @@ if TYPE_CHECKING:
     from tether.services.profile import ExtractionProfile
 
 __all__ = [
+    "DONOR_SIDE_GUIDE",
+    "HALF_TEXTS",
+    "HALVES_NOTE",
+    "INCONCLUSIVE_VERDICTS",
+    "NEXT_CHECK_TEXT",
     "NOT_RUN_YET",
     "OVER_GATE_TEXTS",
     "REGISTRATION_SOURCES",
@@ -89,11 +106,14 @@ __all__ = [
     "RULE_TEXTS",
     "VIEW_NAMES",
     "ExtractionSection",
+    "half_lines",
+    "half_means",
     "movie_filter",
     "movie_summary",
     "over_gate_text",
     "preview_overlays",
     "preview_result_lines",
+    "with_next_check",
 ]
 
 #: The registration sources the page offers: a native fit, a map file, a ``.tmap``.
@@ -111,6 +131,15 @@ _POLL_MS = 50
 _SUMMARY_WAIT_MS = 300
 #: The summary line before a movie is chosen.
 _NO_MOVIE = "No movie chosen yet."
+#: The words under **Frame time** for each origin of its value (#1951).
+_FRAME_TIME_FROM_FILE = "From the movie's file."
+_FRAME_TIME_FROM_DOCK = "From you, typed in the Import dock: recorded as not verified."
+_FRAME_TIME_FROM_YOU = "From you: recorded as not verified."
+_FRAME_TIME_NOT_GIVEN = (
+    "Not given: you may leave it empty, but the time axis is then in frames and rates in s⁻¹ "
+    "are not available until a frame time is given."
+)
+_CONDITION_PLACEHOLDER = "Required: the name of the movie's condition"
 #: The outcome of every stage before a preview ran, or after its inputs were refused (#1947).
 NOT_RUN_YET = "not run yet"
 #: The names of the overlay views of the movie viewer, by the key of ``spot_views``.
@@ -151,6 +180,32 @@ OVER_GATE_TEXTS = (
     "later in Tether removes a tagged molecule.",
 )
 
+# The two halves of the previewed frames (#1952). The extraction guide quotes each text.
+#: The explanation of the mean intensity of each half, by the half it explains.
+HALF_TEXTS = {
+    "donor": "The mean intensity of the previewed frames in the half set as donor.",
+    "acceptor": "The mean intensity of the previewed frames in the half set as acceptor.",
+}
+#: The line under the two means: they describe the halves and are never a verdict.
+HALVES_NOTE = "These numbers describe the two halves. They do not say which half is the donor."
+
+# The next check when the donor-side check cannot decide (#1952). No new verdict: the text
+# names what to look at, as the extraction guide's "check a trace yourself" does.
+#: The verdicts of the donor-side check that decide nothing, as the core names them.
+INCONCLUSIVE_VERDICTS = ("insufficient", "mixed", "not-run")
+#: What to look at in Curate when the donor-side check cannot decide.
+#: Only a whole bleach sequence settles it: a FRET change can also move the two traces
+#: apart, but it is not followed by both traces at background (side_check's rule).
+NEXT_CHECK_TEXT = (
+    "Next check: open the new project in Curate. Look at a few molecules whose two traces "
+    "both end at background. See which channel falls first. When the acceptor bleaches "
+    "first, the acceptor trace falls and stays at background, and the donor trace rises "
+    "before it falls too. When the donor bleaches first, both traces fall together."
+)
+#: The guide, and its section, that the next check links to.
+DONOR_SIDE_GUIDE = "docs/how-to/extract-traces.md"
+_NEXT_CHECK_SECTION = "#when-the-donor-side-check-cannot-decide"
+
 # The stage outcomes the panel reads, as the stage table shows them; the page reaches the
 # core only through tether.services (ADR-0100), and a test keeps these equal to the core's.
 _FAILED, _SKIPPED, _OVER_GATE = "failed", "skipped", "over-gate"
@@ -184,6 +239,52 @@ def preview_result_lines(preview: ExtractionPreview) -> list[tuple[str, str, str
             text = f"{RULE_TEXTS[rule]} {RESULT_TEXTS[explain]}"
             lines.append((f"Molecules, {rule} ({use})", str(counts[rule]), text))
     return lines
+
+
+def half_means(preview: ExtractionPreview) -> tuple[float, float] | None:
+    """Return the mean intensity of the donor and the acceptor half of the previewed frames.
+
+    The halves are the ``split`` stage's two stacks, as the layout of the preview sets them
+    (#1952). ``None`` when that stage did not split the movie. The page computes this on the
+    background worker, since it reads every previewed frame.
+    """
+    import numpy as np
+
+    split = preview.stage("split")
+    if split is None or split.outcome == _FAILED:
+        return None
+    stacks = [split.outputs.get(f"{side}_stack") for side in ("donor", "acceptor")]
+    if any(stack is None for stack in stacks):
+        return None
+    donor, acceptor = (float(np.mean(stack, dtype=np.float64)) for stack in stacks)
+    return donor, acceptor
+
+
+def half_lines(means: tuple[float, float] | None) -> list[tuple[str, str, str]]:
+    """Return the ``(label, mean, explanation)`` lines of the two halves, or none (#1952)."""
+    if means is None:
+        return []
+    return [
+        (f"{side.capitalize()} half, mean intensity", f"{mean:.4g}", HALF_TEXTS[side])
+        for side, mean in zip(("donor", "acceptor"), means, strict=True)
+    ]
+
+
+def with_next_check(text: str) -> str:
+    """Return the donor-side ``text`` and the next check after it, as rich text (#1952).
+
+    ``text`` is escaped, so a file name in it shows as typed. The next check names what to
+    look at in Curate and links to the guide's section on it.
+    """
+    import html
+
+    from tether.gui import about
+
+    url = f"{about.docs_page_url(DONOR_SIDE_GUIDE)}{_NEXT_CHECK_SECTION}"
+    return (
+        f"{html.escape(text)}<br>{html.escape(NEXT_CHECK_TEXT)} "
+        f'<a href="{url}">Open the guide: when the donor-side check cannot decide</a>'
+    )
 
 
 def over_gate_text(preview: ExtractionPreview) -> str | None:
@@ -277,13 +378,18 @@ class ExtractionSection:
     ``status`` shows one line in the window's status bar; ``open_project`` opens a
     ``.tether`` in the shell; ``window`` parents the file dialogs. ``panel_factory`` makes
     the movie viewer, a [`NapariMoviePanel`][tether.gui.movie_panel.NapariMoviePanel] by
-    default; it is called on the first preview that has spots to show. Create this on the
+    default; it is called on the first preview that has spots to show. With ``jobs``, a
+    [`JobLog`][tether.gui.tasks.JobLog], each preview and extraction is a job of the
+    session's **Jobs** panel (#1926): **Go to result** of a preview opens ``section``, the
+    id of the section that shows this page, and of an extraction the new project. Create this on the
     main thread, after the ``QApplication``. The page is [`widget`][].
     """
 
     # The movie that **Use in extraction** gave with a frame time typed for it, and that
     # frame time (#1944); ``None`` when no frame time came with the movie.
     _given_frame_time: tuple[str, float] | None = None
+    # The mean intensity of the two halves of the preview on show (#1952), or ``None``.
+    _half_means: tuple[float, float] | None = None
 
     def __init__(
         self,
@@ -292,6 +398,8 @@ class ExtractionSection:
         open_project: Callable[[Path], object] | None = None,
         window: Any = None,
         panel_factory: Callable[[], Any] | None = None,
+        jobs: JobLog | None = None,
+        section: str | None = None,
     ) -> None:
         from tether.gui.task_service import TaskService
 
@@ -299,7 +407,8 @@ class ExtractionSection:
         self._open_project = open_project
         self._window = window
         self._panel_factory = panel_factory or _napari_panel
-        self._tasks = TaskService(poll_ms=_POLL_MS)
+        self._section = section
+        self._tasks = TaskService(poll_ms=_POLL_MS, jobs=jobs)
         self._panel: Any = None
         self._reader: PreviewMovie | None = None
         self._preview: ExtractionPreview | None = None
@@ -375,6 +484,7 @@ class ExtractionSection:
         self._source_field.setAccessibleName("Registration file")
         movie_form.addRow("Map file", _with_button(self._source_field, "Choose…", self._choose_map))
         left_layout.addWidget(movie_box)
+        left_layout.addWidget(self._build_project_box())
 
         options_box = QtWidgets.QGroupBox("Options")
         options_form = QtWidgets.QFormLayout(options_box)
@@ -399,6 +509,7 @@ class ExtractionSection:
         scroll.setWidgetResizable(True)
         scroll.setWidget(options_box)
         left_layout.addWidget(scroll, 1)
+        self._build_feature_option(left_layout)
         splitter.addWidget(left)
         # Preview and Extract… sit in a bar under the scrolled content, so they stay in view
         # whatever the content holds and however far it is scrolled (#1947). The line that
@@ -535,6 +646,33 @@ class ExtractionSection:
         self._source_combo.currentIndexChanged.connect(self._apertures.inputs_changed)
         self._show_stages(None)
 
+    def _build_project_box(self) -> Any:
+        """Build the **New project** group: the condition name and the frame time (#1951)."""
+        from pyqtgraph.Qt import QtWidgets
+
+        box = QtWidgets.QGroupBox("New project")
+        form = QtWidgets.QFormLayout(box)
+        self._condition_combo = QtWidgets.QComboBox()
+        self._condition_combo.setEditable(True)
+        self._condition_combo.setInsertPolicy(QtWidgets.QComboBox.InsertPolicy.NoInsert)
+        self._condition_combo.setAccessibleName("Condition name")
+        self._condition_combo.lineEdit().setPlaceholderText(_CONDITION_PLACEHOLDER)
+        form.addRow("Condition", self._condition_combo)
+        self._frame_time_field = QtWidgets.QLineEdit()
+        self._frame_time_field.setAccessibleName("Frame time (s)")
+        self._frame_time_field.setPlaceholderText("seconds per frame, or empty")
+        self._frame_time_field.textEdited.connect(self._frame_time_typed)
+        form.addRow("Frame time (s)", self._frame_time_field)
+        self._frame_time_origin = QtWidgets.QLabel()
+        self._frame_time_origin.setWordWrap(True)
+        self._frame_time_origin.setAccessibleName("Frame time origin")
+        form.addRow(self._frame_time_origin)
+        # The movie the Frame time field was filled for, and whether the user typed it.
+        self._frame_time_movie: str | None = None
+        self._frame_time_typed_by_user = False
+        self._show_frame_time(None, None)
+        return box
+
     # --- the state a test reads ---------------------------------------------------
 
     @property
@@ -586,6 +724,11 @@ class ExtractionSection:
         return self._action_bar
 
     @property
+    def features_box(self) -> Any:
+        """**Compute the feature values after the extraction**, on by default (#1967)."""
+        return self._features_box
+
+    @property
     def summary_busy(self) -> bool:
         """Whether the movie of the chooser is being read for its summary line."""
         return self._summary_tasks.busy
@@ -599,6 +742,21 @@ class ExtractionSection:
     def result_label(self) -> Any:
         """The label with the summary of the last extraction."""
         return self._result_label
+
+    @property
+    def condition_combo(self) -> Any:
+        """The **Condition** name of the new project: an editable list of names (#1951)."""
+        return self._condition_combo
+
+    @property
+    def frame_time_field(self) -> Any:
+        """The **Frame time** of the new project, in seconds per frame (#1951)."""
+        return self._frame_time_field
+
+    @property
+    def frame_time_origin(self) -> Any:
+        """The line under **Frame time** that names where its value comes from (#1951)."""
+        return self._frame_time_origin
 
     @property
     def donor_side_label(self) -> Any:
@@ -642,6 +800,11 @@ class ExtractionSection:
     def result_lines(self) -> list[tuple[str, str, str]]:
         """The ``(label, count, explanation)`` lines the result panel shows (#1948)."""
         return list(self._result_lines)
+
+    @property
+    def half_lines(self) -> list[tuple[str, str, str]]:
+        """The ``(label, mean, explanation)`` lines of the two halves of the preview (#1952)."""
+        return [] if self._preview is None else half_lines(self._half_means)
 
     @property
     def over_gate_label(self) -> Any:
@@ -718,8 +881,82 @@ class ExtractionSection:
             return  # the chooser holds another movie now; its own read follows
         if outcome.state is TaskState.DONE:
             self._summary_label.setText(movie_summary(outcome.value, self.given_frame_time()))
+            self._show_frame_time(outcome.value.frame_time, outcome.context)
         else:
             self._summary_label.setText(f"Cannot read this movie: {outcome.error}")
+            self._show_frame_time(None, outcome.context)
+
+    def set_condition(self, name: str) -> None:
+        """Type ``name`` as the **Condition** of the new project (#1951)."""
+        self._condition_combo.setEditText(name)
+
+    def set_frame_time(self, text: str) -> None:
+        """Type ``text`` as the **Frame time**, as the user does; not once the file gives one."""
+        if self._frame_time_field.isReadOnly():
+            return
+        self._frame_time_field.setText(text)
+        self._frame_time_typed(text)
+
+    def _show_frame_time(self, file_time: float | None, movie: str | None) -> None:
+        """Fill **Frame time** for ``movie``: the file's, else the Import dock's, else empty.
+
+        A frame time the file records is shown read-only, since extraction keeps it. One the
+        user typed for the same movie is kept when its summary is read again.
+        """
+        field = self._frame_time_field
+        if file_time is not None:
+            field.setText(f"{file_time:g}")
+            field.setReadOnly(True)
+            self._frame_time_origin.setText(_FRAME_TIME_FROM_FILE)
+            self._frame_time_movie = movie
+            return
+        field.setReadOnly(False)
+        typed = self._frame_time_movie == movie and self._frame_time_typed_by_user
+        if typed:
+            return
+        given = self.given_frame_time()
+        self._frame_time_movie = movie
+        self._frame_time_typed_by_user = False
+        # repr, not :g: the field is read back into the request, so it keeps every digit.
+        field.setText("" if given is None else repr(given))
+        self._frame_time_origin.setText(
+            _FRAME_TIME_NOT_GIVEN if given is None else _FRAME_TIME_FROM_DOCK
+        )
+
+    def _frame_time_typed(self, text: str) -> None:
+        self._frame_time_typed_by_user = True
+        self._frame_time_movie = self._movie_field.text().strip() or None
+        self._frame_time_origin.setText(
+            _FRAME_TIME_FROM_YOU if text.strip() else _FRAME_TIME_NOT_GIVEN
+        )
+
+    def _project_values(self) -> dict[str, Any] | None:
+        """Read the **New project** group into request fields, or say why not (#1951)."""
+        import math
+
+        name = self._condition_combo.currentText().strip()
+        if not name:
+            self._error_label.setText("Not extracted: name the condition under New project first")
+            return None
+        # The field counts only for the movie it was filled or typed for: one chosen since
+        # then, its summary not yet read, takes the Import dock's value, else none.
+        own = self._frame_time_movie == (self._movie_field.text().strip() or None)
+        typed = own and self._frame_time_typed_by_user
+        # A frame time typed in the Import dock counts before the movie's summary is read.
+        frame_time = None if typed else self.given_frame_time()
+        text = self._frame_time_field.text().strip()
+        if own and text and not self._frame_time_field.isReadOnly():
+            try:
+                frame_time = float(text)
+            except ValueError:
+                frame_time = math.nan
+            if not (math.isfinite(frame_time) and frame_time > 0.0):
+                self._error_label.setText(
+                    f"Not extracted: the frame time must be a number of seconds above zero, "
+                    f"or empty, not {text!r}"
+                )
+                return None
+        return {"condition": name, "frame_time": frame_time}
 
     def set_registration(self, source: str, path: str | PathLike[str] | None = None) -> None:
         """Set the registration source (one of [`REGISTRATION_SOURCES`][]) and its file."""
@@ -797,8 +1034,12 @@ class ExtractionSection:
         task = self._tasks.start(
             _preview_task(preview_service.run_preview, inputs.movie, options, kwargs),
             context=inputs,
+            label=f"Preview of {Path(inputs.movie).name}",
             on_finished=self._finish_preview,
             cancellable=True,
+            # The Jobs panel's Cancel does what the page's own Cancel does (#1926).
+            cancel=self.cancel_preview,
+            go_to=self._section,
         )
         if task is None:  # pragma: no cover - the busy check above refuses first
             self._set_previewing(None)
@@ -843,7 +1084,7 @@ class ExtractionSection:
             self._error_label.setText(f"Preview failed: {outcome.error}")
             self._status(f"Preview failed: {outcome.error}")
             return
-        reader, preview = outcome.value
+        reader, preview, self._half_means = outcome.value
         self._preview = preview
         self._show_stages(preview)
         self._show_result(preview)
@@ -874,7 +1115,16 @@ class ExtractionSection:
             field = QtWidgets.QLabel(f"{count}. {explanation}")
             field.setWordWrap(True)
             form.addRow(f"{label}:", field)
-        self._result_box.setHidden(not lines)
+        halves = [] if preview is None else half_lines(self._half_means)
+        for label, mean, explanation in halves:
+            field = QtWidgets.QLabel(f"{mean}. {explanation}")
+            field.setWordWrap(True)
+            form.addRow(f"{label}:", field)
+        if halves:
+            note = QtWidgets.QLabel(HALVES_NOTE)
+            note.setWordWrap(True)
+            form.addRow(note)
+        self._result_box.setHidden(not lines and not halves)
         over_gate = None if preview is None else over_gate_text(preview)
         self._over_gate_label.setText(over_gate or "")
         self._over_gate_box.setHidden(over_gate is None)
@@ -1014,23 +1264,31 @@ class ExtractionSection:
         inputs = self._read_inputs()
         if inputs is None:
             return False
+        project = self._project_values()
+        if project is None:
+            return False
         request = ExtractRequest(
             movie=inputs.movie,
             output=str(output),
             **_source_kwargs(inputs),
             **inputs.profile.extraction_values(),
+            **project,
         )
         self._result = None
         self._open_button.setHidden(True)
         self._result_label.setText("")
         self._donor_side_label.setText("")
         self._status(f"Extracting {Path(inputs.movie).name}…")
+        from tether.services import run as run_service
+
+        opened = None if self._open_project is None else partial(self._open_project, Path(output))
         task = self._tasks.start(
-            _extract_task,
+            run_service,
             request,
-            self.given_frame_time(),
             context=inputs,
+            label=f"Extraction of {Path(inputs.movie).name}",
             on_finished=self._finish_extract,
+            go_to=opened,
         )
         return task is not None
 
@@ -1042,8 +1300,7 @@ class ExtractionSection:
             self._result_label.setText(f"Extraction failed: {outcome.error}")
             self._status(f"Extraction failed: {outcome.error}")
             return
-        result: ExtractResult
-        result, frame_time_note = outcome.value
+        result: ExtractResult = outcome.value
         inputs: _Inputs = outcome.context
         self._result = result
         summary = result.summary
@@ -1054,8 +1311,9 @@ class ExtractionSection:
         )
         if summary.low_confidence_registration:
             text += " (over the gate: molecules tagged 'low-confidence-registration')"
-        if frame_time_note:
-            text += f". {frame_time_note}"
+        text += f". {_project_note(summary)}"
+        if self._condition_combo.findText(summary.condition_name or "") < 0:
+            self._condition_combo.addItem(summary.condition_name or "")
         self._result_label.setText(text)
         map_file = Path(inputs.source_path).name if inputs.source == "map-file" else None
         note = preview_service.donor_side_note(
@@ -1066,9 +1324,75 @@ class ExtractionSection:
         else:
             level, sentence = note
             prefix = "Warning: " if level == "warning" else "Donor side: "
-            self._donor_side_label.setText(f"{prefix}{sentence}.")
+            self._show_donor_side(f"{prefix}{sentence}.", summary)
         self._open_button.setHidden(self._open_project is None)
         self._status(text)
+        self._after_extract(result)
+
+    def _build_feature_option(self, layout: Any) -> None:
+        """Add the check box that computes the feature values after an extraction (#1967)."""
+        from pyqtgraph.Qt import QtWidgets
+
+        box = self._features_box = QtWidgets.QCheckBox(
+            "Compute the feature values after the extraction"
+        )
+        box.setChecked(True)
+        box.setToolTip(
+            "The ranker and Find similar traces read the feature values. Without them, "
+            "Compute now in Curate and correct computes them later."
+        )
+        layout.addWidget(box)
+
+    def _after_extract(self, result: ExtractResult) -> None:
+        """Compute the new project's feature values when the option is on (#1967).
+
+        The ``compute-feature-values`` command runs on the page's worker; **Open the new
+        project** waits for it, so the project opens with its values. A failure leaves the
+        project as the extraction wrote it and says so on the result line.
+        """
+        from tether.services.feature_values import ComputeFeatureValuesRequest
+        from tether.services.feature_values import run as compute
+
+        if not self._features_box.isChecked() or result.summary is None:
+            return
+        text = self._result_label.text().rstrip(".")
+        request = ComputeFeatureValuesRequest(project=str(result.summary.output_path))
+        self._open_button.setHidden(True)
+        self._result_label.setText(f"{text}. Computing the feature values…")
+        self._tasks.start(compute, request, context=text, on_finished=self._finish_features)
+
+    def _finish_features(self, outcome: TaskOutcome) -> None:
+        """Show how the feature values of the new project went, and offer to open it."""
+        from tether.gui.tasks import TaskState
+
+        if outcome.state is TaskState.DONE:
+            note = f"Computed the feature values of {outcome.value.n_computed} molecule(s)"
+        else:
+            note = (
+                f"Feature values not computed: {outcome.error}. Compute now in Curate and "
+                "correct computes them"
+            )
+        line = f"{outcome.context}. {note}"
+        self._result_label.setText(line)
+        self._open_button.setHidden(self._open_project is None or self._result is None)
+        self._status(line)
+
+    def _show_donor_side(self, text: str, summary: ExtractionSummary) -> None:
+        """Show the donor-side ``text``; a check that decides nothing adds the next check.
+
+        A conclusive verdict shows ``text`` as before, as plain text (#1952).
+        """
+        from pyqtgraph.Qt import QtCore
+
+        label = self._donor_side_label
+        check = summary.donor_side_check
+        if check is None or check.verdict not in INCONCLUSIVE_VERDICTS:
+            label.setTextFormat(QtCore.Qt.TextFormat.PlainText)
+            label.setText(text)
+            return
+        label.setTextFormat(QtCore.Qt.TextFormat.RichText)
+        label.setOpenExternalLinks(True)
+        label.setText(with_next_check(text))
 
     def open_result(self) -> object:
         """Open the project of the last extraction in the shell; return what the shell returns."""
@@ -1150,33 +1474,23 @@ def _source_kwargs(inputs: _Inputs) -> dict[str, str | None]:
     }
 
 
-def _extract_task(request: Any, frame_time: float | None) -> tuple[ExtractResult, str]:
-    """Run the ``extract`` command; then record the frame time the user typed (#1944).
+def _project_note(summary: ExtractionSummary) -> str:
+    """Return the sentence of the result line on the condition and the frame time (#1951).
 
-    The frame time goes in through the ``import`` command into the new project: the movie
-    is already in it, so the command appends nothing and gives the frame time to a movie
-    whose file records none, with origin ``user`` and not verified (#911). That reads the
-    movie once more to know it by its content. Return the result and a sentence on the
-    frame time, empty when none was typed.
+    The frame time is named with its origin; without one, the sentence says what is not
+    available until a frame time is given.
     """
-    from tether.services import ImportRequest, ServiceError
-    from tether.services import run as run_service
-
-    result = run_service(request)
-    if frame_time is None or result.summary is None:
-        return result, ""
-    try:
-        done = run_service(
-            ImportRequest(movies=(request.movie,), into=request.output, frame_time=frame_time)
+    if summary.frame_time_origin == "file":
+        time = f"frame time {summary.frame_time:g} s, from the file"
+    elif summary.frame_time_origin == "user":
+        time = f"frame time {summary.frame_time:g} s, from you, not verified"
+    else:
+        time = (
+            "frame time not given: the time axis is in frames and rates in s⁻¹ are not "
+            "available until one is given in the Import dock's Open project group"
         )
-    except ServiceError as exc:
-        return result, f"Frame time not recorded: {exc}"
-    if done.failed:
-        return result, f"Frame time not recorded: {done.failed[0].error}"
-    (movie,) = done.imported
-    if movie.frame_time is None or movie.note:
-        return result, f"Frame time not recorded: {movie.note}"
-    return result, f"Frame time {movie.frame_time.seconds:g} s: {movie.frame_time.state}"
+    name = summary.condition_name or summary.condition_id
+    return time[0].upper() + time[1:] if name is None else f"Condition {name}; {time}"
 
 
 def _describe_movie(movie: str) -> MovieDescription:
@@ -1201,7 +1515,8 @@ def _preview_task(
         if cancel is not None and cancel.cancelled:
             reader.close()
             raise TaskCancelled
-        return reader, preview
+        # The two means read every previewed frame, so they are taken here (#1952).
+        return reader, preview, half_means(preview)
 
     return work
 

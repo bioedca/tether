@@ -129,6 +129,7 @@ def test_the_warning_shows_whether_or_not_the_figure_is_drawn(make_section, mode
     # A model-derived plot with no model chosen draws nothing, and still reads apparent E.
     page = make_section(go_to_corrections=lambda: None)
     page.set_project(modelled)
+    page.remove_series(0)  # the default layer (#1973): no series in the layer list
     page.set_plot("population_transition_density")
     assert page.outcome.drawn is False  # no series in the layer list yet
     assert _shows(page)

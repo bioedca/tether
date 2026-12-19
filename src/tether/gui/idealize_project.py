@@ -27,7 +27,10 @@ The window runs it on its background-task service (#343), with progress and **Ca
 The molecules of a fit are the **accepted** molecules (``curation_label`` > 0), or those of
 one condition when the project holds several. While the **Exclude rejected** box of the
 Molecules panel is off (#643, PRD §7.5), the rejected molecules join them; it is on by
-default, and the dialog states which. The model is stored under the name of its
+default, and the dialog states which. An undecided molecule joins them only when
+**Finish curation** kept the undecided molecules of its movie (#1927, ADR-0171); the dialog
+states the rule of the molecules it fits ([`scope_note`][]), for example "Fitted: accepted
+only; 25 undecided left out.". The model is stored under the name of its
 method (``vbconhmm`` or ``ebhmm``) and replaces a model of that name. "Refit stale only" calls
 [`reidealize`][tether.project.idealize.reidealize] for the model of the chosen method when a
 molecule of it is stale, with the settings the model stored. Like the other ``tether.gui``
@@ -55,6 +58,7 @@ if TYPE_CHECKING:
 
     from tether.gui.tasks import CancelToken, ProgressReport
     from tether.project.core import Project
+    from tether.project.curation_finishes import UndecidedRule
     from tether.project.idealize import StoredIdealization
     from tether.services.idealize import IdealizeResult
 
@@ -65,16 +69,19 @@ __all__ = [
     "FitProgress",
     "IdealizeProjectDialog",
     "ProjectFit",
+    "accepted_counts",
     "check_sidecar",
     "fit_project",
     "fit_refusal",
     "fit_summary",
     "format_elapsed",
+    "kept_keys",
     "kept_note",
     "located_sidecar",
     "outcome_message",
     "read_fit_facts",
     "rejected_note",
+    "scope_note",
     "skipped_molecules",
     "stored_model",
 ]
@@ -205,13 +212,58 @@ def located_sidecar(preferences_file: Path | None = None) -> Path | None:
     return interpreter
 
 
+def accepted_counts(project: Project, conditions: Sequence[str]) -> dict[str | None, int]:
+    """Count the accepted molecules of the project and of each of *conditions* (#1927).
+
+    The same counts as [`read_fit_facts`][tether.services.idealize.read_fit_facts], read again
+    when curation changes behind an open dialog.
+    """
+    every = accepted_keys(project)
+    counts: dict[str | None, int] = {None: len(every)}
+    if conditions:
+        by_condition = project.molecules_by_condition()
+        for condition in conditions:
+            members = set(by_condition.get(condition, ()))
+            counts[condition] = sum(1 for key in every if key in members)
+    return counts
+
+
+def scope_note(rule: UndecidedRule | None, include_rejected: bool) -> str:
+    """Return the dialog's line on the molecules a fit takes, with its undecided rule (#1927).
+
+    *rule* is the [`UndecidedRule`][tether.project.curation_finishes.UndecidedRule] of the
+    molecules of the choice ([`undecided_rules`][tether.services.curation_finish.undecided_rules]).
+    The fit takes the accepted molecules, the rejected ones while *include_rejected*, and the
+    undecided ones that a finished curation keeps.
+    """
+    if rule is None or not (rule.left_out or rule.kept or rule.open):
+        return "Fitted: accepted and rejected." if include_rejected else "Fitted: accepted only."
+    text = rule.text(undecided_join=False, include_rejected=include_rejected)
+    return f"Fitted: {text}."
+
+
+def kept_keys(project: Project, condition: str | None = None) -> list[str]:
+    """Return the undecided molecules that a finished curation keeps, in key order (#1927).
+
+    With *condition*, only those of that condition. They join the accepted molecules of a fit.
+    """
+    from tether.services.curation_finish import undecided_rules
+
+    rules = undecided_rules(project, () if condition is None else (condition,))
+    return sorted(rules[condition].kept)
+
+
 def fit_refusal(
-    fit: ProjectFit, facts: FitFacts, rejected: Mapping[str | None, int] | None = None
+    fit: ProjectFit,
+    facts: FitFacts,
+    rejected: Mapping[str | None, int] | None = None,
+    kept: Mapping[str | None, int] | None = None,
 ) -> str | None:
     """Why *fit* cannot start on a project with *facts*, or ``None`` when it can.
 
     *rejected* counts the rejected molecules like ``facts.accepted``. A fit that includes them
-    (the **Exclude rejected** box off, #643) can start on rejected molecules alone.
+    (the **Exclude rejected** box off, #643) can start on rejected molecules alone. *kept*
+    counts the undecided molecules a finished curation keeps (#1927), which a fit takes too.
     """
     if facts.sidecar_problem is not None:
         # The detail names an environment variable and a keyword argument: not shown (#1971).
@@ -229,11 +281,12 @@ def fit_refusal(
             return f"No molecule of the {fit.method} model is stale. Nothing to refit."
         return None
     where = "" if fit.condition is None else f" in condition {fit.condition}"
+    taken = facts.accepted.get(fit.condition, 0) + (kept or {}).get(fit.condition, 0)
     if fit.include_rejected:
-        if facts.accepted.get(fit.condition, 0) + (rejected or {}).get(fit.condition, 0) == 0:
+        if taken + (rejected or {}).get(fit.condition, 0) == 0:
             return f"No molecule is accepted or rejected{where}. Curate molecules first."
         return None
-    if facts.accepted.get(fit.condition, 0) == 0:
+    if taken == 0:
         return f"No molecule is accepted{where}. Accept molecules first."
     return None
 
@@ -287,7 +340,9 @@ def fit_project(
             overwrite=True,
             sidecar_python=fit.sidecar_python,
         )
-        keys = accepted_keys(project, fit.condition)
+        # The undecided molecules a finished curation keeps join the accepted ones (#1927).
+        accepted = accepted_keys(project, fit.condition)
+        keys = list(dict.fromkeys([*accepted, *kept_keys(project, fit.condition)]))
         where = "" if fit.condition is None else f" in condition {fit.condition}"
         if fit.include_rejected:
             # The Exclude rejected box is off (#643): the rejected molecules join the fit.
@@ -423,6 +478,7 @@ def format_elapsed(seconds: float) -> str:
 _SKIP_REASONS: dict[str, str] = {
     "rejected": "rejected (Exclude rejected is on)",
     "undecided": "not accepted yet",
+    "left_out": "undecided and left out by a finished curation",
     "accepted": "accepted after the fit started",
     "moved": "moved by a new trace generation",
 }
@@ -444,6 +500,7 @@ def skipped_molecules(
         refit = next((r for r in result.refits if r.model_name == fit.method), None)
         moved = 0 if refit is None else len(refit.moved_keys)
         return {"moved": moved} if moved else {}
+    from tether.services.curation_finish import undecided_rules
     from tether.services.ranking_reject import rejected_keys
 
     stored = stored_model(result)
@@ -455,11 +512,20 @@ def skipped_molecules(
     )
     accepted = set(accepted_keys(project))
     rejected = set(rejected_keys(project))
+    left_out = undecided_rules(project)[None].left_out
     counts: dict[str, int] = {}
     for key in dict.fromkeys(keys):
         if key in fitted or (members is not None and key not in members):
             continue
-        reason = "rejected" if key in rejected else "accepted" if key in accepted else "undecided"
+        reason = (
+            "rejected"
+            if key in rejected
+            else "accepted"
+            if key in accepted
+            else "left_out"
+            if key in left_out
+            else "undecided"
+        )
         counts[reason] = counts.get(reason, 0) + 1
     return counts
 
@@ -533,6 +599,7 @@ class IdealizeProjectDialog:
         *,
         exclude_rejected: bool = True,
         rejected: Mapping[str | None, int] | None = None,
+        undecided: Mapping[str | None, UndecidedRule] | None = None,
         sidecar_python: str | os.PathLike[str] | None = None,
         on_run: Callable[[ProjectFit], object] | None = None,
         on_show_analyze: Callable[[str | None], object] | None = None,
@@ -545,6 +612,8 @@ class IdealizeProjectDialog:
         self._facts = facts
         self._exclude_rejected = exclude_rejected
         self._rejected_counts = dict(rejected or {})
+        self._undecided = dict(undecided or {})
+        self._kept_counts = {c: len(rule.kept) for c, rule in self._undecided.items()}
         self._sidecar: Path | None = None if sidecar_python is None else Path(sidecar_python)
         # The usual search's answer, which "Use the default" returns to.
         self._default_problem = facts.sidecar_problem
@@ -592,6 +661,11 @@ class IdealizeProjectDialog:
         self._rejected_note.setWordWrap(True)
         self._rejected_note.setObjectName("idealize-project-rejected")
         form.addRow("", self._rejected_note)
+        # The rule of the undecided molecules of the choice (#1927, ADR-0171).
+        self._scope_note = QtWidgets.QLabel()
+        self._scope_note.setWordWrap(True)
+        self._scope_note.setObjectName("idealize-project-scope")
+        form.addRow("", self._scope_note)
 
         self._stale_only = QtWidgets.QCheckBox("Refit stale only")
         self._stale_only.setToolTip(
@@ -729,6 +803,11 @@ class IdealizeProjectDialog:
         return self._state
 
     @property
+    def facts(self) -> FitFacts:
+        """The facts of the project the dialog read when it opened."""
+        return self._facts
+
+    @property
     def running(self) -> bool:
         """Whether the dialog shows a running fit."""
         return self._state == "running"
@@ -783,10 +862,33 @@ class IdealizeProjectDialog:
         self._rejected_note.setText(rejected_note(self._exclude_rejected))
         self._sync()
 
+    def set_curation(
+        self,
+        accepted: Mapping[str | None, int],
+        rejected: Mapping[str | None, int],
+        undecided: Mapping[str | None, UndecidedRule],
+    ) -> None:
+        """Follow the curation behind the dialog: a finish, a reopen or a label edit (#1927).
+
+        The dialog is modeless, so curation goes on behind it. Its accepted, rejected and
+        kept counts, and so its scope line and whether **Run** may start, follow the
+        project as the fit reads it when it starts.
+        """
+        self._facts = dataclasses.replace(self._facts, accepted=dict(accepted))
+        self._rejected_counts = dict(rejected)
+        self._undecided = dict(undecided)
+        self._kept_counts = {c: len(rule.kept) for c, rule in self._undecided.items()}
+        self._sync()
+
     @property
     def rejected(self) -> str:
         """Whether the fit leaves the rejected molecules out, as the dialog states it (#643)."""
         return self._rejected_note.text()
+
+    @property
+    def scope(self) -> str:
+        """The molecules the fit takes, with the rule of the undecided ones, or ``""`` (#1927)."""
+        return self._scope_note.text()
 
     @property
     def replaces(self) -> str:
@@ -974,7 +1076,10 @@ class IdealizeProjectDialog:
         else:
             self._replaces.setText("")
         facts = dataclasses.replace(self._facts, sidecar_problem=self._sidecar_problem)
-        refusal = fit_refusal(fit, facts, self._rejected_counts)
+        rule = self._undecided.get(fit.condition)
+        self._scope_note.setText("" if stale_only else scope_note(rule, fit.include_rejected))
+        self._scope_note.setVisible(not stale_only)
+        refusal = fit_refusal(fit, facts, self._rejected_counts, self._kept_counts)
         self._reason.setText(refusal or "")
         self._ok.setEnabled(refusal is None)
         self._show_state()

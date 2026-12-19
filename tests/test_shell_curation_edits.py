@@ -651,3 +651,422 @@ def test_a_saved_window_whose_reread_fails_is_reported_as_saved(
     assert _window(project, keys[0]) == (11, 50)
     assert shell.status_message.startswith("Analysis window saved for")
     assert "could not reread it: disk went away" in shell.status_message
+
+
+# --- Mark photobleach for all molecules (#1959) ----------------------------------------
+
+
+def _bleach_store(tmp_path, name):
+    """Four molecules: 0 and 3 bleach, 1 does not, 2 bleaches inside a window set by hand."""
+    from _analysis_store import build_store_with_channels
+
+    rng = np.random.default_rng(11)
+    donor = rng.normal(600.0, 15.0, size=(4, N_FRAMES))
+    acceptor = rng.normal(400.0, 15.0, size=(4, N_FRAMES))
+    for row, frame in ((0, BLEACH), (2, 25), (3, 48)):
+        donor[row, frame:] = rng.normal(0.0, 15.0, size=N_FRAMES - frame)
+        acceptor[row, frame:] = rng.normal(0.0, 15.0, size=N_FRAMES - frame)
+    windows = [(0, N_FRAMES), (0, N_FRAMES), (0, 50), (0, N_FRAMES)]
+    sub = tmp_path / name
+    sub.mkdir()
+    return build_store_with_channels(sub, donor, acceptor, windows=windows, name="bleach.tether")
+
+
+def test_mark_photobleach_for_all_sets_what_p_sets_and_undoes_in_one_step(
+    shell, qtbot, tmp_path
+) -> None:
+    # The P path: press P on every molecule whose window is the whole trace.
+    by_p, keys = _bleach_store(tmp_path, "p")
+    assert shell.load_project(by_p.path) is not None
+    for row in (0, 1, 3):
+        shell.molecule_list.setCurrentRow(row)
+        _press(qtbot, shell, "Key_P")
+    expected = [_window(by_p, key) for key in keys]
+    assert expected[2] == (0, 50) and expected[1] == (0, N_FRAMES)
+    assert expected[0][1] < N_FRAMES and expected[3][1] < N_FRAMES
+
+    # The bulk path, on the same traces in another project.
+    bulk, bulk_keys = _bleach_store(tmp_path, "bulk")
+    assert bulk_keys == keys
+    assert shell.load_project(bulk.path) is not None
+    shell.molecule_list.setCurrentRow(0)
+    action = shell.mark_photobleach_action
+    assert action.isEnabled()
+    action.trigger()
+    assert [_window(bulk, key) for key in keys] == expected
+    assert "2 windows set, 1 skipped (window already set), 1 not found" in shell.status_message
+    start, stop = expected[0]
+    assert shell.trace_dock.analysis_window == (start, stop)  # the shown molecule is redrawn
+
+    # One undo gives every window back, and one redo sets them again.
+    assert shell.undo_action.text() == "&Undo photobleach mark of 2 molecules of " + (
+        shell._movie_name(shell.molecule_view.state(0).movie_id)
+    )
+    assert shell.undo()
+    assert [_window(bulk, key) for key in keys] == [
+        (0, N_FRAMES),
+        (0, N_FRAMES),
+        (0, 50),
+        (0, N_FRAMES),
+    ]
+    assert shell.redo()
+    assert [_window(bulk, key) for key in keys] == expected
+
+    # Run again: the marked windows are now set, so nothing is written.
+    action.trigger()
+    assert "0 windows set, 3 skipped (window already set), 1 not found" in shell.status_message
+    assert [_window(bulk, key) for key in keys] == expected
+
+
+def test_mark_photobleach_is_a_service_command_of_the_command_line_and_recipes(
+    tmp_path, capsys
+) -> None:
+    from tether.cli import main
+    from tether.services import registry
+    from tether.services.bleach_windows import MarkPhotobleachRequest, run
+
+    entry = registry.command("mark-photobleach")
+    assert entry.run is run
+    text = '{"command": "mark-photobleach", "version": 1, "fields": {"project": "x.tether"}}'
+    assert registry.request_from_text(text) == MarkPhotobleachRequest(project="x.tether")
+
+    project, keys = _bleach_store(tmp_path, "cli")
+    assert main(["mark-photobleach", str(project.path), "--by", "ana"]) == 0
+    out = capsys.readouterr().out
+    assert "2 windows set, 1 skipped (window already set), 1 with no photobleach found" in out
+    assert _window(project, keys[0])[1] < N_FRAMES
+    assert _window(project, keys[2]) == (0, 50)
+    assert main(["mark-photobleach", str(project.path), "--movie", "no-such-movie"]) == 2
+    assert "no molecule of movie 'no-such-movie'" in capsys.readouterr().err
+
+
+def test_mark_photobleach_refuses_before_any_write_and_names_what_a_failed_write_left(
+    tmp_path, monkeypatch
+) -> None:
+    from tether.project.core import Project
+    from tether.services import curation
+    from tether.services.base import CommandFailed, RequestRefused
+    from tether.services.bleach_windows import (
+        MarkPhotobleachIncomplete,
+        MarkPhotobleachRequest,
+        mark_photobleach_held,
+        run,
+    )
+
+    project, keys = _bleach_store(tmp_path, "refusals")
+    before = [_window(project, key) for key in keys]
+    with pytest.raises(RequestRefused, match="name of the curator"):
+        run(MarkPhotobleachRequest(project=str(project.path), by="  "))
+    with pytest.raises(RequestRefused, match="cannot open"):
+        run(MarkPhotobleachRequest(project=str(tmp_path / "missing.tether")))
+
+    handle = Project.open(project.path)
+    handle.acquire_lock()
+    try:
+        with pytest.raises(RequestRefused, match="name of the curator"):
+            mark_photobleach_held(handle, by="")
+
+        def _no_traces(path, stored):
+            raise KeyError("'no background-subtracted traces'")
+
+        monkeypatch.setattr(curation, "summed_bleach_frame", _no_traces)
+        with pytest.raises(RequestRefused, match="no background-subtracted traces"):
+            mark_photobleach_held(handle)
+
+        def _unreadable(path, stored):
+            raise OSError("bad block")
+
+        monkeypatch.setattr(curation, "summed_bleach_frame", _unreadable)
+        with pytest.raises(CommandFailed, match="cannot read the traces of"):
+            mark_photobleach_held(handle)
+        monkeypatch.undo()
+        assert [_window(project, key) for key in keys] == before
+
+        # The guard lets the first write through and stops the second.
+        calls = []
+
+        def _guard() -> None:
+            calls.append(None)
+            if len(calls) > 1:
+                raise RuntimeError("the session lock was lost")
+
+        with pytest.raises(MarkPhotobleachIncomplete, match="after 1 of 2") as failed:
+            mark_photobleach_held(handle, write_guard=_guard)
+        assert failed.value.written == (keys[0],)
+        assert _window(project, keys[0])[1] < N_FRAMES
+        assert _window(project, keys[3]) == before[3]
+    finally:
+        handle.release_lock()
+
+    not_hdf5 = tmp_path / "plain.tether"
+    not_hdf5.write_text("not a project")
+
+    class _Handle:
+        path = not_hdf5
+
+    with pytest.raises(CommandFailed, match="cannot read plain.tether"):
+        mark_photobleach_held(_Handle())
+
+
+def test_mark_photobleach_from_the_command_line_stops_when_its_lock_is_lost(
+    tmp_path, monkeypatch
+) -> None:
+    # Another writer steals the lock, edits and lets go while the detector runs: the
+    # lock file is then absent, and the command must not write its old plan over it.
+    from tether.project.lock import lock_path
+    from tether.services import curation
+    from tether.services.bleach_windows import (
+        MarkPhotobleachIncomplete,
+        MarkPhotobleachRequest,
+        run,
+    )
+
+    project, keys = _bleach_store(tmp_path, "stolen")
+    before = [_window(project, key) for key in keys]
+    detect = curation.summed_bleach_frame
+
+    def _detect_then_lose_the_lock(path, stored):
+        lock_path(path).unlink(missing_ok=True)
+        return detect(path, stored)
+
+    monkeypatch.setattr(curation, "summed_bleach_frame", _detect_then_lose_the_lock)
+    with pytest.raises(MarkPhotobleachIncomplete, match="after 0 of 2") as failed:
+        run(MarkPhotobleachRequest(project=str(project.path)))
+    assert failed.value.written == ()
+    assert [_window(project, key) for key in keys] == before
+
+
+def test_undo_of_a_photobleach_mark_checks_the_lock_before_each_molecule(
+    shell, qtbot, tmp_path, monkeypatch
+) -> None:
+    project, keys = _bleach_store(tmp_path, "undo-lock")
+    assert shell.load_project(project.path) is not None
+    shell.molecule_list.setCurrentRow(0)
+    shell.mark_photobleach_action.trigger()
+    marked = [_window(project, key) for key in keys]
+    assert marked[0][1] < N_FRAMES and marked[3][1] < N_FRAMES
+
+    calls = []
+    guard = shell._guard_session_write
+
+    def _lose_the_lock_at_the_second_molecule(handle, nonce):
+        calls.append(nonce)
+        if len(calls) == 3:  # the check before the step, then one per molecule
+            raise RuntimeError("the session lock was lost")
+        guard(handle, nonce)
+
+    monkeypatch.setattr(shell, "_guard_session_write", _lose_the_lock_at_the_second_molecule)
+    assert not shell.undo()
+    assert len(calls) == 3
+    assert _window(project, keys[0]) == (0, N_FRAMES)  # written before the lock was lost
+    assert _window(project, keys[3]) == marked[3]  # never written after it
+
+
+# --- Finish curation (#1927, ADR-0171) -------------------------------------------------------
+
+
+def _finishes(project):
+    from tether.project import curation_finishes as cf
+
+    return cf.read_curation_finishes(project.path)
+
+
+def test_finish_curation_asks_about_the_undecided_and_records_the_answer(
+    shell, tmp_path, monkeypatch
+) -> None:
+    from tether.project import curation_finishes as cf
+
+    project, _keys = _loaded(shell, tmp_path)
+    assert shell.set_curator_name("A. Curator")
+    assert shell.readiness.stage("curation").state.value == "not_started"
+    asked = []
+    monkeypatch.setattr(
+        shell, "ask_undecided", lambda name, n: asked.append((name, n)) or "leave_out"
+    )
+
+    assert shell.finish_curation()
+    assert asked == [("mov-1", 3)]
+    (finish,) = _finishes(project)
+    assert finish.undecided is cf.Undecided.LEAVE_OUT and finish.by.name == "A. Curator"
+    assert finish.n_undecided == 3 and finish.at
+    assert shell.readiness.stage("curation").state.value == "ready"
+    assert shell.readiness.next_step.stage != "curation"
+    assert "accept or reject the undecided" not in shell.next_step_text
+
+
+def test_a_cancelled_question_writes_nothing(shell, tmp_path, monkeypatch) -> None:
+    project, _keys = _loaded(shell, tmp_path)
+    monkeypatch.setattr(shell, "ask_undecided", lambda name, n: None)
+    assert not shell.finish_curation()
+    assert _finishes(project) == []
+    assert shell.status_message == "Finish curation cancelled: the curation of mov-1 stays open"
+
+
+def test_with_no_undecided_molecule_the_finish_asks_nothing(
+    shell, qtbot, tmp_path, monkeypatch
+) -> None:
+    from tether.project import curation_finishes as cf
+
+    project, keys = _loaded(shell, tmp_path)
+    for row in range(len(keys)):
+        shell.molecule_list.setCurrentRow(row)
+        _press(qtbot, shell, "Key_Space")
+
+    def never(name, n):
+        raise AssertionError("no question without undecided molecules")
+
+    monkeypatch.setattr(shell, "ask_undecided", never)
+    assert shell.finish_curation()
+    (finish,) = _finishes(project)
+    assert finish.undecided is cf.Undecided.NONE
+
+
+def test_a_later_decision_and_reopen_return_the_movie_to_curation(
+    shell, qtbot, tmp_path, monkeypatch
+) -> None:
+    from tether.project import curation_finishes as cf
+
+    project, _keys = _loaded(shell, tmp_path)
+    monkeypatch.setattr(shell, "ask_undecided", lambda name, n: "keep")
+    assert shell.finish_curation()
+    assert cf.finishes_in_force(project.path)
+
+    _press(qtbot, shell, "Key_Space")  # accept the selected molecule
+    assert cf.finishes_in_force(project.path) == {}
+    assert shell.refresh_readiness().stage("curation").state.value != "ready"
+
+    assert not shell.reopen_curation()
+    assert (
+        shell.status_message == "Reopen curation unavailable: the curation of mov-1 is not finished"
+    )
+    assert shell.finish_curation()
+    assert shell.reopen_curation()
+    assert shell.status_message == "Curation of mov-1 is open again"
+    assert _finishes(project)[-1].event is cf.FinishEvent.REOPEN
+    assert shell.readiness.stage("curation").state.value != "ready"
+
+
+def test_finish_and_reopen_draw_the_analyze_layers_again(shell, tmp_path, monkeypatch) -> None:
+    # A drawn layer follows the new rule at once: its population and its words (#1927).
+    _loaded(shell, tmp_path)
+    queued = []
+    monkeypatch.setattr(shell, "_queue_analysis_refresh", lambda: queued.append(True))
+    monkeypatch.setattr(shell, "ask_undecided", lambda name, n: "leave_out")
+    assert shell.finish_curation()
+    assert len(queued) == 1
+    assert shell.reopen_curation()
+    assert len(queued) == 2
+    # A refused reopen writes nothing and draws nothing again.
+    assert not shell.reopen_curation()
+    assert len(queued) == 2
+
+
+def test_finish_curation_with_no_movie_open_is_refused(shell) -> None:
+    assert not shell.finish_curation()
+    assert shell.status_message == "Finish curation unavailable: no movie is open"
+    assert not shell.reopen_curation()
+
+
+def test_the_curation_menu_has_finish_and_reopen(shell) -> None:
+    finish, reopen = shell._act_finish_curation, shell._act_reopen_curation
+    assert (finish.text(), reopen.text()) == ("F&inish curation…", "Reo&pen curation")
+    menu = finish.parent()
+    assert finish in menu.actions() and reopen in menu.actions()
+
+
+def test_the_button_beside_the_counts_finishes_the_curation(shell, tmp_path, monkeypatch) -> None:
+    from tether.project import curation_finishes as cf
+
+    project, _keys = _loaded(shell, tmp_path)
+    monkeypatch.setattr(shell, "ask_undecided", lambda name, n: "keep")
+    button = shell.molecule_view.finish_button
+    assert button.isEnabled() and not button.isHidden()
+    button.click()
+    (finish,) = _finishes(project)
+    assert finish.undecided is cf.Undecided.KEEP
+
+
+def test_the_question_names_the_count_and_offers_leave_out_keep_and_cancel(qapp) -> None:
+    from tether.gui.shell import undecided_question
+
+    box, choices = undecided_question(None, "movie_01.tif", 25)
+    assert box.text() == "Finish the curation of movie_01.tif?"
+    assert box.informativeText().startswith(
+        "25 molecules of movie_01.tif are undecided. Leave them out of idealization and plots, "
+        "or keep them?"
+    )
+    assert sorted(choices.values()) == ["keep", "leave_out"]
+    assert {b.text() for b in choices} == {"Leave them out", "Keep them"}
+    assert box.defaultButton() not in choices
+    box.deleteLater()
+
+
+# --- the name of a molecule in messages and in the Edit menu (#1934) ---------------
+
+
+def test_messages_and_the_edit_menu_name_a_molecule_as_the_list_does(
+    shell, qtbot, tmp_path
+) -> None:
+    project, keys = _loaded(shell, tmp_path)
+    assert [shell.molecule_name(key) for key in keys] == ["mol-0", "mol-1", "mol-2"]
+
+    _press(qtbot, shell, "Key_Backspace")
+    assert shell.status_message == "Rejected mol-0"
+    assert shell.undo_action.text() == "&Undo reject mol-0"
+    assert shell.undo()
+    assert shell.status_message == "Undo reject mol-0"
+    assert shell.redo_action.text() == "&Redo reject mol-0"
+    assert shell.redo()
+    assert shell.status_message == "Redo reject mol-0"
+
+    _press(qtbot, shell, "Key_1")
+    assert shell.status_message == f"Category 1 ({CATEGORIES[0]}) set for mol-0"
+    assert shell.undo_action.text() == f"&Undo category 1 ({CATEGORIES[0]}) for mol-0"
+    _press(qtbot, shell, "Key_Equal")
+    assert shell.status_message.endswith(" for mol-0")
+    assert shell.undo_action.text().endswith(" for mol-0")
+
+    # The message log keeps the key, in one line that ties it to the name, so a
+    # support request can still quote it; no other message carries it.
+    texts = [message.text for message in shell.messages.history]
+    assert [text for text in texts if keys[0] in text] == [f"Molecule mol-0 has the key {keys[0]}"]
+
+
+def test_a_molecule_keeps_its_list_name_when_the_list_is_reordered(shell, qtbot, tmp_path) -> None:
+    project, keys = _loaded(shell, tmp_path)
+    # The ranker can show the rows in another order (#639); a row keeps its name.
+    shell._apply_list_order([2, 0, 1])
+    shell.molecule_list.setCurrentRow(0)
+
+    _press(qtbot, shell, "Key_Space")
+
+    assert shell.molecule_name(keys[2]) == "mol-2"
+    assert shell.status_message == "Accepted mol-2"
+    assert shell.undo_action.text() == "&Undo accept mol-2"
+
+
+def test_a_key_no_row_shows_is_named_by_the_key(shell, tmp_path) -> None:
+    _loaded(shell, tmp_path)
+    assert shell.molecule_name("f" * 64) == "f" * 64
+
+
+def test_the_key_line_comes_back_once_the_messages_panel_has_dropped_it(
+    shell, qtbot, tmp_path
+) -> None:
+    from tether.gui.messages import _HISTORY_LIMIT
+
+    project, keys = _loaded(shell, tmp_path)
+    line = f"Molecule mol-0 has the key {keys[0]}"
+
+    _press(qtbot, shell, "Key_Space")
+    _press(qtbot, shell, "Key_Backspace")
+    assert [m.text for m in shell.messages.history].count(line) == 1
+
+    # A long session pushes the line out of the panel, which keeps its latest messages.
+    for i in range(_HISTORY_LIMIT):
+        shell.messages.post(f"Filler {i}")
+    assert line not in [m.text for m in shell.messages.history]
+
+    _press(qtbot, shell, "Key_Space")
+    texts = [m.text for m in shell.messages.history]
+    assert texts[-2:] == [line, "Accepted mol-0"]
