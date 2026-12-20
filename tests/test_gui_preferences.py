@@ -996,6 +996,29 @@ def test_without_a_project_the_last_folder_of_the_kind_then_the_work_folder(
     assert preferences.work_folder(prefs) is None
 
 
+def test_a_folder_that_cannot_be_examined_is_passed_over(
+    prefs: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A remembered folder whose check raises is skipped, never a failed dialog (#1945)."""
+    folders, documents = _folders(prefs, tmp_path)
+    locked, work = tmp_path / "locked", tmp_path / "work"
+    locked.mkdir()
+    work.mkdir()
+    preferences.record_last_folder("project", locked / "x.tether", prefs)
+    preferences.set_work_folder(work, prefs)
+    real_is_dir = Path.is_dir
+
+    def is_dir(self: Path, *args: object, **kwargs: object) -> bool:
+        if self in (locked, work, work / "Documents"):
+            raise PermissionError(13, "Permission denied", str(self))
+        return real_is_dir(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "is_dir", is_dir)
+    assert folders.start("project") == documents
+    monkeypatch.setattr(Path, "home", staticmethod(lambda: work))
+    assert preferences.documents_folder() == work  # ~/Documents unreadable: the home folder
+
+
 def test_a_folders_object_without_a_file_remembers_nothing(tmp_path: Path) -> None:
     folders, documents = _folders(None, tmp_path)
     folders.remember("project", tmp_path / "x.tether")

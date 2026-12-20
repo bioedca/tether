@@ -11245,9 +11245,9 @@ def _documents_folder() -> Path:
     location = QtCore.QStandardPaths.writableLocation(
         QtCore.QStandardPaths.StandardLocation.DocumentsLocation
     )
-    return (
-        Path(location) if location and Path(location).is_dir() else preferences.documents_folder()
-    )
+    if location and preferences.is_usable_folder(Path(location)):
+        return Path(location)
+    return preferences.documents_folder()
 
 
 def _with_smd_suffix(path: str) -> str:

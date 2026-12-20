@@ -27,9 +27,9 @@ The desktop application keeps eleven things from one session to the next:
 * **Sidecar interpreter** — the Python of the sidecar environment, chosen with **Locate…**
   in the **Idealize project** dialog (#1971). Unset means the usual search: the environment
   variable, then the installer's ``envs/sidecar`` folder.
-* **Save folders** — the default work folder set in Preferences, and the folder each kind of
-  file was last saved in, so that a save dialog starts there and not in the folder of a raw
-  movie ([`DialogFolders`][], #1945).
+* **Save folders** — the default work folder set in Preferences, and the folder last chosen in
+  the save dialog of each kind of file, so that a save dialog starts there and not in the
+  folder of a raw movie ([`DialogFolders`][], #1945).
 
 **The Preferences window.** [`PreferencesDialog`][] (**Edit → Preferences…**) shows the
 curator name, reopen at launch, theme, advance after accept or reject and detail level, with the
@@ -146,6 +146,7 @@ __all__ = [
     "documents_folder",
     "effective_curator_name",
     "hidden_trace_parts",
+    "is_usable_folder",
     "last_folder",
     "login_name",
     "movie_location",
@@ -1350,7 +1351,20 @@ def documents_folder() -> Path:
     localized documents folder; this is the fallback of code that runs without Qt.
     """
     documents = Path.home() / "Documents"
-    return documents if documents.is_dir() else Path.home()
+    return documents if is_usable_folder(documents) else Path.home()
+
+
+def is_usable_folder(folder: Path) -> bool:
+    """Whether ``folder`` is a folder a dialog can start in; a check that fails counts as no.
+
+    A folder whose parent no longer lets this user look inside raises `PermissionError` from
+    `Path.is_dir` on Python 3.11 to 3.13. A start folder is only a suggestion, so that reads
+    as unusable and the next folder is tried (#1945).
+    """
+    try:
+        return folder.is_dir()
+    except OSError:
+        return False
 
 
 def _absolute_folder(value: object) -> Path | None:
@@ -1397,7 +1411,7 @@ def _last_folders(data: dict[str, Any]) -> dict[str, str]:
 
 
 def last_folder(kind: str, preferences_file: Path | None = None) -> Path | None:
-    """Return the folder a file of ``kind`` ([`FOLDER_KINDS`][]) was last saved in, or ``None``."""
+    """Return the folder last chosen to save a ``kind`` ([`FOLDER_KINDS`][]) file, or ``None``."""
     folder = _last_folders(_read(_resolve(preferences_file))).get(kind)
     return None if folder is None else Path(folder)
 
@@ -1407,7 +1421,9 @@ def record_last_folder(
 ) -> Path:
     """Remember the folder of ``saved_file`` as the last folder of ``kind``.
 
-    Raises `ValueError` for a kind not in [`FOLDER_KINDS`][] or a path that is not absolute.
+    It is the folder chosen in the save dialog, recorded when the dialog returns: a save that
+    is then refused or fails still leaves it as the folder the next dialog proposes. Raises
+    `ValueError` for a kind not in [`FOLDER_KINDS`][] or a path that is not absolute.
     """
     if kind not in FOLDER_KINDS:
         raise ValueError(f"the kind of file must be one of {FOLDER_KINDS}, got {kind!r}")
@@ -1426,15 +1442,15 @@ class DialogFolders:
     """Where each save dialog of the window starts (#1945).
 
     A save dialog starts in the folder of the open project, if one is open; else in the folder
-    a file of the same kind was last saved in; else in the default work folder of Preferences;
-    else in the documents folder. So a dialog never starts in the folder of a raw movie unless
-    the user saved there before. The suggested file name is the caller's.
+    last chosen in a save dialog of the same kind of file; else in the default work folder of
+    Preferences; else in the documents folder. So a dialog starts in the folder of a raw movie
+    only when it is one of those. The suggested file name is the caller's.
 
     ``preferences_file`` is the file the folders are read from and remembered in; ``None``
     remembers nothing. ``project`` returns the open project's path, or ``None``. ``documents``
     returns the documents folder, [`documents_folder`][] by default. A folder that no longer
-    exists is passed over, and a failed write is ignored: a start folder is a convenience,
-    never a reason for a save to fail.
+    exists, or cannot be examined ([`is_usable_folder`][]), is passed over, and a failed write
+    is ignored: a start folder is a convenience, never a reason for a save to fail.
     """
 
     def __init__(
@@ -1455,7 +1471,7 @@ class DialogFolders:
             return Path(os.path.abspath(os.fspath(project))).parent
         if self._file is not None:
             for folder in (last_folder(kind, self._file), work_folder(self._file)):
-                if folder is not None and folder.is_dir():
+                if folder is not None and is_usable_folder(folder):
                     return folder
         return self._documents()
 

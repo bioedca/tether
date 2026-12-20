@@ -391,7 +391,7 @@ def test_the_map_dialog_starts_in_the_projects_folder_not_the_beads(
         answer["path"] = str(maps / "setup.npz")
         shell.channel_map.make_map_dialog()
         assert made == [(beads, str(maps / "setup.npz"))]
-        shell.channel_map.make_map_dialog()  # no project: where the last map was saved
+        shell.channel_map.make_map_dialog()  # no project: where the last map was chosen
         assert asked[-1] == str(maps / "beads.npz")
         assert all(not start.startswith(str(raw)) for start in asked)
     finally:

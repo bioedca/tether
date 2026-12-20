@@ -1987,7 +1987,7 @@ def test_extract_asks_in_the_remembered_folder_not_the_movies(qtbot, tmp_path, m
         # Nothing remembered yet: the work folder, with the movie's name, never its folder.
         assert asked == [str(work / "movie.tether")]
         assert extracted == [str(results / "chosen.tether")]
-        button.click()  # the next one starts where the last project was saved
+        button.click()  # the next one starts where the last project was chosen
         assert asked[-1] == str(results / "movie.tether")
         answer["path"] = ""  # a cancelled dialog remembers nothing
         button.click()
