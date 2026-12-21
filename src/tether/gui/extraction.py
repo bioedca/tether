@@ -26,8 +26,13 @@ Deep-LASI ``.tmap``), sets the extraction options, and then:
   result of the advisory donor-side check (#646, ADR-0070): a warning with the evidence and
   the remedy when the halves look swapped, and a note otherwise. The check never changes the
   data and never blocks. When it cannot decide (too few bleach events, no clear majority, or
-  not run), the note adds the next check: what to look at in Curate, with a link to the guide
-  (#1952). Publishing into the open project is #352. With **Compute the
+  not run), the note reads *inconclusive* and adds the next check: what to look at in Curate,
+  with a link to the guide (#1952). The **Extraction result** panel gives the molecules, the
+  registration in plain words ([`registration_text`][]), that check, and each tag the run
+  applied with what it is for ([`tag_lines`][]); **Open in Curate** opens the project in
+  Curate with its first molecule selected. Before the run, the save dialog's title says in
+  one line what it will make ([`plan_text`][], #1950). Publishing into the open project is
+  #352. With **Compute the
   feature values after the extraction** on (the default), the page then runs the
   ``compute-feature-values`` command on the new project, so the ranker and **Find similar
   traces** can read it at once (#1967). The **New project** group asks once for the two
@@ -117,6 +122,7 @@ __all__ = [
     "REGISTRATION_SOURCES",
     "RESULT_TEXTS",
     "RULE_TEXTS",
+    "TAG_TEXTS",
     "VIEW_NAMES",
     "ExtractionSection",
     "OptionText",
@@ -128,7 +134,10 @@ __all__ = [
     "option_tooltip",
     "over_gate_text",
     "preview_overlays",
+    "plan_text",
     "preview_result_lines",
+    "registration_text",
+    "tag_lines",
     "unused_options",
     "unused_text",
     "with_next_check",
@@ -223,6 +232,27 @@ NEXT_CHECK_TEXT = (
 #: The guide, and its section, that the next check links to.
 DONOR_SIDE_GUIDE = "docs/how-to/extract-traces.md"
 _NEXT_CHECK_SECTION = "#when-the-donor-side-check-cannot-decide"
+
+# The result panel of an extraction (#1950). The extraction guide quotes each tag's text.
+#: What each tag that an extraction can apply is for, by the tag. The registration's
+#: ``molecule_tags`` (`tether.imaging.calibrate`) are the only tags an extraction applies.
+TAG_TEXTS = {
+    "low-confidence-registration": (
+        "The registration was over the gate, so an acceptor may be read beside its spot. "
+        "Check a few of these molecules in Curate. Nothing later in Tether removes a "
+        "tagged molecule."
+    ),
+}
+#: The line of a tag with no text in [`TAG_TEXTS`][].
+_OTHER_TAG = "A tag of the extraction. Curate shows it on each molecule."
+#: The tags line when the extraction applied no tag.
+_NO_TAGS = "Tags: none. The extraction applied no tag to the molecules."
+#: The registration sources in words, by ``ExtractionSummary.registration_source``.
+_REGISTRATION_WORDS = {
+    "native": "a native fit from the movie's own spots",
+    "map-file": "the channel map file",
+    "imported": "the Deep-LASI .tmap",
+}
 
 
 @dataclass(frozen=True)
@@ -553,6 +583,62 @@ def with_next_check(text: str) -> str:
     )
 
 
+def registration_text(summary: ExtractionSummary) -> str:
+    """Return the registration of an extraction in plain words (#1950).
+
+    The line names where the channel map came from, its residual and the gate it was judged
+    against, and what an over-gate residual means for the molecules.
+    """
+    import math
+
+    source = _REGISTRATION_WORDS.get(summary.registration_source, summary.registration_source)
+    if not math.isfinite(summary.rms_residual):
+        return f"Registration: {source}, with no control points to measure a residual."
+    rms = f"a residual of {summary.rms_residual:.3f} px"
+    gate = "" if summary.rms_gate is None else f" the {summary.rms_gate:g} px gate"
+    if summary.low_confidence_registration:
+        over = f", over{gate}" if gate else ", over the gate"
+        return (
+            f"Registration: {source}, with {rms}{over}. The two halves may not line up. "
+            "Every molecule is kept and tagged low-confidence-registration."
+        )
+    within = f", within{gate}" if gate else ""
+    return f"Registration: {source}, with {rms}{within}. The two halves line up."
+
+
+def tag_lines(tags: tuple[str, ...]) -> list[str]:
+    """Return one line for each tag that an extraction applied: the tag and what it is for.
+
+    The text of a tag is in [`TAG_TEXTS`][]; another tag gets a generic line (#1950).
+    """
+    return [f"{tag}: {TAG_TEXTS.get(tag, _OTHER_TAG)}" for tag in tags]
+
+
+def plan_text(movie: str, source: str, source_path: str | None, texts: Mapping[str, str]) -> str:
+    """Return the one line that says what **Extract…** will make (#1950).
+
+    ``movie`` and ``source_path`` are paths, ``source`` is one of [`REGISTRATION_SOURCES`][]
+    and ``texts`` are the form's texts, as
+    [`form_texts`][tether.gui.extraction.ExtractionSection.form_texts] gives them. The line
+    names the movie, the channel layout and the channel map.
+    """
+    kind = texts.get("channel_layout") or "side-by-side"
+    if kind == "rectangles":
+        layout = (
+            f"rectangles layout, donor {texts.get('channel_layout_donor_rect', '')}, "
+            f"acceptor {texts.get('channel_layout_acceptor_rect', '')}"
+        )
+    else:
+        donor = texts.get("channel_layout_donor") or texts.get("donor_side") or "left"
+        layout = f"{kind} layout, donor {donor}"
+    if source == "native":
+        registration = "a native fit"
+    else:
+        name = Path(source_path).name if source_path else "not chosen"
+        registration = f"{'channel map' if source == 'map-file' else '.tmap'} {name}"
+    return f"A new project from {Path(movie).name}: {layout}; {registration}"
+
+
 def over_gate_text(preview: ExtractionPreview) -> str | None:
     """Return what an over-gate registration means and the two choices, else ``None`` (#1948).
 
@@ -652,6 +738,8 @@ class ExtractionSection:
     id of the section that shows this page, and of an extraction the new project. ``detail``
     is the shell's [`DetailLevel`][tether.gui.preferences.DetailLevel]: the options form
     shows its level and follows a change (#1946); without one it shows the Simple level.
+    ``open_in_curate`` opens a ``.tether`` and shows it in Curate: **Open in Curate** calls
+    it, else ``open_project`` (#1950).
     Create this on the main thread, after the ``QApplication``. The page is [`widget`][].
     """
 
@@ -672,6 +760,7 @@ class ExtractionSection:
         jobs: JobLog | None = None,
         section: str | None = None,
         detail: Any = None,
+        open_in_curate: Callable[[Path], object] | None = None,
     ) -> None:
         from tether.gui.task_service import TaskService
 
@@ -680,6 +769,7 @@ class ExtractionSection:
         self._expert = detail is not None and bool(detail.expert)
         self._status = status
         self._open_project = open_project
+        self._open_in_curate = open_in_curate
         self._window = window
         self._folders = folders if folders is not None else DialogFolders()
         self._panel_factory = panel_factory or _napari_panel
@@ -838,20 +928,39 @@ class ExtractionSection:
         self._residual_label = QtWidgets.QLabel()
         self._residual_label.setWordWrap(True)
         right_layout.addWidget(self._residual_label)
+        # The result panel of an extraction (#1950): the molecules, the registration in
+        # plain words, the donor-side check, the tags applied, and Open in Curate.
+        self._extract_box = QtWidgets.QGroupBox("Extraction result")
+        self._extract_box.setAccessibleName("Extraction result panel")
+        extract_layout = QtWidgets.QVBoxLayout(self._extract_box)
+        self._extract_box.setHidden(True)
+        right_layout.addWidget(self._extract_box)
         self._result_label = QtWidgets.QLabel()
         self._result_label.setWordWrap(True)
         self._result_label.setAccessibleName("Extraction result")
-        right_layout.addWidget(self._result_label)
+        self._registration_label = QtWidgets.QLabel()
+        self._registration_label.setWordWrap(True)
+        self._registration_label.setAccessibleName("Registration result")
         self._donor_side_label = QtWidgets.QLabel()
         self._donor_side_label.setWordWrap(True)
         self._donor_side_label.setAccessibleName("Donor-side check")
-        right_layout.addWidget(self._donor_side_label)
-        self._open_button = QtWidgets.QPushButton("&Open the new project")
+        self._tags_label = QtWidgets.QLabel()
+        self._tags_label.setWordWrap(True)
+        self._tags_label.setTextFormat(QtCore.Qt.TextFormat.PlainText)
+        self._tags_label.setAccessibleName("Tags applied")
+        for label in (
+            self._result_label,
+            self._registration_label,
+            self._donor_side_label,
+            self._tags_label,
+        ):
+            extract_layout.addWidget(label)
+        self._open_button = QtWidgets.QPushButton("Open in &Curate")
         # Shown only once an extraction has made a project: hidden, not disabled, since no
         # readiness stage is missing for it to name (#898).
         self._open_button.setHidden(True)
         self._open_button.clicked.connect(self.open_result)
-        right_layout.addWidget(self._open_button)
+        extract_layout.addWidget(self._open_button, 0, QtCore.Qt.AlignmentFlag.AlignLeft)
         self._view_combo = QtWidgets.QComboBox()
         self._view_combo.setAccessibleName("Overlay")
         self._view_combo.currentIndexChanged.connect(self._show_view)
@@ -1183,6 +1292,26 @@ class ExtractionSection:
     def result_label(self) -> Any:
         """The label with the summary of the last extraction."""
         return self._result_label
+
+    @property
+    def extract_box(self) -> Any:
+        """The result panel of the last extraction (#1950); hidden before the first one."""
+        return self._extract_box
+
+    @property
+    def registration_label(self) -> Any:
+        """The label with the registration of the last extraction in plain words (#1950)."""
+        return self._registration_label
+
+    @property
+    def tags_label(self) -> Any:
+        """The label with the tags the last extraction applied, one line each (#1950)."""
+        return self._tags_label
+
+    @property
+    def open_button(self) -> Any:
+        """**Open in Curate**: shown once an extraction has made a project (#1950)."""
+        return self._open_button
 
     @property
     def condition_combo(self) -> Any:
@@ -1695,8 +1824,9 @@ class ExtractionSection:
         """Start extracting the movie into a new ``output`` project; return whether it started.
 
         The ``extract`` service command runs on a background worker; an existing ``output``
-        is refused, never replaced. When it finishes, the page shows the summary and the
-        donor-side check, and **Open the new project** opens it.
+        is refused, never replaced. When it finishes, the result panel shows the summary, the
+        registration, the donor-side check and the tags applied, and **Open in Curate**
+        opens the project in Curate (#1950).
         """
         from tether.services import ExtractRequest
 
@@ -1717,8 +1847,14 @@ class ExtractionSection:
         )
         self._result = None
         self._open_button.setHidden(True)
-        self._result_label.setText("")
-        self._donor_side_label.setText("")
+        self._extract_box.setHidden(True)
+        for label in (
+            self._result_label,
+            self._registration_label,
+            self._donor_side_label,
+            self._tags_label,
+        ):
+            label.setText("")
         self._status(f"Extracting {Path(inputs.movie).name}…")
         from tether.services import run as run_service
 
@@ -1736,6 +1872,7 @@ class ExtractionSection:
     def _finish_extract(self, outcome: TaskOutcome) -> None:
         from tether.gui.tasks import TaskState
 
+        self._extract_box.setHidden(False)
         if outcome.state is not TaskState.DONE:
             self._result = None
             self._result_label.setText(f"Extraction failed: {outcome.error}")
@@ -1747,15 +1884,17 @@ class ExtractionSection:
         summary = result.summary
         assert summary is not None  # noqa: S101 - the page never asks for count_only
         text = (
-            f"Extracted {summary.n_molecules} molecule(s) into {summary.output_path.name}; "
-            f"registration {summary.registration_source}, RMS {summary.rms_residual:.3f} px"
+            f"Extracted {summary.n_molecules} molecule(s) into {summary.output_path.name}. "
+            f"{_project_note(summary)}"
         )
-        if summary.low_confidence_registration:
-            text += " (over the gate: molecules tagged 'low-confidence-registration')"
-        text += f". {_project_note(summary)}"
         if self._condition_combo.findText(summary.condition_name or "") < 0:
             self._condition_combo.addItem(summary.condition_name or "")
         self._result_label.setText(text)
+        self._registration_label.setText(registration_text(summary))
+        lines = tag_lines(summary.molecule_tags)
+        self._tags_label.setText(
+            "\n".join(("Tags applied to every molecule:", *lines)) if lines else _NO_TAGS
+        )
         map_file = Path(inputs.source_path).name if inputs.source == "map-file" else None
         note = preview_service.donor_side_note(
             summary, donor_side=inputs.profile.donor_side, map_file=map_file
@@ -1764,8 +1903,7 @@ class ExtractionSection:
             self._donor_side_label.setText("")
         else:
             level, sentence = note
-            prefix = "Warning: " if level == "warning" else "Donor side: "
-            self._show_donor_side(f"{prefix}{sentence}.", summary)
+            self._show_donor_side(f"{_donor_side_prefix(level, summary)}{sentence}.", summary)
         self._open_button.setHidden(self._open_project is None)
         self._status(text)
         self._after_extract(result)
@@ -1787,8 +1925,8 @@ class ExtractionSection:
     def _after_extract(self, result: ExtractResult) -> None:
         """Compute the new project's feature values when the option is on (#1967).
 
-        The ``compute-feature-values`` command runs on the page's worker; **Open the new
-        project** waits for it, so the project opens with its values. A failure leaves the
+        The ``compute-feature-values`` command runs on the page's worker; **Open in Curate**
+        waits for it, so the project opens with its values. A failure leaves the
         project as the extraction wrote it and says so on the result line.
         """
         from tether.services.feature_values import ComputeFeatureValuesRequest
@@ -1836,10 +1974,22 @@ class ExtractionSection:
         label.setText(with_next_check(text))
 
     def open_result(self) -> object:
-        """Open the project of the last extraction in the shell; return what the shell returns."""
+        """Open the project of the last extraction in Curate; return what the shell returns.
+
+        **Open in Curate** calls this: ``open_in_curate`` when the page has one, which opens
+        the project and shows the Curate section (#1950), else ``open_project``.
+        """
         if self._result is None or self._result.summary is None or self._open_project is None:
             return None
-        return self._open_project(self._result.summary.output_path)
+        opener = self._open_in_curate or self._open_project
+        return opener(self._result.summary.output_path)
+
+    def _extract_plan(self) -> str | None:
+        """Return the one line of the save step, what **Extract…** makes, or ``None`` (#1950)."""
+        inputs = self._read_inputs()
+        if inputs is None:
+            return None
+        return plan_text(inputs.movie, inputs.source, inputs.source_path, self.form_texts())
 
     # --- lifecycle ----------------------------------------------------------------
 
@@ -1896,13 +2046,22 @@ class ExtractionSection:
             self._source_field.setText(path)
 
     def _extract_dialog(self) -> None:
-        """**Extract…**: name the new project, in the folder of ``folders`` (#1945)."""
+        """**Extract…**: name the new project, in the folder of ``folders`` (#1945).
+
+        The dialog's title is the line of [`plan_text`][]: the movie, the layout and the map.
+        """
         from pyqtgraph.Qt import QtWidgets
 
+        # The save step states in one line what it will make (#1950); refused inputs say
+        # why beside the buttons and ask for no name.
+        plan = self._extract_plan()
+        if plan is None:
+            return
         movie = self._movie_field.text().strip()
         name = Path(movie).with_suffix(".tether").name if movie else ""
+        self._status(plan)
         output, _ = QtWidgets.QFileDialog.getSaveFileName(
-            self._window, "New project", self._folders.suggest("project", name), _TETHER_FILTER
+            self._window, plan, self._folders.suggest("project", name), _TETHER_FILTER
         )
         if not output:
             self._status("Extract cancelled")
@@ -1919,6 +2078,16 @@ def _source_kwargs(inputs: _Inputs) -> dict[str, str | None]:
         "tmap": inputs.source_path if inputs.source == "tmap" else None,
         "map_path": inputs.source_path if inputs.source == "map-file" else None,
     }
+
+
+def _donor_side_prefix(level: str, summary: ExtractionSummary) -> str:
+    """Return the lead of the donor-side line: a warning, an inconclusive check or a note."""
+    if level == "warning":
+        return "Warning: "
+    check = summary.donor_side_check
+    if check is not None and check.verdict in INCONCLUSIVE_VERDICTS:
+        return "Donor side, inconclusive: "
+    return "Donor side: "
 
 
 def _project_note(summary: ExtractionSummary) -> str:

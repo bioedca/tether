@@ -1038,8 +1038,10 @@ def test_an_extraction_shows_its_summary_and_donor_side_note(page, qtbot, tmp_pa
     assert not page._open_button.isHidden()
     assert page.last_result.summary.n_molecules == 3
     assert page.result_label.text().startswith("Extracted 3 molecule(s) into new.tether")
-    # Twelve flat frames have no bleach event: the check says so, as a note.
-    assert page.donor_side_label.text().startswith("Donor side: not enough bleach events")
+    # Twelve flat frames have no bleach event: the check says so, as inconclusive (#1950).
+    assert page.donor_side_label.text().startswith(
+        "Donor side, inconclusive: not enough bleach events"
+    )
     assert page.open_result() == output
     assert page.opened == [output]
     # An existing project is refused, never replaced.
@@ -2081,7 +2083,8 @@ def test_only_an_inconclusive_check_adds_the_next_check(
     assert page.extract(tmp_path / "x.tether") is True
     _wait(qtbot, page)
     level, sentence = sp.donor_side_note(summary, donor_side="left")
-    note = f"{'Warning: ' if level == 'warning' else 'Donor side: '}{sentence}."
+    lead = "Donor side, inconclusive: " if verdict in ex.INCONCLUSIVE_VERDICTS else "Donor side: "
+    note = f"{'Warning: ' if level == 'warning' else lead}{sentence}."
     label = page.donor_side_label
     if verdict in ex.INCONCLUSIVE_VERDICTS:
         assert label.text() == ex.with_next_check(note)
@@ -2116,7 +2119,14 @@ def test_the_extraction_guide_quotes_the_halves_and_the_next_check() -> None:
     guide = Path(__file__).resolve().parents[1] / "docs" / "how-to" / "extract-traces.md"
     text = guide.read_text(encoding="utf-8")
     page = " ".join(text.split())
-    texts = [*ex.HALF_TEXTS.values(), ex.HALVES_NOTE, ex.NEXT_CHECK_TEXT, import_page.HALVES_NOTE]
+    texts = [
+        *ex.HALF_TEXTS.values(),
+        ex.HALVES_NOTE,
+        ex.NEXT_CHECK_TEXT,
+        import_page.HALVES_NOTE,
+        *ex.TAG_TEXTS.values(),
+        "Open in Curate",
+    ]
     missing = [quoted for quoted in texts if quoted not in page]
     assert not missing, missing
     assert "### When the donor-side check cannot decide" in text  # the link's section
@@ -2237,3 +2247,217 @@ def test_extract_asks_in_the_remembered_folder_not_the_movies(qtbot, tmp_path, m
         assert len(extracted) == 2
     finally:
         section.close()
+
+
+# --- the result panel of an extraction (#1950) ----------------------------------------------
+
+
+def test_every_tag_an_extraction_applies_has_a_line() -> None:
+    from tether.imaging.calibrate import LOW_CONFIDENCE_TAG
+
+    # The registration's molecule_tags are the only tags an extraction applies.
+    assert set(ex.TAG_TEXTS) == {LOW_CONFIDENCE_TAG}
+    (line,) = ex.tag_lines((LOW_CONFIDENCE_TAG,))
+    assert line == f"{LOW_CONFIDENCE_TAG}: {ex.TAG_TEXTS[LOW_CONFIDENCE_TAG]}"
+    # A tag with no text still gets a line, never nothing.
+    (other,) = ex.tag_lines(("someday",))
+    assert other.startswith("someday: ") and len(other) > len("someday: ")
+    assert ex.tag_lines(()) == []
+
+
+@pytest.mark.parametrize(
+    ("source", "rms", "gate", "over", "expected"),
+    [
+        (
+            "native",
+            0.12,
+            1.0,
+            False,
+            "Registration: a native fit from the movie's own spots, with a residual of 0.120 px, "
+            "within the 1 px gate. The two halves line up.",
+        ),
+        (
+            "native",
+            0.75,
+            0.5,
+            True,
+            "Registration: a native fit from the movie's own spots, with a residual of 0.750 px, "
+            "over the 0.5 px gate. The two halves may not line up. Every molecule is kept and "
+            "tagged low-confidence-registration.",
+        ),
+        (
+            "imported",
+            float("nan"),
+            1.0,
+            False,
+            "Registration: the Deep-LASI .tmap, with no control points to measure a residual.",
+        ),
+        (
+            "map-file",
+            0.2,
+            None,
+            False,
+            "Registration: the channel map file, with a residual of 0.200 px. The two halves "
+            "line up.",
+        ),
+    ],
+)
+def test_the_registration_reads_in_plain_words(source, rms, gate, over, expected) -> None:
+    summary = _summary(
+        None,
+        registration_source=source,
+        rms_residual=rms,
+        rms_gate=gate,
+        low_confidence_registration=over,
+    )
+    assert ex.registration_text(summary) == expected
+
+
+def test_the_plan_line_names_the_movie_the_layout_and_the_map() -> None:
+    texts = {"channel_layout": "side-by-side", "channel_layout_donor": "right"}
+    assert ex.plan_text("/data/m1.tif", "native", None, texts) == (
+        "A new project from m1.tif: side-by-side layout, donor right; a native fit"
+    )
+    texts = {"channel_layout": "", "donor_side": "left"}
+    assert ex.plan_text("m1.tif", "map-file", "/maps/beads.npz", texts) == (
+        "A new project from m1.tif: side-by-side layout, donor left; channel map beads.npz"
+    )
+    texts = {
+        "channel_layout": "rectangles",
+        "channel_layout_donor_rect": "0,0,256,512",
+        "channel_layout_acceptor_rect": "256,0,256,512",
+    }
+    assert ex.plan_text("m1.tif", "tmap", "a.tmap", texts) == (
+        "A new project from m1.tif: rectangles layout, donor 0,0,256,512, acceptor "
+        "256,0,256,512; .tmap a.tmap"
+    )
+
+
+@pytest.mark.gui
+@needs_qt
+def test_the_save_dialog_says_what_it_will_make(qtbot, tmp_path, monkeypatch) -> None:
+    from pyqtgraph.Qt import QtWidgets
+
+    messages: list[str] = []
+    section = ex.ExtractionSection(status=messages.append)
+    qtbot.addWidget(section.widget)
+    titles: list[str] = []
+
+    def save(_parent, title, _start, _filter):
+        titles.append(title)
+        return "", ""
+
+    monkeypatch.setattr(QtWidgets.QFileDialog, "getSaveFileName", staticmethod(save))
+    try:
+        # No movie: the page says why beside the buttons and asks for no name.
+        section._extract_dialog()
+        assert titles == []
+        assert section.error_label.text() == "Not started: choose a movie first"
+        section.set_movie(tmp_path / "movie.tif")
+        section._extract_dialog()
+        (title,) = titles
+        assert title.startswith("A new project from movie.tif: ")
+        assert title.endswith("; a native fit")
+        assert title in messages
+    finally:
+        section.close()
+
+
+@pytest.mark.gui
+@needs_qt
+def test_the_result_panel_lists_each_item_and_an_inconclusive_check(
+    page, qtbot, tmp_path, monkeypatch
+) -> None:
+    import tether.services as services
+    from tether.imaging.calibrate import LOW_CONFIDENCE_TAG
+
+    real_run = services.run
+
+    def over_gate(request):
+        # The synthetic movie registers exactly, so its summary says what an over-gate
+        # registration of the same run would: the tag on every molecule.
+        result = real_run(request)
+        summary = dataclasses.replace(
+            result.summary,
+            rms_residual=0.75,
+            rms_gate=0.5,
+            low_confidence_registration=True,
+            molecule_tags=(LOW_CONFIDENCE_TAG,),
+        )
+        return dataclasses.replace(result, summary=summary)
+
+    monkeypatch.setattr(services, "run", over_gate)
+    assert page.extract_box.isHidden()
+    page.set_movie(_write_movie(tmp_path / "movie.tif"))
+    output = tmp_path / "new.tether"
+    assert page.extract(output) is True
+    _wait(qtbot, page)
+    summary = page.last_result.summary
+    assert summary.low_confidence_registration and summary.molecule_tags == (LOW_CONFIDENCE_TAG,)
+    assert not page.extract_box.isHidden()
+    for label in (page.result_label, page.registration_label, page.donor_side_label):
+        assert page.extract_box.isAncestorOf(label)
+    # The molecules, then the registration in plain words.
+    assert page.result_label.text().startswith("Extracted 3 molecule(s) into new.tether.")
+    assert page.registration_label.text() == ex.registration_text(summary)
+    assert "over the 0.5 px gate" in page.registration_label.text()
+    # No bleach in twelve flat frames: inconclusive, with the next check.
+    donor = page.donor_side_label.text()
+    assert donor.startswith("Donor side, inconclusive: not enough bleach events")
+    assert ex.NEXT_CHECK_TEXT in donor
+    # Each tag applied, with what it is for.
+    assert page.tags_label.text().splitlines() == [
+        "Tags applied to every molecule:",
+        *ex.tag_lines((LOW_CONFIDENCE_TAG,)),
+    ]
+    assert page.open_button.text() == "Open in &Curate"
+    assert not page.open_button.isHidden() and page.extract_box.isAncestorOf(page.open_button)
+
+
+@pytest.mark.gui
+@needs_qt
+def test_no_tag_reads_none(page, qtbot, tmp_path, monkeypatch) -> None:
+    import tether.services as services
+    from tether.services import ExtractResult
+
+    summary = _summary("consistent", output_path=tmp_path / "x.tether")
+    monkeypatch.setattr(services, "run", lambda request: ExtractResult(summary=summary))
+    page.set_movie(tmp_path / "movie.tif")
+    assert page.extract(tmp_path / "x.tether") is True
+    _wait(qtbot, page)
+    assert page.tags_label.text() == "Tags: none. The extraction applied no tag to the molecules."
+    assert "inconclusive" not in page.donor_side_label.text()
+
+
+@pytest.mark.gui
+@needs_qt
+def test_open_in_curate_leaves_the_user_in_curate_on_the_first_molecule(
+    section_shell, qtbot, tmp_path
+) -> None:
+    shell = section_shell("prepare", project=False)
+    page = shell.extraction
+    page.set_movie(_write_movie(tmp_path / "movie.tif"))
+    page.set_condition("WT")
+    page._features_box.setChecked(False)
+    output = tmp_path / "new.tether"
+    assert page.extract(output) is True
+    _wait(qtbot, page)
+    assert not page.open_button.isHidden()
+    page.open_button.click()
+    assert shell.section == "curate"
+    assert shell.project_path == output
+    assert shell.molecule_list.count() == 3
+    assert shell.molecule_list.currentRow() == 0
+    shown = shell.trace_dock.trace
+    assert shown is not None
+    # The row shows the molecule's name, then its state.
+    name = shell.molecule_name(shown.molecule_key, 0)
+    assert shell.molecule_list.item(0).text().split(" · ")[0] == name
+
+
+@pytest.mark.gui
+@needs_qt
+def test_a_failed_open_stays_on_prepare(section_shell, tmp_path) -> None:
+    shell = section_shell("prepare", project=False)
+    assert shell.open_in_curate(tmp_path / "missing.tether") is None
+    assert shell.section == "prepare"
