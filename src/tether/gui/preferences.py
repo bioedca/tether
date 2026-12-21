@@ -34,8 +34,9 @@ The desktop application keeps eleven things from one session to the next:
 **The Preferences window.** [`PreferencesDialog`][] (**Edit → Preferences…**) shows the
 curator name, reopen at launch, theme, advance after accept or reject and detail level, with the
 trace colors and the update-check answer of ``settings.json``, and changes each through the
-shell's own setter. [`DetailLevel`][] holds the session's detail level and
-emits one ``changed`` signal per change, so a page can follow it with no restart. Both are Qt
+shell's own setter. Its **Show first-use hints again** button turns the hints back on
+(#1938). [`DetailLevel`][] holds the session's detail level and emits one ``changed`` signal
+per change, so a page can follow it with no restart. Both are Qt
 classes, built on first use: importing this module still loads no Qt.
 
 **Not in the project file.** None of it is written into a ``.tether``: it describes this
@@ -93,6 +94,11 @@ optional parts of the trace panel that **View options** hides ([`hidden_trace_pa
 unset, or a value that is not a list of names, reads as nothing hidden. This module does not
 know the names: the trace panel ignores one it does not know.
 
+**The first-use hints** (#1938). ``hints_shown`` (a list of section ids) holds the sections
+whose first-use hint has shown on this computer ([`hints_shown`][]), so each hint shows once.
+[`reset_hints`][] forgets the list, and every hint shows again. A value that is not a list of
+strings reads as empty.
+
 **A project's identity** is its resolved absolute path, case-folded on Windows
 ([`project_identity`][]). The ``.tether`` format has no identifier of its own, and the
 inode changes when a project is rewritten, so a path is the stable key that exists. A
@@ -146,6 +152,7 @@ __all__ = [
     "documents_folder",
     "effective_curator_name",
     "hidden_trace_parts",
+    "hints_shown",
     "is_usable_folder",
     "last_folder",
     "login_name",
@@ -153,12 +160,14 @@ __all__ = [
     "preferences_path",
     "project_identity",
     "recent_projects",
+    "record_hint_shown",
     "record_last_folder",
     "record_layout",
     "record_movie_location",
     "record_resume",
     "remove_recent_project",
     "reopen_last_project",
+    "reset_hints",
     "resume_molecule",
     "set_advance_after_curation",
     "set_calibration_band_shown",
@@ -230,6 +239,7 @@ _TRACE_HIDDEN_PARTS = "trace_hidden_parts"
 # A stored part name longer than this, or more names than this, is not one this module wrote.
 _TRACE_PART_MAX_LENGTH = 64
 _TRACE_PARTS_MAX = 32
+_HINTS = "hints_shown"
 _SHA256_HEX = frozenset("0123456789abcdef")
 
 # The file holds up to RESUME_LIMIT paths plus Qt's layout bytes; anything far larger is
@@ -757,6 +767,45 @@ def set_calibration_band_shown(shown: bool, preferences_file: Path | None = None
     return _update(preferences_file, mutate)
 
 
+# --- the first-use hint of each section (#1938) ----------------------------------------
+
+
+def hints_shown(preferences_file: Path | None = None) -> frozenset[str]:
+    """Return the ids of the sections whose first-use hint has shown on this computer.
+
+    A value that is not a list reads as empty, and an item that is not a string is skipped.
+    """
+    value = _read(_resolve(preferences_file)).get(_HINTS)
+    if not isinstance(value, list):
+        return frozenset()
+    return frozenset(item for item in value if isinstance(item, str))
+
+
+def record_hint_shown(section_id: str, preferences_file: Path | None = None) -> Path:
+    """Add ``section_id`` to the sections whose first-use hint has shown."""
+    section = str(section_id)
+
+    def mutate(data: dict[str, Any]) -> None:
+        current = data.get(_HINTS)
+        kept = (
+            [item for item in current if isinstance(item, str)] if isinstance(current, list) else []
+        )
+        if section not in kept:
+            kept.append(section)
+        data[_HINTS] = sorted(kept)
+
+    return _update(preferences_file, mutate)
+
+
+def reset_hints(preferences_file: Path | None = None) -> Path:
+    """Forget which first-use hints have shown, so each one shows again."""
+
+    def mutate(data: dict[str, Any]) -> None:
+        data.pop(_HINTS, None)
+
+    return _update(preferences_file, mutate)
+
+
 # --- the view options of the trace panel (#1960) -----------------------------------------
 
 
@@ -1144,6 +1193,16 @@ def _make_dialog_class() -> type:  # noqa: C901 - one window, one builder
             self.shortcuts.setAutoDefault(False)
             self.shortcuts.clicked.connect(self._edit_shortcuts)
 
+            # The first-use hint of each section shows once on this computer (#1938).
+            self.hints = QtWidgets.QPushButton("Show first-use hints again")
+            self.hints.setObjectName("preferences-show-hints")
+            self.hints.setAccessibleName("Show first-use hints again")
+            self.hints.setToolTip(
+                "Show the first-use hint of each section again, starting with this one."
+            )
+            self.hints.setAutoDefault(False)
+            self.hints.clicked.connect(self._show_hints_again)
+
             form = QtWidgets.QFormLayout()
             for text, field in (
                 ("&Curator name:", self.curator),
@@ -1164,6 +1223,7 @@ def _make_dialog_class() -> type:  # noqa: C901 - one window, one builder
             for box in (self.reopen, self.advance, self.update_check):
                 form.addRow("", box)
             form.addRow("", self.shortcuts)
+            form.addRow("", self.hints)
 
             buttons = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.StandardButton.Close)
             buttons.rejected.connect(self.reject)
@@ -1183,7 +1243,8 @@ def _make_dialog_class() -> type:  # noqa: C901 - one window, one builder
             self.setTabOrder(self.reopen, self.advance)
             self.setTabOrder(self.advance, self.update_check)
             self.setTabOrder(self.update_check, self.shortcuts)
-            self.setTabOrder(self.shortcuts, self.close_button)
+            self.setTabOrder(self.shortcuts, self.hints)
+            self.setTabOrder(self.hints, self.close_button)
             self.refresh()
 
         def refresh(self) -> None:
@@ -1203,6 +1264,7 @@ def _make_dialog_class() -> type:  # noqa: C901 - one window, one builder
             check(self.advance, shell.advance_after_curation)
             select(self.detail, shell.detail_level)
             self._show_work_folder()
+            self.hints.setEnabled(bool(getattr(shell, "first_use_hints", False)))
             action = self._update_action()
             check(self.update_check, action is not None and action.isChecked())
             self.update_check.setEnabled(action is not None and action.isEnabled())
@@ -1258,6 +1320,11 @@ def _make_dialog_class() -> type:  # noqa: C901 - one window, one builder
             self.accept()
             self._shell.show_keymap_editor()
 
+        def _show_hints_again(self) -> None:
+            # The hint shows on the main window, so close this modal window first.
+            self.accept()
+            self._shell.show_hints_again()
+
         def _set_update_check(self, on: bool) -> None:
             action = self._update_action()
             if action is not None and action.isEnabled() and action.isChecked() != on:
@@ -1288,7 +1355,9 @@ def PreferencesDialog(shell: Any, parent: Any | None = None) -> Any:  # noqa: N8
     It shows the curator name, whether the last project reopens at start, the theme, the trace
     colors, whether accept and reject show the next trace, the detail level, the default work
     folder of the save dialogs (#1945) and the update check, and opens the keyboard-shortcut
-    editor. Each change takes effect at once and is
+    editor. **Show first-use hints again** forgets which section hints have shown and closes
+    the window, so the current section's hint shows; it is disabled when the shell shows no
+    hints. Each change takes effect at once and is
     stored through the shell's own setter, so it is stored where its menu entry stores it and
     the menu shows the same value. The update check is changed through **Help → Check for new
     releases at startup**, the update notice's own action; a copy without that action shows

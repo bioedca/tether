@@ -214,8 +214,25 @@ wheel over an image, a hint near it tells you this.
    page has no optics field, so the check does not compare the optics. Use
    `tether extract --optics` for that.
 3. Set the options. There is one row for each field of an
-   [extraction profile](../cli.md#extraction-profiles), with the same name and the same default. A value that
-   Tether refuses shows its reason beside **Preview** and **Extract…**, and nothing starts.
+   [extraction profile](../cli.md#extraction-profiles), with the same default. The rows sit in
+   five groups: **Channels**, **Detection**, **Registration**, **Colocalization** and
+   **Apertures and background**. Each label gives the option in plain words, with its unit.
+   Its tooltip adds one sentence and the code name of the profile field. A value that Tether
+   refuses shows its reason beside **Preview** and **Extract…**, and nothing starts.
+
+   At the **Simple** detail level, the page shows only the options that a first extraction
+   needs. A line under them reads `Other options at their defaults.` when you left the others
+   alone. Otherwise it counts the ones that differ. Choose **Expert** in **Preferences** to
+   see every option, with its code name. Both levels run the same options.
+   [The options and their code names](#the-options-and-their-code-names) lists them.
+
+   The channel layout decides which donor options the page offers. With no layout,
+   **Donor half** names the donor half. A layout names its own donor, so **Donor half** is
+   then not offered. A line under **Channels** says which options are not offered, and why.
+   Tether reads such an option at its default.
+
+   A dot before a label marks an option that differs from its default. **Reset to defaults**
+   sets every option back to its default.
 
    Fill the **New project** group under **Movie**. It asks for the two values that the new
    project needs from you:
@@ -259,6 +276,35 @@ wheel over an image, a hint near it tells you this.
    The option **Compute the feature values after the extraction** is on by default. Tether
    then computes the feature values that the ranker and **Find similar traces** read.
    **Open the new project** waits for them.
+
+### The options and their code names
+
+Each option of the page is a field of an [extraction profile](../cli.md#extraction-profiles).
+The command line and a profile file name it by its code name. The list gives each label with
+its code name, then its group, its unit and the levels that show it.
+
+- **Donor half** (`donor_side`): Channels, no unit, Simple and Expert.
+- **Channel layout** (`channel_layout`): Channels, no unit, Simple and Expert.
+- **Donor half of the layout** (`channel_layout_donor`): Channels, no unit, Simple and Expert.
+- **Donor rectangle** (`channel_layout_donor_rect`): Channels, unit px, Simple and Expert.
+- **Acceptor rectangle** (`channel_layout_acceptor_rect`): Channels, unit px, Simple and Expert.
+- **Detection method** (`detection_mode`): Detection, no unit, Simple and Expert.
+- **Detection threshold** (`detection_threshold`): Detection, unit fraction of the maximum, Simple and Expert.
+- **Frames averaged for detection** (`detection_block`): Detection, unit frames, Expert only.
+- **Minimum spot separation** (`min_separation`): Detection, unit px, Expert only.
+- **Prealignment** (`prealign`): Registration, no unit, Expert only.
+- **Prealignment upsampling** (`prealign_upsample`): Registration, no unit, Expert only.
+- **Prealignment low sigma** (`prealign_low_sigma`): Registration, unit px, Expert only.
+- **Prealignment high sigma** (`prealign_high_sigma`): Registration, unit px, Expert only.
+- **Pairing tolerance** (`pair_tol`): Registration, unit px, Expert only.
+- **Registration gate** (`rms_gate`): Registration, unit px, Expert only.
+- **Colocalization distance** (`coloc_distance`): Colocalization, unit px, Expert only.
+- **Colocalization rule** (`colocalization`): Colocalization, no unit, Simple and Expert.
+- **Aperture window** (`window`): Apertures and background, unit px, Expert only.
+- **Signal disk radius** (`disk_radius`): Apertures and background, unit px, Expert only.
+- **Background ring inner radius** (`ring_inner`): Apertures and background, unit px, Expert only.
+- **Background ring outer radius** (`ring_outer`): Apertures and background, unit px, Expert only.
+- **Background window** (`bg_window`): Apertures and background, unit frames, Expert only.
 
 ### Read the preview result
 
