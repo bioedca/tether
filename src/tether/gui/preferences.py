@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 r"""What the application remembers between launches on this computer (#628, ADR-0122).
 
-The desktop application keeps ten things from one session to the next:
+The desktop application keeps eleven things from one session to the next:
 
 * **Recent projects** — the last ten projects opened, newest first, for
   **File → Open recent**.
@@ -27,6 +27,9 @@ The desktop application keeps ten things from one session to the next:
 * **Sidecar interpreter** — the Python of the sidecar environment, chosen with **Locate…**
   in the **Idealize project** dialog (#1971). Unset means the usual search: the environment
   variable, then the installer's ``envs/sidecar`` folder.
+* **Save folders** — the default work folder set in Preferences, and the folder last chosen in
+  the save dialog of each kind of file, so that a save dialog starts there and not in the
+  folder of a raw movie ([`DialogFolders`][], #1945).
 
 **The Preferences window.** [`PreferencesDialog`][] (**Edit → Preferences…**) shows the
 curator name, reopen at launch, theme, advance after accept or reject and detail level, with the
@@ -61,8 +64,9 @@ absolute paths), ``resume`` (an object from a project identity to a ``molecule_k
 (a boolean), ``theme`` (one of ``system``, ``light`` and ``dark``),
 ``advance_after_curation`` (a boolean), ``detail_level`` (``simple`` or ``expert``),
 ``movie_locations`` (an object from a lower-case SHA-256 to an object with an
-absolute ``path``, an integer ``file_size`` and a number ``mtime``) and ``sidecar_python``
-(an absolute path). Each key is checked on
+absolute ``path``, an integer ``file_size`` and a number ``mtime``), ``sidecar_python``
+(an absolute path), ``work_folder`` (an absolute path) and ``last_folders`` (an object
+from a kind of file of [`FOLDER_KINDS`][] to an absolute folder). Each key is checked on
 its own when read: a key that is missing or not in that
 form reads as its default, and the other keys still read. A file that is not a JSON object
 of this ``schema`` reads as empty. Reading never raises, never creates a file and never
@@ -126,6 +130,7 @@ __all__ = [
     "DEFAULT_DETAIL_LEVEL",
     "DETAIL_LEVELS",
     "DIALOG_OBJECT_NAME",
+    "FOLDER_KINDS",
     "PREFERENCES_ENV",
     "PREFERENCES_FILENAME",
     "PREFERENCES_SCHEMA",
@@ -133,6 +138,7 @@ __all__ = [
     "MOVIE_LOCATIONS_LIMIT",
     "RESUME_LIMIT",
     "StoredLayout",
+    "DialogFolders",
     "StoredMovieLocation",
     "THEME_MODES",
     "DetailLevel",
@@ -143,15 +149,19 @@ __all__ = [
     "clear_layout",
     "curator_name",
     "detail_level",
+    "documents_folder",
     "effective_curator_name",
     "hidden_trace_parts",
     "hints_shown",
+    "is_usable_folder",
+    "last_folder",
     "login_name",
     "movie_location",
     "preferences_path",
     "project_identity",
     "recent_projects",
     "record_hint_shown",
+    "record_last_folder",
     "record_layout",
     "record_movie_location",
     "record_resume",
@@ -167,10 +177,12 @@ __all__ = [
     "set_reopen_last_project",
     "set_sidecar_python",
     "set_theme_mode",
+    "set_work_folder",
     "sidecar_python",
     "stored_layout",
     "theme_mode",
     "validate_curator_name",
+    "work_folder",
 ]
 
 PREFERENCES_FILENAME = "preferences.json"
@@ -1150,6 +1162,31 @@ def _make_dialog_class() -> type:  # noqa: C901 - one window, one builder
             self.update_check.setAccessibleName("Check for new releases at startup")
             self.update_check.toggled.connect(self._set_update_check)
 
+            # Where a save dialog starts with no project open and no folder remembered for its
+            # kind of file (#1945); empty means the documents folder.
+            self.work_folder = QtWidgets.QLineEdit()
+            self.work_folder.setObjectName("preferences-work-folder")
+            self.work_folder.setReadOnly(True)
+            self.work_folder.setAccessibleName("Default work folder")
+            self.work_folder.setToolTip(
+                "Where Extract…, the channel map and the other save dialogs start when no "
+                "project is open and you have not saved that kind of file before."
+            )
+            self.work_folder_choose = QtWidgets.QPushButton("C&hoose…")
+            self.work_folder_choose.setObjectName("preferences-work-folder-choose")
+            self.work_folder_choose.setAccessibleName("Choose the default work folder")
+            self.work_folder_choose.setAutoDefault(False)
+            self.work_folder_choose.clicked.connect(self._choose_work_folder)
+            self.work_folder_reset = QtWidgets.QPushButton("&Use Documents")
+            self.work_folder_reset.setObjectName("preferences-work-folder-reset")
+            self.work_folder_reset.setAccessibleName("Use the documents folder")
+            self.work_folder_reset.setAutoDefault(False)
+            self.work_folder_reset.clicked.connect(lambda: self._set_work_folder(None))
+            work_row = QtWidgets.QHBoxLayout()
+            work_row.addWidget(self.work_folder, 1)
+            work_row.addWidget(self.work_folder_choose)
+            work_row.addWidget(self.work_folder_reset)
+
             self.shortcuts = QtWidgets.QPushButton("Edit keyboard shortcuts…")
             self.shortcuts.setObjectName("preferences-shortcuts")
             self.shortcuts.setAccessibleName("Edit keyboard shortcuts")
@@ -1180,6 +1217,9 @@ def _make_dialog_class() -> type:  # noqa: C901 - one window, one builder
                     form.addRow("", self.curator_error)
                 elif field is self.detail:
                     form.addRow("", detail_help)
+            work_label = QtWidgets.QLabel("Default &work folder:")
+            work_label.setBuddy(self.work_folder_choose)
+            form.addRow(work_label, work_row)
             for box in (self.reopen, self.advance, self.update_check):
                 form.addRow("", box)
             form.addRow("", self.shortcuts)
@@ -1196,7 +1236,10 @@ def _make_dialog_class() -> type:  # noqa: C901 - one window, one builder
             self.setTabOrder(self.curator, self.theme)
             self.setTabOrder(self.theme, self.trace_colors)
             self.setTabOrder(self.trace_colors, self.detail)
-            self.setTabOrder(self.detail, self.reopen)
+            self.setTabOrder(self.detail, self.work_folder)
+            self.setTabOrder(self.work_folder, self.work_folder_choose)
+            self.setTabOrder(self.work_folder_choose, self.work_folder_reset)
+            self.setTabOrder(self.work_folder_reset, self.reopen)
             self.setTabOrder(self.reopen, self.advance)
             self.setTabOrder(self.advance, self.update_check)
             self.setTabOrder(self.update_check, self.shortcuts)
@@ -1220,6 +1263,7 @@ def _make_dialog_class() -> type:  # noqa: C901 - one window, one builder
             select(self.trace_colors, theme.trace_palette())
             check(self.advance, shell.advance_after_curation)
             select(self.detail, shell.detail_level)
+            self._show_work_folder()
             self.hints.setEnabled(bool(getattr(shell, "first_use_hints", False)))
             action = self._update_action()
             check(self.update_check, action is not None and action.isChecked())
@@ -1247,6 +1291,28 @@ def _make_dialog_class() -> type:  # noqa: C901 - one window, one builder
             # so the window never shows a setting the next launch will not use.
             self._shell.set_reopen_last_project(on)
             check(self.reopen, self._shell.reopen_last_action.isChecked())
+
+        def _show_work_folder(self) -> None:
+            shell = self._shell
+            folder = shell.work_folder
+            self.work_folder.setText("" if folder is None else str(folder))
+            self.work_folder.setPlaceholderText(f"Your documents folder, {shell.documents_folder}")
+            remembers = shell.preferences_file is not None
+            self.work_folder_choose.setEnabled(remembers)
+            self.work_folder_reset.setEnabled(remembers and folder is not None)
+
+        def _choose_work_folder(self) -> None:
+            shell = self._shell
+            start = shell.work_folder or shell.documents_folder
+            chosen = QtWidgets.QFileDialog.getExistingDirectory(
+                self, "Default work folder", str(start)
+            )
+            if chosen:
+                self._set_work_folder(chosen)
+
+        def _set_work_folder(self, folder: str | None) -> None:
+            self._shell.set_work_folder(folder)
+            self._show_work_folder()
 
         def _edit_shortcuts(self) -> None:
             # This window is modal to the main window, so a sibling editor opened while it
@@ -1287,10 +1353,11 @@ def PreferencesDialog(shell: Any, parent: Any | None = None) -> Any:  # noqa: N8
     """Return the **Edit → Preferences…** window for ``shell``, a `TetherShell`.
 
     It shows the curator name, whether the last project reopens at start, the theme, the trace
-    colors, whether accept and reject show the next trace, the detail level and the update
-    check, and opens the keyboard-shortcut editor. **Show first-use hints again** forgets
-    which section hints have shown and closes the window, so the current section's hint shows;
-    it is disabled when the shell shows no hints. Each change takes effect at once and is
+    colors, whether accept and reject show the next trace, the detail level, the default work
+    folder of the save dialogs (#1945) and the update check, and opens the keyboard-shortcut
+    editor. **Show first-use hints again** forgets which section hints have shown and closes
+    the window, so the current section's hint shows; it is disabled when the shell shows no
+    hints. Each change takes effect at once and is
     stored through the shell's own setter, so it is stored where its menu entry stores it and
     the menu shows the same value. The update check is changed through **Help → Check for new
     releases at startup**, the update notice's own action; a copy without that action shows
@@ -1335,3 +1402,156 @@ def set_sidecar_python(
             data[_SIDECAR] = value
 
     return _update(preferences_file, mutate)
+
+
+# --- where a save dialog starts (#1945) ---------------------------------------------------
+
+FOLDER_KINDS = ("project", "channel_map", "handoff", "recipe")
+"""The kinds of file whose save dialog remembers the folder it was last used in."""
+
+_WORK_FOLDER = "work_folder"
+_LAST_FOLDERS = "last_folders"
+
+
+def documents_folder() -> Path:
+    """Return ``~/Documents`` when it is a folder, else the home folder.
+
+    The window passes Qt's own documents location instead, which knows a moved or
+    localized documents folder; this is the fallback of code that runs without Qt.
+    """
+    documents = Path.home() / "Documents"
+    return documents if is_usable_folder(documents) else Path.home()
+
+
+def is_usable_folder(folder: Path) -> bool:
+    """Whether ``folder`` is a folder a dialog can start in; a check that fails counts as no.
+
+    A folder whose parent no longer lets this user look inside raises `PermissionError` from
+    `Path.is_dir` on Python 3.11 to 3.13. A start folder is only a suggestion, so that reads
+    as unusable and the next folder is tried (#1945).
+    """
+    try:
+        return folder.is_dir()
+    except OSError:
+        return False
+
+
+def _absolute_folder(value: object) -> Path | None:
+    return Path(value) if isinstance(value, str) and value and Path(value).is_absolute() else None
+
+
+def work_folder(preferences_file: Path | None = None) -> Path | None:
+    """Return the default work folder set in Preferences, or ``None`` for the default.
+
+    ``None`` means the documents folder. A value that is not an absolute path reads as unset.
+    """
+    return _absolute_folder(_read(_resolve(preferences_file)).get(_WORK_FOLDER))
+
+
+def set_work_folder(
+    folder: str | os.PathLike[str] | None, preferences_file: Path | None = None
+) -> Path:
+    """Store the default work folder; ``None`` returns to the documents folder.
+
+    Raises `ValueError` (and writes nothing) for a path that is not absolute.
+    """
+    value = None if folder is None else os.fspath(folder)
+    if value is not None and not Path(value).is_absolute():
+        raise ValueError("the work folder must be an absolute path")
+
+    def mutate(data: dict[str, Any]) -> None:
+        if value is None:
+            data.pop(_WORK_FOLDER, None)
+        else:
+            data[_WORK_FOLDER] = value
+
+    return _update(preferences_file, mutate)
+
+
+def _last_folders(data: dict[str, Any]) -> dict[str, str]:
+    value = data.get(_LAST_FOLDERS)
+    if not isinstance(value, dict):
+        return {}
+    return {
+        kind: folder
+        for kind, folder in value.items()
+        if kind in FOLDER_KINDS and _absolute_folder(folder) is not None
+    }
+
+
+def last_folder(kind: str, preferences_file: Path | None = None) -> Path | None:
+    """Return the folder last chosen to save a ``kind`` ([`FOLDER_KINDS`][]) file, or ``None``."""
+    folder = _last_folders(_read(_resolve(preferences_file))).get(kind)
+    return None if folder is None else Path(folder)
+
+
+def record_last_folder(
+    kind: str, saved_file: str | os.PathLike[str], preferences_file: Path | None = None
+) -> Path:
+    """Remember the folder of ``saved_file`` as the last folder of ``kind``.
+
+    It is the folder chosen in the save dialog, recorded when the dialog returns: a save that
+    is then refused or fails still leaves it as the folder the next dialog proposes. Raises
+    `ValueError` for a kind not in [`FOLDER_KINDS`][] or a path that is not absolute.
+    """
+    if kind not in FOLDER_KINDS:
+        raise ValueError(f"the kind of file must be one of {FOLDER_KINDS}, got {kind!r}")
+    path = os.fspath(saved_file)
+    if not Path(path).is_absolute():
+        raise ValueError("a saved file must be an absolute path")
+    folder = os.path.dirname(path)
+
+    def mutate(data: dict[str, Any]) -> None:
+        data[_LAST_FOLDERS] = {**_last_folders(data), kind: folder}
+
+    return _update(preferences_file, mutate)
+
+
+class DialogFolders:
+    """Where each save dialog of the window starts (#1945).
+
+    A save dialog starts in the folder of the open project, if one is open; else in the folder
+    last chosen in a save dialog of the same kind of file; else in the default work folder of
+    Preferences; else in the documents folder. So a dialog starts in the folder of a raw movie
+    only when it is one of those. The suggested file name is the caller's.
+
+    ``preferences_file`` is the file the folders are read from and remembered in; ``None``
+    remembers nothing. ``project`` returns the open project's path, or ``None``. ``documents``
+    returns the documents folder, [`documents_folder`][] by default. A folder that no longer
+    exists, or cannot be examined ([`is_usable_folder`][]), is passed over, and a failed write
+    is ignored: a start folder is a convenience, never a reason for a save to fail.
+    """
+
+    def __init__(
+        self,
+        preferences_file: Path | None = None,
+        *,
+        project: Callable[[], str | os.PathLike[str] | None] = lambda: None,
+        documents: Callable[[], Path] = documents_folder,
+    ) -> None:
+        self._file = preferences_file
+        self._project = project
+        self._documents = documents
+
+    def start(self, kind: str) -> Path:
+        """Return the folder the save dialog of ``kind`` starts in."""
+        project = self._project()
+        if project is not None:
+            return Path(os.path.abspath(os.fspath(project))).parent
+        if self._file is not None:
+            for folder in (last_folder(kind, self._file), work_folder(self._file)):
+                if folder is not None and is_usable_folder(folder):
+                    return folder
+        return self._documents()
+
+    def suggest(self, kind: str, name: str = "") -> str:
+        """Return the path the save dialog of ``kind`` opens at: its start folder and ``name``."""
+        start = self.start(kind)
+        return str(start / name) if name else str(start)
+
+    def remember(self, kind: str, saved_file: str | os.PathLike[str]) -> None:
+        """Remember the folder of ``saved_file`` for the next save dialog of ``kind``."""
+        if self._file is None:
+            return
+        with contextlib.suppress(OSError, ValueError):
+            record_last_folder(kind, os.path.abspath(os.fspath(saved_file)), self._file)

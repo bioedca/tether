@@ -81,7 +81,9 @@ class ExportDialog:
         self._dialog = dialog
         form = QtWidgets.QFormLayout()
 
-        self._destination = QtWidgets.QLineEdit(str(default_destination(kind, project_path)))
+        proposed = default_destination(kind, project_path)
+        self._folder = proposed.parent
+        self._destination = QtWidgets.QLineEdit(str(proposed))
         self._destination.setAccessibleName("Destination")
         browse = QtWidgets.QPushButton("Browse…")
         browse.clicked.connect(self._browse)
@@ -200,10 +202,12 @@ class ExportDialog:
         self._replaces.setText(f"{target.name} exists; Export replaces it." if exists else "")
 
     def _browse(self) -> None:
+        """**Browse…**: at the destination shown, or in the project's folder when it is empty."""
         from pyqtgraph.Qt import QtWidgets
 
+        start = self._destination.text().strip() or str(self._folder)
         chosen, _ = QtWidgets.QFileDialog.getSaveFileName(
-            self._dialog, TITLES[self._kind], self._destination.text(), _FILTER[self._kind]
+            self._dialog, TITLES[self._kind], start, _FILTER[self._kind]
         )
         if chosen:
             self._destination.setText(chosen)

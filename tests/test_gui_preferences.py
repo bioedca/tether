@@ -832,12 +832,18 @@ def test_the_window_is_usable_by_keyboard_and_names_each_control(
             dialog.theme,
             dialog.trace_colors,
             dialog.detail,
+            dialog.work_folder,
+            dialog.work_folder_choose,
+            dialog.work_folder_reset,
             dialog.reopen,
             dialog.advance,
             dialog.update_check,
             dialog.shortcuts,
             dialog.close_button,
         ]
+        # The reset is enabled once a work folder is set, so Tab reaches it too.
+        shell.set_work_folder(tmp_path)
+        dialog.refresh()
         for widget in controls:
             assert widget.accessibleName(), widget.objectName()
             assert widget.focusPolicy() & QtCore.Qt.FocusPolicy.TabFocus, widget.objectName()
@@ -853,7 +859,13 @@ def test_the_window_is_usable_by_keyboard_and_names_each_control(
         buddies = {
             label.buddy() for label in dialog.findChildren(QtWidgets.QLabel) if label.buddy()
         }
-        assert {dialog.curator, dialog.theme, dialog.trace_colors, dialog.detail} <= buddies
+        assert {
+            dialog.curator,
+            dialog.theme,
+            dialog.trace_colors,
+            dialog.detail,
+            dialog.work_folder_choose,
+        } <= buddies
         # The keyboard changes a setting: the detail level by arrow key.
         dialog.detail.setFocus()
         qtbot.keyClick(dialog.detail, QtCore.Qt.Key.Key_Down)
@@ -934,3 +946,179 @@ def test_a_stored_sidecar_that_is_not_an_absolute_path_reads_as_none(
     prefs.parent.mkdir(parents=True)
     prefs.write_text(json.dumps({"schema": 1, "sidecar_python": value}), encoding="utf-8")
     assert preferences.sidecar_python(prefs) is None
+
+
+# --- where a save dialog starts (#1945) ---------------------------------------------------
+
+
+def _folders(prefs: Path | None, tmp_path: Path, project: Path | None = None):
+    documents = tmp_path / "Documents"
+    documents.mkdir(exist_ok=True)
+    return preferences.DialogFolders(
+        prefs, project=lambda: project, documents=lambda: documents
+    ), documents
+
+
+def test_a_save_dialog_starts_in_the_open_projects_folder(prefs: Path, tmp_path: Path) -> None:
+    project = tmp_path / "lab" / "run.tether"
+    folders, _ = _folders(prefs, tmp_path, project)
+    preferences.record_last_folder("channel_map", tmp_path / "elsewhere" / "map.npz", prefs)
+    preferences.set_work_folder(tmp_path, prefs)
+    # The project's folder wins over every remembered folder, for every kind of file.
+    for kind in preferences.FOLDER_KINDS:
+        assert folders.start(kind) == project.parent
+    assert folders.suggest("channel_map", "beads.npz") == str(project.parent / "beads.npz")
+
+
+def test_without_a_project_the_last_folder_of_the_kind_then_the_work_folder(
+    prefs: Path, tmp_path: Path
+) -> None:
+    folders, documents = _folders(prefs, tmp_path)
+    assert folders.start("project") == documents  # nothing set: the documents folder
+    work = tmp_path / "work"
+    work.mkdir()
+    preferences.set_work_folder(work, prefs)
+    assert preferences.work_folder(prefs) == work
+    assert folders.start("project") == work
+    results = tmp_path / "results"
+    results.mkdir()
+    folders.remember("project", results / "first.tether")
+    assert preferences.last_folder("project", prefs) == results
+    assert folders.start("project") == results
+    # Each kind of file has its own last folder.
+    assert folders.start("channel_map") == work
+    # A remembered folder that is gone is passed over, and so is a work folder that is gone.
+    results.rmdir()
+    assert folders.start("project") == work
+    work.rmdir()
+    assert folders.start("project") == documents
+    preferences.set_work_folder(None, prefs)
+    assert preferences.work_folder(prefs) is None
+
+
+def test_a_folder_that_cannot_be_examined_is_passed_over(
+    prefs: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A remembered folder whose check raises is skipped, never a failed dialog (#1945)."""
+    folders, documents = _folders(prefs, tmp_path)
+    locked, work = tmp_path / "locked", tmp_path / "work"
+    locked.mkdir()
+    work.mkdir()
+    preferences.record_last_folder("project", locked / "x.tether", prefs)
+    preferences.set_work_folder(work, prefs)
+    real_is_dir = Path.is_dir
+
+    def is_dir(self: Path, *args: object, **kwargs: object) -> bool:
+        if self in (locked, work, work / "Documents"):
+            raise PermissionError(13, "Permission denied", str(self))
+        return real_is_dir(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "is_dir", is_dir)
+    assert folders.start("project") == documents
+    monkeypatch.setattr(Path, "home", staticmethod(lambda: work))
+    assert preferences.documents_folder() == work  # ~/Documents unreadable: the home folder
+
+
+def test_a_folders_object_without_a_file_remembers_nothing(tmp_path: Path) -> None:
+    folders, documents = _folders(None, tmp_path)
+    folders.remember("project", tmp_path / "x.tether")
+    assert folders.start("project") == documents
+    assert folders.suggest("recipe") == str(documents)
+
+
+def test_the_folders_refuse_what_they_cannot_store(prefs: Path, tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="kind of file"):
+        preferences.record_last_folder("movie", tmp_path / "m.tif", prefs)
+    with pytest.raises(ValueError, match="absolute"):
+        preferences.record_last_folder("project", "relative/x.tether", prefs)
+    with pytest.raises(ValueError, match="absolute"):
+        preferences.set_work_folder("relative", prefs)
+    assert not prefs.exists()
+    # A failed remember is ignored: a start folder never fails a save.
+    folders, _ = _folders(prefs, tmp_path)
+    folders.remember("movie", tmp_path / "m.tif")
+    assert not prefs.exists()
+
+
+def test_a_bad_stored_folder_reads_as_unset_and_other_keys_still_read(prefs: Path) -> None:
+    prefs.parent.mkdir(parents=True)
+    prefs.write_text(
+        json.dumps(
+            {
+                "schema": 1,
+                "curator_name": "kept",
+                "work_folder": "relative/path",
+                "last_folders": {"project": 3, "movie": "/abs", "recipe": "also/relative"},
+            }
+        ),
+        encoding="utf-8",
+    )
+    assert preferences.work_folder(prefs) is None
+    assert all(preferences.last_folder(kind, prefs) is None for kind in preferences.FOLDER_KINDS)
+    assert curator_name(prefs) == "kept"
+    # A write keeps the other keys, and drops only the bad folders.
+    preferences.record_last_folder("recipe", prefs.parent / "r.json", prefs)
+    stored = json.loads(prefs.read_text(encoding="utf-8"))
+    assert stored["last_folders"] == {"recipe": str(prefs.parent)}
+    assert stored["curator_name"] == "kept"
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_the_window_sets_the_default_work_folder_the_save_dialogs_start_in(
+    qtbot, session_theme, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """**Default work folder** in Preferences is where Extract… starts with nothing else (#1945)."""
+    from pyqtgraph.Qt import QtWidgets
+
+    from tether.gui.shell import TetherShell
+
+    prefs_file = tmp_path / "cfg" / "preferences.json"
+    work = tmp_path / "work"
+    work.mkdir()
+    asked: list[str] = []
+
+    def choose(_parent, _title, start):
+        asked.append(start)
+        return str(work)
+
+    monkeypatch.setattr(QtWidgets.QFileDialog, "getExistingDirectory", staticmethod(choose))
+    with TetherShell(preferences_file=prefs_file) as shell:
+        qtbot.addWidget(shell.window)
+        dialog = _open(shell, qtbot)
+        # Unset: the field is empty and names the documents folder; nothing to reset.
+        assert dialog.work_folder.text() == ""
+        assert str(shell.documents_folder) in dialog.work_folder.placeholderText()
+        assert not dialog.work_folder_reset.isEnabled()
+        dialog.work_folder_choose.click()
+        assert asked == [str(shell.documents_folder)]
+        assert dialog.work_folder.text() == str(work)
+        assert preferences.work_folder(prefs_file) == work
+        assert dialog.work_folder_reset.isEnabled()
+        # The save dialogs start there when no project is open and nothing is remembered.
+        assert shell._folders.start("project") == work
+        dialog.close()
+    # It survives a restart, and the window shows it again.
+    with TetherShell(preferences_file=prefs_file) as later:
+        qtbot.addWidget(later.window)
+        dialog = _open(later, qtbot)
+        assert dialog.work_folder.text() == str(work)
+        dialog.work_folder_reset.click()
+        assert preferences.work_folder(prefs_file) is None
+        assert dialog.work_folder.text() == ""
+        assert not dialog.work_folder_reset.isEnabled()
+        dialog.close()
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_a_shell_that_remembers_nothing_cannot_set_a_work_folder(qtbot, session_theme) -> None:
+    from tether.gui.shell import TetherShell
+
+    with TetherShell(preferences_file=None) as shell:
+        qtbot.addWidget(shell.window)
+        dialog = _open(shell, qtbot)
+        assert not dialog.work_folder_choose.isEnabled()
+        assert not dialog.work_folder_reset.isEnabled()
+        assert shell.work_folder is None
+        dialog.close()
