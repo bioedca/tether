@@ -2432,8 +2432,13 @@ def test_no_tag_reads_none(page, qtbot, tmp_path, monkeypatch) -> None:
 @pytest.mark.gui
 @needs_qt
 def test_open_in_curate_leaves_the_user_in_curate_on_the_first_molecule(
-    section_shell, qtbot, tmp_path
+    section_shell, qtbot, tmp_path, monkeypatch
 ) -> None:
+    from tether.gui import shell as shell_mod
+
+    # No napari viewer in Curate: the test is of the section and the selection, and a
+    # viewer built here would outlive the test in the Linux leg's one process (see #2037).
+    monkeypatch.setattr(shell_mod, "_movie_panel_unavailable", lambda: "no viewer in this test")
     shell = section_shell("prepare", project=False)
     page = shell.extraction
     page.set_movie(_write_movie(tmp_path / "movie.tif"))
