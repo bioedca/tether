@@ -103,6 +103,7 @@ class CurationAction(StrEnum):
     PREV = "prev"  # inherited: Left / Up
     NEXT_UNDECIDED = "next_undecided"  # Tether-only: U — the next undecided molecule (#630)
     FIND_SIMILAR = "find_similar"  # Tether-only: F — the traces like the selected one (#641)
+    NEXT_RECOMMENDED = "next_recommended"  # Tether-only: N — the next badged trace (#642)
     ASSIGN_CATEGORY = "assign_category"  # inherited: 1-9 (arg = integer class)
     CLEAR_CATEGORY = "clear_category"  # inherited: 0 -> uncategorized
     WINDOW_START_DEC = "window_start_dec"  # inherited: - (pre_list)
@@ -112,6 +113,8 @@ class CurationAction(StrEnum):
     RESET_WINDOW = "reset_window"  # inherited: R
     PHOTOBLEACH = "photobleach"  # inherited: P
     GRID = "grid"  # inherited: G
+    RESET_VIEW = "reset_view"  # Tether-only: Home — the whole trace in both time plots (#1957)
+    TOGGLE_IDEALIZED = "toggle_idealized"  # Tether-only: S — show/hide the idealized path (#1972)
     RESERVED = "reserved"  # C / V — tMAVEN split/collect, inert no-ops in v1
 
 
@@ -174,6 +177,7 @@ _ACTION_TEXT: dict[CurationAction, str] = {
     CurationAction.PREV: "Previous trace",
     CurationAction.NEXT_UNDECIDED: "Next undecided trace",
     CurationAction.FIND_SIMILAR: "Find similar traces",
+    CurationAction.NEXT_RECOMMENDED: "Go to recommended trace",
     CurationAction.CLEAR_CATEGORY: "Clear category (uncategorized)",
     CurationAction.WINDOW_START_DEC: "Analysis-window start −1",
     CurationAction.WINDOW_START_INC: "Analysis-window start +1",
@@ -182,6 +186,8 @@ _ACTION_TEXT: dict[CurationAction, str] = {
     CurationAction.RESET_WINDOW: "Reset analysis window",
     CurationAction.PHOTOBLEACH: "Detect photobleach",
     CurationAction.GRID: "Toggle grid",
+    CurationAction.RESET_VIEW: "Reset trace view",
+    CurationAction.TOGGLE_IDEALIZED: "Show or hide the idealized path",
     CurationAction.RESERVED: "Reserved (no-op)",
 }
 
@@ -218,6 +224,9 @@ class CurationHandlers:
     unreject: Callable[[], Any] | None = None
     next_undecided: Callable[[], Any] | None = None
     find_similar: Callable[[], Any] | None = None
+    next_recommended: Callable[[], Any] | None = None
+    reset_view: Callable[[], Any] | None = None
+    toggle_idealized: Callable[[], Any] | None = None
 
 
 class CurationController:
@@ -270,6 +279,8 @@ class CurationController:
             _call(h.next_undecided)
         elif a is CurationAction.FIND_SIMILAR:
             _call(h.find_similar)
+        elif a is CurationAction.NEXT_RECOMMENDED:
+            _call(h.next_recommended)
         elif a is CurationAction.ASSIGN_CATEGORY:
             _call(h.assign_category, command.arg)
         elif a is CurationAction.CLEAR_CATEGORY:
@@ -288,6 +299,10 @@ class CurationController:
             _call(h.photobleach)
         elif a is CurationAction.GRID:
             _call(h.grid)
+        elif a is CurationAction.RESET_VIEW:
+            _call(h.reset_view)
+        elif a is CurationAction.TOGGLE_IDEALIZED:
+            _call(h.toggle_idealized)
         # RESERVED (C / V): recorded above, intentionally inert (PRD §7.3).
 
 
@@ -432,8 +447,9 @@ class Keymap:
         the first nine categories and ``0`` clears to *uncategorized*; ``-``/``=``
         nudge the analysis-window start, ``[``/``]`` the end; ``R`` resets the
         window, ``P`` detects photobleach, ``G`` toggles the grid. The Tether-only
-        ``Space``/``Backspace``/``Delete``/``Enter``/``I`` and the reserved
-        ``C``/``V`` no-ops complete the map. All defaults are bare (no modifier).
+        ``Space``/``Backspace``/``Delete``/``Enter``/``I``, ``Home`` (reset the
+        trace view, #1957), ``S`` (show or hide the idealized path, #1972) and the
+        reserved ``C``/``V`` no-ops complete the map. All defaults are bare (no modifier).
         """
         from pyqtgraph.Qt import QtCore
 
@@ -461,6 +477,8 @@ class Keymap:
         bind(k.Key_U, Command(CurationAction.NEXT_UNDECIDED))
         # The molecules most like the selected one, in a list of their own (#641).
         bind(k.Key_F, Command(CurationAction.FIND_SIMILAR))
+        # The next trace with the active-learning "recommended next" badge (#642).
+        bind(k.Key_N, Command(CurationAction.NEXT_RECOMMENDED))
 
         # Inherited categories: 1-9 assign classes 1-9; 0 clears to uncategorized.
         for slot, key in enumerate(
@@ -480,6 +498,10 @@ class Keymap:
         bind(k.Key_R, Command(CurationAction.RESET_WINDOW))
         bind(k.Key_P, Command(CurationAction.PHOTOBLEACH))
         bind(k.Key_G, Command(CurationAction.GRID))
+        # The way back from a zoom or a pan of the trace plots (#1957; no tMAVEN key).
+        bind(k.Key_Home, Command(CurationAction.RESET_VIEW))
+        # Show or hide the idealized path and its state markers (#1972; no tMAVEN key).
+        bind(k.Key_S, Command(CurationAction.TOGGLE_IDEALIZED))
 
         # Reserved no-ops (tMAVEN split/collect have no Tether analog in v1).
         bind(k.Key_C, Command(CurationAction.RESERVED))
@@ -638,6 +660,8 @@ _ACTION_ORDER: dict[CurationAction, int] = {
             CurationAction.RESET_WINDOW,
             CurationAction.PHOTOBLEACH,
             CurationAction.GRID,
+            CurationAction.RESET_VIEW,
+            CurationAction.TOGGLE_IDEALIZED,
             CurationAction.RESERVED,
         )
     )
@@ -891,7 +915,10 @@ class CurationEventFilter:
             if key == self._space_key:
                 return False  # QAbstractButton presses on Space, clicks on release
             if key in self._activate_keys:
-                if not button.autoDefault() and button.isEnabled():
+                auto_default = isinstance(button, self._qtwidgets.QPushButton) and (
+                    button.autoDefault()
+                )
+                if not auto_default and button.isEnabled():
                     # Qt ignores Enter on a non-auto-default button; click it here.
                     # Record the key first: a click that opens a modal dialog runs
                     # its event loop inside this call, and the release must not
@@ -927,8 +954,16 @@ class CurationEventFilter:
         return True
 
     def _push_button(self, widget: Any) -> Any:
-        """``widget`` if it is a ``QPushButton``, else ``None`` (#832)."""
-        if isinstance(widget, self._qtwidgets.QPushButton):
+        """``widget`` if it is a ``QPushButton`` or a help control, else ``None`` (#832).
+
+        A help control is a ``QToolButton`` of [`tether.gui.help_links`][]: a **?**, or the
+        Float or Close button of a dock's title bar (#1938). It carries the dynamic property
+        ``tetherHelpControl``, and it keeps Space and Enter as a push button does.
+        """
+        widgets = self._qtwidgets
+        if isinstance(widget, widgets.QPushButton):
+            return widget
+        if isinstance(widget, widgets.QToolButton) and widget.property("tetherHelpControl"):
             return widget
         return None
 

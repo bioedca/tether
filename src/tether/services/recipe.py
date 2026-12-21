@@ -51,6 +51,12 @@ from tether.services.batch import BatchRequest, BatchResult
 from tether.services.correction_commands import PERSON_ONLY as _CORRECT_PERSON_ONLY
 from tether.services.correction_commands import CorrectPassResult
 from tether.services.deeplasi import DeepLasiImportRequest
+from tether.services.deposit import (
+    DepositReconcileResult,
+    DepositStatusResult,
+    DepositUploadResult,
+)
+from tether.services.package import PackageCheckResult, PackageVerifyResult
 
 __all__ = [
     "APPROVAL_STEPS",
@@ -88,6 +94,14 @@ _SECRET_WORDS = ("password", "passwd", "secret", "token", "api_key", "apikey", "
 #: sends, and has no policy field (#1840), or records a person's choice on a correction
 #: page (#656).
 _PERSON_ONLY = frozenset({"calibration-changed", "calculate-again"}) | _CORRECT_PERSON_ONLY
+
+#: The commands whose actor a recipe step gives as a ``policy`` text, never as a person, and
+#: what each one does, for the refusal.
+_POLICY_ACTOR = {
+    "finish-review": "finish a review",
+    "finish-curation": "finish curation",
+    "reopen-curation": "reopen curation",
+}
 
 
 class RecipeError(RequestError):
@@ -366,10 +380,11 @@ def _check_step(number: int, data: Any, folder: Path, policy_source: str | None)
         request = request_from_mapping(request_data, entry.request_type)
     except RequestError as exc:
         raise RecipeError(f"{where}: {exc}") from exc
-    if name == "finish-review" and getattr(request, "policy", None) is None:
-        # ADR-0102 §4: a recipe records its rule, never a person who did not finish (#931).
+    if name in _POLICY_ACTOR and getattr(request, "policy", None) is None:
+        # ADR-0102 §4: a recipe records its rule, never a person who did not finish (#931);
+        # a finished or reopened curation is recorded the same way (#1927, ADR-0171).
         raise RecipeError(
-            f"{where}: a recipe cannot finish a review for a person; give the step's "
+            f"{where}: a recipe cannot {_POLICY_ACTOR[name]} for a person; give the step's "
             "'policy' field the text of the rule it follows"
         )
     policy = None
@@ -893,6 +908,15 @@ class RecipeRun:
         return any(s.deferred for s in self.steps)
 
 
+#: The results of #958 that name their own problem (``problem()``), which fails the step.
+_CHECKED_RESULTS = (
+    PackageCheckResult,
+    PackageVerifyResult,
+    DepositUploadResult,
+    DepositReconcileResult,
+    DepositStatusResult,
+)
+
 #: The message of a step that ran with a stage deferred (``tether batch`` exit 3).
 _DEFERRED = "a stage was deferred; run the recipe again with --resume to finish it"
 
@@ -903,12 +927,17 @@ def _result_outcome(result: Any) -> tuple[str, bool]:
     A ``batch`` result counts its failed movies in its summary; an ``import`` result counts
     them itself (#1610). A command that finishes with a movie failed has failed. A
     ``correct run`` that corrected none of its molecules has failed too: it is the total
-    correction failure for which ``tether correct run`` exits ``5`` (PRD §7.2, #656).
+    correction failure for which ``tether correct run`` exits ``5`` (PRD §7.2, #656). A
+    ``package`` or ``deposit`` result that names a problem has failed too: a package source
+    that is missing or has another checksum, a draft that is not whole after an upload, or a
+    deposit that could not be read (#958).
     """
     if isinstance(result, CorrectPassResult) and result.total_failure():
         failed = result.failure.conditions if result.failure is not None else ()
         where = f" for {', '.join(c or '(no condition)' for c in failed)}" if failed else ""
         return f"corrections unavailable{where}: no molecule carries a correction", False
+    if isinstance(result, _CHECKED_RESULTS) and (problem := result.problem()):
+        return problem, False
     summary = getattr(result, "summary", None)
     failed = int(getattr(summary, "n_failed", 0) or getattr(result, "n_failed", 0) or 0)
     deferred = int(getattr(summary, "n_deferred", 0) or 0) > 0

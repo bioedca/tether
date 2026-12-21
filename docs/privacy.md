@@ -7,19 +7,24 @@ description: "What Tether and this documentation site collect and do not collect
 **Who this page is for.** Anyone who runs Tether or visits this site. You need no repository
 access to read this policy or to rely on it.
 
-**Effective date: 25 November 2026**
+**Effective date: 13 December 2026**
 
 This policy describes how the **Tether** project handles data. It covers both the
 **Tether desktop application** and this **documentation website**
 (`https://bioedca.github.io/tether/`). Tether is free, open-source software
 (GPL-3.0-or-later) developed for the Mondragón Lab at Northwestern University.
 
-In short: **Tether does not transmit or sell your personal data.** The application
+In short: **Tether does not sell your personal data, and it sends your data only in a
+deposit that you start.** The application
 processes your research data locally on your own computer; you choose its persistent
-storage, and temporary idealization files are described below. The only network requests
-the application can make are an optional check for a newer release and, when you select
-**Install update**, the download and check of that release. They are **off until you allow
-them** (below).
+storage, and temporary idealization files are described below. The application can make
+network requests for two purposes only:
+
+- **The check for a newer release.** When you select **Install update**, it also downloads
+  and checks that release. These requests are **off until you allow them** (below).
+- **A deposit on Zenodo that you start.** It sends the files and the description that you
+  select to your own Zenodo account. [A deposit on Zenodo](#a-deposit-on-zenodo) says what it
+  sends.
 
 ## The desktop application
 
@@ -31,11 +36,13 @@ them** (below).
   scratch directory when the run finishes.
 - **No telemetry or analytics.** Tether has no usage tracking, no analytics, no crash
   reporting, no advertising and no account or login. Tether makes no network connection during
-  analysis. It sends your data to nobody: not to the project and not to a third party.
-- **The check for a newer release is the one exception, and it is off until you turn it on.**
+  analysis. It never sends your data to the project. It sends your data to a third party only
+  in a [deposit on Zenodo](#a-deposit-on-zenodo) that you start.
+- **The check for a newer release asks first, and it is off until you turn it on.**
   At its first start, the application asks in a bar at the top of the window whether it may
-  check for a newer release. **Until you answer yes, Tether makes no network request at
-  all.** If you never answer, it never makes one. When the check is on, Tether sends **one**
+  check for a newer release. **Until you answer yes, the check makes no network request at
+  all.** If you never answer, it never makes one. A deposit does not depend on this answer.
+  When the check is on, Tether sends **one**
   request to GitHub each time the application runs: when the application starts, or when you
   turn the check on, whichever comes first:
 
@@ -101,6 +108,9 @@ them** (below).
 - **The update verifier in the installer.** The installer includes a copy of the GitHub
   command-line tool `gh` in a folder of its own. Tether runs it only for **Install update**,
   as the item above says.
+- **A deposit on Zenodo is the other source of requests.** Tether sends requests to Zenodo
+  only for a deposit that you start, for example with a `tether deposit` command.
+  [A deposit on Zenodo](#a-deposit-on-zenodo) says what a deposit sends, where and when.
 - **Local provenance metadata.** For scientific reproducibility and to coordinate
   one-writer-at-a-time editing, Tether records technical metadata **inside your own local
   files**. The `.tether` project file records the application version, your analysis
@@ -109,7 +119,9 @@ them** (below).
   name instead. A separate lock file (`.lock`) records your computer's hostname, username
   and process id while a project is open. With it, a second copy of the application can tell
   who holds the write-lock now. This information is stored only in files at the location you
-  choose. It is **never transmitted by Tether** to the project or to any third party. If you
+  choose. It is **never transmitted by Tether** to the project. Tether never sends the lock
+  file. It sends a project file to a third party only in a deposit that you start. A deposit
+  package holds a copy of each project ([below](#a-deposit-on-zenodo)). If you
   share a `.tether` file with a collaborator, it carries your OS username and the source movie
   paths that you selected. The lock file is a separate file and is not embedded in the project.
   So treat shared project files as you would any working document. [Share and deposit a dataset](how-to/share-a-dataset.md#3-check-what-the-files-reveal)
@@ -126,7 +138,8 @@ them** (below).
   It holds the paths of the last ten projects you opened. For up to 50 projects it also
   holds the path and the molecule you last selected there. A path can therefore stay in the
   file after it has left **Open recent**. It also holds the window layout, the curator
-  name if you set one, and whether to open the last project at start. For up to 200
+  name if you set one, whether to open the last project at start, the theme, whether to
+  advance after accept or reject, and the detail level (Simple or Expert). For up to 200
   movies found again with **Locate movie…**, it holds the movie's path on this computer and
   its SHA-256 checksum. This file
   is never written into a `.tether` file and is **never transmitted by Tether**. Delete it
@@ -146,6 +159,78 @@ them** (below).
 - **Bundled components.** The installers bundle open-source libraries (for example napari,
   PySide6, and the tMAVEN reference tool) and, optionally, local machine-learning models.
   These run locally, and Tether does not configure them to collect or transmit your data.
+
+## A deposit on Zenodo
+
+Tether can deposit a dataset on Zenodo, a public data repository. It sends nothing to Zenodo
+until you start a deposit. [Share and deposit a dataset](how-to/share-a-dataset.md) gives the
+procedure.
+
+- **When Tether sends.** Tether sends only when you run one of the commands
+  `tether deposit draft`, `upload`, `reconcile`, `status` and `publish`. A recipe step that
+  you write can run one of the first four. A script that calls the deposit client
+  `tether.deposit.zenodo` sends the same requests. `tether package` writes a folder on your
+  computer and sends nothing.
+- **Where Tether sends.** Each request goes to one site only: `https://zenodo.org`, or the
+  test site `https://sandbox.zenodo.org` when you select the sandbox. Tether refuses a link to
+  another host, and it follows no redirect. So your token goes only to the site that you
+  selected. The requests use HTTPS with certificate checks, and your proxy settings, as the
+  check for a newer release does.
+- **What a request carries.** Each request carries your personal access token in the
+  `Authorization` header, `Accept: application/json` and the user agent
+  `Tether (+https://github.com/bioedca/tether)`. A request with a body also gives its type.
+  The bodies are the description of the record and the files of the package.
+- **What the description holds.** The description holds only what you enter: the title, the
+  description, the authors with their affiliations and ORCID iDs, the licence and the access.
+  It can also hold keywords, grants and related records. Tether adds no name from your
+  computer account.
+- **What a package holds.** `tether package create` copies each project, each source movie and
+  each map file byte for byte. It adds `manifest.json` and `README.txt`. The manifest gives the
+  path, the kind, the size, the SHA-256 and the links of each file, the Tether version and the
+  time. Tether adds no full path and no user name to the manifest. But each project is a copy,
+  so it keeps the curator names and the source movie paths that it records.
+  [Check what the files reveal](how-to/share-a-dataset.md#3-check-what-the-files-reveal)
+  before you deposit.
+- **What a published record makes public.** Zenodo shows the description of a published record
+  to everyone, with its DOI. With open access, the files are public too. An embargo or
+  restricted access closes only the files, and the description stays public. **A published
+  record cannot be deleted.** Zenodo keeps the record and its files, and the DOI is permanent.
+  So test each deposit on the sandbox first. A sandbox record is a test, and its DOI does not
+  resolve.
+- **Where the token is kept.** Tether reads the token from the variable `ZENODO_TOKEN` when
+  it is set. Else it reads the entry of the site in the credential store of your operating
+  system. This store is the Windows Credential Manager, the macOS Keychain, or the Secret
+  Service or KDE Wallet on Linux. The entries are `Tether Zenodo production` and
+  `Tether Zenodo sandbox`, with the user name `personal access token`. Tether never writes the
+  token to a file. No output, log, report, project or package of Tether holds it.
+  [Remove the token](#remove-the-token) says how to remove it.
+- **What Zenodo receives.** Zenodo receives your computer's **IP address** and the time, as
+  for any request, and the data of your account. The
+  [Zenodo privacy policy](https://about.zenodo.org/privacy-policy/) applies to that data and to
+  your records. The Tether project receives none of it.
+- **The tests behind these statements.** The tests of the deposit client,
+  [`tests/test_deposit_zenodo.py`](https://github.com/bioedca/tether/blob/main/tests/test_deposit_zenodo.py)
+  ([#953](https://github.com/bioedca/tether/issues/953)), and of the token store,
+  [`tests/test_deposit_token_store.py`](https://github.com/bioedca/tether/blob/main/tests/test_deposit_token_store.py)
+  ([#954](https://github.com/bioedca/tether/issues/954)), check them on recorded answers. No
+  test sends to Zenodo.
+  [`tests/test_docs_privacy_deposit.py`](https://github.com/bioedca/tether/blob/main/tests/test_docs_privacy_deposit.py)
+  holds this section to the code.
+
+### Remove the token
+
+Run these lines in the Python that came with Tether. They remove the token of the sandbox from
+the credential store:
+
+```python
+from tether.deposit.token_store import delete_token
+
+print(delete_token("sandbox"))
+```
+
+The line prints `True` when the store held a token. Use `"production"` for the token of
+`zenodo.org`. If you set the variable `ZENODO_TOKEN`, remove it too. To stop a token from
+working anywhere, also delete it in your Zenodo account, under **Applications**.
 
 ## The documentation website
 
@@ -177,7 +262,7 @@ them** (below).
 
 Tether is a research tool and is not directed at children. It processes the scientific
 imaging data and local metadata described above locally. Tether itself does not transmit that
-data to the project or to third parties.
+data to the project. It sends that data to a third party only in a deposit that you start.
 
 ## Changes to this policy
 

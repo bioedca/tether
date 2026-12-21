@@ -33,6 +33,13 @@ filter that catches it is installed on macOS only (#1202): it sees every event o
 in the process, and on Windows and Linux, where no file-open event comes, it would only cost
 time.
 
+The mouse wheel changes a value only in a control that has keyboard focus (#1943).
+[`install_wheel_guard`][], which [`create_shell`][] installs before the shell is built, gives
+the wheel over an unfocused combo box, spin box or slider to the area that scrolls around it.
+Over an image inside a scrolling page (the frame view of the Import dock, the movie viewer of
+the extraction page) the wheel scrolls the page and Ctrl+wheel zooms the image; an image that
+is not inside a scrolling page, such as the Curate movie dock, keeps its zoom on the wheel.
+
 Once the shell exists, [`create_shell`][] installs the opt-in update notice
 ([`tether.gui.update_notice`][], #248). It asks its first-run question, or starts one
 check on a background thread when the user allowed it, after the event loop starts; it
@@ -52,12 +59,31 @@ from tether.gui.env_path import put_env_folders_first
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from tether.gui.shell import TetherShell
 
-__all__ = ["build_parser", "create_shell", "install_file_open_handler", "main"]
+__all__ = [
+    "WHEEL_ZOOM_HINT",
+    "build_parser",
+    "create_shell",
+    "install_file_open_handler",
+    "install_wheel_guard",
+    "main",
+]
 
 _ORGANIZATION = "MondragonLab"
 
 FILE_OPEN_RETRY_MS = 200
 """How often a file-open request that waits for a dialog to close looks again, in ms."""
+
+_ZOOM_KEY = "Command" if sys.platform == "darwin" else "Ctrl"
+
+WHEEL_ZOOM_HINT = (
+    f"The wheel scrolls the page. Hold {_ZOOM_KEY} and turn the wheel to zoom the image."
+)
+"""The hint shown once near an image inside a scrolling page, the first time the wheel is
+turned over it without the zoom key (#1943). Qt reads the Command key of macOS as Ctrl."""
+
+_HINT_SHOWN = "tetherWheelHintShown"
+_GUARD_NAME = "tetherWheelGuard"
+_HINT_MS = 6000
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -161,6 +187,165 @@ def install_file_open_handler(app: Any, *, filter_events: bool | None = None) ->
     return handler
 
 
+def install_wheel_guard(app: Any) -> Any:
+    """Install the one application-wide wheel filter on *app*; return the filter (#1943).
+
+    **A wheel event over a combo box, a spin box or a slider that does not have keyboard
+    focus** does not change its value. The filter gives the event to the nearest area around
+    the control that can scroll in that direction, or drops it when none can. A control that
+    has focus (after a click or Tab) keeps the wheel. The wheel no longer gives such a control
+    focus either: its focus policy loses the wheel, so a click or Tab still focuses it. Scroll
+    bars are not guarded.
+
+    **Over an image inside a scrolling page**, the wheel scrolls the page and Ctrl+wheel
+    zooms the image; [`WHEEL_ZOOM_HINT`][] says so once, near the image, the first time the
+    wheel is turned there without Ctrl. An image is a ``pyqtgraph`` view that shows an
+    ``ImageItem`` (the frame view of the Import dock) or an OpenGL canvas (the napari movie
+    viewer of the extraction page); a scrolling page is any scroll area around it. The zoom
+    gets the event without the Ctrl modifier, because napari ignores a wheel with a modifier
+    for its zoom and steps the frames on Ctrl+wheel. The ``pyqtgraph`` trace plots show no
+    image and are not changed, and an image outside a scroll area (the Curate movie dock)
+    keeps its zoom on the plain wheel.
+
+    An event filter on the application sees every event of every object in the process
+    (#1202), so the filter reads only the type of each event, and does more only for a wheel
+    event or a widget's first polish. It is installed once, before the widgets are built: the
+    filter is a child of *app*, and a second call returns it rather than adding a second one,
+    so each event still costs one filter however many shells a process builds.
+    """
+    from PySide6 import QtCore, QtGui, QtWidgets
+    from PySide6.QtOpenGLWidgets import QOpenGLWidget
+
+    wheel_type = QtCore.QEvent.Type.Wheel
+    polish_type = QtCore.QEvent.Type.Polish
+    ctrl = QtCore.Qt.KeyboardModifier.ControlModifier
+    guarded = (QtWidgets.QComboBox, QtWidgets.QAbstractSpinBox, QtWidgets.QAbstractSlider)
+
+    def is_guarded(widget: Any) -> bool:
+        return isinstance(widget, guarded) and not isinstance(widget, QtWidgets.QScrollBar)
+
+    def copy(event: Any, target: Any, modifiers: Any) -> Any:
+        return QtGui.QWheelEvent(
+            QtCore.QPointF(target.mapFromGlobal(event.globalPosition())),
+            event.globalPosition(),
+            event.pixelDelta(),
+            event.angleDelta(),
+            event.buttons(),
+            modifiers,
+            event.phase(),
+            event.inverted(),
+            event.source(),
+            event.pointingDevice(),
+        )
+
+    def scroll_areas(widget: Any) -> list[Any]:
+        """Return the areas around *widget* that scroll, nearest first; not graphics views."""
+        areas = []
+        parent = widget.parentWidget()
+        while parent is not None:
+            if isinstance(parent, QtWidgets.QAbstractScrollArea) and not isinstance(
+                parent, QtWidgets.QGraphicsView
+            ):
+                areas.append(parent)
+            if parent.isWindow():
+                break
+            parent = parent.parentWidget()
+        return areas
+
+    def image_view(widget: Any) -> Any:
+        """Return the image view *widget* takes the wheel for, or ``None``."""
+        import pyqtgraph as pg
+
+        view = widget.parentWidget()
+        if isinstance(view, QtWidgets.QGraphicsView) and widget is view.viewport():
+            if any(isinstance(item, pg.ImageItem) for item in view.items()):
+                return view
+            return None
+        if isinstance(widget, QOpenGLWidget):
+            return widget
+        return None
+
+    class _WheelGuard(QtCore.QObject):
+        def __init__(self, parent: Any) -> None:
+            super().__init__(parent)
+            self._resending = False
+
+        def eventFilter(self, watched: Any, event: Any) -> bool:  # noqa: N802 - Qt API
+            kind = event.type()
+            if kind == polish_type:
+                if (
+                    is_guarded(watched)
+                    and watched.focusPolicy() == QtCore.Qt.FocusPolicy.WheelFocus
+                ):
+                    watched.setFocusPolicy(QtCore.Qt.FocusPolicy.StrongFocus)
+                return False
+            if kind != wheel_type or self._resending or not isinstance(watched, QtWidgets.QWidget):
+                return False
+            if is_guarded(watched):
+                if watched.hasFocus():
+                    return False
+                self._to_page(watched, event)
+                return True
+            view = image_view(watched)
+            if view is None:
+                return False
+            areas = scroll_areas(view)
+            if not areas:
+                return False  # not inside a scrolling page: the image keeps its zoom
+            if event.modifiers() & ctrl:
+                return self._zoom(watched, event)
+            self._to_page(view, event, areas)
+            self._hint(view)
+            return True
+
+        def _to_page(self, widget: Any, event: Any, areas: list[Any] | None = None) -> None:
+            """Give *event* to the nearest area around *widget* that scrolls with it."""
+            event.accept()
+            for area in scroll_areas(widget) if areas is None else areas:
+                target = area.viewport()
+                forwarded = copy(event, target, event.modifiers())
+                forwarded.ignore()
+                self._resending = True
+                try:
+                    QtWidgets.QApplication.sendEvent(target, forwarded)
+                finally:
+                    self._resending = False
+                if forwarded.isAccepted():
+                    return
+
+        def _zoom(self, widget: Any, event: Any) -> bool:
+            """Give Ctrl+wheel to the image without the modifier, so the image zooms."""
+            forwarded = copy(event, widget, event.modifiers() & ~ctrl)
+            self._resending = True
+            try:
+                QtWidgets.QApplication.sendEvent(widget, forwarded)
+            finally:
+                self._resending = False
+            event.setAccepted(forwarded.isAccepted())
+            return True
+
+        @staticmethod
+        def _hint(view: Any) -> None:
+            if view.property(_HINT_SHOWN):
+                return
+            view.setProperty(_HINT_SHOWN, True)
+            QtWidgets.QToolTip.showText(
+                view.mapToGlobal(QtCore.QPoint(12, 12)),
+                WHEEL_ZOOM_HINT,
+                view,
+                view.rect(),
+                _HINT_MS,
+            )
+
+    existing = app.findChild(QtCore.QObject, _GUARD_NAME)
+    if existing is not None:
+        return existing
+    guard = _WheelGuard(app)
+    guard.setObjectName(_GUARD_NAME)
+    app.installEventFilter(guard)
+    return guard
+
+
 def create_shell(
     argv: Sequence[str] | None = None,
     *,
@@ -190,8 +375,9 @@ def create_shell(
     closes when the shell window is shown, or before the error propagates when the start
     fails. ``splash=None`` shows it unless the Qt platform is headless; ``True`` or
     ``False`` decides it explicitly. Before the shell is built, the trace colors stored
-    by **View → Trace colors** ([`tether.gui.app_settings`][]) are applied, so the
-    choice survives a restart (#636).
+    by **View → Trace colors** ([`tether.gui.app_settings`][]) and the theme stored by
+    **View → Theme** ([`tether.gui.preferences`][]) are applied, so each choice survives a
+    restart (#636, #1923).
 
     A file-open event (macOS, [`install_file_open_handler`][]) is caught from the moment the
     ``QApplication`` exists. It opens its project after the shell is built, and after the
@@ -201,13 +387,14 @@ def create_shell(
 
     The shell remembers the session in the per-user preferences file
     ([`preferences_path`][tether.gui.preferences.preferences_path], #628): recent projects,
-    the molecule selected at close, the layout and the curator name. With no project on the
-    command line and no file-open event waiting, the newest recent project opens again in
-    the section of its next step, unless **File → Reopen last project at start** is off
-    ([`reopen_last_project`][tether.gui.shell.TetherShell.reopen_last_project], #1159). Last,
-    the update
-    notice is installed ([`tether.gui.update_notice.install_update_notice`][]); its start
-    is queued for the event loop.
+    the molecule selected at close, the layout, the curator name, whether accept and reject
+    show the next trace, and the detail level (**Edit → Preferences…**, #1923). With no
+    project on the command line and no file-open event waiting, the newest recent project opens
+    again in the section of its next step, unless **File → Reopen last project at start** is
+    off ([`reopen_last_project`][tether.gui.shell.TetherShell.reopen_last_project], #1159).
+    Last, the update notice is installed
+    ([`tether.gui.update_notice.install_update_notice`][]); its start is queued for the event
+    loop.
     """
     args = build_parser().parse_args(argv)
 
@@ -225,6 +412,7 @@ def create_shell(
     app.setApplicationVersion(__version__)
     apply_application_identity(app)
     file_open = install_file_open_handler(app, filter_events=file_open_events)
+    install_wheel_guard(app)
 
     wanted = not startup.is_headless(app) if splash is None else splash
     screen = startup.open_splash(app) if wanted else None
@@ -232,15 +420,21 @@ def create_shell(
         from tether.gui import app_settings, theme
         from tether.gui.curation import default_keymap_path
         from tether.gui.messages import Level
-        from tether.gui.preferences import preferences_path
+        from tether.gui.preferences import preferences_path, theme_mode
         from tether.gui.shell import TetherShell
 
         # The stored View -> Trace colors choice (#636, ADR-0123); unset is the default.
         theme.set_trace_palette(app_settings.stored_trace_colors() or theme.DEFAULT_TRACE_PALETTE)
+        # The stored View -> Theme choice (#1923); unset follows the operating system.
+        theme.set_mode(theme_mode(preferences_path()) or "system")
 
         # The application remembers the session on this computer (#628, ADR-0122), and
         # starts with the keyboard shortcuts the user saved (#635).
-        shell = TetherShell(preferences_file=preferences_path(), keymap_file=default_keymap_path())
+        shell = TetherShell(
+            preferences_file=preferences_path(),
+            keymap_file=default_keymap_path(),
+            first_use_hints=True,
+        )
         if args.project is not None:
             shell.load_project(args.project)
         elif not file_open.pending:

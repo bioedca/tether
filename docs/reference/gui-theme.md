@@ -32,8 +32,8 @@ To select a theme yourself, use **View → Theme**:
 | Dark | The application window is always dark. |
 
 The application window, the plots and the movie viewer change immediately. You do not have to start
-Tether again. Tether keeps your selection until you close it. A later version keeps it
-for the next session ([#330](https://github.com/bioedca/tether/issues/330)).
+Tether again. Tether keeps your selection for the next session, and you can also change it in
+**Edit → Preferences…**.
 
 If the operating system does not report a scheme, the System item gives the light theme.
 
@@ -98,7 +98,7 @@ version (ink) and a dark version (chalk), and the icons change with the theme.
 | Hand-off → Hand to tMAVEN | hand-off |
 | Hand-off → Import return leg | import |
 | Import → Deep-LASI bundle | import |
-| Conditions → Validate conditions | conditions |
+| Conditions → Conditions… | conditions |
 
 An icon is never the only sign of a function. Each menu item keeps its text.
 

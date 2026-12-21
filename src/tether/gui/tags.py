@@ -6,9 +6,10 @@ A curator marks a molecule or a condition with free tags such as ``revisit``,
 ``figure 2 candidate`` or ``odd baseline``. [`TagPanel`][] shows the tags of the shown
 molecule (or of the selected condition) and edits them:
 
-- each tag is a button; a click removes the tag;
-- a text field adds a tag on ``Enter``, and completes from the tags the project already
-  uses ([`TagPanel.set_completions`][]);
+- each tag is a button next to the row's label; a click removes the tag;
+- a text field, wide enough for a tag of [`TAG_FIELD_CHARS`][] characters, adds a tag on
+  ``Enter``, and completes from the tags the project already uses
+  ([`TagPanel.set_completions`][]);
 - the two tags the pipeline writes ([`pipeline_tags`][tether.services.curation.pipeline_tags])
   are shown, but their buttons are off: a curator cannot remove them.
 
@@ -19,6 +20,10 @@ and say why. A tag is independent of accept, reject and category, and is not a t
 label for the ranker. The field is a text-entry widget, so the bare curation keys do not
 act while it has the focus (PRD §7.3). Like the dock, the row imports Qt only when it is
 built.
+
+``Enter`` in the field adds the tag and stops there (#1963): [`keep_enter`][] keeps it from
+reaching the default button of a dialog that hosts the row, such as **Close** of the
+Conditions dialog. The other editors with a text field use the same function.
 """
 
 from __future__ import annotations
@@ -36,7 +41,10 @@ __all__ = [
     "NOTHING_SHOWN_TEXT",
     "NO_TAGS_TEXT",
     "PIPELINE_TAG_TIP",
+    "TAG_FIELD_CHARS",
     "TagPanel",
+    "fit_text",
+    "keep_enter",
 ]
 
 #: What the row shows while the shown molecule or condition has no tag.
@@ -50,6 +58,62 @@ PIPELINE_TAG_TIP = "Written by the pipeline: it records how the molecule was mad
 
 #: Why the controls are off when the owner gives no reason of its own.
 _NOT_WRITABLE_TEXT = "Not available: the project cannot be written now."
+
+#: How many characters the tag field shows whole (#1965): a tag such as
+#: ``low-confidence-registration`` fits with room to spare.
+TAG_FIELD_CHARS = 30
+
+
+def fit_text(field: QtWidgets.QLineEdit, *texts: str) -> int:
+    """Make ``field`` at least wide enough to show each of ``texts`` whole (#1965).
+
+    A ``QLineEdit`` in a row with a stretch is squeezed to a few characters, which cuts its
+    placeholder at the edge. The width is measured as ``QLineEdit`` paints: the text's
+    advance in the field's font, plus what the style takes around the contents rectangle
+    (``SE_LineEditContents``), the field's text margins, the 2-pixel margin on each side,
+    and one pixel for the cursor after the last character. Return the minimum width set.
+    """
+    from pyqtgraph.Qt import QtCore, QtWidgets
+
+    option = QtWidgets.QStyleOptionFrame()
+    field.initStyleOption(option)
+    probe = 1000
+    option.rect = QtCore.QRect(0, 0, probe, field.sizeHint().height())
+    contents = field.style().subElementRect(
+        QtWidgets.QStyle.SubElement.SE_LineEditContents, option, field
+    )
+    margins = field.textMargins()
+    chrome = probe - contents.width() + margins.left() + margins.right() + 4
+    metrics = field.fontMetrics()
+    width = max(metrics.horizontalAdvance(text) for text in texts) + chrome + 1
+    field.setMinimumWidth(width)
+    return width
+
+
+def keep_enter(field: QtWidgets.QLineEdit) -> Any:
+    """Let ``Enter`` in ``field`` do what the field does, and nothing else (#1963).
+
+    A ``QLineEdit`` emits ``returnPressed`` and then passes the key on, so in a dialog the
+    key also presses the default button: **Close** shut an editor before its name was added.
+    This filter gives the key to the field and then consumes it. Return the filter; it is a
+    child of ``field``, and the caller keeps the reference so the filter lives as long.
+    """
+    from pyqtgraph.Qt import QtCore, QtWidgets
+
+    # ``QKeyEvent.key()`` is an ``int`` and a ``Qt.Key`` member does not hash equal to one.
+    enter = {QtCore.Qt.Key.Key_Return.value, QtCore.Qt.Key.Key_Enter.value}
+
+    class _KeepEnter(QtCore.QObject):
+        def eventFilter(self, watched: Any, event: Any) -> bool:  # noqa: N802 (Qt override)
+            if event.type() == QtCore.QEvent.Type.KeyPress and int(event.key()) in enter:
+                QtWidgets.QLineEdit.keyPressEvent(watched, event)
+                event.accept()
+                return True
+            return False
+
+    guard = _KeepEnter(field)
+    field.installEventFilter(guard)
+    return guard
 
 
 class TagPanel:
@@ -84,6 +148,9 @@ class TagPanel:
         self._empty = QtWidgets.QLabel(NO_TAGS_TEXT)
         self._empty.setAccessibleName("No tags")
         self._chip_row.addWidget(self._empty)
+        # The tags keep their own width and sit next to the label (#1965); the stretch
+        # after them takes the rest of the row.
+        self._chip_row.addStretch(1)
         self._field = QtWidgets.QLineEdit()
         self._field.setAccessibleName("Add a tag")
         self._field.setPlaceholderText("Add a tag (Enter)")
@@ -95,7 +162,9 @@ class TagPanel:
         self._completer = QtWidgets.QCompleter(self._model, self._field)
         self._completer.setCaseSensitivity(QtCore.Qt.CaseSensitivity.CaseInsensitive)
         self._field.setCompleter(self._completer)
+        fit_text(self._field, "x" * TAG_FIELD_CHARS, self._field.placeholderText())
         self._field.returnPressed.connect(self._add)
+        self._enter_guard = keep_enter(self._field)
         self._title.setBuddy(self._field)
         row.addWidget(self._title)
         row.addWidget(self._chips, 1)
@@ -222,7 +291,7 @@ class TagPanel:
             # In a dialog, Enter in the field must never press a tag button and remove it.
             button.setAutoDefault(False)
             button.clicked.connect(lambda _checked=False, t=tag: self._remove(t))
-            self._chip_row.addWidget(button)
+            self._chip_row.insertWidget(self._chip_row.count() - 1, button)
             self._buttons[tag] = button
         self._empty.setVisible(self._tags is not None and not self._tags)
         self._sync_enabled()

@@ -31,6 +31,13 @@ per-condition **confirm / correct** prompt:
   ``True`` (a
   ``Yes/No`` prompt by default) — never silent on a ~100-video condition (§5.1).
 
+**Plain words (#1968).** The window says *named*, *not named yet* and *needs checking* for
+``ok``, ``dangling`` and ``inconsistent``, and its buttons read **Use the names from the file
+names** (materialize) and **Name this condition…** (re-key). The technical terms show only at
+the Expert detail level (``TECHNICAL_TERMS``). Each
+field of the editor is an editable list of the values the project already uses, with its unit
+beside it. The records written and the validation rules are unchanged.
+
 Design notes (mirroring the other [`tether.gui`][] dialogs, e.g.
 [`tether.gui.reconcile.ReconcileDialog`][]):
 
@@ -52,7 +59,7 @@ import math
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterable, Mapping, Sequence
 
     from pyqtgraph.Qt import QtWidgets
 
@@ -74,13 +81,40 @@ _KEY_FIELDS: tuple[tuple[str, str, bool], ...] = (
     ("ligand_concentration", "Ligand concentration", True),
     ("ligand_concentration_unit", "Concentration unit", False),
     ("buffer", "Buffer", False),
-    ("temperature_c", "Temperature (°C)", True),
+    ("temperature_c", "Temperature", True),
     ("laser_power", "Laser power", True),
 )
+
+#: The unit shown beside a numeric field (#1968). The concentration has no fixed unit:
+#: its own unit field sits beside it instead. The store keeps no unit for the laser
+#: power; mW is the unit the table summary has always shown (``_key_summary``).
+_FIXED_UNITS: dict[str, str] = {"temperature_c": "°C", "laser_power": "mW"}
 
 _STATUS_OK = "ok"
 _STATUS_DANGLING = "dangling"
 _STATUS_INCONSISTENT = "inconsistent"
+
+#: What the dialog shows for each status, in plain words (#1968). The technical term
+#: is added at the Expert detail level only.
+_STATUS_TEXT: dict[str, str] = {
+    _STATUS_OK: "named",
+    _STATUS_DANGLING: "not named yet",
+    _STATUS_INCONSISTENT: "needs checking",
+}
+
+#: The buttons of the dialog (#1968).
+NAME_FROM_FILES_TEXT = "Use the names from the file names"
+NAME_THIS_TEXT = "Name this condition…"
+
+#: The plain words and the technical terms they stand for, shown at the Expert level
+#: (#1968); ``docs/how-to/curate-traces.md`` keeps the same table.
+TECHNICAL_TERMS: tuple[tuple[str, str], ...] = (
+    ("named", "ok: the molecules' condition id has its /conditions row"),
+    ("not named yet", "dangling: no /conditions row for the condition id"),
+    ("needs checking", "inconsistent: the row's fields no longer hash to its id"),
+    (NAME_FROM_FILES_TEXT, "materialize: sync_conditions writes the provisional rows"),
+    (NAME_THIS_TEXT, "re-key: rekey_condition moves every molecule to the new id"),
+)
 
 
 def _fmt_num(value: float | None) -> str:
@@ -110,6 +144,35 @@ def _parse_num(text: str) -> float | None:
     return float(stripped)
 
 
+#: The editor's technical note, shown at the Expert level only (#1968).
+_EDITOR_TECHNICAL_NOTE = (
+    "Technical: saving re-keys every molecule of this condition (rekey_condition) to the "
+    "condition_id of the new key and writes a /settings/condition_audit entry."
+)
+
+
+def _technical_terms_text() -> str:
+    """The plain words and their technical terms, one per line, for the Expert level."""
+    lines = [f"{plain}: {term}" for plain, term in TECHNICAL_TERMS]
+    return "Technical terms\n" + "\n".join(lines)
+
+
+def _completion_values(keys: Iterable[ConditionKey]) -> dict[str, list[str]]:
+    """The values each key field already has in the project, as the editor shows them (#1968).
+
+    Numerics are formatted as the editor formats them (``_fmt_num``), so a picked value
+    rebuilds the same number. Blank values are left out; the list is sorted, ignoring case.
+    """
+    values: dict[str, set[str]] = {attr: set() for attr, _label, _num in _KEY_FIELDS}
+    for key in keys:
+        for attr, _label, is_numeric in _KEY_FIELDS:
+            raw = getattr(key, attr)
+            text = _fmt_num(raw) if is_numeric else str(raw)
+            if text:
+                values[attr].add(text)
+    return {attr: sorted(found, key=str.casefold) for attr, found in values.items()}
+
+
 def _key_summary(key: ConditionKey) -> str:
     """A one-line human summary of a condition key for the table (identity fields only)."""
     parts = [key.construct_variant or "—"]
@@ -132,32 +195,75 @@ def _key_summary(key: ConditionKey) -> str:
 class ConditionKeyEditor:
     """A form for a corrected [`ConditionKey`][tether.io.filename.ConditionKey] (PRD §7.6).
 
-    The eight identity fields as line edits (numerics blank-for-absent). Prefilled from
-    the current key when correcting a materialized condition; blank for a dangling one.
-    [`key`][] builds the edited key, raising `ValueError` on a bad numeric.
+    The eight identity fields (numerics blank-for-absent), each an editable pick-list of the
+    values the project already uses (``completions``, #1968) with its unit beside it.
+    Prefilled from the current key when correcting a materialized condition; blank for a
+    dangling one. [`key`][] builds the edited key, raising `ValueError` on a bad numeric.
     """
 
     def __init__(
-        self, initial_key: ConditionKey | None = None, *, parent: QtWidgets.QWidget | None = None
+        self,
+        initial_key: ConditionKey | None = None,
+        *,
+        completions: Mapping[str, Sequence[str]] | None = None,
+        expert: bool = False,
+        parent: QtWidgets.QWidget | None = None,
     ) -> None:
         from pyqtgraph.Qt import QtWidgets
 
         self._dialog = QtWidgets.QDialog(parent)
-        self._dialog.setWindowTitle("Correct condition key")
+        self._dialog.setWindowTitle("Name this condition")
         layout = QtWidgets.QVBoxLayout(self._dialog)
-        layout.addWidget(
-            QtWidgets.QLabel(
-                "Edit the corrected condition identity. Leave a numeric field blank for "
-                "«absent». All molecules on the selected condition will be re-keyed."
-            )
+        intro = QtWidgets.QLabel(
+            "Describe the condition. Leave a number blank if it does not apply. Every "
+            "molecule of the selected condition takes the new name. Each field offers the "
+            "values this project already uses."
         )
+        intro.setWordWrap(True)
+        layout.addWidget(intro)
+        #: The technical note, shown at the Expert detail level only (#1968).
+        self._expert_note = QtWidgets.QLabel(_EDITOR_TECHNICAL_NOTE if expert else "")
+        self._expert_note.setWordWrap(True)
+        self._expert_note.setVisible(expert)
+        layout.addWidget(self._expert_note)
 
-        form = QtWidgets.QFormLayout()
+        completions = completions or {}
+        self._combos: dict[str, QtWidgets.QComboBox] = {}
         self._edits: dict[str, QtWidgets.QLineEdit] = {}
         for attr, label, _is_numeric in _KEY_FIELDS:
-            edit = QtWidgets.QLineEdit()
-            self._edits[attr] = edit
-            form.addRow(label, edit)
+            combo = self._pick_list(label, completions.get(attr, ()))
+            self._combos[attr] = combo
+            self._edits[attr] = combo.lineEdit()
+
+        form = QtWidgets.QFormLayout()
+        for attr, label, _is_numeric in _KEY_FIELDS:
+            if attr == "ligand_concentration_unit":
+                continue  # it sits beside the concentration, as that field's unit
+            combo = self._combos[attr]
+            if attr == "ligand_concentration":
+                row = QtWidgets.QHBoxLayout()
+                row.addWidget(combo, 1)
+                unit_label = QtWidgets.QLabel("unit")
+                unit_combo = self._combos["ligand_concentration_unit"]
+                unit_label.setBuddy(unit_combo)
+                row.addWidget(unit_label)
+                row.addWidget(unit_combo)
+                form.addRow(label, row)
+                caption = form.labelForField(row)
+                if isinstance(caption, QtWidgets.QLabel):
+                    caption.setBuddy(combo)
+            elif attr in _FIXED_UNITS:
+                row = QtWidgets.QHBoxLayout()
+                row.addWidget(combo, 1)
+                unit = QtWidgets.QLabel(_FIXED_UNITS[attr])
+                unit.setAccessibleName(f"{label} unit")
+                row.addWidget(unit)
+                form.addRow(label, row)
+                caption = form.labelForField(row)
+                if isinstance(caption, QtWidgets.QLabel):
+                    caption.setBuddy(combo)
+            else:
+                form.addRow(label, combo)
         layout.addLayout(form)
 
         self._error = QtWidgets.QLabel("")
@@ -177,14 +283,55 @@ class ConditionKeyEditor:
         if initial_key is not None:
             self.set_key(initial_key)
 
+    @staticmethod
+    def _pick_list(label: str, values: Sequence[str]) -> QtWidgets.QComboBox:
+        """An editable list of the values already used, which starts blank (#1968).
+
+        It completes in a popup only: an inline completion would select the rest of a
+        longer value (``10`` → ``100``) and that text would be read as typed.
+        """
+        from pyqtgraph.Qt import QtWidgets
+
+        combo = QtWidgets.QComboBox()
+        combo.setEditable(True)
+        combo.setInsertPolicy(QtWidgets.QComboBox.InsertPolicy.NoInsert)
+        combo.addItems(list(values))
+        combo.setCurrentIndex(-1)
+        combo.setEditText("")
+        combo.setAccessibleName(label)
+        completer = combo.completer()
+        if completer is not None:
+            completer.setCompletionMode(QtWidgets.QCompleter.CompletionMode.PopupCompletion)
+        return combo
+
     @property
     def dialog(self) -> QtWidgets.QDialog:
-        """The wrapped "Correct condition key" ``QDialog`` holding the eight-field form."""
+        """The wrapped "Name this condition" ``QDialog`` holding the eight-field form."""
         return self._dialog
 
     def field(self, attr: str) -> QtWidgets.QLineEdit:
-        """The line edit for a key attribute (raises ``KeyError`` if unknown)."""
+        """The text field for a key attribute (raises ``KeyError`` if unknown)."""
         return self._edits[attr]
+
+    def pick_list(self, attr: str) -> QtWidgets.QComboBox:
+        """The editable list of a key attribute's existing values (raises ``KeyError``)."""
+        return self._combos[attr]
+
+    def unit_text(self, attr: str) -> str:
+        """The unit shown beside a key attribute: ``""`` for a field that has none (#1968).
+
+        The concentration's unit is the text of its own unit field.
+        """
+        if attr == "ligand_concentration":
+            return self._edits["ligand_concentration_unit"].text()
+        if attr not in self._edits:
+            raise KeyError(attr)
+        return _FIXED_UNITS.get(attr, "")
+
+    @property
+    def expert_note(self) -> QtWidgets.QLabel:
+        """The technical note, visible at the Expert detail level only (#1968)."""
+        return self._expert_note
 
     def set_key(self, key: ConditionKey) -> None:
         """Prefill the form from ``key`` (numerics rendered blank-for-``None``)."""
@@ -239,11 +386,15 @@ class ConditionValidationDialog:
         confirm_merge: Callable[[RekeyPreview], bool] | None = None,
         writer_guard: Callable[[], object] | None = None,
         labeler: str | None = None,
+        expert: bool = False,
         parent: QtWidgets.QWidget | None = None,
     ) -> None:
         from pyqtgraph.Qt import QtWidgets
 
         self._project = project
+        #: Whether the technical terms show beside the plain words: the Expert detail
+        #: level (#1968). Simple, the default, shows plain words only.
+        self._expert = bool(expert)
         #: The human-confirmed-merge gate (§5.1). Injected in tests; a ``Yes/No`` modal
         #: by default. Returning ``False`` aborts the re-key with nothing written.
         self.confirm_merge: Callable[[RekeyPreview], bool] = (
@@ -261,11 +412,16 @@ class ConditionValidationDialog:
         self._condition_tags: dict[str, tuple[str, ...]] = {}
 
         self._dialog = QtWidgets.QDialog(parent)
-        self._dialog.setWindowTitle("Validate conditions")
+        self._dialog.setWindowTitle("Conditions")
         layout = QtWidgets.QVBoxLayout(self._dialog)
 
         self._header = QtWidgets.QLabel("")
         layout.addWidget(self._header)
+        #: The plain words and their technical terms, shown at the Expert level (#1968).
+        self._details = QtWidgets.QLabel("")
+        self._details.setWordWrap(True)
+        self._details.setAccessibleName("Technical terms of the Conditions window")
+        layout.addWidget(self._details)
 
         self._table = QtWidgets.QTableWidget(0, len(self._COLUMNS))
         self._table.setHorizontalHeaderLabels(list(self._COLUMNS))
@@ -280,7 +436,7 @@ class ConditionValidationDialog:
 
         self._tags = TagPanel(
             title="Tags of the selected condition:",
-            nothing_text="Not available: select a condition with a condition row first.",
+            nothing_text="Not available: name the selected condition first.",
         )
         self._tags.connect_add(lambda tag: self._on_tag(tag, add=True))
         self._tags.connect_remove(lambda tag: self._on_tag(tag, add=False))
@@ -293,24 +449,72 @@ class ConditionValidationDialog:
 
         buttons = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.StandardButton.Close)
         self._materialize_button = buttons.addButton(
-            "Confirm provisional (materialize)", QtWidgets.QDialogButtonBox.ButtonRole.ActionRole
+            NAME_FROM_FILES_TEXT, QtWidgets.QDialogButtonBox.ButtonRole.ActionRole
+        )
+        self._materialize_button.setToolTip(
+            "Name each condition that is not named yet from the names of its movie files."
         )
         self._materialize_button.clicked.connect(self._on_materialize)
         self._correct_button = buttons.addButton(
-            "Correct…", QtWidgets.QDialogButtonBox.ButtonRole.ActionRole
+            NAME_THIS_TEXT, QtWidgets.QDialogButtonBox.ButtonRole.ActionRole
+        )
+        self._correct_button.setToolTip(
+            "Type or pick the details of the selected condition. Every molecule of the "
+            "condition takes the new name."
         )
         self._correct_button.clicked.connect(self._prompt_correction)
         buttons.rejected.connect(self._dialog.reject)
+        # No button is the default: Enter in the tag field pressed the naming button
+        # before, and Enter elsewhere could close the dialog (#1963).
+        for button in buttons.buttons():
+            button.setAutoDefault(False)
         layout.addWidget(buttons)
 
+        self._apply_detail_level()
         self.refresh()
 
     # --- accessors (test seams) -------------------------------------------- #
 
     @property
     def dialog(self) -> QtWidgets.QDialog:
-        """The wrapped "Validate conditions" ``QDialog`` holding the header, table and buttons."""
+        """The wrapped "Conditions" ``QDialog`` holding the header, table and buttons."""
         return self._dialog
+
+    @property
+    def header(self) -> QtWidgets.QLabel:
+        """The line that counts the conditions by status."""
+        return self._header
+
+    @property
+    def details(self) -> QtWidgets.QLabel:
+        """The table of technical terms, visible at the Expert level only (#1968)."""
+        return self._details
+
+    @property
+    def name_from_files_button(self) -> QtWidgets.QPushButton:
+        """**Use the names from the file names**: writes the provisional rows (#1968)."""
+        return self._materialize_button
+
+    @property
+    def name_this_button(self) -> QtWidgets.QPushButton:
+        """**Name this condition…**: opens the editor for the selected condition (#1968)."""
+        return self._correct_button
+
+    @property
+    def expert(self) -> bool:
+        """Whether the dialog shows the technical terms (the Expert detail level)."""
+        return self._expert
+
+    def set_expert(self, expert: bool) -> None:
+        """Show (Expert) or hide (Simple) the technical terms, and redraw the table."""
+        self._expert = bool(expert)
+        self._apply_detail_level()
+        self.refresh()
+
+    def _apply_detail_level(self) -> None:
+        # The text is empty at Simple, not only hidden, so nothing technical is read out.
+        self._details.setText(_technical_terms_text() if self._expert else "")
+        self._details.setVisible(self._expert)
 
     @property
     def table(self) -> QtWidgets.QTableWidget:
@@ -416,6 +620,7 @@ class ConditionValidationDialog:
 
         self._row_ids = sorted(members)
         self._table.setRowCount(len(self._row_ids))
+        unnamed = 0
         for row, cid in enumerate(self._row_ids):
             if cid in report.dangling:
                 status = _STATUS_DANGLING
@@ -424,10 +629,18 @@ class ConditionValidationDialog:
             else:
                 status = _STATUS_OK
             key = keys.get(cid)
-            label = _key_summary(key) if key is not None else f"{cid} (no condition row)"
+            if key is not None:
+                label = _key_summary(key)
+            else:
+                unnamed += 1
+                label = f"Unnamed condition {unnamed}"
+            status_text = _STATUS_TEXT[status]
+            if self._expert:
+                label = f"{label} · {cid}"
+                status_text = f"{status_text} ({status})"
             self._table.setItem(row, 0, QtWidgets.QTableWidgetItem(label))
             self._table.setItem(row, 1, QtWidgets.QTableWidgetItem(str(len(members[cid]))))
-            self._table.setItem(row, 2, QtWidgets.QTableWidgetItem(status))
+            self._table.setItem(row, 2, QtWidgets.QTableWidgetItem(status_text))
             tags = ", ".join(self._condition_tags.get(cid, ()))
             self._table.setItem(row, 3, QtWidgets.QTableWidgetItem(tags))
         self._table.resizeColumnsToContents()
@@ -438,8 +651,8 @@ class ConditionValidationDialog:
         )
         self._show_selected_tags()
         self._header.setText(
-            f"{len(self._row_ids)} referenced condition(s) · "
-            f"{len(report.dangling)} dangling · {len(report.inconsistent)} inconsistent"
+            f"{len(self._row_ids)} condition(s) · {len(report.dangling)} not named yet · "
+            f"{len(report.inconsistent)} need(s) checking"
         )
 
     def add_tag(self, condition_id: str, tag: str) -> bool:
@@ -506,11 +719,16 @@ class ConditionValidationDialog:
         from_id = self.selected_condition_id()
         if from_id is None:
             QtWidgets.QMessageBox.information(
-                self._dialog, "Correct condition", "Select a condition row first."
+                self._dialog, "Name this condition", "Select a condition in the table first."
             )
             return None
-        current = self._project.read_condition_keys().get(from_id)
-        editor = ConditionKeyEditor(current, parent=self._dialog)
+        keys = self._project.read_condition_keys()
+        editor = ConditionKeyEditor(
+            keys.get(from_id),
+            completions=_completion_values(keys.values()),
+            expert=self._expert,
+            parent=self._dialog,
+        )
         to_key = editor.exec()
         if to_key is None:
             return None
@@ -532,13 +750,18 @@ class ConditionValidationDialog:
         """Default merge gate: a modal ``Yes/No`` warning naming the collateral count."""
         from pyqtgraph.Qt import QtWidgets
 
+        technical = (
+            f"\n\nTechnical: a merging re-key into {preview.to_condition_id}."
+            if self._expert
+            else ""
+        )
         answer = QtWidgets.QMessageBox.warning(
             self._dialog,
-            "Confirm condition merge",
-            f"Re-keying {preview.n_molecules} molecule(s) into condition "
-            f"{preview.to_condition_id} would MERGE them with "
-            f"{len(preview.destination_molecule_keys)} molecule(s) already there. "
-            "This collapses two conditions into one. Proceed?",
+            "Join two conditions?",
+            f"These details are the details of another condition, which has "
+            f"{len(preview.destination_molecule_keys)} molecule(s). Saving them joins the "
+            f"{preview.n_molecules} molecule(s) of this condition to it, and the two "
+            f"conditions become one. Join them?{technical}",
             QtWidgets.QMessageBox.StandardButton.Yes | QtWidgets.QMessageBox.StandardButton.No,
             QtWidgets.QMessageBox.StandardButton.No,
         )

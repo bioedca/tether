@@ -5,8 +5,9 @@
 **Edit → Undo** (``Ctrl+Z``) takes back the last curation action of this session and
 **Edit → Redo** (``Ctrl+Shift+Z``, also ``Ctrl+Y`` on Windows) does it again. The actions
 are accept, reject, un-reject, category assign and clear, the analysis-window start and
-end, the window reset, the photobleach edit and the threshold reject of several molecules
-(#643), which one undo takes back whole.
+end, the window reset, the photobleach edit, the threshold reject of several molecules
+(#643) and the photobleach mark of a whole movie (#1959); one undo takes back each of the last
+two whole.
 
 Each [`UndoEntry`][] holds the molecule an action changed and its stored state before and
 after the action. An undo writes the *before* state back and a redo the *after* state,
@@ -29,6 +30,7 @@ __all__ = [
     "CURATION",
     "CURATION_BULK",
     "WINDOW",
+    "WINDOW_BULK",
     "UndoEntry",
     "UndoStack",
     "WindowState",
@@ -46,8 +48,12 @@ WINDOW = "window"
 #: state is each molecule's ``(molecule_key, CurationSnapshot)``, in the order written. One
 #: undo writes every molecule back.
 CURATION_BULK = "curation-bulk"
+#: One action that changed the analysis windows of several molecules, the photobleach mark of a
+#: movie (#1959): the state is each molecule's ``(molecule_key, WindowState)``, in the order
+#: written. One undo writes every window back.
+WINDOW_BULK = "window-bulk"
 
-EntryKind = Literal["curation", "category", "window", "curation-bulk"]
+EntryKind = Literal["curation", "category", "window", "curation-bulk", "window-bulk"]
 
 
 @dataclass(frozen=True)
@@ -80,10 +86,10 @@ class UndoEntry:
     Attributes
     ----------
     kind
-        [`CURATION`][], [`CATEGORY`][], [`WINDOW`][] or [`CURATION_BULK`][]: which field
-        the action wrote.
+        [`CURATION`][], [`CATEGORY`][], [`WINDOW`][], [`CURATION_BULK`][] or
+        [`WINDOW_BULK`][]: which field the action wrote.
     molecule_key
-        The molecule the action changed; for [`CURATION_BULK`][], the first of them.
+        The molecule the action changed; for a bulk kind, the first of them.
     row
         The ``/molecules`` row the action was made on. An undo selects its list row
         again; the list can show the rows in the ranker's order (#639).
@@ -93,7 +99,8 @@ class UndoEntry:
     before, after
         The stored state before and after the action, in the form ``kind`` names.
     keys
-        Every molecule a [`CURATION_BULK`][] action changed; empty for the other kinds.
+        Every molecule a [`CURATION_BULK`][] or [`WINDOW_BULK`][] action changed; empty for
+        the other kinds.
     """
 
     kind: EntryKind
@@ -176,8 +183,9 @@ class UndoStack:
         The molecule's stored state no longer follows from its entries (a write failed
         part way, a state could not be read, or an edit the lists do not hold changed
         it), so replaying one would take back a change unseen. Entries of other
-        molecules stay: an action writes the rows of one molecule only, except a
-        [`CURATION_BULK`][] action, which leaves when any molecule it changed leaves.
+        molecules stay: an action writes the rows of one molecule only, except a bulk action
+        ([`CURATION_BULK`][], [`WINDOW_BULK`][]), which leaves when any molecule it changed
+        leaves.
         """
         undo = [e for e in self._undo if molecule_key not in e.molecule_keys]
         redo = [e for e in self._redo if molecule_key not in e.molecule_keys]

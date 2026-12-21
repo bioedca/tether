@@ -320,3 +320,79 @@ def test_closing_abandons_a_running_command(qtbot, monkeypatch, tmp_path) -> Non
     release.set()
     qtbot.wait(200)
     assert messages == ["Making channel map s.npz…"]
+
+
+def test_a_bead_video_in_separate_pages_makes_a_map_that_add_movies_refuses(
+    qtbot, tmp_path
+) -> None:
+    """The difference the guide states (#1940): a map reads a few frames, a movie is mapped."""
+    from tether.gui.calibration import ChannelMapActions
+    from tether.gui.import_page import _read_movies
+
+    beads = tmp_path / "paged_beads.tif"
+    with tifffile.TiffWriter(beads) as writer:  # each frame its own page, as MetaMorph writes
+        for _ in range(3):
+            frame = np.ascontiguousarray(_frame(_BEADS), dtype="uint16")
+            writer.write(frame, photometric="minisblack", metadata=None, description="frame")
+    (refusal,) = _read_movies([beads])[1]
+    assert refusal.storage
+    actions = ChannelMapActions(status=lambda _m: None, open_project=lambda _p: None)
+    try:
+        assert actions.make_map(beads, tmp_path / "paged.npz")
+        _finished(qtbot, actions)
+        assert actions.last_result is not None and actions.map_path == tmp_path / "paged.npz"
+    finally:
+        actions.close()
+
+
+def test_the_map_dialog_starts_in_the_projects_folder_not_the_beads(
+    tmp_path, qapp, qtbot, monkeypatch
+) -> None:
+    """Make channel map… saves in the open project's folder, else the last map folder (#1945)."""
+    import sys
+
+    from pyqtgraph.Qt import QtWidgets
+
+    from tether.gui.shell import TetherShell
+
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from _analysis_store import build_store_with_channels  # noqa: PLC0415
+
+    lab, raw, maps = tmp_path / "lab", tmp_path / "raw", tmp_path / "maps"
+    for folder in (lab, raw, maps):
+        folder.mkdir()
+    rng = np.random.default_rng(1945)
+    project, _keys = build_store_with_channels(
+        lab, rng.uniform(400, 800, (2, 8)), rng.uniform(200, 600, (2, 8)), name="run.tether"
+    )
+    beads = str(raw / "beads.tif")
+    monkeypatch.setattr(
+        QtWidgets.QFileDialog, "getOpenFileName", staticmethod(lambda *_a: (beads, ""))
+    )
+    asked: list[str] = []
+    answer = {"path": ""}
+
+    def save(_parent, _title, start, _filter):
+        asked.append(start)
+        return answer["path"], ""
+
+    monkeypatch.setattr(QtWidgets.QFileDialog, "getSaveFileName", staticmethod(save))
+    shell = TetherShell(preferences_file=tmp_path / "cfg" / "preferences.json")
+    qtbot.addWidget(shell.window)
+    made: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        shell.channel_map, "make_map", lambda source, output, **_k: made.append((source, output))
+    )
+    try:
+        assert shell.load_project(project.path) is not None
+        shell.channel_map.make_map_dialog()
+        assert asked == [str(lab / "beads.npz")]
+        shell.close_project()
+        answer["path"] = str(maps / "setup.npz")
+        shell.channel_map.make_map_dialog()
+        assert made == [(beads, str(maps / "setup.npz"))]
+        shell.channel_map.make_map_dialog()  # no project: where the last map was chosen
+        assert asked[-1] == str(maps / "beads.npz")
+        assert all(not start.startswith(str(raw)) for start in asked)
+    finally:
+        shell.close()

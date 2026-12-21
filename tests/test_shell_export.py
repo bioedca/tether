@@ -876,3 +876,32 @@ def test_an_export_is_refused_while_another_process_publishes_to_its_destination
         "molecules.csv",
         "molecules.csv.provenance.json",
     ]
+
+
+def test_the_save_dialogs_start_in_the_projects_folder(shell, tmp_path, monkeypatch):
+    """With a project open, Browse… and Save as recipe… start in its folder (#1945)."""
+    from pyqtgraph.Qt import QtWidgets
+
+    from tether.services.exports import ExportKind
+
+    asked: list[str] = []
+    monkeypatch.setattr(
+        QtWidgets.QFileDialog,
+        "getSaveFileName",
+        staticmethod(lambda _parent, _title, start, _filter: asked.append(start) or ("", "")),
+    )
+    project = _project(tmp_path)
+    assert shell.load_project(project) is not None
+    dialog = shell.show_export_dialog(ExportKind.TABLE)
+    browse = next(
+        b for b in dialog.dialog.findChildren(QtWidgets.QPushButton) if b.text() == "Browse…"
+    )
+    browse.click()
+    dialog.destination.setText("")
+    browse.click()  # an emptied destination still starts in the project's folder
+    dialog.dialog.reject()
+    assert asked == [str(tmp_path / "movie.csv"), str(tmp_path)]
+    recipe = next(a for a in shell.file_menu.actions() if a.text() == "Save as &recipe…")
+    recipe.trigger()
+    assert asked[-1] == str(tmp_path)
+    assert _latest(shell) == "Save as recipe cancelled"

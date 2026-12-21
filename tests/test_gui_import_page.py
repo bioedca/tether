@@ -8,7 +8,9 @@ description with each origin, a pair check, the frame view of a layout after fra
 ``pytest-qt`` tests then drive the page: add (by the method and by a drop), pair, layout and
 swap with the frame view before apply, the frame steps, a recipe, the use in the extraction
 page, the link again of a moved source and a frame time from you that stays not verified until
-confirmed, and the page as the Import dock of the shell's Prepare section. No test reads a pixel.
+confirmed, and the page as the Import dock of the shell's Prepare section. The last tests are the
+dock's usability (#1944): the outputs in view, a frame time typed before a project exists and
+carried into the extraction, the file names of the frame times, and the frame view's controls.
 """
 
 from __future__ import annotations
@@ -56,6 +58,19 @@ def _project_with_moved_movie(tmp_path):
         row["sha256"] = digest.encode()
         table[0] = row
     return project, movie
+
+
+def _write_paged_movie(path, frames: int = _FRAMES):
+    """A movie whose frames are separate pages with a directory between each, uncompressed.
+
+    That is how the MetaMorph files of the public Papylio example data set keep their frames
+    (#1940): every value is there, but not as one block the reader can map in place.
+    """
+    data = np.random.default_rng(1940).integers(0, 1000, size=(frames, _H, _W), dtype="uint16")
+    with tifffile.TiffWriter(path) as writer:
+        for frame in data:
+            writer.write(frame, photometric="minisblack", metadata=None, description="frame")
+    return path
 
 
 # --- the Qt-free steps ------------------------------------------------------------------
@@ -267,9 +282,10 @@ def page(qtbot):
 
     used: list = []
     lines: list[str] = []
-    built = ImportPage(status=lines.append, use_movie=lambda p, t: used.append((p, t)))
+    built = ImportPage(status=lines.append, use_movie=lambda p, t, f: used.append((p, t, f)))
     qtbot.addWidget(built.widget)
     built.used = used  # type: ignore[attr-defined]
+    built.lines = lines  # type: ignore[attr-defined]
     yield built
     built.close()
 
@@ -388,8 +404,8 @@ def test_use_in_extraction_gives_the_movie_and_its_layout(page, qtbot, tmp_path)
     assert not page.use_in_extraction()  # not applied yet
     page.set_layout(mi.LayoutChoice(kind="top-bottom", donor="bottom"))
     assert page.apply() and page.use_in_extraction()
-    ((path, texts),) = page.used
-    assert path == tmp_path / "a.tif"
+    ((path, texts, frame_time),) = page.used
+    assert path == tmp_path / "a.tif" and frame_time is None
     assert texts["channel_layout"] == "top-bottom" and texts["channel_layout_donor"] == "bottom"
     page.set_layout(mi.LayoutChoice(kind="top-bottom", donor="bottom"), "rotate 90")
     assert page.apply() and not page.use_in_extraction()
@@ -626,3 +642,423 @@ def test_an_add_that_adds_nothing_keeps_the_draft(page, qtbot, tmp_path) -> None
     assert "Added 0" not in page.message and "junk.tif" in page.message
     assert page.view.frame.shape == (_W, _H)  # the draft, not the saved layout
     assert page.entries[0].applied is False
+
+
+@needs_qt
+def test_a_movie_the_reader_cannot_map_is_refused_in_plain_words_with_what_to_do(
+    page, qtbot, tmp_path
+) -> None:
+    from tether.gui.import_page import IMPORT_GUIDE
+
+    paged = [_write_paged_movie(tmp_path / f"ssHJ1_{i}.tif") for i in (1, 2)]
+    _add(page, qtbot, *paged, _write_movie(tmp_path / "good.tif"))
+    assert [e.name for e in page.entries] == ["good.tif"]
+    lines = page.message.splitlines()
+    # What: one line for each file, whole, in plain words.
+    assert lines[:4] == [
+        "Added 1 movie(s).",
+        "2 file(s) not added:",
+        "• ssHJ1_1.tif: Tether cannot read how this file stores its frames.",
+        "• ssHJ1_2.tif: Tether cannot read how this file stores its frames.",
+    ]
+    # Why, then what to do: the remedy that exists, and the guide that shows it.
+    assert lines[4].startswith("Why: ") and "uncompressed TIFF" in lines[4]
+    assert lines[5].startswith("What to do: ") and "File > Save As > Tiff" in lines[5]
+    assert not page.guide_link.isHidden()
+    assert IMPORT_GUIDE.removeprefix("docs/").removesuffix(".md") in page.guide_link.text()
+    assert "memory-mappable" not in page.message
+    # The technical cause is under Details, and the status bar gets one short line.
+    assert page.message_details.count("is not memory-mappable") == 2
+    assert page.lines[-1] == "Added 1 movie(s). Not added: 2 file(s), listed on the Import panel."
+    # A saved copy whose frames are one block is added.
+    with tifffile.TiffFile(paged[0]) as tif:
+        tifffile.imwrite(tmp_path / "copy.tif", tif.asarray(), photometric="minisblack")
+    _add(page, qtbot, tmp_path / "copy.tif")
+    assert page.message == "Added 1 movie(s)."
+    assert page.guide_link.isHidden() and page.message_details == ""
+
+
+@needs_qt
+def test_a_file_no_reader_opens_gives_its_reason_and_no_storage_remedy(page, qtbot, tmp_path):
+    junk = tmp_path / "junk.tif"
+    junk.write_bytes(b"not a movie")
+    _add(page, qtbot, junk)
+    first, second = page.message.splitlines()
+    assert first == "1 file(s) not added:" and second.startswith("• junk.tif: ")
+    assert "What to do" not in page.message and page.guide_link.isHidden()
+    assert page.lines[-1] == "Not added: 1 file(s), listed on the Import panel."
+
+
+@needs_qt
+def test_the_storage_remedy_names_only_the_files_it_fixes(page, qtbot, tmp_path) -> None:
+    junk = tmp_path / "junk.tif"
+    junk.write_bytes(b"not a movie")
+    _add(page, qtbot, junk, _write_paged_movie(tmp_path / "paged.tif"))
+    lines = page.message.splitlines()
+    assert lines[0] == "2 file(s) not added:" and lines[1].startswith("• junk.tif: ")
+    why, todo = lines[3:]
+    assert why.endswith("The frames of paged.tif are compressed, or kept in separate pieces.")
+    assert todo.startswith("What to do: open paged.tif in Fiji and save a copy with ")
+    assert "junk.tif" not in why + todo
+    assert not page.guide_link.isHidden()
+
+
+# --- Apply on several movies, and the last layout as the start of a new one (#1942) ---------
+
+
+def _rectangles() -> mi.LayoutChoice:
+    return mi.LayoutChoice(
+        kind="rectangles", donor=None, donor_rect=(1, 1, _H, _W // 2), acceptor_rect=(1, 33, _H, _W)
+    )
+
+
+@needs_qt
+def test_apply_sets_the_layout_of_each_selected_movie_and_names_the_count(
+    page, qtbot, tmp_path
+) -> None:
+    _add(page, qtbot, *(_write_movie(tmp_path / f"{n}.tif", seed=i) for i, n in enumerate("abc")))
+    page.movie_list.selectAll()
+    page.set_layout(mi.LayoutChoice(kind="top-bottom", donor="bottom"), "flip h")
+    assert page.apply()
+    for entry in page.entries:
+        assert entry.applied
+        assert (entry.layout, entry.frame_steps) == (
+            mi.LayoutChoice(kind="top-bottom", donor="bottom"),
+            "flip h",
+        )
+    assert page.message == "Applied to 3 of 3 selected movies."
+    assert page.lines[-1] == "Applied to 3 of 3 selected movies."
+    assert page.movie_list.item(0).text() == "a.tif"  # no longer marked not applied
+
+
+@needs_qt
+def test_a_movie_that_refuses_the_layout_is_named_and_the_others_are_applied(
+    page, qtbot, tmp_path
+) -> None:
+    small = tmp_path / "small.tif"
+    tifffile.imwrite(small, np.zeros((_FRAMES, _H // 2, _W // 2), dtype="uint16"))
+    _add(page, qtbot, _write_movie(tmp_path / "a.tif"), small, _write_movie(tmp_path / "b.tif"))
+    page.movie_list.selectAll()
+    page.set_layout(_rectangles())
+    assert page.apply()
+    assert [e.applied for e in page.entries] == [True, False, True]
+    assert page.entries[1].layout == mi.LayoutChoice()  # kept what it had
+    first, refused = page.message.splitlines()
+    assert first == "Applied to 2 of 3 selected movies."
+    assert refused.startswith("Not applied to small.tif: channel layout")
+    assert page.lines[-1].endswith("Not applied: 1, listed on the Import panel.")
+    page.movie_list.clearSelection()
+    page.movie_list.item(1).setSelected(True)
+    assert not page.apply()  # the one that does not fit, alone, keeps the draft to correct
+    assert page.message.startswith("Not applied: channel layout")
+    assert page.draft() == (_rectangles(), "")
+
+
+@needs_qt
+def test_a_movie_with_no_layout_starts_from_the_last_applied_and_one_with_its_own(
+    page, qtbot, tmp_path
+) -> None:
+    _add(page, qtbot, *(_write_movie(tmp_path / f"{n}.tif", seed=i) for i, n in enumerate("abc")))
+    top_bottom = mi.LayoutChoice(kind="top-bottom", donor="bottom")
+    page.movie_list.setCurrentRow(0)
+    page.set_layout(top_bottom)
+    assert page.apply()
+    page.movie_list.setCurrentRow(1)
+    assert page.draft() == (top_bottom, "")  # not reset to side-by-side and left
+    assert not page.entries[1].applied
+    assert page._view_note.text().startswith("Preview, not applied yet.")
+    right = mi.LayoutChoice(kind="side-by-side", donor="right")
+    page.set_layout(right, "flip h")
+    assert page.apply()
+    page.movie_list.setCurrentRow(0)
+    assert page.draft() == (top_bottom, "")  # its own layout
+    assert page._view_note.text().startswith("Applied.")
+    page.movie_list.setCurrentRow(2)
+    assert page.draft() == (right, "flip h")  # the last one applied
+    assert page.entries[2].applied is False
+
+
+@needs_qt
+def test_a_pair_shown_does_not_give_its_hidden_layout_to_a_selected_single_movie(
+    page, qtbot, tmp_path
+) -> None:
+    _add(
+        page,
+        qtbot,
+        _write_movie(tmp_path / "d.tif"),
+        _write_movie(tmp_path / "a.tif", seed=1),
+        _write_movie(tmp_path / "single.tif", seed=2),
+    )
+    page.movie_list.clearSelection()
+    page.movie_list.item(0).setSelected(True)
+    page.movie_list.item(1).setSelected(True)
+    assert page.pair_selected()
+    page.movie_list.setCurrentRow(1)
+    right = mi.LayoutChoice(kind="side-by-side", donor="right")
+    page.set_layout(right)
+    assert page.apply() and page.entries[1].layout == right
+    page.movie_list.setCurrentRow(0)  # the pair: the layout boxes are hidden
+    page.movie_list.item(1).setSelected(True)
+    page.set_layout(mi.LayoutChoice(), "flip h")
+    assert page.apply()
+    assert page.entries[0].frame_steps == "flip h"
+    assert (page.entries[1].layout, page.entries[1].frame_steps) == (right, "")
+    assert "Not applied to single.tif: the movie pair shown hides the layout boxes" in page.message
+
+
+# --- the dock's usability (#1944) ---------------------------------------------------------
+
+
+def _spots_movie(path):
+    """Twelve frames of three donor and three acceptor spots: a movie extraction finds."""
+    rows, cols = np.mgrid[0:64, 0:96]
+    frame = np.full((64, 96), 80.0)
+    for x, y in [(12, 12), (24, 40), (16, 52), (61, 12), (73, 40), (65, 52)]:
+        frame += 400.0 * np.exp(-((rows - y) ** 2 + (cols - x) ** 2) / (2.0 * 1.5**2))
+    data = np.ascontiguousarray(np.broadcast_to(frame, (12, 64, 96)), dtype="uint16")
+    tifffile.imwrite(path, data, photometric="minisblack")
+    return path
+
+
+def _type_frame_time(page, text: str) -> None:
+    table = page.details_table
+    (row,) = [r for r in range(table.rowCount()) if table.item(r, 0).text() == "Frame time (s)"]
+    table.item(row, 1).setText(text)
+
+
+@needs_qt
+def test_both_outputs_stay_in_view_at_a_dock_height_of_700_px(qtbot) -> None:
+    from pyqtgraph.Qt import QtWidgets
+
+    from tether.gui.import_page import ImportPage
+
+    page = ImportPage(status=lambda _t: None, use_movie=lambda *_a: None)
+    qtbot.addWidget(page.widget)
+    page.widget.resize(480, 700)
+    page.widget.show()
+    qtbot.waitExposed(page.widget)
+    buttons = {b.text(): b for b in page.widget.findChildren(QtWidgets.QPushButton)}
+    for name in ("Save &recipe…", "Use in &extraction"):
+        button = buttons[name]
+        top_left = button.mapTo(page.widget, button.rect().topLeft())
+        assert button.isVisible() and not button.visibleRegion().isEmpty(), name
+        assert top_left.y() >= 0 and top_left.y() + button.height() <= 700, name
+    page.close()
+
+
+@needs_qt
+def test_a_typed_frame_time_reads_from_you_and_goes_with_the_movie(page, qtbot, tmp_path) -> None:
+    _add(page, qtbot, _write_movie(tmp_path / "a.tif"))
+    headers = [page.details_table.horizontalHeaderItem(c).text() for c in range(3)]
+    assert headers == ["Setting", "Value", "Origin"]
+    details = {setting: (value, origin) for setting, value, origin in page.details}
+    assert details["Frame time (s)"] == ("", "unknown")
+    _type_frame_time(page, "fast")  # not a number: refused, still unknown
+    assert "not a number of seconds" in page.message
+    assert {s: (v, o) for s, v, o in page.details}["Frame time (s)"] == ("", "unknown")
+    _type_frame_time(page, "0.05")
+    details = {setting: (value, origin) for setting, value, origin in page.details}
+    assert details["Frame time (s)"] == ("0.05", "from you")
+    assert details["Shape"][1] == "from the file"  # a value from the file cannot be typed
+    page.set_layout(mi.LayoutChoice())
+    assert page.apply() and page.use_in_extraction()
+    ((path, _texts, frame_time),) = page.used
+    assert (path, frame_time) == (tmp_path / "a.tif", 0.05)
+    assert "with the frame time 0.05 s" in page.message
+
+
+@needs_qt
+def test_a_frame_time_typed_before_a_project_reaches_the_new_project(
+    section_shell, qtbot, tmp_path
+) -> None:
+    shell = section_shell("prepare", project=False)
+    page, extraction = shell.import_page, shell.extraction
+    movie = _spots_movie(tmp_path / "spots.tif")
+    _add(page, qtbot, movie)
+    _type_frame_time(page, "0.05")
+    page.set_layout(mi.LayoutChoice())
+    assert page.apply() and page.use_in_extraction()
+    assert extraction.given_frame_time() == 0.05
+    qtbot.waitUntil(lambda: "spots.tif:" in extraction.summary_label.text(), timeout=10_000)
+    assert "frame time 0.05 s, from you" in extraction.summary_label.text()
+    # The New project group shows the frame time with its origin (#1951).
+    assert extraction.frame_time_field.text() == "0.05"
+    assert extraction.frame_time_origin.text().startswith("From you, typed in the Import dock")
+    output = tmp_path / "spots.tether"
+    extraction.set_condition("WT")
+    assert extraction.extract(output)
+    qtbot.waitUntil(lambda: not extraction.busy, timeout=60_000)
+    assert extraction.last_result.summary.n_molecules == 3
+    assert "Condition WT; frame time 0.05 s, from you, not verified" in (
+        extraction.result_label.text()
+    )
+    (time,) = mi.read_frame_times(output)
+    assert (time.seconds, time.origin, time.verified) == (0.05, "user", False)
+    with h5py.File(output, "r") as f:
+        assert len(f["movies/table"]) == 1  # the movie went in once
+
+
+@needs_qt
+def test_the_frame_times_name_each_movie_by_its_file_and_the_id_is_for_experts(
+    page, tmp_path
+) -> None:
+    project, _movie = _project_with_moved_movie(tmp_path)
+    page.set_project(project.path, None)
+    (time,) = page.frame_times
+    item = page.time_table.item(0, 0)
+    assert item.text() == "moved.tif" != time.movie_id
+    assert item.toolTip() == ""
+    page.set_detail_level("expert")
+    assert page.time_table.item(0, 0).toolTip() == f"Movie id: {time.movie_id}"
+    page.set_project(project.path, None)  # a refresh keeps the level
+    assert page.time_table.item(0, 0).toolTip() == f"Movie id: {time.movie_id}"
+    page.set_detail_level("simple")
+    assert page.time_table.item(0, 0).toolTip() == ""
+
+
+@needs_qt
+def test_the_frame_view_fits_sets_its_contrast_and_shows_any_frame(page, qtbot, tmp_path) -> None:
+    movie = _write_movie(tmp_path / "a.tif")
+    data = tifffile.imread(movie)
+    _add(page, qtbot, movie)
+    (x0, x1), (y0, y1) = page.plot.getViewBox().viewRange()
+    assert x0 <= 0 and x1 >= _W and y0 <= 0 and y1 >= _H  # fitted on load
+    low, high = np.percentile(data[0].astype(float), (0.5, 99.5))
+    assert page.levels == pytest.approx((low, high))
+    page.plot.getViewBox().scaleBy((0.2, 0.2))  # zoom in, then fit again
+    page.fit_view()
+    (x0, x1), _y = page.plot.getViewBox().viewRange()
+    assert x0 <= 0 and x1 >= _W
+    black, white = page._level_fields  # the contrast control sets the levels
+    black.setValue(0.0)
+    white.setValue(50.0)
+    assert page.levels == (0.0, 50.0)
+    assert (black.value(), white.value()) == (0.0, 50.0)
+    white.setValue(-5.0)  # white below black: refused, the levels stay
+    assert page.levels == (0.0, 50.0) and white.value() == 50.0
+    assert "must be above black" in page.message
+    assert tuple(page._image.levels) == (0.0, 50.0)
+    page.set_frame(3)
+    assert page.frame_slider.value() == 3
+    assert np.array_equal(page.view.frame, data[3])
+    assert page.levels == (0.0, 50.0)  # a new frame keeps the contrast the user set
+    page.auto_contrast()
+    low, high = np.percentile(data[3].astype(float), (0.5, 99.5))
+    assert page.levels == pytest.approx((low, high))
+
+
+@needs_qt
+def test_the_contrast_fields_keep_the_levels_of_a_floating_point_movie(
+    page, qtbot, tmp_path
+) -> None:
+    movie = tmp_path / "float.tif"
+    data = np.random.default_rng(3).uniform(0.0, 0.01, size=(_FRAMES, _H, _W)).astype("float32")
+    tifffile.imwrite(movie, data, photometric="minisblack")
+    _add(page, qtbot, movie)
+    black, white = page._level_fields
+    low, high = page.levels
+    assert 0.0 < low < high < 0.01
+    # Each field holds its level to a thousandth of the range of values, not to 0.0.
+    assert (black.value(), white.value()) == pytest.approx((low, high), abs=(high - low) * 1e-3)
+    black.setValue(0.002)
+    white.setValue(0.008)
+    assert page.levels == pytest.approx((0.002, 0.008))
+
+
+@needs_qt
+def test_a_movie_added_again_loses_the_frame_time_typed_for_the_old_file(
+    page, qtbot, tmp_path
+) -> None:
+    movie = _write_movie(tmp_path / "a.tif")
+    _add(page, qtbot, movie)
+    _type_frame_time(page, "0.05")
+    _write_movie(movie, seed=2)  # another movie under the same name
+    _add(page, qtbot, movie)
+    assert {s: (v, o) for s, v, o in page.details}["Frame time (s)"] == ("", "unknown")
+    page.set_layout(mi.LayoutChoice())
+    assert page.apply() and page.use_in_extraction()
+    assert page.used[-1][2] is None
+
+
+@needs_qt
+def test_a_frame_that_cannot_be_read_leaves_the_frame_on_show(
+    page, qtbot, tmp_path, monkeypatch
+) -> None:
+    from tether.gui import import_page as ip
+
+    movie = _write_movie(tmp_path / "a.tif")
+    data = tifffile.imread(movie)
+    _add(page, qtbot, movie)
+    page.set_frame(2)
+    assert np.array_equal(page.view.frame, data[2])
+
+    def refuse(_path, _index):
+        raise OSError("the disk went away")
+
+    monkeypatch.setattr(ip, "_read_frame", refuse)
+    page.set_frame(4)
+    assert "Frame 5 not shown: the disk went away" in page.message
+    assert page.frame_slider.value() == 2
+    page.set_layout(mi.LayoutChoice(kind="top-bottom", donor="top"))  # a redraw
+    assert np.array_equal(page.view.frame, data[2])
+
+
+@needs_qt
+def test_auto_contrast_gives_the_fields_the_decimals_of_the_frame_on_show(
+    page, qtbot, tmp_path
+) -> None:
+    movie = tmp_path / "float.tif"
+    data = np.zeros((_FRAMES, _H, _W), dtype="float32")
+    rng = np.random.default_rng(4)
+    data[0] = rng.uniform(0.0, 1000.0, size=(_H, _W))
+    data[3] = rng.uniform(0.0, 0.01, size=(_H, _W))
+    tifffile.imwrite(movie, data, photometric="minisblack")
+    _add(page, qtbot, movie)
+    page.set_frame(3)
+    page.auto_contrast()
+    black, white = page._level_fields
+    low, high = page.levels
+    assert 0.0 < low < high < 0.01
+    assert (black.value(), white.value()) == pytest.approx((low, high), abs=(high - low) * 1e-3)
+
+
+# --- the two halves of the frame on show (#1952) ----------------------------------------
+
+
+def _halves_movie(path, left: int = 300, right: int = 100):
+    """Known halves: ``left`` on the left half and ``right`` on the right, 60 more on frame 4."""
+    data = np.empty((_FRAMES, _H, _W), dtype="uint16")
+    data[:, :, : _W // 2] = left
+    data[:, :, _W // 2 :] = right
+    data[3, :, : _W // 2] += 60
+    tifffile.imwrite(path, data, photometric="minisblack")
+    return path
+
+
+@needs_qt
+def test_the_layout_shows_the_mean_of_each_half_as_set_and_no_verdict(page, qtbot, tmp_path):
+    from tether.gui.import_page import HALVES_NOTE, halves_text
+
+    _add(page, qtbot, _halves_movie(tmp_path / "a.tif"))
+    assert page.halves == (300.0, 100.0)  # the donor is the left half by default
+    assert page.halves_label.text() == halves_text((300.0, 100.0))
+    assert page.halves_label.text().endswith(HALVES_NOTE)
+    assert "300" in page.halves_label.text() and "100" in page.halves_label.text()
+    assert page._layout_form.isRowVisible(page.halves_label)
+    page.set_frame(3)  # another frame on show
+    assert page.halves == (360.0, 100.0)
+    assert page.swap_roles()  # the halves as set, not by position
+    assert page.halves == (100.0, 360.0)
+    page.set_layout(mi.LayoutChoice(kind="top-bottom", donor="top"))
+    assert page.halves == (230.0, 230.0)
+    assert page.entries[0].applied is False  # a description changes no layout
+
+
+@needs_qt
+def test_a_movie_pair_has_no_halves_row(page, qtbot, tmp_path) -> None:
+    _add(page, qtbot, _halves_movie(tmp_path / "d.tif"), _halves_movie(tmp_path / "a.tif"))
+    page.movie_list.selectAll()
+    assert page.pair_selected()
+    assert page.entries[0].is_pair
+    assert page.halves is None and page.halves_label.text() == ""
+    assert not page._layout_form.isRowVisible(page.halves_label)

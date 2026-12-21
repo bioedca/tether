@@ -119,8 +119,8 @@ On some systems, Tether cannot show the movie panel, for example where OpenGL is
 available. Then the status-bar line above ends with `; movie panel unavailable:` and the
 reason. Then skip the movie part of step 5.
 
-The warning stays in the status bar. It hides the lines that the next steps tell you to look
-for. If you see it, click **Dismiss** at the right end of the status bar. Then go on to step 5.
+The next line in the status bar replaces the warning. **Dismiss** stays at the right end of the
+status bar until you click it. If you see it, click **Dismiss**. Then go on to step 5.
 
 ## 5. Look at each trace
 
@@ -173,24 +173,27 @@ panel.
 1. Go back to `mol-0`.
 2. Press **Backspace** to reject it.
 
-The status bar confirms it with the 64-character ID of the molecule. Tether then shows the next
-molecule by itself. So the same line also names `mol-1`, which is now selected:
+The status bar confirms it with the name the list shows. Tether then shows the next molecule by
+itself. So the same line also names `mol-1`, which is now selected:
 
 ```text
-Rejected b4d11875527ee175c9c0e414d154db7a81a9bca669d3573f66cb1184a511a09d; Molecule mol-1 (2/3)
+Rejected mol-0; Molecule mol-1 (2/3)
 ```
 
 Press **Space** to accept `mol-1`. Tether moves on to `mol-2`:
 
 ```text
-Accepted 463104a0a9ee0dca67d4eb2981655e11d79ac500d70fbb3cdc5c388de7a77392; Molecule mol-2 (3/3)
+Accepted mol-1; Molecule mol-2 (3/3)
 ```
 
 Press **Space** again to accept `mol-2`. It is the last molecule, so it stays selected:
 
 ```text
-Accepted 7336bcd251ba30a5eed2781067a1c4c3025f7d854f1ecf7c109b0859eadf4057; end of the list reached
+Accepted mol-2; end of the list reached
 ```
+
+**View → Messages** also keeps the 64-character ID of each molecule, in a line such as
+`Molecule mol-0 has the key …`. Quote that ID if you ask for help about one molecule.
 
 Each decision is saved into `tutorial.tether` as you make it. There is no separate save step.
 To see every key that Tether uses, choose **Curation → Keyboard shortcuts…** at any time.
@@ -206,15 +209,16 @@ you how.
    project…**. The **Idealize project** dialog opens.
 2. Keep its choices: the method **consensus VB-HMM (vbconhmm)**, the state count
    **Automatic**, and the molecules **Accepted molecules (2)**.
-3. Click **Idealize**. The status bar shows that the fit has started:
+3. Click **Run**. The status bar shows that the fit has started:
 
 ```text
 Idealizing project (consensus VB-HMM)…
 ```
 
 The first fit after Tether starts takes longer than later ones, while the fitting engine warms
-up. The application window stays usable meanwhile, and **Cancel** next to the busy indicator
-stops the fit with the project unchanged. When the fit is done, the status bar reads:
+up. The dialog shows the stage of the fit and the time since it started. The application window
+stays usable meanwhile, and **Cancel** in the dialog stops the fit with the project unchanged.
+When the fit is done, the dialog shows a summary of the fit, and the status bar reads:
 
 ```text
 Idealized the project with consensus VB-HMM: 2 states, 2 molecules fitted (model vbconhmm)

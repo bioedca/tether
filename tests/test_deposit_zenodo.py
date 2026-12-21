@@ -11,6 +11,7 @@ line, error text and result.
 from __future__ import annotations
 
 import ast
+import copy
 import email.message
 import hashlib
 import io
@@ -234,6 +235,10 @@ def test_a_new_draft_takes_the_package_and_is_published(tmp_path: Path, token: s
     assert published.record_url == "https://sandbox.zenodo.org/records/1021"
     assert published.version == "1"
     assert published.manifest_sha256 == draft.manifest_sha256
+    # The citation data that the record published, which the project stores (#958).
+    assert published.title == "A test package"
+    assert published.creators == ("Tester, A.",)
+    assert published.publication_date == "2026-12-12"
     assert [u for _, u in replay.sent if u.endswith("/actions/publish")] == [
         "https://sandbox.zenodo.org/api/deposit/depositions/1021/actions/publish"
     ]
@@ -480,6 +485,39 @@ def test_a_draft_with_no_manifest_is_bound_to_the_package(tmp_path: Path, token:
     assert not replay.exchanges
 
 
+def test_a_read_of_a_draft_sends_no_manifest(tmp_path: Path, token: str) -> None:
+    """``read_draft`` refuses a draft with no manifest.json and sends nothing (#958)."""
+    package = _package(tmp_path)
+    client, replay, _ = _client("unbound-draft", package)
+    with pytest.raises(DepositError, match="another package"):
+        client.read_draft(_DEPOSIT, package)
+    assert _puts(replay) == []
+    assert [m for m, _ in replay.sent] == ["GET", "GET"]
+
+
+def test_a_read_of_a_deposit_gives_its_state_metadata_and_files(tmp_path: Path, token: str) -> None:
+    """``read_deposit`` reads a published record, or a draft, and changes nothing (#958)."""
+    package = _package(tmp_path)
+    client, replay, _ = _client("cli-status-published", package)
+    found = client.read_deposit(_DEPOSIT)
+    assert found.published and found.state == "done" and found.site == "sandbox"
+    assert found.metadata["title"] == "A test package"
+    assert [f.key for f in found.files] == ["manifest.json", *sorted(_FILES), "README.txt"]
+    report = found.to_dict()
+    assert report["published"] is True and len(report["files"]) == len(_ORDER)
+    assert [m for m, _ in replay.sent] == ["GET", "GET"]
+    # check_publication compares the files of the published record with the package.
+    held = client.check_publication(_DEPOSIT, package)
+    assert held.whole and held.complete == _ORDER
+    assert client.read_publication(_DEPOSIT).doi == "10.5072/zenodo.1021"
+    assert [m for m, _ in replay.sent] == ["GET"] * 4 and not replay.exchanges
+    client, replay, _ = _client("cli-status-draft", package)
+    draft = client.read_deposit(_DEPOSIT)
+    assert not draft.published and draft.state == "inprogress"
+    assert [f.key for f in draft.files] == ["manifest.json"]
+    assert not replay.exchanges
+
+
 def test_a_draft_whose_manifest_is_not_sent_is_named(tmp_path: Path, token: str) -> None:
     package = _package(tmp_path)
     client, replay, _ = _client("draft-without-manifest", package)
@@ -577,6 +615,96 @@ def test_a_lost_upload_answer_keeps_the_whole_copy(tmp_path: Path, token: str) -
     assert _puts(replay).count("maps/fedcbafedcba/pair.tmap") == 1
     assert not any(m == "DELETE" for m, _ in replay.sent)
     assert not replay.exchanges
+
+
+def test_an_upload_sends_no_byte_before_each_file_is_checked(tmp_path: Path, token: str) -> None:
+    """A file that changed after the package was written stops the upload before any PUT."""
+    package = _package(tmp_path)
+    last = package / "projects/0123456789ab/demo.tether"
+    data = bytearray(last.read_bytes())
+    data[0] ^= 1  # the same size, another SHA-256
+    last.write_bytes(bytes(data))
+    client, replay, _ = _client("put-answer-lost-file-complete", package)
+    with pytest.raises(DepositError, match="demo.tether is not the file that the manifest gives"):
+        client.upload(_draft(package), package)
+    assert _puts(replay) == []
+    assert [m for m, _ in replay.sent] == ["GET", "GET"]
+
+
+def test_a_readme_that_is_not_the_manifest_text_is_refused(tmp_path: Path, token: str) -> None:
+    """The README is checked as each entry is: against the text of the manifest (#958)."""
+    package = _package(tmp_path)
+    readme = package / "README.txt"
+    readme.write_text(readme.read_text(encoding="utf-8").upper(), encoding="utf-8", newline="\n")
+    client, replay, _ = _client("publish-request-lost", package)
+    with pytest.raises(DepositError, match="README.txt is not the file that the manifest gives"):
+        client.publish(_DEPOSIT, package)
+    _never_publishes_or_deletes_a_draft(replay)
+    readme.write_text("A longer text than the manifest gives.\n", encoding="utf-8")
+    with pytest.raises(DepositError, match="README.txt has .* bytes; the manifest gives"):
+        zenodo._package_files(package)
+
+
+@pytest.mark.parametrize("name", ["maps/fedcbafedcba/pair.tmap", "README.txt"])
+def test_a_link_in_the_package_is_refused(tmp_path: Path, name: str) -> None:
+    """A link is not a file of the package: its bytes could come from anywhere (#958)."""
+    package = _package(tmp_path)
+    target = package / name
+    outside = tmp_path / "outside"
+    outside.write_bytes(target.read_bytes())
+    target.unlink()
+    try:
+        target.symlink_to(outside)
+    except OSError:
+        pytest.skip("this machine cannot make a symbolic link")
+    with pytest.raises(DepositError, match=f"{name} is a link, not a file of the package"):
+        zenodo._package_files(package)
+
+
+def test_publish_refuses_a_manifest_that_was_not_checked(tmp_path: Path, token: str) -> None:
+    """The digest that the caller checked binds the publication: no request without it."""
+    package = _package(tmp_path)
+    client, replay, _ = _client("publish-request-lost", package)
+    with pytest.raises(DepositError, match="is not the one that was checked"):
+        client.publish(_DEPOSIT, package, manifest_sha256="0" * 64)
+    assert replay.sent == []
+
+
+@pytest.mark.parametrize("changed", ["metadata", "files"])
+def test_publish_refuses_a_draft_that_changed_during_the_check(
+    tmp_path: Path, token: str, changed: str
+) -> None:
+    """A draft read again just before the request must be the draft that was checked."""
+    package = _package(tmp_path)
+    client, replay, _ = _client("publish-request-lost", package)
+    deposition, files = replay.exchanges[3]["response"], replay.exchanges[4]["response"]
+    if changed == "metadata":
+        meta = copy.deepcopy(replay.resources["draft_meta"])
+        meta["metadata"]["title"] = "Another title"
+        deposition["json"] = meta
+    else:
+        files["json"] = files["json"][:-1]  # the README is no longer in the draft
+    with pytest.raises(DepositError, match="changed while Tether checked it"):
+        client.publish(_DEPOSIT, package, manifest_sha256=_draft(package).manifest_sha256)
+    _never_publishes_or_deletes_a_draft(replay)
+
+
+def test_a_confirm_that_raises_sends_no_publish_request(tmp_path: Path, token: str) -> None:
+    """``confirm`` runs after the last read of the draft: an exception from it stops the
+    publication, and only the publish request would have come after it."""
+    package = _package(tmp_path)
+    client, replay, _ = _client("publish-request-lost", package)
+    asked: list[int] = []
+
+    def lock_lost() -> None:
+        asked.append(len(replay.sent))
+        raise RuntimeError("another writer took the lock")
+
+    with pytest.raises(RuntimeError, match="another writer"):
+        client.publish(_DEPOSIT, package, confirm=lock_lost)
+    assert asked == [5]  # the draft, its files, the check, then the draft read again
+    assert [r["request"]["method"] for r in replay.exchanges][:1] == ["POST"]
+    _never_publishes_or_deletes_a_draft(replay)
 
 
 def test_an_answer_that_is_not_json_is_named_by_its_code(tmp_path: Path, token: str) -> None:

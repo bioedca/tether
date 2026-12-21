@@ -18,7 +18,9 @@ marker are ignored -- only real ``pytest.mark.sidecar`` references count.
 from __future__ import annotations
 
 import ast
+import copy
 import fnmatch
+import functools
 import json
 import math
 import os
@@ -45,6 +47,22 @@ from _sidecar_gate import SIDECAR_ENV
 SIDECAR_FILE_GLOB = "test_*sidecar*.py"
 TESTS_DIR = Path(__file__).parent
 SIDECAR_WORKFLOW = Path(__file__).resolve().parents[1] / ".github" / "workflows" / "sidecar.yml"
+
+
+@functools.cache
+def _parsed_yaml(text: str) -> object:
+    return yaml.safe_load(text)
+
+
+def _safe_load(text: str) -> object:
+    """``yaml.safe_load(text)``, parsed once per text for the session (#1906).
+
+    The tests here read the same workflow files again and again, and the pure-Python YAML parser
+    was a large part of this module's time. The cache key is the text itself, so a test reads its
+    file as it does on ``main`` and gets the document that text gives. Each call returns its own
+    deep copy, so a test that changes what it was given changes nothing another test reads.
+    """
+    return copy.deepcopy(_parsed_yaml(text))
 
 
 def _uses_sidecar_marker(source: str) -> bool:
@@ -103,8 +121,10 @@ def test_contract_glob_matches_workflow_glob():
 
     Binds this guard to the real CI command so the two cannot drift: the parity
     step must invoke ``pytest -m sidecar`` against ``tests/<SIDECAR_FILE_GLOB>``
-    and nothing else. (Comment mentions of other ``tests/*.py`` paths elsewhere
-    in the workflow are ignored -- only the ``pytest`` command line is checked.)
+    last, and before it only sidecar modules the glob already collects, which set
+    the order the workers take tests in (#1909). (Comment mentions of other
+    ``tests/*.py`` paths elsewhere in the workflow are ignored -- only the
+    ``pytest`` command line is checked.)
     """
     workflow = SIDECAR_WORKFLOW.read_text(encoding="utf-8")
     pytest_lines = [
@@ -114,10 +134,14 @@ def test_contract_glob_matches_workflow_glob():
     ]
     assert pytest_lines, "sidecar.yml must run `pytest -m sidecar`"
     globs = re.findall(r"tests/(\S+\.py)", " ".join(pytest_lines))
-    assert globs == [SIDECAR_FILE_GLOB], (
+    assert globs[-1:] == [SIDECAR_FILE_GLOB], (
         f"sidecar.yml's `pytest -m sidecar` must collect exactly "
         f"'tests/{SIDECAR_FILE_GLOB}'; found: {globs}"
     )
+    first = globs[:-1]
+    assert all(
+        fnmatch.fnmatch(name, SIDECAR_FILE_GLOB) and (TESTS_DIR / name).is_file() for name in first
+    ), f"a module named before the glob must be a sidecar module the glob collects: {first}"
 
 
 def test_sidecar_workflow_uses_no_explicit_exit():
@@ -169,13 +193,21 @@ def _mark_aliases(tree: ast.AST) -> tuple[set[str], set[str]]:
     are all real ways to apply a marker, and a detector that knew only ``pytest.mark.<x>`` let
     ``@mark.sidecar`` escape both the contract and the job (#750, finding DCS-F3).
     """
+    return _mark_aliases_among(list(ast.walk(tree)))
+
+
+def _mark_aliases_among(nodes: list[ast.AST]) -> tuple[set[str], set[str]]:
+    """:func:`_mark_aliases` over the nodes of one ``ast.walk``, in its order.
+
+    A caller that needs the nodes anyway walks the tree once instead of three times (#1906).
+    """
     modules, marks = {"pytest"}, set()
-    for node in ast.walk(tree):
+    for node in nodes:
         if isinstance(node, ast.Import):
             modules |= {a.asname for a in node.names if a.name == "pytest" and a.asname}
         elif isinstance(node, ast.ImportFrom) and node.module == "pytest" and not node.level:
             marks |= {a.asname or a.name for a in node.names if a.name == "mark"}
-    for node in ast.walk(tree):
+    for node in nodes:
         if isinstance(node, ast.Assign) and _is_mark_namespace(node.value, modules, set()):
             marks |= {target.id for target in node.targets if isinstance(target, ast.Name)}
     return modules, marks
@@ -203,6 +235,27 @@ def _applies_marker(node: ast.AST, marker: str, modules: set[str], marks: set[st
     )
 
 
+@functools.cache
+def _applied_markers(source: str) -> frozenset[str]:
+    """Every ``<marker>`` that *source* applies as ``pytest.mark.<marker>`` in code.
+
+    One parse and one walk of *source* for the session (#1906). The contract tests scan every
+    collectable test module for the ``sidecar``, ``deep``, ``bioformats``, ``workstation`` and
+    ``reference_download`` markers, each test on its own; parsing the same 8 MB and more of test
+    source again for each test and each marker was most of this module's time. The cache key is the
+    source text itself, so a test reads each file as it does on ``main`` and gets the answer that
+    text gives: an edited file is a new key, never a stale hit. The set holds exactly the
+    attribute names :func:`_applies_marker` matches, so ``marker in`` it is the same verdict.
+    """
+    nodes = list(ast.walk(ast.parse(source)))
+    modules, marks = _mark_aliases_among(nodes)
+    return frozenset(
+        sub.attr
+        for sub in nodes
+        if isinstance(sub, ast.Attribute) and _is_mark_namespace(sub.value, modules, marks)
+    )
+
+
 def _uses_marker(source: str, marker: str) -> bool:
     """True if *source* applies ``pytest.mark.<marker>`` in code (not in a string/comment).
 
@@ -210,9 +263,7 @@ def _uses_marker(source: str, marker: str) -> bool:
     attribute chain as real syntax (a ``pytestmark`` assignment or a decorator), so docstring or
     comment mentions are ignored -- under any import spelling :func:`_mark_aliases` resolves.
     """
-    tree = ast.parse(source)
-    modules, marks = _mark_aliases(tree)
-    return _applies_marker(tree, marker, modules, marks)
+    return marker in _applied_markers(source)
 
 
 def test_deep_marker_detector_matches_the_sidecar_detector() -> None:
@@ -363,7 +414,7 @@ def _pytest_command_lines(script: str) -> list[str]:
 
 
 def _parsed_job(path: Path, job_id: str) -> dict:
-    job = (yaml.safe_load(path.read_text(encoding="utf-8")).get("jobs") or {}).get(job_id)
+    job = (_safe_load(path.read_text(encoding="utf-8")).get("jobs") or {}).get(job_id)
     assert isinstance(job, dict), f"{path.name} must keep a `{job_id}` job"
     return job
 
@@ -410,7 +461,7 @@ def _markers_other_jobs_select() -> set[str]:
     registered = _registered_markers()
     selected: set[str] = set()
     for path in sorted(WORKFLOWS_DIR.glob("*.yml")):
-        jobs = yaml.safe_load(path.read_text(encoding="utf-8")).get("jobs") or {}
+        jobs = _safe_load(path.read_text(encoding="utf-8")).get("jobs") or {}
         for job_id, job in jobs.items():
             if (path, job_id) == (CI_WORKFLOW, "test") or not _is_live(job):
                 continue
@@ -446,32 +497,105 @@ def test_a_pinned_command_may_add_only_a_junit_report() -> None:
         assert not _runs_exactly(command + tail, command), tail
 
 
-def test_the_sidecar_parity_step_runs_the_whole_live_suite() -> None:
-    """The required ``sidecar / parity`` step is live, unnarrowed and cannot pass with no fit.
+#: The worker options of the ``sidecar / parity`` step (#1909, ADR-0170): three pytest-xdist
+#: workers, the ``load`` distribution two tests at a time, and no restart of a crashed worker,
+#: after the JUnit report. They change how the live tests are scheduled and nothing about which
+#: tests run.
+_SIDECAR_WORKERS = "-n 3 --dist load --maxschedchunk 1 --max-worker-restart 0"
+#: The modules named before the glob, so the workers take their tests first: they hold the three
+#: longest tests, which then start together (#1909). The glob collects them anyway, and pytest
+#: collects a module named twice only once, so the set of tests is the glob's.
+_SIDECAR_FIRST = ("test_ebfret_sessions_sidecar.py", "test_parity_sidecar.py")
+#: Each numeric library's thread count, fixed at one in each worker and the fits it starts, so a
+#: fit computes the same way whichever worker runs it and three workers never oversubscribe the
+#: runner's cores (#1909).
+_SIDECAR_THREADS = (
+    "OMP_NUM_THREADS",
+    "OPENBLAS_NUM_THREADS",
+    "MKL_NUM_THREADS",
+    "NUMBA_NUM_THREADS",
+)
 
-    DCS-F1. Its script is exactly two commands: export the interpreter, then
-    ``pytest -m sidecar tests/<glob> -q`` with no other option (a JUnit report aside) and nothing
-    after it, so the step's exit status is pytest's. The step sets ``TETHER_REQUIRE_SIDECAR=1``,
-    under which a missing interpreter fails the live tests instead of skipping them
-    (``tests/_sidecar_gate.py``; the next test proves that half).
-    """
-    step = _the_pytest_step(SIDECAR_WORKFLOW, "parity")
+
+def _assert_the_sidecar_parity_step(path: Path) -> None:
+    """The pin of the ``sidecar / parity`` step, read from the workflow at *path*."""
+    step = _the_pytest_step(path, "parity")
     assert step.get("if") == SIDECAR_STEP_GATE, (
         f"the parity step must run whenever the relevance gate says so: if: {step.get('if')!r}"
     )
-    assert (step.get("env") or {}).get(SIDECAR_REQUIRE_ENV) == "1", (
+    env = step.get("env") or {}
+    assert env.get(SIDECAR_REQUIRE_ENV) == "1", (
         f"the parity step must set {SIDECAR_REQUIRE_ENV}=1, or a lost interpreter skips every "
         "live test and the required check passes with zero fits"
     )
+    assert {name: env.get(name) for name in _SIDECAR_THREADS} == dict.fromkeys(
+        _SIDECAR_THREADS, "1"
+    ), f"the parity step must fix each numeric library at one thread: {env}"
     lines = _command_lines(step["run"])
     assert len(lines) == 2 and lines[0].startswith(f"export {SIDECAR_ENV}="), (
         f"the parity script must export {SIDECAR_ENV} and then run pytest, and nothing else: "
         f"{lines}"
     )
-    assert _runs_exactly(lines[1], f"pytest -m sidecar tests/{SIDECAR_FILE_GLOB} -q"), (
-        "the parity step must run the whole sidecar tier, unnarrowed and with its exit status "
-        f"intact: {lines[1]!r}"
+    first = "".join(f"tests/{name} " for name in _SIDECAR_FIRST)
+    command = f"pytest -m sidecar {first}tests/{SIDECAR_FILE_GLOB} -q"
+    workers = re.escape(f" {_SIDECAR_WORKERS}")
+    assert re.fullmatch(re.escape(command) + _JUNIT_REPORT + workers, lines[1]), (
+        "the parity step must run the whole sidecar tier, unnarrowed, in its workers and with its "
+        f"exit status intact: {lines[1]!r}"
     )
+
+
+def test_the_sidecar_parity_step_runs_the_whole_live_suite() -> None:
+    """The required ``sidecar / parity`` step is live, unnarrowed and cannot pass with no fit.
+
+    DCS-F1. Its script is exactly two commands: export the interpreter, then
+    ``pytest -m sidecar tests/<glob> -q`` with no other option (a JUnit report, and the worker
+    options and the two modules named first of #1909, aside) and nothing after it, so the step's
+    exit status is pytest's. The step sets ``TETHER_REQUIRE_SIDECAR=1``, under which a missing
+    interpreter fails the live tests instead of skipping them (``tests/_sidecar_gate.py``; the
+    next test proves that half), and fixes each numeric library at one thread.
+    """
+    _assert_the_sidecar_parity_step(SIDECAR_WORKFLOW)
+
+
+_SIDECAR_LINE = 'tests/test_*sidecar*.py -q --junitxml="$RUNNER_TEMP/pytest-junit.xml"'
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        # Workers that only collect, narrow or swallow the status.
+        (_SIDECAR_WORKERS, _SIDECAR_WORKERS + " --collect-only"),
+        (_SIDECAR_WORKERS, _SIDECAR_WORKERS + " -k not_ebfret"),
+        (_SIDECAR_WORKERS, _SIDECAR_WORKERS + " || true"),
+        (_SIDECAR_LINE + " -n", _SIDECAR_LINE + " -x -n"),
+        # The worker options themselves.
+        ("-n 3 --dist", "-n auto --dist"),
+        ("-n 3 --dist", "-n 0 --dist"),
+        ("--dist load ", "--dist loadfile "),
+        ("--max-worker-restart 0", "--max-worker-restart 2"),
+        ("--maxschedchunk 1 ", ""),
+        # The glob dropped, which would run only the two modules named first.
+        (" tests/test_*sidecar*.py -q", " -q"),
+        (" " + _SIDECAR_WORKERS, ""),
+        # A thread count left to the runner, or another count.
+        ('OMP_NUM_THREADS: "1"', 'OMP_NUM_THREADS: "4"'),
+        ('          NUMBA_NUM_THREADS: "1"\n', ""),
+    ],
+)
+def test_the_sidecar_pin_fails_on_a_changed_command(tmp_path: Path, old: str, new: str) -> None:
+    """The pin fails on each edit of the parity step that could change what runs (#1909).
+
+    Each case edits the real ``sidecar.yml`` once and checks the copy: collecting or narrowing
+    under workers, swallowing the status, other worker options, and a thread count not fixed at
+    one all fail.
+    """
+    text = SIDECAR_WORKFLOW.read_text(encoding="utf-8")
+    assert text.count(old) == 1, old
+    edited = tmp_path / "sidecar.yml"
+    edited.write_text(text.replace(old, new), encoding="utf-8")
+    with pytest.raises(AssertionError):
+        _assert_the_sidecar_parity_step(edited)
 
 
 def test_the_deep_smoke_step_runs_the_whole_deep_suite() -> None:
@@ -523,30 +647,53 @@ def test_the_sidecar_tests_fail_rather_than_skip_where_the_job_requires_them() -
     assert output.count(message) >= counts["failed"], output
 
 
-def test_the_required_matrix_runs_every_test_but_the_tier_markers() -> None:
-    """The one command that gates every merge, pinned (DCS-F2).
+#: The worker options of the required matrix (#1904, ADR-0170): a stated number of pytest-xdist
+#: workers, the ``load`` distribution, and no restart of a crashed worker, so a worker that dies
+#: fails the leg. They change how the tests are scheduled and nothing about which tests run. They
+#: reach the non-Linux command through the step's ``TEST_WORKER_OPTIONS``, set on Windows alone:
+#: Linux has none until #2037 is fixed, and macOS none until #2007 is fixed.
+_MATRIX_WORKERS = r"-n [1-9][0-9]* --dist load --max-worker-restart 0"
+_WORKERS_ON_WINDOWS = r"\$\{\{ runner\.os == 'Windows' && '(" + _MATRIX_WORKERS + r")' \|\| '' \}\}"
+#: The deselection of the modules that run on the Linux leg only (#1905, ADR-0172): one step,
+#: off on Linux, writes the options from ``tests/os_scope.toml`` and nothing else does, so the
+#: macOS and Windows legs can deselect no module that the list does not hold.
+_OS_SCOPE_STEP = {
+    "name": "Read the modules that run on the Linux leg only",
+    "id": "os_scope",
+    "if": "runner.os != 'Linux'",
+    "run": 'python scripts/os_scope.py --github-output "$GITHUB_OUTPUT"',
+}
+_OS_SCOPE_OPTIONS = "${{ steps.os_scope.outputs.options }}"
 
-    On each platform the ``test`` job runs ``pytest -v -m "not A and not B ..."`` over the whole
-    tree -- no path argument, no option but a JUnit report, nothing after it -- and the
-    markers it excludes are
-    exactly the tiers another workflow selects with ``-m``. So a new exclusion (``and not gui``)
-    or a typo (``not largge``, which excludes nothing) fails here, and so does a tier that the
-    matrix stops excluding.
-    """
-    job = _parsed_job(CI_WORKFLOW, "test")
+
+def _assert_the_required_matrix(path: Path) -> None:
+    """The pin of the required matrix's command, read from the workflow at *path*."""
+    job = _parsed_job(path, "test")
     assert (job.get("strategy") or {}).get("matrix", {}).get("os") == REQUIRED_MATRIX_OS, job
-    step = _the_pytest_step(CI_WORKFLOW, "test")
+    step = _the_pytest_step(path, "test")
     lines = _command_lines(step["run"])
-    # The Linux leg alone runs the same command under `coverage run -m` (#724, ADR-0072).
+    # The Linux leg alone runs the same command under `coverage run -m` (#724, ADR-0072), in one
+    # process until #2037 is fixed; the other legs end it with the worker options, which only the
+    # Windows leg sets until #2007 is fixed (ADR-0170).
     linux = r'xvfb-run -a coverage run -m pytest -v -m "([^"]+)"(' + _JUNIT_REPORT + ")"
     match = re.fullmatch(linux, lines[1]) if len(lines) > 1 else None
     assert match, f"the matrix step must keep its Linux/other two-line form: {lines}"
     expression, report = match.groups()
+    options = str((step.get("env") or {}).get("TEST_WORKER_OPTIONS"))
+    assert re.fullmatch(_WORKERS_ON_WINDOWS, options), (
+        f"TEST_WORKER_OPTIONS must give the worker options to the Windows leg alone: {options!r}"
+    )
+    scope = str((step.get("env") or {}).get("TEST_OS_SCOPE_OPTIONS"))
+    assert scope == _OS_SCOPE_OPTIONS, f"TEST_OS_SCOPE_OPTIONS must come from the list: {scope!r}"
+    steps = _job_steps(path.read_text(encoding="utf-8"), "test")
+    scoped = [s for s in steps if s.get("id") == "os_scope" or "os_scope.py" in str(s.get("run"))]
+    assert scoped == [_OS_SCOPE_STEP], f"the os_scope step must be {_OS_SCOPE_STEP}: {scoped}"
+    assert steps.index(scoped[0]) < steps.index(step), "the os_scope step must run before pytest"
     assert lines == [
         'if [ "${RUNNER_OS}" = "Linux" ]; then',
         f'xvfb-run -a coverage run -m pytest -v -m "{expression}"{report}',
         "else",
-        f'pytest -v -m "{expression}"{report}',
+        f'pytest -v -m "{expression}"{report} $TEST_WORKER_OPTIONS $TEST_OS_SCOPE_OPTIONS',
         "fi",
     ], f"the matrix script must be exactly the two pytest commands and nothing else: {lines}"
     terms = expression.split(" and ")
@@ -563,6 +710,78 @@ def test_the_required_matrix_runs_every_test_but_the_tier_markers() -> None:
         f"the matrix must exclude exactly the tiers another job runs; excluded and run nowhere: "
         f"{sorted(excluded - homes)}; run elsewhere but not excluded: {sorted(homes - excluded)}"
     )
+
+
+def test_the_required_matrix_runs_every_test_but_the_tier_markers() -> None:
+    """The one command that gates every merge, pinned (DCS-F2).
+
+    On each platform the ``test`` job runs ``pytest -v -m "not A and not B ..."`` over the whole
+    tree -- no path argument, no option but a JUnit report and, on Windows, the worker options,
+    and on macOS and Windows the deselection of ``tests/os_scope.toml``, nothing after them --
+    and the markers it excludes are
+    exactly the tiers another workflow selects with ``-m``. So a new exclusion (``and not gui``)
+    or a typo (``not largge``, which excludes nothing) fails here, and so does a tier that the
+    matrix stops excluding.
+    """
+    _assert_the_required_matrix(CI_WORKFLOW)
+
+
+_WORKERS_IN_CI = " $TEST_WORKER_OPTIONS"
+_OPTIONS_IN_CI = "'-n 3 --dist load --max-worker-restart 0'"
+_REPORT_IN_CI = ' --junitxml="$RUNNER_TEMP/pytest-junit.xml"'
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "count"),
+    [
+        # A worker run that only collects: every test "passes" and none runs.
+        (_WORKERS_IN_CI, _WORKERS_IN_CI + " --collect-only", -1),
+        (_REPORT_IN_CI, _REPORT_IN_CI + " --collect-only", 1),
+        (_OPTIONS_IN_CI, "'--collect-only -n 3 --dist load --max-worker-restart 0'", 1),
+        (_WORKERS_IN_CI, _WORKERS_IN_CI + " -k not_slow", -1),
+        (_WORKERS_IN_CI, _WORKERS_IN_CI + " || true", -1),
+        # The worker options themselves.
+        ("'-n 3 ", "'-n 0 ", -1),
+        ("'-n 3 ", "'-n auto ", -1),
+        ("--dist load", "--dist loadfile", -1),
+        ("--max-worker-restart 0", "--max-worker-restart 2", -1),
+        (_WORKERS_IN_CI, "", 1),
+        (_OPTIONS_IN_CI, _OPTIONS_IN_CI + " -k not_slow", 1),
+        # The Linux leg in workers before #2037 is fixed.
+        (_REPORT_IN_CI, _REPORT_IN_CI + _WORKERS_IN_CI, 1),
+        (_REPORT_IN_CI, _REPORT_IN_CI + " -n 3 --dist load --max-worker-restart 0", 1),
+        # The macOS leg in workers before #2007 is fixed.
+        ("runner.os == 'Windows' && '-n", "runner.os != 'Linux' && '-n", 1),
+        ("runner.os == 'Windows' && '-n", "runner.os == 'macOS' && '-n", 1),
+        ("&& " + _OPTIONS_IN_CI + " || ''", "&& " + _OPTIONS_IN_CI + " || " + _OPTIONS_IN_CI, 1),
+        # A module deselected that tests/os_scope.toml does not list, or the list on Linux.
+        ("$TEST_OS_SCOPE_OPTIONS", "--deselect tests/test_cli.py::", 1),
+        ("$TEST_OS_SCOPE_OPTIONS", "$TEST_OS_SCOPE_OPTIONS --deselect tests/test_cli.py::", 1),
+        (_OS_SCOPE_OPTIONS, "'--deselect tests/test_cli.py::'", 1),
+        ('--github-output "$GITHUB_OUTPUT"', '--github-output "$GITHUB_OUTPUT" --list x.toml', 1),
+        ("if: runner.os != 'Linux'\n        run: python scripts/os_", "run: python scripts/os_", 1),
+        ("$TEST_WORKER_OPTIONS $TEST_OS_SCOPE_OPTIONS", "$TEST_WORKER_OPTIONS", 1),
+        # The marker expression: a tier dropped, a test excluded, a typo.
+        (" and not reference_download", "", -1),
+        ('-m "not large and', '-m "not gui and not large and', -1),
+        ("not sidecar", "not sidcar", -1),
+    ],
+)
+def test_the_matrix_pin_fails_on_a_changed_command(
+    tmp_path: Path, old: str, new: str, count: int
+) -> None:
+    """The pin fails on each edit of the matrix command that could change what runs (#1904).
+
+    Each case edits the real ``ci.yml`` (*count* -1: every match; 1: the first match) and
+    checks the copy: collecting under workers, narrowing, swallowing the status, other worker
+    options, and a changed marker expression all fail.
+    """
+    text = CI_WORKFLOW.read_text(encoding="utf-8")
+    assert old in text, old
+    edited = tmp_path / "ci.yml"
+    edited.write_text(text.replace(old, new, count), encoding="utf-8")
+    with pytest.raises(AssertionError):
+        _assert_the_required_matrix(edited)
 
 
 def test_marker_typos_fail_collection() -> None:
@@ -864,7 +1083,7 @@ def test_the_path_filter_translation_follows_github() -> None:
 
 
 def _workflow_triggers(path: Path) -> dict:
-    document = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    document = _safe_load(path.read_text(encoding="utf-8")) or {}
     triggers = document.get("on", document.get(True))  # YAML 1.1 reads a bare `on:` as True
     return triggers if isinstance(triggers, dict) else {}
 
@@ -1411,7 +1630,7 @@ def _job_steps(text: str, job_id: str) -> list[dict]:
     some future unrelated job, attests nothing about the published Release, and a guard that
     accepted one would go green while the publish path had none.
     """
-    workflow = yaml.safe_load(text)
+    workflow = _safe_load(text)
     job = (workflow.get("jobs") or {}).get(job_id)
     assert job is not None, f"the workflow must keep a `{job_id}` job"
     return [step for step in (job.get("steps") or []) if isinstance(step, dict)]
@@ -1831,7 +2050,7 @@ def _steps(text: str) -> list[dict]:
     ``test_issue_forms``, ``test_docs_prd_pointers``, ``test_citation_metadata``,
     the surviving agent suites all import it -- so this costs no dependency.
     """
-    workflow = yaml.safe_load(text)
+    workflow = _safe_load(text)
     return [
         step
         for job in (workflow.get("jobs") or {}).values()
@@ -1961,7 +2180,7 @@ DOCS_GUARD_SCRIPT = "scripts/check_docs_site.py"
 
 
 def _docs_liveness_jobs() -> dict[str, dict]:
-    workflow = yaml.safe_load(DOCS_LIVENESS_WORKFLOW.read_text(encoding="utf-8"))
+    workflow = _safe_load(DOCS_LIVENESS_WORKFLOW.read_text(encoding="utf-8"))
     return {k: v for k, v in (workflow.get("jobs") or {}).items() if isinstance(v, dict)}
 
 
@@ -1998,7 +2217,7 @@ def test_docs_liveness_is_scheduled_daily_and_non_required_by_construction() -> 
     )
 
     def crons(path: Path) -> list[str]:
-        on = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        on = _safe_load(path.read_text(encoding="utf-8")) or {}
         on = on.get("on", on.get(True)) or {}  # YAML 1.1 reads a bare `on:` key as True
         schedule = on.get("schedule") if isinstance(on, dict) else None
         return [str(e["cron"]) for e in (schedule or []) if isinstance(e, dict) and "cron" in e]
@@ -2243,7 +2462,7 @@ def test_release_prerelease_verdict_comes_from_the_parsed_tag() -> None:
     assert re.search(r"\*-\*", text) is None, (
         "the `*-*` hyphen-search glob must not appear anywhere in release.yml (issue #380)"
     )
-    outputs = (yaml.safe_load(text)["jobs"]["verify"].get("outputs")) or {}
+    outputs = (_safe_load(text)["jobs"]["verify"].get("outputs")) or {}
     assert "steps.resolve.outputs.prerelease" in str(outputs.get("prerelease", "")), (
         "the `verify` job must export `prerelease: ${{ steps.resolve.outputs.prerelease }}`"
     )
@@ -3060,7 +3279,7 @@ def _postmerge_declared_contexts() -> set[str]:
     keeps such lines as literal content and pipes them to the script), so a commented-out
     context is absent from BOTH sides of this pin, never just one.
     """
-    workflow = yaml.safe_load(RELEASE_WORKFLOW.read_text(encoding="utf-8"))
+    workflow = _safe_load(RELEASE_WORKFLOW.read_text(encoding="utf-8"))
     declared = (workflow.get("env") or {}).get("REQUIRED_CONTEXTS")
     assert isinstance(declared, str), (
         "release.yml must declare the frozen main-baseline context list as a workflow-level "
@@ -3127,7 +3346,7 @@ def test_postmerge_contexts_bind_to_jobs_that_report_on_main_pushes() -> None:
     """
     produced: dict[str, str] = {}
     for path in sorted((GITHUB_DIR / "workflows").glob("*.y*ml")):
-        workflow = yaml.safe_load(path.read_text(encoding="utf-8"))
+        workflow = _safe_load(path.read_text(encoding="utf-8"))
         if not isinstance(workflow, dict):
             continue
         on_block = workflow.get(True)
@@ -3185,7 +3404,7 @@ def test_release_verify_declares_both_permissions_and_the_step_token() -> None:
     precedent), and ``gh api`` without it dies asking for one.
     """
     text = RELEASE_WORKFLOW.read_text(encoding="utf-8")
-    jobs = yaml.safe_load(text)["jobs"]
+    jobs = _safe_load(text)["jobs"]
     verify_permissions = (jobs["verify"] or {}).get("permissions") or {}
     assert verify_permissions.get("contents") == "read", (
         "jobs.verify.permissions must restate `contents: read` — a job-level permissions "
@@ -3399,10 +3618,8 @@ def _trailing_tag(text: str, step: dict) -> str | None:
 
 
 def _yaml_load(path: Path) -> object:
-    """Parse *path* as YAML. Local import, matching tests/test_adr_index.py's precedent."""
-    import yaml  # provided by the base conda-lock (a mkdocs dependency)
-
-    return yaml.safe_load(path.read_text(encoding="utf-8"))
+    """Parse *path* as YAML, through the session's one parse per text (#1906)."""
+    return _safe_load(path.read_text(encoding="utf-8"))
 
 
 def _workflow_or_action_steps(document: object) -> list[dict]:
@@ -4075,7 +4292,7 @@ def test_the_required_matrix_deselects_reference_download() -> None:
 def test_the_reference_job_materializes_the_lfs_extract_it_rebuilds() -> None:
     """``ebfret_mrec_sessions.hdf5`` is compared with a fresh extraction only if its LFS object
     is there; on a pointer ``fetch.path_for`` skips and the job passes without comparing (#719)."""
-    workflow = yaml.safe_load((WORKFLOWS_DIR / "reference-data.yml").read_text(encoding="utf-8"))
+    workflow = _safe_load((WORKFLOWS_DIR / "reference-data.yml").read_text(encoding="utf-8"))
     steps = workflow["jobs"]["reference-data"]["steps"]
     extract = "tests/fixtures/large/ebfret_mrec_sessions.hdf5"
     (pull,) = [s for s in steps if "git lfs pull" in str(s.get("run", ""))]
@@ -4087,7 +4304,7 @@ def test_the_reference_job_materializes_the_lfs_extract_it_rebuilds() -> None:
 
 
 def test_the_reference_job_downloads_into_its_keyed_cache() -> None:
-    workflow = yaml.safe_load((WORKFLOWS_DIR / "reference-data.yml").read_text(encoding="utf-8"))
+    workflow = _safe_load((WORKFLOWS_DIR / "reference-data.yml").read_text(encoding="utf-8"))
     job = workflow["jobs"]["reference-data"]
     assert job["env"]["TETHER_REFERENCE_DOWNLOAD"] == "1"
     (cache,) = [s for s in job["steps"] if str(s.get("uses", "")).startswith("actions/cache@")]

@@ -184,6 +184,14 @@ An upload can take hours. #958 and #956 run it as a job of the coordinator of #8
 with the files as its parts. The client takes `cancel` and `progress` for this. The files of the
 draft are the checkpoint: after a stop, `reconcile` reads them again.
 
+**Note, 2026-12-13 (#958, card `b3-958-test-services`).** `tether deposit upload` and
+`tether deposit publish` each hold the writer lock of the project for the whole command. So only
+one upload or publication of a draft of that project runs at a time. A recipe step runs the
+upload as a stored job of one part, as it runs each step. The files of the draft stay the
+checkpoint: after a stop, the next upload reconciles and sends only the files that are not
+complete. This note is for #958 only: #956 can still run its upload as a job with the files as
+its parts.
+
 ### Tests
 
 The tests replay the answers in `tests/fixtures/deposit/zenodo-answers.json` and make no network

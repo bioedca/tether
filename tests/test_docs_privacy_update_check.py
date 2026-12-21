@@ -3,9 +3,10 @@
 """The privacy page names every request the application makes, and every value it sends (#618).
 
 ``docs/privacy.md`` is the project's public promise about the network. Its section
-*The desktop application* says that the opt-in check for a newer release is the only request
-the application makes, and lists the URL and each header of that request. These tests hold
-the page to the code:
+*The desktop application* says that the opt-in check for a newer release makes no request
+until the user allows it, and lists the URL and each header of that request. A deposit on
+Zenodo is the other source of requests (#959), and ``tests/test_docs_privacy_deposit.py``
+holds its section to the code. These tests hold the page to the code:
 
 * the URL that [`tether.gui.update_check.fetch_latest_release`][] requests, and each header
   of the request it builds, appear on the page as code, and so do the two headers that the
@@ -96,7 +97,9 @@ def test_the_page_names_every_header_the_update_check_sends() -> None:
 def test_the_page_says_the_check_is_off_until_the_user_turns_it_on() -> None:
     section = _app_section()
     assert "it is off until you turn it on" in section
-    assert "Until you answer yes, Tether makes no network request at all." in section
+    assert "Until you answer yes, the check makes no network request at all." in section
+    # A deposit is the other source of requests (#959): it does not wait for this answer.
+    assert "A deposit does not depend on this answer." in section
     assert "downloads nothing and installs nothing** until you select **Install update**" in section
 
 

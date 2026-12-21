@@ -124,13 +124,15 @@ def test_file_actions_carry_the_platform_standard_keys(shell, text, standard, fa
     assert len(shortcuts) == len(set(shortcuts))
 
 
-def test_documentation_has_the_platform_help_key(shell) -> None:
+def test_help_for_this_page_has_the_platform_help_key(shell) -> None:
     from pyqtgraph.Qt import QtGui
 
     std = QtGui.QKeySequence.keyBindings(QtGui.QKeySequence.StandardKey.HelpContents)
-    shortcuts = [s.toString() for s in _action(shell.help_menu, "&Documentation").shortcuts()]
+    shortcuts = [s.toString() for s in _action(shell.help_menu, "Help for this &page").shortcuts()]
     assert shortcuts[: len(std)] == [s.toString() for s in std]
     assert "F1" in shortcuts
+    # The key opens the guide of the page now (#1938); Documentation keeps no key.
+    assert _action(shell.help_menu, "&Documentation").shortcuts() == []
 
 
 def test_no_menu_shortcut_shadows_a_curation_or_reserved_key(shell) -> None:
@@ -230,12 +232,13 @@ def _press(qtbot, widget, action):
 
 
 def test_the_help_key_works_with_focus_in_the_molecule_list(shell, qtbot, opened) -> None:
-    from tether.gui import about
+    from tether.gui import help_links
 
     _activate(shell, qtbot)
     shell.molecule_list.setFocus()
-    _press(qtbot, shell.molecule_list, _action(shell.help_menu, "&Documentation"))
-    assert opened == [about.docs_url()]
+    _press(qtbot, shell.molecule_list, _action(shell.help_menu, "Help for this &page"))
+    # The molecule list is in the Browser dock, so F1 opens the Browser's guide (#1938).
+    assert opened == [help_links.DOCK_TOPICS["curate-browser"].url()]
 
 
 @pytest.mark.parametrize("surface", ["molecule_list", "movie_switcher"])
@@ -340,6 +343,7 @@ def test_quit_releases_the_lock_and_quits(shell, tmp_path, monkeypatch) -> None:
 def test_help_menu_lists_its_actions(shell) -> None:
     labels = [a.text() for a in shell.help_menu.actions() if not a.isSeparator()]
     assert labels == [
+        "Help for this &page",
         "&Documentation",
         "Keyboard &shortcuts…",
         "Open &log folder",
@@ -502,6 +506,67 @@ def test_the_start_page_opens_a_project_and_the_tutorial(shell, opened) -> None:
     assert opened == [about.docs_url(page="tutorial/")]
 
 
+def test_new_project_from_a_movie_shows_prepare_and_asks_for_the_movies(shell, monkeypatch) -> None:
+    from tether.gui.shell import PREPARE_SECTION
+
+    added: list[list[Path]] = []
+    monkeypatch.setattr(shell.import_page, "add_movies", lambda paths: added.append(paths) or True)
+    asked: list[bool] = []
+    shell._ask_new_project_movies = lambda: asked.append(True) or ["/data/movie.tif"]
+    shell.start_page.new_button.click()
+    assert shell.section == PREPARE_SECTION
+    assert asked == [True]
+    assert added == [[Path("/data/movie.tif")]]
+
+
+def test_new_project_from_a_movie_with_no_movie_chosen_adds_nothing(shell, monkeypatch) -> None:
+    from tether.gui.shell import PREPARE_SECTION
+
+    added: list[object] = []
+    monkeypatch.setattr(shell.import_page, "add_movies", added.append)
+    assert shell.new_project_from_movie(paths=[]) is False
+    assert shell.section == PREPARE_SECTION
+    assert added == []
+    assert shell.messages.latest.text == "New project from a movie: no movie chosen"
+
+
+def test_import_existing_analysis_opens_the_import_menus_deeplasi_wizard(shell) -> None:
+    class _Wizard:
+        def exec(self):
+            return []
+
+    made: list[str] = []
+    shell._new_deeplasi_dialog = lambda: made.append("wizard") or _Wizard()
+    shell.start_page.import_button.click()
+    (menu_action,) = [a for a in shell.legacy_menu.actions() if "Deep-LASI" in a.text()]
+    menu_action.trigger()
+    assert made == ["wizard", "wizard"]  # one wizard, from the page and from the menu
+
+
+def test_a_recent_project_on_the_start_page_opens_that_project(qapp, qtbot, tmp_path) -> None:
+    from tether.gui import preferences
+    from tether.gui.shell import TetherShell
+
+    project = _store(tmp_path)
+    prefs = tmp_path / "preferences.json"
+    preferences.add_recent_project(project.path, prefs)
+    s = TetherShell(preferences_file=prefs)
+    qtbot.addWidget(s.window)
+    try:
+        assert s.start_page_visible
+        (button,) = s.start_page.recent_buttons
+        assert button.text() == Path(project.path).name
+        button.click()
+        assert s.project_path == Path(project.path)
+        assert not s.start_page_visible
+        # Closed again, the page lists the project it read from File -> Open recent.
+        assert s.close_project()
+        assert s.start_page_visible
+        assert [b.toolTip() for b in s.start_page.recent_buttons] == [str(project.path)]
+    finally:
+        s.close()
+
+
 # --- the Import menu ---------------------------------------------------------------
 
 
@@ -510,3 +575,74 @@ def test_no_menu_is_named_legacy(shell) -> None:
     assert "Legacy" not in titles
     assert "Import" in titles
     assert shell.legacy_menu.title() == "&Import"
+
+
+# --- Reset view of the trace plots (#1957) ------------------------------------
+
+
+def test_the_reset_view_key_and_menu_item_show_the_whole_trace(shell, qtbot, tmp_path) -> None:
+    from pyqtgraph.Qt import QtCore
+
+    from tether.gui.curation import Command, CurationAction
+
+    project = _store(tmp_path)
+    assert shell.load_project(project.path) is not None
+    shell.molecule_list.setCurrentRow(0)
+    # A curation key (Home by default), listed in the keymap and the Curation menu.
+    assert shell.keymap.chords_for(Command(CurationAction.RESET_VIEW)) == [
+        (int(QtCore.Qt.Key.Key_Home.value), 0)
+    ]
+    action = shell._act_reset_view
+    assert action.text() == "Reset trace &view" and action.isEnabled()
+    dock = shell.trace_dock
+    x = dock.trace.time_axis(dock.time_mode)
+
+    def whole(plot) -> bool:
+        left, right = plot.getViewBox().viewRange()[0]
+        return left <= x[0] and right >= x[-1]
+
+    for reset in (
+        lambda: qtbot.keyClick(shell.molecule_list, QtCore.Qt.Key.Key_Home),
+        action.trigger,
+    ):
+        dock.fret_plot.getViewBox().scaleBy(x=0.2, y=0.5)
+        assert not whole(dock.intensity_plot) and not whole(dock.fret_plot)
+        reset()
+        assert whole(dock.intensity_plot) and whole(dock.fret_plot)
+        assert dock.fret_plot.getViewBox().viewRange()[1] == pytest.approx([0.0, 1.0])
+    assert shell.molecule_list.currentRow() == 0  # Home did not move the list
+
+
+# --- show or hide the idealized path (#1972) -----------------------------------
+
+
+def test_the_s_key_and_menu_item_hide_and_show_the_idealized_path(shell, qtbot, tmp_path) -> None:
+    from pyqtgraph.Qt import QtCore
+
+    from tether.gui.curation import Command, CurationAction
+
+    project = _store(tmp_path)
+    assert shell.load_project(project.path) is not None
+    shell.molecule_list.setCurrentRow(0)
+    # A curation key (S by default), listed in the keymap and the Curation menu.
+    assert shell.keymap.chords_for(Command(CurationAction.TOGGLE_IDEALIZED)) == [
+        (int(QtCore.Qt.Key.Key_S.value), 0)
+    ]
+    action = shell._act_show_idealized
+    assert action.text() == "Show &idealized path"
+    assert action.isCheckable() and action.isChecked() and action.isEnabled()
+    dock = shell.trace_dock
+    n = dock.trace.n_frames
+    dock.set_idealization(np.where(np.arange(n) < n // 2, 0.3, 0.7))
+    assert dock.idealization_curve.isVisible()
+    assert dock.state_marker_levels == pytest.approx((0.3, 0.7))
+
+    qtbot.keyClick(shell.molecule_list, QtCore.Qt.Key.Key_S)
+    assert not action.isChecked() and not dock.idealization_shown
+    assert not dock.idealization_curve.isVisible() and dock.state_marker_levels == ()
+    assert shell.status_message == "Idealized path hidden"
+    assert dock.idealized_path is not None  # a view: the path is kept
+    action.trigger()
+    assert action.isChecked() and dock.idealization_curve.isVisible()
+    assert shell.status_message == "Idealized path shown"
+    assert shell.molecule_list.currentRow() == 0  # S did not move the list

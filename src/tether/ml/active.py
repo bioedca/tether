@@ -57,10 +57,23 @@ import numpy as np
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
-__all__ = ["BOUNDARY", "NextBadge", "informativeness", "recommend_next"]
+__all__ = [
+    "BOUNDARY",
+    "DEFAULT_RECOMMEND_COUNT",
+    "NextBadge",
+    "informativeness",
+    "recommend_batch",
+    "recommend_next",
+]
 
 #: A binary ``P(good)`` classifier's decision boundary — the point of maximal uncertainty.
 BOUNDARY = 0.5
+
+#: How many "recommended next" badges [`recommend_batch`][] gives for one movie's pass (the
+#: PRD §11.2 tunable, #642). The model is retrained only at the video boundary, so every pick
+#: of one pass comes from the same model: a few badges keep the cue a cue, not a second queue
+#: in a movie of tens of traces, and give **Go to recommended** a next pick after one label.
+DEFAULT_RECOMMEND_COUNT = 5
 
 
 def informativeness(scores: object) -> np.ndarray:
@@ -186,3 +199,35 @@ def recommend_next(
         key=lambda i: (-float(u[i]), ids[i]),
     )
     return NextBadge(molecule_id=ids[best], informativeness=float(u[best]), score=float(p[best]))
+
+
+def recommend_batch(
+    molecule_ids: Sequence[str],
+    scores: object,
+    *,
+    curated: object,
+    count: int | None = None,
+) -> tuple[NextBadge, ...]:
+    """The ``count`` most informative **uncurated** molecules, most informative first (#642).
+
+    The picks of [`recommend_next`][] taken in turn: the first is its pick, and each next one
+    is its pick with the molecules picked so far counted as curated. A movie with fewer
+    candidates gives fewer badges, and none gives ``()``. Like [`recommend_next`][], this
+    neither returns nor mutates an order.
+
+    ``count`` is [`DEFAULT_RECOMMEND_COUNT`][] unless given, and must be at least ``1``.
+    Raises what [`recommend_next`][] raises, and ``ValueError`` for a ``count`` below ``1``.
+    """
+    n = DEFAULT_RECOMMEND_COUNT if count is None else count
+    if isinstance(n, bool) or not isinstance(n, int) or n < 1:
+        raise ValueError(f"count must be an integer >= 1, got {count!r}")
+    mask = np.array(curated, copy=True)
+    picks: list[NextBadge] = []
+    index = {str(m): i for i, m in enumerate(molecule_ids)}
+    while len(picks) < n:
+        badge = recommend_next(molecule_ids, scores, curated=mask)
+        if badge is None:
+            break
+        picks.append(badge)
+        mask[index[badge.molecule_id]] = True
+    return tuple(picks)

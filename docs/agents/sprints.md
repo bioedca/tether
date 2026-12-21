@@ -203,9 +203,19 @@ zero.
   issues. A queued pull request's project is the charter listing an issue it closes.
 - **It refreshes when what it shows changes** (#1695): after a comment on a pull request (a
   review request or result, a queue join or its reply) and after each `merge-queue` run, at most
-  once every 10 minutes, since a run started by an event waits out the interval first. The
+  once every 10 minutes, since a run started by an event reads nothing inside the interval. The
   30-minute schedule stays as the fallback, though GitHub has started it about once a day. A
   submitted review alone shows on the next of these. To refresh now, run the workflow by hand.
+- **No runner waits out the interval** (#1910). A run inside it, or within 10 minutes of a failed
+  write, ends at once and hands off to a job that names the environment
+  `review-dashboard-interval`. The maintainer set that environment's wait timer to 10 minutes, with
+  no reviewers, no protection rule and no branch restriction (Settings, Environments); GitHub holds
+  the wait with no runner and does not bill it. The run after the timer rewrites, unless a rewrite
+  has landed since the hand-off. Every run joins one queue (`queue: max`), so none replaces
+  another and the last event of a burst is still shown. A failed write leaves its time in the
+  Actions cache for the next run. Without the timer, the run after the hand-off sleeps out what is
+  left of the interval, as before. To see the wait at work, run the workflow by hand with
+  `hand_off` ticked: it hands off at once, and its rewrite follows about 10 minutes later.
 - **CodeRabbit credits need the `CODERABBIT_API_KEY` Actions secret**, set by the maintainer from
   a key whose role can read Subscription and Billing. Without it the line says the secret is
   missing. A refusal shows CodeRabbit's own short code and nothing else from its answer.

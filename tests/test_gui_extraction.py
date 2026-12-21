@@ -19,6 +19,7 @@ from __future__ import annotations
 import dataclasses
 import gc
 import os
+import re
 import weakref
 
 import pytest
@@ -283,6 +284,210 @@ def test_no_check_is_no_note() -> None:
     assert sp.donor_side_note(_summary(None), donor_side="left") is None
 
 
+# --- the condition name and the frame time of an extraction (#1951) -----------------------
+
+
+def _write_timed_movie(path, seconds: float):
+    """The synthetic movie as an ImageJ TIFF whose file records ``seconds`` per frame."""
+    tifffile.imwrite(
+        path,
+        _movie_array().astype("<u2"),
+        imagej=True,
+        metadata={"axes": "TYX", "finterval": seconds},
+    )
+    return path
+
+
+def _stored(project):
+    """The conditions, the molecules' condition ids and the frame time record of ``project``."""
+    import h5py
+
+    from tether.project.conditions import read_condition_keys, validate_conditions
+    from tether.project.extract import _decode
+    from tether.project.movie_metadata import read_movie_metadata
+
+    with h5py.File(project, "r") as f:
+        ids = {_decode(c) for c in f["molecules/table"]["condition_id"][:]}
+    (record,) = read_movie_metadata(project).values()
+    return read_condition_keys(project), ids, validate_conditions(project), record
+
+
+def test_a_named_condition_has_its_row_and_is_not_dangling(tmp_path) -> None:
+    from tether.services import ExtractRequest
+    from tether.services import run as run_service
+
+    output = tmp_path / "named.tether"
+    request = ExtractRequest(
+        movie=str(_write_movie(tmp_path / "movie.tif")), output=str(output), condition=" WT "
+    )
+    summary = run_service(request).summary
+    keys, ids, report, _record = _stored(output)
+    (condition_id,) = ids
+    # The name, spaces at either end removed, is the condition's construct/variant, and its
+    # row is in the store: the molecules' condition is not dangling (#1951).
+    assert keys[condition_id].construct_variant == "WT"
+    assert report.dangling == {} and report.inconsistent == ()
+    assert (summary.condition_id, summary.condition_name) == (condition_id, "WT")
+
+
+def test_a_named_condition_keeps_the_file_names_as_the_provisional_one(tmp_path) -> None:
+    # PRD §5.1: condition_id_provisional keeps what the file name gave, for provenance;
+    # only the active condition_id takes the name (#1951).
+    import h5py
+
+    from tether.io.filename import parse_filename
+    from tether.project.extract import _decode
+    from tether.services import ExtractRequest
+    from tether.services import run as run_service
+
+    movie = _write_movie(tmp_path / "movie.tif")
+    output = tmp_path / "named.tether"
+    run_service(ExtractRequest(movie=str(movie), output=str(output), condition="WT"))
+    with h5py.File(output, "r") as f:
+        rows = f["molecules/table"][:]
+    active = {_decode(c) for c in rows["condition_id"]}
+    provisional = {_decode(c) for c in rows["condition_id_provisional"]}
+    from_file = parse_filename(movie.name).condition_id
+    assert provisional == {from_file}
+    assert active != provisional
+
+
+def test_without_a_name_the_condition_is_the_file_names(tmp_path) -> None:
+    from tether.io.filename import parse_filename
+    from tether.services import ExtractRequest
+    from tether.services import run as run_service
+
+    output = tmp_path / "plain.tether"
+    movie = _write_movie(tmp_path / "movie.tif")
+    summary = run_service(ExtractRequest(movie=str(movie), output=str(output))).summary
+    keys, ids, report, _record = _stored(output)
+    assert ids == {parse_filename(movie.name).condition_id} == {summary.condition_id}
+    # As before #1951: the annotation step writes the row, so the condition dangles here.
+    assert keys == {} and set(report.dangling) == ids
+    assert summary.condition_name is None
+
+
+def test_a_given_frame_time_is_from_you_and_not_verified(tmp_path) -> None:
+    from tether.services import ExtractRequest
+    from tether.services import run as run_service
+
+    output = tmp_path / "timed.tether"
+    request = ExtractRequest(
+        movie=str(_write_movie(tmp_path / "movie.tif")), output=str(output), frame_time=0.05
+    )
+    summary = run_service(request).summary
+    *_, record = _stored(output)
+    assert (record.frame_time, record.frame_time_origin, record.frame_time_verified) == (
+        0.05,
+        "user",
+        False,
+    )
+    assert (summary.frame_time, summary.frame_time_origin) == (0.05, "user")
+
+
+def test_a_frame_time_the_file_records_keeps_its_origin(tmp_path) -> None:
+    from tether.services import ExtractRequest
+    from tether.services import run as run_service
+
+    output = tmp_path / "file.tether"
+    movie = _write_timed_movie(tmp_path / "movie.tif", 0.1)
+    summary = run_service(ExtractRequest(movie=str(movie), output=str(output))).summary
+    *_, record = _stored(output)
+    assert (record.frame_time, record.frame_time_origin, record.frame_time_verified) == (
+        pytest.approx(0.1),
+        "file",
+        True,
+    )
+    # A frame time given beside one the file records does not replace it.
+    again = tmp_path / "again.tether"
+    request = ExtractRequest(movie=str(movie), output=str(again), frame_time=0.05)
+    summary = run_service(request).summary
+    *_, record = _stored(again)
+    assert (record.frame_time_origin, summary.frame_time_origin) == ("file", "file")
+    assert record.frame_time == pytest.approx(0.1)
+
+
+def test_no_frame_time_is_allowed_and_unknown(tmp_path) -> None:
+    from tether.services import ExtractRequest
+    from tether.services import run as run_service
+
+    output = tmp_path / "untimed.tether"
+    request = ExtractRequest(movie=str(_write_movie(tmp_path / "movie.tif")), output=str(output))
+    summary = run_service(request).summary
+    *_, record = _stored(output)
+    assert (record.frame_time, record.frame_time_origin) == (0.0, "unknown")
+    assert (summary.frame_time, summary.frame_time_origin) == (0.0, "unknown")
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "message"),
+    [
+        ("condition", "   ", "condition must be a name"),
+        ("condition", "W\x00T", "condition must be a name"),
+        ("frame_time", 0.0, "frame_time must be a finite number of seconds above zero"),
+        ("frame_time", -0.1, "frame_time must be a finite number of seconds above zero"),
+        ("frame_time", float("nan"), "frame_time must be a finite number of seconds above zero"),
+    ],
+)
+def test_a_name_or_frame_time_that_cannot_be_recorded_is_refused(
+    tmp_path, field, value, message
+) -> None:
+    from tether.services import CommandFailed, ExtractRequest
+    from tether.services import run as run_service
+
+    output = tmp_path / "refused.tether"
+    request = ExtractRequest(
+        movie=str(_write_movie(tmp_path / "movie.tif")), output=str(output), **{field: value}
+    )
+    with pytest.raises(CommandFailed, match=message):
+        run_service(request)
+    assert not output.exists()
+
+
+def test_the_command_line_gives_the_same_two_values(tmp_path, capsys) -> None:
+    from tether import cli
+
+    movie = _write_movie(tmp_path / "movie.tif")
+    output = tmp_path / "cli.tether"
+    argv = ["extract", str(movie), "-o", str(output), "--condition", "WT", "--frame-time", "0.05"]
+    request = cli._extract_request(cli.build_parser().parse_args(argv))
+    assert (request.condition, request.frame_time) == ("WT", 0.05)
+    assert cli.main(argv) == 0
+    keys, (condition_id,), _report, record = _stored(output)
+    assert keys[condition_id].construct_variant == "WT"
+    assert (record.frame_time, record.frame_time_origin) == (0.05, "user")
+    line = capsys.readouterr().out.splitlines()[1]
+    assert line == (f"  condition WT ({condition_id}); frame time 0.05 s, from you, not verified")
+    # A condition alone: the line says the frame time is not given and what stays unavailable.
+    named = tmp_path / "named.tether"
+    assert cli.main(["extract", str(movie), "-o", str(named), "--condition", "WT"]) == 0
+    line = capsys.readouterr().out.splitlines()[1]
+    assert "; frame time not given: the time axis is in frames" in line
+    # Neither flag: the output is as it was before #1951.
+    plain = tmp_path / "plain.tether"
+    assert cli.main(["extract", str(movie), "-o", str(plain)]) == 0
+    assert not any("frame time" in x for x in capsys.readouterr().out.splitlines())
+
+
+def test_a_recipe_gives_the_same_two_values(tmp_path) -> None:
+    from tether.services import ExtractRequest
+    from tether.services import recipe as rc
+
+    movie = _write_movie(tmp_path / "movie.tif")
+    output = tmp_path / "recipe.tether"
+    step = ExtractRequest(movie=str(movie), output=str(output), condition="WT", frame_time=0.05)
+    recipe = rc.read_recipe(rc.write_recipe(tmp_path / "recipe.json", [step]))
+    (read,) = (s.request for s in recipe.steps)
+    assert (read.condition, read.frame_time) == ("WT", 0.05)
+    assert not rc.run_recipe(recipe).failed
+    keys, (condition_id,), report, record = _stored(output)
+    assert keys[condition_id].construct_variant == "WT" and report.dangling == {}
+    assert (record.frame_time, record.frame_time_origin) == (0.05, "user")
+    # Save as recipe gives them back from the project's job (#1951).
+    (saved,) = rc.recipe_from_project(output)
+    assert (saved.condition, saved.frame_time) == ("WT", 0.05)
+
+
 # --- the page ----------------------------------------------------------------------------
 
 
@@ -349,6 +554,8 @@ def page(qtbot):
     )
     qtbot.addWidget(section.widget)
     section.messages, section.opened, section.panels = messages, opened, panels
+    # Extract… needs a condition name (#1951); the tests of its refusal clear it.
+    section.set_condition("WT")
     yield section
     section.close()
 
@@ -368,7 +575,7 @@ def _table(section) -> list[tuple[str, str, str]]:
 @needs_qt
 def test_the_page_has_every_form_row_and_shows_every_stage(page) -> None:
     assert set(page.fields) == {spec.name for spec in sp.FORM_FIELDS}
-    assert [row[:2] for row in _table(page)] == [(name, "not run") for name in STAGES]
+    assert _table(page) == [(name, ex.NOT_RUN_YET, "") for name in STAGES]
 
 
 @pytest.mark.gui
@@ -428,7 +635,7 @@ def test_an_unreadable_movie_is_a_message_not_a_traceback(page, qtbot, tmp_path)
     assert page.preview() is True
     _wait(qtbot, page)
     assert "Preview failed: movie not found" in page.error_label.text()
-    assert {row[1] for row in _table(page)} == {"not run"}
+    assert {row[1:] for row in _table(page)} == {(ex.NOT_RUN_YET, "")}
 
 
 @pytest.mark.gui
@@ -464,7 +671,234 @@ def test_a_refused_preview_clears_the_last_movie_and_residuals(page, qtbot, tmp_
     assert page.panels[0].movies == []
     assert page._view_combo.count() == 0
     assert page._residual_label.text() == ""
-    assert all(row[1] == "not run" for row in _table(page))
+    assert all(row[1] == ex.NOT_RUN_YET for row in _table(page))
+
+
+# --- the busy state, the result panel and a clicked spot (#1948) -------------------------
+
+
+def _blocking_preview(monkeypatch):
+    """Make ``run_preview`` wait for a release; return the release, the calls and the readers."""
+    import threading
+
+    release, calls, readers = threading.Event(), [], []
+    real = sp.run_preview
+
+    def run_preview(movie, options, **kwargs):
+        calls.append(movie)
+        release.wait(30)
+        reader, preview = real(movie, options, **kwargs)
+        readers.append(reader)
+        return reader, preview
+
+    monkeypatch.setattr(sp, "run_preview", run_preview)
+    return release, calls, readers
+
+
+@pytest.mark.gui
+@needs_qt
+def test_a_running_preview_is_busy_and_a_second_click_starts_no_second_run(
+    page, qtbot, monkeypatch, tmp_path
+) -> None:
+    from pyqtgraph.Qt import QtCore
+
+    release, calls, _readers = _blocking_preview(monkeypatch)
+    page.set_movie(_write_movie(tmp_path / "movie.tif"))
+    qtbot.mouseClick(page.preview_button, QtCore.Qt.MouseButton.LeftButton)
+    assert page.busy
+    assert page.preview_busy.is_running()
+    assert page.preview_busy.task_name == "Previewing the extraction of movie.tif…"
+    assert page.preview_busy.cancel_button.isVisibleTo(page.widget)
+    assert not page.preview_button.isEnabled() and not page.extract_button.isEnabled()
+    qtbot.mouseClick(page.preview_button, QtCore.Qt.MouseButton.LeftButton)
+    assert page.preview() is False  # refused by the page too, not only by the button
+    release.set()
+    _wait(qtbot, page)
+    assert len(calls) == 1
+    assert not page.preview_busy.is_running()
+    assert page.preview_button.isEnabled() and page.extract_button.isEnabled()
+
+
+@pytest.mark.gui
+@needs_qt
+def test_cancel_frees_the_page_at_once_and_the_preview_closes_its_movie(
+    page, qtbot, monkeypatch, tmp_path
+) -> None:
+    from pyqtgraph.Qt import QtCore
+
+    release, _calls, readers = _blocking_preview(monkeypatch)
+    page.set_movie(_write_movie(tmp_path / "movie.tif"))
+    assert page.preview() is True
+    future = page._tasks.future
+    qtbot.mouseClick(page.preview_busy.cancel_button, QtCore.Qt.MouseButton.LeftButton)
+    assert not page.busy and not page.preview_busy.is_running()
+    assert page.preview_button.isEnabled()
+    assert page.messages[-1] == "Preview cancelled"
+    assert all(row[1] == ex.NOT_RUN_YET for row in _table(page))
+    release.set()
+    qtbot.waitUntil(future.done, timeout=60_000)
+    qtbot.wait(4 * ex._POLL_MS)
+    (reader,) = readers
+    assert reader.closed  # the cancelled preview kept no movie open
+    assert page.panels == [] and page.last_preview is None
+    assert page.result_box.isHidden()
+    assert page.cancel_preview() is False  # nothing runs now
+
+
+@pytest.mark.gui
+@needs_qt
+@pytest.mark.parametrize("rule", ["partner-in-both", "donor-anchored"])
+def test_the_result_panel_counts_the_spots_and_both_rules_naming_the_one_in_use(
+    page, qtbot, tmp_path, rule
+) -> None:
+    page.set_movie(_write_movie(tmp_path / "movie.tif"))
+    page.set_field("colocalization", rule)
+    assert page.preview() is True
+    _wait(qtbot, page)
+    assert not page.result_box.isHidden()
+    lines = page.result_lines
+    detect, coloc = page.last_preview.stage("detect"), page.last_preview.stage("colocalize")
+    other = next(r for r in coloc.outputs["rule_counts"] if r != rule)
+    assert lines[:3] == [
+        ("Donor spots", str(len(detect.outputs["donor_spots"])), ex.RESULT_TEXTS["donor"]),
+        ("Acceptor spots", str(len(detect.outputs["acceptor_spots"])), ex.RESULT_TEXTS["acceptor"]),
+        ("Control-point pairs", "3", ex.RESULT_TEXTS["pairs"]),
+    ]
+    in_use, not_in_use = lines[3:]
+    assert in_use[:2] == (f"Molecules, {rule} (in use)", str(coloc.outputs["rule_counts"][rule]))
+    assert in_use[2] == f"{ex.RULE_TEXTS[rule]} {ex.RESULT_TEXTS['in-use']}"
+    assert not_in_use[0] == f"Molecules, {other} (not in use)"
+    assert not_in_use[2] == f"{ex.RULE_TEXTS[other]} {ex.RESULT_TEXTS['not-in-use']}"
+    assert page.over_gate_box.isHidden()  # the fit is under its gate
+
+
+def test_the_panel_reads_the_outcomes_the_core_writes() -> None:
+    from tether.project import preview as core
+
+    assert (ex._FAILED, ex._SKIPPED, ex._OVER_GATE) == (
+        core.OUTCOME_FAILED,
+        core.OUTCOME_SKIPPED,
+        core.OUTCOME_OVER_GATE,
+    )
+
+
+def test_an_imported_map_says_it_needs_no_pairs() -> None:
+    from tether.project.preview import ExtractionPreview, StageResult
+
+    preview = ExtractionPreview(
+        (StageResult("pair", "skipped", message="the registration is imported"),)
+    )
+    assert ex.preview_result_lines(preview) == [
+        ("Control-point pairs", "not used", ex.RESULT_TEXTS["no-pairs"])
+    ]
+    assert ex.over_gate_text(preview) is None
+
+
+def _over_gate(monkeypatch) -> None:
+    """Make every preview's fit over its gate, as an over-gate native fit reads (ADR-0014)."""
+    real = sp.run_preview
+
+    def run_preview(movie, options, **kwargs):
+        reader, preview = real(movie, options, **kwargs)
+        stages = tuple(
+            dataclasses.replace(
+                s, outcome="over-gate", message="residual 0.750 px exceeds the 0.5 px gate"
+            )
+            if s.name == "register"
+            else s
+            for s in preview.stages
+        )
+        return reader, dataclasses.replace(preview, stages=stages)
+
+    monkeypatch.setattr(sp, "run_preview", run_preview)
+
+
+@pytest.mark.gui
+@needs_qt
+def test_an_over_gate_preview_explains_it_and_offers_both_choices_deciding_neither(
+    page, qtbot, monkeypatch, tmp_path
+) -> None:
+    _over_gate(monkeypatch)
+    page.set_movie(_write_movie(tmp_path / "movie.tif"))
+    texts = page.form_texts()
+    assert page.preview() is True
+    _wait(qtbot, page)
+    assert not page.over_gate_box.isHidden()
+    reg = page.last_preview.registration
+    text = page.over_gate_label.text()
+    assert text.startswith(
+        f"Registration over the gate: the channel map's residual is RMS {reg.rms_residual:.3f} "
+        f"px, larger than the {reg.gate_px:g} px gate (rms_gate)."
+    )
+    assert all(sentence in text for sentence in ex.OVER_GATE_TEXTS)
+    # Nothing is decided: the registration, the options and the project are as they were.
+    assert page._source_combo.currentData() == "native"
+    assert page.form_texts() == texts
+    assert page.last_result is None and not page.busy
+    # The first choice only sets the registration source; the user picks the file.
+    page.use_map_file()
+    assert page._source_combo.currentData() == "map-file"
+    assert page._source_field.text() == "" and page.form_texts() == texts
+    assert page.messages[-1] == "Choose the channel map file in Map file, then preview again"
+    page.set_movie("")
+    assert page.preview() is False
+    assert page.over_gate_box.isHidden() and page.result_box.isHidden()
+
+
+class _ClickPanel(_FakePanel):
+    """A fake viewer that keeps the click callback the page connects."""
+
+    def connect_spot_click(self, callback) -> None:
+        self.click = callback
+
+
+@pytest.mark.gui
+@needs_qt
+def test_a_click_on_the_movie_names_the_nearest_spot_its_position_and_intensity(
+    qtbot, tmp_path
+) -> None:
+    section = ex.ExtractionSection(status=lambda _m: None, panel_factory=_ClickPanel)
+    qtbot.addWidget(section.widget)
+    try:
+        section.set_movie(_write_movie(tmp_path / "movie.tif"))
+        assert section.preview() is True
+        _wait(qtbot, section)
+        x, y = _ACCEPTOR[1]
+        section.panel.click((y + 0.4, x - 0.4))
+        text = section.spot_label.text()
+        found = re.fullmatch(
+            r"Acceptor spot at x ([\d.]+) px, y ([\d.]+) px of the frame; "
+            r"intensity ([\d.e+]+) in frame 1\.",
+            text,
+        )
+        assert found, text
+        assert abs(float(found[1]) - x) < 0.5 and abs(float(found[2]) - y) < 0.5
+        assert float(found[3]) > _BG  # the peak of a spot, over the background
+        assert section.show_spot(0.0, 48.0) == "No detected spot within 3 px of the click."
+    finally:
+        section.close()
+
+
+def test_the_extraction_guide_quotes_every_text_of_the_result_panel() -> None:
+    """The docs guard of the extraction guide for the panel (#1948): each text is quoted."""
+    from pathlib import Path
+
+    guide = Path(__file__).resolve().parents[1] / "docs" / "how-to" / "extract-traces.md"
+    page = " ".join(guide.read_text(encoding="utf-8").split())
+    texts = [
+        *ex.RESULT_TEXTS.values(),
+        *ex.RULE_TEXTS.values(),
+        *ex.OVER_GATE_TEXTS,
+        "Preview result",
+        "Use a channel map file",
+        "No detected spot within",
+        "Preview cancelled",
+    ]
+    missing = [text for text in texts if text not in page]
+    assert not missing, missing
+    from tether.extract_choices import COLOCALIZATION_POLICIES
+
+    assert set(ex.RULE_TEXTS) == set(COLOCALIZATION_POLICIES)
 
 
 @pytest.mark.gui
@@ -574,7 +1008,7 @@ def test_a_map_of_another_pixel_size_is_refused_under_the_form(page, qtbot, tmp_
         extract_movie(movie, tmp_path / "out.tether", map_path=map_path)
     assert page.error_label.text() == f"Preview failed: {by_extract.value}"
     # No stage table or overlay from the refused map, and nothing of the last preview.
-    assert {row[1] for row in _table(page)} == {"not run"}
+    assert {row[1] for row in _table(page)} == {ex.NOT_RUN_YET}
     assert page.overlay_views == ()
     assert page.panels[0].movies == []
 
@@ -670,6 +1104,655 @@ def test_the_real_viewer_shows_the_overlays_as_napari_layers(qtbot, tmp_path) ->
         np.testing.assert_allclose(panel.acceptor_layer.data, residuals.acceptor_xy[:, ::-1])
     finally:
         section.close()
+
+
+# --- the movie summary, the stage table and the action bar (#1947) -----------------------
+
+
+def _description(**kwargs):
+    from pathlib import Path
+
+    from tether.services.movie_import import MovieDescription
+
+    values = {
+        "path": Path("/data/movie.tif"),
+        "reader": "TIFF",
+        "shape": (1000, 512, 1024),
+        "pixel_type": "uint16",
+        "frame_time": None,
+        "metadata": (),
+    }
+    return MovieDescription(**{**values, **kwargs})
+
+
+def test_the_summary_line_names_frames_size_depth_and_frame_time() -> None:
+    assert ex.movie_summary(_description()) == (
+        "movie.tif: 1000 frames, 1024 × 512 px, 16-bit, frame time not given"
+    )
+    one_float = _description(shape=(1, 64, 96), pixel_type="float32", frame_time=0.1)
+    assert ex.movie_summary(one_float) == (
+        "movie.tif: 1 frame, 96 × 64 px, 32-bit float, frame time 0.1 s"
+    )
+    assert ex.movie_summary(_description(pixel_type="int8")).endswith(
+        ", 8-bit signed, frame time not given"
+    )
+
+
+def _wait_summary(qtbot, section) -> str:
+    qtbot.waitUntil(lambda: not section.summary_busy, timeout=60_000)
+    return section.summary_label.text()
+
+
+# --- the New project group: the condition name and the frame time (#1951) ------------------
+
+
+@pytest.mark.gui
+@needs_qt
+def test_extract_needs_a_condition_name_and_starts_nothing_without_one(page, tmp_path) -> None:
+    page.set_movie(_write_movie(tmp_path / "movie.tif"))
+    page.set_condition("   ")
+    output = tmp_path / "unnamed.tether"
+    assert page.extract(output) is False
+    assert not page.busy and not output.exists()
+    assert page.error_label.text() == "Not extracted: name the condition under New project first"
+
+
+@pytest.mark.gui
+@needs_qt
+def test_the_named_condition_reaches_the_store_and_is_offered_again(page, qtbot, tmp_path) -> None:
+    page.set_movie(_write_movie(tmp_path / "movie.tif"))
+    page.set_condition("Tbox WT")
+    output = tmp_path / "named.tether"
+    assert page.extract(output) is True
+    _wait(qtbot, page)
+    keys, (condition_id,), report, _record = _stored(output)
+    assert keys[condition_id].construct_variant == "Tbox WT"
+    assert report.dangling == {}  # not "dangling", "(no condition row)"
+    assert "Condition Tbox WT; frame time not given" in page.result_label.text()
+    # The name is offered for the next extraction.
+    names = [page.condition_combo.itemText(i) for i in range(page.condition_combo.count())]
+    assert names == ["Tbox WT"]
+
+
+@pytest.mark.gui
+@needs_qt
+def test_a_typed_frame_time_is_stored_from_you_and_said_in_the_result(
+    page, qtbot, tmp_path
+) -> None:
+    page.set_movie(_write_movie(tmp_path / "movie.tif"))
+    _wait_summary(qtbot, page)
+    assert page.frame_time_field.text() == "" and not page.frame_time_field.isReadOnly()
+    assert page.frame_time_origin.text().startswith("Not given: you may leave it empty")
+    page.set_frame_time("0.05")
+    assert page.frame_time_origin.text() == "From you: recorded as not verified."
+    output = tmp_path / "typed.tether"
+    assert page.extract(output) is True
+    _wait(qtbot, page)
+    *_, record = _stored(output)
+    assert (record.frame_time, record.frame_time_origin, record.frame_time_verified) == (
+        0.05,
+        "user",
+        False,
+    )
+    assert "Condition WT; frame time 0.05 s, from you, not verified" in page.result_label.text()
+
+
+@pytest.mark.gui
+@needs_qt
+def test_an_empty_frame_time_is_allowed_and_the_result_says_what_is_missing(
+    page, qtbot, tmp_path
+) -> None:
+    page.set_movie(_write_movie(tmp_path / "movie.tif"))
+    _wait_summary(qtbot, page)
+    output = tmp_path / "untimed.tether"
+    assert page.extract(output) is True
+    _wait(qtbot, page)
+    *_, record = _stored(output)
+    assert record.frame_time_origin == "unknown"
+    assert (
+        "frame time not given: the time axis is in frames and rates in s⁻¹ are not available"
+        in page.result_label.text()
+    )
+
+
+@pytest.mark.gui
+@needs_qt
+def test_a_frame_time_from_the_file_is_shown_with_its_origin_and_kept(
+    page, qtbot, tmp_path
+) -> None:
+    page.set_movie(_write_timed_movie(tmp_path / "movie.tif", 0.1))
+    _wait_summary(qtbot, page)
+    assert page.frame_time_field.text() == "0.1" and page.frame_time_field.isReadOnly()
+    assert page.frame_time_origin.text() == "From the movie's file."
+    page.set_frame_time("0.05")  # a value from the file cannot be typed over
+    assert page.frame_time_field.text() == "0.1"
+    output = tmp_path / "file.tether"
+    assert page.extract(output) is True
+    _wait(qtbot, page)
+    *_, record = _stored(output)
+    assert (record.frame_time_origin, record.frame_time_verified) == ("file", True)
+    assert "frame time 0.1 s, from the file" in page.result_label.text()
+
+
+@pytest.mark.gui
+@needs_qt
+def test_a_frame_time_typed_in_the_import_dock_fills_the_field(page, qtbot, tmp_path) -> None:
+    movie = _write_movie(tmp_path / "movie.tif")
+    page.set_movie(movie, frame_time=0.02)
+    _wait_summary(qtbot, page)
+    assert page.frame_time_field.text() == "0.02"
+    assert page.frame_time_origin.text().startswith("From you, typed in the Import dock")
+    # A frame time the user typed stays when the same movie's summary is read again.
+    page.set_frame_time("0.03")
+    page.refresh_summary()
+    _wait_summary(qtbot, page)
+    assert page.frame_time_field.text() == "0.03"
+
+
+@pytest.mark.gui
+@needs_qt
+def test_a_frame_time_from_the_import_dock_is_stored_with_every_digit(
+    page, qtbot, tmp_path
+) -> None:
+    page.set_movie(_write_movie(tmp_path / "movie.tif"), frame_time=0.0123456789)
+    _wait_summary(qtbot, page)
+    output = tmp_path / "digits.tether"
+    assert page.extract(output) is True
+    _wait(qtbot, page)
+    *_, record = _stored(output)
+    assert (record.frame_time, record.frame_time_origin) == (0.0123456789, "user")
+
+
+@pytest.mark.gui
+@needs_qt
+def test_a_frame_time_typed_for_one_movie_is_not_stored_for_the_next(page, qtbot, tmp_path) -> None:
+    # Movie B is chosen and extracted before its summary is read: the 0.05 s still in the
+    # field was typed for movie A and must not be recorded as B's frame time.
+    page.set_movie(_write_movie(tmp_path / "a.tif"))
+    _wait_summary(qtbot, page)
+    page.set_frame_time("0.05")
+    page.set_movie(_write_movie(tmp_path / "b.tif"))
+    output = tmp_path / "b.tether"
+    assert page.extract(output) is True
+    _wait(qtbot, page)
+    *_, record = _stored(output)
+    assert record.frame_time_origin == "unknown"
+    assert "frame time not given" in page.result_label.text()
+
+
+@pytest.mark.gui
+@needs_qt
+@pytest.mark.parametrize("text", ["abc", "0", "-1", "nan", "inf"])
+def test_a_frame_time_that_is_not_seconds_above_zero_is_refused(page, tmp_path, text) -> None:
+    page.set_movie(_write_movie(tmp_path / "movie.tif"))
+    page.set_frame_time(text)
+    output = tmp_path / "refused.tether"
+    assert page.extract(output) is False
+    assert not output.exists()
+    assert page.error_label.text().startswith(
+        "Not extracted: the frame time must be a number of seconds above zero, or empty"
+    )
+
+
+@pytest.mark.gui
+@needs_qt
+def test_a_chosen_movie_shows_its_summary_under_the_chooser(page, qtbot, tmp_path) -> None:
+    assert page.summary_label.text() == "No movie chosen yet."
+    page.set_movie(_write_movie(tmp_path / "movie.tif"))
+    assert _wait_summary(qtbot, page) == (
+        f"movie.tif: {_N_FRAMES} frames, {_SHAPE[1]} × {_SHAPE[0]} px, 16-bit, frame time not given"
+    )
+    page.set_movie("")
+    assert page.summary_label.text() == "No movie chosen yet."
+
+
+@pytest.mark.gui
+@needs_qt
+def test_an_unreadable_movie_shows_the_refusal_in_the_same_place(page, qtbot, tmp_path) -> None:
+    page.set_movie(tmp_path / "missing.tif")
+    text = _wait_summary(qtbot, page)
+    assert text.startswith("Cannot read this movie: missing.tif:")
+    not_a_movie = tmp_path / "notes.tif"
+    not_a_movie.write_text("not a movie")
+    page.set_movie(not_a_movie)
+    assert _wait_summary(qtbot, page).startswith("Cannot read this movie: notes.tif:")
+
+
+@pytest.mark.gui
+@needs_qt
+def test_the_summary_is_of_the_movie_the_chooser_holds(page, qtbot, tmp_path) -> None:
+    page.set_movie(tmp_path / "missing.tif")
+    page.set_movie(_write_movie(tmp_path / "movie.tif"))
+    assert _wait_summary(qtbot, page).startswith("movie.tif: ")
+    # Typing reads the movie once the text settles.
+    page._movie_field.setText(str(tmp_path / "other.tif"))
+    qtbot.waitUntil(
+        lambda: page.summary_label.text().startswith("Cannot read this movie: other.tif:"),
+        timeout=60_000,
+    )
+
+
+@pytest.mark.gui
+@needs_qt
+def test_no_stage_says_an_earlier_stage_did_not_finish_before_a_run(page, qtbot, tmp_path) -> None:
+    def details() -> set[str]:
+        return {detail for _n, _o, detail in _table(page)}
+
+    assert "an earlier stage did not finish" not in details()
+    # A preview refused before it starts is no run either.
+    page.set_movie("")
+    assert page.preview() is False
+    assert _table(page) == [(name, ex.NOT_RUN_YET, "") for name in STAGES]
+    # After a run that stopped, the stages after the failed one do wait on it.
+    page.set_movie(_write_movie(tmp_path / "blank.tif", spots=False))
+    assert page.preview() is True
+    _wait(qtbot, page)
+    assert "an earlier stage did not finish" in details()
+
+
+@pytest.mark.gui
+@needs_qt
+def test_the_stage_table_shows_every_stage_without_a_scroll_bar(page, qtbot) -> None:
+    from pyqtgraph.Qt import QtCore
+
+    page.widget.resize(1366, 768)
+    page.widget.show()
+    qtbot.waitExposed(page.widget)
+    table = page.stage_table
+    off = QtCore.Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+    assert table.verticalScrollBarPolicy() == off
+    assert table.rowCount() == len(STAGES)
+    rows = sum(table.rowHeight(row) for row in range(table.rowCount()))
+    assert table.viewport().height() >= rows
+    assert table.verticalScrollBar().maximum() == 0
+
+
+def _input_writers(section) -> dict[str, list[str]]:
+    """Which input widgets of the page change each setting, found by changing each one.
+
+    A setting is a profile field of the form, the movie, the registration source or its
+    file. Each line edit, combo box, spin box and check box of the page is changed in turn,
+    and every setting whose value moved names it; the widget is then set back.
+    """
+    from pyqtgraph.Qt import QtWidgets
+
+    def settings() -> dict[str, str]:
+        return {
+            **section.form_texts(),
+            "movie": section._movie_field.text(),
+            "registration": str(section._source_combo.currentData()),
+            "registration file": section._source_field.text(),
+            "frame time": section.frame_time_field.text(),
+        }
+
+    writers: dict[str, list[str]] = {}
+    widget_types = (
+        QtWidgets.QLineEdit,
+        QtWidgets.QComboBox,
+        QtWidgets.QAbstractSpinBox,
+        QtWidgets.QCheckBox,
+    )
+    found = [w for kind in widget_types for w in section.widget.findChildren(kind)]
+    for index, widget in enumerate(found):
+        if isinstance(widget, QtWidgets.QLineEdit) and isinstance(
+            widget.parent(), (QtWidgets.QComboBox, QtWidgets.QAbstractSpinBox)
+        ):
+            continue  # the editor inside a combo or spin box is that widget
+        name = f"{type(widget).__name__} {widget.accessibleName() or index}"
+        before = settings()
+        if isinstance(widget, QtWidgets.QLineEdit):
+            old = widget.text()
+            widget.setText(old + "7")
+            widget.editingFinished.emit()
+            restore = lambda w=widget, v=old: w.setText(v)  # noqa: E731
+        elif isinstance(widget, QtWidgets.QComboBox):
+            if widget.count() < 2:
+                continue
+            old = widget.currentIndex()
+            widget.setCurrentIndex((old + 1) % widget.count())
+            restore = lambda w=widget, v=old: w.setCurrentIndex(v)  # noqa: E731
+        elif isinstance(widget, QtWidgets.QAbstractSpinBox):
+            widget.stepUp()
+            restore = widget.stepDown
+        else:
+            widget.toggle()
+            restore = widget.toggle
+        after = settings()
+        restore()
+        for key in before:
+            if before[key] != after[key]:
+                writers.setdefault(key, []).append(name)
+    return writers
+
+
+@pytest.mark.gui
+@needs_qt
+def test_the_page_has_one_control_per_setting(page) -> None:
+    writers = _input_writers(page)
+    expected = {spec.name for spec in sp.FORM_FIELDS} | {
+        "movie",
+        "registration",
+        "registration file",
+        "frame time",
+    }
+    assert set(writers) == expected
+    shared = {key: names for key, names in writers.items() if len(names) != 1}
+    assert shared == {}
+
+
+@pytest.mark.gui
+@needs_qt
+def test_a_second_control_of_a_setting_fails_the_check(page) -> None:
+    from pyqtgraph.Qt import QtWidgets
+
+    # A second widget that writes the window field, as a duplicate row would.
+    twin = QtWidgets.QLineEdit(page.widget)
+    twin.setAccessibleName("window twin")
+    twin.textChanged.connect(lambda text: page.set_field("window", text))
+    writers = _input_writers(page)
+    assert len(writers["window"]) == 2
+
+
+# --- labels, units, groups and the Simple and Expert levels (#1946) ---------------------
+
+#: The numeric options with no unit: plain factors.
+_UNITLESS_NUMBERS = {"prealign_upsample"}
+
+
+def test_every_profile_field_has_a_label_a_unit_and_a_tooltip() -> None:
+    """A field of the extraction profile with no words fails here, so it cannot miss the form."""
+    from tether.services.profile import ExtractionFields
+
+    names = [f.name for f in dataclasses.fields(ExtractionFields)]
+    assert set(ex.OPTION_TEXTS) == set(names)
+    kinds = {spec.name: spec.kind for spec in sp.FORM_FIELDS}
+    for name in names:
+        words = ex.OPTION_TEXTS[name]
+        assert words.label and words.label[0].isupper(), name
+        assert words.tip.endswith("."), name
+        assert words.group in ex.OPTION_GROUPS, name
+        # A number has its unit, unless it is a plain factor; a choice has none.
+        numeric = kinds[name] != "choice" and name not in _UNITLESS_NUMBERS
+        assert bool(words.unit) is numeric, name
+        tooltip = ex.option_tooltip(name)
+        assert tooltip.startswith(words.tip) and f"Code name: {name}." in tooltip
+    labels = [words.label for words in ex.OPTION_TEXTS.values()]
+    assert len(set(labels)) == len(labels)  # no two options share a label
+
+
+def test_the_options_are_in_the_five_groups_of_the_issue() -> None:
+    assert ex.OPTION_GROUPS == (
+        "Channels",
+        "Detection",
+        "Registration",
+        "Colocalization",
+        "Apertures and background",
+    )
+    used = {words.group for words in ex.OPTION_TEXTS.values()}
+    assert used == set(ex.OPTION_GROUPS)
+    assert set(ex.OPTION_TEXTS) >= ex.BASIC_OPTIONS
+
+
+def test_the_label_gives_the_unit_and_at_expert_the_code_name() -> None:
+    assert ex.option_label("rms_gate") == "Registration gate (px)"
+    assert ex.option_label("rms_gate", expert=True) == "Registration gate (px) · rms_gate"
+    assert ex.option_label("colocalization") == "Colocalization rule"
+    assert ex.option_label("window", changed=True) == f"{ex.CHANGED_MARK}Aperture window (px)"
+    assert ex.option_tooltip("window", "21").endswith("Changed from its default, 21.")
+    assert ex.option_tooltip("detection_mode", "").endswith("Changed from its default, none.")
+
+
+_HALVES_ONLY = {"donor_side", "channel_layout_donor_rect", "channel_layout_acceptor_rect"}
+
+
+@pytest.mark.parametrize(
+    ("layout", "unused"),
+    [
+        ("", {"channel_layout_donor", "channel_layout_donor_rect", "channel_layout_acceptor_rect"}),
+        ("side-by-side", _HALVES_ONLY),
+        ("top-bottom", _HALVES_ONLY),
+        ("rectangles", {"donor_side", "channel_layout_donor"}),
+    ],
+)
+def test_each_layout_leaves_out_the_options_it_does_not_use(layout, unused) -> None:
+    found = ex.unused_options(layout)
+    assert set(found) == unused
+    text = ex.unused_text(found)
+    assert all(f"{ex.OPTION_TEXTS[name].label}: " in text for name in unused)
+
+
+def test_an_option_the_layout_does_not_use_reads_as_its_default_and_runs() -> None:
+    """The core refuses a donor_side beside a layout; the form reads it at its default."""
+    texts = sp.default_texts() | {
+        "donor_side": "right",
+        "channel_layout": "top-bottom",
+        "channel_layout_donor": "bottom",
+    }
+    with pytest.raises(RequestError, match="donor_side applies only"):
+        sp.profile_from_texts(texts).extract_options()
+    for name in ex.unused_options(texts["channel_layout"]):
+        texts[name] = sp.default_texts()[name]
+    options = sp.profile_from_texts(texts).extract_options()
+    assert options.channel_layout.kind == "top-bottom"
+    assert options.channel_layout.donor == "bottom"
+
+
+def _shown_rows(section) -> list[str]:
+    """The options whose label and input the page shows, in form order."""
+    page = section.widget
+    return [
+        name
+        for name, widget in section.fields.items()
+        if widget.isVisibleTo(page) and section.option_labels[name].isVisibleTo(page)
+    ]
+
+
+@pytest.mark.gui
+@needs_qt
+def test_simple_shows_the_basic_options_and_one_line_on_the_others(page) -> None:
+    assert page.detail_level == "simple"
+    shown = ["donor_side", "channel_layout", "detection_mode", "detection_threshold"]
+    shown.append("colocalization")
+    assert page.shown_options() == shown
+    assert _shown_rows(page) == shown
+    assert page.others_label.text() == ex.OTHERS_AT_DEFAULTS
+    assert page.others_label.isVisibleTo(page.widget)
+    # A group with none of the basic options is not shown at all.
+    boxes = {box.title(): box for box in page.widget.findChildren(type(page.result_box))}
+    assert not boxes["Registration"].isVisibleTo(page.widget)
+    assert not boxes["Apertures and background"].isVisibleTo(page.widget)
+    assert boxes["Channels"].isVisibleTo(page.widget)
+    # Each row's label is its plain words and unit, with no code name at Simple.
+    assert page.option_labels["detection_threshold"].text() == (
+        "Detection threshold (fraction of the maximum)"
+    )
+    assert page.fields["donor_side"].toolTip() == ex.option_tooltip("donor_side")
+
+
+@pytest.mark.gui
+@needs_qt
+def test_expert_shows_every_option_with_its_code_name(page) -> None:
+    page.set_detail_level("expert")
+    unused = ex.unused_options("")
+    every = [spec.name for spec in sp.FORM_FIELDS if spec.name not in unused]
+    assert page.shown_options() == every
+    assert _shown_rows(page) == every
+    for name in every:
+        assert page.option_labels[name].text().endswith(f" · {name}")
+    assert page.others_label.text() == ""
+    assert not page.others_label.isVisibleTo(page.widget)
+    with pytest.raises(ValueError, match="detail level"):
+        page.set_detail_level("full")
+
+
+@pytest.mark.gui
+@needs_qt
+def test_both_levels_run_the_same_full_profile(page, tmp_path) -> None:
+    page.set_movie(tmp_path / "movie.tif")
+    page.set_field("window", "23")
+    page.set_field("rms_gate", "0.8")
+    page.set_field("colocalization", "donor-anchored")
+    simple = page.review_inputs()
+    # The two hidden options that differ are counted on the line, not dropped.
+    assert page.others_label.text().startswith("2 other options not at their default.")
+    page.set_detail_level("expert")
+    expert = page.review_inputs()
+    assert simple is not None and expert is not None
+    assert simple[1] == expert[1]
+    assert (simple[1].window, simple[1].rms_gate) == (23, 0.8)
+    page.set_detail_level("simple")
+    page.set_field("rms_gate", sp.default_texts()["rms_gate"])
+    assert page.others_label.text().startswith("1 other option not at its default.")
+
+
+@pytest.mark.gui
+@needs_qt
+@pytest.mark.parametrize("level", ["simple", "expert"])
+def test_the_layout_decides_which_donor_options_are_offered(page, tmp_path, level) -> None:
+    page.set_detail_level(level)
+    page.set_movie(tmp_path / "movie.tif")
+    # As the Import dock sends a top/bottom layout: donor_side is not offered.
+    page.set_field("donor_side", "right")
+    page.set_field("channel_layout", "top-bottom")
+    page.set_field("channel_layout_donor", "bottom")
+    shown = _shown_rows(page)
+    assert "donor_side" not in shown and "channel_layout_donor" in shown
+    assert "Donor half: the channel layout names the donor." in page.unused_label.text()
+    assert page.unused_label.isVisibleTo(page.widget)
+    inputs = page.review_inputs()
+    assert inputs is not None, page.error_label.text()
+    assert inputs[1].donor_side == "left" and inputs[1].channel_layout.donor == "bottom"
+    # Side by side: the two rectangles are not offered.
+    page.set_field("channel_layout", "side-by-side")
+    page.set_field("channel_layout_donor", "right")
+    shown = _shown_rows(page)
+    assert not {"donor_side", *ex._RECTS} & set(shown)
+    assert "channel_layout_donor" in shown
+    # Rectangles: neither donor half is.
+    page.set_field("channel_layout", "rectangles")
+    shown = _shown_rows(page)
+    assert {"donor_side", "channel_layout_donor"}.isdisjoint(shown)
+    assert set(ex._RECTS) <= set(shown)
+    # No layout: donor_side names the donor half, and nothing else of the layout is used.
+    page.set_field("channel_layout", "")
+    shown = _shown_rows(page)
+    assert "donor_side" in shown
+    assert {"channel_layout_donor", *ex._RECTS}.isdisjoint(shown)
+
+
+@pytest.mark.gui
+@needs_qt
+def test_reset_restores_the_defaults_and_a_changed_option_is_marked(page) -> None:
+    defaults = sp.default_texts()
+    page.set_detail_level("expert")
+    assert page.changed_options() == []
+    page.set_field("window", "23")
+    page.set_field("detection_mode", "intensity")
+    assert page.changed_options() == ["detection_mode", "window"]
+    label = page.option_labels["window"]
+    assert label.text().startswith(ex.CHANGED_MARK)
+    assert "Changed from its default, 21." in page.fields["window"].toolTip()
+    assert not page.option_labels["rms_gate"].text().startswith(ex.CHANGED_MARK)
+    page.reset_button.click()
+    assert page.form_texts() == defaults
+    assert page.changed_options() == []
+    assert not label.text().startswith(ex.CHANGED_MARK)
+    assert page.messages[-1] == "Extraction options reset to their defaults"
+
+
+@pytest.mark.gui
+@needs_qt
+def test_a_reset_of_numbers_only_tells_the_aperture_view_once(page, monkeypatch) -> None:
+    """A line edit set by the reset emits no editingFinished; the view is told anyway."""
+    told: list[None] = []
+    monkeypatch.setattr(page.apertures, "inputs_changed", lambda: told.append(None))
+    page.set_field("disk_radius", "5")
+    page.set_field("bg_window", "11")
+    page.reset_button.click()
+    assert page.form_texts() == sp.default_texts()
+    assert len(told) == 1
+
+
+@pytest.mark.gui
+@needs_qt
+def test_the_page_follows_the_shells_detail_level(section_shell) -> None:
+    shell = section_shell("prepare", project=False)
+    page = shell.extraction
+    assert page.detail_level == shell.detail_level == "simple"
+    shell.set_detail_level("expert")
+    assert page.detail_level == "expert"
+    assert "rms_gate" in page.shown_options()
+    shell.set_detail_level("simple")
+    assert "rms_gate" not in page.shown_options()
+
+
+def test_the_extraction_guide_lists_each_label_beside_its_code_name() -> None:
+    from pathlib import Path
+
+    guide = Path(__file__).resolve().parents[1] / ex.DONOR_SIDE_GUIDE
+    text = guide.read_text(encoding="utf-8")
+    for name, words in ex.OPTION_TEXTS.items():
+        assert re.search(rf"^- \*\*{re.escape(words.label)}\*\* \(`{name}`\)", text, re.M), name
+    assert ex.OTHERS_AT_DEFAULTS.split(".")[0] in " ".join(text.split())
+
+
+def _in_view(widget, window) -> bool:
+    """Whether ``widget`` shows whole inside ``window``, with no scrolling of an ancestor."""
+    from pyqtgraph.Qt import QtCore, QtWidgets
+
+    if not widget.isVisible() or widget.visibleRegion().isEmpty():
+        return False
+    top_left = widget.mapTo(window, QtCore.QPoint(0, 0))
+    if not window.rect().contains(QtCore.QRect(top_left, widget.size())):
+        return False
+    parent = widget.parentWidget()
+    while parent is not None and parent is not window:
+        if isinstance(parent, QtWidgets.QAbstractScrollArea):
+            return False
+        parent = parent.parentWidget()
+    return True
+
+
+@pytest.mark.gui
+@needs_qt
+@pytest.mark.parametrize("size", [(1366, 768), (1920, 1080)])
+def test_preview_and_extract_stay_in_view_before_and_after_a_run(
+    section_shell, qtbot, tmp_path, monkeypatch, size
+) -> None:
+    import tether.services as services
+    from tether.services import ExtractResult
+
+    shell = section_shell("prepare", project=False)
+    window = shell.window
+    window.resize(*size)
+    window.show()
+    qtbot.waitExposed(window)
+    assert (window.width(), window.height()) == size
+    page = shell.extraction
+    # The fake viewer stands in for napari, so the test needs no OpenGL (see the module note).
+    monkeypatch.setattr(page, "_panel_factory", _FakePanel)
+    buttons = (page._preview_button, page._extract_button)
+    assert all(_in_view(button, window) for button in buttons)
+
+    # After a preview and an extraction, with the result lines and Open the new project.
+    page.set_movie(_write_movie(tmp_path / "movie.tif"))
+    assert page.preview() is True
+    _wait(qtbot, page)
+    assert isinstance(page.panel, _FakePanel)
+    monkeypatch.setattr(
+        services,
+        "run",
+        lambda _request: ExtractResult(
+            summary=_summary("swapped", output_path=tmp_path / "x.tether")
+        ),
+    )
+    page.set_condition("WT")
+    assert page.extract(tmp_path / "x.tether") is True
+    _wait(qtbot, page)
+    assert not page._open_button.isHidden() and page.donor_side_label.text()
+    qtbot.wait(50)
+    assert all(_in_view(button, window) for button in buttons)
+    assert page._preview_button.parentWidget() is page.action_bar
 
 
 # --- the page in the shell ---------------------------------------------------------------
@@ -886,3 +1969,271 @@ def test_no_page_a_test_let_go_is_freed_on_a_worker_thread() -> None:
     # thread, the worker finds nothing left to free.
     assert result.returncode == 0, result.stderr[-2000:]
     assert result.stdout.strip() == "worker freed [0]", result.stderr[-2000:]
+
+
+# --- the two halves and the next check (#1952) ------------------------------------------
+
+_LEFT_OFFSET, _RIGHT_OFFSET = 220, 20  # added to the donor (left) and acceptor (right) half
+
+
+def _halves_array() -> np.ndarray:
+    """The spot movie with a known offset added to each 48-px half."""
+    movie = _movie_array().astype(np.float64)
+    movie[:, :, :48] += _LEFT_OFFSET
+    movie[:, :, 48:] += _RIGHT_OFFSET
+    return np.ascontiguousarray(movie, dtype=">u2")
+
+
+def test_the_half_means_are_the_means_of_the_two_split_stacks() -> None:
+    movie = _halves_array()
+    means = ex.half_means(preview_extraction(movie))
+    assert means == pytest.approx((movie[:, :, :48].mean(), movie[:, :, 48:].mean()))
+    swapped = ex.half_means(preview_extraction(movie, options=ExtractOptions(donor_side="right")))
+    assert swapped == pytest.approx(means[::-1])  # the halves as set, not by position
+
+
+def test_no_split_is_no_half_lines() -> None:
+    from tether.project.preview import ExtractionPreview, StageResult
+
+    failed = ExtractionPreview((StageResult("split", "failed", message="no"),))
+    assert ex.half_means(failed) is None
+    assert ex.half_lines(None) == []
+    assert ex.half_lines((812.44, 0.004567)) == [
+        ("Donor half, mean intensity", "812.4", ex.HALF_TEXTS["donor"]),
+        ("Acceptor half, mean intensity", "0.004567", ex.HALF_TEXTS["acceptor"]),
+    ]
+
+
+def _known_halves_movie(path):
+    tifffile.imwrite(path, _halves_array(), photometric="minisblack", byteorder=">")
+    return path
+
+
+def _result_panel_texts(page) -> list[str]:
+    from pyqtgraph.Qt import QtWidgets
+
+    return [label.text() for label in page.result_box.findChildren(QtWidgets.QLabel)]
+
+
+@pytest.mark.gui
+@needs_qt
+def test_a_preview_gives_the_mean_and_the_spots_of_each_half_as_a_description(
+    page, qtbot, tmp_path
+) -> None:
+    movie = _halves_array()
+    page.set_movie(_known_halves_movie(tmp_path / "movie.tif"))
+    assert page.half_lines == []  # nothing before a preview
+    assert page.preview() is True
+    _wait(qtbot, page)
+    donor, acceptor = movie[:, :, :48].mean(), movie[:, :, 48:].mean()
+    assert page.half_lines == [
+        ("Donor half, mean intensity", f"{donor:.4g}", ex.HALF_TEXTS["donor"]),
+        ("Acceptor half, mean intensity", f"{acceptor:.4g}", ex.HALF_TEXTS["acceptor"]),
+    ]
+    # The spots of each half stay in the same panel, as #1948 counts them.
+    assert [line[:2] for line in page.result_lines[:2]] == [
+        ("Donor spots", "3"),
+        ("Acceptor spots", "3"),
+    ]
+    texts = _result_panel_texts(page)
+    assert f"{donor:.4g}. {ex.HALF_TEXTS['donor']}" in texts
+    assert ex.HALVES_NOTE in texts
+    page._clear_preview()
+    assert page.half_lines == [] and ex.HALVES_NOTE not in _result_panel_texts(page)
+
+
+def test_the_inconclusive_verdicts_are_the_cores() -> None:
+    from tether.imaging import side_check
+
+    assert set(ex.INCONCLUSIVE_VERDICTS) == {
+        side_check.VERDICT_INSUFFICIENT,
+        side_check.VERDICT_MIXED,
+        side_check.VERDICT_NOT_RUN,
+    }
+    conclusive = {side_check.VERDICT_CONSISTENT, side_check.VERDICT_SWAPPED}
+    assert conclusive.isdisjoint(ex.INCONCLUSIVE_VERDICTS)
+
+
+def test_the_next_check_escapes_the_note_and_links_to_the_guide() -> None:
+    from tether.gui import about
+
+    text = ex.with_next_check("Donor side: map a<b&c.npz.")
+    assert text.startswith("Donor side: map a&lt;b&amp;c.npz.<br>")
+    assert ex.NEXT_CHECK_TEXT in text
+    url = about.docs_page_url(ex.DONOR_SIDE_GUIDE)
+    assert f'href="{url}#when-the-donor-side-check-cannot-decide"' in text
+
+
+@pytest.mark.gui
+@needs_qt
+@pytest.mark.parametrize("verdict", ["insufficient", "mixed", "not-run", "consistent", "swapped"])
+def test_only_an_inconclusive_check_adds_the_next_check(
+    page, qtbot, tmp_path, monkeypatch, verdict
+) -> None:
+    from pyqtgraph.Qt import QtCore
+
+    import tether.services as services
+    from tether.services import ExtractResult
+
+    summary = _summary(verdict, output_path=tmp_path / "x.tether")
+    monkeypatch.setattr(services, "run", lambda request: ExtractResult(summary=summary))
+    page.set_movie(tmp_path / "movie.tif")
+    assert page.extract(tmp_path / "x.tether") is True
+    _wait(qtbot, page)
+    level, sentence = sp.donor_side_note(summary, donor_side="left")
+    note = f"{'Warning: ' if level == 'warning' else 'Donor side: '}{sentence}."
+    label = page.donor_side_label
+    if verdict in ex.INCONCLUSIVE_VERDICTS:
+        assert label.text() == ex.with_next_check(note)
+        assert label.textFormat() == QtCore.Qt.TextFormat.RichText
+        assert label.openExternalLinks()
+    else:  # a conclusive check is unchanged
+        assert label.text() == note
+        assert ex.NEXT_CHECK_TEXT not in label.text()
+        assert label.textFormat() == QtCore.Qt.TextFormat.PlainText
+
+
+def test_no_text_of_the_halves_or_the_next_check_names_a_half_as_the_donor() -> None:
+    from tether.gui import import_page
+
+    texts = [
+        *ex.HALF_TEXTS.values(),
+        ex.HALVES_NOTE,
+        ex.NEXT_CHECK_TEXT,
+        import_page.HALVES_NOTE,
+        import_page.halves_text((812.4, 405.1)),
+    ]
+    for text in texts:
+        words = set(re.findall(r"[a-z]+", text.lower()))
+        assert words.isdisjoint({"left", "right", "top", "bottom", "brighter", "dimmer"}), text
+
+
+def test_the_extraction_guide_quotes_the_halves_and_the_next_check() -> None:
+    from pathlib import Path
+
+    from tether.gui import import_page
+
+    guide = Path(__file__).resolve().parents[1] / "docs" / "how-to" / "extract-traces.md"
+    text = guide.read_text(encoding="utf-8")
+    page = " ".join(text.split())
+    texts = [*ex.HALF_TEXTS.values(), ex.HALVES_NOTE, ex.NEXT_CHECK_TEXT, import_page.HALVES_NOTE]
+    missing = [quoted for quoted in texts if quoted not in page]
+    assert not missing, missing
+    assert "### When the donor-side check cannot decide" in text  # the link's section
+
+
+# --- the feature values after an extraction (#1967) ------------------------------------------
+
+
+def _has_feature_table(path) -> bool:
+    import h5py
+
+    with h5py.File(path, "r") as f:
+        return "features" in f and "table" in f["features"]
+
+
+@pytest.mark.gui
+@needs_qt
+def test_an_extraction_computes_the_feature_values_when_the_option_is_on(
+    page, qtbot, tmp_path
+) -> None:
+    from tether.project.features import compute_features, read_features
+
+    box = page.features_box
+    assert box.text() == "Compute the feature values after the extraction"
+    assert box.isChecked()  # on by default
+    page.set_movie(_write_movie(tmp_path / "movie.tif"))
+    output = tmp_path / "new.tether"
+    assert page.extract(output) is True
+    _wait(qtbot, page)
+    assert _has_feature_table(output)
+    assert page.result_label.text().startswith("Extracted 3 molecule(s) into new.tether")
+    assert page.result_label.text().endswith("Computed the feature values of 3 molecule(s)")
+    assert not page._open_button.isHidden()
+    # They are the values of a direct call.
+    ours = read_features(output)
+    compute_features(output)
+    direct = read_features(output)
+    for name in ours.dtype.names[2:]:
+        np.testing.assert_array_equal(ours[name], direct[name], err_msg=name)
+
+
+@pytest.mark.gui
+@needs_qt
+def test_with_the_option_off_an_extraction_writes_no_feature_values(page, qtbot, tmp_path) -> None:
+    page.features_box.setChecked(False)
+    page.set_movie(_write_movie(tmp_path / "movie.tif"))
+    output = tmp_path / "new.tether"
+    assert page.extract(output) is True
+    _wait(qtbot, page)
+    assert output.is_file() and not _has_feature_table(output)
+    assert "feature values" not in page.result_label.text()
+
+
+@pytest.mark.gui
+@needs_qt
+def test_a_failed_feature_computation_keeps_the_project_and_says_so(
+    page, qtbot, tmp_path, monkeypatch
+) -> None:
+    from tether.services import feature_values
+    from tether.services.base import CommandFailed
+
+    def fail(_request):
+        raise CommandFailed("the disk is full")
+
+    monkeypatch.setattr(feature_values, "run", fail)
+    page.set_movie(_write_movie(tmp_path / "movie.tif"))
+    output = tmp_path / "new.tether"
+    assert page.extract(output) is True
+    _wait(qtbot, page)
+    assert output.is_file() and page.last_result.summary.n_molecules == 3
+    assert page.result_label.text().endswith(
+        "Feature values not computed: the disk is full. Compute now in Curate and correct "
+        "computes them"
+    )
+    assert not page._open_button.isHidden()
+
+
+@pytest.mark.gui
+@needs_qt
+def test_extract_asks_in_the_remembered_folder_not_the_movies(qtbot, tmp_path, monkeypatch) -> None:
+    """**Extract…** names the project after the movie, in the folder of ``folders`` (#1945)."""
+    from pyqtgraph.Qt import QtWidgets
+
+    from tether.gui.preferences import DialogFolders
+
+    raw = tmp_path / "raw"
+    raw.mkdir()
+    work, results = tmp_path / "work", tmp_path / "results"
+    work.mkdir()
+    results.mkdir()
+    prefs = tmp_path / "cfg" / "preferences.json"
+    folders = DialogFolders(prefs, documents=lambda: work)
+    section = ex.ExtractionSection(status=lambda _m: None, folders=folders)
+    qtbot.addWidget(section.widget)
+    asked: list[str] = []
+    answer = {"path": str(results / "chosen")}
+
+    def save(_parent, _title, start, _filter):
+        asked.append(start)
+        return answer["path"], ""
+
+    monkeypatch.setattr(QtWidgets.QFileDialog, "getSaveFileName", staticmethod(save))
+    extracted: list[str] = []
+    monkeypatch.setattr(section, "extract", extracted.append)
+    button = next(
+        b for b in section.widget.findChildren(QtWidgets.QPushButton) if b.text() == "&Extract…"
+    )
+    section.set_movie(raw / "movie.tif")
+    try:
+        button.click()
+        # Nothing remembered yet: the work folder, with the movie's name, never its folder.
+        assert asked == [str(work / "movie.tether")]
+        assert extracted == [str(results / "chosen.tether")]
+        button.click()  # the next one starts where the last project was chosen
+        assert asked[-1] == str(results / "movie.tether")
+        answer["path"] = ""  # a cancelled dialog remembers nothing
+        button.click()
+        assert len(extracted) == 2
+    finally:
+        section.close()

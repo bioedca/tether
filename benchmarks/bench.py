@@ -121,11 +121,25 @@ def _cmd_one(args: argparse.Namespace) -> int:
 
 
 def _kill_group(proc: subprocess.Popen) -> None:
-    """Kill ``proc`` and its process group on POSIX."""
+    """Kill ``proc`` and its process group on POSIX.
+
+    A group that is already gone is not an error. Nor is ``EPERM`` once ``proc`` has exited:
+    macOS refuses ``killpg`` on a group whose only member exited and waits to be reaped, and
+    ``poll`` sees (and reaps) that exit (#2008). While ``proc`` still runs, ``EPERM`` is a real
+    permission problem: ``proc`` itself is still killed, then the error is raised.
+    """
+    denied = None
     if hasattr(os, "killpg"):
-        with contextlib.suppress(ProcessLookupError):
+        try:
             os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        except PermissionError as exc:
+            if proc.poll() is None:
+                denied = exc
     proc.kill()
+    if denied is not None:
+        raise denied
 
 
 def run_child(cmd: list[str], timeout: float = CHILD_TIMEOUT_S) -> dict:

@@ -131,6 +131,7 @@ def test_corrected_e_is_refused_while_the_state_does_not_allow_it(shell, tmp_pat
     project = _store(tmp_path)
     assert shell.load_project(project.path) is not None  # GAMMA_REVIEW, not approved
     page = shell.analysis_section
+    page.remove_series(0)  # the default layer (#1973): the layer list holds only "kept"
     page.set_plot("population_raw_fret_cloud")
     page.add_series(PlotSeries("kept", None))
     out = tmp_path / "corrected.json"

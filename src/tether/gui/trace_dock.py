@@ -49,6 +49,24 @@ the project's photobleach pass stores it in ``/molecules.bleach_frames``
 ([`TraceView.bleach_frames`][tether.gui.trace_dock.TraceView]). The calibration window keeps its
 own mark, a band in the acceptor colour.
 
+**Muted E outside the window** (#1959). After both dyes bleach, E is a ratio of two values near
+zero and the FRET panel fills with full-height spikes. So E is drawn in two layers: the whole
+trace faint ([`TraceDock.fret_curve`][], at a low opacity), and the frames inside the analysis
+window over it at full contrast ([`TraceDock.fret_window_curve`][]). Only the part inside the
+window sets the FRET panel's auto range: the faint layer is added with ``ignoreBounds``, so an
+auto-range of the panel never zooms out to the spikes. The default view stays ``0-1``
+(PRD §7.3). It is a view: no stored E value changes.
+
+**Calibration band** (#1958). The legend names the calibration window's band
+(**Calibration window**), and the **Calibration band** box at the right end of the legend
+hides and shows it
+([`TraceDock.set_calibration_band_shown`][]); the shell stores that choice in the preferences
+file. The band is hatched and has solid edges, so it differs from the analysis window's dashed
+lines and grey shade by more than colour. A calibration window that covers the whole trace
+draws no band, which would tint the whole plot and say nothing: the legend entry reads
+**Calibration window: whole trace** instead. The choice is a view: it writes nothing to the
+project.
+
 **Intensity display** (#364). A **Relative / Normalized / ND-Raw** switch above the plots chooses
 what the intensity panel draws ([`TraceView.intensity`][tether.gui.trace_dock.TraceView]):
 **ND-Raw**, the default, the trace's intensities in a.u. with their total; **Relative**, each
@@ -56,6 +74,34 @@ channel's share of the frame's total, ``D / (D + A)`` and ``A / (D + A)``; **Nor
 channel min–max scaled over the analysis window, as tMAVEN's ``normalize_minmax_ind`` scales it.
 The FRET panel does not change with it. The **G** key shows or hides the grid
 ([`TraceDock.toggle_grid`][]). Both are views: they write nothing to the project.
+
+**Legend** (#1955). A strip above the plots names the intensity curves, each with a swatch
+at least as thick as its line ([`TraceDock.legend`][]). It sits outside every data area and
+cannot be dragged, so it never covers a trace and a drag on a plot always pans or zooms the plot.
+The total's entry shows only while the total is drawn.
+
+**Reset view** (#1957). A zoom or a pan of the time plots is undone by the **Reset view**
+button above them or its curation key (**Home** by default), which return both plots to the
+whole trace ([`TraceDock.reset_view`][]). Selecting another molecule does the same unless the
+**Keep zoom** box is on. The intensity plot shows its own time-axis values whenever its time
+range differs from the FRET plot's, so the top plot is never read off an axis that is not its own.
+
+**Idealized path** (#1972). The step overlay is drawn above every E curve, wider than them
+([`IDEALIZED_PATH_WIDTH`][]), in the theme's ``idealized`` token, which meets the 3 : 1
+non-text contrast floor against the plot background in every theme and differs from the E
+colour. The E histogram beside it draws one horizontal marker at each state level the drawn
+path visits ([`state_levels`][], [`TraceDock.state_marker_levels`][]); a molecule with no
+path draws none, and the markers hide whenever the path does. The overlay and its markers are
+hidden and shown by [`TraceDock.set_idealization_shown`][] (the shell's curation key, **S**
+by default); the path itself is kept, and the choice is a view that writes nothing.
+
+**View options** (#1960). The **View options** menu at the right end of the legend has a
+check box for each optional part of the panel: **Cross-correlation**, **Intensity histogram**
+and **E histogram** ([`TRACE_PARTS`][], [`TraceDock.set_part_shown`][]). A hidden part leaves
+the plot grid, so the traces take its area, and it is not computed: a hidden cross-correlation
+is not calculated when a molecule is selected, and a hidden histogram is not binned. Showing it
+again computes it for the shown trace. Every part shows by default; the shell stores the choice
+in the preferences file. The choice is a view: it writes nothing to the project.
 
 **Lazy Qt import.** As in [`tether.gui.movie_panel`][], pyqtgraph and its Qt
 binding are imported lazily inside [`TraceDock.__init__`][], so importing this
@@ -79,7 +125,7 @@ from tether.services.curation import apparent_fret, corrected_fret, cross_correl
 if TYPE_CHECKING:
     # Type-only imports (never executed at runtime, so the module stays Qt-free to
     # import): give the accessors real pyqtgraph/Qt types for consumers/IDEs.
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterable
 
     import pyqtgraph as pg
     from pyqtgraph.Qt import QtWidgets
@@ -90,18 +136,27 @@ if TYPE_CHECKING:
 
 __all__ = [
     "ANALYSIS_WINDOW_TEXT",
+    "CALIBRATION_BAND_TEXT",
     "CALIBRATION_WINDOW_TEXT",
     "DEFAULT_CROSSCORR_MAX_LAG",
     "IDEALIZATION_HIDDEN_TEXT",
+    "IDEALIZED_PATH_WIDTH",
     "INTENSITY_MODE_LABELS",
+    "KEEP_ZOOM_TEXT",
     "NO_CORRECTION_TEXT",
     "OUTSIDE_WINDOW_TEXT",
+    "RESET_VIEW_TEXT",
+    "TRACE_PARTS",
+    "TRACE_PART_LABELS",
     "UNREAD_STATE_TEXT",
+    "VIEW_OPTIONS_TEXT",
+    "TracePart",
     "Efficiency",
     "IntensityMode",
     "TimeMode",
     "TraceDock",
     "TraceView",
+    "state_levels",
     "trace_from_smd",
 ]
 
@@ -118,11 +173,27 @@ INTENSITY_MODE_LABELS: dict[IntensityMode, str] = {
     "normalized": "Normalized",
     "raw": "ND-Raw",
 }
+#: An optional part of the trace panel that **View options** hides and shows (#1960).
+TracePart = Literal["crosscorr", "intensity_histogram", "fret_histogram"]
+#: The optional parts, in the order the **View options** menu lists them (#1960).
+TRACE_PARTS: tuple[TracePart, ...] = ("crosscorr", "intensity_histogram", "fret_histogram")
+#: The menu's label for each optional part (#1960).
+TRACE_PART_LABELS: dict[TracePart, str] = {
+    "crosscorr": "Cross-correlation",
+    "intensity_histogram": "Intensity histogram",
+    "fret_histogram": "E histogram",
+}
 
 # --- familiar smFRET display conventions (PRD §7.3) --------------------------
 # The colours are named tokens of tether.gui.theme (donor green, acceptor red, FRET
 # blue, total grey, and an idealized line that stays visible in both themes, #617).
 _MARGINAL_ALPHA = 160  # opacity of the marginal-histogram bars (0-255)
+#: The pen width of the idealized path, in pixels (#1972): wider than the E curve (1 px), so
+#: the fitted steps read over a noisy trace. A rendering default; nothing stored depends on it.
+IDEALIZED_PATH_WIDTH = 2.5
+# The path's z-value: above every E curve, whatever order the curves were added in (#1972).
+_IDEALIZED_Z = 10
+_STATE_MARKER_WIDTH = 1.5  # the pen width of a state-level marker on the E histogram
 
 _FRET_LABEL = "apparent E"
 _CORRECTED_LABEL = "corrected E"
@@ -139,8 +210,17 @@ DEFAULT_CROSSCORR_MAX_LAG = 50
 #: The text that names each kind of window in the trace view (#928).
 ANALYSIS_WINDOW_TEXT = "Analysis window: the frames the analysis reads (dashed lines)"
 CALIBRATION_WINDOW_TEXT = (
-    "Calibration window: the frames whose bleach step is the gamma evidence (shaded band)"
+    "Calibration window: the frames whose bleach step is the gamma evidence "
+    "(hatched band with solid edges)"
 )
+#: The tooltip of the box that hides and shows the calibration band (#1958).
+CALIBRATION_BAND_TEXT = "Show the calibration window as a hatched band on the intensity plot"
+#: The legend's name for the calibration band, and for a window that covers the whole trace,
+#: which draws no band (#1958).
+_CALIBRATION_LEGEND = "Calibration window"
+_CALIBRATION_LEGEND_WHOLE = "Calibration window: whole trace"
+_CALIBRATION_HATCH_ALPHA = 110  # opacity of the band's hatch lines (0-255)
+_CALIBRATION_EDGE_ALPHA = 200  # opacity of the band's solid edges (0-255)
 #: The note on the FRET panel for a molecule with no valid correction while the corrected
 #: side is chosen (#362): it shows apparent E and says so, never a blank.
 NO_CORRECTION_TEXT = "No valid correction for this molecule: showing apparent E"
@@ -152,14 +232,38 @@ UNREAD_STATE_TEXT = "corrected E needs an approved correction, and no correction
 #: What the grey shade on the time-series panels marks (#364).
 OUTSIDE_WINDOW_TEXT = "Outside the analysis window: frames the analysis does not read (grey shade)"
 _BLEACH_TEXT = "{channel} first-bleach frame, as the project's photobleach pass stored it"
+#: The tooltips of the zoom controls above the plots (#1957).
+RESET_VIEW_TEXT = "Show the whole trace in the intensity and FRET plots again"
+KEEP_ZOOM_TEXT = "Keep the zoom of the plots when you select another molecule"
+VIEW_OPTIONS_TEXT = "Choose which optional plots the trace panel shows"
+#: Where each optional part sits in the plot grid: (row, column) (#1960).
+_PART_CELLS: dict[TracePart, tuple[int, int]] = {
+    "intensity_histogram": (0, 1),
+    "fret_histogram": (1, 1),
+    "crosscorr": (2, 0),
+}
 _INTENSITY_LABELS: dict[IntensityMode, tuple[str, str]] = {
     "raw": ("Intensity", "a.u."),
     "relative": ("Relative intensity", ""),
     "normalized": ("Normalized intensity", ""),
 }
 _SHADE_ALPHA = 40  # opacity of the out-of-window shade (0-255)
+#: The opacity of E drawn outside the analysis window (#1959): faint, so the post-bleach
+#: spikes do not catch the eye, but still there to read.
+_MUTED_E_OPACITY = 0.3
 _GRID_ALPHA = 0.2
 
+#: The legend's entries, left to right: each curve of the intensity panel by its theme token
+#: and the name the legend shows (#1955).
+_LEGEND_ENTRIES: tuple[tuple[str, str], ...] = (
+    ("donor", "Donor"),
+    ("acceptor", "Acceptor"),
+    ("total", "Total"),
+)
+#: A legend swatch, in pixels: a bar this long, and at least this thick or as thick as the
+#: curve it names, whichever is thicker (#1955).
+_LEGEND_SWATCH_LENGTH = 18
+_LEGEND_SWATCH_THICKNESS = 4
 _CROSSCORR_LABEL = "cross-correlation"
 _CROSSCORR_RANGE = (-1.0, 1.0)  # a Pearson-normalized curve lies in [-1, 1]
 
@@ -377,6 +481,16 @@ def _checked_window(
     return start, stop
 
 
+def _inside_window(values: np.ndarray, window: tuple[int, int] | None) -> np.ndarray:
+    """``values`` with ``NaN`` on each frame outside ``window`` (all of them kept for ``None``)."""
+    if window is None:
+        return values
+    inside = np.full(values.shape, np.nan, dtype=np.float64)
+    start, stop = window
+    inside[start:stop] = values[start:stop]
+    return inside
+
+
 def _checked_bleach_frames(frames: object, n_frames: int) -> tuple[int, int]:
     """Return ``frames`` as a ``(donor, acceptor)`` int pair inside ``[0, n_frames]``.
 
@@ -482,6 +596,20 @@ def _step_edges(centers: np.ndarray, step: float) -> np.ndarray:
     edges[0] = centers[0] - (edges[1] - centers[0])
     edges[-1] = centers[-1] + (centers[-1] - edges[-2])
     return edges
+
+
+def state_levels(idealized: np.ndarray | None) -> np.ndarray:
+    """The distinct state levels an idealized path visits, ascending (#1972).
+
+    ``idealized`` is a per-frame idealized FRET level, ``NaN`` where the path has no state
+    (outside the analysis window). Each finite value is the mean of the state of that frame,
+    so the distinct finite values are the states the path visits. ``None``, an empty path or
+    an all-``NaN`` path visits none and returns an empty array.
+    """
+    if idealized is None:
+        return np.empty(0, dtype=np.float64)
+    arr = np.asarray(idealized, dtype=np.float64).ravel()
+    return np.unique(arr[np.isfinite(arr)])
 
 
 class TraceDock:
@@ -606,8 +734,107 @@ class TraceDock:
         self._intensity_combo.currentIndexChanged.connect(self._on_intensity_combo_changed)
         toggles.addWidget(mode_label)
         toggles.addWidget(self._intensity_combo)
+        # The calibration band's view option (#1958). Like the boxes above, it takes no
+        # keyboard focus, so Space stays a curation key; the shell stores the choice. It sits
+        # at the right end of the legend strip, beside the entry it hides, because one more
+        # box in this row would widen the window past an 800-pixel screen.
+        self._calibration_shown = True
+        self._calibration_callbacks: list[Callable[[bool], object]] = []
+        self._calibration_checkbox = QtWidgets.QCheckBox("Calibration band")
+        self._calibration_checkbox.setObjectName("trace-calibration-band")
+        self._calibration_checkbox.setChecked(True)
+        self._calibration_checkbox.setFocusPolicy(QtCore.Qt.FocusPolicy.NoFocus)
+        self._calibration_checkbox.setToolTip(CALIBRATION_BAND_TEXT)
+        self._calibration_checkbox.toggled.connect(self._on_calibration_checkbox_toggled)
         toggles.addStretch(1)
+        # The way back from a zoom or a pan (#1957). Like the boxes, neither control takes
+        # keyboard focus, so Space and the arrow keys stay curation keys.
+        self._keep_zoom = False
+        self._keep_zoom_checkbox = QtWidgets.QCheckBox("Keep zoom")
+        self._keep_zoom_checkbox.setObjectName("trace-keep-zoom")
+        self._keep_zoom_checkbox.setFocusPolicy(QtCore.Qt.FocusPolicy.NoFocus)
+        self._keep_zoom_checkbox.setToolTip(KEEP_ZOOM_TEXT)
+        self._keep_zoom_checkbox.toggled.connect(self.set_keep_zoom)
+        toggles.addWidget(self._keep_zoom_checkbox)
+        self._reset_view_button = QtWidgets.QPushButton("Reset view")
+        self._reset_view_button.setObjectName("trace-reset-view")
+        self._reset_view_button.setFocusPolicy(QtCore.Qt.FocusPolicy.NoFocus)
+        self._reset_view_button.setToolTip(RESET_VIEW_TEXT)
+        self._reset_view_button.clicked.connect(self.reset_view)
+        toggles.addWidget(self._reset_view_button)
         vbox.addLayout(toggles)
+
+        # The legend (#1955): a strip of its own above the plots, outside every data area, so
+        # it never covers a trace and a drag that starts on a plot always pans or zooms it. It
+        # is a row of Qt widgets, not a pyqtgraph legend, so nothing can drag it anywhere.
+        # Each swatch is a bar at least as thick as the curve it names (apply_theme draws it).
+        self._legend = QtWidgets.QWidget()
+        self._legend.setObjectName("trace-legend")
+        legend_row = QtWidgets.QHBoxLayout(self._legend)
+        legend_row.setContentsMargins(0, 0, 0, 0)
+        legend_row.setSpacing(12)
+        self._legend_entries: dict[str, QtWidgets.QWidget] = {}
+        self._legend_swatches: dict[str, QtWidgets.QLabel] = {}
+        for token, name in _LEGEND_ENTRIES:
+            entry = QtWidgets.QWidget()
+            entry.setObjectName(f"trace-legend-{token}")
+            entry_row = QtWidgets.QHBoxLayout(entry)
+            entry_row.setContentsMargins(0, 0, 0, 0)
+            entry_row.setSpacing(4)
+            swatch = QtWidgets.QLabel()
+            swatch.setObjectName(f"trace-legend-{token}-swatch")
+            entry_row.addWidget(swatch, 0, QtCore.Qt.AlignmentFlag.AlignVCenter)
+            entry_row.addWidget(QtWidgets.QLabel(name))
+            legend_row.addWidget(entry)
+            self._legend_entries[token] = entry
+            self._legend_swatches[token] = swatch
+        # The calibration band's entry (#1958): a swatch drawn like the band, hatched between
+        # two solid edges, and its name, which says when the window is the whole trace.
+        calibration_entry = QtWidgets.QWidget()
+        calibration_entry.setObjectName("trace-legend-calibration")
+        calibration_row = QtWidgets.QHBoxLayout(calibration_entry)
+        calibration_row.setContentsMargins(0, 0, 0, 0)
+        calibration_row.setSpacing(4)
+        self._calibration_swatch = QtWidgets.QLabel()
+        self._calibration_swatch.setObjectName("trace-legend-calibration-swatch")
+        calibration_row.addWidget(self._calibration_swatch, 0, QtCore.Qt.AlignmentFlag.AlignVCenter)
+        self._calibration_label = QtWidgets.QLabel(_CALIBRATION_LEGEND)
+        self._calibration_label.setObjectName("trace-legend-calibration-label")
+        calibration_row.addWidget(self._calibration_label)
+        calibration_entry.setToolTip(CALIBRATION_WINDOW_TEXT)
+        calibration_entry.setVisible(False)  # until a trace with a calibration window shows
+        legend_row.addWidget(calibration_entry)
+        self._legend_entries["calibration"] = calibration_entry
+        legend_row.addStretch(1)
+        legend_row.addWidget(self._calibration_checkbox)
+        # The optional parts' view options (#1960): a menu, not three more boxes, so the strip
+        # stays narrow. Like the boxes it takes no keyboard focus, so Space stays a curation key.
+        self._shown_parts: dict[TracePart, bool] = dict.fromkeys(TRACE_PARTS, True)
+        self._parts_callbacks: list[Callable[[frozenset[TracePart]], object]] = []
+        self._view_options_menu = QtWidgets.QMenu(self._widget)
+        self._view_options_menu.setObjectName("trace-view-options-menu")
+        self._part_actions: dict[TracePart, Any] = {}
+        for part in TRACE_PARTS:
+            action = self._view_options_menu.addAction(TRACE_PART_LABELS[part])
+            action.setCheckable(True)
+            action.setChecked(True)
+            action.setObjectName(f"trace-view-{part}")
+            action.toggled.connect(
+                lambda checked, part=part: self._on_part_action_toggled(part, checked)
+            )
+            self._part_actions[part] = action
+        self._view_options_button = QtWidgets.QToolButton()
+        self._view_options_button.setObjectName("trace-view-options")
+        self._view_options_button.setText("View options")
+        self._view_options_button.setAccessibleName("View options")
+        self._view_options_button.setToolTip(VIEW_OPTIONS_TEXT)
+        self._view_options_button.setMenu(self._view_options_menu)
+        self._view_options_button.setPopupMode(
+            QtWidgets.QToolButton.ToolButtonPopupMode.InstantPopup
+        )
+        self._view_options_button.setFocusPolicy(QtCore.Qt.FocusPolicy.NoFocus)
+        legend_row.addWidget(self._view_options_button)
+        vbox.addWidget(self._legend)
 
         self._graphics = pg.GraphicsLayoutWidget()
         vbox.addWidget(self._graphics)
@@ -630,7 +857,6 @@ class TraceDock:
         # "a.u." is dimensionless — suppress pyqtgraph's auto SI prefixing, which
         # would relabel the axis "k a.u." and silently rescale the shown values.
         self._intensity_plot.getAxis("left").enableAutoSIPrefix(False)
-        self._intensity_plot.addLegend(offset=(-10, 10))
         self._intensity_plot.getAxis("bottom").setStyle(showValues=False)  # shared axis below
 
         self._intensity_hist = self._graphics.addPlot(row=0, col=1)
@@ -691,13 +917,27 @@ class TraceDock:
         # --- persistent curves (updated in place by set_trace) ---------------
         # Pens come from the theme in apply_theme, which runs below and on each
         # change of theme.
-        self._donor_curve = self._intensity_plot.plot([], [], name="Donor")
-        self._acceptor_curve = self._intensity_plot.plot([], [], name="Acceptor")
-        self._total_curve = self._intensity_plot.plot([], [], name="Total")
-        self._fret_curve = self._fret_plot.plot([], [], connect="finite")
-        # Reserved idealization step overlay (empty/hidden until M2 S6).
+        # The legend above the plots names them (#1955); the plot itself carries no legend.
+        self._donor_curve = self._intensity_plot.plot([], [])
+        self._acceptor_curve = self._intensity_plot.plot([], [])
+        self._total_curve = self._intensity_plot.plot([], [])
+        # E over the whole trace, faint, and the frames inside the analysis window over it at
+        # full contrast (#1959). The faint layer ignores bounds, so the spikes after a bleach
+        # never set the panel's auto range; the window layer does.
+        self._fret_curve = pg.PlotDataItem([], [], connect="finite")
+        self._fret_curve.setOpacity(_MUTED_E_OPACITY)
+        self._fret_plot.addItem(self._fret_curve, ignoreBounds=True)
+        self._fret_window_curve = self._fret_plot.plot([], [], connect="finite")
+        # The idealization step overlay (empty/hidden until a fit draws one). Its z-value puts
+        # it above every E curve, whatever order they were added in (#1972).
         self._idealization_curve = self._fret_plot.plot([], [], stepMode="center")
+        self._idealization_curve.setZValue(_IDEALIZED_Z)
         self._idealization_curve.setVisible(False)
+        # Whether the overlay and its state markers show (#1972): a view, toggled by a key.
+        self._idealization_shown = True
+        # The E histogram's state-level markers (#1972): one horizontal line at each level
+        # the drawn path visits, redrawn by _render_idealization.
+        self._state_markers: list[Any] = []
         # The analysis-window bounds on the FRET panel: a line at the first frame
         # inside the window and one at the first frame after it (#359).
         self._window_lines = (
@@ -708,8 +948,9 @@ class TraceDock:
             self._fret_plot.addItem(line, ignoreBounds=True)
             line.setVisible(False)
             line.setToolTip(ANALYSIS_WINDOW_TEXT)
-        # The calibration window (#928): a shaded band on the intensity panel, where the
-        # bleach steps are, so it never reads as the analysis window's dashed lines.
+        # The calibration window (#928): a band on the intensity panel, where the bleach
+        # steps are, so it never reads as the analysis window's dashed lines. It is hatched
+        # and has solid edges (#1958), so the two differ by more than colour.
         self._calibration_band = pg.LinearRegionItem(movable=False)
         self._calibration_band.setZValue(-10)
         self._calibration_band.setToolTip(CALIBRATION_WINDOW_TEXT)
@@ -758,6 +999,12 @@ class TraceDock:
             line.sigPositionChanged.connect(self._on_cursor_dragged)
         self._crosscorr_curve = self._crosscorr_plot.plot([], [])
         self._set_crosscorr_axis_label()
+        # The intensity plot's time-axis values show while its time range is not the FRET
+        # plot's (#1957): the x-link lines the two up by pixels, so their ranges differ
+        # whenever their left axes differ in width.
+        self._intensity_time_values = False
+        for plot in (self._intensity_plot, self._fret_plot):
+            plot.getViewBox().sigXRangeChanged.connect(self._sync_time_values)
 
         # Marginal-histogram bar items (created lazily; replaced on each update). The
         # intensity marginal is the total in ND-Raw, and the donor beside the acceptor
@@ -782,19 +1029,25 @@ class TraceDock:
             (self._acceptor_curve, "acceptor", 1.0),
             (self._total_curve, "total", 1.0),
             (self._fret_curve, "fret", 1.0),
-            (self._idealization_curve, "idealized", 1.5),
+            (self._fret_window_curve, "fret", 1.0),
+            (self._idealization_curve, "idealized", IDEALIZED_PATH_WIDTH),
             (self._crosscorr_curve, "total", 1.5),
         ):
             curve.setPen(pg.mkPen(active.trace(token), width=width))
+        for marker in self._state_markers:
+            marker.setPen(self._state_marker_pen(active))
+        self._draw_legend_swatches(active)
         reference = pg.mkPen(active.color("plot-axis"), width=1.0, style=self._dash_line())
         self._crosscorr_zero.setPen(reference)
         self._crosscorr_lag0.setPen(reference)
         bound = pg.mkPen(active.trace("idealized"), width=1.0, style=self._dash_line())
         for line in self._window_lines:
             line.setPen(bound)
-        band = pg.mkColor(active.trace("acceptor"))
-        band.setAlpha(40)
-        self._calibration_band.setBrush(pg.mkBrush(band))
+        self._calibration_band.setBrush(self._calibration_brush(active))
+        edge = self._calibration_edge_pen(active)
+        for line in self._calibration_band.lines:
+            line.setPen(edge)
+        self._draw_calibration_swatch(active)
         shade = pg.mkBrush(theme.rgba(active.color("plot-axis"), _SHADE_ALPHA))
         for pair in self._outside_shades:
             for item in pair:
@@ -813,6 +1066,52 @@ class TraceDock:
             self._intensity_bars.setOpts(brush=self._intensity_bar_brush())
         if self._acceptor_bars is not None:
             self._acceptor_bars.setOpts(brush=self._bar_brush("acceptor"))
+
+    def _draw_legend_swatches(self, active: theme.Theme) -> None:
+        """Draw each legend swatch as a bar in its curve's colour, at least as thick (#1955)."""
+        from pyqtgraph.Qt import QtGui
+
+        curves = {
+            "donor": self._donor_curve,
+            "acceptor": self._acceptor_curve,
+            "total": self._total_curve,
+        }
+        for token, swatch in self._legend_swatches.items():
+            width = curves[token].opts["pen"].widthF()
+            thickness = max(_LEGEND_SWATCH_THICKNESS, math.ceil(width))
+            pixmap = QtGui.QPixmap(_LEGEND_SWATCH_LENGTH, thickness)
+            pixmap.fill(QtGui.QColor(active.trace(token)))
+            swatch.setPixmap(pixmap)
+
+    def _calibration_brush(self, active: theme.Theme) -> Any:
+        """The calibration band's brush: diagonal hatch lines in the acceptor colour (#1958)."""
+        from pyqtgraph.Qt import QtCore, QtGui
+
+        colour = QtGui.QColor(*theme.rgba(active.trace("acceptor"), _CALIBRATION_HATCH_ALPHA))
+        return QtGui.QBrush(colour, QtCore.Qt.BrushStyle.BDiagPattern)
+
+    def _calibration_edge_pen(self, active: theme.Theme) -> Any:
+        """The calibration band's edges: solid lines, unlike the analysis window's dashes."""
+        colour = theme.rgba(active.trace("acceptor"), _CALIBRATION_EDGE_ALPHA)
+        return self._pg.mkPen(colour, width=1.5)
+
+    def _draw_calibration_swatch(self, active: theme.Theme) -> None:
+        """Draw the calibration entry's swatch as the band looks: hatched, with solid edges."""
+        from pyqtgraph.Qt import QtGui
+
+        height = 3 * _LEGEND_SWATCH_THICKNESS
+        pixmap = QtGui.QPixmap(_LEGEND_SWATCH_LENGTH, height)
+        # Transparent outside the hatch lines: the acceptor colour at opacity 0.
+        pixmap.fill(QtGui.QColor(*theme.rgba(active.trace("acceptor"), 0)))
+        painter = QtGui.QPainter(pixmap)
+        try:
+            painter.fillRect(pixmap.rect(), self._calibration_brush(active))
+            painter.setPen(self._calibration_edge_pen(active))
+            painter.drawLine(0, 0, 0, height - 1)
+            painter.drawLine(_LEGEND_SWATCH_LENGTH - 1, 0, _LEGEND_SWATCH_LENGTH - 1, height - 1)
+        finally:
+            painter.end()
+        self._calibration_swatch.setPixmap(pixmap)
 
     def _dash_line(self) -> Any:
         from pyqtgraph.Qt import QtCore
@@ -841,6 +1140,15 @@ class TraceDock:
         return self._widget
 
     @property
+    def legend(self) -> QtWidgets.QWidget:
+        """The legend strip above the plots: a swatch and a name for each intensity curve (#1955).
+
+        It sits outside every plot's data area and cannot be dragged, so it never covers a
+        trace and never takes a drag meant for a plot.
+        """
+        return self._legend
+
+    @property
     def graphics(self) -> pg.GraphicsLayoutWidget:
         """The underlying ``pyqtgraph.GraphicsLayoutWidget``."""
         return self._graphics
@@ -854,6 +1162,26 @@ class TraceDock:
     def tags(self) -> TagPanel:
         """The row under the reject reason that shows and edits the free tags (#634)."""
         return self._tags
+
+    @property
+    def reset_view_button(self) -> QtWidgets.QPushButton:
+        """The **Reset view** button (#1957); without a trace it does nothing."""
+        return self._reset_view_button
+
+    @property
+    def keep_zoom_checkbox(self) -> QtWidgets.QCheckBox:
+        """The **Keep zoom** box (#1957): on, a new molecule keeps the zoom."""
+        return self._keep_zoom_checkbox
+
+    @property
+    def keep_zoom(self) -> bool:
+        """Whether a new molecule keeps the zoom of the time plots (#1957)."""
+        return self._keep_zoom
+
+    @property
+    def intensity_time_values(self) -> bool:
+        """Whether the intensity plot shows its own time-axis values (#1957)."""
+        return self._intensity_time_values
 
     @property
     def time_checkbox(self) -> QtWidgets.QCheckBox:
@@ -965,6 +1293,29 @@ class TraceDock:
         return self._fret_hist
 
     @property
+    def view_options_button(self) -> QtWidgets.QToolButton:
+        """The **View options** button at the right end of the legend (#1960)."""
+        return self._view_options_button
+
+    @property
+    def view_options_menu(self) -> QtWidgets.QMenu:
+        """The **View options** menu: one check box for each of [`TRACE_PARTS`][] (#1960)."""
+        return self._view_options_menu
+
+    def part_action(self, part: TracePart) -> Any:
+        """The ``QAction`` (a check box in **View options**) that hides and shows ``part``."""
+        return self._part_actions[self._checked_part(part)]
+
+    def part_shown(self, part: TracePart) -> bool:
+        """Whether ``part``, one of [`TRACE_PARTS`][], shows on the panel (#1960)."""
+        return self._shown_parts[self._checked_part(part)]
+
+    @property
+    def hidden_parts(self) -> frozenset[TracePart]:
+        """The optional parts **View options** hides now; empty by default (#1960)."""
+        return frozenset(part for part in TRACE_PARTS if not self._shown_parts[part])
+
+    @property
     def crosscorr_plot(self) -> pg.PlotItem:
         """The bottom-left ``PlotItem``: the trace's donor–acceptor cross-correlation vs lag."""
         return self._crosscorr_plot
@@ -1014,6 +1365,11 @@ class TraceDock:
         return self._acceptor_bars
 
     @property
+    def fret_histogram_bars(self) -> pg.BarGraphItem | None:
+        """The E histogram's bars, or ``None`` while it is hidden or has no trace (#1960)."""
+        return self._fret_bars
+
+    @property
     def intensity_histogram_bars(self) -> pg.BarGraphItem | None:
         """The intensity marginal's bars: the total in ND-Raw, else the donor (#364)."""
         return self._intensity_bars
@@ -1022,9 +1378,21 @@ class TraceDock:
     def fret_curve(self) -> pg.PlotDataItem:
         """The blue FRET-efficiency curve in the FRET panel, broken at non-finite samples.
 
-        It draws [`displayed_e`][]: apparent E, or corrected E on the corrected side (#362).
+        It draws [`displayed_e`][] over the whole trace: apparent E, or corrected E on the
+        corrected side (#362). It is drawn faint and does not set the panel's auto range;
+        [`fret_window_curve`][] draws the frames inside the analysis window over it (#1959).
         """
         return self._fret_curve
+
+    @property
+    def fret_window_curve(self) -> pg.PlotDataItem:
+        """The part of [`fret_curve`][] inside the analysis window, at full contrast (#1959).
+
+        The same values, with ``NaN`` on each frame outside the window, so the curve breaks
+        there. It is the only E curve that sets the FRET panel's auto range. With no window it
+        draws the whole trace.
+        """
+        return self._fret_window_curve
 
     @property
     def idealization_curve(self) -> pg.PlotDataItem:
@@ -1051,8 +1419,27 @@ class TraceDock:
 
     @property
     def calibration_band(self) -> pg.LinearRegionItem:
-        """The intensity panel's calibration-window band (hidden with no window)."""
+        """The intensity panel's calibration-window band.
+
+        Hidden with no window, with a window that covers the whole trace, and while the
+        **Calibration band** box is off (#1958).
+        """
         return self._calibration_band
+
+    @property
+    def calibration_band_checkbox(self) -> QtWidgets.QCheckBox:
+        """The **Calibration band** box (#1958): off hides the band and its legend entry."""
+        return self._calibration_checkbox
+
+    @property
+    def calibration_band_shown(self) -> bool:
+        """Whether the calibration band is chosen to show (#1958); on by default."""
+        return self._calibration_shown
+
+    @property
+    def calibration_legend_text(self) -> str:
+        """The legend's name for the calibration window, as it reads now (#1958)."""
+        return self._calibration_label.text()
 
     @property
     def cursor_lines(self) -> tuple[pg.InfiniteLine, pg.InfiniteLine]:
@@ -1073,6 +1460,25 @@ class TraceDock:
     def idealized_path(self) -> np.ndarray | None:
         """The current per-frame idealization overlay array, or ``None`` if unset."""
         return self._idealized
+
+    @property
+    def idealization_shown(self) -> bool:
+        """Whether the idealized path and its state markers show when there is one (#1972)."""
+        return self._idealization_shown
+
+    @property
+    def state_marker_levels(self) -> tuple[float, ...]:
+        """The E level of each state marker the E histogram draws now, ascending (#1972).
+
+        One per state the drawn path visits; empty with no path, while the path is hidden,
+        or while the panel shows corrected E, over which the path is not drawn (#362).
+        """
+        return tuple(float(marker.value()) for marker in self._state_markers)
+
+    @property
+    def state_markers(self) -> tuple[pg.InfiniteLine, ...]:
+        """The E histogram's state-level markers, horizontal lines (#1972)."""
+        return tuple(self._state_markers)
 
     @property
     def trace(self) -> TraceView | None:
@@ -1142,8 +1548,12 @@ class TraceDock:
         self._window = trace.analysis_window
         self._calibration = trace.calibration_window
         # The cross-correlation depends only on the trace, so it is computed once
-        # here; a time-mode toggle only re-lays its lag axis (_render_crosscorr).
-        self._crosscorr, self._crosscorr_message = self._compute_crosscorr(trace)
+        # here; a time-mode toggle only re-lays its lag axis (_render_crosscorr). A hidden
+        # one is not computed (#1960); showing it again computes it (set_part_shown).
+        if self._shown_parts["crosscorr"]:
+            self._crosscorr, self._crosscorr_message = self._compute_crosscorr(trace)
+        else:
+            self._crosscorr, self._crosscorr_message = None, None
 
         # The seconds toggle is only meaningful when a frame_time is known.
         self._time_checkbox.blockSignals(True)
@@ -1154,6 +1564,8 @@ class TraceDock:
         last = trace.n_frames - 1
         self._cursor_frame = 0 if self._cursor_frame is None else min(self._cursor_frame, last)
         self._render()
+        if not self._keep_zoom:
+            self.reset_view()
 
     def set_frame_time(self, frame_time: float | None) -> None:
         """Give the shown trace a new ``frame_time`` and re-render (#1517).
@@ -1234,6 +1646,121 @@ class TraceDock:
         self._intensity_plot.enableAutoRange(axis="y", enable=True)
         if self._trace is not None:
             self._render()
+
+    def reset_view(self) -> None:
+        """Return the intensity and FRET plots to the whole trace (#1957).
+
+        The time axis and the intensity axis range themselves on the trace again, as on a
+        first show, and the FRET axis goes back to ``0-1``. The **Reset view** button and its
+        curation key call this. Without a trace it does nothing.
+        """
+        if self._trace is None:
+            return
+        view = self._intensity_plot.getViewBox()
+        view.enableAutoRange(x=True, y=True)
+        view.updateAutoRange()
+        self._fret_plot.setYRange(*_FRET_RANGE, padding=0)
+        self._sync_time_values()
+
+    def set_keep_zoom(self, keep: bool) -> None:
+        """Keep the zoom when another molecule shows (``True``), or show its whole trace."""
+        self._keep_zoom = bool(keep)
+        blocker = self._keep_zoom_checkbox.blockSignals(True)
+        self._keep_zoom_checkbox.setChecked(self._keep_zoom)
+        self._keep_zoom_checkbox.blockSignals(blocker)
+
+    def set_calibration_band_shown(self, shown: bool) -> None:
+        """Show (``True``) or hide the calibration band and its legend entry (#1958).
+
+        A call, not a click: the callbacks of [`connect_calibration_band`][] are not told,
+        so the shell can apply the stored choice without writing it back.
+        """
+        self._calibration_shown = bool(shown)
+        blocker = self._calibration_checkbox.blockSignals(True)
+        self._calibration_checkbox.setChecked(self._calibration_shown)
+        self._calibration_checkbox.blockSignals(blocker)
+        self._render_calibration(self._axis_step() if self._trace is not None else 1.0)
+
+    def connect_calibration_band(self, callback: Callable[[bool], object]) -> None:
+        """Call ``callback(shown)`` each time a click on **Calibration band** changes it."""
+        self._calibration_callbacks.append(callback)
+
+    def _on_calibration_checkbox_toggled(self, checked: bool) -> None:
+        self.set_calibration_band_shown(checked)
+        for callback in list(self._calibration_callbacks):
+            callback(self._calibration_shown)
+
+    def set_part_shown(self, part: TracePart, shown: bool) -> None:
+        """Show (``True``) or hide ``part``, one of [`TRACE_PARTS`][] (#1960).
+
+        A hidden part leaves the plot grid, so the traces take its area, and is not computed;
+        a part shown again is computed for the shown trace. A call, not a click: the callbacks
+        of [`connect_hidden_parts`][] are not told, so the shell can apply the stored choice
+        without writing it back. Raises `ValueError` for a name not in [`TRACE_PARTS`][].
+        """
+        part = self._checked_part(part)
+        shown = bool(shown)
+        action = self._part_actions[part]
+        blocker = action.blockSignals(True)
+        action.setChecked(shown)
+        action.blockSignals(blocker)
+        if self._shown_parts[part] == shown:
+            return
+        self._shown_parts[part] = shown
+        plot = {
+            "crosscorr": self._crosscorr_plot,
+            "intensity_histogram": self._intensity_hist,
+            "fret_histogram": self._fret_hist,
+        }[part]
+        if shown:
+            row, col = _PART_CELLS[part]
+            self._graphics.addItem(plot, row=row, col=col)
+            plot.setVisible(True)
+            # A theme change styles only the plots in the grid, so a part hidden across one
+            # takes the current theme as it comes back.
+            theme.style_graphics(self._graphics, self._theme)
+        else:
+            self._graphics.removeItem(plot)
+        self._graphics.ci.layout.activate()
+        trace = self._trace
+        if part == "crosscorr":
+            if shown and trace is not None:
+                self._crosscorr, self._crosscorr_message = self._compute_crosscorr(trace)
+                self._render_crosscorr()
+            elif not shown:
+                self._crosscorr, self._crosscorr_message = None, None
+                self._crosscorr_curve.setData([], [])
+                self._crosscorr_text.setVisible(False)
+        elif not shown:
+            self._remove_bars(part)
+        elif trace is not None:
+            self._render()
+
+    def set_hidden_parts(self, parts: Iterable[TracePart]) -> None:
+        """Hide exactly ``parts`` and show every other of [`TRACE_PARTS`][] (#1960).
+
+        A call, not a click, as [`set_part_shown`][]. Raises `ValueError`, and changes
+        nothing, for a name not in [`TRACE_PARTS`][].
+        """
+        hidden = {self._checked_part(part) for part in parts}
+        for part in TRACE_PARTS:
+            self.set_part_shown(part, part not in hidden)
+
+    def connect_hidden_parts(self, callback: Callable[[frozenset[TracePart]], object]) -> None:
+        """Call ``callback(hidden_parts)`` each time a click in **View options** changes it."""
+        self._parts_callbacks.append(callback)
+
+    def _on_part_action_toggled(self, part: TracePart, checked: bool) -> None:
+        self.set_part_shown(part, checked)
+        hidden = self.hidden_parts
+        for callback in list(self._parts_callbacks):
+            callback(hidden)
+
+    @staticmethod
+    def _checked_part(part: object) -> TracePart:
+        if part not in TRACE_PARTS:
+            raise ValueError(f"part must be one of {list(TRACE_PARTS)}, got {part!r}")
+        return part  # type: ignore[return-value]
 
     def set_grid(self, visible: bool) -> None:
         """Show or hide the grid of the intensity, FRET and cross-correlation plots (#364)."""
@@ -1355,10 +1882,18 @@ class TraceDock:
             for shade in pair:
                 shade.setVisible(False)
         self._calibration_band.setVisible(False)
-        for curve in (self._donor_curve, self._acceptor_curve, self._total_curve, self._fret_curve):
+        self._legend_entries["calibration"].setVisible(False)
+        for curve in (
+            self._donor_curve,
+            self._acceptor_curve,
+            self._total_curve,
+            self._fret_curve,
+            self._fret_window_curve,
+        ):
             curve.setData([], [])
         self._idealization_curve.setData([], [])
         self._idealization_curve.setVisible(False)
+        self._draw_state_markers(np.empty(0))
         self._crosscorr = None
         self._crosscorr_message = None
         self._crosscorr_curve.setData([], [])
@@ -1398,6 +1933,20 @@ class TraceDock:
         self._idealized = None
         self._render_idealization()
 
+    def set_idealization_shown(self, shown: bool) -> None:
+        """Show (``True``) or hide the idealized path and its state markers (#1972).
+
+        A view: the path is kept, so showing it again draws it at once, and a new molecule
+        keeps the choice. It writes nothing to the project.
+        """
+        self._idealization_shown = bool(shown)
+        self._render_idealization()
+
+    def toggle_idealization(self) -> bool:
+        """Flip [`idealization_shown`][]; return the new value (the curation key's action)."""
+        self.set_idealization_shown(not self._idealization_shown)
+        return self._idealization_shown
+
     # --- internals -----------------------------------------------------------
 
     def _on_time_checkbox_toggled(self, checked: bool) -> None:
@@ -1407,6 +1956,18 @@ class TraceDock:
         mode = self._intensity_combo.itemData(index)
         if mode in INTENSITY_MODE_LABELS and mode != self._intensity_mode:
             self.set_intensity_mode(mode)
+
+    def _sync_time_values(self, *_: object) -> None:
+        """Show the intensity plot's time-axis values while its range is not the FRET plot's."""
+        (left, right), (f_left, f_right) = (
+            self._intensity_plot.getViewBox().viewRange()[0],
+            self._fret_plot.getViewBox().viewRange()[0],
+        )
+        tolerance = 1e-6 * max(abs(right - left), abs(f_right - f_left), 1e-12)
+        show = abs(left - f_left) > tolerance or abs(right - f_right) > tolerance
+        if show != self._intensity_time_values:
+            self._intensity_time_values = show
+            self._intensity_plot.getAxis("bottom").setStyle(showValues=show)
 
     def _apply_grid(self) -> None:
         for plot in (self._intensity_plot, self._fret_plot, self._crosscorr_plot):
@@ -1472,9 +2033,13 @@ class TraceDock:
         else:
             self._total_curve.setData(x, total, connect="finite")
         self._total_curve.setVisible(total is not None)
+        self._legend_entries["total"].setVisible(total is not None)
         # One array for the curve and its marginal, so the two never disagree (#362).
         efficiency = self._displayed(trace)
         self._fret_curve.setData(x, efficiency, connect="finite")
+        self._fret_window_curve.setData(
+            x, _inside_window(efficiency, self._window), connect="finite"
+        )
         self._fret_plot.setLabel("left", self.fret_label)
 
         self._fret_plot.setLabel(
@@ -1483,14 +2048,17 @@ class TraceDock:
             units="s" if mode == "seconds" else "",
         )
 
-        # Marginal histograms: FRET pinned to 0-1; intensity auto-ranged on total.
-        f_counts, f_centers, f_width = _marginal_histogram(
-            efficiency, _FRET_RANGE[0], _FRET_RANGE[1], _N_HIST_BINS
-        )
-        self._fret_bars = self._draw_bars(
-            self._fret_hist, self._fret_bars, f_counts, f_centers, f_width, self._bar_brush()
-        )
-        self._render_intensity_marginal(donor, acceptor, total)
+        # Marginal histograms: FRET pinned to 0-1; intensity auto-ranged on total. A hidden
+        # one is not binned (#1960).
+        if self._shown_parts["fret_histogram"]:
+            f_counts, f_centers, f_width = _marginal_histogram(
+                efficiency, _FRET_RANGE[0], _FRET_RANGE[1], _N_HIST_BINS
+            )
+            self._fret_bars = self._draw_bars(
+                self._fret_hist, self._fret_bars, f_counts, f_centers, f_width, self._bar_brush()
+            )
+        if self._shown_parts["intensity_histogram"]:
+            self._render_intensity_marginal(donor, acceptor, total)
         # Re-lay the idealization overlay and the window bounds on the (possibly new)
         # x-axis so a seconds/frame-index toggle moves them with the FRET curve.
         self._render_window()
@@ -1573,14 +2141,7 @@ class TraceDock:
         """
         window = self._window
         step = self._axis_step() if self._trace is not None else 1.0
-        calibration = self._calibration if self._trace is not None else None
-        if calibration is None:
-            self._calibration_band.setVisible(False)
-        else:
-            self._calibration_band.setRegion(
-                ((calibration[0] - 0.5) * step, (calibration[1] - 0.5) * step)
-            )
-            self._calibration_band.setVisible(True)
+        self._render_calibration(step)
         self._render_segments(step)
         if window is None or self._trace is None:
             for line in self._window_lines:
@@ -1589,6 +2150,31 @@ class TraceDock:
         for line, frame in zip(self._window_lines, window, strict=True):
             line.setPos((frame - 0.5) * step)
             line.setVisible(True)
+
+    def _render_calibration(self, step: float) -> None:
+        """Draw the calibration band and name it in the legend (#928, #1958).
+
+        No window, or the **Calibration band** box off, hides both. A window that covers the
+        whole trace draws no band, which would only tint the whole plot, and its legend entry
+        says so.
+        """
+        trace = self._trace
+        calibration = self._calibration if trace is not None else None
+        entry = self._legend_entries["calibration"]
+        if calibration is None or trace is None or not self._calibration_shown:
+            self._calibration_band.setVisible(False)
+            entry.setVisible(False)
+            return
+        whole = calibration == (0, trace.n_frames)
+        self._calibration_label.setText(_CALIBRATION_LEGEND_WHOLE if whole else _CALIBRATION_LEGEND)
+        entry.setVisible(True)
+        if whole:
+            self._calibration_band.setVisible(False)
+            return
+        self._calibration_band.setRegion(
+            ((calibration[0] - 0.5) * step, (calibration[1] - 0.5) * step)
+        )
+        self._calibration_band.setVisible(True)
 
     def _render_segments(self, step: float) -> None:
         """Shade the frames outside the window and mark the stored bleach frames (#364).
@@ -1678,11 +2264,12 @@ class TraceDock:
         Uses ``stepMode="center"`` (pyqtgraph 0.14: ``len(x) == len(y) + 1``), so the
         in-window finite levels are bracketed by ``n + 1`` edges centred on the same
         frame positions as the FRET curve. Nothing to draw (no overlay, no trace, or
-        an all-NaN path) hides the reserved curve.
+        an all-NaN path) hides the reserved curve. The E histogram's state markers follow
+        the path drawn (#1972): one at each level it visits, none while it is hidden.
         """
         if self._trace is not None:
             self._set_fret_note(self._fret_note_for(self._trace))
-        arr = self._idealized
+        arr = self._idealized if self._idealization_shown else None
         if self.efficiency == "corrected":
             # The states were fitted on apparent E: their levels are not corrected E, so they
             # are not drawn over it (#362). The note says why; the path itself is kept.
@@ -1696,6 +2283,7 @@ class TraceDock:
         if arr is None or self._trace is None or not np.isfinite(arr).any():
             self._idealization_curve.setData([], [])
             self._idealization_curve.setVisible(False)
+            self._draw_state_markers(np.empty(0))
             return
         # vbFRET idealizes one contiguous analysis window, so the finite span is a
         # single block; take first..last finite frame as that window.
@@ -1706,6 +2294,27 @@ class TraceDock:
         edges = _step_edges(x, self._axis_step())
         self._idealization_curve.setData(edges, y)
         self._idealization_curve.setVisible(True)
+        self._draw_state_markers(state_levels(y))
+
+    def _draw_state_markers(self, levels: np.ndarray) -> None:
+        """Draw one horizontal line on the E histogram at each of ``levels`` (#1972)."""
+        current = [float(marker.value()) for marker in self._state_markers]
+        if current == [float(level) for level in levels]:
+            return
+        for marker in self._state_markers:
+            self._fret_hist.removeItem(marker)
+        self._state_markers = []
+        pen = self._state_marker_pen(self._theme)
+        for level in levels:
+            marker = self._pg.InfiniteLine(pos=float(level), angle=0, movable=False, pen=pen)
+            marker.setZValue(_IDEALIZED_Z)
+            marker.setToolTip(f"State level: E = {float(level):.3f}")
+            self._fret_hist.addItem(marker, ignoreBounds=True)
+            self._state_markers.append(marker)
+
+    def _state_marker_pen(self, active: theme.Theme) -> Any:
+        """The pen of a state marker: the idealized path's colour, so the two read as one."""
+        return self._pg.mkPen(active.trace("idealized"), width=_STATE_MARKER_WIDTH)
 
     def _draw_bars(
         self,
@@ -1731,12 +2340,15 @@ class TraceDock:
         plot.addItem(bars)
         return bars
 
-    def _remove_bars(self) -> None:
-        for plot, attr in (
-            (self._fret_hist, "_fret_bars"),
-            (self._intensity_hist, "_intensity_bars"),
-            (self._intensity_hist, "_acceptor_bars"),
+    def _remove_bars(self, part: TracePart | None = None) -> None:
+        """Remove the marginal bars of one histogram ``part``, or of both (``None``)."""
+        for owner, plot, attr in (
+            ("fret_histogram", self._fret_hist, "_fret_bars"),
+            ("intensity_histogram", self._intensity_hist, "_intensity_bars"),
+            ("intensity_histogram", self._intensity_hist, "_acceptor_bars"),
         ):
+            if part is not None and owner != part:
+                continue
             bars = getattr(self, attr)
             if bars is not None:
                 plot.removeItem(bars)
@@ -1749,6 +2361,7 @@ class TraceDock:
         theme.unsubscribe(self.apply_theme)
         self._cursor_callbacks.clear()
         self._efficiency_callbacks.clear()
+        self._parts_callbacks.clear()
         self._reject_reason.disconnect_apply()
         self._tags.disconnect()
         self._widget.close()

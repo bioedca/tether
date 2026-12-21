@@ -50,7 +50,7 @@ PAGE = Path(__file__).resolve().parents[1] / "docs" / "cli.md"
 # an option without touching the page fails loudly rather than silently under-documenting
 # it. Positionals (`movie`, `movies`) are checked separately below.
 _EXPECTED_OPTION_COUNTS = {
-    "extract": 30,
+    "extract": 32,
     "reextract": 10,
     "batch": 28,
     "import": 19,
@@ -59,6 +59,8 @@ _EXPECTED_OPTION_COUNTS = {
     "map show": 1,
     "approve": 3,
     "finish-review": 1,
+    "finish-curation": 3,
+    "reopen-curation": 2,
     "calibration-changed": 1,
     "calculate-again": 1,
     "correct run": 2,
@@ -75,6 +77,8 @@ _EXPECTED_OPTION_COUNTS = {
     "return-leg": 6,
     "deeplasi-import": 3,
     "label reject": 4,
+    "mark-photobleach": 2,
+    "compute-feature-values": 1,
     "run": 2,
     "info": 2,
     "status": 2,
@@ -85,6 +89,14 @@ _EXPECTED_OPTION_COUNTS = {
     "export subset": 6,
     "apertures": 11,
     "lock recover": 0,
+    "package create": 2,
+    "package check": 3,
+    "package verify": 1,
+    "deposit draft": 3,
+    "deposit upload": 2,
+    "deposit reconcile": 3,
+    "deposit status": 4,
+    "deposit publish": 1,
 }
 
 # The top-level subcommands, each a column of the exit-code table. `export` is one column:
@@ -250,7 +262,8 @@ def test_every_subcommand_is_documented() -> None:
     """The documented commands include approve and run (#899), status (#896), reextract
     (#923), the three export forms (#658), hand-off, return-leg and deeplasi-import
     (#1704), label reject (#1496), calibration-changed and calculate-again (#1840), the
-    eight forms of correct (#656), and lock recover (#1721).
+    eight forms of correct (#656), lock recover (#1721), and the three forms of package and
+    five of deposit (#958).
 
     They are the entire headless product surface; a further subcommand added later must
     either be documented or this fails.
@@ -283,9 +296,13 @@ def test_every_subcommand_is_documented() -> None:
         "return-leg",
         "deeplasi-import",
         "label reject",
+        "mark-photobleach",
+        "finish-curation",
+        "reopen-curation",
         "run",
         "info",
         "idealize",
+        "compute-feature-values",
         "metadata",
         "status",
         "export table",
@@ -293,6 +310,14 @@ def test_every_subcommand_is_documented() -> None:
         "export subset",
         "apertures",
         "lock recover",
+        "package create",
+        "package check",
+        "package verify",
+        "deposit draft",
+        "deposit upload",
+        "deposit reconcile",
+        "deposit status",
+        "deposit publish",
     }
     assert names == expected, f"unexpected subcommand set: {sorted(names)}"
     for name in sorted(names):

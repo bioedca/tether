@@ -131,3 +131,55 @@ def pytest_runtest_logreport(report: pytest.TestReport) -> None:
                 "duration": report.duration,
             },
         )
+
+
+#: Set to ``1`` by the macOS and Windows legs of the ``test`` job (#1997). After pytest has
+#: written its report, its summary and its last warnings, the interpreter's own teardown of the
+#: session's heap took 6.5 minutes on macOS and decided whether the job ended inside its limit.
+FAST_EXIT_ENV = "TETHER_PYTEST_FAST_EXIT"
+_SESSION = pytest.StashKey[pytest.Session]()
+
+
+def pytest_sessionstart(session: pytest.Session) -> None:
+    session.config.stash[_SESSION] = session
+
+
+@pytest.hookimpl(trylast=True)  # after every other plugin's unconfigure, pytest's GC pass included
+def pytest_unconfigure(config: pytest.Config) -> None:
+    """End the process with pytest's exit status where ``$TETHER_PYTEST_FAST_EXIT`` is ``1``.
+
+    Nothing pytest reports is lost: the JUnit report, the summary and the unraisable-exception
+    check are done by now. What is skipped is the interpreter's teardown (the garbage collector
+    over every object the session left, module by module) and the ``atexit`` handlers.
+    """
+    session = config.stash.get(_SESSION, None)
+    # Only a run that ended normally: after a usage or internal error pytest prints the error
+    # once this hook returns, so those keep the ordinary exit.
+    if os.environ.get(FAST_EXIT_ENV) != "1" or session is None:
+        return
+    if session.exitstatus not in (pytest.ExitCode.OK, pytest.ExitCode.TESTS_FAILED):
+        return
+    for stream in (sys.stdout, sys.stderr, sys.__stdout__, sys.__stderr__):
+        try:
+            stream.flush()
+        except (AttributeError, OSError, ValueError):  # a closed or absent stream
+            continue
+    os._exit(int(session.exitstatus))
+
+
+@pytest.hookimpl(trylast=True)  # after the other session-finish hooks, before xdist reports
+def pytest_sessionfinish(session: pytest.Session) -> None:
+    """Save a pytest-xdist worker's coverage data before the worker reports that it finished.
+
+    Once the tests are done, pytest-xdist gives each worker 10 seconds to exit and then kills it.
+    coverage saves a process's data only at exit, and a worker holding a large GUI session took
+    longer than that, so the Linux leg lost its workers' data (#1904, ADR-0170). This acts only
+    in a worker that coverage measures; it reads ``coverage`` from ``sys.modules`` and imports
+    nothing.
+    """
+    if not os.environ.get("PYTEST_XDIST_WORKER"):
+        return
+    coverage = sys.modules.get("coverage")
+    current = coverage.Coverage.current() if coverage is not None else None
+    if current is not None:
+        current.save()

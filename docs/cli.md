@@ -31,11 +31,17 @@ The command line has these subcommands:
 | [`tether return-leg`](#tether-return-leg) | Reads what the SMD file that tMAVEN saved changes, and writes the changes that you name. |
 | [`tether deeplasi-import`](#tether-deeplasi-import) | Makes a project from a folder of Deep-LASI files, without re-extraction. |
 | [`tether label reject`](#tether-label-reject) | Rejects a molecule with a reason, or gives its reject another reason. |
+| [`tether mark-photobleach`](#tether-mark-photobleach) | Ends the analysis window of each molecule at its photobleach, as the **P** key does. |
+| [`tether finish-curation`](#tether-finish-curation) | Records that the curation of a movie is finished, and what happens to its undecided molecules. |
+| [`tether reopen-curation`](#tether-reopen-curation) | Returns a movie whose curation is finished to curation. |
 | [`tether info`](#tether-info) | Reads projects and prints a summary. It changes nothing. |
 | [`tether status`](#tether-status) | Reads a project and prints which steps are complete, which are stale and what to do next. |
 | [`tether idealize`](#tether-idealize) | Fits the traces of a project that exists. |
+| [`tether compute-feature-values`](#tether-compute-feature-values) | Computes the feature values that the ranker and the similar-trace search read. |
 | [`tether metadata`](#tether-metadata) | Shows or gives the frame time, the pixel size and the channel roles of the movies of a project. |
 | [`tether export`](#tether-export) | Writes the molecule table, the trace text file or a subset project. |
+| [`tether package`](#tether-package) | Writes, checks and verifies the deposit package of one or more projects. |
+| [`tether deposit`](#tether-deposit) | Sends a package to Zenodo as a draft, and publishes it. A publication cannot be undone. |
 | [`tether lock recover`](#tether-lock-recover) | Removes a writer lock that a stopped Tether of yours left on this computer. |
 
 **Start a new movie here.** The desktop application does not extract a movie yet. It opens a
@@ -151,7 +157,8 @@ tether extract [-h] -o OUTPUT [--overwrite] [--donor-side {left,right}]
                [--map PATH] [--optics TEXT] [--confirm-optics]
                [--tdat PATH] [--profile PATH] [--frame-steps STEPS]
                [--map-frame-steps STEPS] [--donor-recipe RECIPE]
-               [--acceptor-recipe RECIPE]
+               [--acceptor-recipe RECIPE] [--condition NAME]
+               [--frame-time SECONDS]
                movie
 ```
 
@@ -192,6 +199,8 @@ tether extract [-h] -o OUTPUT [--overwrite] [--donor-side {left,right}]
 | `--map-frame-steps STEPS` | none | With `--tmap`: the default frame steps of the `.tmap`, which holds none of its own (note 8). |
 | `--donor-recipe RECIPE` | none | Turn, flip, move or crop the donor channel after the split, such as `flip h`. Beside `--tmap` or `--map` it may only turn and flip the channel (note 12). |
 | `--acceptor-recipe RECIPE` | none | The same for the acceptor channel (note 12). |
+| `--condition NAME` | the file name's condition | The name of the movie's condition. Tether writes the condition's row, so the condition is not left without a row (note 13). |
+| `--frame-time SECONDS` | none | The seconds per frame of a movie whose file records no frame time. Tether records it as *from you, not verified*. A frame time that the file records is kept (note 13). |
 
 **Notes**
 
@@ -225,6 +234,12 @@ tether extract [-h] -o OUTPUT [--overwrite] [--donor-side {left,right}]
 12. See [Channel recipes: turn one channel after the split](#channel-recipes-turn-one-channel-after-the-split).
     Like the frame steps, the recipes are not fields of an extraction profile, so you can give
     them beside `--profile`.
+13. The name replaces the construct/variant of the condition that the file name gives. The other
+    fields of that condition stay as the file name gives them. Without a frame time, the time
+    axis is in frames and rates in s⁻¹ are not available. You can give the frame time later
+    with [`tether metadata`](#tether-metadata) `--frame-time`. Only `--confirm-frame-time`
+    verifies it. The fields `condition` and `frame_time` of an `extract` step in a
+    [recipe](#tether-run) do the same.
 
 ### Get `--donor-side` right, and read the donor-side check
 
@@ -668,6 +683,14 @@ Extracted 412 molecule(s) -> movie.tether
 The second line names the [colocalization rule](#choose-the-colocalization-rule) and what the
 other rule would keep. The third line is the
 [donor-side check](#get-donor-side-right-and-read-the-donor-side-check).
+
+With `--condition` or `--frame-time`, a line after the first names the condition and the frame
+time with its origin. Without a frame time, it says what is not available (note 13):
+
+```console
+Extracted 412 molecule(s) -> movie.tether
+  condition WT (cond-3f9a1c0b7e21); frame time 0.05 s, from you, not verified
+```
 
 When the RMS residual of the registration is over `--rms-gate`, the extraction still succeeds
 and exits 0. A warning goes to stderr. Tether tags the affected molecules
@@ -1703,7 +1726,8 @@ make a recipe not valid:
 - a policy with a missing value,
 - a **publish step**. A recipe can make and upload a deposit draft, but it can never publish.
 - an `approve` step. A recipe approves only with a policy.
-- a `finish-review` step with no `policy` field. The field holds the text of the rule.
+- a `finish-review`, `finish-curation` or `reopen-curation` step with no `policy` field. The
+  field holds the text of the rule.
 - a field that names an account secret.
 
 **A recipe from a later version of Tether.** A request holds every field, even a field that holds
@@ -2592,6 +2616,118 @@ exp.tether: rejected 9f3c2a71 with the reason artifact (drift at 40 s)
 On a molecule that is rejected already with another reason, the line reads
 `exp.tether: the reject of 9f3c2a71 now has the reason artifact (drift at 40 s)` instead.
 
+## `tether mark-photobleach`
+
+End the analysis window of each molecule at its photobleach, as the **P** key of the trace panel
+does for one molecule. **Curation → Mark photobleach for all molecules** in the application runs
+the same command on the molecules of one movie.
+
+```text
+tether mark-photobleach [-h] [--movie ID] [--by NAME] project
+```
+
+| Argument | Default | Meaning |
+|---|---|---|
+| `project` | required | The `.tether` project of the molecules. |
+| `--movie ID` | every molecule | Mark only the molecules of this `movie_id`. |
+| `--by NAME` | your login name | The name of the curator that the window edits are written for. |
+
+For each molecule, Tether finds the first frame where the summed donor and acceptor intensity
+bleaches. It uses the detector of the **P** key and ends the window there. The window start does
+not move. No new detection rule or threshold is used, and no stored E value changes.
+
+- A molecule whose window is narrower than its trace already is skipped. A curator or an earlier
+  pass set that window.
+- A molecule with no bleach step after the window start keeps its window.
+
+Each window edit is one row of the molecule edit log, as an edit with **P** is. Tether finds the
+bleach of every molecule before the first write, so a detection that fails writes nothing.
+
+**Exit codes:**
+
+- `0`: Tether wrote the windows, or there was no window to change.
+- `1`: a write failed, for example because the project is locked.
+- `2`: Tether refused the command before any write. It refuses a project that cannot be opened,
+  a movie with no molecule, a blank `--by` and a project with no background-subtracted traces.
+
+### Example — mark one movie
+
+```console
+$ tether mark-photobleach exp.tether --movie movie-0001
+exp.tether: 52 windows set, 3 skipped (window already set), 10 with no photobleach found
+```
+
+## `tether finish-curation`
+
+Record that the curation of one movie is finished for now, as **Finish curation** does in the
+application. The record names who finished and when. When undecided molecules remain, give
+`--undecided` to say what happens to them. After the finish of each movie that has undecided
+molecules, `tether status` no longer names curation as the next step.
+
+```text
+tether finish-curation [-h] [--movie MOVIE] [--by NAME]
+                       [--undecided {leave-out,keep}]
+                       project
+```
+
+| Argument | Default | Meaning |
+|---|---|---|
+| `project` | required | The `.tether` project. |
+| `--movie MOVIE` | the one movie | The movie, by its `movie_id` or its file name. You can leave it out when only one movie of the project has molecules. |
+| `--by NAME` | your login name | The name of the person who finished. |
+| `--undecided {leave-out,keep}` | none | What happens to the undecided molecules of the movie. `leave-out` leaves them out of idealization and plots. `keep` keeps them. It is necessary when undecided molecules remain. |
+
+The record is one row of `/settings/curation_finishes`. It holds the rule, the accepted, rejected
+and undecided counts, and one SHA-256 of the curation labels of the movie. A later accept, reject
+or clear of a molecule of the movie changes that SHA-256. The movie then returns to curation, and
+you finish it again. A category change does not return the movie to curation.
+
+A recipe step must give the field `policy` in place of `by`. The record then names that rule, not
+a person.
+
+`tether idealize` fits every molecule that is not rejected. It leaves out the undecided molecules
+of a movie finished with `leave-out`, and its report says how many it left out. ADR-0171 gives
+the full rule.
+
+**Exit codes:**
+
+- `0`: Tether stored the finish, or the same finish was in force already.
+- `1`: the write failed, for example because the project is locked.
+- `2`: Tether refused before any write. The movie has undecided molecules and no `--undecided`,
+  the movie has no molecules, or the project has more than one movie and no `--movie`.
+
+### Example — finish a movie and leave out its undecided molecules
+
+```console
+$ tether finish-curation exp.tether --movie movie_01.tif --undecided leave-out --by "A. Curator"
+exp.tether: the curation of movie_01.tif is finished by A. Curator (32 accepted, 8 rejected, 25 undecided); the 25 undecided are left out of idealization and plots
+```
+
+## `tether reopen-curation`
+
+Return a movie whose curation is finished to curation, as **Reopen curation** does in the
+application. `tether status` then names curation as the next step again.
+
+```text
+tether reopen-curation [-h] [--movie MOVIE] [--by NAME] project
+```
+
+| Argument | Default | Meaning |
+|---|---|---|
+| `project` | required | The `.tether` project. |
+| `--movie MOVIE` | the one movie | The movie, by its `movie_id` or its file name. |
+| `--by NAME` | your login name | The name of the person who reopened. |
+
+The command adds one `reopen` row to `/settings/curation_finishes`. The earlier finish stays on
+record.
+
+**Exit codes:**
+
+- `0`: Tether stored the reopen.
+- `1`: the write failed, for example because the project is locked.
+- `2`: Tether refused before any write, for example because the curation of the movie is not
+  finished.
+
 ## `tether info`
 
 Print a summary of what one or more projects hold, without the application and without a Python
@@ -3040,6 +3176,48 @@ movie_010.tether
 
 The numbers above are an example, not a reference result.
 
+## `tether compute-feature-values`
+
+Compute the feature values of every molecule of a project. The quality ranker and the
+similar-trace search read them. In the application, **Compute now** runs the same command on the
+open project. It is in the **Ranker** dock and in the **Similar traces** dock. The extraction
+page runs it too, with the option **Compute the feature values after the extraction**.
+
+```text
+tether compute-feature-values [-h] [--missing-only] project
+```
+
+| Argument | Default | Meaning |
+|---|---|---|
+| `project` | required | The `.tether` project of the molecules. |
+| `--missing-only` | off | Write nothing when every molecule has its values already. |
+
+The values come from the background-subtracted traces. Each trace is cut to its analysis
+window, and rejected molecules are included, because the ranker learns from them. The project
+keeps one table of values. So when any molecule has no values, the command computes the values
+of every molecule again. Tether writes the table only at the end, so a command that stops
+writes nothing.
+
+A change of an analysis window removes the table, because its values no longer match the
+window. Run the command again after such a change.
+
+**Exit codes:**
+
+- `0`: Tether wrote the values, or `--missing-only` found nothing missing.
+- `1`: the read or the write failed, for example because the project is locked or an analysis
+  window changed during the command.
+- `2`: Tether refused the command before any write. It refuses a project that cannot be opened,
+  a project with no molecules and a project with no background-subtracted traces.
+
+### Example — compute the values of a new project
+
+```console
+$ tether compute-feature-values exp.tether
+exp.tether: computed the feature values of 184 molecules
+$ tether compute-feature-values exp.tether --missing-only
+exp.tether: every molecule has its feature values; nothing written
+```
+
 ## `tether metadata`
 
 Show, or give, the metadata of the movies of a project. The metadata are the frame time, the
@@ -3328,6 +3506,332 @@ The command prints the counts. It exits `0` when it wrote the report. It exits `
 review failed, for example when the preview stopped before the traces. It exits `2` when it
 refused the options, an existing output, or an output that is an input or the other output.
 
+## `tether package`
+
+Write, check and verify the deposit package of one or more projects. A *package* is one folder.
+It holds the projects and each source movie and map file that they record. It also holds a
+`manifest.json` with the SHA-256 of each file, and a `README.txt`
+([ADR-0166](adr/0166-a-package-is-a-folder-of-copied-files-and-one-manifest-of-their-paths-checksums-and-links.md)).
+[`tether deposit`](#tether-deposit) sends a package to Zenodo. The command has three forms:
+
+| Form | What it does |
+|---|---|
+| [`tether package check`](#tether-package-check) | Checks the sources and the size of the package before it is written. It writes only its report. |
+| [`tether package create`](#tether-package-create) | Writes the package into a new folder. |
+| [`tether package verify`](#tether-package-verify) | Reads a written package again and lists each problem. |
+
+These rules apply to all the forms:
+
+- **No form sends anything to a network**, and no form changes a project.
+- **Check first.** `tether package check` gives the report of each source that stops the
+  package. `tether package create` refuses a package that is not complete and writes nothing.
+- **Give the map files.** A project records only the name and the checksum of each map file
+  that its calibration used. Give each map file with `--map`.
+- **A recipe can run each form.** A `package check` or `package verify` step that finds a
+  problem fails, for the reason that the form exits `3`.
+
+## `tether package create`
+
+Write the package of the projects into a new folder. Tether copies each project, each source
+movie and each map file byte for byte. It then writes `manifest.json` and `README.txt`. Before it
+writes, Tether plans the package. A plan with a missing source, or with a source whose project
+records no checksum, is refused, and nothing is written.
+
+```text
+tether package create [-h] -o OUTPUT [--map FILE] project [project ...]
+```
+
+| Argument | Default | Meaning |
+|---|---|---|
+| `projects` | required | One `.tether` project or more: the `project [project ...]` of the usage line. |
+| `-o OUTPUT`, `--output OUTPUT` | required | The folder of the package. It must not exist. |
+| `--map FILE` | none | A map file that a calibration of the projects used. Give `--map` once for each file. |
+
+The output gives the folder, the number of files, the bytes and the SHA-256 of `manifest.json`.
+`tether deposit` binds a draft to that SHA-256.
+
+**Exit codes:**
+
+- `0`: Tether wrote the package.
+- `1`: the package could not be written. Tether removes the part that it wrote.
+- `2`: bad command-line arguments, a folder that exists, a project that is not readable, or a
+  package that is not complete. Nothing was written.
+
+### Example — write the package of two projects
+
+```console
+$ tether package create exp1.tether exp2.tether --map beads.npz -o exp-package
+Wrote the package exp-package: 9 files, 3214800640 bytes
+  manifest SHA-256: 6f1d0c3a9e8b7f2a4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3
+```
+
+## `tether package check`
+
+Check the package of the projects before it is written. Tether reads each source and compares
+its SHA-256 with the checksum that its project records. It also compares the size and the number
+of files with the limits of one Zenodo record, and says what to do above a limit. Tether does
+not divide one data set over several records. The check writes only its report.
+
+```text
+tether package check [-h] [--map FILE] [--report FILE] [--json] project [project ...]
+```
+
+| Argument | Default | Meaning |
+|---|---|---|
+| `projects` | required | One `.tether` project or more: the `project [project ...]` of the usage line. |
+| `--map FILE` | none | A map file that a calibration of the projects used. Give `--map` once for each file. |
+| `--report FILE` | none | Write the JSON report to `FILE`. |
+| `--json` | off | Print the JSON report instead of the text lines. |
+
+The text names each source that is missing, each source whose project records no checksum and
+each file with another checksum. It then gives the size, the number of files and the limits.
+Above a limit, it gives the advice. The JSON report holds the same data and the advice
+([#952](https://github.com/bioedca/tether/issues/952)).
+
+**Exit codes:**
+
+- `0`: each source is present and has the checksum that its project records. A package above a
+  limit also exits `0`, and the output gives the advice.
+- `1`: the check could not run, or the report could not be written.
+- `2`: bad command-line arguments, or a project that Tether cannot read.
+- `3`: a source is missing, has no recorded checksum or has another checksum.
+
+## `tether package verify`
+
+Read a written package again. Tether reads `manifest.json`, then compares the size and the
+SHA-256 of each file with the manifest. It writes nothing.
+
+```text
+tether package verify [-h] [--json] package
+```
+
+| Argument | Default | Meaning |
+|---|---|---|
+| `package` | required | The folder of the package. |
+| `--json` | off | Print one JSON object: the folder, the SHA-256 of `manifest.json`, `whole` and the list of problems. |
+
+**Exit codes:**
+
+- `0`: the package is whole.
+- `1`: a file of the package could not be read.
+- `2`: bad command-line arguments, or a folder that is not a package that this Tether reads.
+- `3`: the package has a problem. One line names each problem.
+
+## `tether deposit`
+
+Send a package to Zenodo, and publish it. The command has five forms. Four of them are service
+commands, and a recipe step can name them. `tether deposit publish` is not, and no recipe can
+publish ([#958](https://github.com/bioedca/tether/issues/958)).
+
+| Form | What it does |
+|---|---|
+| [`tether deposit draft`](#tether-deposit-draft) | Makes a draft for a package, or continues one, records it in the project and sets its metadata. |
+| [`tether deposit upload`](#tether-deposit-upload) | Sends each file of the package that the draft does not hold complete. |
+| [`tether deposit reconcile`](#tether-deposit-reconcile) | Compares the files of the draft with the files of the package. It changes nothing. |
+| [`tether deposit status`](#tether-deposit-status) | Prints each deposit of the project, and stores a publication that Zenodo shows. |
+| [`tether deposit publish`](#tether-deposit-publish) | Publishes a draft. **A publication cannot be undone.** |
+
+> **Warning.** A publication cannot be undone. Zenodo keeps a published record and its files,
+> and its DOI is permanent. Test the whole deposit on the sandbox site first, with `--sandbox`.
+
+These rules apply to all the forms:
+
+- **The site.** `--sandbox` sends to the sandbox site, `https://sandbox.zenodo.org`. A sandbox
+  record is a test and never a publication: its DOI does not resolve, and the project never
+  gives a citation for it. Without `--sandbox`, the form sends to `https://zenodo.org`. The
+  first output line of each form names the site, and so does each error line.
+- **The token.** Tether reads the personal access token of the site from the variable
+  `ZENODO_TOKEN`, or else from the credential store of the operating system
+  ([#954](https://github.com/bioedca/tether/issues/954)). The token needs the scopes
+  `deposit:write` and `deposit:actions`. No output and no recipe holds the token. Without a
+  token, the form exits `2` and sends nothing.
+- **The project records each draft.** A draft is bound to the SHA-256 of the `manifest.json` of
+  its package. `upload`, `reconcile` and `publish` send only to a draft that the project holds
+  on the site, bound to the package that you give.
+- **One upload or publication at a time.** `draft`, `upload` and `publish` hold the writer
+  lock of the project for the whole command. If another writer holds the lock, the form exits
+  `1` before it sends a request. So close the project in the application first.
+- **The metadata.** `tether deposit draft` reads the deposit metadata from a JSON file
+  ([#955](https://github.com/bioedca/tether/issues/955)). A file with an error sends nothing.
+  When the files are embargoed or restricted, the form prints a notice: the metadata of the
+  record stays public.
+- **No test sends to Zenodo.** The tests of these forms replay recorded answers.
+
+## `tether deposit draft`
+
+Make a Zenodo draft for the package and record it in the project. The draft gets the
+`manifest.json` of the package first, which binds it to the package. Then Tether sets the
+metadata of the draft from the metadata file. Run the form again to continue the draft: without
+`--deposit-id`, Tether uses the latest draft that the project holds for the package on the site.
+
+```text
+tether deposit draft [-h] --metadata FILE [--deposit-id ID] [--sandbox] project package
+```
+
+| Argument | Default | Meaning |
+|---|---|---|
+| `project` | required | The `.tether` project that records the deposit. |
+| `package` | required | The folder of the package. |
+| `--metadata FILE` | required | The deposit metadata file (JSON): the title, the authors, the description, the licence and the access. |
+| `--deposit-id ID` | none | Continue this draft. Without it, the latest draft that the project holds for the package on the site, or a new draft. |
+| `--sandbox` | off | Send to the sandbox site, a test that is never a publication. |
+
+Tether records the draft before it sends the metadata. If Zenodo then refuses the metadata, the
+project still holds the draft. Run the form again to set the metadata.
+
+**Exit codes:**
+
+- `0`: the project records the draft, and its metadata is set.
+- `1`: Zenodo refused a request, the network failed, or the project could not record the draft.
+  The message gives the deposit id of a draft that Zenodo made.
+- `2`: bad command-line arguments, a metadata file with an error or a missing token. Or a
+  deposit id that the project holds as published or for another package. Nothing was sent.
+
+## `tether deposit upload`
+
+Send each file of the package that the draft does not hold complete. Tether keeps each complete
+file. It deletes the copy of a file that is not complete and sends the file again from its
+start. The files of the draft are the checkpoint: after a stop, run the form again, and Tether
+sends only the files that are not complete. Progress lines go to stderr.
+
+```text
+tether deposit upload [-h] [--deposit-id ID] [--sandbox] project package
+```
+
+| Argument | Default | Meaning |
+|---|---|---|
+| `project` | required | The `.tether` project that records the draft. |
+| `package` | required | The folder of the package. |
+| `--deposit-id ID` | none | The draft. Without it, the latest draft that the project holds for the package on the site. |
+| `--sandbox` | off | Send to the sandbox site, a test that is never a publication. |
+
+Tether holds the writer lock of the project for the whole upload, and refreshes it while it
+sends. If another writer takes the lock, the upload stops. The draft keeps the files that it
+holds complete.
+
+**Exit codes:**
+
+- `0`: the draft holds each file of the package complete, and no other file.
+- `1`: Zenodo refused a request, the network failed, or another writer holds the lock.
+- `2`: bad command-line arguments, a missing token, or no draft of the package in the project.
+- `3`: the upload ran, and the draft is not whole. It holds a file that is not in the package.
+
+## `tether deposit reconcile`
+
+Compare the files of the draft with the files of the package, by size and MD5. Tether changes
+nothing and takes no lock.
+
+```text
+tether deposit reconcile [-h] [--deposit-id ID] [--sandbox] [--json] project package
+```
+
+| Argument | Default | Meaning |
+|---|---|---|
+| `project` | required | The `.tether` project that records the draft. |
+| `package` | required | The folder of the package. |
+| `--deposit-id ID` | none | The draft. Without it, the latest draft that the project holds for the package on the site. |
+| `--sandbox` | off | Read the sandbox site. |
+| `--json` | off | Print one JSON object: the site, the deposit id and the lists of files. |
+
+**Exit codes:**
+
+- `0`: the draft is whole.
+- `1`: Zenodo refused a request, or the network failed.
+- `2`: bad command-line arguments, a missing token, or no draft of the package in the project.
+- `3`: the draft is not whole. One line names each file that is not complete, missing or not in
+  the package.
+
+## `tether deposit status`
+
+Print each deposit of the project on the site. A published row needs no request, because a
+published record never changes. Tether reads each draft on Zenodo. This is how the project gets a
+publication whose answer was lost.
+
+When Zenodo shows a draft as published, give its package with `--package`. Tether then compares
+each file of the record with the file of the package, by size and MD5, as `tether deposit
+reconcile` does for a draft. It stores the publication only when the record holds the package and
+no other file. Without the package, Tether stores nothing, because the draft could have changed on
+the Zenodo website before it was published.
+
+```text
+tether deposit status [-h] [--deposit-id ID] [--package PACKAGE] [--sandbox] [--json] project
+```
+
+| Argument | Default | Meaning |
+|---|---|---|
+| `project` | required | The `.tether` project. |
+| `--deposit-id ID` | none | Print only this deposit. |
+| `--package PACKAGE` | none | The package folder of a draft that Zenodo shows as published. |
+| `--sandbox` | off | Read the deposits of the sandbox site. |
+| `--json` | off | Print one JSON object: the site, and for each deposit its row, what Zenodo shows and any error. |
+
+A published record on the production site prints its citation. `tether status` also shows the
+deposit state of the project.
+
+**Exit codes:**
+
+- `0`: Tether read each deposit.
+- `1`: a deposit could not be read, or its publication could not be checked or stored. Tether
+  still reads the other deposits.
+- `2`: bad command-line arguments, a missing token, or a deposit id that the project does not
+  hold.
+
+## `tether deposit publish`
+
+Publish a draft of the project. **A publication cannot be undone.** No recipe can run this
+form.
+
+The deposit id is the confirmation. The project must hold it as a draft on the site, bound to
+the package. The draft must hold each file of the package complete, and no other file.
+
+Just before the request, Tether reads the draft again. A draft whose metadata or files changed during
+the check is not published, and neither is one whose project lock another writer took. Then
+Tether sends one publish request and reads the record again. It stores the record in the
+project with its DOI and its citation data.
+
+```text
+tether deposit publish [-h] [--sandbox] project package deposit_id
+```
+
+| Argument | Default | Meaning |
+|---|---|---|
+| `project` | required | The `.tether` project that records the draft. |
+| `package` | required | The folder of the package. |
+| `deposit_id` | required | The deposit id of the draft, as `tether deposit draft` printed it. |
+| `--sandbox` | off | Publish on the sandbox site: a test that is never a publication. |
+
+Tether never sends the publish request again by itself. If the answer is lost, Tether reads the
+record again a few times. If Zenodo does not show it as published, the form exits `1`. Then run
+`tether deposit status` with `--package` later, and do not publish again before that.
+
+**Exit codes:**
+
+- `0`: Zenodo published the record, and the project stores it.
+- `1`: Zenodo refused the publication, did not confirm it, or the project could not store it.
+  The message says which, and what to do next.
+- `2`: bad command-line arguments, no deposit id or a missing token. Or a deposit id that is
+  not a draft of this project for the package on the site. Nothing was sent.
+
+### Example — a deposit on the sandbox, from the draft to the publication
+
+```console
+$ tether deposit draft exp.tether exp-package --metadata metadata.json --sandbox
+Site: sandbox (https://sandbox.zenodo.org), a test and never a publication
+Made the draft 1021; the project records it, and its metadata is set
+  manifest SHA-256: 6f1d0c3a9e8b7f2a4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3
+  next: tether deposit upload exp.tether exp-package --deposit-id 1021 --sandbox
+$ tether deposit upload exp.tether exp-package --sandbox
+Site: sandbox (https://sandbox.zenodo.org), a test and never a publication
+The draft 1021 holds each file of the package complete
+  files: 9
+  next: tether deposit publish exp.tether exp-package 1021 --sandbox (a publication cannot be undone)
+$ tether deposit publish exp.tether exp-package 1021 --sandbox
+Site: sandbox (https://sandbox.zenodo.org), a test and never a publication
+Published the draft 1021: 10.5072/zenodo.1021, https://sandbox.zenodo.org/records/1021
+  A publication cannot be undone. The project stores the record.
+  This is a test on the sandbox site: its DOI does not resolve.
+```
+
 ## `tether lock recover`
 
 Remove the writer lock of a path when a Tether process of yours held it on this computer and that
@@ -3494,6 +3998,7 @@ The table comes from the registry in `tether.services.registry`. A test fails if
 | `tether batch` | `tether.services.batch.BatchRequest` (version 1) | `tether.services.batch.BatchResult` | run the extract -> correct -> idealize pipeline over many movies |
 | `tether import` | `tether.services.import_movies.ImportRequest` (version 1) | `tether.services.import_movies.ImportResult` | append movies to a .tether project with extraction, and print their sources |
 | `tether idealize` | `tether.services.idealize.IdealizeRequest` (version 1) | `tether.services.idealize.IdealizeResult` | fit the molecules of a .tether project, or refit its stale models |
+| `tether compute-feature-values` | `tether.services.feature_values.ComputeFeatureValuesRequest` (version 1) | `tether.services.feature_values.ComputeFeatureValuesResult` | compute the feature values that the ranker and the similar-trace search read |
 | `tether map` | `tether.services.maps.MapCreateRequest` (version 1) | `tether.services.maps.MapCreateResult` | make a channel map file (.npz) from a bead video or image, with its report |
 | `tether map check` | `tether.services.maps.MapCheckRequest` (version 1) | `tether.services.maps.MapCheckResult` | check whether a map file may register a movie (the reuse check) |
 | `tether map show` | `tether.services.maps.MapShowRequest` (version 1) | `tether.services.maps.MapShowResult` | print the record of a map file |
@@ -3514,6 +4019,16 @@ The table comes from the registry in `tether.services.registry`. A test fails if
 | `tether return-leg` | `tether.services.handoff.ReturnLegRequest` (version 1) | `tether.services.handoff.ReturnLegResult` | read what a tMAVEN return leg changes, and write the changes a person names |
 | `tether deeplasi-import` | `tether.services.deeplasi.DeepLasiImportRequest` (version 1) | `tether.services.deeplasi.DeepLasiImportResult` | import the Deep-LASI acquisitions of a folder into a .tether project |
 | `tether label reject` | `tether.services.curation.LabelRejectRequest` (version 1) | `tether.services.curation.LabelRejectResult` | reject a molecule of a .tether project with a reason, or give its reject another |
+| `tether mark-photobleach` | `tether.services.bleach_windows.MarkPhotobleachRequest` (version 1) | `tether.services.bleach_windows.MarkPhotobleachResult` | end each molecule's analysis window at its photobleach, as the P key does |
+| `tether finish-curation` | `tether.services.curation_finish.FinishCurationRequest` (version 1) | `tether.services.curation_finish.FinishCurationResult` | record that the curation of a movie is finished, and its undecided rule |
+| `tether reopen-curation` | `tether.services.curation_finish.ReopenCurationRequest` (version 1) | `tether.services.curation_finish.FinishCurationResult` | return a movie whose curation is finished to curation |
+| `tether package create` | `tether.services.package.PackageCreateRequest` (version 1) | `tether.services.package.PackageCreateResult` | write the deposit package of one or more .tether projects into a new folder |
+| `tether package check` | `tether.services.package.PackageCheckRequest` (version 1) | `tether.services.package.PackageCheckResult` | check the sources and the size of a deposit package before it is written |
+| `tether package verify` | `tether.services.package.PackageVerifyRequest` (version 1) | `tether.services.package.PackageVerifyResult` | read a written deposit package again and list each problem |
+| `tether deposit draft` | `tether.services.deposit.DepositDraftRequest` (version 1) | `tether.services.deposit.DepositDraftResult` | make or continue the Zenodo draft of a package and set its metadata |
+| `tether deposit upload` | `tether.services.deposit.DepositUploadRequest` (version 1) | `tether.services.deposit.DepositUploadResult` | upload each file of a package that its Zenodo draft does not hold complete |
+| `tether deposit reconcile` | `tether.services.deposit.DepositReconcileRequest` (version 1) | `tether.services.deposit.DepositReconcileResult` | compare the files of a Zenodo draft with the files of its package |
+| `tether deposit status` | `tether.services.deposit.DepositStatusRequest` (version 1) | `tether.services.deposit.DepositStatusResult` | read the deposits of a project on Zenodo, and store a publication it shows |
 <!-- service-commands:end -->
 
 A request is plain data with one text form. The text form is a JSON object with the command
@@ -3526,8 +4041,8 @@ A break between two parts of JSON does not change it:
 "channel_layout":null,
 "channel_layout_acceptor_rect":null,"channel_layout_donor":null,
 "channel_layout_donor_rect":null,"coloc_distance":3.0,"colocalization":"partner-in-both",
-"confirm_optics":false,"count_only":false,"detection_block":50,"detection_mode":null,"detection_threshold":null,
-"disk_radius":3.0,"donor_recipe":null,"donor_side":"left","frame_steps":null,"map_frame_steps":null,
+"condition":null,"confirm_optics":false,"count_only":false,"detection_block":50,"detection_mode":null,"detection_threshold":null,
+"disk_radius":3.0,"donor_recipe":null,"donor_side":"left","frame_steps":null,"frame_time":null,"map_frame_steps":null,
 "map_optics":null,"map_path":null,
 "min_separation":null,"movie":"movie.tif","output":"movie.tether","overwrite":false,
 "pair_tol":2.0,"prealign":"translation","prealign_high_sigma":20.0,
@@ -3590,6 +4105,10 @@ are in [its section](#tether-status). `tether idealize` has a code `3` of its ow
 that cannot start. Its codes are in [its section](#tether-idealize). `tether correct run` has codes `3`
 and `5` of its own, for a withheld correction and a total correction failure. Its codes are in
 [its section](#tether-correct-run).
+
+The forms of `tether package` and `tether deposit` have a code `3` of their own. It is for a
+problem that the form found, such as a missing source or a draft that is not whole. Their codes
+are in [their sections](#tether-package).
 
 **Exit code `2` means that no movie was processed.** Either argparse refused the command line
 before any subcommand handler ran, or `tether batch` or `tether export` refused to start. On both

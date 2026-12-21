@@ -1,0 +1,352 @@
+# SPDX-FileCopyrightText: 2026 The Tether Authors <bioedca@u.northwestern.edu>
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""``tether package`` and ``tether deposit`` on the command line (#958).
+
+The acceptance criteria of #958, one test or more each:
+
+* the package and deposit commands exist and are registered service commands, apart from
+  publish (the registry and recipe tests in ``tests/test_recipe.py`` too);
+* ``tether deposit publish`` needs the deposit id, and refuses to run with no id or with an
+  id that is not a draft of this project;
+* the commands read the token as #954 says and never print it;
+* ``--sandbox`` selects the sandbox site, and each output names the site;
+* ``tether package check`` writes the JSON report of #952 and exits ``3`` when a source is
+  missing or has another checksum.
+
+Each command that sends a request runs a real Zenodo client on a recorded scenario of
+``tests/fixtures/deposit/zenodo-answers.json``. No test opens a socket or reaches the
+credential store (card D4).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import socket
+from pathlib import Path
+
+import pytest
+
+pytest.importorskip("numpy")
+pytest.importorskip("h5py")
+
+from test_deposit_zenodo import _DEPOSIT, _ORDER, _TOKEN, _package, _Replay  # noqa: E402, PLC2701
+from test_package_check import _project  # noqa: E402, PLC2701
+from tether.cli import main  # noqa: E402
+from tether.deposit import token_store  # noqa: E402
+from tether.deposit.metadata import Author, DepositMetadata, write_metadata_file  # noqa: E402
+from tether.deposit.zenodo import (  # noqa: E402
+    TOKEN_VARIABLE,
+    Draft,
+    Publication,
+    TokenMissing,
+    ZenodoClient,  # noqa: E402
+)
+from tether.project import Project  # noqa: E402
+from tether.project.deposits import read_deposits, record_draft, record_publication  # noqa: E402
+from tether.services import deposit as service  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def _no_network(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Fail any socket connection: the tests use recorded answers only (card D4)."""
+
+    def refuse(*args: object, **kwargs: object) -> None:
+        raise AssertionError("a test of the deposit commands tried to use the network")
+
+    monkeypatch.setattr(socket, "create_connection", refuse)
+    monkeypatch.setattr(socket.socket, "connect", refuse)
+
+
+@pytest.fixture(autouse=True)
+def _no_credential_store(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No test reaches the credential store of the computer that runs it (#954)."""
+    monkeypatch.setattr(token_store, "_STORES", ())
+
+
+@pytest.fixture
+def token(monkeypatch: pytest.MonkeyPatch) -> str:
+    monkeypatch.setenv(TOKEN_VARIABLE, _TOKEN)
+    return _TOKEN
+
+
+class _Site:
+    """The client factory of the deposit commands: one recorded scenario for each client."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch, package: Path, *scenarios: str) -> None:
+        self.package = package
+        self.scenarios = list(scenarios)
+        self.sites: list[str] = []
+        self.replays: list[_Replay] = []
+        monkeypatch.setattr(service, "_client", self.client)
+
+    def client(self, site: str) -> ZenodoClient:
+        self.sites.append(site)
+        assert self.scenarios, f"a client of the {site} site that no test asked for"
+        replay = _Replay(self.scenarios.pop(0), self.package)
+        self.replays.append(replay)
+        return ZenodoClient(site, opener=replay, sleep=lambda _s: None)
+
+    def done(self) -> bool:
+        return not self.scenarios and all(not r.exchanges for r in self.replays)
+
+
+def _metadata(path: Path, **change: object) -> Path:
+    fields: dict[str, object] = {
+        "title": "A test package",
+        "description": "A package of the tests.",
+        "authors": (Author("Tester, A."),),
+        "licence": "cc-by-4.0",
+    }
+    fields.update(change)
+    return write_metadata_file(DepositMetadata(**fields), path)
+
+
+def _sha(package: Path) -> str:
+    return hashlib.sha256((package / "manifest.json").read_bytes()).hexdigest()
+
+
+def _with_draft(project: Path, package: Path, *, site: str = "sandbox", sha: str = "") -> None:
+    held = Project.open(project)
+    held.acquire_lock()
+    try:
+        bucket = "https://sandbox.zenodo.org/api/files/5b3e0f4e-7c1d-4b8a-9f2e-0a1b2c3d4e5f"
+        record_draft(held, Draft(site, _DEPOSIT, bucket, sha or _sha(package)))
+    finally:
+        held.release_lock()
+
+
+def _setup(tmp_path: Path) -> tuple[Path, Path]:
+    package = _package(tmp_path)
+    project = Project.create(tmp_path / "p.tether").path
+    return Path(project), package
+
+
+def test_a_package_goes_from_a_draft_to_a_publication_on_the_sandbox(
+    tmp_path: Path, token: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    project, package = _setup(tmp_path)
+    meta = _metadata(tmp_path / "metadata.json")
+    site = _Site(monkeypatch, package, "cli-draft", "cli-upload", "cli-reconcile", "cli-publish")
+    p, k = str(project), str(package)
+    seen: list[str] = []
+
+    assert main(["deposit", "draft", p, k, "--metadata", str(meta), "--sandbox"]) == 0
+    out = capsys.readouterr()
+    seen += [out.out, out.err]
+    assert out.out.startswith("Site: sandbox (https://sandbox.zenodo.org), a test")
+    assert f"Made the draft {_DEPOSIT}; the project records it" in out.out
+    (row,) = read_deposits(project)
+    assert (row.deposit_id, row.site, row.state) == (_DEPOSIT, "sandbox", "draft")
+    assert row.manifest_sha256 == _sha(package)
+
+    assert main(["deposit", "upload", p, k, "--sandbox"]) == 0
+    out = capsys.readouterr()
+    seen += [out.out, out.err]
+    assert out.out.startswith("Site: sandbox")
+    assert f"The draft {_DEPOSIT} holds each file of the package complete" in out.out
+    assert f"tether deposit publish {p} {k} {_DEPOSIT} --sandbox" in out.out
+    assert "sent" in out.err  # the progress of the upload, on stderr
+
+    assert main(["deposit", "reconcile", p, k, "--sandbox", "--json"]) == 0
+    out = capsys.readouterr()
+    seen += [out.out, out.err]
+    report = json.loads(out.out)
+    assert report["site"] == "sandbox" and report["deposit_id"] == _DEPOSIT
+    assert report["reconciliation"]["whole"] and report["reconciliation"]["complete"] == list(
+        _ORDER
+    )
+
+    assert main(["deposit", "publish", p, k, str(_DEPOSIT), "--sandbox"]) == 0
+    out = capsys.readouterr()
+    seen += [out.out, out.err]
+    assert out.out.startswith("Site: sandbox")
+    assert f"Published the draft {_DEPOSIT}: 10.5072/zenodo.{_DEPOSIT}" in out.out
+    assert "A publication cannot be undone" in out.out
+    assert "a test on the sandbox site" in out.out
+    (row,) = read_deposits(project)
+    assert row.state == "published" and not row.is_publication  # a sandbox record is a test
+    assert (row.title, row.creators, row.publication_date) == (
+        "A test package",
+        ("Tester, A.",),
+        "2026-12-12",
+    )
+    assert site.sites == ["sandbox"] * 4 and site.done()
+    assert all(_TOKEN not in text for text in seen)
+
+
+def test_publish_needs_the_id_of_a_draft_of_this_project(
+    tmp_path: Path, token: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    project, package = _setup(tmp_path)
+    site = _Site(monkeypatch, package)
+    p, k = str(project), str(package)
+
+    with pytest.raises(SystemExit) as caught:  # no deposit id: argparse refuses
+        main(["deposit", "publish", p, k, "--sandbox"])
+    assert caught.value.code == 2
+    with pytest.raises(SystemExit) as caught:
+        main(["deposit", "publish", p, k, "0", "--sandbox"])
+    assert caught.value.code == 2
+    capsys.readouterr()
+
+    assert main(["deposit", "publish", p, k, str(_DEPOSIT), "--sandbox"]) == 2
+    err = capsys.readouterr().err
+    assert "deposit publish (sandbox site)" in err
+    assert f"deposit {_DEPOSIT} is not a draft of this project on the sandbox site" in err
+
+    _with_draft(project, package, sha="0" * 64)  # a draft of another package
+    assert main(["deposit", "publish", p, k, str(_DEPOSIT), "--sandbox"]) == 2
+    assert "bound to another package" in capsys.readouterr().err
+    # The draft is on the sandbox site, so the production site holds no such draft.
+    assert main(["deposit", "publish", p, k, str(_DEPOSIT)]) == 2
+    err = capsys.readouterr().err
+    assert "(production site)" in err and "on the production site" in err
+    assert site.sites == []  # no client was made: nothing was sent
+
+
+def test_status_stores_a_publication_that_zenodo_shows(
+    tmp_path: Path, token: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    """The read again after a lost answer (ADR-0169): the project stores the record."""
+    project, package = _setup(tmp_path)
+    _with_draft(project, package)
+    site = _Site(monkeypatch, package, "cli-status-published")
+
+    assert main(["deposit", "status", str(project), "--sandbox", "--package", str(package)]) == 0
+    out = capsys.readouterr().out
+    assert out.startswith("Site: sandbox")
+    assert f"Deposit {_DEPOSIT}: published (stored now): 10.5072/zenodo.{_DEPOSIT}" in out
+    (row,) = read_deposits(project)
+    assert row.state == "published" and row.title == "A test package"
+
+    # A published row never changes, so a second read sends no request.
+    assert main(["deposit", "status", str(project), "--sandbox", "--json"]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["site"] == "sandbox"
+    (state,) = report["deposits"]
+    assert state["record"]["state"] == "published" and state["remote"] is None
+    assert site.sites == ["sandbox"] and site.done()
+
+
+def test_status_shows_a_draft_as_zenodo_shows_it(
+    tmp_path: Path, token: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    project, package = _setup(tmp_path)
+    _with_draft(project, package)
+    site = _Site(monkeypatch, package, "cli-status-draft")
+    assert main(["deposit", "status", str(project), "--sandbox", "--deposit-id", "1021"]) == 0
+    out = capsys.readouterr().out
+    assert f"Deposit {_DEPOSIT}: draft; Zenodo shows inprogress, 1 files" in out
+    assert read_deposits(project)[0].state == "draft"
+    assert site.done()
+    assert main(["deposit", "status", str(project), "--sandbox", "--deposit-id", "7"]) == 2
+    assert "holds no deposit 7 on the sandbox site" in capsys.readouterr().err
+
+
+def test_production_is_the_site_without_sandbox(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    project, package = _setup(tmp_path)
+    meta = _metadata(tmp_path / "metadata.json")
+    sites: list[str] = []
+
+    def no_token(site: str) -> ZenodoClient:
+        sites.append(site)
+        raise TokenMissing(f"No Zenodo token for the {site} site.")
+
+    monkeypatch.setattr(service, "_client", no_token)
+    assert main(["deposit", "draft", str(project), str(package), "--metadata", str(meta)]) == 2
+    assert "tether deposit draft (production site): No Zenodo token" in capsys.readouterr().err
+    assert sites == ["production"]
+
+    held = Project.open(project)
+    held.acquire_lock()
+    try:
+        record_draft(held, Draft("production", 4242, "https://b", _sha(package)))
+        publication = Publication(
+            "production", 4242, 4242, "10.5281/zenodo.4242", "10.5281/zenodo.4241",
+            "https://zenodo.org/records/4242", "1", _sha(package), "2026-12-13T00:00:00+00:00",
+        )  # fmt: skip
+        record_publication(
+            held,
+            publication,
+            title="A test package",
+            creators=("Tester, A.",),
+            publication_date="2026-12-13",
+        )
+    finally:
+        held.release_lock()
+    assert main(["deposit", "status", str(project)]) == 0
+    out = capsys.readouterr().out
+    assert out.startswith("Site: production (https://zenodo.org)")
+    assert "citation: Tester, A. (2026): A test package." in out
+    assert sites == ["production"]  # a published row needs no client
+
+
+def test_a_missing_token_is_named_and_its_value_never_printed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    """The real client reads the token as #954 says; without one, nothing is sent."""
+    project, package = _setup(tmp_path)
+    _with_draft(project, package)
+    monkeypatch.delenv(TOKEN_VARIABLE, raising=False)
+    assert main(["deposit", "upload", str(project), str(package), "--sandbox"]) == 2
+    err = capsys.readouterr().err
+    assert "tether deposit upload (sandbox site)" in err and TOKEN_VARIABLE in err
+
+
+def test_a_metadata_file_with_an_error_sends_nothing(
+    tmp_path: Path, token: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    project, package = _setup(tmp_path)
+    meta = _metadata(tmp_path / "metadata.json", title="")
+    site = _Site(monkeypatch, package)
+    args = ["deposit", "draft", str(project), str(package), "--metadata", str(meta), "--sandbox"]
+    assert main(args) == 2
+    err = capsys.readouterr().err
+    assert "has errors, so nothing was sent" in err and "title" in err
+    assert site.sites == [] and read_deposits(project) == ()
+
+
+def test_package_check_create_and_verify(tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
+    project = _project(tmp_path / "work")
+    report = tmp_path / "report.json"
+    assert main(["package", "check", str(project.path), "--report", str(report)]) == 0
+    out = capsys.readouterr().out
+    assert out.startswith("Sources: each is present and verified")
+    assert f"Report: {report}" in out
+    assert json.loads(report.read_text(encoding="utf-8"))["sources_ok"] is True
+
+    folder = tmp_path / "pkg"
+    assert main(["package", "create", str(project.path), "-o", str(folder)]) == 0
+    out = capsys.readouterr().out
+    assert out.startswith(f"Wrote the package {folder}: ")
+    digest = hashlib.sha256((folder / "manifest.json").read_bytes()).hexdigest()
+    assert f"manifest SHA-256: {digest}" in out
+    assert main(["package", "create", str(project.path), "-o", str(folder)]) == 2
+    assert "a package is written into a new folder" in capsys.readouterr().err
+
+    assert main(["package", "verify", str(folder), "--json"]) == 0
+    data = json.loads(capsys.readouterr().out)
+    assert data["whole"] and data["problems"] == [] and data["manifest_sha256"] == digest
+    (movie,) = (folder / "movies").rglob("movie.tif")
+    movie.write_bytes(b"another movie")
+    assert main(["package", "verify", str(folder)]) == 3
+    assert "has 1 problem(s)" in capsys.readouterr().out
+    assert main(["package", "verify", str(tmp_path)]) == 2
+
+
+def test_package_check_exits_3_for_a_missing_source(
+    tmp_path: Path, capsys: pytest.CaptureFixture
+) -> None:
+    project = _project(tmp_path / "work")
+    (tmp_path / "work" / "movie.tif").unlink()
+    assert main(["package", "check", str(project.path), "--json"]) == 3
+    data = json.loads(capsys.readouterr().out)
+    assert data["sources_ok"] is False and len(data["missing"]) == 1
+    assert main(["package", "check", str(project.path)]) == 3
+    assert "  missing: " in capsys.readouterr().out
+    assert main(["package", "create", str(project.path), "-o", str(tmp_path / "pkg")]) == 2
+    assert "the package is not complete, so nothing was written" in capsys.readouterr().err
+    assert not (tmp_path / "pkg").exists()

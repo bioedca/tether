@@ -6,6 +6,12 @@
 chooses one movie and its registration source (a native fit, a saved channel map file or a
 Deep-LASI ``.tmap``), sets the extraction options, and then:
 
+* the line under the movie chooser says what the movie is: its file name, frames, frame
+  size, bit depth and frame time, or why no reader opens it (#1947). The Import dock's
+  **Use in extraction** fills the same chooser and the same layout rows of the form, so the
+  page holds one control for each setting. A frame time typed there for a movie whose file
+  records none comes with it: the line names it *from you*, and **Extract…** records it in
+  the new project as *from you, not verified* (#1944);
 * **Preview** runs every stage of the headless stage preview
   ([`iter_extraction_stages`][tether.project.preview.iter_extraction_stages], #348) on a
   background worker. It reads the movie through the extraction reader, so any movie that
@@ -19,22 +25,56 @@ Deep-LASI ``.tmap``), sets the extraction options, and then:
   same command as ``tether extract`` (ADR-0100). The page then shows the summary and the
   result of the advisory donor-side check (#646, ADR-0070): a warning with the evidence and
   the remedy when the halves look swapped, and a note otherwise. The check never changes the
-  data and never blocks. Publishing into the open project is #352.
+  data and never blocks. When it cannot decide (too few bleach events, no clear majority, or
+  not run), the note adds the next check: what to look at in Curate, with a link to the guide
+  (#1952). Publishing into the open project is #352. With **Compute the
+  feature values after the extraction** on (the default), the page then runs the
+  ``compute-feature-values`` command on the new project, so the ranker and **Find similar
+  traces** can read it at once (#1967). The **New project** group asks once for the two
+  values the project needs from the user (#1951): the **Condition** name, required, which the
+  run writes as the condition's row so it is never *dangling*, and the **Frame time**, filled
+  from the movie's file or from the Import dock with its origin, typed otherwise, and allowed
+  empty; the result line says what stays unavailable without one.
 * The **Apertures and background** view
   ([`ApertureSection`][tether.gui.apertures.ApertureSection], #922) draws the signal aperture
   and the background ring of every spot, marks the spots at an edge and the overlapping ones,
   and shows the preview traces of the molecules the user selects, before the run.
+* While a preview runs, the action bar shows a busy mark with **Cancel**, and **Preview**
+  and **Extract…** are disabled, so a second click starts no second run (#1948). **Cancel**
+  frees the page at once and nothing of that preview is shown. Its work still runs to its
+  end on the worker and then closes its movie, so a preview or an extraction started
+  meanwhile waits for it.
+  The **Preview result** panel then gives the spots of each channel, the control-point pairs
+  and the molecule count of both colocalization rules, the rule in use named, each with one
+  line of explanation ([`preview_result_lines`][]), then the mean intensity of each half of
+  the previewed frames ([`half_lines`][]), with one line that says these describe the halves
+  and are no verdict on which half is the donor (#1952). An over-gate registration adds what the
+  number means and the two choices, and decides nothing ([`over_gate_text`][]). A click on
+  the movie gives the position and the intensity of the nearest detected spot.
 
 The options form has one row for each field of
 [`ExtractionFields`][tether.services.profile.ExtractionFields], the fields of an extraction
 profile (#349): every field of [`ExtractOptions`][tether.project.extract.ExtractOptions], with
-the channel layout as its four profile fields. A value is checked by the same
+the channel layout as its four profile fields. Each row has a label in plain words with its
+unit, and a tooltip with one sentence and the field's code name ([`OPTION_TEXTS`][]); the
+rows sit in the groups of [`OPTION_GROUPS`][] (#1946). At the Simple detail level the form
+shows the [`BASIC_OPTIONS`][] and one line on the others; at Expert, every option with its
+code name. The level changes only what shows: both read the same profile. An option the
+channel layout does not use ([`unused_options`][]) is not offered, a line says why, and the
+run reads it at its default. **Reset to defaults** sets every option back to its default,
+and a changed option is marked ([`CHANGED_MARK`][]). A value is checked by the same
 [`ExtractionError`][tether.project.extract.ExtractionError] path as the command line, and the
-error shows under the form; it is never a raw traceback.
+error shows beside **Preview** and **Extract…**; it is never a raw traceback.
 
-The page calls the core only through [`tether.services`][] (ADR-0100): the ``extract``
-command for the run, and the read-only helpers of [`tether.services.preview`][] for the form,
-the preview, the stage rows, the spot views and the donor-side note.
+**Preview** and **Extract…** sit in a bar under the scrolled content, so they stay in view
+before and after a run (#1947). The stage table shows every stage with no scroll bar of its
+own, and each reads "not run yet" until a preview runs.
+
+The page calls the core only through [`tether.services`][] (ADR-0100): the ``extract`` command
+for the run, the ``import`` command for a frame time typed on the Import dock, and the read-only
+helpers of [`tether.services.preview`][] for the form, the preview, the stage rows, the spot
+views and the donor-side note, and
+[`describe_movie`][tether.services.movie_import.describe_movie] for the summary line.
 
 The module imports no Qt at import time; the class imports it when it is built.
 """
@@ -43,27 +83,55 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from functools import partial
 from os import PathLike
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from tether.gui.preferences import DialogFolders
 from tether.services import preview as preview_service
 
 if TYPE_CHECKING:
     from tether.gui.movie_panel import MovieOverlay
-    from tether.gui.tasks import TaskOutcome
-    from tether.project.extract import ExtractOptions
+    from tether.gui.tasks import CancelToken, JobLog, TaskOutcome
+    from tether.project.extract import ExtractionSummary, ExtractOptions
     from tether.project.preview import ExtractionPreview
     from tether.services import ExtractResult
+    from tether.services.movie_import import MovieDescription
     from tether.services.preview import PreviewMovie
     from tether.services.profile import ExtractionProfile
 
 __all__ = [
+    "BASIC_OPTIONS",
+    "CHANGED_MARK",
+    "DONOR_SIDE_GUIDE",
+    "HALF_TEXTS",
+    "HALVES_NOTE",
+    "INCONCLUSIVE_VERDICTS",
+    "NEXT_CHECK_TEXT",
+    "NOT_RUN_YET",
+    "OPTION_GROUPS",
+    "OPTION_TEXTS",
+    "OTHERS_AT_DEFAULTS",
+    "OVER_GATE_TEXTS",
     "REGISTRATION_SOURCES",
+    "RESULT_TEXTS",
+    "RULE_TEXTS",
     "VIEW_NAMES",
     "ExtractionSection",
+    "OptionText",
+    "half_lines",
+    "half_means",
     "movie_filter",
+    "movie_summary",
+    "option_label",
+    "option_tooltip",
+    "over_gate_text",
     "preview_overlays",
+    "preview_result_lines",
+    "unused_options",
+    "unused_text",
+    "with_next_check",
 ]
 
 #: The registration sources the page offers: a native fit, a map file, a ``.tmap``.
@@ -77,6 +145,21 @@ _SOURCE_FILTERS = {"map-file": "Channel map (*.npz)", "tmap": "Deep-LASI map (*.
 _TETHER_FILTER = "Tether project (*.tether)"
 #: The interval of the main-thread poll of a running preview or extraction, in ms.
 _POLL_MS = 50
+#: How long the movie field waits for typing to settle before it reads the movie, in ms.
+_SUMMARY_WAIT_MS = 300
+#: The summary line before a movie is chosen.
+_NO_MOVIE = "No movie chosen yet."
+#: The words under **Frame time** for each origin of its value (#1951).
+_FRAME_TIME_FROM_FILE = "From the movie's file."
+_FRAME_TIME_FROM_DOCK = "From you, typed in the Import dock: recorded as not verified."
+_FRAME_TIME_FROM_YOU = "From you: recorded as not verified."
+_FRAME_TIME_NOT_GIVEN = (
+    "Not given: you may leave it empty, but the time axis is then in frames and rates in s⁻¹ "
+    "are not available until a frame time is given."
+)
+_CONDITION_PLACEHOLDER = "Required: the name of the movie's condition"
+#: The outcome of every stage before a preview ran, or after its inputs were refused (#1947).
+NOT_RUN_YET = "not run yet"
 #: The names of the overlay views of the movie viewer, by the key of ``spot_views``.
 VIEW_NAMES = {
     preview_service.SPOTS: "Detected spots (green: donor, red: acceptor)",
@@ -84,6 +167,407 @@ VIEW_NAMES = {
         "Control-point residuals (green: donor mapped by the fit, red: acceptor found)"
     ),
 }
+
+# The texts of the Preview result panel (#1948). The extraction guide quotes each one, and
+# ``tests/test_gui_extraction.py`` binds the guide to them.
+#: The explanation of each count of the Preview result panel, by the count it explains.
+RESULT_TEXTS = {
+    "donor": "The spots that detection found in the donor half.",
+    "acceptor": "The spots that detection found in the acceptor half.",
+    "pairs": "Donor and acceptor spots matched to each other, to fit the channel map.",
+    "no-pairs": "An imported map needs no pairs: nothing is fitted.",
+    "in-use": "Extract… keeps these molecules.",
+    "not-in-use": "Choose this rule in colocalization to keep these molecules instead.",
+}
+#: What each colocalization rule keeps, one sentence each.
+RULE_TEXTS = {
+    "partner-in-both": (
+        "A donor spot is a molecule only when an acceptor spot is found where the map puts it."
+    ),
+    "donor-anchored": (
+        "Every donor spot whose window fits in both halves is a molecule, with an acceptor "
+        "spot found or not."
+    ),
+}
+#: What an over-gate registration means, and the two choices the user has.
+OVER_GATE_TEXTS = (
+    "The two halves may not line up, so an acceptor may be read beside its spot.",
+    "Choose one: use a channel map file or a Deep-LASI .tmap in Registration, or continue "
+    "with Extract….",
+    "Extract… keeps every molecule and tags each one low-confidence-registration. Nothing "
+    "later in Tether removes a tagged molecule.",
+)
+
+# The two halves of the previewed frames (#1952). The extraction guide quotes each text.
+#: The explanation of the mean intensity of each half, by the half it explains.
+HALF_TEXTS = {
+    "donor": "The mean intensity of the previewed frames in the half set as donor.",
+    "acceptor": "The mean intensity of the previewed frames in the half set as acceptor.",
+}
+#: The line under the two means: they describe the halves and are never a verdict.
+HALVES_NOTE = "These numbers describe the two halves. They do not say which half is the donor."
+
+# The next check when the donor-side check cannot decide (#1952). No new verdict: the text
+# names what to look at, as the extraction guide's "check a trace yourself" does.
+#: The verdicts of the donor-side check that decide nothing, as the core names them.
+INCONCLUSIVE_VERDICTS = ("insufficient", "mixed", "not-run")
+#: What to look at in Curate when the donor-side check cannot decide.
+#: Only a whole bleach sequence settles it: a FRET change can also move the two traces
+#: apart, but it is not followed by both traces at background (side_check's rule).
+NEXT_CHECK_TEXT = (
+    "Next check: open the new project in Curate. Look at a few molecules whose two traces "
+    "both end at background. See which channel falls first. When the acceptor bleaches "
+    "first, the acceptor trace falls and stays at background, and the donor trace rises "
+    "before it falls too. When the donor bleaches first, both traces fall together."
+)
+#: The guide, and its section, that the next check links to.
+DONOR_SIDE_GUIDE = "docs/how-to/extract-traces.md"
+_NEXT_CHECK_SECTION = "#when-the-donor-side-check-cannot-decide"
+
+
+@dataclass(frozen=True)
+class OptionText:
+    """The words of one extraction option on the page (#1946).
+
+    ``label`` names the option in plain words and ``unit`` is its unit, empty for a choice or
+    a plain number. ``tip`` is one sentence on what it does; the tooltip adds the code name.
+    ``group`` is one of [`OPTION_GROUPS`][].
+    """
+
+    label: str
+    unit: str
+    tip: str
+    group: str
+
+
+#: The groups of the options form, in their order (#1946).
+OPTION_GROUPS: tuple[str, ...] = (
+    "Channels",
+    "Detection",
+    "Registration",
+    "Colocalization",
+    "Apertures and background",
+)
+
+_CHANNELS, _DETECTION, _REGISTRATION, _COLOC, _APERTURES = OPTION_GROUPS
+
+#: The label, unit, tooltip and group of each option, by its code name (#1946). A test fails
+#: when a field of the extraction profile has no entry. The units are those of
+#: ``ExtractionFields``; the extraction guide lists each label beside its code name.
+OPTION_TEXTS: dict[str, OptionText] = {
+    "donor_side": OptionText(
+        "Donor half",
+        "",
+        "Which half of a side-by-side frame holds the donor, when no channel layout is set.",
+        _CHANNELS,
+    ),
+    "channel_layout": OptionText(
+        "Channel layout",
+        "",
+        "Where the two channels are in each frame: side by side, top and bottom, or two "
+        "rectangles.",
+        _CHANNELS,
+    ),
+    "channel_layout_donor": OptionText(
+        "Donor half of the layout",
+        "",
+        "Which half of the channel layout holds the donor.",
+        _CHANNELS,
+    ),
+    "channel_layout_donor_rect": OptionText(
+        "Donor rectangle",
+        "px",
+        "The donor rectangle of a rectangles layout as y1, x1, y2, x2, counted from 1.",
+        _CHANNELS,
+    ),
+    "channel_layout_acceptor_rect": OptionText(
+        "Acceptor rectangle",
+        "px",
+        "The acceptor rectangle of a rectangles layout as y1, x1, y2, x2, counted from 1.",
+        _CHANNELS,
+    ),
+    "detection_mode": OptionText(
+        "Detection method",
+        "",
+        "How spots are found; empty uses wavelet.",
+        _DETECTION,
+    ),
+    "detection_threshold": OptionText(
+        "Detection threshold",
+        "fraction of the maximum",
+        "The share of the detection image's maximum that a spot must reach, from 0 to below 1; "
+        "the intensity, bandpass and zmw methods use it, and empty uses the method's own.",
+        _DETECTION,
+    ),
+    "detection_block": OptionText(
+        "Frames averaged for detection",
+        "frames",
+        "How many frames are averaged into the image that spots are found in.",
+        _DETECTION,
+    ),
+    "min_separation": OptionText(
+        "Minimum spot separation",
+        "px",
+        "The smallest distance between two spots; empty uses the method's own.",
+        _DETECTION,
+    ),
+    "prealign": OptionText(
+        "Prealignment",
+        "",
+        "How the two halves are first lined up: a shift only, or a shift, a turn and a scale.",
+        _REGISTRATION,
+    ),
+    "prealign_upsample": OptionText(
+        "Prealignment upsampling",
+        "",
+        "How finely the first lining-up resolves a shift: 10 resolves a tenth of a pixel.",
+        _REGISTRATION,
+    ),
+    "prealign_low_sigma": OptionText(
+        "Prealignment low sigma",
+        "px",
+        "The smaller blur of the filter applied before the first lining-up.",
+        _REGISTRATION,
+    ),
+    "prealign_high_sigma": OptionText(
+        "Prealignment high sigma",
+        "px",
+        "The larger blur of the filter applied before the first lining-up.",
+        _REGISTRATION,
+    ),
+    "pair_tol": OptionText(
+        "Pairing tolerance",
+        "px",
+        "How far apart a donor and an acceptor spot may be to pair them for the channel map.",
+        _REGISTRATION,
+    ),
+    "rms_gate": OptionText(
+        "Registration gate",
+        "px",
+        "The largest RMS residual of the channel map that passes; over it, every molecule is "
+        "tagged low-confidence-registration.",
+        _REGISTRATION,
+    ),
+    "coloc_distance": OptionText(
+        "Colocalization distance",
+        "px",
+        "How far from where the map puts it an acceptor spot may be found.",
+        _COLOC,
+    ),
+    "colocalization": OptionText(
+        "Colocalization rule",
+        "",
+        "Which donor spots are molecules: only those with an acceptor spot where the map puts "
+        "it, or every donor spot.",
+        _COLOC,
+    ),
+    "window": OptionText(
+        "Aperture window",
+        "px",
+        "The side of the square cut around each spot; an odd number.",
+        _APERTURES,
+    ),
+    "disk_radius": OptionText(
+        "Signal disk radius",
+        "px",
+        "The radius of the disk whose pixels are summed as the signal of a spot.",
+        _APERTURES,
+    ),
+    "ring_inner": OptionText(
+        "Background ring inner radius",
+        "px",
+        "The inner radius of the ring whose pixels give the background of a spot.",
+        _APERTURES,
+    ),
+    "ring_outer": OptionText(
+        "Background ring outer radius",
+        "px",
+        "The outer radius of the ring whose pixels give the background of a spot.",
+        _APERTURES,
+    ),
+    "bg_window": OptionText(
+        "Background window",
+        "frames",
+        "How many frames the moving average of the background spans.",
+        _APERTURES,
+    ),
+}
+
+#: The options the Simple detail level shows: the ones a first extraction needs (#1946).
+#: The layout and its donor, the detection method and its threshold (only three methods use
+#: the threshold), and the colocalization rule. The others keep their values when hidden.
+BASIC_OPTIONS: frozenset[str] = frozenset(
+    {
+        "donor_side",
+        "channel_layout",
+        "channel_layout_donor",
+        "channel_layout_donor_rect",
+        "channel_layout_acceptor_rect",
+        "detection_mode",
+        "detection_threshold",
+        "colocalization",
+    }
+)
+
+#: The line under the basic options at the Simple level when the others are at their defaults.
+OTHERS_AT_DEFAULTS = (
+    "Other options at their defaults. Choose Expert in Preferences to see every option."
+)
+#: The mark before the label of an option that differs from its default (#1946).
+CHANGED_MARK = "• "
+
+# Why the chosen channel layout does not use an option (#1946).
+_LAYOUT_NAMES_DONOR = "the channel layout names the donor"
+_NEEDS_LAYOUT = "only a channel layout with two halves uses it"
+_RECTANGLES_ONLY = "only a rectangles layout uses it"
+_RECTANGLES_NAME = "the two rectangles name the channels"
+_RECTS = ("channel_layout_donor_rect", "channel_layout_acceptor_rect")
+
+
+def unused_options(layout: str) -> dict[str, str]:
+    """Return the options the channel ``layout`` does not use, each with why (#1946).
+
+    ``layout`` is the text of ``channel_layout``: empty for none, which is the side-by-side
+    split ``donor_side`` names, or ``side-by-side``, ``top-bottom`` or ``rectangles``. A
+    layout names its own donor, so ``donor_side`` is unused beside one; the donor half needs
+    a half layout, and the two rectangles a rectangles layout. An unknown kind uses all.
+    """
+    if not layout:
+        return {"channel_layout_donor": _NEEDS_LAYOUT, **dict.fromkeys(_RECTS, _RECTANGLES_ONLY)}
+    if layout in ("side-by-side", "top-bottom"):
+        return {"donor_side": _LAYOUT_NAMES_DONOR, **dict.fromkeys(_RECTS, _RECTANGLES_ONLY)}
+    if layout == "rectangles":
+        return {"donor_side": _LAYOUT_NAMES_DONOR, "channel_layout_donor": _RECTANGLES_NAME}
+    return {}
+
+
+def unused_text(unused: Mapping[str, str]) -> str:
+    """Return the line that names each option the layout does not use and why, or ``""``."""
+    if not unused:
+        return ""
+    lines = [f"{OPTION_TEXTS[name].label}: {why}." for name, why in unused.items()]
+    return "\n".join(["Not offered with this channel layout:", *lines])
+
+
+def option_label(name: str, *, expert: bool = False, changed: bool = False) -> str:
+    """Return the label of option ``name``: plain words and unit, at Expert its code name.
+
+    An option that differs from its default starts with [`CHANGED_MARK`][] (#1946).
+    """
+    words = OPTION_TEXTS[name]
+    text = f"{words.label} ({words.unit})" if words.unit else words.label
+    if expert:
+        text = f"{text} · {name}"
+    return f"{CHANGED_MARK}{text}" if changed else text
+
+
+def option_tooltip(name: str, default: str | None = None) -> str:
+    """Return the tooltip of option ``name``: its sentence and its code name (#1946).
+
+    With ``default``, the option differs from it, and the tooltip says so.
+    """
+    text = f"{OPTION_TEXTS[name].tip} Code name: {name}."
+    if default is not None:
+        text += f" Changed from its default, {default or 'none'}."
+    return text
+
+
+# The stage outcomes the panel reads, as the stage table shows them; the page reaches the
+# core only through tether.services (ADR-0100), and a test keeps these equal to the core's.
+_FAILED, _SKIPPED, _OVER_GATE = "failed", "skipped", "over-gate"
+
+
+def preview_result_lines(preview: ExtractionPreview) -> list[tuple[str, str, str]]:
+    """Return the ``(label, count, explanation)`` lines of the Preview result panel (#1948).
+
+    The spots that detection found in each channel, the control-point pairs, and the
+    molecules of both colocalization rules: the rule in use first, named, then what the
+    other rule would keep. A line whose stage did not run is left out.
+    """
+    lines: list[tuple[str, str, str]] = []
+    detect = preview.stage("detect")
+    if detect is not None and detect.outcome != _FAILED:
+        for side in ("donor", "acceptor"):
+            count = str(len(detect.outputs[f"{side}_spots"]))
+            lines.append((f"{side.capitalize()} spots", count, RESULT_TEXTS[side]))
+    pair = preview.stage("pair")
+    if pair is not None and pair.outcome == _SKIPPED:
+        lines.append(("Control-point pairs", "not used", RESULT_TEXTS["no-pairs"]))
+    elif pair is not None and "n_pairs" in pair.outputs:
+        pairs = str(pair.outputs["n_pairs"])
+        lines.append(("Control-point pairs", pairs, RESULT_TEXTS["pairs"]))
+    coloc = preview.stage("colocalize")
+    if coloc is not None and coloc.outcome != _FAILED:
+        chosen = coloc.parameters["policy"]
+        counts = coloc.outputs["rule_counts"]
+        for rule in sorted(counts, key=lambda r: r != chosen):
+            use, explain = ("in use", "in-use") if rule == chosen else ("not in use", "not-in-use")
+            text = f"{RULE_TEXTS[rule]} {RESULT_TEXTS[explain]}"
+            lines.append((f"Molecules, {rule} ({use})", str(counts[rule]), text))
+    return lines
+
+
+def half_means(preview: ExtractionPreview) -> tuple[float, float] | None:
+    """Return the mean intensity of the donor and the acceptor half of the previewed frames.
+
+    The halves are the ``split`` stage's two stacks, as the layout of the preview sets them
+    (#1952). ``None`` when that stage did not split the movie. The page computes this on the
+    background worker, since it reads every previewed frame.
+    """
+    import numpy as np
+
+    split = preview.stage("split")
+    if split is None or split.outcome == _FAILED:
+        return None
+    stacks = [split.outputs.get(f"{side}_stack") for side in ("donor", "acceptor")]
+    if any(stack is None for stack in stacks):
+        return None
+    donor, acceptor = (float(np.mean(stack, dtype=np.float64)) for stack in stacks)
+    return donor, acceptor
+
+
+def half_lines(means: tuple[float, float] | None) -> list[tuple[str, str, str]]:
+    """Return the ``(label, mean, explanation)`` lines of the two halves, or none (#1952)."""
+    if means is None:
+        return []
+    return [
+        (f"{side.capitalize()} half, mean intensity", f"{mean:.4g}", HALF_TEXTS[side])
+        for side, mean in zip(("donor", "acceptor"), means, strict=True)
+    ]
+
+
+def with_next_check(text: str) -> str:
+    """Return the donor-side ``text`` and the next check after it, as rich text (#1952).
+
+    ``text`` is escaped, so a file name in it shows as typed. The next check names what to
+    look at in Curate and links to the guide's section on it.
+    """
+    import html
+
+    from tether.gui import about
+
+    url = f"{about.docs_page_url(DONOR_SIDE_GUIDE)}{_NEXT_CHECK_SECTION}"
+    return (
+        f"{html.escape(text)}<br>{html.escape(NEXT_CHECK_TEXT)} "
+        f'<a href="{url}">Open the guide: when the donor-side check cannot decide</a>'
+    )
+
+
+def over_gate_text(preview: ExtractionPreview) -> str | None:
+    """Return what an over-gate registration means and the two choices, else ``None`` (#1948).
+
+    The first sentence gives the residual and the gate of the map; the others are
+    [`OVER_GATE_TEXTS`][]. Nothing is chosen for the user.
+    """
+    register = preview.stage("register")
+    if register is None or register.outcome != _OVER_GATE:
+        return None
+    reg = register.outputs["registration"]
+    first = (
+        f"Registration over the gate: the channel map's residual is RMS {reg.rms_residual:.3f} "
+        f"px, larger than the {reg.gate_px:g} px gate (rms_gate)."
+    )
+    return " ".join((first, *OVER_GATE_TEXTS))
 
 
 def movie_filter() -> str:
@@ -98,6 +582,31 @@ def movie_filter() -> str:
 
     patterns = " ".join(f"*{suffix}" for suffix in movie_file_suffixes())
     return f"Movie ({patterns});;All files (*)"
+
+
+def movie_summary(movie: MovieDescription, given: float | None = None) -> str:
+    """Return the one-line summary of a movie that the page shows under its chooser (#1947).
+
+    The file name, the number of frames, the frame size (width × height, in pixels), the bit
+    depth of the pixels, and the frame time, or "not given" when the file does not record it.
+    A frame time ``given`` by the user for a file that records none reads "from you" (#1944).
+    """
+    import numpy as np
+
+    height, width = movie.frame_shape
+    try:
+        dtype = np.dtype(movie.pixel_type)
+    except TypeError:
+        depth = movie.pixel_type
+    else:
+        kind = {"u": "", "i": " signed", "f": " float"}.get(dtype.kind)
+        depth = movie.pixel_type if kind is None else f"{dtype.itemsize * 8}-bit{kind}"
+    if movie.frame_time is not None:
+        frame_time = f"{movie.frame_time:g} s"
+    else:
+        frame_time = "not given" if given is None else f"{given:g} s, from you"
+    frames = "1 frame" if movie.shape[0] == 1 else f"{movie.shape[0]} frames"
+    return f"{movie.name}: {frames}, {width} × {height} px, {depth}, frame time {frame_time}"
 
 
 def preview_overlays(
@@ -133,11 +642,24 @@ class ExtractionSection:
     """The page of the Prepare section: one movie, its options, a preview and a run.
 
     ``status`` shows one line in the window's status bar; ``open_project`` opens a
-    ``.tether`` in the shell; ``window`` parents the file dialogs. ``panel_factory`` makes
+    ``.tether`` in the shell; ``window`` parents the file dialogs; ``folders`` is the
+    [`DialogFolders`][tether.gui.preferences.DialogFolders] the save dialog of **Extract…**
+    starts in (#1945), one that remembers nothing by default. ``panel_factory`` makes
     the movie viewer, a [`NapariMoviePanel`][tether.gui.movie_panel.NapariMoviePanel] by
-    default; it is called on the first preview that has spots to show. Create this on the
-    main thread, after the ``QApplication``. The page is [`widget`][].
+    default; it is called on the first preview that has spots to show. With ``jobs``, a
+    [`JobLog`][tether.gui.tasks.JobLog], each preview and extraction is a job of the
+    session's **Jobs** panel (#1926): **Go to result** of a preview opens ``section``, the
+    id of the section that shows this page, and of an extraction the new project. ``detail``
+    is the shell's [`DetailLevel`][tether.gui.preferences.DetailLevel]: the options form
+    shows its level and follows a change (#1946); without one it shows the Simple level.
+    Create this on the main thread, after the ``QApplication``. The page is [`widget`][].
     """
+
+    # The movie that **Use in extraction** gave with a frame time typed for it, and that
+    # frame time (#1944); ``None`` when no frame time came with the movie.
+    _given_frame_time: tuple[str, float] | None = None
+    # The mean intensity of the two halves of the preview on show (#1952), or ``None``.
+    _half_means: tuple[float, float] | None = None
 
     def __init__(
         self,
@@ -145,15 +667,24 @@ class ExtractionSection:
         status: Callable[[str], None],
         open_project: Callable[[Path], object] | None = None,
         window: Any = None,
+        folders: DialogFolders | None = None,
         panel_factory: Callable[[], Any] | None = None,
+        jobs: JobLog | None = None,
+        section: str | None = None,
+        detail: Any = None,
     ) -> None:
         from tether.gui.task_service import TaskService
 
+        # The options form follows the detail level (#1946): the shell's DetailLevel, read
+        # now and followed on its ``changed``; Simple, the default level, without one.
+        self._expert = detail is not None and bool(detail.expert)
         self._status = status
         self._open_project = open_project
         self._window = window
+        self._folders = folders if folders is not None else DialogFolders()
         self._panel_factory = panel_factory or _napari_panel
-        self._tasks = TaskService(poll_ms=_POLL_MS)
+        self._section = section
+        self._tasks = TaskService(poll_ms=_POLL_MS, jobs=jobs)
         self._panel: Any = None
         self._reader: PreviewMovie | None = None
         self._preview: ExtractionPreview | None = None
@@ -161,6 +692,9 @@ class ExtractionSection:
         self._overlay_views: tuple[str, ...] = ()
         self._inputs: dict[str, Any] = {}
         self._build()
+        self._detail = detail
+        if detail is not None:
+            detail.changed.connect(self.set_detail_level)
 
     # --- widgets ------------------------------------------------------------------
 
@@ -168,7 +702,13 @@ class ExtractionSection:
         from pyqtgraph.Qt import QtCore, QtWidgets
 
         from tether.gui import theme
+        from tether.gui.task_service import TaskService
 
+        # What the result panel and a click on the movie read (#1948): the lines shown, the
+        # frame shape of the movie on show and the inputs of the preview on show.
+        self._result_lines: list[tuple[str, str, str]] = []
+        self._frame_shape: tuple[int, int] | None = None
+        self._inputs_shown: _Inputs | None = None
         page = self._widget = QtWidgets.QWidget()
         page.setAccessibleName("Prepare section")
         # The content scrolls inside the page, so the page does not raise the minimum size
@@ -178,7 +718,7 @@ class ExtractionSection:
         page_scroll = QtWidgets.QScrollArea()
         page_scroll.setWidgetResizable(True)
         page_scroll.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
-        page_layout.addWidget(page_scroll)
+        page_layout.addWidget(page_scroll, 1)
         content = QtWidgets.QWidget()
         page_scroll.setWidget(content)
         outer = QtWidgets.QVBoxLayout(content)
@@ -202,6 +742,18 @@ class ExtractionSection:
         self._movie_field = QtWidgets.QLineEdit()
         self._movie_field.setAccessibleName("Movie file")
         movie_form.addRow("Movie", _with_button(self._movie_field, "Choose…", self._choose_movie))
+        # One line under the chooser says what the movie is, or why it cannot be read (#1947).
+        self._summary_label = QtWidgets.QLabel(_NO_MOVIE)
+        self._summary_label.setWordWrap(True)
+        self._summary_label.setAccessibleName("Movie summary")
+        movie_form.addRow(self._summary_label)
+        self._summary_tasks = TaskService(poll_ms=_POLL_MS)
+        # Typing waits for the text to settle before the movie is read.
+        self._summary_timer = QtCore.QTimer(page)
+        self._summary_timer.setSingleShot(True)
+        self._summary_timer.setInterval(_SUMMARY_WAIT_MS)
+        self._summary_timer.timeout.connect(self.refresh_summary)
+        self._movie_field.textChanged.connect(self._summary_timer.start)
         self._source_combo = QtWidgets.QComboBox()
         self._source_combo.setAccessibleName("Registration source")
         for source in REGISTRATION_SOURCES:
@@ -211,43 +763,35 @@ class ExtractionSection:
         self._source_field.setAccessibleName("Registration file")
         movie_form.addRow("Map file", _with_button(self._source_field, "Choose…", self._choose_map))
         left_layout.addWidget(movie_box)
+        left_layout.addWidget(self._build_project_box())
 
-        options_box = QtWidgets.QGroupBox("Options")
-        options_form = QtWidgets.QFormLayout(options_box)
-        self._fields: dict[str, Any] = {}
-        texts = preview_service.default_texts()
-        for spec in preview_service.FORM_FIELDS:
-            if spec.kind == "choice":
-                widget = QtWidgets.QComboBox()
-                if spec.optional:
-                    widget.addItem("(none)", "")
-                for choice in spec.choices:
-                    widget.addItem(choice, choice)
-                widget.setCurrentIndex(max(widget.findData(texts[spec.name]), 0))
-            else:
-                widget = QtWidgets.QLineEdit(texts[spec.name])
-                if spec.optional:
-                    widget.setPlaceholderText("(none)")
-            widget.setAccessibleName(spec.name)
-            options_form.addRow(spec.name, widget)
-            self._fields[spec.name] = widget
-        scroll = QtWidgets.QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setWidget(options_box)
-        left_layout.addWidget(scroll, 1)
-        self._error_label = QtWidgets.QLabel()
-        self._error_label.setWordWrap(True)
-        self._error_label.setAccessibleName("Options error")
-        left_layout.addWidget(self._error_label)
-        buttons = QtWidgets.QHBoxLayout()
+        left_layout.addWidget(self._build_options(), 1)
+        self._build_feature_option(left_layout)
+        splitter.addWidget(left)
+        # Preview and Extract… sit in a bar under the scrolled content, so they stay in view
+        # whatever the content holds and however far it is scrolled (#1947). The line that
+        # says why an input is refused, or why a preview failed, is in the bar beside them.
+        self._action_bar = QtWidgets.QFrame()
+        self._action_bar.setAccessibleName("Extraction actions")
+        self._action_bar.setFrameShape(QtWidgets.QFrame.Shape.StyledPanel)
+        bar_layout = QtWidgets.QHBoxLayout(self._action_bar)
         self._preview_button = QtWidgets.QPushButton("&Preview")
         self._preview_button.clicked.connect(self.preview)
         self._extract_button = QtWidgets.QPushButton("&Extract…")
         self._extract_button.clicked.connect(self._extract_dialog)
-        buttons.addWidget(self._preview_button)
-        buttons.addWidget(self._extract_button)
-        left_layout.addLayout(buttons)
-        splitter.addWidget(left)
+        self._error_label = QtWidgets.QLabel()
+        self._error_label.setWordWrap(True)
+        self._error_label.setAccessibleName("Options error")
+        # A running preview shows the busy mark and its Cancel here, beside the buttons it
+        # disables (#1948).
+        from tether.gui.indicators import BusyIndicator
+
+        self._preview_busy = BusyIndicator()
+        bar_layout.addWidget(self._preview_button)
+        bar_layout.addWidget(self._extract_button)
+        bar_layout.addWidget(self._preview_busy)
+        bar_layout.addWidget(self._error_label, 1)
+        page_layout.addWidget(self._action_bar)
 
         right = QtWidgets.QWidget()
         right_layout = QtWidgets.QVBoxLayout(right)
@@ -257,7 +801,40 @@ class ExtractionSection:
         self._stage_table.horizontalHeader().setStretchLastSection(True)
         self._stage_table.verticalHeader().setVisible(False)
         self._stage_table.setEditTriggers(QtWidgets.QAbstractItemView.EditTrigger.NoEditTriggers)
+        # Every stage shows, with no scroll bar of the table's own: the table is as tall as
+        # its rows (#1947), and a long detail is cut, whole in its tooltip.
+        header = self._stage_table.horizontalHeader()
+        for column in (0, 1):
+            header.setSectionResizeMode(column, QtWidgets.QHeaderView.ResizeMode.ResizeToContents)
+        for set_policy in (
+            self._stage_table.setVerticalScrollBarPolicy,
+            self._stage_table.setHorizontalScrollBarPolicy,
+        ):
+            set_policy(QtCore.Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         right_layout.addWidget(self._stage_table)
+        # What the preview found, each count with one line on what it means (#1948).
+        self._result_box = QtWidgets.QGroupBox("Preview result")
+        self._result_box.setAccessibleName("Preview result")
+        self._result_form = QtWidgets.QFormLayout(self._result_box)
+        self._result_box.setHidden(True)
+        right_layout.addWidget(self._result_box)
+        self._over_gate_box = QtWidgets.QFrame()
+        self._over_gate_box.setAccessibleName("Registration over the gate")
+        self._over_gate_box.setFrameShape(QtWidgets.QFrame.Shape.StyledPanel)
+        over_gate_layout = QtWidgets.QVBoxLayout(self._over_gate_box)
+        self._over_gate_label = QtWidgets.QLabel()
+        self._over_gate_label.setWordWrap(True)
+        self._over_gate_label.setTextFormat(QtCore.Qt.TextFormat.PlainText)
+        over_gate_layout.addWidget(self._over_gate_label)
+        self._map_button = QtWidgets.QPushButton("Use a channel &map file")
+        self._map_button.clicked.connect(self.use_map_file)
+        over_gate_layout.addWidget(self._map_button, 0, QtCore.Qt.AlignmentFlag.AlignLeft)
+        self._over_gate_box.setHidden(True)
+        right_layout.addWidget(self._over_gate_box)
+        self._spot_label = QtWidgets.QLabel()
+        self._spot_label.setWordWrap(True)
+        self._spot_label.setAccessibleName("Clicked spot")
+        right_layout.addWidget(self._spot_label)
         self._residual_label = QtWidgets.QLabel()
         self._residual_label.setWordWrap(True)
         right_layout.addWidget(self._residual_label)
@@ -326,6 +903,217 @@ class ExtractionSection:
         self._source_combo.currentIndexChanged.connect(self._apertures.inputs_changed)
         self._show_stages(None)
 
+    def _build_project_box(self) -> Any:
+        """Build the **New project** group: the condition name and the frame time (#1951)."""
+        from pyqtgraph.Qt import QtWidgets
+
+        box = QtWidgets.QGroupBox("New project")
+        form = QtWidgets.QFormLayout(box)
+        self._condition_combo = QtWidgets.QComboBox()
+        self._condition_combo.setEditable(True)
+        self._condition_combo.setInsertPolicy(QtWidgets.QComboBox.InsertPolicy.NoInsert)
+        self._condition_combo.setAccessibleName("Condition name")
+        self._condition_combo.lineEdit().setPlaceholderText(_CONDITION_PLACEHOLDER)
+        form.addRow("Condition", self._condition_combo)
+        self._frame_time_field = QtWidgets.QLineEdit()
+        self._frame_time_field.setAccessibleName("Frame time (s)")
+        self._frame_time_field.setPlaceholderText("seconds per frame, or empty")
+        self._frame_time_field.textEdited.connect(self._frame_time_typed)
+        form.addRow("Frame time (s)", self._frame_time_field)
+        self._frame_time_origin = QtWidgets.QLabel()
+        self._frame_time_origin.setWordWrap(True)
+        self._frame_time_origin.setAccessibleName("Frame time origin")
+        form.addRow(self._frame_time_origin)
+        # The movie the Frame time field was filled for, and whether the user typed it.
+        self._frame_time_movie: str | None = None
+        self._frame_time_typed_by_user = False
+        self._show_frame_time(None, None)
+        return box
+
+    def _build_options(self) -> Any:
+        """Build the options form: one group per [`OPTION_GROUPS`][], one row per option (#1946).
+
+        Each row has the label of [`option_label`][] and the tooltip of
+        [`option_tooltip`][], on the label and on the input. Over the groups sit **Reset to
+        defaults** and, at the Simple level, the line on the options it hides.
+        """
+        from pyqtgraph.Qt import QtCore, QtWidgets
+
+        options_box = QtWidgets.QGroupBox("Options")
+        options_box.setAccessibleName("Extraction options")
+        options_layout = QtWidgets.QVBoxLayout(options_box)
+        top = QtWidgets.QHBoxLayout()
+        self._reset_button = QtWidgets.QPushButton("Reset to defaults")
+        self._reset_button.setToolTip("Set every option back to its default.")
+        self._reset_button.clicked.connect(self.reset_options)
+        top.addWidget(self._reset_button)
+        top.addStretch(1)
+        options_layout.addLayout(top)
+        self._others_label = QtWidgets.QLabel()
+        self._others_label.setWordWrap(True)
+        self._others_label.setAccessibleName("Other options")
+        options_layout.addWidget(self._others_label)
+        self._fields: dict[str, Any] = {}
+        self._labels: dict[str, Any] = {}
+        self._defaults = preview_service.default_texts()
+        self._group_boxes: dict[str, Any] = {}
+        self._group_forms: dict[str, Any] = {}
+        for group in OPTION_GROUPS:
+            box = QtWidgets.QGroupBox(group)
+            box.setAccessibleName(f"{group} options")
+            self._group_boxes[group] = box
+            form = self._group_forms[group] = QtWidgets.QFormLayout(box)
+            # A long label (Expert adds the code name) puts its input under it, so the
+            # input is never cut off at the side of a narrow column.
+            form.setRowWrapPolicy(QtWidgets.QFormLayout.RowWrapPolicy.WrapLongRows)
+            options_layout.addWidget(box)
+            if group == _CHANNELS:
+                # Which options the layout leaves out, and why, under the Channels rows.
+                self._unused_label = QtWidgets.QLabel()
+                self._unused_label.setWordWrap(True)
+                self._unused_label.setAccessibleName("Options not offered with this layout")
+        for spec in preview_service.FORM_FIELDS:
+            if spec.kind == "choice":
+                widget = QtWidgets.QComboBox()
+                if spec.optional:
+                    widget.addItem("(none)", "")
+                for choice in spec.choices:
+                    widget.addItem(choice, choice)
+                widget.setCurrentIndex(max(widget.findData(self._defaults[spec.name]), 0))
+                widget.currentIndexChanged.connect(self._refresh_options)
+            else:
+                widget = QtWidgets.QLineEdit(self._defaults[spec.name])
+                if spec.optional:
+                    widget.setPlaceholderText("(none)")
+                widget.textChanged.connect(self._refresh_options)
+            widget.setAccessibleName(spec.name)
+            label = QtWidgets.QLabel(option_label(spec.name))
+            label.setBuddy(widget)
+            self._group_forms[OPTION_TEXTS[spec.name].group].addRow(label, widget)
+            self._fields[spec.name] = widget
+            self._labels[spec.name] = label
+        self._group_forms[_CHANNELS].addRow(self._unused_label)
+        options_layout.addStretch(1)
+        scroll = QtWidgets.QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setWidget(options_box)
+        scroll.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self._refresh_options()
+        return scroll
+
+    # --- the detail level and the options form (#1946) ------------------------------
+
+    @property
+    def detail_level(self) -> str:
+        """The detail level the options form shows: ``"simple"`` or ``"expert"`` (#1946)."""
+        return "expert" if self._expert else "simple"
+
+    def set_detail_level(self, level: str) -> None:
+        """Show the basic options (``"simple"``) or every option with its code name (``"expert"``).
+
+        Only what shows changes: every option keeps its value, so a preview and **Extract…**
+        read the same profile at both levels. The shell calls this when its detail level
+        changes. Raises `ValueError` for another value.
+        """
+        if level not in ("simple", "expert"):
+            raise ValueError(f"the detail level must be 'simple' or 'expert', not {level!r}")
+        self._expert = level == "expert"
+        self._refresh_options()
+
+    def reset_options(self) -> None:
+        """Set every option back to its registered default, as **Reset to defaults** does.
+
+        The defaults are those of the extraction profile, the defaults of the command line.
+        The movie, the registration and the **New project** group are not options and stay.
+        The Apertures and background view is told once, as an edit of an option tells it:
+        a line edit set here emits no ``editingFinished``, so a review on show is redone.
+        """
+        for name, text in self._defaults.items():
+            self.set_field(name, text)
+        self._apertures.inputs_changed()
+        self._status("Extraction options reset to their defaults")
+
+    def changed_options(self) -> list[str]:
+        """Return the options whose value differs from its default, in form order (#1946)."""
+        texts = self.form_texts()
+        return [name for name in self._fields if texts[name].strip() != self._defaults[name]]
+
+    def shown_options(self) -> list[str]:
+        """Return the options the form offers now, in form order (#1946).
+
+        At Simple, the [`BASIC_OPTIONS`][]; at Expert, every option. Neither offers an
+        option that the channel layout does not use ([`unused_options`][]).
+        """
+        unused = unused_options(self.form_texts()["channel_layout"])
+        return [
+            name
+            for name in self._fields
+            if (self._expert or name in BASIC_OPTIONS) and name not in unused
+        ]
+
+    def option_texts(self) -> dict[str, str]:
+        """Return the text of each option as a preview and **Extract…** read it (#1946).
+
+        The text of each form row ([`form_texts`][]), except that an option the channel
+        layout does not use reads as its default, so a value left in a row the form no
+        longer offers cannot clash with the layout.
+        """
+        texts = self.form_texts()
+        for name in unused_options(texts["channel_layout"]):
+            texts[name] = self._defaults[name]
+        return texts
+
+    @property
+    def option_labels(self) -> Mapping[str, Any]:
+        """The label of each form row, by option name (#1946)."""
+        return dict(self._labels)
+
+    @property
+    def others_label(self) -> Any:
+        """The line on the options the Simple level hides, empty at Expert (#1946)."""
+        return self._others_label
+
+    @property
+    def unused_label(self) -> Any:
+        """The line that names the options the channel layout does not use, and why."""
+        return self._unused_label
+
+    @property
+    def reset_button(self) -> Any:
+        """**Reset to defaults** over the options (#1946)."""
+        return self._reset_button
+
+    def _refresh_options(self, *_args: object) -> None:
+        """Show the rows of the level and layout, and mark each option that was changed."""
+        shown = set(self.shown_options())
+        changed = set(self.changed_options())
+        for name, widget in self._fields.items():
+            mark = name in changed
+            self._labels[name].setText(option_label(name, expert=self._expert, changed=mark))
+            tip = option_tooltip(name, self._defaults[name] if mark else None)
+            self._labels[name].setToolTip(tip)
+            widget.setToolTip(tip)
+            group = OPTION_TEXTS[name].group
+            self._group_forms[group].setRowVisible(widget, name in shown)
+        for group, box in self._group_boxes.items():
+            box.setHidden(not any(OPTION_TEXTS[name].group == group for name in shown))
+        unused = unused_text(unused_options(self.form_texts()["channel_layout"]))
+        self._unused_label.setText(unused)
+        self._group_forms[_CHANNELS].setRowVisible(self._unused_label, bool(unused))
+        hidden_changed = [name for name in changed if name not in BASIC_OPTIONS]
+        if self._expert:
+            others = ""
+        elif hidden_changed:
+            n = len(hidden_changed)
+            others = (
+                f"{n} other option{'s' if n > 1 else ''} not at {'their' if n > 1 else 'its'} "
+                "default. Choose Expert in Preferences to see every option."
+            )
+        else:
+            others = OTHERS_AT_DEFAULTS
+        self._others_label.setText(others)
+        self._others_label.setHidden(not others)
+
     # --- the state a test reads ---------------------------------------------------
 
     @property
@@ -367,14 +1155,49 @@ class ExtractionSection:
         return self._stage_table
 
     @property
+    def summary_label(self) -> Any:
+        """The line under the movie chooser: what the movie is, or why it cannot be read."""
+        return self._summary_label
+
+    @property
+    def action_bar(self) -> Any:
+        """The bar under the scrolled content that holds **Preview** and **Extract…**."""
+        return self._action_bar
+
+    @property
+    def features_box(self) -> Any:
+        """**Compute the feature values after the extraction**, on by default (#1967)."""
+        return self._features_box
+
+    @property
+    def summary_busy(self) -> bool:
+        """Whether the movie of the chooser is being read for its summary line."""
+        return self._summary_tasks.busy
+
+    @property
     def error_label(self) -> Any:
-        """The label under the form that says why the options or the inputs are refused."""
+        """The label beside the buttons that says why the options or the inputs are refused."""
         return self._error_label
 
     @property
     def result_label(self) -> Any:
         """The label with the summary of the last extraction."""
         return self._result_label
+
+    @property
+    def condition_combo(self) -> Any:
+        """The **Condition** name of the new project: an editable list of names (#1951)."""
+        return self._condition_combo
+
+    @property
+    def frame_time_field(self) -> Any:
+        """The **Frame time** of the new project, in seconds per frame (#1951)."""
+        return self._frame_time_field
+
+    @property
+    def frame_time_origin(self) -> Any:
+        """The line under **Frame time** that names where its value comes from (#1951)."""
+        return self._frame_time_origin
 
     @property
     def donor_side_label(self) -> Any:
@@ -390,6 +1213,54 @@ class ExtractionSection:
     def panel(self) -> Any:
         """The movie viewer, or ``None`` before a preview had spots to show."""
         return self._panel
+
+    @property
+    def preview_button(self) -> Any:
+        """The **Preview** button, disabled while a preview runs (#1948)."""
+        return self._preview_button
+
+    @property
+    def extract_button(self) -> Any:
+        """The **Extract…** button, disabled while a preview runs (#1948)."""
+        return self._extract_button
+
+    @property
+    def preview_busy(self) -> Any:
+        """The busy mark of a running preview, with its **Cancel** (#1948).
+
+        A ``BusyIndicator`` of [`tether.gui.indicators`][].
+        """
+        return self._preview_busy
+
+    @property
+    def result_box(self) -> Any:
+        """The **Preview result** panel, hidden until a preview shows a result (#1948)."""
+        return self._result_box
+
+    @property
+    def result_lines(self) -> list[tuple[str, str, str]]:
+        """The ``(label, count, explanation)`` lines the result panel shows (#1948)."""
+        return list(self._result_lines)
+
+    @property
+    def half_lines(self) -> list[tuple[str, str, str]]:
+        """The ``(label, mean, explanation)`` lines of the two halves of the preview (#1952)."""
+        return [] if self._preview is None else half_lines(self._half_means)
+
+    @property
+    def over_gate_label(self) -> Any:
+        """The text of an over-gate registration: what it means and the two choices (#1948)."""
+        return self._over_gate_label
+
+    @property
+    def over_gate_box(self) -> Any:
+        """The frame of the over-gate text and its **Use a channel map file**, else hidden."""
+        return self._over_gate_box
+
+    @property
+    def spot_label(self) -> Any:
+        """The line on the spot last clicked in the movie viewer (#1948)."""
+        return self._spot_label
 
     @property
     def last_preview(self) -> ExtractionPreview | None:
@@ -408,9 +1279,125 @@ class ExtractionSection:
 
     # --- inputs -------------------------------------------------------------------
 
-    def set_movie(self, path: str | PathLike[str]) -> None:
-        """Set the movie file."""
+    def set_movie(self, path: str | PathLike[str], *, frame_time: float | None = None) -> None:
+        """Set the movie file, and read it for the summary line at once.
+
+        ``frame_time`` is seconds per frame that the user typed for a movie whose file
+        records none (#1944): **Extract…** of this movie records it in the new project, with
+        origin ``user`` and not verified. It is kept only while the chooser holds ``path``.
+        """
+        self._given_frame_time = None if frame_time is None else (str(path), float(frame_time))
         self._movie_field.setText(str(path))
+        self.refresh_summary()
+
+    def given_frame_time(self) -> float | None:
+        """Return the frame time typed for the movie the chooser holds, or ``None`` (#1944)."""
+        given = self._given_frame_time
+        movie = self._movie_field.text().strip()
+        return given[1] if given is not None and given[0] == movie else None
+
+    def refresh_summary(self) -> None:
+        """Read the movie of the chooser on a worker and show its summary line (#1947).
+
+        The movie is opened once and no pixel is read. A movie that no reader opens shows
+        the reader's refusal on the same line. A read for a movie the chooser no longer
+        holds is not shown.
+        """
+        self._summary_timer.stop()
+        movie = self._movie_field.text().strip()
+        if self._summary_tasks.busy:
+            self._summary_tasks.abandon()
+        if not movie:
+            self._summary_label.setText(_NO_MOVIE)
+            return
+        self._summary_label.setText(f"Reading {Path(movie).name}…")
+        self._summary_tasks.start(
+            _describe_movie, movie, context=movie, on_finished=self._finish_summary
+        )
+
+    def _finish_summary(self, outcome: TaskOutcome) -> None:
+        from tether.gui.tasks import TaskState
+
+        if outcome.context != self._movie_field.text().strip():
+            return  # the chooser holds another movie now; its own read follows
+        if outcome.state is TaskState.DONE:
+            self._summary_label.setText(movie_summary(outcome.value, self.given_frame_time()))
+            self._show_frame_time(outcome.value.frame_time, outcome.context)
+        else:
+            self._summary_label.setText(f"Cannot read this movie: {outcome.error}")
+            self._show_frame_time(None, outcome.context)
+
+    def set_condition(self, name: str) -> None:
+        """Type ``name`` as the **Condition** of the new project (#1951)."""
+        self._condition_combo.setEditText(name)
+
+    def set_frame_time(self, text: str) -> None:
+        """Type ``text`` as the **Frame time**, as the user does; not once the file gives one."""
+        if self._frame_time_field.isReadOnly():
+            return
+        self._frame_time_field.setText(text)
+        self._frame_time_typed(text)
+
+    def _show_frame_time(self, file_time: float | None, movie: str | None) -> None:
+        """Fill **Frame time** for ``movie``: the file's, else the Import dock's, else empty.
+
+        A frame time the file records is shown read-only, since extraction keeps it. One the
+        user typed for the same movie is kept when its summary is read again.
+        """
+        field = self._frame_time_field
+        if file_time is not None:
+            field.setText(f"{file_time:g}")
+            field.setReadOnly(True)
+            self._frame_time_origin.setText(_FRAME_TIME_FROM_FILE)
+            self._frame_time_movie = movie
+            return
+        field.setReadOnly(False)
+        typed = self._frame_time_movie == movie and self._frame_time_typed_by_user
+        if typed:
+            return
+        given = self.given_frame_time()
+        self._frame_time_movie = movie
+        self._frame_time_typed_by_user = False
+        # repr, not :g: the field is read back into the request, so it keeps every digit.
+        field.setText("" if given is None else repr(given))
+        self._frame_time_origin.setText(
+            _FRAME_TIME_NOT_GIVEN if given is None else _FRAME_TIME_FROM_DOCK
+        )
+
+    def _frame_time_typed(self, text: str) -> None:
+        self._frame_time_typed_by_user = True
+        self._frame_time_movie = self._movie_field.text().strip() or None
+        self._frame_time_origin.setText(
+            _FRAME_TIME_FROM_YOU if text.strip() else _FRAME_TIME_NOT_GIVEN
+        )
+
+    def _project_values(self) -> dict[str, Any] | None:
+        """Read the **New project** group into request fields, or say why not (#1951)."""
+        import math
+
+        name = self._condition_combo.currentText().strip()
+        if not name:
+            self._error_label.setText("Not extracted: name the condition under New project first")
+            return None
+        # The field counts only for the movie it was filled or typed for: one chosen since
+        # then, its summary not yet read, takes the Import dock's value, else none.
+        own = self._frame_time_movie == (self._movie_field.text().strip() or None)
+        typed = own and self._frame_time_typed_by_user
+        # A frame time typed in the Import dock counts before the movie's summary is read.
+        frame_time = None if typed else self.given_frame_time()
+        text = self._frame_time_field.text().strip()
+        if own and text and not self._frame_time_field.isReadOnly():
+            try:
+                frame_time = float(text)
+            except ValueError:
+                frame_time = math.nan
+            if not (math.isfinite(frame_time) and frame_time > 0.0):
+                self._error_label.setText(
+                    f"Not extracted: the frame time must be a number of seconds above zero, "
+                    f"or empty, not {text!r}"
+                )
+                return None
+        return {"condition": name, "frame_time": frame_time}
 
     def set_registration(self, source: str, path: str | PathLike[str] | None = None) -> None:
         """Set the registration source (one of [`REGISTRATION_SOURCES`][]) and its file."""
@@ -450,7 +1437,7 @@ class ExtractionSection:
                 raise RequestError("choose a movie first")
             if source != "native" and source_path is None:
                 raise RequestError(f"choose the {_SOURCE_LABELS[source]} first")
-            profile = preview_service.profile_from_texts(self.form_texts())
+            profile = preview_service.profile_from_texts(self.option_texts())
         except RequestError as exc:
             self._error_label.setText(f"Not started: {exc}")
             return None
@@ -461,7 +1448,7 @@ class ExtractionSection:
         """Return the movie, the options and the registration source of the form, or ``None``.
 
         The inputs of the Apertures and background view (#922), checked as a preview checks
-        them: ``None`` after the label under the form says why they are refused.
+        them: ``None`` after the label beside the buttons says why they are refused.
         """
         inputs = self._read_inputs()
         if inputs is None:
@@ -481,28 +1468,70 @@ class ExtractionSection:
             return False
         options = inputs.profile.extract_options()
         kwargs = _source_kwargs(inputs)
-        self._status(f"Previewing the extraction of {Path(inputs.movie).name}…")
+        text = f"Previewing the extraction of {Path(inputs.movie).name}…"
+        self._status(text)
+        # The busy mark starts before the work is submitted, as the task service's does.
+        self._set_previewing(text)
         task = self._tasks.start(
             _preview_task(preview_service.run_preview, inputs.movie, options, kwargs),
             context=inputs,
+            label=f"Preview of {Path(inputs.movie).name}",
             on_finished=self._finish_preview,
+            cancellable=True,
+            # The Jobs panel's Cancel does what the page's own Cancel does (#1926).
+            cancel=self.cancel_preview,
+            go_to=self._section,
         )
+        if task is None:  # pragma: no cover - the busy check above refuses first
+            self._set_previewing(None)
         return task is not None
+
+    def cancel_preview(self) -> bool:
+        """Cancel the running preview, as its **Cancel** does; return whether one ran (#1948).
+
+        The page is free at once: its buttons come back and nothing of the preview is shown.
+        The service runs the preview's stages with no cancel token, so the work runs to its
+        end on the worker and then closes its movie; a preview or an extraction started
+        meanwhile waits for it on the page's one worker.
+        """
+        task = self._tasks.active
+        if task is None or not task.cancellable:  # only a preview is cancellable
+            return False
+        self._tasks.cancel()
+        self._tasks.abandon()
+        self._set_previewing(None)
+        self._clear_preview()
+        self._status("Preview cancelled")
+        return True
+
+    def _set_previewing(self, text: str | None) -> None:
+        """Show the busy state of a preview called ``text``, or end it for ``None``."""
+        running = text is not None
+        self._preview_button.setEnabled(not running)
+        self._extract_button.setEnabled(not running)
+        if running:
+            self._preview_busy.start(text)
+            self._preview_busy.offer_cancel(self.cancel_preview)
+        else:
+            self._preview_busy.stop()
 
     def _finish_preview(self, outcome: TaskOutcome) -> None:
         from tether.gui.tasks import TaskState
 
+        self._set_previewing(None)
         if outcome.state is not TaskState.DONE:
             # The last preview's movie and residuals belong to other inputs: clear them.
             self._clear_preview()
             self._error_label.setText(f"Preview failed: {outcome.error}")
             self._status(f"Preview failed: {outcome.error}")
             return
-        reader, preview = outcome.value
+        reader, preview, self._half_means = outcome.value
         self._preview = preview
         self._show_stages(preview)
+        self._show_result(preview)
         self._residual_label.setText(preview_service.residual_summary(preview))
         inputs: _Inputs = outcome.context
+        self._inputs_shown = inputs
         self._show_overlays(reader, preview, inputs.profile.disk_radius)
         verdict = "completed" if preview.completed else f"stopped at {preview.stages[-1].name}"
         self._status(f"Preview of {Path(inputs.movie).name} {verdict}")
@@ -511,19 +1540,105 @@ class ExtractionSection:
         """Clear the last preview's stages, residual line, movie and overlays."""
         self._preview = None
         self._show_stages(None)
+        self._show_result(None)
         self._residual_label.setText("")
         self._clear_movie()
+
+    def _show_result(self, preview: ExtractionPreview | None) -> None:
+        """Fill the result panel and the over-gate text from ``preview``; clear for ``None``."""
+        from pyqtgraph.Qt import QtWidgets
+
+        form = self._result_form
+        while form.rowCount():
+            form.removeRow(0)
+        lines = self._result_lines = [] if preview is None else preview_result_lines(preview)
+        for label, count, explanation in lines:
+            field = QtWidgets.QLabel(f"{count}. {explanation}")
+            field.setWordWrap(True)
+            form.addRow(f"{label}:", field)
+        halves = [] if preview is None else half_lines(self._half_means)
+        for label, mean, explanation in halves:
+            field = QtWidgets.QLabel(f"{mean}. {explanation}")
+            field.setWordWrap(True)
+            form.addRow(f"{label}:", field)
+        if halves:
+            note = QtWidgets.QLabel(HALVES_NOTE)
+            note.setWordWrap(True)
+            form.addRow(note)
+        self._result_box.setHidden(not lines and not halves)
+        over_gate = None if preview is None else over_gate_text(preview)
+        self._over_gate_label.setText(over_gate or "")
+        self._over_gate_box.setHidden(over_gate is None)
+        self._spot_label.setText("")
+
+    def use_map_file(self) -> None:
+        """Choose a channel map file as the registration, as **Use a channel map file** does.
+
+        The registration source becomes **Channel map file (.npz)** and **Map file** takes
+        the focus; the user then chooses the file and previews again. Nothing else changes.
+        """
+        self._source_combo.setCurrentIndex(REGISTRATION_SOURCES.index("map-file"))
+        self._source_field.setFocus()
+        self._status("Choose the channel map file in Map file, then preview again")
+
+    def show_spot(self, row: float, col: float) -> str:
+        """Show the detected spot nearest ``(row, col)`` of the raw frame; return the line.
+
+        The movie viewer calls this on a click (#1948). The line gives the channel of the
+        spot, its position in the raw camera frame, and the value of its pixel in the frame
+        the viewer shows. A click farther than ``disk_radius`` from every spot names none.
+        """
+        import numpy as np
+
+        preview, shape, inputs = self._preview, self._frame_shape, self._inputs_shown
+        if preview is None or shape is None or inputs is None or self._reader is None:
+            return ""
+        spots = preview_service.spot_views(preview, shape).get(preview_service.SPOTS)
+        if spots is None:
+            return ""
+        radius = inputs.profile.disk_radius
+        best: tuple[float, int, int] | None = None  # (distance, channel, spot)
+        for channel, xy in enumerate(spots):
+            if len(xy):
+                distances = np.hypot(xy[:, 0] - col, xy[:, 1] - row)
+                index = int(np.argmin(distances))
+                if best is None or distances[index] < best[0]:
+                    best = (float(distances[index]), channel, index)
+        if best is None or best[0] > radius:
+            text = f"No detected spot within {radius:g} px of the click."
+        else:
+            _distance, channel, index = best
+            x, y = spots[channel][index]
+            frame = max(int(getattr(self._panel, "current_frame", 0)), 0)
+            r = min(max(round(float(y)), 0), shape[0] - 1)
+            c = min(max(round(float(x)), 0), shape[1] - 1)
+            value = float(self._reader.read_frames(frame, frame + 1)[0, r, c])
+            text = (
+                f"{('Donor', 'Acceptor')[channel]} spot at x {x:.1f} px, y {y:.1f} px of the "
+                f"frame; intensity {value:g} in frame {frame + 1}."
+            )
+        self._spot_label.setText(text)
+        return text
 
     def _show_stages(self, preview: ExtractionPreview | None) -> None:
         from pyqtgraph.Qt import QtWidgets
 
         rows = preview_service.stage_rows(preview)
-        self._stage_table.setRowCount(len(rows))
+        if preview is None:
+            # Nothing ran: no stage waits on an earlier one, so none says so (#1947).
+            rows = [(name, NOT_RUN_YET, "") for name, _outcome, _detail in rows]
+        table = self._stage_table
+        table.setRowCount(len(rows))
         for row, values in enumerate(rows):
             for column, text in enumerate(values):
                 item = QtWidgets.QTableWidgetItem(text)
                 item.setToolTip(text)
-                self._stage_table.setItem(row, column, item)
+                table.setItem(row, column, item)
+        # As tall as its header and its rows, so every stage shows with no scroll bar.
+        table.resizeRowsToContents()
+        height = table.horizontalHeader().sizeHint().height() + 2 * table.frameWidth()
+        height += sum(table.rowHeight(row) for row in range(table.rowCount()))
+        table.setFixedHeight(height)
 
     def _show_overlays(
         self, reader: PreviewMovie, preview: ExtractionPreview, radius: float
@@ -532,6 +1647,7 @@ class ExtractionSection:
         frame_shape = tuple(int(n) for n in reader.shape[-2:])
         views = preview_overlays(preview, frame_shape, aperture_radius=radius)  # type: ignore[arg-type]
         self._clear_movie()
+        self._frame_shape = frame_shape  # type: ignore[assignment]
         if not views:
             reader.close()
             self._viewer_note.setText("No stage found spots to show.")
@@ -540,6 +1656,10 @@ class ExtractionSection:
             if self._panel is None:
                 self._panel = self._panel_factory()
                 self._viewer_host.addWidget(self._panel.qt_window)
+                # A click on the movie names the nearest detected spot (#1948).
+                connect = getattr(self._panel, "connect_spot_click", None)
+                if connect is not None:
+                    connect(lambda rowcol: self.show_spot(*rowcol))
             for name, overlay in views.items():
                 self._panel.add_movie(reader, overlay=overlay, name=name)
         except Exception as exc:  # noqa: BLE001 - a viewer that cannot show must not fail the page
@@ -562,6 +1682,7 @@ class ExtractionSection:
         self._view_combo.clear()
         self._view_combo.blockSignals(False)
         self._overlay_views = ()
+        self._frame_shape = None
         if self._panel is not None:
             self._panel.clear_movies()
         if self._reader is not None:
@@ -584,11 +1705,15 @@ class ExtractionSection:
         inputs = self._read_inputs()
         if inputs is None:
             return False
+        project = self._project_values()
+        if project is None:
+            return False
         request = ExtractRequest(
             movie=inputs.movie,
             output=str(output),
             **_source_kwargs(inputs),
             **inputs.profile.extraction_values(),
+            **project,
         )
         self._result = None
         self._open_button.setHidden(True)
@@ -597,8 +1722,14 @@ class ExtractionSection:
         self._status(f"Extracting {Path(inputs.movie).name}…")
         from tether.services import run as run_service
 
+        opened = None if self._open_project is None else partial(self._open_project, Path(output))
         task = self._tasks.start(
-            run_service, request, context=inputs, on_finished=self._finish_extract
+            run_service,
+            request,
+            context=inputs,
+            label=f"Extraction of {Path(inputs.movie).name}",
+            on_finished=self._finish_extract,
+            go_to=opened,
         )
         return task is not None
 
@@ -621,6 +1752,9 @@ class ExtractionSection:
         )
         if summary.low_confidence_registration:
             text += " (over the gate: molecules tagged 'low-confidence-registration')"
+        text += f". {_project_note(summary)}"
+        if self._condition_combo.findText(summary.condition_name or "") < 0:
+            self._condition_combo.addItem(summary.condition_name or "")
         self._result_label.setText(text)
         map_file = Path(inputs.source_path).name if inputs.source == "map-file" else None
         note = preview_service.donor_side_note(
@@ -631,9 +1765,75 @@ class ExtractionSection:
         else:
             level, sentence = note
             prefix = "Warning: " if level == "warning" else "Donor side: "
-            self._donor_side_label.setText(f"{prefix}{sentence}.")
+            self._show_donor_side(f"{prefix}{sentence}.", summary)
         self._open_button.setHidden(self._open_project is None)
         self._status(text)
+        self._after_extract(result)
+
+    def _build_feature_option(self, layout: Any) -> None:
+        """Add the check box that computes the feature values after an extraction (#1967)."""
+        from pyqtgraph.Qt import QtWidgets
+
+        box = self._features_box = QtWidgets.QCheckBox(
+            "Compute the feature values after the extraction"
+        )
+        box.setChecked(True)
+        box.setToolTip(
+            "The ranker and Find similar traces read the feature values. Without them, "
+            "Compute now in Curate and correct computes them later."
+        )
+        layout.addWidget(box)
+
+    def _after_extract(self, result: ExtractResult) -> None:
+        """Compute the new project's feature values when the option is on (#1967).
+
+        The ``compute-feature-values`` command runs on the page's worker; **Open the new
+        project** waits for it, so the project opens with its values. A failure leaves the
+        project as the extraction wrote it and says so on the result line.
+        """
+        from tether.services.feature_values import ComputeFeatureValuesRequest
+        from tether.services.feature_values import run as compute
+
+        if not self._features_box.isChecked() or result.summary is None:
+            return
+        text = self._result_label.text().rstrip(".")
+        request = ComputeFeatureValuesRequest(project=str(result.summary.output_path))
+        self._open_button.setHidden(True)
+        self._result_label.setText(f"{text}. Computing the feature values…")
+        self._tasks.start(compute, request, context=text, on_finished=self._finish_features)
+
+    def _finish_features(self, outcome: TaskOutcome) -> None:
+        """Show how the feature values of the new project went, and offer to open it."""
+        from tether.gui.tasks import TaskState
+
+        if outcome.state is TaskState.DONE:
+            note = f"Computed the feature values of {outcome.value.n_computed} molecule(s)"
+        else:
+            note = (
+                f"Feature values not computed: {outcome.error}. Compute now in Curate and "
+                "correct computes them"
+            )
+        line = f"{outcome.context}. {note}"
+        self._result_label.setText(line)
+        self._open_button.setHidden(self._open_project is None or self._result is None)
+        self._status(line)
+
+    def _show_donor_side(self, text: str, summary: ExtractionSummary) -> None:
+        """Show the donor-side ``text``; a check that decides nothing adds the next check.
+
+        A conclusive verdict shows ``text`` as before, as plain text (#1952).
+        """
+        from pyqtgraph.Qt import QtCore
+
+        label = self._donor_side_label
+        check = summary.donor_side_check
+        if check is None or check.verdict not in INCONCLUSIVE_VERDICTS:
+            label.setTextFormat(QtCore.Qt.TextFormat.PlainText)
+            label.setText(text)
+            return
+        label.setTextFormat(QtCore.Qt.TextFormat.RichText)
+        label.setOpenExternalLinks(True)
+        label.setText(with_next_check(text))
 
     def open_result(self) -> object:
         """Open the project of the last extraction in the shell; return what the shell returns."""
@@ -655,8 +1855,16 @@ class ExtractionSection:
         The last preview is cleared too: its stages hold views of the movie's frames, so
         keeping it would keep the movie's memory map or temporary copy (#1415).
         """
+        if self._detail is not None:
+            # The shell's level outlives the page: it no longer reaches a closed form.
+            self._detail.changed.disconnect(self.set_detail_level)
+            self._detail = None
+        self._tasks.cancel()  # a preview then closes its movie when its work returns
         self._tasks.abandon()
         self._tasks.shutdown()
+        self._summary_timer.stop()
+        self._summary_tasks.abandon()
+        self._summary_tasks.shutdown()
         self._apertures.close()
         self._clear_preview()
         if self._panel is not None:
@@ -687,19 +1895,21 @@ class ExtractionSection:
         if path:
             self._source_field.setText(path)
 
-    def _extract_dialog(self) -> None:  # pragma: no cover - interactive file dialog
+    def _extract_dialog(self) -> None:
+        """**Extract…**: name the new project, in the folder of ``folders`` (#1945)."""
         from pyqtgraph.Qt import QtWidgets
 
         movie = self._movie_field.text().strip()
-        start = str(Path(movie).with_suffix(".tether")) if movie else ""
+        name = Path(movie).with_suffix(".tether").name if movie else ""
         output, _ = QtWidgets.QFileDialog.getSaveFileName(
-            self._window, "New project", start, _TETHER_FILTER
+            self._window, "New project", self._folders.suggest("project", name), _TETHER_FILTER
         )
         if not output:
             self._status("Extract cancelled")
             return
         if not output.lower().endswith(".tether"):
             output += ".tether"
+        self._folders.remember("project", output)
         self.extract(output)
 
 
@@ -711,11 +1921,51 @@ def _source_kwargs(inputs: _Inputs) -> dict[str, str | None]:
     }
 
 
+def _project_note(summary: ExtractionSummary) -> str:
+    """Return the sentence of the result line on the condition and the frame time (#1951).
+
+    The frame time is named with its origin; without one, the sentence says what is not
+    available until a frame time is given.
+    """
+    if summary.frame_time_origin == "file":
+        time = f"frame time {summary.frame_time:g} s, from the file"
+    elif summary.frame_time_origin == "user":
+        time = f"frame time {summary.frame_time:g} s, from you, not verified"
+    else:
+        time = (
+            "frame time not given: the time axis is in frames and rates in s⁻¹ are not "
+            "available until one is given in the Import dock's Open project group"
+        )
+    name = summary.condition_name or summary.condition_id
+    return time[0].upper() + time[1:] if name is None else f"Condition {name}; {time}"
+
+
+def _describe_movie(movie: str) -> MovieDescription:
+    """Describe the movie at ``movie`` for the summary line (worker thread)."""
+    from tether.services.movie_import import describe_movie
+
+    return describe_movie(movie)
+
+
 def _preview_task(
     fn: Callable[..., Any], movie: str, options: ExtractOptions, kwargs: dict[str, Any]
-) -> Callable[[], Any]:
-    """Return the preview work as one call, for the background worker."""
-    return lambda: fn(movie, options, **kwargs)
+) -> Callable[..., Any]:
+    """Return the preview work as one cancellable call, for the background worker.
+
+    A preview cancelled while it ran closes the movie it opened and stops as cancelled, so
+    a page that no longer waits for it keeps no movie open (#1948).
+    """
+    from tether.gui.tasks import TaskCancelled
+
+    def work(*, cancel: CancelToken | None = None) -> Any:
+        reader, preview = fn(movie, options, **kwargs)
+        if cancel is not None and cancel.cancelled:
+            reader.close()
+            raise TaskCancelled
+        # The two means read every previewed frame, so they are taken here (#1952).
+        return reader, preview, half_means(preview)
+
+    return work
 
 
 def _napari_panel() -> Any:

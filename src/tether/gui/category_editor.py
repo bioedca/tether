@@ -16,12 +16,21 @@ functions next to it) and returns a [`CategoryEdit`][]. The editor then shows th
 the project now holds and the result message.
 
 The name field is a text entry, so the bare curation keys type there (§7.3), and the
-dialog is outside the scope of the curation event filter anyway.
+dialog is outside the scope of the curation event filter anyway. ``Enter`` in the field
+adds the typed name, and the dialog stays open with the field empty for the next name. No
+button of the dialog is the default, so ``Enter`` never closes it (#1963).
 
 Removing a category that molecules use first asks, and states the count
 ([`removal_question`][]). The library's rule applies: those molecules keep the name as
 their stored category (it is not cleared without a decision), but it is no longer in the
 list, so no number key gives it again.
+
+A condition with no category can start its list in one step (#1964). **Use a starter
+set** writes [`STARTER_SET`][], a short neutral list to rename, and **Copy from…** writes
+the names of another condition of the project in their order, so each name has the same
+number key there and here. Each is one write of the whole list, through the same shell
+callable, and neither changes a molecule's category. Both are refused, with the reason,
+once the condition has a category: they start a list and never merge into one.
 """
 
 from __future__ import annotations
@@ -34,7 +43,18 @@ if TYPE_CHECKING:
 
     from pyqtgraph.Qt import QtWidgets
 
-__all__ = ["CategoryEdit", "CategoryEditor", "removal_question"]
+__all__ = [
+    "STARTER_SET",
+    "CategoryEdit",
+    "CategoryEditor",
+    "CategorySource",
+    "removal_question",
+]
+
+#: The names **Use a starter set** gives a condition with no category, in key order
+#: (#1964). They are neutral on purpose, a start to rename rather than a scheme: the
+#: library has no preset list (PRD §5.1), and this one is written only when asked.
+STARTER_SET: tuple[str, ...] = ("static", "dynamic", "aggregate", "other")
 
 
 @dataclass(frozen=True)
@@ -51,6 +71,16 @@ class CategoryEdit:
     names: tuple[str, ...]
     #: The result, as the status bar and the editor show it.
     message: str
+
+
+@dataclass(frozen=True)
+class CategorySource:
+    """Another condition of the project, as **Copy from…** offers it (#1964)."""
+
+    #: The text that names the condition, as the editor's title line names one.
+    condition: str
+    #: Its ordered category names.
+    names: tuple[str, ...]
 
 
 def removal_question(name: str, count: int) -> str:
@@ -79,6 +109,16 @@ def _ask(parent: Any, title: str, text: str) -> bool:  # pragma: no cover - moda
     return answer == buttons.Yes
 
 
+def _choose(
+    parent: Any, title: str, label: str, items: Sequence[str]
+) -> str | None:  # pragma: no cover - modal dialog
+    """Ask for one of ``items`` in a modal list; ``None`` when the user cancels."""
+    from pyqtgraph.Qt import QtWidgets
+
+    choice, ok = QtWidgets.QInputDialog.getItem(parent, title, label, list(items), 0, False)
+    return str(choice) if ok and choice in items else None
+
+
 class CategoryEditor:
     """Modal editor of one condition's ordered category list (#633).
 
@@ -88,6 +128,12 @@ class CategoryEditor:
     [`CategoryEdit`][]; ``move`` takes a name and ``-1`` (up) or ``+1`` (down).
     ``confirm`` asks a yes/no question (title, text); the default is a message box, and a
     test passes its own.
+
+    ``start`` writes a whole list to a condition with no category, in one write, and takes
+    the names and the action that asks (for the message). ``sources`` gives the other
+    conditions of the project for **Copy from…**, and ``choose`` asks which (title, label,
+    items; the default is a list dialog). Without ``start`` the two buttons stay disabled,
+    and without ``sources`` **Copy from…** does.
     """
 
     def __init__(
@@ -101,9 +147,14 @@ class CategoryEditor:
         remove: Callable[[str], CategoryEdit],
         move: Callable[[str, int], CategoryEdit],
         confirm: Callable[[str, str], bool] | None = None,
+        start: Callable[[Sequence[str], str], CategoryEdit] | None = None,
+        sources: Callable[[], Sequence[CategorySource]] | None = None,
+        choose: Callable[[str, str, Sequence[str]], str | None] | None = None,
         parent: QtWidgets.QWidget | None = None,
     ) -> None:
         from pyqtgraph.Qt import QtCore, QtWidgets
+
+        from tether.gui.tags import keep_enter
 
         self._names: tuple[str, ...] = tuple(names)
         self._usage = usage
@@ -111,9 +162,14 @@ class CategoryEditor:
         self._rename = rename
         self._remove = remove
         self._move = move
+        self._start = start
+        self._sources = sources
         self._dialog = QtWidgets.QDialog(parent)
         self._dialog.setWindowTitle("Categories")
         self._confirm = confirm or (lambda title, text: _ask(self._dialog, title, text))
+        self._choose = choose or (
+            lambda title, label, items: _choose(self._dialog, title, label, items)
+        )
 
         layout = QtWidgets.QVBoxLayout(self._dialog)
         self._condition_label = QtWidgets.QLabel(f"Categories of the condition {condition}")
@@ -139,6 +195,10 @@ class CategoryEditor:
         # The bare curation keys type here (PRD §7.3 text-entry exemption).
         self._name_field.setProperty("tetherTextEntry", True)
         self._name_field.textChanged.connect(lambda _text: self._sync_buttons())
+        # Enter adds the name and stops in the field (#1963). A name already in the list
+        # goes to the library too, which refuses it and says why.
+        self._name_field.returnPressed.connect(self.add)
+        self._enter_guard = keep_enter(self._name_field)
         layout.addWidget(self._name_field)
 
         row = QtWidgets.QHBoxLayout()
@@ -157,6 +217,34 @@ class CategoryEditor:
             self._buttons[key] = button
         layout.addLayout(row)
 
+        # A condition with no category starts its list here in one step (#1964).
+        start_row = QtWidgets.QHBoxLayout()
+        for key, text, tip, slot in (
+            (
+                "starter",
+                "Use a &starter set",
+                "Add " + ", ".join(STARTER_SET) + " as keys 1 to "
+                f"{len(STARTER_SET)}, to rename as you need. Only for a condition with "
+                "no category.",
+                self.use_starter_set,
+            ),
+            (
+                "copy",
+                "Co&py from…",
+                "Copy the categories of another condition of this project, with the same "
+                "names, number keys and order. Only for a condition with no category.",
+                self.copy_from,
+            ),
+        ):
+            button = QtWidgets.QPushButton(text)
+            button.setAutoDefault(False)
+            button.setToolTip(tip)
+            button.clicked.connect(lambda _checked=False, s=slot: s())
+            start_row.addWidget(button)
+            self._buttons[key] = button
+        start_row.addStretch(1)
+        layout.addLayout(start_row)
+
         self._message = QtWidgets.QLabel()
         self._message.setAccessibleName("Category editor message")
         self._message.setWordWrap(True)
@@ -164,6 +252,8 @@ class CategoryEditor:
         layout.addWidget(self._message)
 
         close = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.StandardButton.Close)
+        # Close is not the default button: Enter closed the dialog before (#1963).
+        close.button(QtWidgets.QDialogButtonBox.StandardButton.Close).setAutoDefault(False)
         close.rejected.connect(self._dialog.reject)
         layout.addWidget(close)
         self._show_names(select=0 if self._names else None)
@@ -196,7 +286,10 @@ class CategoryEditor:
         return str(self._message.text())
 
     def button(self, key: str) -> QtWidgets.QPushButton:
-        """Return the ``add``, ``rename``, ``remove``, ``up`` or ``down`` button."""
+        """Return the button of ``key``.
+
+        ``key`` is ``add``, ``rename``, ``remove``, ``up``, ``down``, ``starter`` or ``copy``.
+        """
         return self._buttons[key]
 
     def select(self, name: str) -> None:
@@ -262,7 +355,67 @@ class CategoryEditor:
         self._apply(edit, select=name)
         return edit
 
+    def use_starter_set(self) -> CategoryEdit | None:
+        """Give a condition with no category the names of [`STARTER_SET`][] (#1964).
+
+        Refused, with the reason, when the condition has a category.
+        """
+        action = "Use a starter set"
+        if self._refused_start(action):
+            return None
+        assert self._start is not None
+        edit = self._start(STARTER_SET, action)
+        self._apply(edit, select=edit.names[0] if edit.ok and edit.names else None)
+        return edit
+
+    def copy_from(self, condition: str | None = None) -> CategoryEdit | None:
+        """Give a condition with no category the list of another condition (#1964).
+
+        ``condition`` is the text of a [`CategorySource`][]; ``None`` asks which. The
+        names, their order and so their number keys are the source's. Refused, with the
+        reason, when this condition has a category or no other condition has one.
+        """
+        action = "Copy from"
+        if self._refused_start(action) or self._sources is None:
+            return None
+        assert self._start is not None
+        sources = {source.condition: source for source in self._sources() if source.names}
+        if not sources:
+            self._message.setText(
+                f"{action} unavailable: no other condition of this project has a category"
+            )
+            return None
+        if condition is None:
+            condition = self._choose(
+                "Copy categories", "Copy the categories of the condition:", tuple(sources)
+            )
+            if condition is None:
+                return None
+        source = sources.get(condition)
+        if source is None:
+            self._message.setText(
+                f"{action} unavailable: the condition {condition} has no category to copy"
+            )
+            return None
+        edit = self._start(source.names, f"{action} {source.condition}")
+        self._apply(edit, select=edit.names[0] if edit.ok and edit.names else None)
+        return edit
+
     # --- internals ---------------------------------------------------------------
+
+    def _refused_start(self, action: str) -> bool:
+        """Say why ``action`` cannot start the list, and return ``True``, if it cannot."""
+        if self._start is None:
+            return True
+        if self._names:
+            count = len(self._names)
+            noun = "category" if count == 1 else "categories"
+            self._message.setText(
+                f"{action} unavailable: this condition already has {count} {noun}. "
+                "A list is started only for a condition with no category."
+            )
+            return True
+        return False
 
     def _apply(self, edit: CategoryEdit, *, select: str | None) -> None:
         self._names = tuple(edit.names)
@@ -294,3 +447,6 @@ class CategoryEditor:
         self._buttons["remove"].setEnabled(selected)
         self._buttons["up"].setEnabled(selected and row > 0)
         self._buttons["down"].setEnabled(selected and row < len(self._names) - 1)
+        empty = not self._names and self._start is not None
+        self._buttons["starter"].setEnabled(empty)
+        self._buttons["copy"].setEnabled(empty and self._sources is not None)

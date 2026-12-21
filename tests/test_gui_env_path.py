@@ -25,6 +25,7 @@ from tether.gui import env_path
 from tether.gui.env_path import (
     ACTIVATION_SUBDIRS,
     env_folders,
+    env_interpreter,
     path_with_folders_first,
     put_env_folders_first,
 )
@@ -156,3 +157,12 @@ def test_importing_the_gui_entry_point_loads_no_numpy() -> None:
         [sys.executable, "-c", code], capture_output=True, text=True, check=True, timeout=120
     )
     assert result.stdout.strip() == "", f"loaded before the PATH step: {result.stdout.strip()}"
+
+
+def test_the_interpreter_of_an_env_is_where_conda_keeps_it(tmp_path: Path) -> None:
+    """``python.exe`` in the folder on Windows, ``bin/python`` elsewhere (#1971)."""
+    assert env_interpreter(tmp_path, platform="win32") == tmp_path / "python.exe"
+    assert env_interpreter(tmp_path, platform="linux") == tmp_path / "bin" / "python"
+    assert env_interpreter(tmp_path, platform="darwin") == tmp_path / "bin" / "python"
+    expected = "python.exe" if sys.platform == "win32" else "python"
+    assert env_interpreter(tmp_path).name == expected

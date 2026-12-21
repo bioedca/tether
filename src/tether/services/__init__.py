@@ -58,6 +58,16 @@ from tether.services.correction_events import (
 )
 from tether.services.curation import LabelRejectRequest, LabelRejectResult
 from tether.services.deeplasi import DeepLasiImportRequest, DeepLasiImportResult
+from tether.services.deposit import (
+    DepositDraftRequest,
+    DepositDraftResult,
+    DepositReconcileRequest,
+    DepositReconcileResult,
+    DepositStatusRequest,
+    DepositStatusResult,
+    DepositUploadRequest,
+    DepositUploadResult,
+)
 from tether.services.extract import ExtractRequest, ExtractResult
 from tether.services.handoff import (
     HandOffRequest,
@@ -74,6 +84,14 @@ from tether.services.maps import (
     MapCreateResult,
     MapShowRequest,
     MapShowResult,
+)
+from tether.services.package import (
+    PackageCheckRequest,
+    PackageCheckResult,
+    PackageCreateRequest,
+    PackageCreateResult,
+    PackageVerifyRequest,
+    PackageVerifyResult,
 )
 from tether.services.profile import (
     ExtractionFields,
@@ -119,6 +137,14 @@ __all__ = [
     "CorrectRunRequest",
     "DeepLasiImportRequest",
     "DeepLasiImportResult",
+    "DepositDraftRequest",
+    "DepositDraftResult",
+    "DepositReconcileRequest",
+    "DepositReconcileResult",
+    "DepositStatusRequest",
+    "DepositStatusResult",
+    "DepositUploadRequest",
+    "DepositUploadResult",
     "ExtractRequest",
     "ExtractResult",
     "FinishReviewRequest",
@@ -141,6 +167,12 @@ __all__ = [
     "MapShowResult",
     "OpenCompositionRequest",
     "OpenCompositionResult",
+    "PackageCheckRequest",
+    "PackageCheckResult",
+    "PackageCreateRequest",
+    "PackageCreateResult",
+    "PackageVerifyRequest",
+    "PackageVerifyResult",
     "ReextractRequest",
     "ReextractResult",
     "Request",
