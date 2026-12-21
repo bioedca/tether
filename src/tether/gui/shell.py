@@ -2595,8 +2595,26 @@ class TetherShell:
             folders=self._folders,
             # The options form shows the Simple or the Expert level and follows it (#1946).
             detail=self._detail,
+            # Open in Curate opens the new project in Curate (#1950).
+            open_in_curate=self.open_in_curate,
         )
         return self._extraction.widget
+
+    def open_in_curate(self, path: str | PathLike[str]) -> Project | None:
+        """Open the ``.tether`` at ``path`` and show it in Curate, first molecule selected.
+
+        The extraction page's **Open in Curate** calls this (#1950). It opens the project as
+        [`load_project`][] does and, when that succeeds, shows the Curate section with the
+        first row of the molecule list current. A failed open changes no section and returns
+        ``None``, as [`load_project`][] does.
+        """
+        project = self.load_project(path)
+        if project is None:
+            return None
+        self.set_section(CURATE_SECTION)
+        if self._traces and self._molecule_list.currentRow() != 0:
+            self._molecule_list.setCurrentRow(0)
+        return project
 
     def _build_import_page(self) -> Any:
         """Prepare's Import dock (#913): add movies, pair them, set the layout, repair."""

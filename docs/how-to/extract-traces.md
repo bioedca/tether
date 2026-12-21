@@ -264,18 +264,34 @@ wheel over an image, a hint near it tells you this.
    Green is where the fit puts each donor control point. Red is the acceptor spot of its pair.
    The distance between the two is the residual of that pair. A map file or a `.tmap` has no
    fit, so it has no residual view.
-6. Click **Extract…** and give a name for the new project. The dialog proposes the movie's
-   name in the folder of the open project. With no project open, it proposes the folder you
-   chose for your last new project. Else it proposes the default work folder of
+6. Click **Extract…** and give a name for the new project. One line says what it makes: the
+   movie, the channel layout and the channel map. It is the title of the dialog, and it shows
+   under **Extract…** until the run ends. For example, it reads
+   `A new project from movie.tif: side-by-side layout, donor left; a native fit`. The dialog
+   proposes the movie's name in the folder of the open project. With no project open, it
+   proposes the folder you chose for your last new project. Else it proposes the default work folder of
    **Preferences**. That is your documents folder unless you set another. It proposes the
    movie's folder only when it is one of these folders. Tether refuses a name that already
-   exists. The page then
-   shows the molecule count and the result of the donor-side check. It is a warning with the
-   evidence and the remedy when the halves look swapped, and a note otherwise. The check never
-   changes the data. Click **Open the new project** to open it.
-   The option **Compute the feature values after the extraction** is on by default. Tether
-   then computes the feature values that the ranker and **Find similar traces** read.
-   **Open the new project** waits for them.
+   exists.
+7. Read the **Extraction result** panel. It gives:
+    - The molecule count, the condition and the frame time.
+    - The registration in plain words: where the channel map came from, its residual and its
+      gate.
+    - The donor-side check. It is a warning with the evidence and the remedy when the halves
+      look swapped. A check that cannot decide reads `Donor side, inconclusive:` and names the
+      next check. The check never changes the data.
+    - Each tag that the extraction applied to the molecules, with what it is for.
+8. Click **Open in Curate**. Tether opens the new project in **Curate** with its first molecule
+   selected. The option **Compute the feature values after the extraction** is on by default.
+   Tether then computes the feature values that the ranker and **Find similar traces** read.
+   **Open in Curate** waits for them.
+
+An extraction applies one tag, and only when the registration is over the gate. The panel lists
+it with this line:
+
+- `low-confidence-registration`: The registration was over the gate, so an acceptor may be
+  read beside its spot. Check a few of these molecules in Curate. Nothing later in Tether
+  removes a tagged molecule.
 
 ### The options and their code names
 
@@ -386,7 +402,7 @@ end at background. See which channel falls first. When the acceptor bleaches fir
 acceptor trace falls and stays at background, and the donor trace rises before it falls too.
 When the donor bleaches first, both traces fall together.`
 
-1. Click **Open the new project**, and go to **Curate**.
+1. Click **Open in Curate**.
 2. Find a molecule whose two traces both end at background. One trace falls first, and the
    other trace falls later.
 3. Look at the first step. One trace falls to background and stays there. The other trace
