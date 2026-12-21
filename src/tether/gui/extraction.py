@@ -21,6 +21,10 @@ Deep-LASI ``.tmap``), sets the extraction options, and then:
   stage fails. The movie viewer then shows the detected spots and the control-point
   residuals, each as a [`MovieOverlay`][tether.gui.movie_panel.MovieOverlay] on the
   [`NapariMoviePanel`][tether.gui.movie_panel.NapariMoviePanel]; there is no new overlay type.
+  The **Overlay** chooser names the colours the active trace palette draws (#1949), and the
+  viewer is at the page's detail level
+  ([`set_detail_level`][tether.gui.extraction.ExtractionSection.set_detail_level]): at Simple,
+  napari's own menus, layer list and layer controls are hidden.
 * **Extract…** runs the ``extract`` service command into a **new** ``.tether`` project, the
   same command as ``tether extract`` (ADR-0100). The page then shows the summary and the
   result of the advisory donor-side check (#646, ADR-0070): a warning with the evidence and
@@ -104,6 +108,7 @@ if TYPE_CHECKING:
 __all__ = [
     "BASIC_OPTIONS",
     "CHANGED_MARK",
+    "COLOUR_WORDS",
     "DONOR_SIDE_GUIDE",
     "HALF_TEXTS",
     "HALVES_NOTE",
@@ -131,6 +136,7 @@ __all__ = [
     "preview_result_lines",
     "unused_options",
     "unused_text",
+    "view_label",
     "with_next_check",
 ]
 
@@ -162,11 +168,38 @@ _CONDITION_PLACEHOLDER = "Required: the name of the movie's condition"
 NOT_RUN_YET = "not run yet"
 #: The names of the overlay views of the movie viewer, by the key of ``spot_views``.
 VIEW_NAMES = {
-    preview_service.SPOTS: "Detected spots (green: donor, red: acceptor)",
-    preview_service.RESIDUALS: (
-        "Control-point residuals (green: donor mapped by the fit, red: acceptor found)"
+    preview_service.SPOTS: "Detected spots",
+    preview_service.RESIDUALS: "Control-point residuals",
+}
+#: What each view's two colours mark, by view name: ``{donor}`` and ``{acceptor}`` are colours.
+_VIEW_LEGENDS = {
+    VIEW_NAMES[preview_service.SPOTS]: "{donor}: donor, {acceptor}: acceptor",
+    VIEW_NAMES[preview_service.RESIDUALS]: (
+        "{donor}: donor mapped by the fit, {acceptor}: acceptor found"
     ),
 }
+#: The donor and the acceptor colour of each trace palette
+#: ([`TRACE_PALETTES`][tether.gui.theme.TRACE_PALETTES]) in words, the same in both themes
+#: (#1949): ``classic`` draws green and red, ``safe`` green and magenta.
+COLOUR_WORDS: Mapping[str, Mapping[str, str]] = {
+    "classic": {"donor": "green", "acceptor": "red"},
+    "safe": {"donor": "green", "acceptor": "magenta"},
+}
+
+
+def view_label(name: str, trace_palette: str) -> str:
+    """Return the **Overlay** chooser's text of view ``name`` under ``trace_palette`` (#1949).
+
+    The text names the colours the palette draws, for example
+    ``Detected spots (green: donor, magenta: acceptor)``. A palette with no words in
+    [`COLOUR_WORDS`][] gives the bare name: no colour is named rather than a wrong one.
+    """
+    words = COLOUR_WORDS.get(trace_palette)
+    legend = _VIEW_LEGENDS.get(name)
+    if words is None or legend is None:
+        return name
+    return f"{name} ({legend.format(**words)})"
+
 
 # The texts of the Preview result panel (#1948). The extraction guide quotes each one, and
 # ``tests/test_gui_extraction.py`` binds the guide to them.
@@ -856,6 +889,8 @@ class ExtractionSection:
         self._view_combo.setAccessibleName("Overlay")
         self._view_combo.currentIndexChanged.connect(self._show_view)
         right_layout.addWidget(self._view_combo)
+        # The chooser names the colours drawn, so a palette change renames its views.
+        theme.subscribe(self._relabel_views)
         self._viewer_host = QtWidgets.QVBoxLayout()
         self._viewer_note = QtWidgets.QLabel("Run a preview to see the spots on the movie.")
         self._viewer_note.setWordWrap(True)
@@ -1013,12 +1048,16 @@ class ExtractionSection:
 
         Only what shows changes: every option keeps its value, so a preview and **Extract…**
         read the same profile at both levels. The shell calls this when its detail level
-        changes. Raises `ValueError` for another value.
+        changes. The movie viewer follows the same level: at Simple, napari's own menus, layer
+        list and layer controls are hidden and the overlays cannot be edited
+        ([`NapariMoviePanel.set_expert`][tether.gui.movie_panel.NapariMoviePanel.set_expert]).
+        Raises `ValueError` for another value.
         """
         if level not in ("simple", "expert"):
             raise ValueError(f"the detail level must be 'simple' or 'expert', not {level!r}")
         self._expert = level == "expert"
         self._refresh_options()
+        self._level_viewer()
 
     def reset_options(self) -> None:
         """Set every option back to its registered default, as **Reset to defaults** does.
@@ -1655,6 +1694,7 @@ class ExtractionSection:
         try:
             if self._panel is None:
                 self._panel = self._panel_factory()
+                self._level_viewer()
                 self._viewer_host.addWidget(self._panel.qt_window)
                 # A click on the movie names the nearest detected spot (#1948).
                 connect = getattr(self._panel, "connect_spot_click", None)
@@ -1669,13 +1709,27 @@ class ExtractionSection:
         self._reader = reader
         self._overlay_views = tuple(views)
         self._viewer_note.setText("")
+        from tether.gui import theme
+
+        palette = theme.trace_palette()
         self._view_combo.blockSignals(True)
-        self._view_combo.addItems(list(views))
+        self._view_combo.addItems([view_label(name, palette) for name in views])
         self._view_combo.blockSignals(False)
 
     def _show_view(self, index: int) -> None:
         if self._panel is not None and 0 <= index < len(self._overlay_views):
             self._panel.set_active_movie(index)
+
+    def _level_viewer(self) -> None:
+        """Put the movie viewer at the page's detail level (#1949), if it has one."""
+        set_expert = getattr(self._panel, "set_expert", None)
+        if set_expert is not None:
+            set_expert(self._expert)
+
+    def _relabel_views(self, active: Any) -> None:
+        """Name in the **Overlay** chooser the colours of the palette now drawn (#1949)."""
+        for index, name in enumerate(self._overlay_views):
+            self._view_combo.setItemText(index, view_label(name, active.trace_palette))
 
     def _clear_movie(self) -> None:
         self._view_combo.blockSignals(True)
@@ -1855,6 +1909,9 @@ class ExtractionSection:
         The last preview is cleared too: its stages hold views of the movie's frames, so
         keeping it would keep the movie's memory map or temporary copy (#1415).
         """
+        from tether.gui import theme
+
+        theme.unsubscribe(self._relabel_views)
         if self._detail is not None:
             # The shell's level outlives the page: it no longer reaches a closed form.
             self._detail.changed.disconnect(self.set_detail_level)

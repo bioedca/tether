@@ -1101,6 +1101,8 @@ class TetherShell:
             if preferences_file is None
             else preferences.detail_level(preferences_file)
         )
+        # The Curate movie viewer follows the level too (#1949).
+        self._detail.changed.connect(self._level_movie_panel)
         self._preferences_dialog: Any | None = None
 
         self._window = QtWidgets.QMainWindow()
@@ -5145,13 +5147,15 @@ class TetherShell:
 
         napari's own menu bar is hidden: inside the Tether window its actions would carry
         shortcuts (``Ctrl+W``, ``Ctrl+Q``) that collide with the File menu's, and a hidden
-        menu bar's actions do not fire. The viewer itself (canvas, layer list, layer
-        controls) shows as it does in napari.
+        menu bar's actions do not fire. The panel hides napari's layer list, layer controls,
+        console and hints itself, and shows its own contrast and fit-to-view bar (#1949). It
+        is at the window's detail level, and follows a change of it.
         """
         if not self._movie_rows:
             panel.close()
             return
         self._movie_panel = panel
+        self._level_movie_panel(self._detail.level)
         window = panel.qt_window
         window.menuBar().hide()
         self._movie_dock_widget = self._attach_section_dock(
@@ -5165,6 +5169,12 @@ class TetherShell:
         self._movie_switcher.blockSignals(True)
         self._movie_switcher.setCurrentIndex(first_row)
         self._movie_switcher.blockSignals(False)
+
+    def _level_movie_panel(self, level: str) -> None:
+        """Put the Curate movie viewer, if one is shown, at detail ``level`` (#1949)."""
+        set_expert = getattr(self._movie_panel, "set_expert", None)
+        if set_expert is not None:
+            set_expert(level == "expert")
 
     def _disable_movie_row(self, row: int) -> None:
         """Make switcher row ``row`` unselectable (its movie cannot be shown)."""

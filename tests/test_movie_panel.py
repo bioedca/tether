@@ -19,8 +19,10 @@ Two layers:
 
 from __future__ import annotations
 
+import gc
 import importlib.util
 import sys
+import weakref
 from pathlib import Path
 
 import numpy as np
@@ -534,3 +536,248 @@ def test_a_movie_switch_keeps_the_frame_and_tells_it_once(qtbot, tmp_path) -> No
         panel.clear_movies()
         assert (panel.current_frame, panel.n_frames) == (-1, 0)
         assert told == [7]
+
+
+# --- the detail level: napari's own controls and the overlay lock (#1949) -----------------
+
+
+def _overlay() -> MovieOverlay:
+    return MovieOverlay(
+        donor_xy=np.array([[10.0, 12.0], [20.0, 22.0]]), acceptor_xy=np.array([[40.0, 12.0]])
+    )
+
+
+def _overlay_state(panel) -> list[tuple]:
+    """What a user could change of each overlay layer: data, colours, size, visibility."""
+    return [
+        (
+            layer.name,
+            np.asarray(layer.data).tolist(),
+            np.asarray(layer.face_color).round(4).tolist(),
+            np.asarray(layer.border_color).round(4).tolist(),
+            np.asarray(layer.size).tolist(),
+            layer.symbol.tolist() if hasattr(layer.symbol, "tolist") else str(layer.symbol),
+            bool(layer.visible),
+            float(layer.opacity),
+        )
+        for layer in (
+            panel.donor_layer,
+            panel.acceptor_layer,
+            panel.donor_aperture_layer,
+            panel.acceptor_aperture_layer,
+        )
+    ]
+
+
+def _press(qtbot, panel, key, modifier=None) -> None:
+    """Press ``key`` on the napari canvas, the widget that has the keys in the dock."""
+    from qtpy.QtCore import Qt
+
+    canvas = panel.viewer.window._qt_viewer.canvas.native
+    qtbot.keyClick(canvas, key, modifier or Qt.KeyboardModifier.NoModifier)
+
+
+@pytest.mark.gui
+@_needs_napari
+@_needs_gl
+def test_simple_level_hides_napari_menus_layer_controls_console_and_hints(qtbot) -> None:
+    from tether.gui import movie_panel as mp
+
+    with open_movie(FIXTURE) as reader, NapariMoviePanel() as panel:
+        panel.add_movie(reader, overlay=_overlay())
+        window = panel.qt_window
+        qt_viewer = panel.viewer.window._qt_viewer
+
+        assert not panel.expert
+        assert window.menuBar().isHidden()
+        for dock in (qt_viewer.dockLayerList, qt_viewer.dockLayerControls, qt_viewer.dockConsole):
+            assert dock.isHidden(), dock.objectName()
+        # napari's status bar holds its "use <5> for transform" hint and its activity button.
+        assert window.statusBar().isHidden()
+        assert not panel.layer_controls_shown
+        # The panel's own bar: a contrast control and fit to view, and nothing of napari's.
+        assert not panel.toolbar.isHidden()
+        assert panel.contrast_slider.isEnabled()
+        assert panel.contrast_slider.accessibleName() == mp.CONTRAST_LABEL
+        assert panel.fit_button.text() == mp.FIT_LABEL
+        assert not panel.layer_controls_button.isVisibleTo(panel.toolbar)
+        # Nothing can be dropped on the viewer to add a layer.
+        assert not qt_viewer.acceptDrops()
+
+    # Closed, the panel is freed: the key filter left on napari's window holds it weakly, so
+    # no napari viewer and GL canvas outlive close().
+    from qtpy.QtCore import QCoreApplication, QEvent
+
+    closed = weakref.ref(panel)
+    del panel, window, qt_viewer
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    gc.collect()
+    assert closed() is None
+
+
+@pytest.mark.gui
+@_needs_napari
+@_needs_gl
+def test_at_simple_no_key_or_click_deletes_adds_or_restyles_an_overlay(qtbot) -> None:
+    from qtpy.QtCore import Qt
+
+    ctrl = Qt.KeyboardModifier.ControlModifier
+    with open_movie(FIXTURE) as reader, NapariMoviePanel() as panel:
+        panel.add_movie(reader, overlay=_overlay())
+        before = _overlay_state(panel)
+        names = [layer.name for layer in panel.layers]
+        for layer in (panel.donor_layer, panel.acceptor_aperture_layer, panel.movie_layer):
+            panel.layers.selection.active = layer
+            layer.selected_data = (
+                set(range(len(layer.data))) if layer is not panel.movie_layer else None
+            )
+            # napari's mode keys (1-7, P, S, A), its delete keys and its visibility key, and
+            # the layer-deleting Ctrl+Delete / Ctrl+Backspace.
+            for key in (
+                Qt.Key.Key_1,
+                Qt.Key.Key_2,
+                Qt.Key.Key_3,
+                Qt.Key.Key_5,
+                Qt.Key.Key_P,
+                Qt.Key.Key_S,
+                Qt.Key.Key_A,
+                Qt.Key.Key_V,
+                Qt.Key.Key_Delete,
+                Qt.Key.Key_Backspace,
+            ):
+                _press(qtbot, panel, key)
+            _press(qtbot, panel, Qt.Key.Key_Delete, ctrl)
+            _press(qtbot, panel, Qt.Key.Key_Backspace, ctrl)
+            # No mode of an overlay takes a click: a layer that is not editable only pans.
+            layer.mode = "add" if layer is not panel.movie_layer else "transform"
+            assert layer.mode == "pan_zoom"
+            assert not layer.editable
+        assert [layer.name for layer in panel.layers] == names
+        assert _overlay_state(panel) == before
+        # napari makes a layer editable again when its data is set; the panel locks it again.
+        panel.donor_layer.data = panel.donor_layer.data
+        assert not panel.donor_layer.editable
+        # The arrow keys still step the frame.
+        panel.set_frame(3)
+        _press(qtbot, panel, Qt.Key.Key_Right)
+        assert panel.current_frame == 4
+
+
+@pytest.mark.gui
+@_needs_napari
+@_needs_gl
+def test_at_expert_napari_keys_act_again(qtbot) -> None:
+    # The control of the test above: the same key on the same widget reaches napari at Expert,
+    # so the refusal at Simple is the panel's, not a key that never arrived.
+    from qtpy.QtCore import Qt
+
+    with open_movie(FIXTURE) as reader, NapariMoviePanel(expert=True) as panel:
+        panel.add_movie(reader, overlay=_overlay())
+        assert panel.donor_layer.editable
+        panel.layers.selection.active = panel.donor_layer
+        _press(qtbot, panel, Qt.Key.Key_Delete, Qt.KeyboardModifier.ControlModifier)
+        assert "donor" not in [layer.name for layer in panel.layers]
+
+
+@pytest.mark.gui
+@_needs_napari
+@_needs_gl
+def test_at_expert_a_button_of_the_panel_shows_napari_layer_controls(qtbot) -> None:
+    with open_movie(FIXTURE) as reader, NapariMoviePanel() as panel:
+        panel.add_movie(reader, overlay=_overlay())
+        qt_viewer = panel.viewer.window._qt_viewer
+        docks = (qt_viewer.dockLayerList, qt_viewer.dockLayerControls)
+
+        panel.set_expert(True)
+        assert panel.expert
+        button = panel.layer_controls_button
+        assert button.isVisibleTo(panel.toolbar)
+        # Shown from the button, not by the level alone.
+        assert all(dock.isHidden() for dock in docks)
+        button.click()
+        assert panel.layer_controls_shown
+        assert not any(dock.isHidden() for dock in docks)
+        assert not panel.qt_window.statusBar().isHidden()
+        assert panel.donor_layer.editable
+        # The menu bar and the console stay hidden at Expert, the layer list's console button too.
+        assert panel.qt_window.menuBar().isHidden()
+        assert qt_viewer.dockConsole.isHidden()
+        assert not qt_viewer.viewerButtons.consoleButton.isVisibleTo(qt_viewer.dockLayerList)
+        # Not opened here: napari's console starts an IPython kernel, which sets FORCE_COLOR in
+        # this process's environment for every later test.
+
+        panel.set_expert(False)
+        assert qt_viewer.dockConsole.isHidden()
+        assert not button.isChecked()
+        assert not button.isVisibleTo(panel.toolbar)
+        assert all(dock.isHidden() for dock in docks)
+        assert panel.qt_window.statusBar().isHidden()
+        assert not panel.donor_layer.editable
+
+
+@pytest.mark.gui
+@_needs_napari
+@_needs_gl
+def test_the_contrast_slider_sets_the_white_point_and_follows_a_movie_switch(
+    qtbot, tmp_path
+) -> None:
+    frames = ((np.arange(8 * 48 * 32).reshape(8, 48, 32) % 500) + 100).astype("<u2")
+    second = _write_native_movie(tmp_path / "movie2.tif", frames)
+    with open_movie(FIXTURE) as m0, open_movie(second) as m1, NapariMoviePanel() as panel:
+        panel.add_movie(m0, name="A")
+        panel.add_movie(m1, name="B")
+        lo, hi = (int(v) for v in panel.movie_layer.contrast_limits)
+        slider = panel.contrast_slider
+        # Positions 1 to 1000: the middle is the first frame's brightest value, the top twice
+        # its range above the darkest.
+        assert (slider.minimum(), slider.maximum()) == (1, 1000)
+        assert panel.white_point() == hi
+        assert panel.white_point(1000) == lo + 2 * (hi - lo)
+
+        slider.setValue(250)
+        assert list(panel.movie_layer.contrast_limits) == [lo, lo + (hi - lo) / 2]
+
+        panel.set_active_movie(1)
+        frame0 = np.asarray(m1.frame(0)).astype(np.int64)
+        assert panel.white_point() == int(frame0.max())
+        assert list(panel.movie_layer.contrast_limits) == [int(frame0.min()), int(frame0.max())]
+
+        panel.clear_movies()
+        assert not slider.isEnabled()
+
+    # A uint32 movie whose values pass a Qt slider's 32-bit int bounds still shows (#1949).
+    tifffile = pytest.importorskip("tifffile")
+    bright = np.zeros((2, 48, 32), dtype="<u4")
+    bright[:, 0, 0] = 1_500_000_000
+    tifffile.imwrite(tmp_path / "bright.tif", bright, photometric="minisblack")
+    with open_movie(tmp_path / "bright.tif") as reader, NapariMoviePanel() as panel:
+        panel.add_movie(reader)
+        assert panel.white_point(1000) == 3_000_000_000
+        panel.contrast_slider.setValue(1000)
+        assert list(panel.movie_layer.contrast_limits) == [0, 3_000_000_000]
+
+
+@pytest.mark.gui
+@_needs_napari
+@_needs_gl
+def test_fit_to_view_frames_the_whole_movie(qtbot) -> None:
+    with open_movie(FIXTURE) as reader, NapariMoviePanel() as panel:
+        panel.add_movie(reader)
+        fitted = tuple(panel.viewer.camera.center)
+        panel.center_on(1.0, 1.0, zoom=7.0)
+        panel.fit_button.click()
+        assert tuple(panel.viewer.camera.center) == fitted
+
+
+@pytest.mark.gui
+@_needs_napari
+@_needs_gl
+def test_the_surround_of_the_image_is_the_window_colour_of_the_theme(qtbot) -> None:
+    from tether.gui import theme
+
+    with NapariMoviePanel() as panel:
+        canvas = panel.viewer.window._qt_viewer.canvas
+        for name in ("light", "dark"):
+            panel.apply_theme(theme.theme(name))
+            assert panel.viewer.theme == name
+            assert canvas.bgcolor.lower().startswith(theme.theme(name).color("window"))
