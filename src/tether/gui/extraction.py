@@ -92,6 +92,7 @@ from os import PathLike
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from tether.gui.preferences import DialogFolders
 from tether.services import preview as preview_service
 
 if TYPE_CHECKING:
@@ -674,7 +675,9 @@ class ExtractionSection:
     """The page of the Prepare section: one movie, its options, a preview and a run.
 
     ``status`` shows one line in the window's status bar; ``open_project`` opens a
-    ``.tether`` in the shell; ``window`` parents the file dialogs. ``panel_factory`` makes
+    ``.tether`` in the shell; ``window`` parents the file dialogs; ``folders`` is the
+    [`DialogFolders`][tether.gui.preferences.DialogFolders] the save dialog of **Extract…**
+    starts in (#1945), one that remembers nothing by default. ``panel_factory`` makes
     the movie viewer, a [`NapariMoviePanel`][tether.gui.movie_panel.NapariMoviePanel] by
     default; it is called on the first preview that has spots to show. With ``jobs``, a
     [`JobLog`][tether.gui.tasks.JobLog], each preview and extraction is a job of the
@@ -697,6 +700,7 @@ class ExtractionSection:
         status: Callable[[str], None],
         open_project: Callable[[Path], object] | None = None,
         window: Any = None,
+        folders: DialogFolders | None = None,
         panel_factory: Callable[[], Any] | None = None,
         jobs: JobLog | None = None,
         section: str | None = None,
@@ -710,6 +714,7 @@ class ExtractionSection:
         self._status = status
         self._open_project = open_project
         self._window = window
+        self._folders = folders if folders is not None else DialogFolders()
         self._panel_factory = panel_factory or _napari_panel
         self._section = section
         self._tasks = TaskService(poll_ms=_POLL_MS, jobs=jobs)
@@ -1947,19 +1952,21 @@ class ExtractionSection:
         if path:
             self._source_field.setText(path)
 
-    def _extract_dialog(self) -> None:  # pragma: no cover - interactive file dialog
+    def _extract_dialog(self) -> None:
+        """**Extract…**: name the new project, in the folder of ``folders`` (#1945)."""
         from pyqtgraph.Qt import QtWidgets
 
         movie = self._movie_field.text().strip()
-        start = str(Path(movie).with_suffix(".tether")) if movie else ""
+        name = Path(movie).with_suffix(".tether").name if movie else ""
         output, _ = QtWidgets.QFileDialog.getSaveFileName(
-            self._window, "New project", start, _TETHER_FILTER
+            self._window, "New project", self._folders.suggest("project", name), _TETHER_FILTER
         )
         if not output:
             self._status("Extract cancelled")
             return
         if not output.lower().endswith(".tether"):
             output += ".tether"
+        self._folders.remember("project", output)
         self.extract(output)
 
 

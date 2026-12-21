@@ -1147,12 +1147,21 @@ computer:
 - The curator name, if you set one.
 - Whether the application opens your last project when it starts.
 - The theme, whether accept and reject show the next trace, and the detail level.
+- The default work folder, and the folder you last chose to save each kind of file in.
 - Which first-use hints have shown.
 
 **Edit → Preferences…** shows these settings in one window, with the trace colors and the
 update check. On macOS the item is in the application menu, **Tether**. A change
 takes effect at once. The menu items of each setting still work, for example **View → Theme**.
 They show the same value as the window.
+
+**Default work folder** is where a save dialog starts when no project is open. **Extract…**
+and **Make channel map…** use it, and so do the other save dialogs. A dialog uses this folder
+only if you have not chosen a folder for that kind of file before.
+
+Click **Choose…** to set the folder. Click **Use Documents** to go back to your documents
+folder, the default. It does not clear the folders you chose for each kind of file. With a
+project open, a save dialog starts in the folder of the project.
 
 **Detail level** is **Simple** or **Expert**, and Simple is the default. Expert is for more
 options and the full identifiers. In this version the application keeps the setting, but no
