@@ -264,8 +264,9 @@ wheel over an image, a hint near it tells you this.
    Green is where the fit puts each donor control point. Red is the acceptor spot of its pair.
    The distance between the two is the residual of that pair. A map file or a `.tmap` has no
    fit, so it has no residual view.
-6. Click **Extract…** and give a name for the new project. The dialog title says what it makes:
-   the movie, the channel layout and the channel map. For example, it reads
+6. Click **Extract…** and give a name for the new project. One line says what it makes: the
+   movie, the channel layout and the channel map. It is the title of the dialog, and it shows
+   under **Extract…** until the run ends. For example, it reads
    `A new project from movie.tif: side-by-side layout, donor left; a native fit`. The dialog
    proposes the movie's name in the folder of the open project. With no project open, it
    proposes the folder you chose for your last new project. Else it proposes the default work folder of

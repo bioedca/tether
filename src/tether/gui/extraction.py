@@ -30,9 +30,9 @@ Deep-LASI ``.tmap``), sets the extraction options, and then:
   with a link to the guide (#1952). The **Extraction result** panel gives the molecules, the
   registration in plain words ([`registration_text`][]), that check, and each tag the run
   applied with what it is for ([`tag_lines`][]); **Open in Curate** opens the project in
-  Curate with its first molecule selected. Before the run, the save dialog's title says in
-  one line what it will make ([`plan_text`][], #1950). Publishing into the open project is
-  #352. With **Compute the
+  Curate with its first molecule selected. Before the run, one line says what it will make
+  ([`plan_text`][], #1950): the save dialog's title, and under **Extract…** while the dialog
+  asks and the run goes. Publishing into the open project is #352. With **Compute the
   feature values after the extraction** on (the default), the page then runs the
   ``compute-feature-values`` command on the new project, so the ranker and **Find similar
   traces** can read it at once (#1967). The **New project** group asks once for the two
@@ -883,11 +883,18 @@ class ExtractionSection:
         from tether.gui.indicators import BusyIndicator
 
         self._preview_busy = BusyIndicator()
+        # What Extract… will make, shown under the bar while its save dialog asks and the run
+        # goes (#1950): a native dialog may not show its title, as on macOS.
+        self._plan_label = QtWidgets.QLabel()
+        self._plan_label.setWordWrap(True)
+        self._plan_label.setTextFormat(QtCore.Qt.TextFormat.PlainText)
+        self._plan_label.setAccessibleName("What Extract makes")
         bar_layout.addWidget(self._preview_button)
         bar_layout.addWidget(self._extract_button)
         bar_layout.addWidget(self._preview_busy)
         bar_layout.addWidget(self._error_label, 1)
         page_layout.addWidget(self._action_bar)
+        page_layout.addWidget(self._plan_label)
 
         right = QtWidgets.QWidget()
         right_layout = QtWidgets.QVBoxLayout(right)
@@ -1313,6 +1320,11 @@ class ExtractionSection:
     def tags_label(self) -> Any:
         """The label with the tags the last extraction applied, one line each (#1950)."""
         return self._tags_label
+
+    @property
+    def plan_label(self) -> Any:
+        """The line under **Extract…** that says what it makes, while it asks and runs (#1950)."""
+        return self._plan_label
 
     @property
     def open_button(self) -> Any:
@@ -1879,6 +1891,7 @@ class ExtractionSection:
         from tether.gui.tasks import TaskState
 
         self._extract_box.setHidden(False)
+        self._plan_label.setText("")  # the result panel now says what was made
         if outcome.state is not TaskState.DONE:
             self._result = None
             self._result_label.setText(f"Extraction failed: {outcome.error}")
@@ -1910,7 +1923,7 @@ class ExtractionSection:
         else:
             level, sentence = note
             self._show_donor_side(f"{_donor_side_prefix(level, summary)}{sentence}.", summary)
-        self._open_button.setHidden(self._open_project is None)
+        self._open_button.setHidden(self._opener() is None)
         self._status(text)
         self._after_extract(result)
 
@@ -1959,7 +1972,7 @@ class ExtractionSection:
             )
         line = f"{outcome.context}. {note}"
         self._result_label.setText(line)
-        self._open_button.setHidden(self._open_project is None or self._result is None)
+        self._open_button.setHidden(self._opener() is None or self._result is None)
         self._status(line)
 
     def _show_donor_side(self, text: str, summary: ExtractionSummary) -> None:
@@ -1985,10 +1998,14 @@ class ExtractionSection:
         **Open in Curate** calls this: ``open_in_curate`` when the page has one, which opens
         the project and shows the Curate section (#1950), else ``open_project``.
         """
-        if self._result is None or self._result.summary is None or self._open_project is None:
+        opener = self._opener()
+        if self._result is None or self._result.summary is None or opener is None:
             return None
-        opener = self._open_in_curate or self._open_project
         return opener(self._result.summary.output_path)
+
+    def _opener(self) -> Callable[[Path], object] | None:
+        """Return what **Open in Curate** calls: ``open_in_curate``, else ``open_project``."""
+        return self._open_in_curate or self._open_project
 
     def _extract_plan(self) -> str | None:
         """Return the one line of the save step, what **Extract…** makes, or ``None`` (#1950)."""
@@ -2055,7 +2072,9 @@ class ExtractionSection:
     def _extract_dialog(self) -> None:
         """**Extract…**: name the new project, in the folder of ``folders`` (#1945).
 
-        The dialog's title is the line of [`plan_text`][]: the movie, the layout and the map.
+        The line of [`plan_text`][] (the movie, the layout and the map) is the dialog's title
+        and shows under **Extract…** while the dialog asks and the run goes, since a native
+        dialog may not show its title. A cancelled dialog clears it.
         """
         from pyqtgraph.Qt import QtWidgets
 
@@ -2067,10 +2086,12 @@ class ExtractionSection:
         movie = self._movie_field.text().strip()
         name = Path(movie).with_suffix(".tether").name if movie else ""
         self._status(plan)
+        self._plan_label.setText(plan)
         output, _ = QtWidgets.QFileDialog.getSaveFileName(
             self._window, plan, self._folders.suggest("project", name), _TETHER_FILTER
         )
         if not output:
+            self._plan_label.setText("")
             self._status("Extract cancelled")
             return
         if not output.lower().endswith(".tether"):

@@ -2363,8 +2363,11 @@ def test_the_save_dialog_says_what_it_will_make(qtbot, tmp_path, monkeypatch) ->
     qtbot.addWidget(section.widget)
     titles: list[str] = []
 
+    shown: list[str] = []
+
     def save(_parent, title, _start, _filter):
         titles.append(title)
+        shown.append(section.plan_label.text())
         return "", ""
 
     monkeypatch.setattr(QtWidgets.QFileDialog, "getSaveFileName", staticmethod(save))
@@ -2382,6 +2385,10 @@ def test_the_save_dialog_says_what_it_will_make(qtbot, tmp_path, monkeypatch) ->
             title == "A new project from movie.tif: side-by-side layout, donor left; a native fit"
         )
         assert title in messages
+        # A native dialog may not show its title (macOS): the line is under the buttons
+        # too while the dialog asks (CodeRabbit review of PR 2093), and a cancel clears it.
+        assert shown == [title]
+        assert section.plan_label.text() == ""
         # Codex review of PR 2093: a donor half left in the form after its layout is
         # cleared is not what the run applies, and the line does not name it.
         section.set_field("channel_layout", "top-bottom")
@@ -2501,3 +2508,67 @@ def test_a_failed_open_stays_on_prepare(section_shell, tmp_path) -> None:
     shell = section_shell("prepare", project=False)
     assert shell.open_in_curate(tmp_path / "missing.tether") is None
     assert shell.section == "prepare"
+
+
+@pytest.mark.gui
+@needs_qt
+def test_open_in_curate_needs_no_open_project(qtbot, tmp_path, monkeypatch) -> None:
+    """CodeRabbit review of PR 2093: ``open_in_curate`` alone shows and runs the button."""
+    import tether.services as services
+    from tether.services import ExtractResult
+
+    summary = _summary("consistent", output_path=tmp_path / "x.tether")
+    monkeypatch.setattr(services, "run", lambda request: ExtractResult(summary=summary))
+    curated: list[object] = []
+    section = ex.ExtractionSection(
+        status=lambda _m: None, open_in_curate=lambda p: curated.append(p) or p
+    )
+    qtbot.addWidget(section.widget)
+    try:
+        section.set_condition("WT")
+        section._features_box.setChecked(False)
+        section.set_movie(tmp_path / "movie.tif")
+        qtbot.waitUntil(lambda: not section.summary_busy, timeout=10_000)
+        assert section.extract(tmp_path / "x.tether") is True
+        _wait(qtbot, section)
+        assert not section.open_button.isHidden()
+        section.open_button.click()
+        assert curated == [tmp_path / "x.tether"]
+    finally:
+        section.close()
+
+
+@pytest.mark.gui
+@needs_qt
+def test_the_plan_line_stays_while_the_run_goes(qtbot, tmp_path, monkeypatch) -> None:
+    from pyqtgraph.Qt import QtWidgets
+
+    import tether.services as services
+    from tether.services import ExtractResult
+
+    summary = _summary("consistent", output_path=tmp_path / "x.tether")
+    monkeypatch.setattr(services, "run", lambda request: ExtractResult(summary=summary))
+    monkeypatch.setattr(
+        QtWidgets.QFileDialog,
+        "getSaveFileName",
+        staticmethod(lambda *_a: (str(tmp_path / "x.tether"), "")),
+    )
+    section = ex.ExtractionSection(status=lambda _m: None)
+    qtbot.addWidget(section.widget)
+    seen: list[str] = []
+    real_extract = section.extract
+    monkeypatch.setattr(
+        section, "extract", lambda out: seen.append(section.plan_label.text()) or real_extract(out)
+    )
+    try:
+        section.set_condition("WT")
+        section._features_box.setChecked(False)
+        section.set_movie(tmp_path / "movie.tif")
+        qtbot.waitUntil(lambda: not section.summary_busy, timeout=10_000)
+        section._extract_dialog()
+        assert seen and seen[0].startswith("A new project from movie.tif: ")
+        _wait(qtbot, section)
+        # The result panel now says what was made.
+        assert section.plan_label.text() == ""
+    finally:
+        section.close()
