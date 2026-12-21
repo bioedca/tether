@@ -437,9 +437,9 @@ channel, as **View → Trace colors** sets it. For example, it reads
 `Detected spots (green: donor, magenta: acceptor)`.
 
 Above the movie, **Contrast** sets the brightness shown as white. **Fit to view** shows the whole
-movie again. The spots cannot be moved, deleted or recolored from the viewer. The viewer inside
-the page is napari. At the Expert detail level, **Layer controls** shows its layer list and its
-layer controls.
+movie again. At the Simple detail level, the spots cannot be moved, deleted or recolored from
+the viewer. The viewer inside the page is napari. At the Expert detail level, **Layer controls**
+shows its layer list and its layer controls. There the layers can be edited as in napari.
 
 ## Add another movie to a project
 

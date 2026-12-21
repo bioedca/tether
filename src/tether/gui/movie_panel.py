@@ -128,6 +128,9 @@ LAYER_CONTROLS_LABEL = "Layer controls"
 #: How far above the first frame's brightest value the Contrast slider reaches, as a multiple of
 #: that frame's range: a white point up to twice the range dims a bright movie.
 _CONTRAST_REACH = 2
+#: The Contrast slider's positions, 1 to this; each maps to a white point in the movie's units, so
+#: a movie of any intensity range fits a Qt slider, whose bounds are 32-bit ints.
+_CONTRAST_STEPS = 1000
 
 
 class _NativeDisplayArray:
@@ -450,8 +453,23 @@ class NapariMoviePanel:
 
     @property
     def contrast_slider(self) -> QSlider:
-        """The **Contrast** slider: the white point of the image, in the movie's units."""
+        """The **Contrast** slider: its position sets the white point of the image.
+
+        Positions run from 1 to 1000;
+        [`white_point`][tether.gui.movie_panel.NapariMoviePanel.white_point] is the value a
+        position stands for, in the movie's units.
+        """
         return self._contrast
+
+    def white_point(self, position: int | None = None) -> float:
+        """Return the white point that **Contrast** at ``position`` (default: now) stands for.
+
+        Position 500 is the brightest value of the movie's first frame; 1000 is twice that
+        frame's range above its darkest value. A flat frame gets a range of one.
+        """
+        lo, hi = self._contrast_span
+        at = self._contrast.value() if position is None else int(position)
+        return lo + max(1.0, at * _CONTRAST_REACH * (hi - lo) / _CONTRAST_STEPS)
 
     @property
     def fit_button(self) -> QAbstractButton:
@@ -655,6 +673,9 @@ class NapariMoviePanel:
         window.menuBar().hide()
         qt_viewer = self._qt_viewer
         qt_viewer.dockConsole.hide()
+        # The layer list's row of buttons holds napari's console button; the console stays out
+        # of reach at both levels.
+        qt_viewer.viewerButtons.consoleButton.hide()
         # napari's own toggle of a dock, the View menu entry, stays out of reach.
         for dock in (qt_viewer.dockConsole, qt_viewer.dockLayerList, qt_viewer.dockLayerControls):
             dock.toggleViewAction().setVisible(False)
@@ -699,6 +720,7 @@ class NapariMoviePanel:
         central.addLayout(column)
         self._toolbar = bar
         self._contrast = contrast
+        self._contrast_span = (0.0, 1.0)  # the first frame's darkest and brightest values
         self._fit_button = fit
         self._layers_button = layers
 
@@ -743,6 +765,7 @@ class NapariMoviePanel:
         qt_viewer = self._qt_viewer
         for dock in (qt_viewer.dockLayerList, qt_viewer.dockLayerControls):
             dock.setVisible(shown)
+        qt_viewer.dockConsole.setVisible(False)
         self.qt_window.statusBar().setVisible(shown)
 
     def _lock_layers(self) -> None:
@@ -772,21 +795,21 @@ class NapariMoviePanel:
 
     def _sync_contrast(self, contrast: list[int]) -> None:
         """Range the **Contrast** slider for a movie whose first frame spans ``contrast``."""
-        lo, hi = int(contrast[0]), int(contrast[1])
+        self._contrast_span = (float(contrast[0]), float(contrast[1]))
         slider = self._contrast
         slider.blockSignals(True)
-        slider.setRange(lo + 1, lo + _CONTRAST_REACH * (hi - lo))
-        slider.setSingleStep(max(1, (hi - lo) // 100))
-        slider.setPageStep(max(1, (hi - lo) // 10))
-        slider.setValue(hi)
+        # Positions, not intensities: a uint32 movie's values overflow a Qt slider's int bounds.
+        slider.setRange(1, _CONTRAST_STEPS)
+        slider.setSingleStep(_CONTRAST_STEPS // (100 * _CONTRAST_REACH))
+        slider.setPageStep(_CONTRAST_STEPS // (10 * _CONTRAST_REACH))
+        slider.setValue(_CONTRAST_STEPS // _CONTRAST_REACH)
         slider.blockSignals(False)
         slider.setEnabled(True)
 
     def _on_contrast(self, value: int) -> None:
         layer = self._movie_layer
         if layer is not None:
-            lo = float(layer.contrast_limits[0])
-            layer.contrast_limits = [lo, max(float(value), lo + 1.0)]
+            layer.contrast_limits = [self._contrast_span[0], self.white_point(value)]
 
     # --- internals -----------------------------------------------------------
 

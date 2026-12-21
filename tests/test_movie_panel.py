@@ -699,11 +699,15 @@ def test_at_expert_a_button_of_the_panel_shows_napari_layer_controls(qtbot) -> N
         assert not any(dock.isHidden() for dock in docks)
         assert not panel.qt_window.statusBar().isHidden()
         assert panel.donor_layer.editable
-        # The menu bar and the console stay hidden at Expert.
+        # The menu bar and the console stay hidden at Expert, the layer list's console button too.
         assert panel.qt_window.menuBar().isHidden()
         assert qt_viewer.dockConsole.isHidden()
+        assert not qt_viewer.viewerButtons.consoleButton.isVisibleTo(qt_viewer.dockLayerList)
+        # A console opened some other way goes with the next change of level.
+        qt_viewer.dockConsole.show()
 
         panel.set_expert(False)
+        assert qt_viewer.dockConsole.isHidden()
         assert not button.isChecked()
         assert not button.isVisibleTo(panel.toolbar)
         assert all(dock.isHidden() for dock in docks)
@@ -724,19 +728,33 @@ def test_the_contrast_slider_sets_the_white_point_and_follows_a_movie_switch(
         panel.add_movie(m1, name="B")
         lo, hi = (int(v) for v in panel.movie_layer.contrast_limits)
         slider = panel.contrast_slider
-        assert slider.value() == hi
-        assert (slider.minimum(), slider.maximum()) == (lo + 1, lo + 2 * (hi - lo))
+        # Positions 1 to 1000: the middle is the first frame's brightest value, the top twice
+        # its range above the darkest.
+        assert (slider.minimum(), slider.maximum()) == (1, 1000)
+        assert panel.white_point() == hi
+        assert panel.white_point(1000) == lo + 2 * (hi - lo)
 
-        slider.setValue(lo + (hi - lo) // 2)
-        assert list(panel.movie_layer.contrast_limits) == [lo, lo + (hi - lo) // 2]
+        slider.setValue(250)
+        assert list(panel.movie_layer.contrast_limits) == [lo, lo + (hi - lo) / 2]
 
         panel.set_active_movie(1)
         frame0 = np.asarray(m1.frame(0)).astype(np.int64)
-        assert slider.value() == int(frame0.max())
+        assert panel.white_point() == int(frame0.max())
         assert list(panel.movie_layer.contrast_limits) == [int(frame0.min()), int(frame0.max())]
 
         panel.clear_movies()
         assert not slider.isEnabled()
+
+    # A uint32 movie whose values pass a Qt slider's 32-bit int bounds still shows (#1949).
+    tifffile = pytest.importorskip("tifffile")
+    bright = np.zeros((2, 48, 32), dtype="<u4")
+    bright[:, 0, 0] = 1_500_000_000
+    tifffile.imwrite(tmp_path / "bright.tif", bright, photometric="minisblack")
+    with open_movie(tmp_path / "bright.tif") as reader, NapariMoviePanel() as panel:
+        panel.add_movie(reader)
+        assert panel.white_point(1000) == 3_000_000_000
+        panel.contrast_slider.setValue(1000)
+        assert list(panel.movie_layer.contrast_limits) == [0, 3_000_000_000]
 
 
 @pytest.mark.gui
