@@ -2313,23 +2313,43 @@ def test_the_registration_reads_in_plain_words(source, rms, gate, over, expected
     assert ex.registration_text(summary) == expected
 
 
-def test_the_plan_line_names_the_movie_the_layout_and_the_map() -> None:
-    texts = {"channel_layout": "side-by-side", "channel_layout_donor": "right"}
-    assert ex.plan_text("/data/m1.tif", "native", None, texts) == (
+def test_the_plan_line_names_the_layout_the_run_applies() -> None:
+    options = ExtractOptions()
+    assert ex.plan_text("/data/m1.tif", "native", None, options) == (
+        "A new project from m1.tif: side-by-side layout, donor left; a native fit"
+    )
+    assert ex.plan_text("m1.tif", "native", None, ExtractOptions(donor_side="right")) == (
         "A new project from m1.tif: side-by-side layout, donor right; a native fit"
     )
-    texts = {"channel_layout": "", "donor_side": "left"}
-    assert ex.plan_text("m1.tif", "map-file", "/maps/beads.npz", texts) == (
-        "A new project from m1.tif: side-by-side layout, donor left; channel map beads.npz"
+
+
+def test_the_plan_line_takes_a_half_layouts_default_donor() -> None:
+    from tether.imaging.layout import ChannelLayout
+
+    # Codex review of PR 2093: top-bottom with no donor half is donor top, not left.
+    options = ExtractOptions(channel_layout=ChannelLayout(kind="top-bottom"))
+    assert ex.plan_text("m1.tif", "native", None, options) == (
+        "A new project from m1.tif: top-bottom layout, donor top; a native fit"
     )
-    texts = {
-        "channel_layout": "rectangles",
-        "channel_layout_donor_rect": "0,0,256,512",
-        "channel_layout_acceptor_rect": "256,0,256,512",
-    }
-    assert ex.plan_text("m1.tif", "tmap", "a.tmap", texts) == (
-        "A new project from m1.tif: rectangles layout, donor 0,0,256,512, acceptor "
-        "256,0,256,512; .tmap a.tmap"
+    rects = ChannelLayout(
+        kind="rectangles", donor_rect=(1, 1, 64, 32), acceptor_rect=(1, 33, 64, 64)
+    )
+    assert ex.plan_text("m1.tif", "native", None, ExtractOptions(channel_layout=rects)) == (
+        "A new project from m1.tif: rectangles layout, donor 1,1,64,32, acceptor 1,33,64,64; "
+        "a native fit"
+    )
+
+
+def test_a_map_or_tmap_plan_names_the_maps_own_layout() -> None:
+    from tether.imaging.layout import ChannelLayout
+
+    # A map file and a .tmap split by their own geometry: no form layout is named.
+    options = ExtractOptions(channel_layout=ChannelLayout(kind="top-bottom", donor="bottom"))
+    assert ex.plan_text("m1.tif", "map-file", "/maps/beads.npz", options) == (
+        "A new project from m1.tif: the layout of the channel map beads.npz"
+    )
+    assert ex.plan_text("m1.tif", "tmap", "a.tmap", options) == (
+        "A new project from m1.tif: the layout of the .tmap a.tmap"
     )
 
 
@@ -2354,11 +2374,26 @@ def test_the_save_dialog_says_what_it_will_make(qtbot, tmp_path, monkeypatch) ->
         assert titles == []
         assert section.error_label.text() == "Not started: choose a movie first"
         section.set_movie(tmp_path / "movie.tif")
+        # The line under the chooser is read on a worker: let it end before the page closes.
+        qtbot.waitUntil(lambda: not section.summary_busy, timeout=10_000)
         section._extract_dialog()
         (title,) = titles
-        assert title.startswith("A new project from movie.tif: ")
-        assert title.endswith("; a native fit")
+        assert (
+            title == "A new project from movie.tif: side-by-side layout, donor left; a native fit"
+        )
         assert title in messages
+        # Codex review of PR 2093: a donor half left in the form after its layout is
+        # cleared is not what the run applies, and the line does not name it.
+        section.set_field("channel_layout", "top-bottom")
+        section._extract_dialog()
+        assert titles[-1].endswith(": top-bottom layout, donor top; a native fit")
+        section.set_field("channel_layout", "side-by-side")
+        section.set_field("channel_layout_donor", "right")
+        section._extract_dialog()
+        assert titles[-1].endswith(": side-by-side layout, donor right; a native fit")
+        section.set_field("channel_layout", "")
+        section._extract_dialog()
+        assert titles[-1].endswith(": side-by-side layout, donor left; a native fit")
     finally:
         section.close()
 

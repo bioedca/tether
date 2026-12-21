@@ -614,29 +614,35 @@ def tag_lines(tags: tuple[str, ...]) -> list[str]:
     return [f"{tag}: {TAG_TEXTS.get(tag, _OTHER_TAG)}" for tag in tags]
 
 
-def plan_text(movie: str, source: str, source_path: str | None, texts: Mapping[str, str]) -> str:
+def plan_text(movie: str, source: str, source_path: str | None, options: ExtractOptions) -> str:
     """Return the one line that says what **Extract…** will make (#1950).
 
     ``movie`` and ``source_path`` are paths, ``source`` is one of [`REGISTRATION_SOURCES`][]
-    and ``texts`` are the form's texts, as
-    [`form_texts`][tether.gui.extraction.ExtractionSection.form_texts] gives them. The line
-    names the movie, the channel layout and the channel map.
+    and ``options`` are the options the run is given. The line names the movie, the channel
+    layout the run applies and the channel map. A native fit splits by
+    ``options.channel_layout``, or side by side with the donor on ``options.donor_side``
+    when that is ``None``; a map file or a ``.tmap`` splits by its own stored geometry and
+    ignores both, so the line says so rather than name a layout the run does not use.
     """
-    kind = texts.get("channel_layout") or "side-by-side"
-    if kind == "rectangles":
-        layout = (
-            f"rectangles layout, donor {texts.get('channel_layout_donor_rect', '')}, "
-            f"acceptor {texts.get('channel_layout_acceptor_rect', '')}"
-        )
-    else:
-        donor = texts.get("channel_layout_donor") or texts.get("donor_side") or "left"
-        layout = f"{kind} layout, donor {donor}"
     if source == "native":
-        registration = "a native fit"
-    else:
-        name = Path(source_path).name if source_path else "not chosen"
-        registration = f"{'channel map' if source == 'map-file' else '.tmap'} {name}"
-    return f"A new project from {Path(movie).name}: {layout}; {registration}"
+        layout = _layout_words(options)
+        return f"A new project from {Path(movie).name}: {layout}; a native fit"
+    name = Path(source_path).name if source_path else "not chosen"
+    kind = "channel map" if source == "map-file" else ".tmap"
+    return f"A new project from {Path(movie).name}: the layout of the {kind} {name}"
+
+
+def _layout_words(options: ExtractOptions) -> str:
+    """Return the channel layout of a native-fit run with ``options`` in words (#1950)."""
+    layout = options.channel_layout
+    if layout is None:
+        return f"side-by-side layout, donor {options.donor_side}"
+    if layout.kind == "rectangles":
+        donor = ",".join(str(v) for v in layout.donor_rect or ())
+        acceptor = ",".join(str(v) for v in layout.acceptor_rect or ())
+        return f"rectangles layout, donor {donor}, acceptor {acceptor}"
+    # A half layout fills in its default donor (top, left) when none is given.
+    return f"{layout.kind} layout, donor {layout.donor}"
 
 
 def over_gate_text(preview: ExtractionPreview) -> str | None:
@@ -1989,7 +1995,8 @@ class ExtractionSection:
         inputs = self._read_inputs()
         if inputs is None:
             return None
-        return plan_text(inputs.movie, inputs.source, inputs.source_path, self.form_texts())
+        options = inputs.profile.extract_options()
+        return plan_text(inputs.movie, inputs.source, inputs.source_path, options)
 
     # --- lifecycle ----------------------------------------------------------------
 
