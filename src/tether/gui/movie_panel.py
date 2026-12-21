@@ -702,7 +702,9 @@ class NapariMoviePanel:
         self._fit_button = fit
         self._layers_button = layers
 
-        outer = self
+        # A weak reference: the filter lives with napari's window, and a strong one would keep
+        # this panel, its viewer and its GL canvas alive after close().
+        panel_ref = weakref.ref(self)
 
         class _CanvasKeys(QObject):
             """Refuse napari's canvas keys at the Simple level, and pass them on."""
@@ -710,7 +712,8 @@ class NapariMoviePanel:
             def eventFilter(self, watched: object, event: QEvent) -> bool:  # noqa: N802
                 if event.type() not in (QEvent.Type.KeyPress, QEvent.Type.KeyRelease):
                     return False
-                if outer._expert or outer._allowed_key(event):
+                panel = panel_ref()
+                if panel is None or panel._expert or panel._allowed_key(event):
                     return False
                 # Ignored and filtered: napari never sees it, and Qt passes it to the parent
                 # widget, so the dock and the Tether window still get it.
@@ -1015,6 +1018,7 @@ class NapariMoviePanel:
         self._viewer.dims.events.current_step.disconnect(self._on_dims_step)
         for target in self._key_targets:
             target.removeEventFilter(self._key_filter)
+        self._key_filter.deleteLater()
         if self._switcher is not None:
             self._switcher.deleteLater()
             self._switcher = None

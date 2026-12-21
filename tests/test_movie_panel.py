@@ -19,8 +19,10 @@ Two layers:
 
 from __future__ import annotations
 
+import gc
 import importlib.util
 import sys
+import weakref
 from pathlib import Path
 
 import numpy as np
@@ -601,6 +603,16 @@ def test_simple_level_hides_napari_menus_layer_controls_console_and_hints(qtbot)
         assert not panel.layer_controls_button.isVisibleTo(panel.toolbar)
         # Nothing can be dropped on the viewer to add a layer.
         assert not qt_viewer.acceptDrops()
+
+    # Closed, the panel is freed: the key filter left on napari's window holds it weakly, so
+    # no napari viewer and GL canvas outlive close().
+    from qtpy.QtCore import QCoreApplication, QEvent
+
+    closed = weakref.ref(panel)
+    del panel, window, qt_viewer
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    gc.collect()
+    assert closed() is None
 
 
 @pytest.mark.gui
