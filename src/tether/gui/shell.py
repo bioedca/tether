@@ -754,6 +754,12 @@ class CheatSheetOverlay:
             self._table.setItem(row, 1, QtWidgets.QTableWidgetItem(description))
         self._table.resizeColumnsToContents()
 
+    def set_note(self, note: str) -> None:
+        """Replace the note line under the rows, such as the advance preference (#1923)."""
+        self._note = note
+        if self._note_label is not None:
+            self._note_label.setText(note)
+
     def show(self) -> None:
         self.refresh()
         self._dialog.show()
@@ -851,7 +857,10 @@ class TetherShell:
     and moves on; ``advance_after_curation=False`` keeps the selection in place
     instead. ``keymap_file`` is where the curation keymap is loaded from at start and
     saved to by the shortcut editor (#635); ``None`` starts with the defaults and saves
-    nothing. Use as a context manager or call [`close`][].
+    nothing. ``first_use_hints=True`` shows the first-use hint of each section once on this
+    computer (#1938, [`tether.gui.help_links`][]); it needs a ``preferences_file``, where the
+    shown hints are kept, and ``tether-gui`` turns it on. Use as a context manager or call
+    [`close`][].
     """
 
     def __init__(
@@ -862,9 +871,10 @@ class TetherShell:
         handoff: HandoffSeam | None = None,
         overlap: OverlapSeam | None = None,
         conditions: Project | None = None,
-        advance_after_curation: bool = True,
+        advance_after_curation: bool | None = None,
         preferences_file: Path | None = None,
         keymap_file: Path | None = None,
+        first_use_hints: bool = False,
     ) -> None:
         from pyqtgraph.Qt import QtCore, QtGui, QtWidgets
 
@@ -926,8 +936,12 @@ class TetherShell:
         self._similar_away = False
         self._current_index = -1
         # "Advance after accept or reject" (#631): a stored accept or reject selects
-        # the next listed molecule. On by default; the settings store (#330) will
-        # carry the preference, until then the caller passes it here.
+        # the next listed molecule. On by default; a value passed here wins, else the
+        # preferences file carries it (#1923, Edit -> Preferences...).
+        if advance_after_curation is None:
+            advance_after_curation = preferences_file is None or preferences.advance_after_curation(
+                preferences_file
+            )
         self._advance_after_curation = bool(advance_after_curation)
         # The writable project behind Space/Backspace/Delete. It is set only by a
         # successful load_project call: synthetic/demo traces and a bare shell must
@@ -1080,6 +1094,16 @@ class TetherShell:
         self._curator_name: str | None = (
             None if preferences_file is None else preferences.curator_name(preferences_file)
         )
+        # How much detail the window shows, Simple or Expert (#1923): one object with the
+        # level and its changed signal, which each page that follows it reads (``detail``).
+        self._detail = preferences.DetailLevel(
+            preferences.DEFAULT_DETAIL_LEVEL
+            if preferences_file is None
+            else preferences.detail_level(preferences_file)
+        )
+        # The Curate movie viewer follows the level too (#1949).
+        self._detail.changed.connect(self._level_movie_panel)
+        self._preferences_dialog: Any | None = None
 
         self._window = QtWidgets.QMainWindow()
         self._window.setWindowTitle(_APP_NAME)
@@ -1415,6 +1439,11 @@ class TetherShell:
         self._section: str = _DEFAULT_SECTION
         # The menus of each section (#342), filled when the menu bar is built below.
         self._section_menus: dict[str, list[Any]] = {s.id: [] for s in self._shown_sections}
+        # The help (#1938): the ? of each section on the section bar, filled with the View
+        # menu; the first-use hint that shows, if any; and whether hints show at all.
+        self._section_help: dict[str, Any] = {}
+        self._hint_card: Any | None = None
+        self._first_use_hints = bool(first_use_hints)
         dock_widgets: dict[tuple[str, str], Any] = {}
         for spec in self._shown_sections:
             page = spec.central(self)
@@ -1453,6 +1482,17 @@ class TetherShell:
             getattr(QtCore.Qt.DockWidgetArea, DockArea.BOTTOM.qt_name), self._messages_dock
         )
         self._messages_dock.hide()
+        self._give_dock_help(self._messages_dock)
+        # Each dialog of the window gets its ? and F1 when it first shows (#1938); the first
+        # show of the window shows the hint of its section.
+        from tether.gui.help_links import HelpWatcher
+
+        self._help_watcher = HelpWatcher(
+            self._window,
+            self.open_help,
+            shown=lambda: self._show_hint(self._section),
+            resized=self._place_hint,
+        )
         # The default layout, kept before a stored one is restored, for View -> Reset
         # layout (#628). A window never shown reports Qt's placeholder size and takes its
         # real one from its size hint on the first show; adjustSize applies that sizing now,
@@ -1589,6 +1629,14 @@ class TetherShell:
         self._act_redo.setShortcuts([QtGui.QKeySequence(key) for key in _redo_keys()])
         self._act_redo.triggered.connect(self.redo)
         self._sync_undo_actions()
+        # Edit -> Preferences... (#1923): every setting in one window. On macOS Qt moves it
+        # to the application menu by its role; the menu entries of each setting stay.
+        self._edit_menu.addSeparator()
+        self._act_preferences = self._edit_menu.addAction("&Preferences…")
+        self._act_preferences.setObjectName("preferences")
+        self._act_preferences.setMenuRole(QtGui.QAction.MenuRole.PreferencesRole)
+        _set_standard_shortcuts(self._act_preferences, std.Preferences, "Ctrl+,")
+        self._act_preferences.triggered.connect(self.show_preferences)
 
         # The shipped cheat-sheet: it lists the keys that act in the current section (#342).
         self._cheatsheet = CheatSheetOverlay(
@@ -1618,8 +1666,8 @@ class TetherShell:
                 self._section_menus[spec.id].append(section_menu)
         self._sync_section_menus()
 
-        # View menu: View -> Theme -> System / Light / Dark (#675). The choice lasts
-        # for the session until the settings store (#330) can keep it.
+        # View menu: View -> Theme -> System / Light / Dark (#675). The choice is kept in
+        # the preferences file (#1923) and create_shell applies it at the next start.
         self._view_menu = self._window.menuBar().addMenu("&View")
         self._theme_menu = self._view_menu.addMenu("&Theme")
         self._theme_group = QtGui.QActionGroup(self._window)
@@ -1629,7 +1677,7 @@ class TetherShell:
             action.setCheckable(True)
             action.setData(value)
             self._theme_group.addAction(action)
-            action.triggered.connect(lambda _checked=False, v=value: theme.set_mode(v))
+            action.triggered.connect(lambda _checked=False, v=value: self.set_theme_mode(v))
             self._theme_actions[value] = action
         self._theme_menu.aboutToShow.connect(self._sync_theme_menu)
         self._sync_theme_menu()
@@ -1661,6 +1709,15 @@ class TetherShell:
         self._next_step_label.setWordWrap(False)
         self._section_bar.addWidget(self._next_step_label)
         self._section_bar.addAction(self._act_next_step)
+        # The ? of each section (#1938): it shows while its section shows.
+        from tether.gui import help_links
+
+        for spec in self._shown_sections:
+            topic = help_links.SECTION_TOPICS.get(spec.id)
+            if topic is not None:
+                button = help_links.help_button(topic, self.open_help)
+                self._section_help[spec.id] = self._section_bar.addWidget(button)
+        self._sync_section_help()
         self._sync_guided()
         self._view_menu.addAction(self._messages_dock.toggleViewAction())
         # View -> Reset layout (#628): the default window size and dock positions, and
@@ -1692,8 +1749,11 @@ class TetherShell:
         # cheat-sheet (the same action as Curation's), the log folder once a log
         # exists, and the About box with the build a bug report needs.
         self._help_menu = self._window.menuBar().addMenu("&Help")
+        # F1 opens the guide of what has the focus (#1938); Documentation opens the start.
+        self._act_page_help = self._help_menu.addAction("Help for this &page")
+        _set_standard_shortcuts(self._act_page_help, std.HelpContents, "F1")
+        self._act_page_help.triggered.connect(self.open_page_help)
         self._act_documentation = self._help_menu.addAction("&Documentation")
-        _set_standard_shortcuts(self._act_documentation, std.HelpContents, "F1")
         self._act_documentation.triggered.connect(self.open_documentation)
         self._help_menu.addAction(self._act_shortcuts)
         self._act_log_folder = self._help_menu.addAction("Open &log folder")
@@ -2041,6 +2101,8 @@ class TetherShell:
             self._fit_section_docks(section_id)
         elif self._fitted_sections is not None:
             self._set_side_widths(section_id, self._fitted_sections[section_id])
+        self._sync_section_help()
+        self._show_hint(section_id)
 
     def _attach_section_dock(
         self, section_id: str, title: str, widget: Any, area: DockArea
@@ -2055,6 +2117,7 @@ class TetherShell:
         dock_widget = QtWidgets.QDockWidget(title, self._window)
         dock_widget.setObjectName(f"{section_id}-{title.lower().replace(' ', '-')}")
         dock_widget.setWidget(widget)
+        self._give_dock_help(dock_widget)
         default_area = getattr(QtCore.Qt.DockWidgetArea, area.qt_name)
         self._dock_default_area[dock_widget] = default_area
         # A dock built after the stored layout was restored takes its stored place (#628);
@@ -2522,6 +2585,8 @@ class TetherShell:
             window=self._window,
             jobs=self._jobs,
             section=PREPARE_SECTION,
+            # The options form shows the Simple or the Expert level and follows it (#1946).
+            detail=self._detail,
         )
         return self._extraction.widget
 
@@ -2822,6 +2887,19 @@ class TetherShell:
         """The checkable **View → Trace colors** actions, by palette (``safe``/``classic``)."""
         return dict(self._trace_colors_actions)
 
+    def set_theme_mode(self, mode: str) -> bool:
+        """Show the window in the theme ``mode`` now and keep it for later starts (#1923).
+
+        ``mode`` is ``system``, ``light`` or ``dark``, as **View → Theme** offers. The window
+        changes at once; if the preferences file cannot be written, the choice still holds for
+        this session and the messages say it was not kept. Return whether it was stored.
+        """
+        from tether.gui import theme
+
+        theme.set_mode(mode)
+        self._sync_theme_menu()
+        return self._remember(lambda: preferences.set_theme_mode(mode, self._preferences_file))
+
     def set_trace_colors(self, name: str) -> None:
         """Draw the traces in the palette ``name`` now and keep the choice for later starts.
 
@@ -2961,8 +3039,9 @@ class TetherShell:
     def status_message(self) -> str:
         """The latest status message (#627).
 
-        The status bar shows it, unless the bar holds an earlier warning or error until the
-        user dismisses it; [`messages`][tether.gui.shell.TetherShell.messages] has both.
+        The status bar shows it, elided when it is too long for the bar (#1925); an earlier
+        warning or error stays held until the user dismisses it, and
+        [`messages`][tether.gui.shell.TetherShell.messages] has both.
         """
         latest = self._messages.latest
         return "" if latest is None else latest.text
@@ -5060,12 +5139,14 @@ class TetherShell:
         napari's own menu bar is hidden: inside the Tether window its actions would carry
         shortcuts (``Ctrl+W``, ``Ctrl+Q``) that collide with the File menu's, and a hidden
         menu bar's actions do not fire. The panel hides napari's layer list, layer controls,
-        console and hints itself, and shows its own contrast and fit-to-view bar (#1949).
+        console and hints itself, and shows its own contrast and fit-to-view bar (#1949). It
+        is at the window's detail level, and follows a change of it.
         """
         if not self._movie_rows:
             panel.close()
             return
         self._movie_panel = panel
+        self._level_movie_panel(self._detail.level)
         window = panel.qt_window
         window.menuBar().hide()
         self._movie_dock_widget = self._attach_section_dock(
@@ -5079,6 +5160,12 @@ class TetherShell:
         self._movie_switcher.blockSignals(True)
         self._movie_switcher.setCurrentIndex(first_row)
         self._movie_switcher.blockSignals(False)
+
+    def _level_movie_panel(self, level: str) -> None:
+        """Put the Curate movie viewer, if one is shown, at detail ``level`` (#1949)."""
+        set_expert = getattr(self._movie_panel, "set_expert", None)
+        if set_expert is not None:
+            set_expert(level == "expert")
 
     def _disable_movie_row(self, row: int) -> None:
         """Make switcher row ``row`` unselectable (its movie cannot be shown)."""
@@ -5727,6 +5814,53 @@ class TetherShell:
     def _labeler_kwargs(self) -> dict[str, str]:
         """``labeler=`` for a project write when a curator name is set; else the project's own."""
         return {} if self._curator_name is None else {"labeler": self._curator_name}
+
+    @property
+    def stored_curator_name(self) -> str | None:
+        """The curator name set for new labels, or ``None`` when the login name is used."""
+        return self._curator_name
+
+    # --- the detail level and the Preferences window (#1923) ---------------------------
+
+    @property
+    def detail(self) -> Any:
+        """The detail level, Simple or Expert, that a page follows (#1923).
+
+        A [`DetailLevel`][tether.gui.preferences.DetailLevel]: read ``detail.level``
+        (``"simple"`` or ``"expert"``) or ``detail.expert`` when the page is built, and connect
+        ``detail.changed`` to follow a change with no restart. Change it with
+        [`set_detail_level`][]; the object itself stores nothing.
+        """
+        return self._detail
+
+    @property
+    def detail_level(self) -> str:
+        """The current detail level: ``"simple"`` (the default) or ``"expert"``."""
+        return str(self._detail.level)
+
+    def set_detail_level(self, level: str) -> bool:
+        """Make ``level`` (``"simple"`` or ``"expert"``) current and keep it for later starts.
+
+        ``detail.changed`` is emitted once when the level changes. If the preferences file
+        cannot be written, the level still holds for this session. Return whether it was
+        stored. Raises `ValueError` for a value that is not a detail level.
+        """
+        self._detail.set_level(level)
+        return self._remember(lambda: preferences.set_detail_level(level, self._preferences_file))
+
+    @property
+    def preferences_action(self) -> Any:
+        """The **Edit → Preferences…** action (the application menu on macOS)."""
+        return self._act_preferences
+
+    def show_preferences(self) -> Any:
+        """Open the Preferences window, showing the values in effect now; return it."""
+        if self._preferences_dialog is None:
+            self._preferences_dialog = preferences.PreferencesDialog(self)
+        self._preferences_dialog.open()
+        self._preferences_dialog.raise_()
+        self._preferences_dialog.activateWindow()
+        return self._preferences_dialog
 
     @property
     def curator_label(self) -> QtWidgets.QLabel:
@@ -7438,6 +7572,120 @@ class TetherShell:
         opened = about.open_external(url)
         self._status(f"Opened {url}" if opened else f"Could not open {url}")
         return opened
+
+    # --- help of each page, dock and dialog, and the first-use hints (#1938) --------------
+
+    def open_help(self, topic: Any) -> bool:
+        """Open the guide of ``topic`` (a [`HelpTopic`][tether.gui.help_links.HelpTopic]).
+
+        This is the one place that opens a help address, and only a help control or F1 calls
+        it, so the window makes no request for help before the user asks for it.
+        """
+        from tether.gui import about
+
+        url = topic.url()
+        opened = about.open_external(url)
+        self._status(f"Opened {url}" if opened else f"Could not open {url}")
+        return opened
+
+    def page_help_topic(self) -> Any | None:
+        """The topic F1 opens: the dock that has the keyboard focus, else the section shown."""
+        from pyqtgraph.Qt import QtWidgets
+
+        from tether.gui import help_links
+
+        widget = QtWidgets.QApplication.focusWidget() or self._window.focusWidget()
+        while widget is not None:
+            if isinstance(widget, QtWidgets.QDockWidget):
+                topic = help_links.DOCK_TOPICS.get(widget.objectName())
+                if topic is not None:
+                    return topic
+            widget = widget.parentWidget()
+        return help_links.SECTION_TOPICS.get(self._section)
+
+    def open_page_help(self) -> bool:
+        """**Help → Help for this page** (F1): open the guide of [`page_help_topic`][]."""
+        topic = self.page_help_topic()
+        return self.open_documentation() if topic is None else self.open_help(topic)
+
+    def section_help_button(self, section_id: str) -> Any | None:
+        """The ? of ``section_id`` on the section bar, or ``None`` when it has no guide."""
+        action = self._section_help.get(section_id)
+        return None if action is None else self._section_bar.widgetForAction(action)
+
+    def _sync_section_help(self) -> None:
+        for section_id, action in self._section_help.items():
+            action.setVisible(section_id == self._section)
+
+    def _give_dock_help(self, dock_widget: Any) -> None:
+        """Give a dock its title bar with a ? when the help table names it (#1938)."""
+        from tether.gui import help_links
+
+        topic = help_links.DOCK_TOPICS.get(dock_widget.objectName())
+        if topic is not None:
+            help_links.dock_title_bar(dock_widget, topic, self.open_help)
+
+    @property
+    def hint_card(self) -> Any | None:
+        """The first-use hint that shows now, or ``None``."""
+        card = self._hint_card
+        return card if card is not None and not card.isHidden() else None
+
+    def _show_hint(self, section_id: str) -> None:
+        """Show the first-use hint of ``section_id`` if it has never shown here (#1938).
+
+        A hint shows only while the window shows, only when the shell was built with
+        ``first_use_hints`` and a preferences file, and once on this computer: it is kept as
+        shown when it shows. Another section's hint goes away first.
+        """
+        from tether.gui import help_links
+
+        if self._hint_card is not None:
+            self._hint_card.hide()
+            self._hint_card.deleteLater()
+            self._hint_card = None
+        if (
+            not self._first_use_hints
+            or self._preferences_file is None
+            or not self._window.isVisible()
+        ):
+            return
+        hint = help_links.SECTION_HINTS.get(section_id)
+        if hint is None or section_id in preferences.hints_shown(self._preferences_file):
+            return
+        if not self._remember(
+            lambda: preferences.record_hint_shown(section_id, self._preferences_file)
+        ):
+            return
+        title = self._sections.get(section_id).title
+        self._hint_card = help_links.hint_card(
+            self._window, title, hint, lambda: self._status(f"The {title} hint is hidden")
+        )
+        self._place_hint()
+        self._hint_card.show()
+
+    def _place_hint(self) -> None:
+        if self._hint_card is not None:
+            from tether.gui.help_links import place_hint_card
+
+            place_hint_card(self._hint_card, self._window)
+
+    @property
+    def first_use_hints(self) -> bool:
+        """Whether this shell shows first-use hints: built with them and keeping preferences."""
+        return self._first_use_hints and self._preferences_file is not None
+
+    def show_hints_again(self) -> bool:
+        """Forget which first-use hints have shown, so each shows again (#1938).
+
+        The hint of the section that shows now shows at once. ``False`` when the shell keeps
+        no preferences or the write fails.
+        """
+        if not self._remember(lambda: preferences.reset_hints(self._preferences_file)):
+            return False
+        self._status("The first-use hints will show again")
+        self._show_hint(self._section)
+        return True
 
     def open_log_folder(self) -> bool:
         """Open the log folder in the file manager, when it exists."""
@@ -9338,9 +9586,22 @@ class TetherShell:
     def advance_after_curation(self) -> bool:
         """Whether a stored accept or reject selects the next listed molecule.
 
-        Set once by the ``advance_after_curation`` constructor argument, on by default.
+        The ``advance_after_curation`` constructor argument, else the preferences file, on by
+        default; [`set_advance_after_curation`][] changes it.
         """
         return self._advance_after_curation
+
+    def set_advance_after_curation(self, on: bool) -> bool:
+        """Turn on or off the move to the next molecule after a stored accept or reject.
+
+        It takes effect at once, the cheat-sheet says so, and it is kept for later starts.
+        Return whether it was stored.
+        """
+        self._advance_after_curation = bool(on)
+        self._cheatsheet.set_note(self._advance_note())
+        return self._remember(
+            lambda: preferences.set_advance_after_curation(on, self._preferences_file)
+        )
 
     def _advance_note(self) -> str:
         """The cheat-sheet line that states the advance-after-curation preference."""
@@ -9814,7 +10075,13 @@ class TetherShell:
         name = classes.get(integer_class)
         if name is None:
             count = f"{len(classes)} " + ("category" if len(classes) == 1 else "categories")
-            self._status(f"{verb} unavailable: its condition has {count}")
+            # The warning is held until it is dismissed, so it offers the way out (#1925),
+            # bound to the condition and the project that gave it: the selection may move.
+            cid, path = stored.condition_id, project.path
+            self._messages.post(
+                f"{verb} unavailable: its condition has {count}",
+                action=("Add categories…", lambda: self._add_categories_for(cid, path)),
+            )
             return
 
         def read() -> tuple[tuple[str, str], ...]:
@@ -10190,17 +10457,30 @@ class TetherShell:
             if names
         )
 
-    def show_category_editor(self) -> CategoryEditor | None:
+    def _add_categories_for(self, condition_id: str, path: Path) -> None:
+        """**Add categories…** of a missing-category warning: open that condition's list.
+
+        Refused, with a status message, when the project that gave the warning is no
+        longer the open one (#1925).
+        """
+        if self._project_path is None or Path(self._project_path) != Path(path):
+            self._status("Add categories unavailable: the project of that warning is closed")
+            return
+        self.show_category_editor(condition_id=condition_id)
+
+    def show_category_editor(self, *, condition_id: str | None = None) -> CategoryEditor | None:
         """Open the editor of the list of the selected molecule's condition (#633).
 
         **Curation → Categories…** and the **Categories…** button of the browser panel.
         Returns the editor after it closes, or ``None`` (with a status message) when no
         project molecule with a condition is selected. A read-only project shows the list,
-        and each change then says why it is unavailable.
+        and each change then says why it is unavailable. ``condition_id`` opens that
+        condition's list instead of the selected molecule's (the **Add categories…** of a
+        held warning, #1925).
         """
         from tether.gui.category_editor import CategoryEditor
 
-        condition_id = self._selected_condition_id()
+        condition_id = condition_id or self._selected_condition_id()
         if condition_id is None:
             self._status("Categories: select a molecule of a condition in an open project first")
             return None
@@ -10952,6 +11232,7 @@ class TetherShell:
         self._reject_active_conditions_dialog()
         self._window.removeEventFilter(self._window_close_filter)
         self._window_close_filter = None
+        self._help_watcher.remove()
         if self._app is not None:
             with suppress(RuntimeError, TypeError):
                 self._app.aboutToQuit.disconnect(self.close)

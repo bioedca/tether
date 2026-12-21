@@ -375,8 +375,9 @@ def create_shell(
     closes when the shell window is shown, or before the error propagates when the start
     fails. ``splash=None`` shows it unless the Qt platform is headless; ``True`` or
     ``False`` decides it explicitly. Before the shell is built, the trace colors stored
-    by **View → Trace colors** ([`tether.gui.app_settings`][]) are applied, so the
-    choice survives a restart (#636).
+    by **View → Trace colors** ([`tether.gui.app_settings`][]) and the theme stored by
+    **View → Theme** ([`tether.gui.preferences`][]) are applied, so each choice survives a
+    restart (#636, #1923).
 
     A file-open event (macOS, [`install_file_open_handler`][]) is caught from the moment the
     ``QApplication`` exists. It opens its project after the shell is built, and after the
@@ -386,13 +387,14 @@ def create_shell(
 
     The shell remembers the session in the per-user preferences file
     ([`preferences_path`][tether.gui.preferences.preferences_path], #628): recent projects,
-    the molecule selected at close, the layout and the curator name. With no project on the
-    command line and no file-open event waiting, the newest recent project opens again in
-    the section of its next step, unless **File → Reopen last project at start** is off
-    ([`reopen_last_project`][tether.gui.shell.TetherShell.reopen_last_project], #1159). Last,
-    the update
-    notice is installed ([`tether.gui.update_notice.install_update_notice`][]); its start
-    is queued for the event loop.
+    the molecule selected at close, the layout, the curator name, whether accept and reject
+    show the next trace, and the detail level (**Edit → Preferences…**, #1923). With no
+    project on the command line and no file-open event waiting, the newest recent project opens
+    again in the section of its next step, unless **File → Reopen last project at start** is
+    off ([`reopen_last_project`][tether.gui.shell.TetherShell.reopen_last_project], #1159).
+    Last, the update notice is installed
+    ([`tether.gui.update_notice.install_update_notice`][]); its start is queued for the event
+    loop.
     """
     args = build_parser().parse_args(argv)
 
@@ -418,15 +420,21 @@ def create_shell(
         from tether.gui import app_settings, theme
         from tether.gui.curation import default_keymap_path
         from tether.gui.messages import Level
-        from tether.gui.preferences import preferences_path
+        from tether.gui.preferences import preferences_path, theme_mode
         from tether.gui.shell import TetherShell
 
         # The stored View -> Trace colors choice (#636, ADR-0123); unset is the default.
         theme.set_trace_palette(app_settings.stored_trace_colors() or theme.DEFAULT_TRACE_PALETTE)
+        # The stored View -> Theme choice (#1923); unset follows the operating system.
+        theme.set_mode(theme_mode(preferences_path()) or "system")
 
         # The application remembers the session on this computer (#628, ADR-0122), and
         # starts with the keyboard shortcuts the user saved (#635).
-        shell = TetherShell(preferences_file=preferences_path(), keymap_file=default_keymap_path())
+        shell = TetherShell(
+            preferences_file=preferences_path(),
+            keymap_file=default_keymap_path(),
+            first_use_hints=True,
+        )
         if args.project is not None:
             shell.load_project(args.project)
         elif not file_open.pending:

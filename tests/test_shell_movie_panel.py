@@ -1075,6 +1075,14 @@ def test_the_curate_movie_dock_shows_no_napari_menu_layer_control_or_hint(
     assert panel.fit_button.isVisibleTo(dock)
     assert not panel.layer_controls_button.isVisibleTo(dock)
 
+    # The viewer follows the window's detail level, with no restart (#1923).
+    shell.set_detail_level("expert")
+    assert panel.expert
+    assert panel.layer_controls_button.isVisibleTo(dock)
+    shell.set_detail_level("simple")
+    assert not panel.expert
+    assert not panel.layer_controls_button.isVisibleTo(dock)
+
 
 @needs_napari
 @needs_gl
@@ -1161,10 +1169,10 @@ def test_the_extraction_viewer_is_simple_and_its_selector_names_the_colours_draw
         assert texts[0] == "Detected spots (green: donor, red: acceptor)"
         assert all("red" in text for text in texts)
 
-        page.set_expert(True)
+        page.set_detail_level("expert")
         assert panel.expert
         assert panel.layer_controls_button.isVisibleTo(panel.toolbar)
-        page.set_expert(False)
+        page.set_detail_level("simple")
         assert not panel.expert
     finally:
         theme.set_trace_palette(theme.DEFAULT_TRACE_PALETTE)

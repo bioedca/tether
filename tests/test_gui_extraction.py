@@ -1453,6 +1453,249 @@ def test_a_second_control_of_a_setting_fails_the_check(page) -> None:
     assert len(writers["window"]) == 2
 
 
+# --- labels, units, groups and the Simple and Expert levels (#1946) ---------------------
+
+#: The numeric options with no unit: plain factors.
+_UNITLESS_NUMBERS = {"prealign_upsample"}
+
+
+def test_every_profile_field_has_a_label_a_unit_and_a_tooltip() -> None:
+    """A field of the extraction profile with no words fails here, so it cannot miss the form."""
+    from tether.services.profile import ExtractionFields
+
+    names = [f.name for f in dataclasses.fields(ExtractionFields)]
+    assert set(ex.OPTION_TEXTS) == set(names)
+    kinds = {spec.name: spec.kind for spec in sp.FORM_FIELDS}
+    for name in names:
+        words = ex.OPTION_TEXTS[name]
+        assert words.label and words.label[0].isupper(), name
+        assert words.tip.endswith("."), name
+        assert words.group in ex.OPTION_GROUPS, name
+        # A number has its unit, unless it is a plain factor; a choice has none.
+        numeric = kinds[name] != "choice" and name not in _UNITLESS_NUMBERS
+        assert bool(words.unit) is numeric, name
+        tooltip = ex.option_tooltip(name)
+        assert tooltip.startswith(words.tip) and f"Code name: {name}." in tooltip
+    labels = [words.label for words in ex.OPTION_TEXTS.values()]
+    assert len(set(labels)) == len(labels)  # no two options share a label
+
+
+def test_the_options_are_in_the_five_groups_of_the_issue() -> None:
+    assert ex.OPTION_GROUPS == (
+        "Channels",
+        "Detection",
+        "Registration",
+        "Colocalization",
+        "Apertures and background",
+    )
+    used = {words.group for words in ex.OPTION_TEXTS.values()}
+    assert used == set(ex.OPTION_GROUPS)
+    assert set(ex.OPTION_TEXTS) >= ex.BASIC_OPTIONS
+
+
+def test_the_label_gives_the_unit_and_at_expert_the_code_name() -> None:
+    assert ex.option_label("rms_gate") == "Registration gate (px)"
+    assert ex.option_label("rms_gate", expert=True) == "Registration gate (px) · rms_gate"
+    assert ex.option_label("colocalization") == "Colocalization rule"
+    assert ex.option_label("window", changed=True) == f"{ex.CHANGED_MARK}Aperture window (px)"
+    assert ex.option_tooltip("window", "21").endswith("Changed from its default, 21.")
+    assert ex.option_tooltip("detection_mode", "").endswith("Changed from its default, none.")
+
+
+_HALVES_ONLY = {"donor_side", "channel_layout_donor_rect", "channel_layout_acceptor_rect"}
+
+
+@pytest.mark.parametrize(
+    ("layout", "unused"),
+    [
+        ("", {"channel_layout_donor", "channel_layout_donor_rect", "channel_layout_acceptor_rect"}),
+        ("side-by-side", _HALVES_ONLY),
+        ("top-bottom", _HALVES_ONLY),
+        ("rectangles", {"donor_side", "channel_layout_donor"}),
+    ],
+)
+def test_each_layout_leaves_out_the_options_it_does_not_use(layout, unused) -> None:
+    found = ex.unused_options(layout)
+    assert set(found) == unused
+    text = ex.unused_text(found)
+    assert all(f"{ex.OPTION_TEXTS[name].label}: " in text for name in unused)
+
+
+def test_an_option_the_layout_does_not_use_reads_as_its_default_and_runs() -> None:
+    """The core refuses a donor_side beside a layout; the form reads it at its default."""
+    texts = sp.default_texts() | {
+        "donor_side": "right",
+        "channel_layout": "top-bottom",
+        "channel_layout_donor": "bottom",
+    }
+    with pytest.raises(RequestError, match="donor_side applies only"):
+        sp.profile_from_texts(texts).extract_options()
+    for name in ex.unused_options(texts["channel_layout"]):
+        texts[name] = sp.default_texts()[name]
+    options = sp.profile_from_texts(texts).extract_options()
+    assert options.channel_layout.kind == "top-bottom"
+    assert options.channel_layout.donor == "bottom"
+
+
+def _shown_rows(section) -> list[str]:
+    """The options whose label and input the page shows, in form order."""
+    page = section.widget
+    return [
+        name
+        for name, widget in section.fields.items()
+        if widget.isVisibleTo(page) and section.option_labels[name].isVisibleTo(page)
+    ]
+
+
+@pytest.mark.gui
+@needs_qt
+def test_simple_shows_the_basic_options_and_one_line_on_the_others(page) -> None:
+    assert page.detail_level == "simple"
+    shown = ["donor_side", "channel_layout", "detection_mode", "detection_threshold"]
+    shown.append("colocalization")
+    assert page.shown_options() == shown
+    assert _shown_rows(page) == shown
+    assert page.others_label.text() == ex.OTHERS_AT_DEFAULTS
+    assert page.others_label.isVisibleTo(page.widget)
+    # A group with none of the basic options is not shown at all.
+    boxes = {box.title(): box for box in page.widget.findChildren(type(page.result_box))}
+    assert not boxes["Registration"].isVisibleTo(page.widget)
+    assert not boxes["Apertures and background"].isVisibleTo(page.widget)
+    assert boxes["Channels"].isVisibleTo(page.widget)
+    # Each row's label is its plain words and unit, with no code name at Simple.
+    assert page.option_labels["detection_threshold"].text() == (
+        "Detection threshold (fraction of the maximum)"
+    )
+    assert page.fields["donor_side"].toolTip() == ex.option_tooltip("donor_side")
+
+
+@pytest.mark.gui
+@needs_qt
+def test_expert_shows_every_option_with_its_code_name(page) -> None:
+    page.set_detail_level("expert")
+    unused = ex.unused_options("")
+    every = [spec.name for spec in sp.FORM_FIELDS if spec.name not in unused]
+    assert page.shown_options() == every
+    assert _shown_rows(page) == every
+    for name in every:
+        assert page.option_labels[name].text().endswith(f" · {name}")
+    assert page.others_label.text() == ""
+    assert not page.others_label.isVisibleTo(page.widget)
+    with pytest.raises(ValueError, match="detail level"):
+        page.set_detail_level("full")
+
+
+@pytest.mark.gui
+@needs_qt
+def test_both_levels_run_the_same_full_profile(page, tmp_path) -> None:
+    page.set_movie(tmp_path / "movie.tif")
+    page.set_field("window", "23")
+    page.set_field("rms_gate", "0.8")
+    page.set_field("colocalization", "donor-anchored")
+    simple = page.review_inputs()
+    # The two hidden options that differ are counted on the line, not dropped.
+    assert page.others_label.text().startswith("2 other options not at their default.")
+    page.set_detail_level("expert")
+    expert = page.review_inputs()
+    assert simple is not None and expert is not None
+    assert simple[1] == expert[1]
+    assert (simple[1].window, simple[1].rms_gate) == (23, 0.8)
+    page.set_detail_level("simple")
+    page.set_field("rms_gate", sp.default_texts()["rms_gate"])
+    assert page.others_label.text().startswith("1 other option not at its default.")
+
+
+@pytest.mark.gui
+@needs_qt
+@pytest.mark.parametrize("level", ["simple", "expert"])
+def test_the_layout_decides_which_donor_options_are_offered(page, tmp_path, level) -> None:
+    page.set_detail_level(level)
+    page.set_movie(tmp_path / "movie.tif")
+    # As the Import dock sends a top/bottom layout: donor_side is not offered.
+    page.set_field("donor_side", "right")
+    page.set_field("channel_layout", "top-bottom")
+    page.set_field("channel_layout_donor", "bottom")
+    shown = _shown_rows(page)
+    assert "donor_side" not in shown and "channel_layout_donor" in shown
+    assert "Donor half: the channel layout names the donor." in page.unused_label.text()
+    assert page.unused_label.isVisibleTo(page.widget)
+    inputs = page.review_inputs()
+    assert inputs is not None, page.error_label.text()
+    assert inputs[1].donor_side == "left" and inputs[1].channel_layout.donor == "bottom"
+    # Side by side: the two rectangles are not offered.
+    page.set_field("channel_layout", "side-by-side")
+    page.set_field("channel_layout_donor", "right")
+    shown = _shown_rows(page)
+    assert not {"donor_side", *ex._RECTS} & set(shown)
+    assert "channel_layout_donor" in shown
+    # Rectangles: neither donor half is.
+    page.set_field("channel_layout", "rectangles")
+    shown = _shown_rows(page)
+    assert {"donor_side", "channel_layout_donor"}.isdisjoint(shown)
+    assert set(ex._RECTS) <= set(shown)
+    # No layout: donor_side names the donor half, and nothing else of the layout is used.
+    page.set_field("channel_layout", "")
+    shown = _shown_rows(page)
+    assert "donor_side" in shown
+    assert {"channel_layout_donor", *ex._RECTS}.isdisjoint(shown)
+
+
+@pytest.mark.gui
+@needs_qt
+def test_reset_restores_the_defaults_and_a_changed_option_is_marked(page) -> None:
+    defaults = sp.default_texts()
+    page.set_detail_level("expert")
+    assert page.changed_options() == []
+    page.set_field("window", "23")
+    page.set_field("detection_mode", "intensity")
+    assert page.changed_options() == ["detection_mode", "window"]
+    label = page.option_labels["window"]
+    assert label.text().startswith(ex.CHANGED_MARK)
+    assert "Changed from its default, 21." in page.fields["window"].toolTip()
+    assert not page.option_labels["rms_gate"].text().startswith(ex.CHANGED_MARK)
+    page.reset_button.click()
+    assert page.form_texts() == defaults
+    assert page.changed_options() == []
+    assert not label.text().startswith(ex.CHANGED_MARK)
+    assert page.messages[-1] == "Extraction options reset to their defaults"
+
+
+@pytest.mark.gui
+@needs_qt
+def test_a_reset_of_numbers_only_tells_the_aperture_view_once(page, monkeypatch) -> None:
+    """A line edit set by the reset emits no editingFinished; the view is told anyway."""
+    told: list[None] = []
+    monkeypatch.setattr(page.apertures, "inputs_changed", lambda: told.append(None))
+    page.set_field("disk_radius", "5")
+    page.set_field("bg_window", "11")
+    page.reset_button.click()
+    assert page.form_texts() == sp.default_texts()
+    assert len(told) == 1
+
+
+@pytest.mark.gui
+@needs_qt
+def test_the_page_follows_the_shells_detail_level(section_shell) -> None:
+    shell = section_shell("prepare", project=False)
+    page = shell.extraction
+    assert page.detail_level == shell.detail_level == "simple"
+    shell.set_detail_level("expert")
+    assert page.detail_level == "expert"
+    assert "rms_gate" in page.shown_options()
+    shell.set_detail_level("simple")
+    assert "rms_gate" not in page.shown_options()
+
+
+def test_the_extraction_guide_lists_each_label_beside_its_code_name() -> None:
+    from pathlib import Path
+
+    guide = Path(__file__).resolve().parents[1] / ex.DONOR_SIDE_GUIDE
+    text = guide.read_text(encoding="utf-8")
+    for name, words in ex.OPTION_TEXTS.items():
+        assert re.search(rf"^- \*\*{re.escape(words.label)}\*\* \(`{name}`\)", text, re.M), name
+    assert ex.OTHERS_AT_DEFAULTS.split(".")[0] in " ".join(text.split())
+
+
 def _in_view(widget, window) -> bool:
     """Whether ``widget`` shows whole inside ``window``, with no scrolling of an ancestor."""
     from pyqtgraph.Qt import QtCore, QtWidgets

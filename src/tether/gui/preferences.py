@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 r"""What the application remembers between launches on this computer (#628, ADR-0122).
 
-The desktop application keeps seven things from one session to the next:
+The desktop application keeps ten things from one session to the next:
 
 * **Recent projects** — the last ten projects opened, newest first, for
   **File → Open recent**.
@@ -18,9 +18,23 @@ The desktop application keeps seven things from one session to the next:
 * **Movie locations** — where a project's movie was found again on this computer
   (**Locate movie…**, #638), by the movie's SHA-256 checksum, so the project file itself is
   never rewritten to point at it.
+* **Theme** — the **View → Theme** mode, ``system``, ``light`` or ``dark`` (#1923). Unset
+  means ``system``.
+* **Advance after accept or reject** — whether a stored accept or reject selects the next
+  listed molecule (#631, #1923). Unset means on.
+* **Detail level** — how much detail the window shows, ``simple`` or ``expert`` (#1923).
+  Unset means ``simple``. Each page that follows it has its own issue.
 * **Sidecar interpreter** — the Python of the sidecar environment, chosen with **Locate…**
   in the **Idealize project** dialog (#1971). Unset means the usual search: the environment
   variable, then the installer's ``envs/sidecar`` folder.
+
+**The Preferences window.** [`PreferencesDialog`][] (**Edit → Preferences…**) shows the
+curator name, reopen at launch, theme, advance after accept or reject and detail level, with the
+trace colors and the update-check answer of ``settings.json``, and changes each through the
+shell's own setter. Its **Show first-use hints again** button turns the hints back on
+(#1938). [`DetailLevel`][] holds the session's detail level and emits one ``changed`` signal
+per change, so a page can follow it with no restart. Both are Qt
+classes, built on first use: importing this module still loads no Qt.
 
 **Not in the project file.** None of it is written into a ``.tether``: it describes this
 computer and this user, not the data. A project shared with a collaborator carries none of it.
@@ -44,7 +58,9 @@ that runs Tether from a shared account can use it to give each person their own 
 absolute paths), ``resume`` (an object from a project identity to a ``molecule_key``),
 ``layout`` (an object with base64 ``geometry`` and ``state``, and the
 ``section_hidden`` dock names), ``curator_name`` (a string), ``reopen_last_project``
-(a boolean) and ``movie_locations`` (an object from a lower-case SHA-256 to an object with an
+(a boolean), ``theme`` (one of ``system``, ``light`` and ``dark``),
+``advance_after_curation`` (a boolean), ``detail_level`` (``simple`` or ``expert``),
+``movie_locations`` (an object from a lower-case SHA-256 to an object with an
 absolute ``path``, an integer ``file_size`` and a number ``mtime``) and ``sidecar_python``
 (an absolute path). Each key is checked on
 its own when read: a key that is missing or not in that
@@ -74,12 +90,17 @@ optional parts of the trace panel that **View options** hides ([`hidden_trace_pa
 unset, or a value that is not a list of names, reads as nothing hidden. This module does not
 know the names: the trace panel ignores one it does not know.
 
+**The first-use hints** (#1938). ``hints_shown`` (a list of section ids) holds the sections
+whose first-use hint has shown on this computer ([`hints_shown`][]), so each hint shows once.
+[`reset_hints`][] forgets the list, and every hint shows again. A value that is not a list of
+strings reads as empty.
+
 **A project's identity** is its resolved absolute path, case-folded on Windows
 ([`project_identity`][]). The ``.tether`` format has no identifier of its own, and the
 inode changes when a project is rewritten, so a path is the stable key that exists. A
 project that is moved or renamed opens at its first molecule.
 
-The module imports only the standard library: no Qt, NumPy or HDF5.
+The module imports only the standard library at import time: no Qt, NumPy or HDF5.
 """
 
 from __future__ import annotations
@@ -102,6 +123,9 @@ from typing import Any, NamedTuple
 
 __all__ = [
     "CURATOR_NAME_MAX_LENGTH",
+    "DEFAULT_DETAIL_LEVEL",
+    "DETAIL_LEVELS",
+    "DIALOG_OBJECT_NAME",
     "PREFERENCES_ENV",
     "PREFERENCES_FILENAME",
     "PREFERENCES_SCHEMA",
@@ -110,30 +134,42 @@ __all__ = [
     "RESUME_LIMIT",
     "StoredLayout",
     "StoredMovieLocation",
+    "THEME_MODES",
+    "DetailLevel",
+    "PreferencesDialog",
     "add_recent_project",
+    "advance_after_curation",
     "calibration_band_shown",
     "clear_layout",
     "curator_name",
+    "detail_level",
     "effective_curator_name",
     "hidden_trace_parts",
+    "hints_shown",
     "login_name",
     "movie_location",
     "preferences_path",
     "project_identity",
     "recent_projects",
+    "record_hint_shown",
     "record_layout",
     "record_movie_location",
     "record_resume",
     "remove_recent_project",
     "reopen_last_project",
+    "reset_hints",
     "resume_molecule",
+    "set_advance_after_curation",
     "set_calibration_band_shown",
     "set_hidden_trace_parts",
     "set_curator_name",
+    "set_detail_level",
     "set_reopen_last_project",
     "set_sidecar_python",
+    "set_theme_mode",
     "sidecar_python",
     "stored_layout",
+    "theme_mode",
     "validate_curator_name",
 ]
 
@@ -158,6 +194,19 @@ MOVIE_LOCATIONS_LIMIT = 200
 CURATOR_NAME_MAX_LENGTH = 100
 """The longest curator name accepted, in characters."""
 
+THEME_MODES = ("system", "light", "dark")
+"""The **View → Theme** modes ``theme`` may hold: ``tether.gui.theme.MODES`` (a test keeps the
+two equal). Named here so this module imports nothing from the GUI at import time."""
+
+DETAIL_LEVELS = ("simple", "expert")
+"""The detail levels: **Simple** for the bench, **Expert** for every option and identifier."""
+
+DEFAULT_DETAIL_LEVEL = "simple"
+"""The detail level when none is stored."""
+
+DIALOG_OBJECT_NAME = "tetherPreferences"
+"""The ``objectName`` of the Preferences window."""
+
 # U+200C ZERO WIDTH NON-JOINER and U+200D ZERO WIDTH JOINER: format characters (Cf) that
 # Persian, Hindi and other scripts use inside ordinary names (#1196).
 _NAME_JOINERS = frozenset("\u200c\u200d")
@@ -169,12 +218,16 @@ _LAYOUT = "layout"
 _CURATOR = "curator_name"
 _REOPEN = "reopen_last_project"
 _MOVIES = "movie_locations"
+_THEME = "theme"
+_ADVANCE = "advance_after_curation"
+_DETAIL = "detail_level"
 _SIDECAR = "sidecar_python"
 _CALIBRATION_BAND = "calibration_band"
 _TRACE_HIDDEN_PARTS = "trace_hidden_parts"
 # A stored part name longer than this, or more names than this, is not one this module wrote.
 _TRACE_PART_MAX_LENGTH = 64
 _TRACE_PARTS_MAX = 32
+_HINTS = "hints_shown"
 _SHA256_HEX = frozenset("0123456789abcdef")
 
 # The file holds up to RESUME_LIMIT paths plus Qt's layout bytes; anything far larger is
@@ -702,6 +755,45 @@ def set_calibration_band_shown(shown: bool, preferences_file: Path | None = None
     return _update(preferences_file, mutate)
 
 
+# --- the first-use hint of each section (#1938) ----------------------------------------
+
+
+def hints_shown(preferences_file: Path | None = None) -> frozenset[str]:
+    """Return the ids of the sections whose first-use hint has shown on this computer.
+
+    A value that is not a list reads as empty, and an item that is not a string is skipped.
+    """
+    value = _read(_resolve(preferences_file)).get(_HINTS)
+    if not isinstance(value, list):
+        return frozenset()
+    return frozenset(item for item in value if isinstance(item, str))
+
+
+def record_hint_shown(section_id: str, preferences_file: Path | None = None) -> Path:
+    """Add ``section_id`` to the sections whose first-use hint has shown."""
+    section = str(section_id)
+
+    def mutate(data: dict[str, Any]) -> None:
+        current = data.get(_HINTS)
+        kept = (
+            [item for item in current if isinstance(item, str)] if isinstance(current, list) else []
+        )
+        if section not in kept:
+            kept.append(section)
+        data[_HINTS] = sorted(kept)
+
+    return _update(preferences_file, mutate)
+
+
+def reset_hints(preferences_file: Path | None = None) -> Path:
+    """Forget which first-use hints have shown, so each one shows again."""
+
+    def mutate(data: dict[str, Any]) -> None:
+        data.pop(_HINTS, None)
+
+    return _update(preferences_file, mutate)
+
+
 # --- the view options of the trace panel (#1960) -----------------------------------------
 
 
@@ -756,6 +848,62 @@ def set_reopen_last_project(on: bool, preferences_file: Path | None = None) -> P
 
     def mutate(data: dict[str, Any]) -> None:
         data[_REOPEN] = value
+
+    return _update(preferences_file, mutate)
+
+
+# --- theme, advance after curation and detail level (#1923) -------------------------------
+
+
+def theme_mode(preferences_file: Path | None = None) -> str | None:
+    """Return the stored **View → Theme** mode, or ``None`` when none (or no valid one) is set."""
+    value = _read(_resolve(preferences_file)).get(_THEME)
+    return value if value in THEME_MODES else None
+
+
+def set_theme_mode(mode: str, preferences_file: Path | None = None) -> Path:
+    """Store the **View → Theme** mode. Raises `ValueError` (and writes nothing) for another."""
+    if mode not in THEME_MODES:
+        raise ValueError(f"the theme must be one of {THEME_MODES}, not {mode!r}")
+
+    def mutate(data: dict[str, Any]) -> None:
+        data[_THEME] = mode
+
+    return _update(preferences_file, mutate)
+
+
+def advance_after_curation(preferences_file: Path | None = None) -> bool:
+    """Return whether a stored accept or reject selects the next molecule; on unless turned off.
+
+    A value that is not a boolean reads as the default, on.
+    """
+    value = _read(_resolve(preferences_file)).get(_ADVANCE)
+    return value if isinstance(value, bool) else True
+
+
+def set_advance_after_curation(on: bool, preferences_file: Path | None = None) -> Path:
+    """Store whether a stored accept or reject selects the next listed molecule."""
+    value = bool(on)
+
+    def mutate(data: dict[str, Any]) -> None:
+        data[_ADVANCE] = value
+
+    return _update(preferences_file, mutate)
+
+
+def detail_level(preferences_file: Path | None = None) -> str:
+    """Return the stored detail level, ``simple`` or ``expert``; any other value reads as simple."""
+    value = _read(_resolve(preferences_file)).get(_DETAIL)
+    return value if value in DETAIL_LEVELS else DEFAULT_DETAIL_LEVEL
+
+
+def set_detail_level(level: str, preferences_file: Path | None = None) -> Path:
+    """Store the detail level. Raises `ValueError` (and writes nothing) for another value."""
+    if level not in DETAIL_LEVELS:
+        raise ValueError(f"the detail level must be one of {DETAIL_LEVELS}, not {level!r}")
+
+    def mutate(data: dict[str, Any]) -> None:
+        data[_DETAIL] = level
 
     return _update(preferences_file, mutate)
 
@@ -842,6 +990,316 @@ def record_movie_location(
         data[_MOVIES] = dict(list(locations.items())[-MOVIE_LOCATIONS_LIMIT:])
 
     return _update(preferences_file, mutate)
+
+
+# --- the detail level and the Preferences window (#1923) -----------------------------------
+#
+# Both are Qt classes, built on first use as tether.gui.update_notice builds its notice, so
+# importing this module still loads no Qt.
+
+_classes: dict[str, type] = {}
+
+_THEME_LABELS = (("system", "System"), ("light", "Light"), ("dark", "Dark"))
+_TRACE_LABELS = (("safe", "Color-blind safe (default)"), ("classic", "Classic green and red"))
+_DETAIL_LABELS = (("simple", "Simple"), ("expert", "Expert"))
+_DETAIL_HELP = (
+    "Simple shows the options and details most work needs. Expert shows every option, "
+    "the full identifiers and the provenance."
+)
+_UPDATE_ACTION_NAME = "tetherUpdateCheckAction"  # tether.gui.update_notice.ACTION_OBJECT_NAME
+
+
+def _make_detail_class() -> type:
+    from pyqtgraph.Qt import QtCore
+
+    class _DetailLevel(QtCore.QObject):
+        """The session's detail level, ``simple`` or ``expert``, and its ``changed`` signal."""
+
+        changed = QtCore.Signal(str)
+        """Emitted once with the new level when the level changes, and never otherwise."""
+
+        def __init__(self, level: str = DEFAULT_DETAIL_LEVEL, parent: Any | None = None) -> None:
+            super().__init__(parent)
+            if level not in DETAIL_LEVELS:
+                raise ValueError(f"the detail level must be one of {DETAIL_LEVELS}, not {level!r}")
+            self._level = level
+
+        @property
+        def level(self) -> str:
+            """The current level: ``simple`` or ``expert``."""
+            return self._level
+
+        @property
+        def expert(self) -> bool:
+            """Whether the current level is ``expert``."""
+            return self._level == "expert"
+
+        def set_level(self, level: str) -> bool:
+            """Make ``level`` current; emit ``changed`` and return ``True`` if it was not.
+
+            Raises `ValueError` for a value that is not a detail level.
+            """
+            if level not in DETAIL_LEVELS:
+                raise ValueError(f"the detail level must be one of {DETAIL_LEVELS}, not {level!r}")
+            if level == self._level:
+                return False
+            self._level = level
+            self.changed.emit(level)
+            return True
+
+    return _DetailLevel
+
+
+def DetailLevel(level: str = DEFAULT_DETAIL_LEVEL, parent: Any | None = None) -> Any:  # noqa: N802 - a lazy class constructor
+    """Return a ``QObject`` that holds the detail level and emits ``changed(str)`` on a change.
+
+    The shell owns one ([`TetherShell.detail`][tether.gui.shell.TetherShell.detail]); a page
+    reads ``level`` (or ``expert``) when it is built and connects ``changed`` to follow a
+    change with no restart. Storing the level is the shell's part, not this object's.
+    """
+    cls = _classes.get("detail")
+    if cls is None:
+        cls = _classes["detail"] = _make_detail_class()
+    return cls(level, parent)
+
+
+def _make_dialog_class() -> type:  # noqa: C901 - one window, one builder
+    from pyqtgraph.Qt import QtGui, QtWidgets
+
+    def combo(name: str, items: tuple[tuple[str, str], ...]) -> Any:
+        box = QtWidgets.QComboBox()
+        box.setObjectName(name)
+        for value, text in items:
+            box.addItem(text, value)
+        return box
+
+    def select(box: Any, value: str) -> None:
+        blocked = box.blockSignals(True)
+        try:
+            box.setCurrentIndex(max(0, box.findData(value)))
+        finally:
+            box.blockSignals(blocked)
+
+    def check(box: Any, on: bool) -> None:
+        blocked = box.blockSignals(True)
+        try:
+            box.setChecked(on)
+        finally:
+            box.blockSignals(blocked)
+
+    class _PreferencesDialog(QtWidgets.QDialog):
+        """**Edit → Preferences…**: every setting of the application in one window."""
+
+        def __init__(self, shell: Any, parent: Any | None = None) -> None:
+            super().__init__(parent if parent is not None else shell.window)
+            self._shell = shell
+            self.setObjectName(DIALOG_OBJECT_NAME)
+            self.setWindowTitle("Preferences")
+            self.setAccessibleName("Preferences")
+            self.setModal(True)
+
+            # Curator name: written into new labels; empty means the login name.
+            self.curator = QtWidgets.QLineEdit()
+            self.curator.setObjectName("preferences-curator-name")
+            self.curator.setMaxLength(CURATOR_NAME_MAX_LENGTH)
+            self.curator.setPlaceholderText(f"Your login name, {login_name()}")
+            self.curator.setAccessibleName("Curator name")
+            self.curator.setToolTip(
+                "The name written into new labels. Leave it empty to use your login name."
+            )
+            self.curator.editingFinished.connect(self._commit_curator)
+            self.curator_error = QtWidgets.QLabel()
+            self.curator_error.setObjectName("preferences-curator-error")
+            self.curator_error.setAccessibleName("Curator name error")
+            self.curator_error.setWordWrap(True)
+            self.curator_error.hide()
+
+            self.reopen = QtWidgets.QCheckBox("Reopen the last project at start")
+            self.reopen.setObjectName("preferences-reopen-last")
+            self.reopen.setAccessibleName("Reopen the last project at start")
+            self.reopen.toggled.connect(self._set_reopen)
+
+            self.theme = combo("preferences-theme", _THEME_LABELS)
+            self.theme.setAccessibleName("Theme")
+            self.theme.currentIndexChanged.connect(
+                lambda _i: self._shell.set_theme_mode(self.theme.currentData())
+            )
+
+            self.trace_colors = combo("preferences-trace-colors", _TRACE_LABELS)
+            self.trace_colors.setAccessibleName("Trace colors")
+            self.trace_colors.currentIndexChanged.connect(
+                lambda _i: self._shell.set_trace_colors(self.trace_colors.currentData())
+            )
+
+            self.advance = QtWidgets.QCheckBox("Show the next trace after accept or reject")
+            self.advance.setObjectName("preferences-advance")
+            self.advance.setAccessibleName("Advance after accept or reject")
+            self.advance.toggled.connect(self._shell.set_advance_after_curation)
+
+            self.detail = combo("preferences-detail-level", _DETAIL_LABELS)
+            self.detail.setAccessibleName("Detail level")
+            self.detail.setToolTip(_DETAIL_HELP)
+            self.detail.currentIndexChanged.connect(
+                lambda _i: self._shell.set_detail_level(self.detail.currentData())
+            )
+            detail_help = QtWidgets.QLabel(_DETAIL_HELP)
+            detail_help.setWordWrap(True)
+
+            self.update_check = QtWidgets.QCheckBox("Check for new releases at startup")
+            self.update_check.setObjectName("preferences-update-check")
+            self.update_check.setAccessibleName("Check for new releases at startup")
+            self.update_check.toggled.connect(self._set_update_check)
+
+            self.shortcuts = QtWidgets.QPushButton("Edit keyboard shortcuts…")
+            self.shortcuts.setObjectName("preferences-shortcuts")
+            self.shortcuts.setAccessibleName("Edit keyboard shortcuts")
+            self.shortcuts.setAutoDefault(False)
+            self.shortcuts.clicked.connect(self._edit_shortcuts)
+
+            # The first-use hint of each section shows once on this computer (#1938).
+            self.hints = QtWidgets.QPushButton("Show first-use hints again")
+            self.hints.setObjectName("preferences-show-hints")
+            self.hints.setAccessibleName("Show first-use hints again")
+            self.hints.setToolTip(
+                "Show the first-use hint of each section again, starting with this one."
+            )
+            self.hints.setAutoDefault(False)
+            self.hints.clicked.connect(self._show_hints_again)
+
+            form = QtWidgets.QFormLayout()
+            for text, field in (
+                ("&Curator name:", self.curator),
+                ("&Theme:", self.theme),
+                ("T&race colors:", self.trace_colors),
+                ("&Detail level:", self.detail),
+            ):
+                label = QtWidgets.QLabel(text)
+                label.setBuddy(field)
+                form.addRow(label, field)
+                if field is self.curator:
+                    form.addRow("", self.curator_error)
+                elif field is self.detail:
+                    form.addRow("", detail_help)
+            for box in (self.reopen, self.advance, self.update_check):
+                form.addRow("", box)
+            form.addRow("", self.shortcuts)
+            form.addRow("", self.hints)
+
+            buttons = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.StandardButton.Close)
+            buttons.rejected.connect(self.reject)
+            self.close_button = buttons.button(QtWidgets.QDialogButtonBox.StandardButton.Close)
+            self.close_button.setAccessibleName("Close")
+
+            layout = QtWidgets.QVBoxLayout(self)
+            layout.addLayout(form)
+            layout.addWidget(buttons)
+            self.setTabOrder(self.curator, self.theme)
+            self.setTabOrder(self.theme, self.trace_colors)
+            self.setTabOrder(self.trace_colors, self.detail)
+            self.setTabOrder(self.detail, self.reopen)
+            self.setTabOrder(self.reopen, self.advance)
+            self.setTabOrder(self.advance, self.update_check)
+            self.setTabOrder(self.update_check, self.shortcuts)
+            self.setTabOrder(self.shortcuts, self.hints)
+            self.setTabOrder(self.hints, self.close_button)
+            self.refresh()
+
+        def refresh(self) -> None:
+            """Show the values in effect now; a menu may have changed one since."""
+            from tether.gui import theme
+
+            shell = self._shell
+            stored = shell.stored_curator_name
+            self.curator.setText(stored or "")
+            self._curator_shown = self.curator.text()
+            self.curator_error.hide()
+            reopen = shell.reopen_last_action
+            check(self.reopen, reopen.isChecked())
+            self.reopen.setEnabled(reopen.isEnabled())
+            select(self.theme, theme.mode())
+            select(self.trace_colors, theme.trace_palette())
+            check(self.advance, shell.advance_after_curation)
+            select(self.detail, shell.detail_level)
+            self.hints.setEnabled(bool(getattr(shell, "first_use_hints", False)))
+            action = self._update_action()
+            check(self.update_check, action is not None and action.isChecked())
+            self.update_check.setEnabled(action is not None and action.isEnabled())
+            self.update_check.setToolTip(
+                "This copy of Tether does not check for updates."
+                if action is None
+                else action.toolTip()
+            )
+
+        def showEvent(self, event: Any) -> None:  # noqa: N802 - Qt override
+            self.refresh()
+            super().showEvent(event)
+
+        def done(self, result: int) -> None:  # noqa: D102 - Qt override
+            # Escape closes without a focus change, so commit a name typed but not left yet.
+            self._commit_curator()
+            super().done(result)
+
+        def _update_action(self) -> Any | None:
+            return self._shell.window.findChild(QtGui.QAction, _UPDATE_ACTION_NAME)
+
+        def _set_reopen(self, on: bool) -> None:
+            # A write that fails puts the menu action back to the stored answer; show that too,
+            # so the window never shows a setting the next launch will not use.
+            self._shell.set_reopen_last_project(on)
+            check(self.reopen, self._shell.reopen_last_action.isChecked())
+
+        def _edit_shortcuts(self) -> None:
+            # This window is modal to the main window, so a sibling editor opened while it
+            # shows could not take input: close it first, then open the editor.
+            self.accept()
+            self._shell.show_keymap_editor()
+
+        def _show_hints_again(self) -> None:
+            # The hint shows on the main window, so close this modal window first.
+            self.accept()
+            self._shell.show_hints_again()
+
+        def _set_update_check(self, on: bool) -> None:
+            action = self._update_action()
+            if action is not None and action.isEnabled() and action.isChecked() != on:
+                # The update notice is the one writer of this answer; it hears toggled.
+                action.setChecked(on)
+            check(self.update_check, action is not None and action.isChecked())
+
+        def _commit_curator(self) -> None:
+            text = self.curator.text().strip()
+            if text == self._curator_shown.strip():
+                return
+            try:
+                validate_curator_name(text) if text else None
+            except ValueError as exc:
+                self.curator_error.setText(f"Curator name not changed: {exc}")
+                self.curator_error.show()
+                return
+            self.curator_error.hide()
+            if self._shell.set_curator_name(text or None):
+                self._curator_shown = text
+
+    return _PreferencesDialog
+
+
+def PreferencesDialog(shell: Any, parent: Any | None = None) -> Any:  # noqa: N802 - a lazy class constructor
+    """Return the **Edit → Preferences…** window for ``shell``, a `TetherShell`.
+
+    It shows the curator name, whether the last project reopens at start, the theme, the trace
+    colors, whether accept and reject show the next trace, the detail level and the update
+    check, and opens the keyboard-shortcut editor. **Show first-use hints again** forgets
+    which section hints have shown and closes the window, so the current section's hint shows;
+    it is disabled when the shell shows no hints. Each change takes effect at once and is
+    stored through the shell's own setter, so it is stored where its menu entry stores it and
+    the menu shows the same value. The update check is changed through **Help → Check for new
+    releases at startup**, the update notice's own action; a copy without that action shows
+    the box disabled.
+    """
+    cls = _classes.get("dialog")
+    if cls is None:
+        cls = _classes["dialog"] = _make_dialog_class()
+    return cls(shell, parent)
 
 
 # --- the sidecar interpreter (#1971) -------------------------------------------------------

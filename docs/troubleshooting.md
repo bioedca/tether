@@ -1146,9 +1146,12 @@ log file `tether.log` keep the earlier ones.
 6. Look at the right end of the status bar for a running background task. It shows the name of
    the task, its progress and, when the task can stop, a **Cancel** button.
 
-**Why.** A warning or an error stays in the status bar until you press **Dismiss** beside it, or
-until the next warning or error. A later information line, such as `Molecule mol-3 (4/40)`,
-does not hide it. The whole-project fit has a **Cancel**: it stops the fit before the model
+**Why.** The status bar always shows the newest message. A warning or an error stays held until
+you press **Dismiss** beside it. When a later line, such as `Molecule mol-3 (4/40)`, replaces it,
+**Show warning** opens it in the **Messages** panel. A message too long for the status bar ends
+with `…`. Click it to read it whole in the panel, with each file that it names on a row of its own.
+
+The whole-project fit has a **Cancel**: it stops the fit before the model
 is written, so the project is unchanged. The [privacy page](privacy.md#the-desktop-application) says what the log
 file holds.
 
