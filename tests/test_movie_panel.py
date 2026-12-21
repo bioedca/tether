@@ -703,8 +703,8 @@ def test_at_expert_a_button_of_the_panel_shows_napari_layer_controls(qtbot) -> N
         assert panel.qt_window.menuBar().isHidden()
         assert qt_viewer.dockConsole.isHidden()
         assert not qt_viewer.viewerButtons.consoleButton.isVisibleTo(qt_viewer.dockLayerList)
-        # A console opened some other way goes with the next change of level.
-        qt_viewer.dockConsole.show()
+        # Not opened here: napari's console starts an IPython kernel, which sets FORCE_COLOR in
+        # this process's environment for every later test.
 
         panel.set_expert(False)
         assert qt_viewer.dockConsole.isHidden()
