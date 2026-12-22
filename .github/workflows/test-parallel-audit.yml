@@ -1,38 +1,40 @@
 # SPDX-FileCopyrightText: 2026 The Tether Authors <bioedca@u.northwestern.edu>
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
-# SCRATCH, never merged: the Windows leg of the `test` job with a stall probe, several times.
+# SCRATCH, never merged: the Windows leg of the `test` job, many times, at two given commits.
 name: test-parallel-audit
 
 on:
   workflow_dispatch:
     inputs:
-      runs:
-        description: unused
-        type: number
-        default: 3
+      fix_sha:
+        description: Commit that holds the fix
+        type: string
+        required: true
+      main_sha:
+        description: Commit to compare with
+        type: string
+        required: true
 
 permissions:
   contents: read
 
 jobs:
-  probe:
-    name: probe (${{ matrix.variant }}, ${{ matrix.rep }})
+  leg:
+    name: leg (${{ matrix.variant }}, ${{ matrix.rep }})
     timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
-        variant: [base, freeze]
-        rep: [1, 2, 3]
+        variant: [fix]
+        rep: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]
         include:
-          - variant: plain
-            rep: 1
-          - variant: plain
-            rep: 2
-          - variant: fixonly
-            rep: 1
-          - variant: fixonly
-            rep: 2
+          - {variant: main, rep: 1}
+          - {variant: main, rep: 2}
+          - {variant: main, rep: 3}
+          - {variant: main, rep: 4}
+          - {variant: main, rep: 5}
+          - {variant: main, rep: 6}
     runs-on: windows-latest
     defaults:
       run:
@@ -45,6 +47,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          ref: ${{ matrix.variant == 'fix' && inputs.fix_sha || inputs.main_sha }}
       - name: Restore env + install tether
         uses: ./.github/actions/setup-env
       - name: Install test tooling
@@ -57,51 +60,41 @@ jobs:
         env:
           TETHER_PYTEST_FAST_EXIT: "1"
           TEST_OS_SCOPE_OPTIONS: ${{ steps.os_scope.outputs.options }}
-          VARIANT: ${{ matrix.variant }}
         run: |
-          if [ "$VARIANT" = "base" ] || [ "$VARIANT" = "freeze" ]; then export TETHER_STALL_PROBE="$RUNNER_TEMP/probe"; fi
-          if [ "$VARIANT" = "freeze" ] || [ "$VARIANT" = "fixonly" ]; then export TETHER_STALL_FIX=freeze; fi
-          mkdir -p "$RUNNER_TEMP/probe"
+          git rev-parse HEAD
           MARK="not large and not sidecar and not deep and not bioformats and not workstation and not reference_download"
+          started=$(date +%s)
           status=0
           pytest -v -m "$MARK" --junitxml="$RUNNER_TEMP/junit-1.xml" -n 3 --dist load --max-worker-restart 0 $TEST_OS_SCOPE_OPTIONS || status=1
+          echo "LEG {\"seconds\": $(( $(date +%s) - started )), \"status\": $status}"
           [ "$status" -eq 0 ]
-      - name: Summarize the probe
+      - name: Summarize the report
         if: ${{ !cancelled() }}
         run: |
-          python - "$RUNNER_TEMP/probe" <<'PY'
-          import collections, json, sys
-          from pathlib import Path
+          python - "$RUNNER_TEMP/junit-1.xml" <<'PY'
+          import json, sys
+          import xml.etree.ElementTree as ET
 
-          for path in sorted(Path(sys.argv[1]).glob("*.jsonl")):
-              records = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
-              print(f"##### {path.name}: {len(records)} records")
-              stacks = collections.defaultdict(list)
-              for r in records:
-                  k = r["k"]
-                  if k == "end":
-                      print("END", json.dumps(r))
-                  elif k == "gc" and r["wall"] >= 1:
-                      print("GC", json.dumps(r))
-                  elif k == "gc" and r["wall"] >= 0.5 and r["gen"] < 2:
-                      print("GCY", json.dumps(r))
-                  elif k == "wait":
-                      print("WAIT", json.dumps(r))
-                  elif k == "test" and (r["wall"] >= 8 or r["n"] % 500 == 0):
-                      print("TEST", json.dumps(r))
-                      if r["wall"] >= 8:
-                          seen = stacks.get(r["id"], [])
-                          step = max(1, len(seen) // 4)
-                          for s in seen[::step][:5]:
-                              print("   STACK at", s["at"], " < ".join(s["frames"][:9]))
+          cases = list(ET.parse(sys.argv[1]).getroot().iter("testcase"))
+          counts = {"tests": len(cases), "failed": 0, "skipped": 0}
+          for case in cases:
+              name = case.get("classname", "") + "::" + case.get("name", "")
+              seconds = float(case.get("time") or 0)
+              bad = [child.tag for child in case if child.tag in ("failure", "error")]
+              if bad:
+                  counts["failed"] += 1
+                  print("BAD", json.dumps({"id": name, "s": seconds, "kind": bad[0]}))
+              if any(child.tag == "skipped" for child in case):
+                  counts["skipped"] += 1
+              if seconds >= 5:
+                  print("SLOW", json.dumps({"id": name, "s": round(seconds, 1)}))
+          print("COUNTS", json.dumps(counts))
           PY
-      - name: Upload the probe
+      - name: Upload the report
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: probe-${{ matrix.variant }}-${{ matrix.rep }}
-          path: |
-            ${{ runner.temp }}/probe/
-            ${{ runner.temp }}/junit-*.xml
+          name: leg-${{ matrix.variant }}-${{ matrix.rep }}
+          path: ${{ runner.temp }}/junit-*.xml
           if-no-files-found: warn
           retention-days: 14
