@@ -177,8 +177,11 @@ From `TIERED_SINCE` (2026-12-23 00:00 UTC) the script counts a budget by the pai
 each comment that names `base`, `plus` or `apex` on the line of Greptile's handle is counted at that
 tier's price, whether or not the review completed. A review asked at no tier is `lite` and counts
 nothing. Before `TIERED_SINCE` every review is one credit, as it was counted then, so a budget whose
-start is earlier does not lose what it had used. The maintainer sets the budget again once this
-merges, which starts a count under the new prices alone.
+start is earlier does not lose what it had used. A pull request reviewed on both sides of that
+instant reads its later free reviews as credits too: a clean review's only trace is the counter in
+Greptile's summary comment, which does not date them, so the counter is read whole, high and so the
+safe way. The maintainer sets the budget again once this merges, which starts a count under the new
+prices alone.
 
 The count of a cycle (`--cycle`, or no budget) is unchanged and still reads every review as one
 credit. It describes the plan before this one.

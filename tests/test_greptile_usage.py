@@ -1355,14 +1355,41 @@ def test_a_budget_from_before_the_tiered_plan_counts_its_earlier_reviews_at_one_
     prs = {
         "bioedca/tether": [_pr(1, updated=before), _pr(2, updated=_AFTER), _pr(3, updated=_AFTER)]
     }
-    carried = _summary(reviews=3, when=_AFTER)  # clean before the plan, read twice more after it
+    carried = _summary(reviews=3, when=_AFTER)  # written before the plan and edited after it
     carried["created_at"] = before
     comments = {2: [_ask("@greptileai review this at plus", _AFTER)], 3: [carried]}
     reviews = {1: [_review(when=before)], 2: [_review(when=_AFTER)]}
     monkeypatch.setattr(usage, "_gh", _fake_gh(prs, reviews, comments=comments))
     monkeypatch.setattr("sys.argv", _TETHER_SHARE)
     assert usage.main() == 0
-    assert "used 2.60 over 3 PR(s) since then; 7.40 left" in capsys.readouterr().out
+    assert "used 4.60 over 3 PR(s) since then; 5.40 left" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(("since", "used"), [("2026-12-07T23:07Z", 4), ("2026-12-12", 3)])
+def test_a_free_review_after_the_plan_does_not_erase_the_credits_counted_before_it(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], since: str, used: int
+) -> None:
+    """A summary a later review edits keeps its whole counter (Codex P1 on #2120).
+
+    Three clean reviews before the plan read `Reviews (3)`, three credits. A free review after it
+    edits that comment to `Reviews (4)`, and clean reviews leave no object to count them by: read
+    as one, the three credits became one and a spent budget had room again. The counter is read
+    whole, which is one high here, the safe way. Where the comment is older than the budget, the
+    review objects from before the budget come off it, as they always did.
+    """
+    _budget(monkeypatch, "3", since)
+    before = "2026-12-10T00:00:00Z"
+    carried = _summary(reviews=4, when=_AFTER)
+    carried["created_at"] = before
+    reviews = {1: [_review(when=before)]}  # the one of the four that left an object
+    monkeypatch.setattr(
+        usage,
+        "_gh",
+        _fake_gh({"bioedca/tether": [_pr(1, updated=_AFTER)]}, reviews, comments={1: [carried]}),
+    )
+    monkeypatch.setattr("sys.argv", _TETHER_SHARE)
+    assert usage.main() == usage.EXIT_OVER_BUDGET
+    assert f"used {used} over 1 PR(s) since then; 0 left" in capsys.readouterr().out
 
 
 def _tier_gh(files: list[dict], comments: list[dict], spent: list[dict] | None = None):

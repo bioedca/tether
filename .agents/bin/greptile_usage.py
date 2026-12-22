@@ -668,7 +668,9 @@ def _credits(
     With ``budget``, ``[start, end)`` is the maintainer's budget, and a summary comment created
     before ``start`` reads its counter less the review objects submitted before ``start``, and at
     least one: a clean review leaves no object, before or after, so it reads high, the safe way
-    (Codex P1 on #1802: reading one there under-counted).
+    (Codex P1 on #1802: reading one there under-counted). A summary comment written before ``end``
+    and edited at or after it reads the same way: its counter then holds the reviews after ``end``
+    too, which reads high by that many (ADR-0175).
 
     Raises :class:`Unreadable` if anything cannot be read. Never returns zero to mean "could not
     tell".
@@ -693,18 +695,20 @@ def _credits(
         for comment in comments:
             body = comment.get("body") or ""
             when = comment.get("updated_at") or ""
-            if _by_bot(comment) and SUMMARY.search(body) and start <= when < end:
+            created = comment.get("created_at") or ""
+            if not (_by_bot(comment) and SUMMARY.search(body)):
+                continue
+            # Written before the count's end and edited at or after it, by a later review. Its
+            # counter is the only trace of the clean reviews before the end, so it is read whole
+            # (Codex P1 on #2120: read as one, a free review after `TIERED_SINCE` erased them).
+            edited_later = budget and created < end <= when
+            if start <= when < end or edited_later:
                 counter = REVIEWS_SO_FAR.search(body)
                 reading = int(counter.group(1)) if counter else 1
-                if budget and (comment.get("created_at") or "") < start:
+                if budget and created < start:
                     reading = max(1, reading - before)
                 summary = max(summary, reading)
-                summary_at = max(summary_at, when)
-            elif budget and _by_bot(comment) and SUMMARY.search(body):
-                # Written before the count's end and edited after it, by a later review: its one
-                # sure review is before the end, and a clean one left no other trace (ADR-0175).
-                if start <= (comment.get("created_at") or END_OF_TIME) < end <= when:
-                    summary, summary_at = max(summary, 1), max(summary_at, comment["created_at"])
+                summary_at = max(summary_at, max(created, start) if edited_later else when)
         asked_trex = sum(
             1
             for comment in comments
