@@ -175,6 +175,8 @@ def _is_control(widget: Any) -> bool:
         return False
     if isinstance(widget, W.QAbstractButton) and widget.isHidden() and not _filled(widget):
         return False
+    if isinstance(widget, W.QTabBar) and not widget.count():
+        return False  # Qt keeps the bar of a dock group that is gone.
     whole = (W.QComboBox, W.QLineEdit, W.QAbstractSpinBox, W.QTabBar)
     parent = widget.parentWidget()
     while parent is not None and not isinstance(parent, W.QDialog | W.QMainWindow):
