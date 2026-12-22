@@ -600,6 +600,7 @@ def test_the_reset_view_key_and_menu_item_show_the_whole_trace(shell, qtbot, tmp
     from pyqtgraph.Qt import QtCore
 
     from tether.gui.curation import Command, CurationAction
+    from tether.gui.keymap_editor import chord_label
 
     project = _store(tmp_path)
     assert shell.load_project(project.path) is not None
@@ -609,7 +610,8 @@ def test_the_reset_view_key_and_menu_item_show_the_whole_trace(shell, qtbot, tmp
         (int(QtCore.Qt.Key.Key_Home.value), 0)
     ]
     action = shell._act_reset_view
-    assert action.text() == "Reset trace &view\tHome" and action.isEnabled()
+    key = chord_label(int(QtCore.Qt.Key.Key_Home.value))  # "Home", or a glyph on macOS
+    assert action.text() == f"Reset trace &view\t{key}" and action.isEnabled()
     dock = shell.trace_dock
     x = dock.trace.time_axis(dock.time_mode)
 
