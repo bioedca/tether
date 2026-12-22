@@ -1849,9 +1849,11 @@ class TetherShell:
         self._window.statusBar().addPermanentWidget(self._jobs_indicator)
         self._messages.subscribe(lambda message: self._jobs.note_line(message.text))
 
-        # The size of a window with no stored layout (#1930), kept for View -> Reset layout.
-        self._default_size = self._first_size()
-        self._window.resize(self._default_size)
+        # The size of a window with no stored layout (#1930). What the section bar and the
+        # start page need is read once, now, so View -> Reset layout gives the same size later
+        # on the same screen, whatever is open.
+        self._first_need = self._read_first_need()
+        self._window.resize(self._first_size())
         # The stored layout, last: every dock built at startup exists by now (#628).
         self._restore_layout()
 
@@ -6254,7 +6256,8 @@ class TetherShell:
         self._window.setWindowState(
             self._window.windowState() & ~(state.WindowMaximized | state.WindowFullScreen)
         )
-        self._window.resize(self._default_size)
+        # For the screen the window is on now, which need not be the one it started on.
+        self._window.resize(self._first_size())
         every_dock = {dock.objectName() for docks in self._section_docks.values() for dock in docks}
         self._fitted_sections = {}
         self._enforce_sections(shown_by_section=every_dock)
@@ -6352,14 +6355,26 @@ class TetherShell:
             )
 
     def _available_size(self) -> QtCore.QSize:
-        """The size of the screen the window is on, less the taskbar and the like."""
+        """Return the size of the window's screen, less the taskbar and the like."""
         from pyqtgraph.Qt import QtCore
 
         screen = self._window.screen()
         return QtCore.QSize(0, 0) if screen is None else screen.availableGeometry().size()
 
+    def _read_first_need(self) -> QtCore.QSize:
+        """Return the size that shows the section bar and the start page whole (#1930)."""
+        from pyqtgraph.Qt import QtCore
+
+        bars = (self._window.menuBar(), self._section_bar, self._window.statusBar())
+        return QtCore.QSize(
+            self._section_bar.sizeHint().width(),
+            _QUESTION_ROOM
+            + self._start_page.whole_height()
+            + sum(bar.sizeHint().height() for bar in bars),
+        )
+
     def _first_size(self) -> QtCore.QSize:
-        """The size of the window when no layout is stored (#1930).
+        """Return the size of the window on its screen when no layout is stored (#1930).
 
         It is ``_FIRST_SCREEN_SHARE`` of the available screen, at most ``_FIRST_SIZE_CAP``.
         Where that would cut the section bar or the start page, the window is as large as
@@ -6371,20 +6386,13 @@ class TetherShell:
         share = QtCore.QSize(
             int(screen.width() * _FIRST_SCREEN_SHARE), int(screen.height() * _FIRST_SCREEN_SHARE)
         )
-        bars = (self._window.menuBar(), self._section_bar, self._window.statusBar())
-        needed = QtCore.QSize(
-            self._section_bar.sizeHint().width(),
-            _QUESTION_ROOM
-            + self._start_page.whole_height()
-            + sum(bar.sizeHint().height() for bar in bars),
-        )
         title = self._window.style().pixelMetric(
             QtWidgets.QStyle.PixelMetric.PM_TitleBarHeight, None, self._window
         )
         room = screen - QtCore.QSize(0, title)
         return (
             share.boundedTo(QtCore.QSize(*_FIRST_SIZE_CAP))
-            .expandedTo(needed)
+            .expandedTo(self._first_need)
             .boundedTo(room)
             .expandedTo(self._window.minimumSizeHint())
         )

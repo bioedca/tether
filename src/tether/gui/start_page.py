@@ -305,7 +305,7 @@ class StartPage:
         return self._widget
 
     def whole_height(self) -> int:
-        """The height that shows the page whole, with no scrolling of its entries (#1930)."""
+        """Return the height, in logical pixels, that shows every entry unscrolled (#1930)."""
         outer = self._widget.layout()
         margins = outer.contentsMargins()
         around = margins.top() + margins.bottom() + outer.spacing()

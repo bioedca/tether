@@ -233,8 +233,10 @@ def test_the_first_window_is_sized_from_the_screen(
     shell = launch()
     shell.show()
     _settle(qapp)
-    # 80 % of the screen, at most the cap; the docks can ask for more on a wide font.
-    assert shell.window.width() == max(width, shell.window.minimumSizeHint().width())
+    # 80 % of the screen, at most the cap; the section bar (as far as the screen allows) and
+    # the docks can ask for more on a wide font.
+    bar_width = min(shell.section_bar.sizeHint().width(), screen[0])
+    assert shell.window.width() == max(width, bar_width, shell.window.minimumSizeHint().width())
     assert shell.window.height() >= int(min(0.8 * screen[1], _FIRST_SIZE_CAP[1]))
     assert shell.window.height() <= max(screen[1], shell.window.minimumSizeHint().height())
     # Every section button shows whole, none in the overflow menu of the bar.
@@ -244,6 +246,23 @@ def test_the_first_window_is_sized_from_the_screen(
         assert button.isVisible(), spec.id
         assert button.width() >= button.sizeHint().width(), spec.id
         assert bar.rect().contains(button.geometry()), spec.id
+
+
+def test_reset_layout_sizes_the_window_for_the_screen_it_is_on_now(
+    launch, qapp, screen_size
+) -> None:
+    screen_size(3840, 2120)
+    shell = launch()
+    shell.show()
+    _settle(qapp)
+    assert shell.window.width() == 1600
+    # The window goes to a smaller screen, then back to the first one.
+    screen_size(1280, 720)
+    shell.reset_layout_action.trigger()
+    assert shell.window.width() == max(1024, shell.window.minimumSizeHint().width())
+    screen_size(3840, 2120)
+    shell.reset_layout_action.trigger()
+    assert shell.window.width() == 1600
 
 
 def test_the_first_window_shows_the_start_page_whole_on_a_desktop_screen(
