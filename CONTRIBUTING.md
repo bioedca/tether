@@ -242,6 +242,10 @@ lock, the curation event filter or a `_GUI_PROJECT_OWNERS` entry survived. A new
 a napari `Viewer`, it also joins `VIEWER_SECTIONS`, because macOS offscreen cannot draw a `Viewer`
 (#344).
 
+Name each new GUI control with `setAccessibleName`, or with a label that has it as its buddy.
+`tests/test_gui_accessibility_ratchet.py` fails on a control with no name or no stop for Tab.
+To shorten its list, correct a listed control. Then remove its entry or lower its count.
+
 `--strict-markers` rejects an *unregistered* marker only where a test applies it. It does
 **not** check the names in a `-m` expression, so a typo there is not an error. `-m deepp`
 deselects every test, and pytest exits 5 with no message about the unknown name.
