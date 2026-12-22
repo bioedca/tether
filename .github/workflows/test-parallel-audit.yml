@@ -15,13 +15,65 @@ on:
         description: Commit to compare with
         type: string
         required: true
+      mode:
+        description: legs (the Windows leg many times) or compare (the reports of two runs)
+        type: string
+        default: legs
+      before_run:
+        description: "compare: id of the run that holds the reports from before"
+        type: string
+        default: ""
+      after_run:
+        description: "compare: id of the run that holds the reports from after"
+        type: string
+        default: ""
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
+  compare:
+    name: compare the reports of two runs
+    if: inputs.mode == 'compare'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.fix_sha }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: test-report-*
+          path: ${{ runner.temp }}/before
+          run-id: ${{ inputs.before_run }}
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: test-report-*
+          path: ${{ runner.temp }}/after
+          run-id: ${{ inputs.after_run }}
+          github-token: ${{ github.token }}
+      - name: Compare each leg
+        run: |
+          status=0
+          for os in ubuntu-latest macos-latest windows-latest; do
+            echo "=== $os"
+            before="$RUNNER_TEMP/before/test-report-$os/pytest-junit.xml"
+            after="$RUNNER_TEMP/after/test-report-$os/pytest-junit.xml"
+            ls -l "$before" "$after" || { status=1; continue; }
+            sha256sum "$before" "$after"
+            code=0
+            python3 scripts/compare_test_reports.py "$before" "$after" --allow-added || code=$?
+            echo "COMPARE {\"os\": \"$os\", \"exit\": $code}"
+            [ "$code" -eq 0 ] || status=1
+          done
+          exit $status
+
   leg:
     name: leg (${{ matrix.variant }}, ${{ matrix.rep }})
+    if: inputs.mode != 'compare'
     timeout-minutes: 90
     strategy:
       fail-fast: false
