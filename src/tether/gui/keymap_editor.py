@@ -45,9 +45,32 @@ from tether.gui.curation import (
 )
 
 if TYPE_CHECKING:
+    from pyqtgraph.Qt import QtCore, QtWidgets
+
+__all__ = ["KeymapEditor", "chord_label", "editable_commands", "fit_to_table"]
+
+
+def fit_to_table(dialog: QtWidgets.QDialog, table: QtWidgets.QTableWidget) -> QtCore.QSize:
+    """Resize ``dialog`` so that ``table`` shows every row and column; return the new size.
+
+    Qt opens a dialog at two thirds of the screen at most, so the size is set here (#1970). It
+    stops at the free area of the screen, where the table scrolls. The user can still resize it.
+    """
     from pyqtgraph.Qt import QtWidgets
 
-__all__ = ["KeymapEditor", "chord_label", "editable_commands"]
+    dialog.ensurePolished()  # the window adds the ? button now, so the size counts it (#1938)
+    table.setSizeAdjustPolicy(QtWidgets.QAbstractScrollArea.SizeAdjustPolicy.AdjustToContents)
+    table.verticalHeader().setMinimumSectionSize(1)
+    table.resizeRowsToContents()
+    style = dialog.style()
+    metric = QtWidgets.QStyle.PixelMetric
+    size = dialog.sizeHint()
+    size.setWidth(size.width() + style.pixelMetric(metric.PM_ScrollBarExtent))
+    size.setHeight(max(size.height(), dialog.heightForWidth(size.width())))
+    free = (dialog.parentWidget() or dialog).screen().availableSize()
+    free.setHeight(free.height() - style.pixelMetric(metric.PM_TitleBarHeight))
+    dialog.resize(size.boundedTo(free))
+    return dialog.size()
 
 
 def chord_label(key: int, modifiers: int = 0) -> str:
@@ -196,6 +219,7 @@ class KeymapEditor:
         self._refresh_rows()
         if self._commands:
             self._table.setCurrentCell(0, 0)
+        fit_to_table(self._dialog, self._table)
 
     # --- accessors -----------------------------------------------------------
 

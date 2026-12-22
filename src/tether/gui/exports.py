@@ -54,6 +54,9 @@ _FILTER: dict[ExportKind, str] = {
     ExportKind.SUBSET: "Tether project (*.tether)",
 }
 
+#: The path length the destination field shows whole when the dialog opens.
+_PATH_CHARACTERS = 60
+
 
 class ExportDialog:
     """The dialog of one export: the destination and the options its function takes.
@@ -80,6 +83,8 @@ class ExportDialog:
         dialog.setWindowTitle(TITLES[kind])
         self._dialog = dialog
         form = QtWidgets.QFormLayout()
+        # The macOS style keeps a field at its size hint, which cuts the path (#1970).
+        form.setFieldGrowthPolicy(QtWidgets.QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
 
         proposed = default_destination(kind, project_path)
         self._folder = proposed.parent
@@ -135,6 +140,7 @@ class ExportDialog:
         layout.addWidget(buttons)
         self._destination.textChanged.connect(self._sync)
         self._sync()
+        self._fit_to_path()
 
     @property
     def dialog(self) -> QtWidgets.QDialog:
@@ -193,6 +199,19 @@ class ExportDialog:
                 else None
             ),
         )
+
+    def _fit_to_path(self) -> None:
+        """Open wide enough for the path, and for 60 characters at least (#1970)."""
+        self._dialog.ensurePolished()
+        field = self._destination
+        field.ensurePolished()
+        metrics = field.fontMetrics()
+        text = max(metrics.horizontalAdvance(t) for t in (field.text(), "0" * _PATH_CHARACTERS))
+        frame = field.minimumSizeHint().width() - metrics.maxWidth()
+        size = self._dialog.sizeHint()
+        size.setWidth(size.width() + max(0, text + frame - field.sizeHint().width()))
+        screen = (self._dialog.parentWidget() or self._dialog).screen()
+        self._dialog.resize(size.boundedTo(screen.availableSize()))
 
     def _sync(self) -> None:
         text = self._destination.text().strip()
