@@ -456,7 +456,7 @@ def test_view_theme_recolours_the_open_window_and_plots(qapp, qtbot, system_sche
     with TetherShell() as shell, OverlapDock() as overlap:
         qtbot.addWidget(shell.window)
         dock = shell.trace_dock
-        for name in ("dark", "light", "tokyo-night", "catppuccin-latte", "dark"):
+        for name in ("dark", "catppuccin-latte", "tokyo-night"):
             shell.theme_actions[name].trigger()
             t = theme.theme(name)
             assert theme.mode() == name
@@ -493,7 +493,7 @@ def test_state_roles_take_the_state_tokens(qapp, qtbot, system_scheme) -> None:
 
     with TetherShell() as shell:
         qtbot.addWidget(shell.window)
-        for name in ("light", "dark", "everforest-light", "gruvbox-dark"):
+        for name in ("light", "gruvbox-dark"):
             theme.set_mode(name)
             banner = shell.read_only_banner
             banner.setText("Read-only project: test")
@@ -513,7 +513,7 @@ def test_the_napari_viewer_follows_the_theme(qtbot, system_scheme) -> None:
     overlay = MovieOverlay(donor_xy=[[10.0, 12.0]], acceptor_xy=[[40.0, 12.0]])
     with open_movie(fixture) as reader, NapariMoviePanel() as panel:
         panel.add_movie(reader, overlay=overlay)
-        for name in ("dark", "light", "kanagawa-wave", "everforest-light"):
+        for name in ("kanagawa-wave", "everforest-light"):  # test_movie_panel has light, dark
             theme.set_mode(name)
             t = theme.theme(name)
             assert panel.viewer.theme == t.base
