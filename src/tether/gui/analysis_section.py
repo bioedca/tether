@@ -164,6 +164,7 @@ from tether.services.plots import (
     plot_spec,
     population_rows,
     selection_presets,
+    series_color,
     setting_defaults,
     state_levels,
     value_selections,
@@ -1383,11 +1384,10 @@ class AnalysisSection:
         if not 0 <= row < len(self._series):
             self._notice.setText(_NO_LAYER_STYLE)
             return
-        from tether.analysis.plot_export import series_style  # noqa: PLC0415
-
         series = self._series[row]
+        drawn = series_color(self.plot_id, row, len(self._series))
         chosen = QtWidgets.QColorDialog.getColor(
-            QtGui.QColor(series.color or series_style(row).color),
+            QtGui.QColor(series.color or drawn),
             self._widget,
             f"Color of {series.label}",
         )

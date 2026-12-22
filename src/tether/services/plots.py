@@ -119,6 +119,7 @@ __all__ = [
     "plot_spec",
     "population_rows",
     "selection_presets",
+    "series_color",
     "setting_defaults",
     "state_levels",
     "value_selections",
@@ -797,6 +798,17 @@ def bin_span(plot_id: str) -> tuple[float, float] | None:
     return float(low), float(high)
 
 
+def series_color(plot_id: str, index: int, count: int) -> str:
+    """Return the color that ``plot_id`` draws series ``index`` of ``count`` in by default (#1975).
+
+    One series alone has the color of its plot; several take the color cycle in order. A plot
+    that is not one of [`COLOR_PLOTS`][] has no color of its own here and gives the cycle's.
+    """
+    if count == 1 and plot_id in COLOR_PLOTS:
+        return _ONE_SERIES_COLORS[plot_id]
+    return str(_plot_export().series_style(index).color)
+
+
 def _number(value: object) -> bool:
     return isinstance(value, int | float) and type(value) is not bool and math.isfinite(value)
 
@@ -1290,10 +1302,7 @@ def _name_and_color(
                 return names.index(mark)
         return 0
 
-    old = [
-        _ONE_SERIES_COLORS[plot_id] if one else export.series_style(k).color
-        for k in range(len(series))
-    ]
+    old = [series_color(plot_id, k, len(series)) for k in range(len(series))]
     shapes = plot_id == "population_fret_cloud_alpha_shape"
     places = [k for k, (_, r) in enumerate(results) if not (shapes and r.is_empty)]
     # The data artists in drawing order: never a spine, a title or a note, which are black too.

@@ -1790,12 +1790,19 @@ def test_with_no_layer_selected_the_name_and_color_say_to_select_one(
     from pyqtgraph.Qt import QtGui, QtWidgets
 
     section.set_project(dynamic_path)
-    monkeypatch.setattr(
-        QtWidgets.QColorDialog, "getColor", lambda *_a, **_k: QtGui.QColor("#123456")
-    )
+    opened: list[str] = []
+
+    def get_color(initial, *_a, **_k):
+        opened.append(initial.name())
+        return QtGui.QColor("#123456")
+
+    monkeypatch.setattr(QtWidgets.QColorDialog, "getColor", get_color)
     choose = section.color_button.menu().actions()[0]
     choose.trigger()
     assert section.series[0].color == "#123456"
+    choose.trigger()
+    # The dialog opens on the color the series is drawn in, then on the chosen one.
+    assert opened == ["#4c72b0", "#123456"]
     section.layers.setCurrentRow(-1)
     choose.trigger()
     assert "Select a series" in section.notice_text
