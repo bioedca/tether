@@ -36,8 +36,8 @@ curator name, reopen at launch, theme, advance after accept or reject and detail
 trace colors and the update-check answer of ``settings.json``, and changes each through the
 shell's own setter. A small picture under the theme chooser shows the theme that the list
 points at, before it is chosen (#1936). Its **Show first-use hints again** button turns the
-hints back on (#1938). [`DetailLevel`][] holds the session's detail level and emits one ``changed`` signal
-per change, so a page can follow it with no restart. Both are Qt
+hints back on (#1938). [`DetailLevel`][] holds the session's detail level and emits one
+``changed`` signal per change, so a page can follow it with no restart. Both are Qt
 classes, built on first use: importing this module still loads no Qt.
 
 **Not in the project file.** None of it is written into a ``.tether``: it describes this
@@ -1162,6 +1162,10 @@ def _make_dialog_class() -> type:  # noqa: C901 - one window, one builder
             self.theme_preview = QtWidgets.QLabel()
             self.theme_preview.setObjectName("preferences-theme-preview")
             self.theme_preview.setAccessibleName("Theme preview")
+            self.theme_preview.setFrameShape(QtWidgets.QFrame.Shape.StyledPanel)
+            self.theme_preview.setSizePolicy(
+                QtWidgets.QSizePolicy.Policy.Fixed, QtWidgets.QSizePolicy.Policy.Fixed
+            )
             self.theme.highlighted.connect(self._show_theme_preview)
             self.theme.list_closed.connect(self._show_theme_preview)
 
