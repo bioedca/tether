@@ -1414,6 +1414,26 @@ def test_a_one_state_model_does_not_meet_a_plot_of_transitions(section, tmp_path
     )
 
 
+def test_the_reasons_never_load_a_whole_model(section, modelled, monkeypatch) -> None:
+    """Codex review on #2103: the list is checked on every draw, so it reads no array."""
+    from tether.project import idealize
+
+    path, _keys = modelled
+    loaded: list[str] = []
+    real = idealize.read_idealization
+
+    def counted(project, model_name):
+        loaded.append(model_name)
+        return real(project, model_name)
+
+    monkeypatch.setattr(idealize, "read_idealization", counted)
+    section.set_project(path)
+    section.refresh()
+    assert section.plot_id == PLOTS[0].id and section.outcome.drawn
+    assert set(_reasons(section).values()) == {None}
+    assert loaded == []
+
+
 def test_the_open_list_draws_each_line_of_an_entry(section, qtbot, monkeypatch) -> None:
     """The delegate paints the name, the line and the reason; a heading keeps its own look."""
     from pyqtgraph.Qt import QtGui, QtWidgets

@@ -357,6 +357,23 @@ STATE_CHOICE_TIP = (
 )
 
 
+def _state_count(project: Path, model_name: str) -> int | None:
+    """Return how many states the model has, or ``None`` when that cannot be read (#1974).
+
+    It reads the model's ``nstates`` attribute only. The plot list asks on every draw, so it
+    must not load the model's per-frame arrays, as reading the whole model does.
+    """
+    import h5py  # noqa: PLC0415
+
+    from tether.project.idealize import IDEALIZATION_GROUP  # noqa: PLC0415
+
+    try:
+        with h5py.File(project, "r") as store:
+            return int(store[IDEALIZATION_GROUP][model_name].attrs["nstates"])
+    except (OSError, KeyError):
+        return None
+
+
 def _name_and_code(title: str) -> tuple[str, str | None]:
     """Split a registry title into the plot's name and its PRD code, if it has one (#1974)."""
     match = _PRD_CODE.search(title)
@@ -976,9 +993,10 @@ class AnalysisSection:
             return None
         if self._model_combo.count() == 0:
             return "Needs an idealization"
-        if self.model_name is None:
+        model = self.model_name
+        if model is None:
             return "Needs an idealization model, and none is chosen"
-        if plot_id in _TWO_STATE_PLOTS and len(self._state_levels()) == 1:
+        if plot_id in _TWO_STATE_PLOTS and _state_count(self._project, model) == 1:
             return "Needs an idealization with two states or more"
         return None
 
