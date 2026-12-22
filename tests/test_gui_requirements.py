@@ -368,7 +368,7 @@ def test_the_keyboard_and_a_screen_reader_reach_the_missing_step(
     gate = shell.require(button, "traces")
     go_button = gate.make_go_button(button.parentWidget())
     row.addWidget(go_button)
-    menu, action = _section_action(shell, "curate", "Fit all")  # Analyze has no menu (#374)
+    menu, action = _section_action(shell, "curate", "Fit all")
     menu_gate = shell.require(action, "traces")
     readiness_of(shell, _readiness(traces=StageState.NOT_STARTED))
     reason = gate.status.reason

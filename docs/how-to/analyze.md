@@ -96,6 +96,21 @@ A finish that keeps them reads `accepted and undecided; 25 undecided kept`. The 
 not change, so a saved composition still names its molecules. A later decision on a molecule of
 the movie returns the movie to curation. Its undecided molecules are then drawn again.
 
+### Fit the molecules a plot needs
+
+A plot that reads a fit cannot draw a project with no fit. The section then shows **Idealize
+now…** under its message. A project can also have a fit that lacks some molecules of a series. A
+line above the figure then counts them, with the same button, for example:
+
+```text
+No fit in the model 'vbconhmm' — All molecules: 25 molecule(s).
+```
+
+**Idealize now…** opens the [**Idealize project** dialog](idealize.md#fit-the-whole-project-in-the-application).
+**Idealize → Idealize project…** in the menu bar of this section opens it too. When a fit from
+**Idealize now…** ends, the plot reads the new model and draws again. A fit takes the accepted
+molecules, so the line can still count undecided ones after it.
+
 ### The states of the dwell-time plot
 
 **Dwell-time survival (B2)** draws one state of the fit. **State** lists each state by its E

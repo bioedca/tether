@@ -22,16 +22,20 @@ Headless ``pytest-qt`` tests (``QT_QPA_PLATFORM=offscreen``). The section builds
   out and states the rule in words, and a layer with nothing to say reads as before (#1927).
 * the dwell-time plot lists each state by its E level, lowest first, and choosing one draws
   the curve of that state's index; the line above the figure gives the dwells and molecules
-  of the population function, and R² only where a fit is drawn, with no verdict (#1976).
+  of the population function, and R² only where a fit is drawn, with no verdict (#1976);
+* a plot whose molecules lack a fit says so and offers **Idealize now…**, which opens the
+  dialog of **Idealize → Idealize project…**, and the plot is drawn when the fit ends (#1978).
 """
 
 from __future__ import annotations
 
 import importlib.util
+import threading
 
 import numpy as np
 import pytest
 
+import test_shell_idealize_project as fits
 from tether.services.plots import ALL_MOLECULES, PLOTS, PlotSeries
 
 _HAS_QT = all(importlib.util.find_spec(m) is not None for m in ("pyqtgraph", "PySide6"))
@@ -1307,3 +1311,183 @@ def test_state_levels_reads_each_states_mean_by_index(three_levels) -> None:
     assert state_levels(path, MODEL) == pytest.approx([0.6, -0.12, 0.35])
     with pytest.raises(KeyError):
         state_levels(path, "no-such-model")
+
+
+# --- Idealize now… (#1978) -----------------------------------------------------------------
+
+#: The window and the fake sidecar of the "Idealize project…" tests.
+fit_window = fits.shell
+fit_sidecar = fits.sidecar
+
+
+@pytest.fixture
+def offers(qtbot):
+    """A page that offers a fit, and the list each **Idealize now…** adds to."""
+    from tether.gui.analysis_section import AnalysisSection
+
+    asked: list[str] = []
+    page = AnalysisSection(idealize_now=lambda: asked.append("asked"))
+    qtbot.addWidget(page.widget)
+    yield page, asked
+    page.close()
+
+
+def _unmodelled(tmp_path):
+    """The path and the keys of a three-molecule project with no idealization model."""
+    from _analysis_store import build_store_with_channels
+
+    rng = np.random.default_rng(1)
+    project, keys = build_store_with_channels(
+        tmp_path, rng.uniform(1, 2, (3, 24)), rng.uniform(1, 2, (3, 24))
+    )
+    return project.path, keys
+
+
+def _fit_only(path, n: int) -> None:
+    """Keep only the first ``n`` molecules in the stored model, as a fit of those writes it."""
+    import h5py
+
+    with h5py.File(path, "r+") as f:
+        model = f[f"idealization/{MODEL}"]
+        for name in ("idealized", "input_hash", "molecule_id", "molecule_key", "state_path"):
+            kept, dtype, attrs = model[name][:n], model[name].dtype, dict(model[name].attrs)
+            del model[name]
+            model.create_dataset(name, data=kept, dtype=dtype).attrs.update(attrs)
+
+
+@pytest.mark.parametrize("plot_id", [spec.id for spec in PLOTS])
+def test_a_plot_that_needs_a_first_fit_offers_it(offers, tmp_path, plot_id) -> None:
+    from tether.services.plots import plot_spec
+
+    page, asked = offers
+    page.set_plot(plot_id)
+    assert page.idealize_button is None  # no project
+    path, _keys = _unmodelled(tmp_path)
+    page.set_project(path)
+    if not plot_spec(plot_id).needs_model:
+        assert page.idealize_button is None
+        return
+    title = plot_spec(plot_id).title
+    assert page.empty_text == (
+        f"{title} needs an idealization model, and this project has none. "
+        "Choose Idealize now… to fit the molecules."
+    )
+    assert page.idealize_button.text() == "Idealize now…"
+    page.idealize_button.click()
+    assert asked == ["asked"]
+    page.remove_series(0)
+    assert page.idealize_button is None  # the plot lacks a series first
+
+
+def test_a_failure_to_draw_is_not_replaced_by_the_offer(offers, tmp_path, monkeypatch) -> None:
+    from tether.gui import analysis_section
+
+    def fail(*_args, **_kwargs):
+        raise RuntimeError("the disk is gone")
+
+    page, _asked = offers
+    page.set_project(_unmodelled(tmp_path)[0])
+    monkeypatch.setattr(analysis_section, "compose_plot", fail)
+    page.set_plot("population_dwell_times")
+    assert "the disk is gone" in page.empty_text
+    assert page.idealize_button is None
+
+
+def test_a_layer_with_molecules_the_model_lacks_counts_them_and_offers_a_fit(
+    offers, modelled
+) -> None:
+    from tether.project import Project
+
+    page, asked = offers
+    path, keys = modelled
+    page.set_project(path)
+    page.set_plot("population_state_number")
+    page.set_model(MODEL)
+    assert page.unfitted_text is None and page.idealize_button is None  # every one is fitted
+
+    _fit_only(path, 1)
+    page.refresh()
+    page.add_series(PlotSeries("Fitted", [keys[0]]))
+    assert page.outcome.drawn
+    assert page.unfitted_text == "No fit in the model 'vbconhmm' — All molecules: 3 molecule(s)."
+    page.add_series(PlotSeries("Last two", keys[2:]))
+    line = "No fit in the model 'vbconhmm' — All molecules: 3 molecule(s); Last two: 2 molecule(s)."
+    assert page.unfitted_text == line
+    page.idealize_button.click()
+    assert asked == ["asked"]
+
+    # A plot that refuses a series with no fitted molecule still says which lack a fit.
+    page.set_plot("population_model_gaussian_overlay")
+    assert not page.outcome.drawn and page.unfitted_text == line
+    # A plot that reads no model needs no fit.
+    page.set_plot("population_apparent_e_histogram")
+    assert page.unfitted_text is None and page.idealize_button is None
+
+    # A rejected molecule is not in the plot, so it is not counted.
+    Project.open(path).reject(keys[3])
+    page.set_plot("population_state_number")
+    assert "All molecules: 2 molecule(s); Last two: 1 molecule(s)." in page.unfitted_text
+
+
+def test_a_page_with_no_way_to_fit_offers_nothing(section, modelled) -> None:
+    path, _keys = modelled
+    _fit_only(path, 1)
+    section.set_project(path)
+    section.set_plot("population_state_number")
+    assert section.outcome.drawn
+    assert section.unfitted_text is None and section.idealize_button is None
+
+
+def test_idealize_now_opens_curates_dialog_and_the_plot_is_drawn_when_the_fit_ends(
+    fit_window, qtbot, tmp_path, fit_sidecar
+) -> None:
+    shell = fit_window
+    project, _keys = fits._store(tmp_path)
+    assert shell.load_project(project.path) is not None, shell.status_message
+    page = shell.analysis_section
+    shell.set_section("analyze")
+    page.set_plot("population_dwell_times")
+    assert not page.outcome.drawn
+    page.idealize_button.click()
+    dialog = shell.idealize_dialog
+    assert dialog is not None and dialog.dialog.isVisible()
+    # The menu's action, in Curate and correct as here, shows this very dialog while it fits.
+    fit_sidecar.gate = threading.Event()
+    try:
+        dialog.ok_button.click()
+        assert dialog.running
+        shell.idealize_project_action.trigger()
+        assert shell.idealize_dialog is dialog
+    finally:
+        fit_sidecar.gate.set()
+    fits._wait_for_the_fit(shell, qtbot)
+    assert dialog.state == "done"
+    qtbot.waitUntil(lambda: page.outcome.drawn, timeout=fits.APPLY_LIMIT_MS)
+    assert page.model_name == MODEL
+
+
+@pytest.mark.parametrize("from_plot", [True, False])
+def test_the_plot_reads_the_new_model_only_when_it_asked_for_the_fit(
+    fit_window, qtbot, tmp_path, fit_sidecar, from_plot
+) -> None:
+    shell = fit_window
+    project, _keys = fits._stale_store(tmp_path, stale=[False, False, False])
+    _fit_only(project.path, 1)
+    assert shell.load_project(project.path) is not None, shell.status_message
+    page = shell.analysis_section
+    page.set_plot("population_state_number")
+    page.set_model(MODEL)
+    page.idealize_button.click()
+    if not from_plot:
+        shell.idealize_project_action.trigger()  # a new dialog, opened from the menu
+    shell.idealize_dialog.set_choice(fits._fit(method="ebhmm"))
+    shell.idealize_dialog.ok_button.click()
+    fits._wait_for_the_fit(shell, qtbot)
+    qtbot.waitUntil(lambda: page.model_combo.count() == 2, timeout=fits.APPLY_LIMIT_MS)
+    if from_plot:
+        assert page.model_name == "ebhmm"
+        qtbot.waitUntil(lambda: page.unfitted_text is None, timeout=fits.APPLY_LIMIT_MS)
+        assert page.outcome.drawn and page.outcome.staleness[0].model_name == "ebhmm"
+    else:
+        assert page.model_name == MODEL
+        assert page.unfitted_text is not None
