@@ -83,12 +83,12 @@ def test_each_section_has_the_menus_its_specs_declare(shell) -> None:
         "Corrections",
         "Idealize",
     ]
-    # The Analyze section's plots live on its page (#374); its one menu is Curate and
-    # correct's Idealize menu, with the same action (#1978).
+    # The Analyze section's plots live on its page (#374); its one menu opens the dialog of
+    # "Idealize project…" (#1978).
     (analyze,) = shell.section_menus("analyze")
     assert _plain(analyze.title()) == "Idealize"
-    assert analyze.actions() == [shell.idealize_project_action]
-    assert shell.idealize_project_action in shell.section_menus("curate")[-1].actions()
+    # The gate's "Go to this step" follows it while the requirement is not met (#898).
+    assert _plain(analyze.actions()[0].text()) == "Idealize project…"
     with pytest.raises(KeyError):
         shell.section_menus("deposit")
 

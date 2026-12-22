@@ -997,8 +997,6 @@ class TetherShell:
         self._idealize_dialog: Any | None = None
         # Whether Analyze's **Idealize now…** opened it: its plot then reads the new model.
         self._idealize_for_plot = False
-        # The one "Idealize project…" action, in the Idealize menu of two sections (#1978).
-        self._act_idealize_project: Any | None = None
         # The open "Threshold-reject…" dialog (#643), retained while it shows, or None.
         self._threshold_dialog: Any | None = None
         # The standalone-tMAVEN hand-off seam (export + return-leg import). None (no
@@ -2178,10 +2176,10 @@ class TetherShell:
         stamped into it), so each declares ``writes_project=True``, as Curate and correct does.
 
         Each section also declares its menus (#342): Import and Calibration (#353) in
-        Prepare; Curation, Hand-off and Conditions in Curate and correct. Analyze shows
-        Curate and correct's Idealize menu too (#1978), for the plots that read a fit; its
-        plots are chosen on its page, the plot builder (#374). Only Curate and correct
-        declares the curation keymap scope, so the curation keys act only there.
+        Prepare; Curation, Hand-off and Conditions in Curate and correct; Idealize in
+        Analyze (#1978), for the plots that read a fit. Its plots are chosen on its page,
+        the plot builder (#374). Only Curate and correct declares the curation keymap
+        scope, so the curation keys act only there.
         """
         browser_panel = self._browser_panel
         return SectionRegistry(
@@ -2280,7 +2278,7 @@ class TetherShell:
                         MenuSpec(
                             id="idealize",
                             title="I&dealize",
-                            populate=lambda _host, menu: self._populate_idealize_menu(menu),
+                            populate=lambda _host, menu: self._populate_analyze_idealize_menu(menu),
                         ),
                     ),
                 ),
@@ -2851,20 +2849,27 @@ class TetherShell:
         menu.aboutToShow.connect(self.sync_correction_controls)
 
     def _populate_idealize_menu(self, menu: Any) -> None:
-        """Add "Idealize project…", the whole-project fit, to ``menu`` (#625, §7.4).
+        """Curate and correct's Idealize menu: the whole-project fit (#625, §7.4).
 
-        Curate and correct and Analyze (#1978) each show it: one action in both menus, so
-        the two never differ. It opens the "Idealize project…" dialog, as the ``I`` key
-        does; the key is the curation keymap's, so the action carries no shortcut of its own.
+        Its one action opens the "Idealize project…" dialog, as the ``I`` key does; the
+        key is the curation keymap's, so the action carries no shortcut of its own.
         """
-        if self._act_idealize_project is not None:
-            menu.addAction(self._act_idealize_project)
-            return
+        self._idealize_menu = menu
         self._act_idealize_project = menu.addAction("Idealize &project…")
         self._act_idealize_project.triggered.connect(self.show_idealize_dialog)
         # A fit needs extracted traces; a busy or read-only window says why on the status
         # line when the action is chosen, as the I key does.
         self.require(self._act_idealize_project, "traces")
+
+    def _populate_analyze_idealize_menu(self, menu: Any) -> None:
+        """Analyze's Idealize menu (#1978): Curate and correct's whole-project fit, from here.
+
+        An action of its own that opens the same dialog: the ``I`` key acts in Curate and
+        correct only, so nothing that entry shows about its key can show here.
+        """
+        self._act_analyze_idealize = menu.addAction("Idealize &project…")
+        self._act_analyze_idealize.triggered.connect(self.show_idealize_dialog)
+        self.require(self._act_analyze_idealize, "traces")
 
     @property
     def idealize_project_action(self) -> Any:

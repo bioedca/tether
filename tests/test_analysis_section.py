@@ -1452,12 +1452,16 @@ def test_idealize_now_opens_curates_dialog_and_the_plot_is_drawn_when_the_fit_en
     dialog = shell.idealize_dialog
     assert dialog is not None and dialog.dialog.isVisible()
     # The menu's action, in Curate and correct as here, shows this very dialog while it fits.
+    (menu,) = shell.section_menus("analyze")
+    here = menu.actions()[0]
     fit_sidecar.gate = threading.Event()
     try:
         dialog.ok_button.click()
         assert dialog.running
-        shell.idealize_project_action.trigger()
-        assert shell.idealize_dialog is dialog
+        for action in (shell.idealize_project_action, here):
+            dialog.dialog.close()
+            action.trigger()
+            assert shell.idealize_dialog is dialog and dialog.dialog.isVisible()
     finally:
         fit_sidecar.gate.set()
     fits._wait_for_the_fit(shell, qtbot)
