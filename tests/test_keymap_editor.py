@@ -124,6 +124,9 @@ def test_a_keymap_saved_before_the_large_window_steps_gains_them(tmp_path) -> No
     """A file without the Shift steps (#1956) gets them; a chord it already uses is kept."""
     from pyqtgraph.Qt import QtCore
 
+    from tether.gui.keymap_editor import chord_label
+
+    key = QtCore.Qt.Key
     large = {
         A.WINDOW_START_DEC_LARGE,
         A.WINDOW_START_INC_LARGE,
@@ -132,7 +135,7 @@ def test_a_keymap_saved_before_the_large_window_steps_gains_them(tmp_path) -> No
     }
     defaults = Keymap.default()
     older = Keymap({c: cmd for c, cmd in defaults.bindings.items() if cmd.action not in large})
-    plus = (int(QtCore.Qt.Key.Key_Plus), _SHIFT)
+    plus = (int(key.Key_Plus), _SHIFT)
     older.bindings[plus] = Command(A.GRID)
     older.save(tmp_path / "keymap.json")
 
@@ -140,8 +143,10 @@ def test_a_keymap_saved_before_the_large_window_steps_gains_them(tmp_path) -> No
 
     assert loaded.bindings == {**defaults.bindings, plus: Command(A.GRID)}
     rows = dict(loaded.cheatsheet())
-    assert rows["Shift+-"] == rows["Shift+_"] == "Analysis-window start −10"
-    assert rows["Shift+="] == "Analysis-window start +10"
+    # The rows hold the native text of a chord: "Shift+-", or "⇧-" on macOS.
+    for minus in (key.Key_Minus, key.Key_Underscore):
+        assert rows[chord_label(int(minus), _SHIFT)] == "Analysis-window start −10"
+    assert rows[chord_label(int(key.Key_Equal), _SHIFT)] == "Analysis-window start +10"
 
 
 @pytest.fixture
