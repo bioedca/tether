@@ -231,6 +231,10 @@ selects the molecule with that number: `12` selects `mol-12`. When the box above
 hides that molecule, the list shows all molecules first. When no molecule has that name, the
 status bar says so.
 
+To find a row of an [exported molecule table](export-results.md#export-the-molecule-table) in
+the list, copy its `display_name` into **Go to molecule**. Its whole `molecule_id` or
+`molecule_key` works too.
+
 ### Count and filter the molecules
 
 Above the list, two lines count the molecules. The first line counts the molecules of the

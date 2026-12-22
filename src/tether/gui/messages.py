@@ -9,7 +9,9 @@ Every message the window gives goes through one [`MessageCenter`][]. It
 * shows the newest message in the status bar, always: a later message replaces an earlier
   warning or error there (#1925). A warning or an error stays *held* until the user presses
   **Dismiss**: while a later line covers it, **Show warning** beside **Dismiss** opens it in
-  the panel, and a held message that offers an action (**Add categories…**) keeps its button;
+  the panel, and a held message that offers an action (**Add categories…**) keeps its button.
+  A plain result line can offer one too (**Open folder**, #1979): its button lasts as long as
+  the line is the latest;
 * elides a message longer than the status bar with ``…`` and opens it whole in the panel
   on a click; the panel wraps long text and shows each affected file of a message as an
   entry of its own;
@@ -204,9 +206,9 @@ class MessageCenter:
     """The messages of one window: history, status bar, held warnings and the log file.
 
     Build it on the main thread, after the ``QApplication``. It adds three buttons to the
-    status bar: the action a held message offers (**Add categories…**), **Show warning**,
-    shown while a later line covers a held warning or error, and **Dismiss**, shown while one
-    is held.
+    status bar: the action the latest line or a held message offers (**Open folder**,
+    **Add categories…**), **Show warning**, shown while a later line covers a held warning or
+    error, and **Dismiss**, shown while one is held.
 
     Parameters
     ----------
@@ -227,7 +229,9 @@ class MessageCenter:
         self._history: list[Message] = []
         # The warnings and errors given since the last Dismiss, oldest first (#1925).
         self._held: list[Message] = []
-        self._action: tuple[Message, Callable[[], object]] | None = None
+        self._action: tuple[Message, str, Callable[[], object]] | None = None
+        # The action of the latest line, when that line is a plain result (#1979).
+        self._offer: tuple[Message, str, Callable[[], object]] | None = None
         self._listeners: list[Any] = []
         self._viewer: Callable[[Message], None] | None = None
         self._shown = ""
@@ -298,7 +302,7 @@ class MessageCenter:
 
     @property
     def action_button(self) -> Any:
-        """The button of the action a held message offers, such as **Add categories…**."""
+        """The button of the action the latest line offers, else of a held message's."""
         return self._action_button
 
     @property
@@ -349,8 +353,10 @@ class MessageCenter:
             One entry per affected file, shown under the message in the panel (#1925).
         action : tuple of (str, callable), optional
             The label and the callback of an action that answers the message, such as
-            ``("Add categories…", open_editor)``. Its button stays in the status bar while
-            the message is held, and pressing it dismisses the message.
+            ``("Add categories…", open_editor)``. The button of a warning or an error stays
+            in the status bar while the message is held, and pressing it dismisses the
+            message. The button of an info line goes when it is pressed or when a later
+            message replaces the line (#1979); the action of a held message shows again then.
 
         Returns
         -------
@@ -362,14 +368,14 @@ class MessageCenter:
         )
         self._history.append(message)
         del self._history[:-_HISTORY_LIMIT]
+        self._offer = None
         if message.level is not Level.INFO:
             self._held.append(message)
             del self._held[:-_HISTORY_LIMIT]
             if action is not None:
-                self._action = (message, action[1])
-                self._action_button.setText(action[0])
-                self._action_button.setAccessibleName(action[0].rstrip("…").rstrip("."))
-                self._action_button.setToolTip(f"{action[0].rstrip('…')}: {text}")
+                self._action = (message, *action)
+        elif action is not None:
+            self._offer = (message, *action)
         self._sync()
         self._write(message)
         for listener in list(self._listeners):
@@ -410,7 +416,13 @@ class MessageCenter:
             self._show.setText(_show_text(self._held))
         self._show.setVisible(covered)
         self._dismiss.setVisible(held)
-        self._action_button.setVisible(self._action is not None)
+        offered = self._offer or self._action
+        if offered is not None:
+            message, label, _run = offered
+            self._action_button.setText(label)
+            self._action_button.setAccessibleName(label.rstrip("…").rstrip("."))
+            self._action_button.setToolTip(f"{label.rstrip('…')}: {message.text}")
+        self._action_button.setVisible(offered is not None)
         self._show_latest()
 
     def _show_latest(self) -> None:
@@ -469,12 +481,16 @@ class MessageCenter:
         return right - left
 
     def _run_action(self) -> None:
-        action, self._action = self._action, None
+        if self._offer is not None:
+            action, self._offer = self._offer, None
+        else:
+            action, self._action = self._action, None
         if action is not None:
-            if action[0] in self._held:
-                self._held.remove(action[0])
+            message, _label, run = action
+            if message in self._held:
+                self._held.remove(message)
             self._sync()
-            action[1]()
+            run()
 
     def _show_held(self) -> None:
         if self._held:
