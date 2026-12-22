@@ -16,8 +16,9 @@ things:
 * the **preview** — a Matplotlib `FigureCanvasQTAgg` holding the `Figure` that
   [`compose_plot`][tether.services.plots.compose_plot] drew with the
   [`tether.analysis.plot_export`][] renderer. The preview and an export are therefore the
-  same figure (ADR-0124); there is no second, pyqtgraph drawing of it. The figure keeps the
-  export's white background in a dark theme for the same reason.
+  same figure (ADR-0124); there is no second, pyqtgraph drawing of it. On the screen its
+  background, text and axes take the colours of the window theme (ADR-0174, #1936); the
+  figure itself keeps the export's colours, so a file is black on white in every theme.
 
 Each change of the plot, the model, a state or the layer list draws the plot again, once.
 
@@ -119,10 +120,12 @@ from __future__ import annotations
 
 import html
 from dataclasses import dataclass, replace
+from functools import cache
 from pathlib import Path
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any
 
+from tether.gui import theme
 from tether.services.base import ServiceError
 from tether.services.compositions import (
     OpenCompositionRequest,
@@ -532,6 +535,23 @@ def _shortfall(
     return tuple(named)
 
 
+@cache
+def _preview_canvas() -> type:
+    """Return the preview's canvas class: it draws the figure in the window theme's colours.
+
+    Only the draw on the screen passes through ``draw``. ``Figure.savefig`` renders by itself,
+    so a file never takes the theme's colours (ADR-0174).
+    """
+    from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg  # noqa: PLC0415
+
+    class PreviewCanvas(FigureCanvasQTAgg):
+        def draw(self) -> None:
+            with theme.figure_colors(self.figure):
+                super().draw()
+
+    return PreviewCanvas
+
+
 class AnalysisSection:
     """The Analyze section's page: plot choice, layer list and one Matplotlib preview.
 
@@ -758,6 +778,7 @@ class AnalysisSection:
         self._sync_plot_controls()
         self._rebuild_add_menu()
         self.refresh()
+        theme.subscribe(self._on_theme_changed)
 
     # --- accessors -----------------------------------------------------------
 
@@ -933,7 +954,10 @@ class AnalysisSection:
 
     @property
     def figure(self) -> Figure | None:
-        """The `Figure` on the preview canvas — the one an export writes — or ``None``."""
+        """The `Figure` on the preview canvas — the one an export writes — or ``None``.
+
+        It has the export's colours; the canvas lends it the theme's while it draws.
+        """
         return self._outcome.figure
 
     @property
@@ -1370,9 +1394,7 @@ class AnalysisSection:
         previous = self._canvas
         self._canvas = None
         if outcome.figure is not None:
-            from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg  # noqa: PLC0415
-
-            self._canvas = FigureCanvasQTAgg(outcome.figure)
+            self._canvas = _preview_canvas()(outcome.figure)
             self._canvas.setObjectName("analysis-canvas")
             self._canvas_layout.addWidget(self._canvas)
             self._preview.setCurrentWidget(self._canvas_host)
@@ -1397,6 +1419,11 @@ class AnalysisSection:
         self._sync_buttons()
         if announce and self._status is not None and outcome.drawn:
             self._status(_drawn_message(outcome))
+
+    def _on_theme_changed(self, _active: theme.Theme) -> None:
+        """Draw the preview again in the new theme's colours; the plot is not made again."""
+        if self._canvas is not None:
+            self._canvas.draw_idle()
 
     # --- the population line (#1973) -----------------------------------------
 
@@ -1716,6 +1743,7 @@ class AnalysisSection:
         if self._closed:
             return
         self._closed = True
+        theme.unsubscribe(self._on_theme_changed)
         self._efficiency_callbacks.clear()
         if self._canvas is not None:
             self._canvas_layout.removeWidget(self._canvas)

@@ -37,7 +37,7 @@ How the theme reaches the window:
   (#636, ADR-0123); this module itself reads and writes no file.
 * Plots and the napari viewer are not drawn from the ``QPalette``, so each dock
   [`subscribe`][]\\ s and re-colours itself; [`style_graphics`][] does the
-  pyqtgraph part.
+  pyqtgraph part and [`figure_colors`][] the Matplotlib part (ADR-0174).
 
 Qt is imported lazily inside the functions that need it, so importing this module
 costs no Qt, matching the rest of [`tether.gui`][].
@@ -49,7 +49,8 @@ import json
 import logging
 import re
 import weakref
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass
 from functools import cache
 from importlib import resources
@@ -76,6 +77,7 @@ __all__ = [
     "brand_pixmap",
     "contrast_ratio",
     "current",
+    "figure_colors",
     "heading_font",
     "icon",
     "icon_renders",
@@ -580,6 +582,81 @@ def style_graphics(graphics: Any, active: Theme | None = None) -> None:
             item.legend.setLabelTextColor(text)
             for _sample, label in item.legend.items:  # setLabelTextColor only stores it
                 label.setText(label.text)
+
+
+@contextmanager
+def figure_colors(figure: Any, active: Theme | None = None) -> Iterator[None]:
+    """Lend a Matplotlib ``Figure`` the colours of ``active`` for one draw (ADR-0174).
+
+    Only the paper and the ink change: white faces and edges take ``plot-background``, and
+    black text, lines and edges take ``text``. In a light theme only the margin takes
+    ``plot-background``: the plot area stays white, because the fourth series colour has a
+    contrast of 3.06 on white and less than 3 on the plot background of each light theme.
+
+    A data colour stays the one an export writes. So does what lies on the data and not on
+    the paper: every mark over a heat map, and a row of markers with no line, such as the
+    peaks on the anticorrelation events.
+
+    The figure has its own colours back when the block ends, so a file saved from it at any
+    other time is the same in every theme.
+    """
+    active = active or current()
+    paper, ink = active.color("plot-background"), active.color("text")
+    before = figure.findobj()
+    undo = _swap_colors(figure, [figure.patch], {"white": paper})
+    dark = {"white": paper} if active.base == "dark" else {}
+    undo += _swap_colors(figure, before, {"black": ink, **dark})
+    try:
+        yield
+    finally:
+        for setter, value in undo:
+            setter(value)
+        # An axis makes the ticks it still needs while it draws, as copies of its first one.
+        known = {id(artist) for artist in before}
+        made = [artist for artist in figure.findobj() if id(artist) not in known]
+        _swap_colors(figure, made, {ink: "black"})
+
+
+def _swap_colors(
+    figure: Any, artists: Iterable[Any], swaps: Mapping[str, str]
+) -> list[tuple[Callable[[Any], None], Any]]:
+    """Give ``artists`` the colours ``swaps`` names; return the calls that undo it."""
+    from matplotlib.collections import Collection, QuadMesh
+    from matplotlib.colors import to_rgb, to_rgba_array
+    from matplotlib.image import AxesImage
+    from matplotlib.lines import Line2D
+    from matplotlib.patches import Patch
+    from matplotlib.text import Text
+
+    properties = {
+        Text: ("color",),
+        Line2D: ("color", "markerfacecolor", "markeredgecolor"),
+        Patch: ("facecolor", "edgecolor"),
+        Collection: ("facecolor", "edgecolor"),
+    }
+    on_data: set[int] = set()
+    for ax in figure.axes:
+        if any(isinstance(child, (QuadMesh, AxesImage)) for child in ax.get_children()):
+            on_data.update(map(id, (*ax.lines, *ax.texts, *ax.patches, *ax.collections)))
+        on_data.update(id(line) for line in ax.lines if line.get_linestyle() == "None")
+    table = [(to_rgb(old), to_rgb(new)) for old, new in swaps.items()]
+    undo: list[tuple[Callable[[Any], None], Any]] = []
+    for artist in artists:
+        if id(artist) in on_data:
+            continue
+        names = next((n for kind, n in properties.items() if isinstance(artist, kind)), ())
+        for name in names:
+            value = getattr(artist, f"get_{name}")()
+            colors = to_rgba_array(value)
+            changed = colors.copy()
+            for old, new in table:
+                seen = (colors[:, 3] > 0) & (abs(colors[:, :3] - old) < 1e-6).all(axis=1)
+                changed[seen, :3] = new
+            if (changed != colors).any():
+                setter = getattr(artist, f"set_{name}")
+                undo.append((setter, value))
+                setter(changed if isinstance(artist, Collection) else tuple(changed[0]))
+    return undo
 
 
 # --- interface icons (#677) -------------------------------------------------------

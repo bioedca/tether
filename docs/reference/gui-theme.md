@@ -1,5 +1,5 @@
 ---
-description: "How to select the light or dark theme and the trace colors of the Tether application window, and the checks the trace colors passed."
+description: "How to select one of the eight themes and the trace colors of the Tether application window, and the checks the colors passed."
 ---
 
 <!--
@@ -14,8 +14,8 @@ Tether application window. Also anyone who wants to know the trace colors and ho
 checked. It assumes you can
 open the Tether application window. It does not assume you know Qt or color science.
 
-The Tether application window has a light theme and a dark theme, and two sets of trace colors.
-This page tells you how to select a theme and a set of trace colors. It also records the
+The Tether application window has eight themes, four light and four dark, and two sets of
+trace colors. This page tells you how to select a theme and a set of trace colors. It also records the
 trace colors and how they were checked.
 
 ## Select a theme
@@ -30,10 +30,13 @@ To select a theme yourself, use **View → Theme**:
 | System | The application window follows the operating system. This is the default. |
 | Light | The application window is always light. |
 | Dark | The application window is always dark. |
+| Catppuccin Latte, Everforest Light, Rosé Pine Dawn | The application window is light, in the colors of that palette. |
+| Gruvbox Dark, Kanagawa Wave, Tokyo Night | The application window is dark, in the colors of that palette. |
 
 The application window, the plots and the movie viewer change immediately. You do not have to start
 Tether again. Tether keeps your selection for the next session, and you can also change it in
-**Edit → Preferences…**.
+**Edit → Preferences…**. In that window, a picture shows each theme when you point at its name in
+the list. The application window changes only when you select the name.
 
 If the operating system does not report a scheme, the System item gives the light theme.
 
@@ -63,16 +66,18 @@ If Tether cannot write that file, your selection holds until you close Tether an
 bar says that it was not kept.
 
 The trace colors do not change the figures that Tether exports or any data. Each theme has
-its own value of each color (see [Trace colors](#trace-colors)).
+its own value of each color (see [Trace colors](#trace-colors)). A theme named after a palette
+uses the trace colors of Light or Dark.
 
 ## What the theme changes
 
 - **The application window.** Tether uses the Qt Fusion style on all operating systems, with the colors
-  of the theme. The selected item is ink on light, or chalk on dark. The brand has no
-  accent color.
+  of the theme. In Light and Dark the selected item is ink or chalk, because the brand has no
+  accent color. In the other themes it has a color of the palette.
 - **The plots.** The background, the axes, the grid and the labels of each plot take the
   colors of the theme. No plot has a black background in the light theme.
-- **The movie viewer.** The napari viewer uses its own `light` or `dark` theme.
+- **The movie viewer.** The napari viewer uses its own `light` or `dark` theme. The area around
+  the image has the window color of the Tether theme.
 - **Section titles.** Section titles use Red Hat Display. Body text, tables and numbers
   use the system font. If Tether cannot load the font files, it uses the system font
   and writes one line in the log.
@@ -80,9 +85,34 @@ its own value of each color (see [Trace colors](#trace-colors)).
 The theme does not change the figures that Tether exports. Exported figures are made
 with Matplotlib and have no brand element ([ADR-0044](../adr/0044-matplotlib-base-plot-export-backend.md)).
 
-The application-window colors are the tokens in `src/tether/gui/assets/brand/tokens.json`
-(see [Brand](../brand.md)). The module `tether.gui.theme` is the only module in
-`src/tether/gui` that contains a color value. A test makes sure of this.
+The colors of Light and Dark are the tokens in `src/tether/gui/assets/brand/tokens.json`
+(see [Brand](../brand.md)). Each other theme has one file in `src/tether/gui/assets/themes/`
+(see [Themes from editor palettes](#themes-from-editor-palettes)). The module
+`tether.gui.theme` is the only module in `src/tether/gui` that contains a color value. A test makes sure of this.
+
+## Themes from editor palettes
+
+Six themes use the colors of known editor palettes
+([#1936](https://github.com/bioedca/tether/issues/1936)). Tether read the colors from the npm
+package `tm-themes`, version 1.12.13. Each palette has the MIT license.
+
+| Theme | Base | Palette project |
+|---|---|---|
+| Catppuccin Latte | Light | [catppuccin/vscode](https://github.com/catppuccin/vscode) |
+| Everforest Light | Light | [sainnhe/everforest-vscode](https://github.com/sainnhe/everforest-vscode) |
+| Rosé Pine Dawn | Light | [rose-pine/vscode](https://github.com/rose-pine/vscode) |
+| Gruvbox Dark | Dark | [jdinhify/vscode-theme-gruvbox](https://github.com/jdinhify/vscode-theme-gruvbox) |
+| Kanagawa Wave | Dark | [paccodes/kanagawa-vscode-theme](https://github.com/paccodes/kanagawa-vscode-theme) |
+| Tokyo Night | Dark | [tokyo-night/tokyo-night-vscode-theme](https://github.com/tokyo-night/tokyo-night-vscode-theme) |
+
+Some palette colors have too little contrast for text. Tether made these colors darker or lighter
+until the text had a contrast of 4.5 : 1. The plot backgrounds changed too, until each trace color
+had a contrast of 3 : 1. The theme file names each changed color and its first value. The file
+`NOTICE.txt` beside the theme files has the copyright and license of each palette.
+
+The palettes have no trace colors of their own. A theme with a light base uses the trace colors of
+Light, and a theme with a dark base uses those of Dark. Thus the color-vision check below is the
+same for each theme.
 
 ## Icons and progress cues
 
@@ -163,8 +193,8 @@ has one value for each theme.
 | Idealized | `#121417` (17.8 : 1) | `#f2f4f5` (17.4 : 1) | `#121417` (17.8 : 1) | `#f2f4f5` (17.4 : 1) |
 
 The ratio is the WCAG 2.x contrast against the plot background of the theme (`#fbfbfa`
-light, `#0d0f12` dark). Each trace color has a contrast of 3 : 1 or more. Each text
-color of the application window has a contrast of 4.5 : 1 or more.
+light, `#0d0f12` dark). In each theme, each trace color has a contrast of 3 : 1 or more. Each
+text color of the application window has a contrast of 4.5 : 1 or more.
 
 ### Sources of the safe set
 

@@ -100,6 +100,45 @@ def test_every_trace_token_reaches_3_to_1(name: str, palette: str) -> None:
         assert ratio >= LINE_FLOOR, (name, palette, token, round(ratio, 2))
 
 
+@pytest.mark.parametrize("name", theme.THEME_NAMES)
+def test_every_series_colour_reaches_3_to_1_on_the_analyze_preview(name: str) -> None:
+    """The preview keeps the export's data colours, so its plot area must suit them (ADR-0174)."""
+    figure_module = pytest.importorskip("matplotlib.figure")
+    from matplotlib.colors import to_hex
+
+    from tether.analysis.plot_export import SERIES_COLORS
+
+    figure = figure_module.Figure()
+    ax = figure.add_subplot()
+    active = theme.theme(name)
+    with theme.figure_colors(figure, active):
+        area, ink = to_hex(ax.get_facecolor()), to_hex(ax.title.get_color())
+        assert to_hex(figure.get_facecolor()) == active.color("plot-background")
+    assert ink == active.color("text")
+    assert theme.contrast_ratio(ink, area) >= TEXT_FLOOR
+    for color in SERIES_COLORS:
+        assert theme.contrast_ratio(color, area) >= LINE_FLOOR, (name, color, area)
+    assert to_hex(ax.get_facecolor()) == to_hex(figure.get_facecolor()) == "#ffffff"
+    assert to_hex(ax.title.get_color()) == "#000000"
+
+
+def test_a_tick_made_during_a_themed_draw_goes_back_to_black() -> None:
+    """An axis copies its first tick for each one it still needs, theme colour included."""
+    figure_module = pytest.importorskip("matplotlib.figure")
+    from matplotlib.colors import to_hex
+
+    figure = figure_module.Figure()
+    axis = figure.add_subplot().xaxis
+    few = len(axis.get_major_ticks())
+    with theme.figure_colors(figure, theme.theme("dark")):
+        axis.set_ticks(range(few + 5))
+        ticks = axis.get_major_ticks()
+        assert to_hex(ticks[-1].label1.get_color()) == theme.theme("dark").color("text")
+    assert len(ticks) == few + 5
+    assert {to_hex(tick.label1.get_color()) for tick in ticks} == {"#000000"}
+    assert {to_hex(tick.tick1line.get_color()) for tick in ticks} == {"#000000"}
+
+
 @pytest.mark.parametrize("palette", list(theme.TRACE_PALETTES))
 @pytest.mark.parametrize("name", theme.THEME_NAMES)
 def test_the_idealized_path_meets_the_floor_and_differs_from_e(name: str, palette: str) -> None:

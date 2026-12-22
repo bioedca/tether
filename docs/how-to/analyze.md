@@ -50,8 +50,10 @@ The **Analyze** section draws each population plot of Tether. It has three parts
   **Undecided**, **Rejected**), each category and each tag. A value is not offered when a
   molecule in it shares its key with a molecule outside it. **Remove** takes out the selected
   series. Each series has its own color on the figure.
-- The figure. It is the same figure that an export writes. Under it, the population line
-  says what each series holds and how many of its molecules the plot draws.
+- The figure. It is the same figure that an export writes. Its background and text take the
+  colors of the window theme. An exported file always has black text on white.
+  Under the figure, the population line says what each series holds and how many of its
+  molecules the plot draws.
 
 1. Open the project with `tether-gui movie.tether`.
 2. Choose **View → Section → Analyze**.
