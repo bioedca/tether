@@ -110,7 +110,7 @@ Kinetics:
 - **Transition-synchronized heatmap**: FRET efficiency against time, with the traces lined up
   at a change of state. It needs a fit.
 - **Successive-frame FRET cloud (E at frame i vs i + 1)**: FRET efficiency in each frame
-  against the next frame, with no idealization.
+  against the next frame.
 
 Quality checks:
 

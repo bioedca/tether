@@ -284,7 +284,7 @@ PLOT_DESCRIPTIONS: Mapping[str, str] = MappingProxyType(
             "FRET efficiency against time, with the traces lined up at a change of state"
         ),
         "population_successive_frame_cloud": (
-            "FRET efficiency in each frame against the next frame, with no idealization"
+            "FRET efficiency in each frame against the next frame"
         ),
         "population_cross_correlation": (
             "How the donor and acceptor signals change together, at each time lag"
