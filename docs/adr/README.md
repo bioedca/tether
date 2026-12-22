@@ -226,6 +226,7 @@ else would make it a worse historical record in exchange for a working link.
 | [0171](0171-finish-curation-record.md) | Finish curation is a record of each movie in `/settings/curation_finishes` | accepted | §7.13 (FR-WORKFLOW-2, FR-WORKFLOW-3), §7.5 (the curation filter) |
 | [0172](0172-text-only-modules-and-tests-of-linux-runner-scripts-run-on-the-linux-leg-only.md) | Text-only modules and tests of Linux-runner scripts run on the Linux leg only | accepted | §12.6 (CI merge gate) |
 | [0173](0173-the-run-on-main-reuses-the-result-of-a-candidate-with-the-same-tree.md) | The run on main reuses the result of a candidate with the same tree, and a release tag needs a full run | accepted | §12.6 (CI merge gate) |
+| [0175](0175-greptile-reviews-are-free-at-lite-and-the-changed-files-and-the-budget-decide-a-paid-tier.md) | Greptile reviews are free at lite, and the changed files and the budget decide a paid tier | accepted; amends [ADR-0142](0142-greptile-is-the-metered-gate-for-code-and-codex-closes-docs-and-tests.md) (the one standard review, the budget and the no-credit fallback), [ADR-0069](0069-one-metered-review-then-the-codex-close.md) (the cap now counts paid tiers only) and [ADR-0163](0163-sprint-projects-run-with-a-coordinator-and-the-maintainer-decides-on-the-decision-desk.md) (the seat of 50 credits a cycle is replaced by the maintainer's budget); their other decisions govern unchanged | §12 (development & version-control protocol) |
 
 <!-- gen:adr-index end -->
 

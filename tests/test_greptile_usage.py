@@ -1205,3 +1205,248 @@ def test_the_copy_line_round_trips() -> None:
     assert line == "<!-- greptile-budget 35 since 2026-12-07T23:07:00Z -->"
     assert usage.BUDGET_COPY_VALUE.fullmatch(usage.BUDGET_COPY.search(line).group(1))
     assert usage.budget_copy_line(None) == "<!-- greptile-budget none -->"
+
+
+# The tiers (ADR-0175). On Core a lite review is free; the changed files and the budget decide when
+# a pull request's gate review is asked at base or plus, and nothing here ever answers apex.
+
+
+def _file(name: str, changes: int = 1, previous: str | None = None) -> dict:
+    entry: dict = {"filename": name, "changes": changes}
+    return {**entry, "previous_filename": previous} if previous else entry
+
+
+def _changed(*files: dict) -> list:
+    return [
+        (tuple(n for n in (f["filename"], f.get("previous_filename")) if n), f["changes"])
+        for f in files
+    ]
+
+
+@pytest.mark.parametrize(
+    ("files", "tier"),
+    [
+        ([_file("schema/parity_tolerance.json")], "plus"),
+        ([_file("src/tether/io/schema.py"), _file("docs/PRD.md")], "plus"),
+        ([_file("src/tether/project/lock.py", 2)], "plus"),
+        ([_file("src/tether/analysis/dwell.py", 90), _file("src/tether/fret/e.py", 60)], "plus"),
+        ([_file("src/tether/analysis/dwell.py", 149)], "base"),
+        ([_file("src/tether/imaging/extract.py", 3), _file("tests/test_extract.py", 900)], "base"),
+        ([_file("AGENTS.md")], "base"),
+        ([_file("docs/agents/AGENTS.md")], "base"),
+        ([_file("CLAUDE.md")], "base"),
+        ([_file(".agents/bin/claim.py")], "base"),
+        ([_file("sidecar/conda-lock.yml", 4000)], "base"),
+        ([_file(".github/workflows/merge-queue.yml")], "base"),
+        ([_file("src/tether/project/core.py", 50), _file("src/tether/io/sif.py", 30)], "base"),
+        ([_file("src/tether/project/core.py", 79)], "lite"),
+        ([_file("src/tether/gui/shell.py", 900), _file("src/tether/services/a.py", 900)], "lite"),
+        ([_file("docs/PRD.md", 400), _file("docs/tutorial.md")], "lite"),
+        ([_file("tests/test_io.py", 5000)], "lite"),
+        ([_file(".github/workflows/docs.yml"), _file("mkdocs.yml")], "lite"),
+        ([], "lite"),
+    ],
+)  # fmt: skip
+def test_the_changed_files_decide_the_tier(files: list[dict], tier: str) -> None:
+    """Two workers reach one tier from the changed files, and most pull requests are lite."""
+    assert usage.review_tier(_changed(*files))[0] == tier
+
+
+def test_a_renamed_file_is_read_by_both_names_and_counted_once() -> None:
+    """Moved out of a scientific package it is still a change there, at its own size."""
+    moved = _file("src/tether/services/dwell.py", 100, previous="src/tether/analysis/dwell.py")
+    assert usage.review_tier(_changed(moved))[0] == "base"
+    inside = _file("src/tether/analysis/b.py", 100, previous="src/tether/analysis/a.py")
+    assert usage.review_tier(_changed(inside))[0] == "base", "100 lines, not 200"
+
+
+def test_every_path_the_tiers_name_is_in_the_repository() -> None:
+    """A renamed directory would otherwise route to lite, silently and for every pull request."""
+    named = (*usage.PLUS_PATHS, *usage.SCIENCE_PATHS, *usage.STORE_PATHS, *usage.BASE_PATHS)
+    missing = [path for path in named if not (_REPO / path).exists()]
+    assert not missing, f"the tier table names paths that do not exist: {missing}"
+
+
+def test_no_tier_the_router_prints_is_apex() -> None:
+    """Only the maintainer asks apex: no route, no step-down and no comment text reaches it."""
+    assert "apex" not in usage.ROUTED_TIERS
+    assert set(usage.ASK) == set(usage.ROUTED_TIERS)
+    assert not any("apex" in text.lower() for text in usage.ASK.values())
+    for wanted in usage.ROUTED_TIERS:
+        for left in (0, 19, 20, 59, 60, 10_000):
+            assert usage.affordable_tier(wanted, left, 10_000) in usage.ROUTED_TIERS
+
+
+def test_a_review_costs_its_tier_less_the_discount() -> None:
+    assert [usage.tier_price(t) for t in ("base", "plus", "apex")] == [20, 60, 200]
+    assert [usage._show(n) for n in (0, 20, 100, 1960)] == ["0", "0.20", "1", "19.60"]
+
+
+@pytest.mark.parametrize(
+    ("wanted", "left", "tier"),
+    [
+        ("plus", 60, "plus"),
+        ("plus", 59, "base"),  # what cannot have plus takes base, out of the reserve
+        ("plus", 19, "lite"),
+        ("base", 1020, "base"),  # a budget of 50: the last fifth, 10 credits, is kept for plus
+        ("base", 1019, "lite"),
+        ("lite", 5000, "lite"),
+    ],
+)
+def test_the_budget_steps_a_tier_down_and_keeps_a_reserve_for_plus(
+    wanted: str, left: int, tier: str
+) -> None:
+    assert usage.affordable_tier(wanted, left, 5000) == tier
+
+
+@pytest.mark.parametrize(
+    ("body", "tier"),
+    [
+        ("@greptileai review this at plus", "plus"),
+        ("@greptile base review", "base"),
+        ("@GreptileAI tier: Apex", "apex"),
+        ("@greptileai review this at base, or plus if it is large", "plus"),
+        ("@greptileai review", None),
+        ("@greptileai review this draft", None),
+        ("@greptileai review the database queries", None),
+        ("plus is what this wants\n@greptileai review", None),
+        ("we will ask at plus later", None),
+    ],
+)
+def test_a_paid_tier_is_read_from_the_line_that_asks_for_the_review(
+    body: str, tier: str | None
+) -> None:
+    assert usage.asked_tier(body) == tier
+
+
+def _ask(body: str, when: str, author: str = "bioedca") -> dict:
+    return {"user": {"login": author}, "created_at": when, "updated_at": when, "body": body}
+
+
+_AFTER = "2026-12-24T00:00:00Z"
+
+
+def test_from_the_tiered_plan_on_only_the_paid_tiers_asked_for_are_counted(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Lite reviews, however many, cost nothing; base is 0.20 and plus 0.60."""
+    _budget(monkeypatch, "50", "2026-12-23")
+    prs = {"bioedca/tether": [_pr(n, updated=_AFTER) for n in (1, 2, 3)]}
+    reviews = {n: [_review(when=_AFTER)] * 4 for n in (1, 2, 3)}
+    comments = {
+        1: [_ask("@greptileai review this draft", _AFTER), _summary(reviews=4, when=_AFTER)],
+        2: [_ask("@greptileai review this at base", _AFTER)],
+        3: [_ask("@greptileai review this at plus", _AFTER), _ask("@greptileai trex", _AFTER)],
+    }
+    monkeypatch.setattr(usage, "_gh", _fake_gh(prs, reviews, comments=comments))
+    monkeypatch.setattr("sys.argv", _TETHER_SHARE)
+    assert usage.main() == 0
+    out = capsys.readouterr().out
+    assert "used 3.80 over 2 PR(s) since then; 46.20 left" in out  # 0.20, and 0.60 with a TREX 3
+    assert "#2  0.20 credits" in out and "#1 " not in out
+
+
+def test_a_budget_from_before_the_tiered_plan_counts_its_earlier_reviews_at_one_credit(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The count does not drop when the plan changes: what was a credit stays one."""
+    _budget(monkeypatch, "10", "2026-12-07T23:07Z")
+    before = "2026-12-10T00:00:00Z"
+    prs = {
+        "bioedca/tether": [_pr(1, updated=before), _pr(2, updated=_AFTER), _pr(3, updated=_AFTER)]
+    }
+    carried = _summary(reviews=3, when=_AFTER)  # clean before the plan, read twice more after it
+    carried["created_at"] = before
+    comments = {2: [_ask("@greptileai review this at plus", _AFTER)], 3: [carried]}
+    reviews = {1: [_review(when=before)], 2: [_review(when=_AFTER)]}
+    monkeypatch.setattr(usage, "_gh", _fake_gh(prs, reviews, comments=comments))
+    monkeypatch.setattr("sys.argv", _TETHER_SHARE)
+    assert usage.main() == 0
+    assert "used 2.60 over 3 PR(s) since then; 7.40 left" in capsys.readouterr().out
+
+
+def _tier_gh(files: list[dict], comments: list[dict], spent: list[dict] | None = None):
+    """`_gh` for `--tier 7`: its files and comments, and pull request 8 carrying ``spent``."""
+
+    def call(*args: str) -> Any:
+        if "search/issues" in args:
+            items = [_pr(8, updated=_AFTER)] if spent else []
+            return {"total_count": len(items), "incomplete_results": False, "items": items}
+        path = args[-1]
+        if path.endswith("/pulls/7/files"):
+            return files
+        return {"7": comments, "8": spent or []}[path.rsplit("/issues/", 1)[1].split("/")[0]]
+
+    return call
+
+
+def _tier(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], gh) -> list[str]:
+    monkeypatch.setattr(usage, "_gh", gh)
+    monkeypatch.setattr("sys.argv", ["greptile_usage.py", "--tier", "7"])
+    assert usage.main() == 0
+    return capsys.readouterr().out.splitlines()
+
+
+_FROZEN = [_file("schema/parity_tolerance.json"), _file("tests/test_parity.py", 40)]
+
+
+def test_tier_prints_the_tier_then_the_reason_and_the_comment_that_asks(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _budget(monkeypatch, "50", "2026-12-23")
+    out = _tier(monkeypatch, capsys, _tier_gh(_FROZEN, []))
+    assert out[0] == "plus"
+    assert "call for plus: schema/parity_tolerance.json" in out[1]
+    assert "50 of 50 credit(s) left" in out[2] and "plus costs 0.60" in out[2]
+    assert out[3].strip() == "ask: @greptileai review this at plus"
+
+
+def test_tier_is_lite_without_a_budget_whatever_the_files_call_for(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """No budget set means no credit to spend, not the old cycle's share."""
+    out = _tier(monkeypatch, capsys, _tier_gh(_FROZEN, []))
+    assert out[0] == "lite" and "call for plus" in out[1] and "no budget is set" in out[2]
+
+
+def test_tier_is_lite_once_the_pull_request_has_asked_for_a_paid_review(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """One paid review per pull request (ADR-0069): the lite reviews after it stay free."""
+    _budget(monkeypatch, "50", "2026-12-23")
+    asked = [_ask("@greptileai review this at plus", _AFTER)]
+    out = _tier(monkeypatch, capsys, _tier_gh(_FROZEN, asked))
+    assert out[0] == "lite" and "one paid review" in out[2]
+
+
+def test_tier_steps_down_when_the_budget_does_not_cover_it(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _budget(monkeypatch, "1", "2026-12-23")
+    spent = [_ask("@greptileai review this at plus", _AFTER)]  # 0.60 of the 1 credit, on #8
+    out = _tier(monkeypatch, capsys, _tier_gh(_FROZEN, [], spent))
+    assert out[0] == "base" and "0.40 of 1 credit(s) left" in out[2]
+    assert out[3].strip() == "ask: @greptileai review this at base"
+
+
+def test_tier_does_not_read_the_budget_for_a_lite_pull_request(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Most pull requests are lite, and theirs is one read: the changed files."""
+    _budget(monkeypatch, "not a number", "2026-12-23")
+    out = _tier(monkeypatch, capsys, _tier_gh([_file("src/tether/gui/shell.py", 300)], []))
+    assert out[0] == "lite" and len(out) == 3
+
+
+@pytest.mark.parametrize("broken", ["files", "comments", "budget"])
+def test_tier_is_unknown_when_anything_it_needs_cannot_be_read(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], broken: str
+) -> None:
+    """Unknown is never lite by default: a worker re-runs rather than under-reviewing."""
+    _budget(monkeypatch, "50" if broken != "budget" else "fifty", "2026-12-23")
+    error = {"message": "Not Found"}
+    gh = _tier_gh(error if broken == "files" else _FROZEN, error if broken == "comments" else [])
+    monkeypatch.setattr(usage, "_gh", gh)
+    monkeypatch.setattr("sys.argv", ["greptile_usage.py", "--tier", "7"])
+    assert usage.main() == usage.EXIT_UNKNOWN
+    assert capsys.readouterr().out == ""
