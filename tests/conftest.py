@@ -27,8 +27,8 @@ on a named section over a temporary ``.tether``, closed and checked for leaks wh
 The harness itself is ``tests/_gui_harness.py``.
 
 While a test runs, the garbage collector does not read the heap that earlier tests left, and
-a pass over the whole heap runs only between tests (#2118, at ``pytest_runtest_protocol``
-below).
+a pass over the whole heap runs only between tests. A modal window that a test leaves open is
+hidden when the test ends (#2118, at ``pytest_runtest_protocol`` below).
 
 Every pytest run loads this file, the isolated sidecar and deep environments included, so it
 imports only the standard library and pytest, and it loads the runner module only when a
@@ -162,6 +162,32 @@ class _FullPass:
     took = 0.0
 
 
+def _hide_modal_windows_left_open() -> None:
+    """Hide each modal window that is still active when a test ends (#2118).
+
+    A modal window that one test leaves open changes the next test in the process: while
+    ``QApplication.activeModalWidget()`` is set, the application-wide key filter of a shell
+    handles no key. ``tests/test_gui_help_links.py`` leaves the Preferences window so, and the
+    key tests of ``tests/test_shell.py`` fail when they are the next GUI tests of that worker.
+    Which worker gets which tests changes with the time the tests take, so that order must not
+    decide a result.
+
+    The window is hidden and not closed or deleted: ``hide`` sends no close event, and a window
+    deleted before the application is restyled makes Qt read a widget that is gone
+    (``tests/test_gui_theme.py``). The binding is read from ``sys.modules``, so a session with
+    no GUI test imports nothing here.
+    """
+    widgets = sys.modules.get("PySide6.QtWidgets")
+    app = widgets.QApplication.instance() if widgets is not None else None
+    if app is None:
+        return
+    for _ in range(16):  # a window under a window; never an endless loop
+        window = app.activeModalWidget()
+        if window is None:
+            return
+        window.hide()
+
+
 @pytest.hookimpl(hookwrapper=True)
 def pytest_runtest_protocol(item: pytest.Item, nextitem: pytest.Item | None):
     """Let the garbage collector read the heap of earlier tests only between tests (#2118).
@@ -182,9 +208,12 @@ def pytest_runtest_protocol(item: pytest.Item, nextitem: pytest.Item | None):
 
     Nothing is kept for good: what an earlier test left is freed by the next of these passes
     after it becomes garbage, where the collector alone freed it at a moment of its choosing.
+
+    A modal window that the test left open is hidden first (``_hide_modal_windows_left_open``).
     """
     gc.freeze()
     yield
+    _hide_modal_windows_left_open()
     gc.unfreeze()
     if time.monotonic() - _FullPass.ended >= _FULL_PASS_WAIT * _FullPass.took:
         started = time.monotonic()

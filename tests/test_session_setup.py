@@ -1,15 +1,20 @@
 # SPDX-FileCopyrightText: 2026 The Tether Authors <bioedca@u.northwestern.edu>
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""When ``tests/conftest.py`` lets the garbage collector read the session's heap (#2118).
+"""What ``tests/conftest.py`` does between two tests of a session (#2118).
+
+It lets the garbage collector read the session's heap only there, and it hides a modal window
+that a test left open.
 
 Each test here runs pytest on a small directory that holds a copy of that file, so the hook
 is the one every session loads, and the checks do not depend on what this session holds. In
-each inner module the tests run in the order written, in one process, with automatic
-collection off, so a pass is one that the hook or the test itself asked for.
+each inner module the tests run in the order written, in one process. The modules of the
+collector checks turn automatic collection off, so a pass is one that the hook or the test
+itself asked for.
 """
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -117,13 +122,49 @@ def test_3_a_pass_followed_test_2():
 """
 )
 
+_A_MODAL_WINDOW_LEFT_OPEN = """
+import shiboken6
+from PySide6 import QtWidgets
+
+APP = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+KEPT = []
+
+
+def test_1_leaves_a_modal_window_open():
+    main = QtWidgets.QMainWindow()
+    dialog = QtWidgets.QDialog(main)
+    dialog.setModal(True)
+    dialog.open()
+    main.close()
+    KEPT.extend([main, dialog])
+    assert APP.activeModalWidget() is dialog
+
+
+def test_2_no_modal_window_is_active_and_the_window_was_not_deleted():
+    assert APP.activeModalWidget() is None
+    assert shiboken6.isValid(KEPT[1])
+    assert not KEPT[1].isVisible()
+    KEPT[1].open()  # one window over another: both are hidden
+    over = QtWidgets.QDialog(KEPT[1])
+    over.setModal(True)
+    over.open()
+    KEPT.append(over)
+    assert APP.activeModalWidget() is over
+
+
+def test_3_no_modal_window_is_active_again():
+    assert APP.activeModalWidget() is None
+    assert all(shiboken6.isValid(kept) for kept in KEPT)
+"""
+
 
 def _run(tmp_path: Path, source: str) -> subprocess.CompletedProcess:
     (tmp_path / "conftest.py").write_bytes(_CONFTEST.read_bytes())
     (tmp_path / "pytest.ini").write_text("[pytest]\n", encoding="utf-8")
     (tmp_path / "test_inner.py").write_text(source, encoding="utf-8")
     cmd = [sys.executable, "-m", "pytest", "-p", "no:cacheprovider", "-q", str(tmp_path)]
-    return subprocess.run(cmd, cwd=tmp_path, capture_output=True, text=True, timeout=300)
+    env = {**os.environ, "QT_QPA_PLATFORM": "offscreen"}
+    return subprocess.run(cmd, cwd=tmp_path, env=env, capture_output=True, text=True, timeout=300)
 
 
 @pytest.mark.parametrize(
@@ -136,5 +177,12 @@ def _run(tmp_path: Path, source: str) -> subprocess.CompletedProcess:
 )
 def test_the_collector_reads_the_whole_heap_only_between_tests(tmp_path, source) -> None:
     proc = _run(tmp_path, source)
+    assert proc.returncode == pytest.ExitCode.OK, proc.stdout + proc.stderr
+    assert "3 passed" in proc.stdout
+
+
+@pytest.mark.gui
+def test_a_modal_window_that_a_test_left_open_is_hidden_and_not_deleted(tmp_path) -> None:
+    proc = _run(tmp_path, _A_MODAL_WINDOW_LEFT_OPEN)
     assert proc.returncode == pytest.ExitCode.OK, proc.stdout + proc.stderr
     assert "3 passed" in proc.stdout
