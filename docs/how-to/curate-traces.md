@@ -565,8 +565,10 @@ or choose it in **View → Section**. Or press Ctrl+1 for Prepare, Ctrl+2 for Cu
 and Ctrl+3 for Analyze. On macOS, use Cmd.
 
 The section bar also shows the next step that `tether status` gives for the open project.
-Click **Go to** on the bar to open the section of that step. A project made from imported
-traces opens in **Curate and correct**.
+Click **Go to** on the bar to open the section of that step. In that section the button is
+gone, and the bar names the control to use instead. For example, it names the keys that accept
+and reject. In a narrow window, a long step ends in "…". Point at it to read all of it. A
+project made from imported traces opens in **Curate and correct**.
 
 A control that needs an earlier step is disabled. Its tooltip names the missing step and
 says what to do, and a screen reader reads the same text. To open the section of that step,

@@ -542,6 +542,84 @@ def _new_movie_panel() -> Any:
     return NapariMoviePanel(title="Tether — movie", show=False)
 
 
+def _elided_label() -> Any:
+    """A one-line label that draws its text elided with ``…`` where it has too little room (#1935).
+
+    ``text()`` stays whole, for the tooltip and a screen reader; ``shown_text()`` is the text
+    as drawn. The section bar can shrink it, so it never pushes the item after it off the bar.
+    """
+    from pyqtgraph.Qt import QtCore, QtGui, QtWidgets
+
+    class _ElidedLabel(QtWidgets.QLabel):
+        def minimumSizeHint(self) -> QtCore.QSize:  # noqa: N802 - Qt override
+            width = self.fontMetrics().horizontalAdvance("Next step…")
+            return QtCore.QSize(width, super().minimumSizeHint().height())
+
+        def shown_text(self) -> str:
+            return self.fontMetrics().elidedText(
+                self.text(), QtCore.Qt.TextElideMode.ElideRight, self.contentsRect().width()
+            )
+
+        def paintEvent(self, _event: Any) -> None:  # noqa: N802 - Qt override
+            painter = QtGui.QPainter(self)
+            self.style().drawItemText(
+                painter,
+                self.contentsRect(),
+                self.alignment(),
+                self.palette(),
+                self.isEnabled(),
+                self.shown_text(),
+                self.foregroundRole(),
+            )
+            painter.end()
+
+    label = _ElidedLabel()
+    label.setTextFormat(QtCore.Qt.TextFormat.PlainText)
+    return label
+
+
+def _step_control(readiness: Any, keymap: Keymap) -> str:
+    """The control that does the next step, to follow its text on the section bar (#1935).
+
+    Return ``""`` when the step has no control of its own: a job to wait for or to retry, or
+    accept and reject with no key. The window has no fit control in Analyze, so the text for
+    the fits names the menu of Curate and correct.
+    """
+    from tether.gui import corrected_review as review
+    from tether.gui.keymap_editor import chord_label
+
+    step = readiness.next_step
+    if step.stage is None:
+        return ""
+    stage = readiness.stage(step.stage)
+    if step.action != stage.action or stage.state.value == "running":
+        return ""
+    if step.stage in ("sources", "map", "traces"):
+        return "click Extract…"
+    if step.stage == "curation":
+        keys = []
+        for action, verb in ((CurationAction.ACCEPT, "accept"), (CurationAction.REJECT, "reject")):
+            chords = sorted(keymap.chords_for(Command(action)), key=lambda c: (c[1], c[0]))
+            if chords:
+                keys.append(f"{chord_label(*chords[0])} to {verb}")
+        return "press " + ", ".join(keys) if keys else ""
+    if step.stage == "corrections":
+        button = {
+            "CALIBRATION_APPROVED": review.APPLY_TEXT,
+            "CORRECTED_REVIEW": review.FINISH_TEXT,
+            "CALIBRATION_STALE": review.AGAIN_TEXT,
+        }.get(readiness.correction_state)
+        if button is not None:
+            return f"click {button} on {review.TITLE}"
+        return "choose Corrections → Review factors"
+    if step.stage == "fits":
+        # A stale fit that came from tMAVEN goes back there, not to a fit of the window.
+        if step.action.startswith("hand "):
+            return "choose Hand-off → Hand to tMAVEN… in Curate and correct"
+        return "choose Idealize → Idealize project… in Curate and correct"
+    return ""
+
+
 def _local_paths(mime: Any) -> list[Path]:
     """The local files a drag carries (``[]`` for text, remote URLs, or no URLs)."""
     if mime is None or not mime.hasUrls():
@@ -1711,9 +1789,8 @@ class TetherShell:
         self._act_next_step.setObjectName("next-step")
         self._act_next_step.triggered.connect(self.go_to_next_step)
         self._section_bar.addSeparator()
-        self._next_step_label = QtWidgets.QLabel()
+        self._next_step_label = _elided_label()
         self._next_step_label.setObjectName("next-step-label")
-        self._next_step_label.setWordWrap(False)
         self._section_bar.addWidget(self._next_step_label)
         self._section_bar.addAction(self._act_next_step)
         # The ? of each section (#1938): it shows while its section shows.
@@ -1912,12 +1989,18 @@ class TetherShell:
 
     @property
     def next_step_action(self) -> Any:
-        """The **Go to** action of the guided mode: it opens the section of the next step."""
+        """The **Go to** action of the guided mode: it opens the section of the next step.
+
+        It is hidden while it would lead nowhere: in that section, or with none to open (#1935).
+        """
         return self._act_next_step
 
     @property
     def next_step_text(self) -> str:
-        """The next step the section bar shows now: the text of ``tether status``."""
+        """The next step on the section bar, whole: the text of ``tether status``.
+
+        In the section of the step, the control to use follows it (#1935).
+        """
         return self._next_step_label.text()
 
     def go_to_next_step(self) -> str | None:
@@ -2009,20 +2092,21 @@ class TetherShell:
         self._sync_review_page()
         for gate in self._requirement_gates:
             gate.update(self._readiness)
+        self._sync_next_step()
+
+    def _sync_next_step(self) -> None:
+        """Show the next step, and **Go to** only while another section shows (#1935)."""
         step = guided_step(self._readiness, self._sections)
-        if step is None:
-            self._next_step_label.setText("Next step: open or import a project")
-            self._act_next_step.setText("Go to the next step")
-            self._act_next_step.setEnabled(False)
-            return
-        self._next_step_label.setText(f"Next step: {step.action}")
-        self._next_step_label.setToolTip(step.action)
-        if step.section is None:
-            self._act_next_step.setText("Go to the next step")
-            self._act_next_step.setEnabled(False)
-        else:
-            self._act_next_step.setText(f"Go to {step.title}")
-            self._act_next_step.setEnabled(True)
+        text = "open or import a project" if step is None else step.action
+        goes = step is not None and step.section not in (None, self._section)
+        if step is not None and step.section == self._section:
+            control = _step_control(self._readiness, self._keymap)
+            text += f" — {control}" if control else ""
+        self._next_step_label.setText(f"Next step: {text}")
+        self._next_step_label.setToolTip(self._next_step_label.text())
+        self._act_next_step.setText(f"Go to {step.title}" if goes else "Go to the next step")
+        self._act_next_step.setVisible(goes)
+        self._act_next_step.setEnabled(goes)
 
     def set_section(self, section_id: str) -> None:
         """Show the section ``section_id``: its page, its docks, and no other section's docks.
@@ -2036,6 +2120,7 @@ class TetherShell:
             return
         self._show_section(section_id)
         self._section_actions[section_id].setChecked(True)
+        self._sync_next_step()
         # An open cheat-sheet follows the section, so it never lists keys that do not act.
         self._cheatsheet.refresh()
 
@@ -7797,6 +7882,7 @@ class TetherShell:
         """
         self._keymap.bindings = dict(keymap.bindings)
         self._cheatsheet.refresh()
+        self._sync_next_step()  # it names the accept and reject keys (#1935)
         if self._keymap_file is None:
             self._status("Keyboard shortcuts changed for this session (no keymap file to save to)")
             return False
