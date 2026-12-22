@@ -1673,14 +1673,18 @@ class TetherShell:
                 self._section_menus[spec.id].append(section_menu)
         self._sync_section_menus()
 
-        # View menu: View -> Theme -> System / Light / Dark (#675). The choice is kept in
-        # the preferences file (#1923) and create_shell applies it at the next start.
+        # View menu: View -> Theme -> System / Light / Dark (#675) and the palette themes
+        # (#1936). The choice is kept in the preferences file (#1923) and create_shell
+        # applies it at the next start.
         self._view_menu = self._window.menuBar().addMenu("&View")
         self._theme_menu = self._view_menu.addMenu("&Theme")
         self._theme_group = QtGui.QActionGroup(self._window)
         self._theme_actions: dict[str, Any] = {}
-        for value, label in (("system", "&System"), ("light", "&Light"), ("dark", "&Dark")):
-            action = self._theme_menu.addAction(label)
+        for value, label in theme.mode_labels():
+            brand = value not in theme.PALETTE_THEMES
+            if value == next(iter(theme.PALETTE_THEMES)):
+                self._theme_menu.addSeparator()
+            action = self._theme_menu.addAction(f"&{label}" if brand else label)
             action.setCheckable(True)
             action.setData(value)
             self._theme_group.addAction(action)
@@ -2901,12 +2905,12 @@ class TetherShell:
 
     @property
     def view_menu(self) -> QtWidgets.QMenu:
-        """The ``&View`` menu: ``&Theme`` (System, Light, Dark) and ``Trace &colors``."""
+        """The ``&View`` menu: ``&Theme`` (System and the named themes) and ``Trace &colors``."""
         return self._view_menu
 
     @property
     def theme_actions(self) -> dict[str, Any]:
-        """The checkable **View → Theme** actions, by mode (``system``/``light``/``dark``)."""
+        """The checkable **View → Theme** actions, by mode (``tether.gui.theme.MODES``)."""
         return dict(self._theme_actions)
 
     @property
@@ -2917,7 +2921,7 @@ class TetherShell:
     def set_theme_mode(self, mode: str) -> bool:
         """Show the window in the theme ``mode`` now and keep it for later starts (#1923).
 
-        ``mode`` is ``system``, ``light`` or ``dark``, as **View → Theme** offers. The window
+        ``mode`` is one of ``tether.gui.theme.MODES``, as **View → Theme** offers. The window
         changes at once; if the preferences file cannot be written, the choice still holds for
         this session and the messages say it was not kept. Return whether it was stored.
         """

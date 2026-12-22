@@ -1,17 +1,22 @@
 # SPDX-FileCopyrightText: 2026 The Tether Authors <bioedca@u.northwestern.edu>
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Light and dark window themes from one set of colour tokens (#675, PRD §7.3).
+"""The window themes from one set of colour tokens (#675, #1936, PRD §7.3).
 
 This is the only module under [`tether.gui`][] that holds colour values. Every
-other GUI module asks it for a colour by **name**, so the light and the dark theme
-differ only in the tokens read here, and ``tests/test_gui_theme.py`` proves that no
-other module carries a fixed colour.
+other GUI module asks it for a colour by **name**, so the themes differ only in the
+tokens read here, and ``tests/test_gui_theme.py`` proves that no other module carries
+a fixed colour.
 
-Two sources feed it:
+Three sources feed it:
 
 * the brand tokens in ``assets/brand/tokens.json`` (#671) — the window, text, border,
-  selection and plot tokens of each theme, and the ``accept``/``reject``/``caution``/
-  ``info`` state tokens;
+  selection and plot tokens of the ``light`` and ``dark`` themes, and their ``accept``/
+  ``reject``/``caution``/``info`` state tokens;
+* one file per palette theme (#1936), ``assets/themes/<name>.json`` — the same tokens in
+  the style of a known editor palette, with the palette's name, source and licence. A file
+  holds only declared tokens ([`COLOR_TOKENS`][], [`STATE_TOKENS`][]): a theme changes
+  colours and never the style of one widget. ``palette.adjusted`` names each token that was
+  moved from the palette's own colour to reach the contrast floors, with that colour;
 * the **data colours** below ([`TRACE_PALETTES`][]), which are not brand colours and
   so are not in ``tokens.json``. ``safe`` is the colour-blind-safe set and the default
   (#636); ``classic`` keeps the older green/red/blue convention as a preference.
@@ -22,8 +27,11 @@ How the theme reaches the window:
   short style sheet, loads Red Hat Display for headings, and follows the operating
   system's light/dark scheme (``QStyleHints.colorSchemeChanged``) while the mode is
   ``"system"``.
-* [`set_mode`][] is what **View → Theme** calls (``system``/``light``/``dark``). The
-  choice lasts for the session until the settings store (#330) can keep it.
+* [`set_mode`][] is what **View → Theme** and **Edit → Preferences…** call, with one of
+  [`MODES`][]. The shell stores the choice in ``preferences.json`` (#1923).
+* A palette theme is light or dark ([`Theme.base`][tether.gui.theme.Theme.base]). Its base
+  gives the icons, the brand art, the napari theme and the data colours, so the trace
+  colours of a palette theme are those of ``light`` or ``dark``.
 * [`set_trace_palette`][] is what **View → Trace colors** calls (``safe``/``classic``).
   The shell stores that choice in the settings store and applies it at the next start
   (#636, ADR-0123); this module itself reads and writes no file.
@@ -39,6 +47,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import weakref
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -52,9 +61,13 @@ if TYPE_CHECKING:  # pragma: no cover - typing only
 
 __all__ = [
     "BRAND_ART",
+    "COLOR_TOKENS",
     "DEFAULT_TRACE_PALETTE",
     "ICON_NAMES",
     "MODES",
+    "PALETTE_THEMES",
+    "STATE_TOKENS",
+    "THEME_BASES",
     "THEME_NAMES",
     "TRACE_PALETTES",
     "TRACE_TOKENS",
@@ -70,6 +83,8 @@ __all__ = [
     "load_fonts",
     "missing_icons",
     "mode",
+    "mode_labels",
+    "preview_pixmap",
     "relative_luminance",
     "rgba",
     "set_mode",
@@ -84,9 +99,38 @@ __all__ = [
 
 _log = logging.getLogger(__name__)
 
-THEME_NAMES = ("light", "dark")
-#: The three items of **View → Theme**. ``system`` follows the operating system.
-MODES = ("system", "light", "dark")
+#: The two brand themes, and what every theme is one of: light or dark.
+THEME_BASES = ("light", "dark")
+#: The palette themes (#1936) and the base of each. ``assets/themes/<name>.json`` holds the
+#: tokens of each one.
+PALETTE_THEMES: Mapping[str, str] = MappingProxyType(
+    {
+        "catppuccin-latte": "light",
+        "everforest-light": "light",
+        "rose-pine-dawn": "light",
+        "gruvbox-dark": "dark",
+        "kanagawa-wave": "dark",
+        "tokyo-night": "dark",
+    }
+)
+THEME_NAMES = (*THEME_BASES, *PALETTE_THEMES)
+#: The items of **View → Theme**, in order. ``system`` follows the operating system.
+MODES = ("system", *THEME_NAMES)
+#: The window and plot tokens every theme sets, and the only ones it may set.
+COLOR_TOKENS = (
+    "window",
+    "surface",
+    "text",
+    "text-muted",
+    "border",
+    "selection",
+    "selection-text",
+    "plot-background",
+    "plot-axis",
+    "plot-grid",
+)
+#: The state tokens every theme sets, and the only ones it may set.
+STATE_TOKENS = ("accept", "reject", "caution", "info")
 TRACE_TOKENS = ("donor", "acceptor", "fret", "total", "idealized")
 
 #: No colour. A named value rather than a literal so other modules hold no colour.
@@ -101,6 +145,11 @@ def _palette_row(*values: str) -> Mapping[str, str]:
     return MappingProxyType(dict(zip(TRACE_TOKENS, values, strict=True)))
 
 
+def _by_theme(**rows: Mapping[str, str]) -> Mapping[str, Mapping[str, str]]:
+    """The ``light`` and ``dark`` rows, and the row of its base for each palette theme."""
+    return MappingProxyType(rows | {name: rows[base] for name, base in PALETTE_THEMES.items()})
+
+
 #: ``{palette: {theme: {token: "#rrggbb"}}}``, tokens in `TRACE_TOKENS` order.
 TRACE_PALETTES: Mapping[str, Mapping[str, Mapping[str, str]]] = MappingProxyType(
     {
@@ -110,10 +159,10 @@ TRACE_PALETTES: Mapping[str, Mapping[str, Mapping[str, str]]] = MappingProxyType
         # (20, 20, 20) was invisible on a dark plot (#617), so it is ink on light and
         # chalk on dark. Not colour-blind safe (green against red), so since #636 it is
         # the preference and not the default.
-        "classic": {
-            "light": _palette_row("#00aa00", "#dc2d2d", "#285adc", "#8c8c8c", "#121417"),
-            "dark": _palette_row("#00aa00", "#dc2d2d", "#285adc", "#8c8c8c", "#f2f4f5"),
-        },
+        "classic": _by_theme(
+            light=_palette_row("#00aa00", "#dc2d2d", "#285adc", "#8c8c8c", "#121417"),
+            dark=_palette_row("#00aa00", "#dc2d2d", "#285adc", "#8c8c8c", "#f2f4f5"),
+        ),
         # Light: Paul Tol's "bright" set (green, purple, blue; values as published in
         # tol-colors 2.2.0, colorsets.bright). Dark: the Okabe-Ito set (bluish green,
         # reddish purple, sky blue; Wong 2011, doi:10.1038/nmeth.1618; bokeh 3.6.3
@@ -121,10 +170,10 @@ TRACE_PALETTES: Mapping[str, Mapping[str, Mapping[str, str]]] = MappingProxyType
         # proposed in #675 (#68717a light, #8d969c dark) failed the colour-vision check
         # against the acceptor (CIEDE2000 2.0 and 2.5 under simulated deuteranopia), so
         # they were moved to neutral-700 and neutral-200; see docs/reference/gui-theme.md.
-        "safe": {
-            "light": _palette_row("#228833", "#aa3377", "#4477aa", "#343a40", "#121417"),
-            "dark": _palette_row("#009e73", "#cc79a7", "#56b4e9", "#d5dadd", "#f2f4f5"),
-        },
+        "safe": _by_theme(
+            light=_palette_row("#228833", "#aa3377", "#4477aa", "#343a40", "#121417"),
+            dark=_palette_row("#009e73", "#cc79a7", "#56b4e9", "#d5dadd", "#f2f4f5"),
+        ),
     }
 )
 #: The palette a new installation draws (#636): the colour-blind-safe set.
@@ -137,11 +186,41 @@ def _tokens() -> dict[str, Any]:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+_THEME_DIR = resources.files("tether.gui") / "assets" / "themes"
+_HEX_COLOUR = re.compile(r"#[0-9a-f]{6}")
+
+
+@cache
+def _palette_theme(name: str) -> dict[str, Any]:
+    return _checked(name, json.loads((_THEME_DIR / f"{name}.json").read_text(encoding="utf-8")))
+
+
+def _checked(name: str, data: dict[str, Any]) -> dict[str, Any]:
+    """Return ``data`` when it sets exactly the declared tokens; else raise `ValueError`."""
+    if set(data) != {"title", "palette", "colors", "state"}:
+        raise ValueError(f"theme file {name!r} has the keys {sorted(data)}")
+    for group, declared in (("colors", COLOR_TOKENS), ("state", STATE_TOKENS)):
+        tokens = data[group]
+        if undeclared := sorted(set(tokens) - set(declared)):
+            raise ValueError(f"theme file {name!r} sets undeclared {group} tokens: {undeclared}")
+        if missing := sorted(set(declared) - set(tokens)):
+            raise ValueError(f"theme file {name!r} does not set the {group} tokens: {missing}")
+        for token, value in tokens.items():
+            if not isinstance(value, str) or not _HEX_COLOUR.fullmatch(value):
+                raise ValueError(f"theme file {name!r}: {token!r} is not #rrggbb: {value!r}")
+    return data
+
+
 @dataclass(frozen=True)
 class Theme:
-    """One resolved theme: its ``name`` and its colours by token name (Qt-free)."""
+    """One resolved theme: its ``name``, its ``base`` and its colours by token (Qt-free).
+
+    ``base`` is ``"light"`` or ``"dark"``. What exists in those two forms only (the icons,
+    the brand art, napari's own themes) is chosen by ``base`` and never by ``name``.
+    """
 
     name: str
+    base: str
     colors: Mapping[str, str]
     states: Mapping[str, str]
     traces: Mapping[str, Mapping[str, str]]
@@ -161,19 +240,31 @@ class Theme:
 
 
 def theme(name: str, *, trace_palette: str = DEFAULT_TRACE_PALETTE) -> Theme:
-    """Build the [`Theme`][] called ``name`` (``"light"`` or ``"dark"``)."""
+    """Build the [`Theme`][] called ``name``, one of [`THEME_NAMES`][]."""
     if name not in THEME_NAMES:
         raise ValueError(f"theme must be one of {THEME_NAMES}, got {name!r}")
     if trace_palette not in TRACE_PALETTES:
         raise ValueError(f"trace palette must be one of {tuple(TRACE_PALETTES)}")
-    tokens = _tokens()
+    if name in PALETTE_THEMES:
+        data = _palette_theme(name)
+        colors, states = data["colors"], data["state"]
+    else:
+        tokens = _tokens()
+        colors, states = tokens[name], tokens["state"][name]
     return Theme(
         name=name,
-        colors=MappingProxyType(dict(tokens[name])),
-        states=MappingProxyType(dict(tokens["state"][name])),
+        base=PALETTE_THEMES.get(name, name),
+        colors=MappingProxyType(dict(colors)),
+        states=MappingProxyType(dict(states)),
         traces=MappingProxyType({p: TRACE_PALETTES[p][name] for p in TRACE_PALETTES}),
         trace_palette=trace_palette,
     )
+
+
+def mode_labels() -> tuple[tuple[str, str], ...]:
+    """``(mode, label)`` for each of [`MODES`][], in order: the text a chooser shows."""
+    brand = {"system": "System", "light": "Light", "dark": "Dark"}
+    return tuple((m, brand.get(m) or _palette_theme(m)["title"]) for m in MODES)
 
 
 # --- colour arithmetic (WCAG 2.x) -------------------------------------------------
@@ -219,7 +310,7 @@ _fonts: dict[str, Any] = {}
 
 
 def mode() -> str:
-    """The selected mode: ``"system"``, ``"light"`` or ``"dark"``."""
+    """The selected mode, one of [`MODES`][]: ``"system"`` or the name of a theme."""
     return str(_state["mode"])
 
 
@@ -286,7 +377,7 @@ def _notify(active: Theme) -> None:
 
 
 def set_mode(selected: str) -> Theme:
-    """Select ``"system"``, ``"light"`` or ``"dark"`` and re-colour every open window."""
+    """Select ``"system"`` or a theme of [`THEME_NAMES`][] and re-colour every open window."""
     if selected not in MODES:
         raise ValueError(f"theme mode must be one of {MODES}, got {selected!r}")
     _state["mode"] = selected
@@ -493,9 +584,9 @@ def style_graphics(graphics: Any, active: Theme | None = None) -> None:
 
 # --- interface icons (#677) -------------------------------------------------------
 
-#: The interface icons of the brand kit (#671), one SVG file per theme in
-#: ``assets/brand/icons/<theme>/<name>.svg``: eleven section and action icons and the
-#: busy mark. Each is ink on the light theme and chalk on the dark theme (Q3).
+#: The interface icons of the brand kit (#671), one SVG file per theme base in
+#: ``assets/brand/icons/<base>/<name>.svg``: eleven section and action icons and the
+#: busy mark. Each is ink on a light theme and chalk on a dark theme (Q3).
 ICON_NAMES = (
     "project",
     "import",
@@ -525,7 +616,7 @@ def icon(name: str, active: Theme | None = None) -> QtGui.QIcon:
     if name not in ICON_NAMES:
         raise ValueError(f"icon must be one of {ICON_NAMES}, got {name!r}")
     active = active or current()
-    return QtGui.QIcon(str(_ICON_DIR / active.name / f"{name}.svg"))
+    return QtGui.QIcon(str(_ICON_DIR / active.base / f"{name}.svg"))
 
 
 def icon_renders(qicon: QtGui.QIcon, size: int = 24) -> bool:
@@ -555,13 +646,13 @@ def missing_icons() -> list[str]:
     """
     return [
         f"{theme_name}/{icon_name}"
-        for theme_name in THEME_NAMES
+        for theme_name in THEME_BASES
         for icon_name in ICON_NAMES
         if not icon_renders(icon(icon_name, theme(theme_name)))
     ]
 
 
-#: The brand drawings a window may show, one SVG per theme (``<name>-<theme>.svg``).
+#: The brand drawings a window may show, one SVG per base (``<name>-<base>.svg``).
 BRAND_ART = ("start-art", "tile")
 _BRAND_DIR = resources.files("tether.gui") / "assets" / "brand"
 
@@ -586,7 +677,7 @@ def brand_pixmap(
         raise ValueError(f"brand art must be one of {BRAND_ART}, got {name!r}")
     active = active or current()
     try:
-        data = (_BRAND_DIR / f"{name}-{active.name}.svg").read_bytes()
+        data = (_BRAND_DIR / f"{name}-{active.base}.svg").read_bytes()
     except OSError:
         return QtGui.QPixmap()
     renderer = QtSvg.QSvgRenderer(QtCore.QByteArray(data))
@@ -606,3 +697,115 @@ def brand_pixmap(
         painter.end()
     pixmap.setDevicePixelRatio(device_pixel_ratio)
     return pixmap
+
+
+# --- the preview of a theme (#1936) -----------------------------------------------
+
+#: The levels of the preview's two-state sketch, donor and FRET, as fractions of a plot's
+#: height from its bottom, one per step. It is a drawing, not data; the acceptor mirrors
+#: the donor.
+_PREVIEW_STEPS = (0.3, 0.75, 0.75, 0.3, 0.75, 0.3, 0.3, 0.75)
+
+
+def preview_pixmap(
+    active: Theme,
+    title: str,
+    width: int = 320,
+    height: int = 110,
+    *,
+    device_pixel_ratio: float = 1.0,
+) -> QtGui.QPixmap:
+    """A small picture of a window in ``active``, for a theme chooser (#1936).
+
+    The left part shows ``title`` and the text, muted-text, selection and state tokens on the
+    window and surface colours. The right part shows two plots with the donor, acceptor, FRET
+    and idealized colours. Drawing it changes neither the session's theme nor a window.
+    """
+    from pyqtgraph.Qt import QtCore, QtGui
+
+    ratio = device_pixel_ratio
+    pixmap = QtGui.QPixmap(max(1, round(width * ratio)), max(1, round(height * ratio)))
+    pixmap.setDevicePixelRatio(ratio)
+    pixmap.fill(QtGui.QColor(active.color("window")))
+    painter = QtGui.QPainter(pixmap)
+    try:
+        painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+        _paint_preview(painter, active, title, QtCore.QRectF(0, 0, width, height))
+    finally:
+        painter.end()
+    return pixmap
+
+
+def _paint_preview(painter: QtGui.QPainter, active: Theme, title: str, area: Any) -> None:
+    from pyqtgraph.Qt import QtCore, QtGui
+
+    def pen(value: str, thickness: float = 1.0) -> QtGui.QPen:
+        return QtGui.QPen(QtGui.QColor(value), thickness)
+
+    font = QtGui.QFont(QtGui.QGuiApplication.font())
+    font.setPixelSize(max(8, round(area.height() * 0.115)))
+    painter.setFont(font)
+    margin = 8.0
+    inner = area.adjusted(margin, margin, -margin, -margin)
+    panel = QtCore.QRectF(inner.left(), inner.top(), inner.width() * 0.45, inner.height())
+    row = panel.height() / 5
+    pad = 6.0
+
+    painter.setPen(pen(active.color("border")))
+    painter.setBrush(QtGui.QColor(active.color("surface")))
+    painter.drawRect(panel)
+    lines = (
+        (title, "text", False),
+        ("Selected", "selection-text", True),
+        ("Not selected", "text", False),
+        ("Details", "text-muted", False),
+    )
+    for index, (text, token, selected) in enumerate(lines):
+        cell = QtCore.QRectF(panel.left(), panel.top() + index * row, panel.width(), row)
+        if selected:
+            painter.fillRect(cell, QtGui.QColor(active.color("selection")))
+        painter.setPen(pen(active.color(token)))
+        painter.drawText(
+            cell.adjusted(pad, 0, -pad, 0),
+            int(QtCore.Qt.AlignmentFlag.AlignVCenter | QtCore.Qt.AlignmentFlag.AlignLeft),
+            painter.fontMetrics().elidedText(
+                text, QtCore.Qt.TextElideMode.ElideRight, int(cell.width() - 2 * pad)
+            ),
+        )
+    painter.setPen(QtCore.Qt.PenStyle.NoPen)
+    dot = row * 0.45
+    for index, state in enumerate(STATE_TOKENS):
+        painter.setBrush(QtGui.QColor(active.state(state)))
+        left = panel.left() + pad + index * dot * 1.8
+        painter.drawEllipse(QtCore.QRectF(left, panel.top() + 4 * row + dot / 2, dot, dot))
+
+    plots = QtCore.QRectF(panel.right() + margin, inner.top(), 0, inner.height())
+    plots.setRight(inner.right())
+    gap = margin / 2
+    upper = QtCore.QRectF(plots.topLeft(), plots.bottomRight())
+    upper.setHeight((plots.height() - gap) / 2)
+    lower = upper.translated(0, upper.height() + gap)
+    mirrored = tuple(1.05 - level for level in _PREVIEW_STEPS)
+    for plot, curves in (
+        (upper, (("donor", _PREVIEW_STEPS, 1.5), ("acceptor", mirrored, 1.5))),
+        (lower, (("fret", _PREVIEW_STEPS, 3.5), ("idealized", _PREVIEW_STEPS, 1.0))),
+    ):
+        painter.fillRect(plot, QtGui.QColor(active.color("plot-background")))
+        painter.setPen(pen(active.color("plot-grid")))
+        painter.drawLine(
+            QtCore.QPointF(plot.left(), plot.center().y()),
+            QtCore.QPointF(plot.right(), plot.center().y()),
+        )
+        painter.setPen(pen(active.color("plot-axis")))
+        painter.drawLine(plot.topLeft(), plot.bottomLeft())
+        painter.drawLine(plot.bottomLeft(), plot.bottomRight())
+        step = plot.width() / len(_PREVIEW_STEPS)
+        painter.setBrush(QtCore.Qt.BrushStyle.NoBrush)
+        for token, levels, thickness in curves:
+            points = [
+                QtCore.QPointF(plot.left() + (i + side) * step, plot.bottom() - v * plot.height())
+                for i, v in enumerate(levels)
+                for side in (0, 1)
+            ]
+            painter.setPen(pen(active.trace(token), thickness))
+            painter.drawPolyline(points)

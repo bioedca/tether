@@ -115,6 +115,8 @@ your acceptor trace is red. Wherever this tutorial says magenta, read red. In th
 selected set has a check mark.
 [Select the trace colors](reference/gui-theme.md#select-the-trace-colors) tells how to change it.
 
+To give the whole window another light or dark theme, use **Edit → Preferences…**.
+
 On some systems, Tether cannot show the movie panel, for example where OpenGL is not
 available. Then the status-bar line above ends with `; movie panel unavailable:` and the
 reason. Then skip the movie part of step 5.

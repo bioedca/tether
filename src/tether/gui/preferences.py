@@ -18,8 +18,8 @@ The desktop application keeps eleven things from one session to the next:
 * **Movie locations** — where a project's movie was found again on this computer
   (**Locate movie…**, #638), by the movie's SHA-256 checksum, so the project file itself is
   never rewritten to point at it.
-* **Theme** — the **View → Theme** mode, ``system``, ``light`` or ``dark`` (#1923). Unset
-  means ``system``.
+* **Theme** — the **View → Theme** mode: ``system``, ``light``, ``dark`` or the name of a
+  palette theme (#1923, #1936). Unset means ``system``.
 * **Advance after accept or reject** — whether a stored accept or reject selects the next
   listed molecule (#631, #1923). Unset means on.
 * **Detail level** — how much detail the window shows, ``simple`` or ``expert`` (#1923).
@@ -34,8 +34,9 @@ The desktop application keeps eleven things from one session to the next:
 **The Preferences window.** [`PreferencesDialog`][] (**Edit → Preferences…**) shows the
 curator name, reopen at launch, theme, advance after accept or reject and detail level, with the
 trace colors and the update-check answer of ``settings.json``, and changes each through the
-shell's own setter. Its **Show first-use hints again** button turns the hints back on
-(#1938). [`DetailLevel`][] holds the session's detail level and emits one ``changed`` signal
+shell's own setter. A small picture under the theme chooser shows the theme that the list
+points at, before it is chosen (#1936). Its **Show first-use hints again** button turns the
+hints back on (#1938). [`DetailLevel`][] holds the session's detail level and emits one ``changed`` signal
 per change, so a page can follow it with no restart. Both are Qt
 classes, built on first use: importing this module still loads no Qt.
 
@@ -61,7 +62,7 @@ that runs Tether from a shared account can use it to give each person their own 
 absolute paths), ``resume`` (an object from a project identity to a ``molecule_key``),
 ``layout`` (an object with base64 ``geometry`` and ``state``, and the
 ``section_hidden`` dock names), ``curator_name`` (a string), ``reopen_last_project``
-(a boolean), ``theme`` (one of ``system``, ``light`` and ``dark``),
+(a boolean), ``theme`` (one of [`THEME_MODES`][]),
 ``advance_after_curation`` (a boolean), ``detail_level`` (``simple`` or ``expert``),
 ``movie_locations`` (an object from a lower-case SHA-256 to an object with an
 absolute ``path``, an integer ``file_size`` and a number ``mtime``), ``sidecar_python``
@@ -206,7 +207,17 @@ MOVIE_LOCATIONS_LIMIT = 200
 CURATOR_NAME_MAX_LENGTH = 100
 """The longest curator name accepted, in characters."""
 
-THEME_MODES = ("system", "light", "dark")
+THEME_MODES = (
+    "system",
+    "light",
+    "dark",
+    "catppuccin-latte",
+    "everforest-light",
+    "rose-pine-dawn",
+    "gruvbox-dark",
+    "kanagawa-wave",
+    "tokyo-night",
+)
 """The **View → Theme** modes ``theme`` may hold: ``tether.gui.theme.MODES`` (a test keeps the
 two equal). Named here so this module imports nothing from the GUI at import time."""
 
@@ -1011,7 +1022,6 @@ def record_movie_location(
 
 _classes: dict[str, type] = {}
 
-_THEME_LABELS = (("system", "System"), ("light", "Light"), ("dark", "Dark"))
 _TRACE_LABELS = (("safe", "Color-blind safe (default)"), ("classic", "Classic green and red"))
 _DETAIL_LABELS = (("simple", "Simple"), ("expert", "Expert"))
 _DETAIL_HELP = (
@@ -1076,10 +1086,21 @@ def DetailLevel(level: str = DEFAULT_DETAIL_LEVEL, parent: Any | None = None) ->
 
 
 def _make_dialog_class() -> type:  # noqa: C901 - one window, one builder
-    from pyqtgraph.Qt import QtGui, QtWidgets
+    from pyqtgraph.Qt import QtCore, QtGui, QtWidgets
 
-    def combo(name: str, items: tuple[tuple[str, str], ...]) -> Any:
-        box = QtWidgets.QComboBox()
+    from tether.gui import theme
+
+    class _ThemeBox(QtWidgets.QComboBox):
+        """The theme chooser: it also says when its list closes, chosen or not (#1936)."""
+
+        list_closed = QtCore.Signal()
+
+        def hidePopup(self) -> None:  # noqa: N802 - Qt override
+            super().hidePopup()
+            self.list_closed.emit()
+
+    def combo(name: str, items: tuple[tuple[str, str], ...], box: Any | None = None) -> Any:
+        box = QtWidgets.QComboBox() if box is None else box
         box.setObjectName(name)
         for value, text in items:
             box.addItem(text, value)
@@ -1131,11 +1152,18 @@ def _make_dialog_class() -> type:  # noqa: C901 - one window, one builder
             self.reopen.setAccessibleName("Reopen the last project at start")
             self.reopen.toggled.connect(self._set_reopen)
 
-            self.theme = combo("preferences-theme", _THEME_LABELS)
+            self.theme = combo("preferences-theme", theme.mode_labels(), _ThemeBox())
             self.theme.setAccessibleName("Theme")
             self.theme.currentIndexChanged.connect(
                 lambda _i: self._shell.set_theme_mode(self.theme.currentData())
             )
+            # The picture follows the entry the open list points at, and goes back to the
+            # chosen theme when the list closes. The window changes only on a choice (#1936).
+            self.theme_preview = QtWidgets.QLabel()
+            self.theme_preview.setObjectName("preferences-theme-preview")
+            self.theme_preview.setAccessibleName("Theme preview")
+            self.theme.highlighted.connect(self._show_theme_preview)
+            self.theme.list_closed.connect(self._show_theme_preview)
 
             self.trace_colors = combo("preferences-trace-colors", _TRACE_LABELS)
             self.trace_colors.setAccessibleName("Trace colors")
@@ -1215,6 +1243,8 @@ def _make_dialog_class() -> type:  # noqa: C901 - one window, one builder
                 form.addRow(label, field)
                 if field is self.curator:
                     form.addRow("", self.curator_error)
+                elif field is self.theme:
+                    form.addRow("", self.theme_preview)
                 elif field is self.detail:
                     form.addRow("", detail_help)
             work_label = QtWidgets.QLabel("Default &work folder:")
@@ -1249,8 +1279,6 @@ def _make_dialog_class() -> type:  # noqa: C901 - one window, one builder
 
         def refresh(self) -> None:
             """Show the values in effect now; a menu may have changed one since."""
-            from tether.gui import theme
-
             shell = self._shell
             stored = shell.stored_curator_name
             self.curator.setText(stored or "")
@@ -1260,6 +1288,7 @@ def _make_dialog_class() -> type:  # noqa: C901 - one window, one builder
             check(self.reopen, reopen.isChecked())
             self.reopen.setEnabled(reopen.isEnabled())
             select(self.theme, theme.mode())
+            self._show_theme_preview()
             select(self.trace_colors, theme.trace_palette())
             check(self.advance, shell.advance_after_curation)
             select(self.detail, shell.detail_level)
@@ -1276,7 +1305,30 @@ def _make_dialog_class() -> type:  # noqa: C901 - one window, one builder
 
         def showEvent(self, event: Any) -> None:  # noqa: N802 - Qt override
             self.refresh()
+            theme.unsubscribe(self._on_theme_changed)  # a second show subscribes once
+            theme.subscribe(self._on_theme_changed)
             super().showEvent(event)
+
+        def hideEvent(self, event: Any) -> None:  # noqa: N802 - Qt override
+            theme.unsubscribe(self._on_theme_changed)
+            super().hideEvent(event)
+
+        def _on_theme_changed(self, _active: Any) -> None:
+            self._show_theme_preview()
+
+        def _show_theme_preview(self, index: int | None = None) -> None:
+            """Draw the theme at ``index`` of the chooser; the chosen one when ``None``."""
+            index = self.theme.currentIndex() if index is None else index
+            mode, label = self.theme.itemData(index), self.theme.itemText(index)
+            name = theme.system_theme_name() if mode == "system" else mode
+            self.theme_preview.setPixmap(
+                theme.preview_pixmap(
+                    theme.theme(name, trace_palette=theme.trace_palette()),
+                    label,
+                    device_pixel_ratio=self.devicePixelRatioF(),
+                )
+            )
+            self.theme_preview.setAccessibleDescription(f"A sample of the {label} theme")
 
         def done(self, result: int) -> None:  # noqa: D102 - Qt override
             # Escape closes without a focus change, so commit a name typed but not left yet.
@@ -1352,7 +1404,8 @@ def _make_dialog_class() -> type:  # noqa: C901 - one window, one builder
 def PreferencesDialog(shell: Any, parent: Any | None = None) -> Any:  # noqa: N802 - a lazy class constructor
     """Return the **Edit → Preferences…** window for ``shell``, a `TetherShell`.
 
-    It shows the curator name, whether the last project reopens at start, the theme, the trace
+    It shows the curator name, whether the last project reopens at start, the theme with a
+    picture of it, the trace
     colors, whether accept and reject show the next trace, the detail level, the default work
     folder of the save dialogs (#1945) and the update check, and opens the keyboard-shortcut
     editor. **Show first-use hints again** forgets which section hints have shown and closes
