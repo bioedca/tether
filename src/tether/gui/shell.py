@@ -2148,10 +2148,11 @@ class TetherShell:
             dock_widget.hide()
             dock_widget.toggleViewAction().setVisible(False)
         if self._fitted_sections is not None and not restored:
-            # A dock new to the default layout widens its area as a first start does.
+            # A dock new to the default layout widens its area as a first start does. An open
+            # project builds several and then fills them, so they are fitted once, after it
+            # (#1954).
             self._fitted_sections.pop(section_id, None)
-            if section_id == self._section:
-                self._fit_section_docks(section_id)
+            QtCore.QTimer.singleShot(0, self._window, self._fit_shown_section)
         return dock_widget
 
     def _detach_section_dock(self, dock_widget: Any) -> None:
@@ -6255,7 +6256,8 @@ class TetherShell:
         dock area takes its widest dock's need, and the window widens, as far as its screen
         allows, until the section's page keeps its own minimum beside them. The docks
         stacked in one area share its height as their controls ask. A dock the user floated
-        keeps its size.
+        keeps its size. In Curate the page holds the traces, so it also keeps at least half
+        of the window (#1954).
         """
         from pyqtgraph.Qt import QtCore, QtWidgets
 
@@ -6272,26 +6274,69 @@ class TetherShell:
         separator = self._window.style().pixelMetric(
             QtWidgets.QStyle.PixelMetric.PM_DockWidgetSeparatorExtent, None, self._window
         )
-        needed = (
-            sum(widths.values())
-            + separator * len(widths)
-            + self._section_stack.minimumSizeHint().width()
-        )
+        beside = sum(widths.values()) + separator * len(widths)
+        page = self._section_stack.minimumSizeHint().width()
+        if section_id == CURATE_SECTION:
+            page = max(page, beside)
+        needed = beside + page
         room = self._available_width() - (
             self._window.frameGeometry().width() - self._window.width()
         )
         wanted = min(needed, room)
         if wanted > self._window.width():
             self._window.resize(wanted, self._window.height())
+        if section_id == CURATE_SECTION:
+            # The page takes the odd pixel, so it never has less than half.
+            room = self._window.width() // 2 - separator * len(widths)
+            widths = self._narrowed(widths, stacks, room)
         self._set_side_widths(section_id, widths)
-        for stack in stacks.values():
+        for area, stack in stacks.items():
             if len(stack) > 1:
                 self._window.resizeDocks(
-                    stack,
-                    [dock.sizeHint().height() for dock in stack],
-                    QtCore.Qt.Orientation.Vertical,
+                    stack, self._stack_heights(stack, widths[area]), QtCore.Qt.Orientation.Vertical
                 )
         self._fitted_sections[section_id] = widths
+
+    def _stack_heights(self, stack: list[Any], width: int) -> list[int]:
+        """Return the height to ask for each dock of ``stack``, an area ``width`` px wide.
+
+        Beside an image, which is drawn at any height, the other docks get the height their
+        wrapped text needs at that width, and the images share the rest (#1954).
+        """
+        images = {self._movie_dock_widget, self._overlap_dock_widget}
+        n_images = sum(dock in images for dock in stack)
+        if not n_images:
+            return [dock.sizeHint().height() for dock in stack]
+        needs = {}
+        for dock in stack:
+            if dock not in images:
+                content = dock.widget()
+                layout = content.layout()
+                text = 0
+                if layout is not None:
+                    layout.activate()  # a text just written is not laid out yet
+                    text = layout.minimumHeightForWidth(width)
+                title = dock.sizeHint().height() - content.sizeHint().height()
+                needs[dock] = title + max(text, content.minimumSizeHint().height())
+        rest = sum(dock.height() for dock in stack) - sum(needs.values())
+        return [needs.get(dock, max(1, rest // n_images)) for dock in stack]
+
+    def _narrowed(
+        self, widths: dict[Any, int], stacks: dict[Any, list[Any]], room: int
+    ) -> dict[Any, int]:
+        """Return ``widths`` narrowed to fit ``room`` together, as far as the docks allow (#1954).
+
+        An area gives up width down to the least its docks can take. The area of the
+        molecule list gives last, so its rows stay whole for as long as they can.
+        """
+        narrowed = dict(widths)
+        for area in sorted(stacks, key=lambda area: self._browser_dock in stacks[area]):
+            over = sum(narrowed.values()) - room
+            if over <= 0:
+                break
+            least = max(dock.minimumSizeHint().width() for dock in stacks[area])
+            narrowed[area] = max(narrowed[area] - over, min(least, narrowed[area]))
+        return narrowed
 
     def _side_stacks(self, section_id: str) -> dict[Any, list[Any]]:
         """The shown docks of each side area of ``section_id``, one for each tab group.
@@ -6344,10 +6389,28 @@ class TetherShell:
         return 0 if screen is None else screen.availableGeometry().width()
 
     def _dock_width_need(self, dock: Any) -> int:
-        """The width ``dock`` shows its controls in unclipped, and its tab group's names whole."""
+        """The width ``dock`` shows its controls in unclipped, and its tab group's names whole.
+
+        The Browser's need includes a whole row of the molecule list. An image is drawn at any
+        width, so what the images of the Movie and Overlap docks ask for is no need: the Movie
+        dock needs its bars, and the Overlap dock its text (#1954).
+        """
         from pyqtgraph.Qt import QtCore, QtWidgets
 
         need = dock.sizeHint().width()
+        if dock is self._browser_dock:
+            table = self._molecule_list
+            row = table.horizontalHeader().length() + 2 * table.frameWidth()
+            bar = table.style().pixelMetric(
+                QtWidgets.QStyle.PixelMetric.PM_ScrollBarExtent, None, table
+            )
+            # What the panel puts around the table: its margins.
+            around = dock.widget().layout().contentsMargins()
+            need = max(need, row + bar + around.left() + around.right())
+        elif dock is self._movie_dock_widget:
+            need = dock.minimumSizeHint().width()
+        elif dock is self._overlap_dock_widget:
+            need = max(label.sizeHint().width() for label in dock.findChildren(QtWidgets.QLabel))
         bars = self._window.findChildren(
             QtWidgets.QTabBar, options=QtCore.Qt.FindChildOption.FindDirectChildrenOnly
         )
