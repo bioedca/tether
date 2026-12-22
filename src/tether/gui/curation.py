@@ -51,6 +51,7 @@ __all__ = [
     "CATEGORY_SLOTS",
     "CURATION_SCOPE",
     "UNCATEGORIZED_CLASS",
+    "WINDOW_LARGE_STEP",
     "Command",
     "CurationAction",
     "CurationController",
@@ -86,6 +87,9 @@ CURATION_SCOPE = "curation"
 #: may not import the core directly (ADR-0100), so a test pins the agreement.
 CATEGORY_SLOTS = 9
 
+#: How many frames Shift with an analysis-window key moves the edge (#1956).
+WINDOW_LARGE_STEP = 10
+
 
 class CurationAction(StrEnum):
     """A single curation action the keymap can dispatch to the controller.
@@ -110,6 +114,11 @@ class CurationAction(StrEnum):
     WINDOW_START_INC = "window_start_inc"  # inherited: =
     WINDOW_END_DEC = "window_end_dec"  # inherited: [ (post_list)
     WINDOW_END_INC = "window_end_inc"  # inherited: ]
+    # Tether-only (#1956): Shift with a window key moves the same edge WINDOW_LARGE_STEP frames.
+    WINDOW_START_DEC_LARGE = "window_start_dec_large"  # Shift+-
+    WINDOW_START_INC_LARGE = "window_start_inc_large"  # Shift+=
+    WINDOW_END_DEC_LARGE = "window_end_dec_large"  # Shift+[
+    WINDOW_END_INC_LARGE = "window_end_inc_large"  # Shift+]
     RESET_WINDOW = "reset_window"  # inherited: R
     PHOTOBLEACH = "photobleach"  # inherited: P
     GRID = "grid"  # inherited: G
@@ -183,6 +192,10 @@ _ACTION_TEXT: dict[CurationAction, str] = {
     CurationAction.WINDOW_START_INC: "Analysis-window start +1",
     CurationAction.WINDOW_END_DEC: "Analysis-window end −1",
     CurationAction.WINDOW_END_INC: "Analysis-window end +1",
+    CurationAction.WINDOW_START_DEC_LARGE: f"Analysis-window start −{WINDOW_LARGE_STEP}",
+    CurationAction.WINDOW_START_INC_LARGE: f"Analysis-window start +{WINDOW_LARGE_STEP}",
+    CurationAction.WINDOW_END_DEC_LARGE: f"Analysis-window end −{WINDOW_LARGE_STEP}",
+    CurationAction.WINDOW_END_INC_LARGE: f"Analysis-window end +{WINDOW_LARGE_STEP}",
     CurationAction.RESET_WINDOW: "Reset analysis window",
     CurationAction.PHOTOBLEACH: "Detect photobleach",
     CurationAction.GRID: "Toggle grid",
@@ -203,8 +216,8 @@ class CurationHandlers:
     injectable; an unset hook is a silent no-op. [`TetherShell`][tether.gui.shell.TetherShell]
     wires loaded-project accept/reject/un-reject to the real labels writer and
     reports unavailable store commands explicitly. ``assign_category`` receives
-    the integer class; ``window_start``/``window_end`` receive the ``±1`` nudge
-    delta.
+    the integer class; ``window_start``/``window_end`` receive the nudge delta in frames:
+    ``±1``, or ``±`` [`WINDOW_LARGE_STEP`][] for the keys with Shift.
     """
 
     accept: Callable[[], Any] | None = None
@@ -293,6 +306,14 @@ class CurationController:
             _call(h.window_end, -1)
         elif a is CurationAction.WINDOW_END_INC:
             _call(h.window_end, +1)
+        elif a is CurationAction.WINDOW_START_DEC_LARGE:
+            _call(h.window_start, -WINDOW_LARGE_STEP)
+        elif a is CurationAction.WINDOW_START_INC_LARGE:
+            _call(h.window_start, +WINDOW_LARGE_STEP)
+        elif a is CurationAction.WINDOW_END_DEC_LARGE:
+            _call(h.window_end, -WINDOW_LARGE_STEP)
+        elif a is CurationAction.WINDOW_END_INC_LARGE:
+            _call(h.window_end, +WINDOW_LARGE_STEP)
         elif a is CurationAction.RESET_WINDOW:
             _call(h.reset_window)
         elif a is CurationAction.PHOTOBLEACH:
@@ -449,7 +470,9 @@ class Keymap:
         window, ``P`` detects photobleach, ``G`` toggles the grid. The Tether-only
         ``Space``/``Backspace``/``Delete``/``Enter``/``I``, ``Home`` (reset the
         trace view, #1957), ``S`` (show or hide the idealized path, #1972) and the
-        reserved ``C``/``V`` no-ops complete the map. All defaults are bare (no modifier).
+        reserved ``C``/``V`` no-ops complete the map. All defaults are bare (no modifier)
+        except the larger window steps (#1956): ``Shift`` with a window key moves the same
+        bound [`WINDOW_LARGE_STEP`][] frames.
         """
         from pyqtgraph.Qt import QtCore
 
@@ -493,6 +516,19 @@ class Keymap:
         bind(k.Key_Equal, Command(CurationAction.WINDOW_START_INC))
         bind(k.Key_BracketLeft, Command(CurationAction.WINDOW_END_DEC))
         bind(k.Key_BracketRight, Command(CurationAction.WINDOW_END_INC))
+
+        # Shift with a window key: the larger step (#1956). Qt reports the shifted symbol of
+        # the key ("_" for Shift+- on a US keyboard), or the key itself where Shift gives no
+        # other symbol, so each command has both chords.
+        shift = _as_int(QtCore.Qt.KeyboardModifier.ShiftModifier)
+        for plain, shifted, action in (
+            (k.Key_Minus, k.Key_Underscore, CurationAction.WINDOW_START_DEC_LARGE),
+            (k.Key_Equal, k.Key_Plus, CurationAction.WINDOW_START_INC_LARGE),
+            (k.Key_BracketLeft, k.Key_BraceLeft, CurationAction.WINDOW_END_DEC_LARGE),
+            (k.Key_BracketRight, k.Key_BraceRight, CurationAction.WINDOW_END_INC_LARGE),
+        ):
+            km.bindings[(_as_int(plain), shift)] = Command(action)
+            km.bindings[(_as_int(shifted), shift)] = Command(action)
 
         # Inherited single-key actions.
         bind(k.Key_R, Command(CurationAction.RESET_WINDOW))
@@ -657,6 +693,10 @@ _ACTION_ORDER: dict[CurationAction, int] = {
             CurationAction.WINDOW_START_INC,
             CurationAction.WINDOW_END_DEC,
             CurationAction.WINDOW_END_INC,
+            CurationAction.WINDOW_START_DEC_LARGE,
+            CurationAction.WINDOW_START_INC_LARGE,
+            CurationAction.WINDOW_END_DEC_LARGE,
+            CurationAction.WINDOW_END_INC_LARGE,
             CurationAction.RESET_WINDOW,
             CurationAction.PHOTOBLEACH,
             CurationAction.GRID,
