@@ -77,6 +77,7 @@ __all__ = [
 MOLECULE_TABLE_COLUMNS: tuple[str, ...] = (
     "molecule_id",
     "molecule_key",
+    "display_name",
     "movie_id",
     "source_filename",
     "condition_id",
@@ -382,6 +383,8 @@ def export_molecule_table_csv(
                 [
                     _to_str(molecules["molecule_id"][i]),
                     _to_str(molecules["molecule_key"][i]),
+                    # The name the application's molecule list shows: the store row (#1979).
+                    f"mol-{i}",
                     _to_str(molecules["movie_id"][i]),
                     _to_str(molecules["source_filename"][i]),
                     _to_str(molecules["condition_id"][i]),
