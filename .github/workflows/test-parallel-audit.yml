@@ -127,7 +127,11 @@ jobs:
           MARK="not large and not sidecar and not deep and not bioformats and not workstation and not reference_download"
           started=$(date +%s)
           status=0
-          pytest -v -p stall_plugin -m "$MARK" --junitxml="$RUNNER_TEMP/junit-1.xml" -n 3 --dist load --max-worker-restart 0 $TEST_OS_SCOPE_OPTIONS || status=1
+          WORKERS=$(grep -o "TEST_WORKER_OPTIONS: .*&& '[^']*'" .github/workflows/ci.yml | sed "s/.*&& '//; s/'$//")
+          SHIFTS=$(grep -o "TETHER_TEST_SHIFTS: .*&& '[^']*'" .github/workflows/ci.yml | sed "s/.*&& '//; s/'$//" || true)
+          [ -z "$SHIFTS" ] || export TETHER_TEST_SHIFTS="$SHIFTS"
+          echo "OPTIONS workers=[$WORKERS] shifts=[${TETHER_TEST_SHIFTS:-}]"
+          pytest -v -p stall_plugin -m "$MARK" --junitxml="$RUNNER_TEMP/junit-1.xml" $WORKERS $TEST_OS_SCOPE_OPTIONS || status=1
           echo "LEG {\"seconds\": $(( $(date +%s) - started )), \"status\": $status}"
           [ "$status" -eq 0 ]
       - name: Summarize the probe
@@ -427,7 +431,16 @@ jobs:
           MARK="not large and not sidecar and not deep and not bioformats and not workstation and not reference_download"
           started=$(date +%s)
           status=0
-          pytest -v -m "$MARK" --junitxml="$RUNNER_TEMP/junit-1.xml" -n 3 --dist load --max-worker-restart 0 $TEST_OS_SCOPE_OPTIONS || status=1
+          if [ "${{ matrix.variant }}" = fix ]; then
+            # The worker options and the shifts of the test job at fix_sha, read from its ci.yml.
+            WORKERS=$(grep -o "TEST_WORKER_OPTIONS: .*&& '[^']*'" .github/workflows/ci.yml | sed "s/.*&& '//; s/'$//")
+            SHIFTS=$(grep -o "TETHER_TEST_SHIFTS: .*&& '[^']*'" .github/workflows/ci.yml | sed "s/.*&& '//; s/'$//" || true)
+            [ -z "$SHIFTS" ] || export TETHER_TEST_SHIFTS="$SHIFTS"
+          else
+            WORKERS="-n 3 --dist load --max-worker-restart 0"
+          fi
+          echo "OPTIONS workers=[$WORKERS] shifts=[${TETHER_TEST_SHIFTS:-}]"
+          pytest -v -m "$MARK" --junitxml="$RUNNER_TEMP/junit-1.xml" $WORKERS $TEST_OS_SCOPE_OPTIONS || status=1
           echo "LEG {\"seconds\": $(( $(date +%s) - started )), \"status\": $status}"
           [ "$status" -eq 0 ]
       - name: Summarize the report
