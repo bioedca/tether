@@ -26,6 +26,10 @@ It also holds the ``section_shell`` fixture of the offscreen GUI harness (#344):
 on a named section over a temporary ``.tether``, closed and checked for leaks when the test ends.
 The harness itself is ``tests/_gui_harness.py``.
 
+After each test it collects garbage and then freezes what is still alive, so that a full pass
+of the garbage collector never reads the heap that earlier tests left (#2118, at
+``pytest_runtest_protocol`` below).
+
 Every pytest run loads this file, the isolated sidecar and deep environments included, so it
 imports only the standard library and pytest, and it loads the runner module only when a
 ``workstation`` test or the runner needs it, and the GUI harness only when a test asks for
@@ -35,6 +39,7 @@ imports only the standard library and pytest, and it loads the runner module onl
 from __future__ import annotations
 
 import functools
+import gc
 import importlib.util
 import os
 import sys
@@ -142,6 +147,70 @@ _SESSION = pytest.StashKey[pytest.Session]()
 
 def pytest_sessionstart(session: pytest.Session) -> None:
     session.config.stash[_SESSION] = session
+    gc.unfreeze = _unfreeze_and_say_so  # see `pytest_runtest_protocol` below
+
+
+class _Heap:
+    """What the hook below must know about ``gc.unfreeze``, which a test may call."""
+
+    unfreeze = gc.unfreeze
+    unfrozen = False
+
+
+def _unfreeze_and_say_so() -> None:
+    _Heap.unfrozen = True
+    _Heap.unfreeze()
+
+
+def _delete_what_the_test_scheduled() -> None:
+    """Deliver the ``deleteLater`` calls of the test that ended, where a Qt application runs.
+
+    ``qtbot`` closes each widget of a test and schedules its deletion, and Qt delivers that
+    only from a running event loop, which is the first wait of a later test. Until then the
+    window and what it owns stay reachable, so the collection below would not free them, and
+    ``gc.freeze`` would keep them for the rest of the session. A preferences window that a
+    test left open stayed the active modal window this way, and the key tests of the next
+    shell module failed.
+
+    This reads ``PySide6`` from ``sys.modules`` and imports nothing.
+    """
+    qtcore = sys.modules.get("PySide6.QtCore")
+    if qtcore is None or qtcore.QCoreApplication.instance() is None:
+        return
+    deferred_delete = qtcore.QEvent.Type.DeferredDelete.value
+    qtcore.QCoreApplication.sendPostedEvents(None, deferred_delete)
+
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_runtest_protocol(item: pytest.Item, nextitem: pytest.Item | None):
+    """After each test, take what the session still holds out of the garbage collector (#2118).
+
+    A session keeps much of what its tests made, because a closed shell is not freed (#2095).
+    Late in the Windows leg each of the three workers holds 4 to 7 GiB, which is more than the
+    runner has, so a large part is in the pagefile. A full pass of the cyclic collector reads
+    all of it. There such a pass took 29 s and 143 s for 5 s of computing. The pass starts
+    when the allocation count says so, which can be inside a ``qtbot`` wait or a timed call,
+    and that wait or bound then fails on time the test did not use.
+
+    Once the test and its teardown are done, this hook deletes the Qt objects that the test
+    scheduled for deletion, collects on the main thread, and then moves every object that is
+    still alive to the permanent generation (``gc.freeze``). A
+    later pass reads only what later tests made. No test changes for it: a test that collects
+    still frees what it made, and reference counting still frees a frozen object. The one
+    cost is that a reference cycle which becomes garbage only after its test ended is kept.
+
+    A test that calls ``gc.unfreeze`` gets what it asks for (``tests/test_update_verify.py``
+    does, after its timed calls). The collection here would then read the whole heap, which
+    took 268 s on the Windows leg, so after such a test the heap is frozen again unread. The
+    cyclic garbage of that one test is kept.
+    """
+    yield
+    _delete_what_the_test_scheduled()
+    if _Heap.unfrozen:
+        _Heap.unfrozen = False
+    else:
+        gc.collect()
+    gc.freeze()
 
 
 @pytest.hookimpl(trylast=True)  # after every other plugin's unconfigure, pytest's GC pass included
