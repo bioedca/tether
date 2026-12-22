@@ -194,12 +194,13 @@ def test_the_layout_is_restored_and_reset_layout_returns_the_default(
     second.show()
     assert second.window.dockWidgetArea(second.browser_dock) == right
     assert second.window.size() == wanted
-    assert not second.browser_dock.isHidden()
+    # No project is open, so the Browser is hidden in its place (#1931).
+    assert second.browser_dock.isHidden()
 
     second.reset_layout_action.trigger()
     assert second.window.dockWidgetArea(second.browser_dock) == left
     assert second.window.size() == default_size
-    assert not second.browser_dock.isHidden()
+    assert second.browser_dock.isHidden()
     assert preferences.stored_layout(prefs) is None
 
 
@@ -300,28 +301,84 @@ def test_a_launch_that_never_builds_a_dock_keeps_its_section_answer(launch) -> N
     assert not third._overlap_dock_widget.isHidden()
 
 
-def test_a_dock_hidden_only_by_its_section_shows_on_the_next_launch(launch) -> None:
+def test_a_dock_hidden_only_by_its_section_shows_on_the_next_launch(launch, tmp_path) -> None:
     from tether.gui.shell import ANALYZE_SECTION, CURATE_SECTION
 
+    project = _store(tmp_path)
     first = launch()
+    first.load_project(project)
     first.set_section(ANALYZE_SECTION)
     assert first.browser_dock.isHidden()
     first.close()
 
     second = launch()
+    second.load_project(project)
     assert second.section == CURATE_SECTION
     assert not second.browser_dock.isHidden()
 
 
-def test_a_dock_the_user_closed_stays_closed_on_the_next_launch(launch) -> None:
-    from tether.gui.shell import ANALYZE_SECTION, CURATE_SECTION
+@pytest.mark.parametrize("project_at_close", [True, False], ids=["open", "closed"])
+def test_hiding_the_project_docks_does_not_change_the_stored_layout(
+    launch, tmp_path, qapp, project_at_close
+) -> None:
+    """The arrangement of a project survives launches that open none (#1931): the Browser on
+    the right at the user's width, and the Corrected review dock closed."""
+    from pyqtgraph.Qt import QtCore
+
+    right = QtCore.Qt.DockWidgetArea.RightDockWidgetArea
+    horizontal = QtCore.Qt.Orientation.Horizontal
+    project = _store(tmp_path)
+
+    def corrected_review(shell):
+        return next(
+            d for d in shell.section_docks("curate") if d.objectName() == "curate-corrected-review"
+        )
 
     first = launch()
+    first.show()
+    _settle(qapp)
+    assert first.load_project(project) is not None
+    first.window.addDockWidget(right, first.browser_dock)
+    corrected_review(first).close()
+    first.window.resizeDocks([first.browser_dock], [first.browser_dock.width() + 40], horizontal)
+    _settle(qapp)
+    width = first.browser_dock.width()
+    if not project_at_close:
+        assert first.close_project()
+        _settle(qapp)
+    first.close()
+
+    # A launch with no project hides them all and stores the layout again.
+    second = launch()
+    second.show()
+    _settle(qapp)
+    assert _shown_docks(second) == []
+    second.close()
+
+    third = launch()
+    third.show()
+    _settle(qapp)
+    assert third.load_project(project) is not None
+    _settle(qapp)
+    assert third.window.dockWidgetArea(third.browser_dock) == right
+    assert not third.browser_dock.isHidden()
+    assert third.browser_dock.width() == width
+    assert corrected_review(third).isHidden()
+
+
+def test_a_dock_the_user_closed_stays_closed_on_the_next_launch(launch, tmp_path) -> None:
+    from tether.gui.shell import ANALYZE_SECTION, CURATE_SECTION
+
+    project = _store(tmp_path)
+    first = launch()
+    first.load_project(project)
     first.browser_dock.close()
     first.close()
 
     second = launch()
+    second.load_project(project)
     assert second.browser_dock.isHidden()
+    assert not second.factor_review_dock.isHidden()
     # And the section rule still applies on top of the restored state.
     second.set_section(ANALYZE_SECTION)
     second.set_section(CURATE_SECTION)
