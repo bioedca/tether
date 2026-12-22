@@ -2083,13 +2083,7 @@ class TetherShell:
         The show/hide item of each other section's dock is hidden too, so the window's dock
         menu (a right click on the menu bar) cannot show a dock outside its section.
         """
-        if (
-            self._fitted_sections is not None
-            and self._section in self._fitted_sections
-            and self._window.isVisible()
-        ):
-            # The widths the section leaves with, the user's own included (#1933).
-            self._fitted_sections[self._section] = self._side_widths(self._section)
+        self._keep_side_widths()
         for other, docks in self._section_docks.items():
             if other == section_id:
                 continue
@@ -2127,12 +2121,17 @@ class TetherShell:
         """Whether ``dock_widget`` is hidden now because nothing is loaded (#1931)."""
         return self._project_docks_held and dock_widget in self._project_docks
 
+    def _holds(self, section_id: str) -> bool:
+        """Whether the docks of ``section_id`` are hidden now for want of a project (#1931)."""
+        return self._project_docks_held and section_id == CURATE_SECTION
+
     def _hold_project_docks(self, hold: bool) -> None:
         """Hide the docks that need a project while the start page shows (#1931).
 
         A held dock keeps its answer in ``_dock_restore``, as a dock of another section does,
         so the stored layout still says whether the user had it open. Releasing the docks
-        puts them back as the stored or default layout has them.
+        puts them back as the stored or default layout has them. In the default layout they
+        are fitted on the first release, and later ones give back the widths they had.
         """
         if hold == self._project_docks_held:
             return
@@ -2144,16 +2143,17 @@ class TetherShell:
                 dock_widget.hide()
                 dock_widget.toggleViewAction().setVisible(False)
             return
-        if self._fitted_sections is not None:
-            # Widths taken while the docks were hidden do not count them (#1933).
-            self._fitted_sections.pop(CURATE_SECTION, None)
         if self._section != CURATE_SECTION:
             return
         for dock_widget in self._project_docks:
             dock_widget.toggleViewAction().setVisible(True)
             if self._dock_restore.pop(dock_widget, True):
                 dock_widget.show()
-        self._fit_section_docks(CURATE_SECTION)
+        fitted = self._fitted_sections or {}
+        if CURATE_SECTION in fitted:
+            self._set_side_widths(CURATE_SECTION, fitted[CURATE_SECTION])
+        else:
+            self._fit_section_docks(CURATE_SECTION)
 
     def _attach_section_dock(
         self, section_id: str, title: str, widget: Any, area: DockArea
@@ -2199,9 +2199,17 @@ class TetherShell:
         return dock_widget
 
     def _detach_section_dock(self, dock_widget: Any) -> None:
-        """Remove a lazily-built dock from the window and from its section."""
+        """Remove a lazily-built dock from the window and from its section.
+
+        Its answer is kept, so the dock built for the next project shows again unless the
+        user closed it, whichever section was current when this one went (#1931).
+        """
+        shown = self._dock_restore.pop(dock_widget, not dock_widget.isHidden())
+        if shown:
+            self._stored_section_hidden.add(dock_widget.objectName())
+        else:
+            self._stored_section_hidden.discard(dock_widget.objectName())
         self._window.removeDockWidget(dock_widget)
-        self._dock_restore.pop(dock_widget, None)
         self._dock_default_area.pop(dock_widget, None)
         for docks in self._section_docks.values():
             if dock_widget in docks:
@@ -6304,11 +6312,14 @@ class TetherShell:
         dock area takes its widest dock's need, and the window widens, as far as its screen
         allows, until the section's page keeps its own minimum beside them. The docks
         stacked in one area share its height as their controls ask. A dock the user floated
-        keeps its size.
+        keeps its size. A section whose docks wait for a project is fitted once they show
+        (#1931).
         """
         from pyqtgraph.Qt import QtCore, QtWidgets
 
         if self._fitted_sections is None or not self._window.isVisible():
+            return
+        if self._holds(section_id):
             return
         stacks = self._side_stacks(section_id)
         widths = {
@@ -6371,6 +6382,19 @@ class TetherShell:
             area: max(dock.width() for dock in stack)
             for area, stack in self._side_stacks(section_id).items()
         }
+
+    def _keep_side_widths(self) -> None:
+        """Keep the widths the current section shows with, the user's own included (#1933).
+
+        Read as the section is left and as a project closes, before its docks go (#1931).
+        """
+        if (
+            self._fitted_sections is not None
+            and self._section in self._fitted_sections
+            and self._window.isVisible()
+            and not self._holds(self._section)
+        ):
+            self._fitted_sections[self._section] = self._side_widths(self._section)
 
     def _set_side_widths(self, section_id: str, widths: dict[Any, int]) -> None:
         """Give each side dock area of ``section_id`` its width in ``widths``."""
@@ -7352,6 +7376,7 @@ class TetherShell:
         self._analysis_refresh_timer.stop()
         self._readiness_refresh_timer.stop()
         self._stop_movie_job()
+        self._keep_side_widths()
         self._reset_movie_panel()
         for dock_attr, widget_attr in (
             ("_overlap_dock", "_overlap_dock_widget"),

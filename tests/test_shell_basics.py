@@ -561,14 +561,22 @@ def test_a_project_opened_in_another_section_shows_its_docks_on_the_switch(shell
     assert _shown(_project_docks(shell)) == _CURATE_DOCKS
 
 
-def test_a_dock_the_user_closed_stays_closed_after_close_project(shell, tmp_path) -> None:
+@pytest.mark.parametrize("closed_from", ["curate", "analyze"])
+def test_a_dock_the_user_closed_stays_closed_after_close_project(
+    shell, tmp_path, closed_from
+) -> None:
     project = _store(tmp_path)
     shell.load_project(project.path)
     shell.browser_dock.close()
+    shell._ranker_dock.close()
+    shell.set_section(closed_from)
     assert shell.close_project()
     shell.load_project(project.path)
-    assert shell.browser_dock.isHidden()
+    shell.set_section("curate")
+    assert shell.browser_dock.isHidden() and shell._ranker_dock.isHidden()
+    # The others show again, the ones built with each project too.
     assert not shell.factor_review_dock.isHidden()
+    assert not shell._overlap_dock_widget.isHidden()
 
 
 def test_review_factors_opens_no_dock_with_no_project(shell, tmp_path) -> None:

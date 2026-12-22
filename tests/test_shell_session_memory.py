@@ -366,6 +366,41 @@ def test_hiding_the_project_docks_does_not_change_the_stored_layout(
     assert corrected_review(third).isHidden()
 
 
+@pytest.mark.parametrize("closed_from", ["curate", "analyze"])
+def test_the_users_dock_widths_survive_close_project_in_the_default_layout(
+    launch, tmp_path, qapp, desktop_screen, closed_from
+) -> None:
+    """With no stored layout the docks are fitted once: a project opened again gets the
+    widths the user left, not a new fit (#1931)."""
+    from pyqtgraph.Qt import QtCore
+
+    project = _store(tmp_path)
+    shell = launch()
+    shell.show()
+    _settle(qapp)
+    # Leaving and showing the empty section first must not count as its fit.
+    shell.set_section("prepare")
+    shell.set_section("curate")
+    assert shell.load_project(project) is not None
+    _settle(qapp)
+    fitted = shell.browser_dock.width()
+    assert fitted >= _needed_width(shell, shell.browser_dock)
+    shell.window.resizeDocks([shell.browser_dock], [fitted + 40], QtCore.Qt.Orientation.Horizontal)
+    _settle(qapp)
+    wanted = (shell.browser_dock.width(), shell._overlap_dock_widget.width())
+    assert wanted[0] > fitted
+
+    shell.set_section(closed_from)
+    _settle(qapp)
+    assert shell.close_project()
+    _settle(qapp)
+    shell.set_section("prepare")  # and the empty section again
+    shell.set_section("curate")
+    assert shell.load_project(project) is not None
+    _settle(qapp)
+    assert (shell.browser_dock.width(), shell._overlap_dock_widget.width()) == wanted
+
+
 def test_a_dock_the_user_closed_stays_closed_on_the_next_launch(launch, tmp_path) -> None:
     from tether.gui.shell import ANALYZE_SECTION, CURATE_SECTION
 
