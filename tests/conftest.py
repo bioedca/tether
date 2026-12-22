@@ -42,6 +42,10 @@ from pathlib import Path
 
 import pytest
 
+# The plugin that runs one command as several pytest processes where a job asks (ADR-0176). It
+# is `tests/_pytest_processes.py`, which imports only the standard library and pytest.
+pytest_plugins = ("_pytest_processes",)
+
 _RUNNER = Path(__file__).resolve().parents[1] / "scripts" / "workstation" / "run_private_checks.py"
 _OTHER_TIERS = ("large", "sidecar", "deep", "bioformats")
 

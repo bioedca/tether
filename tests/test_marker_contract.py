@@ -664,6 +664,13 @@ _OS_SCOPE_STEP = {
     "run": 'python scripts/os_scope.py --github-output "$GITHUB_OUTPUT"',
 }
 _OS_SCOPE_OPTIONS = "${{ steps.os_scope.outputs.options }}"
+#: The macOS and Linux legs run their tests as several pytest processes, one after another
+#: (ADR-0176): a process ends when its part of the test modules is done, which gives back the
+#: memory its tests left. The step's ``TETHER_PYTEST_PROCESSES`` gives the number of processes
+#: to ``tests/_pytest_processes.py``, and ``tests/test_pytest_processes.py`` holds that module
+#: to running each test once. The number changes how many processes run the tests and nothing
+#: about which tests run. The Windows leg has none: its tests run in workers.
+_PROCESSES_OFF_WINDOWS = r"\$\{\{ runner\.os != 'Windows' && '([2-9]|[1-9][0-9])' \|\| '' \}\}"
 
 
 def _assert_the_required_matrix(path: Path) -> None:
@@ -689,6 +696,11 @@ def _assert_the_required_matrix(path: Path) -> None:
     scoped = [s for s in steps if s.get("id") == "os_scope" or "os_scope.py" in str(s.get("run"))]
     assert scoped == [_OS_SCOPE_STEP], f"the os_scope step must be {_OS_SCOPE_STEP}: {scoped}"
     assert steps.index(scoped[0]) < steps.index(step), "the os_scope step must run before pytest"
+    processes = str((step.get("env") or {}).get("TETHER_PYTEST_PROCESSES"))
+    assert re.fullmatch(_PROCESSES_OFF_WINDOWS, processes), (
+        "TETHER_PYTEST_PROCESSES must give a whole number of processes above 1 to the macOS "
+        f"and Linux legs, and none to the Windows leg: {processes!r}"
+    )
     assert lines == [
         'if [ "${RUNNER_OS}" = "Linux" ]; then',
         f'xvfb-run -a coverage run -m pytest -v -m "{expression}"{report}',
@@ -729,6 +741,7 @@ def test_the_required_matrix_runs_every_test_but_the_tier_markers() -> None:
 _WORKERS_IN_CI = " $TEST_WORKER_OPTIONS"
 _OPTIONS_IN_CI = "'-n 3 --dist load --max-worker-restart 0'"
 _REPORT_IN_CI = ' --junitxml="$RUNNER_TEMP/pytest-junit.xml"'
+_PROCESSES_IN_CI = "TETHER_PYTEST_PROCESSES: ${{ runner.os != 'Windows' && '6' || '' }}"
 
 
 @pytest.mark.parametrize(
@@ -765,6 +778,17 @@ _REPORT_IN_CI = ' --junitxml="$RUNNER_TEMP/pytest-junit.xml"'
         (" and not reference_download", "", -1),
         ('-m "not large and', '-m "not gui and not large and', -1),
         ("not sidecar", "not sidcar", -1),
+        # The pytest processes of the macOS and Linux legs: none, one, no number, every leg,
+        # the Windows leg alone, and one part of the tests in place of all of them.
+        (_PROCESSES_IN_CI, "", 1),
+        (_PROCESSES_IN_CI, _PROCESSES_IN_CI.replace("'6'", "'1'"), 1),
+        (_PROCESSES_IN_CI, _PROCESSES_IN_CI.replace("'6'", "'0'"), 1),
+        (_PROCESSES_IN_CI, _PROCESSES_IN_CI.replace("'6'", "'auto'"), 1),
+        (_PROCESSES_IN_CI, "TETHER_PYTEST_PROCESSES: '6'", 1),
+        (_PROCESSES_IN_CI, _PROCESSES_IN_CI.replace("|| ''", "|| '6'"), 1),
+        (_PROCESSES_IN_CI, _PROCESSES_IN_CI.replace("!= 'Windows'", "== 'Windows'"), 1),
+        (_PROCESSES_IN_CI, _PROCESSES_IN_CI.replace("!= 'Windows'", "== 'macOS'"), 1),
+        (_REPORT_IN_CI, _REPORT_IN_CI + " --process-part=1/6", -1),
     ],
 )
 def test_the_matrix_pin_fails_on_a_changed_command(

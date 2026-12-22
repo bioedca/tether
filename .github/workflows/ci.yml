@@ -415,6 +415,15 @@ jobs:
           TETHER_COVERAGE_BASE_REF: ${{ runner.os == 'Linux' && 'origin/main' || '' }}
           # The same fetched main holds the docstring allowlist that may not grow (#611).
           TETHER_DOCSTRING_BASE_REF: ${{ runner.os == 'Linux' && 'origin/main' || '' }}
+          # The macOS and Linux legs run their tests as six pytest processes, one after another
+          # (ADR-0176, tests/_pytest_processes.py). A closed window is never freed (#2095), so
+          # one process that ran the whole leg held more memory than the 7 GiB of the macOS
+          # runner: the last tenth of its tests took half of its time, and the leg reached its
+          # time limit with no failed test (#2094). Each process runs the tests of every sixth
+          # test module and ends, which gives its memory back before the next one starts. The
+          # command below does not change. It reads this number, each test runs once, and the
+          # processes write one JUnit report. The Windows leg has workers in place of this.
+          TETHER_PYTEST_PROCESSES: ${{ runner.os != 'Windows' && '6' || '' }}
           # After pytest has written its report and its summary, the interpreter's teardown of
           # the session's heap took 6.5 minutes on macOS and 1.5 on Windows (#1997). This ends
           # the process with pytest's exit status at that point (tests/conftest.py). Not on
