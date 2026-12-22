@@ -685,9 +685,9 @@ def _assert_the_required_matrix(path: Path) -> None:
     assert (job.get("strategy") or {}).get("matrix", {}).get("os") == REQUIRED_MATRIX_OS, job
     step = _the_pytest_step(path, "test")
     lines = _command_lines(step["run"])
-    # The Linux leg alone runs the same command under `coverage run -m` (#724, ADR-0072), in one
-    # process until #2037 is fixed; the other legs end it with the worker options, which only the
-    # Windows leg sets until #2007 is fixed (ADR-0170).
+    # The Linux leg alone runs the same command under `coverage run -m` (#724, ADR-0072), with no
+    # pytest-xdist workers until #2037 is fixed; the other legs end it with the worker options,
+    # which only the Windows leg sets until #2007 is fixed (ADR-0170).
     linux = r'xvfb-run -a coverage run -m pytest -v -m "([^"]+)"(' + _JUNIT_REPORT + ")"
     match = re.fullmatch(linux, lines[1]) if len(lines) > 1 else None
     assert match, f"the matrix step must keep its Linux/other two-line form: {lines}"

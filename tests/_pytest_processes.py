@@ -13,27 +13,42 @@ With ``$TETHER_PYTEST_PROCESSES`` set to a whole number above 1, the ``pytest`` 
 parent that runs no test. It starts that many pytest processes in turn, each with the same
 arguments and one more, ``--process-part I/N``, and each process ends before the next starts, so
 no process holds what an earlier one built. A process that carries ``--process-part I/N`` leaves
-out the test modules of the other parts: the modules of each folder, sorted by name, go to the
-parts in turn. Every file is in exactly one part, so the parts together run each test once.
-Nothing else about a test changes: the marker expression, the options, the worker options of
-pytest-xdist and the deselected modules reach each process as they were given.
+out the test modules of the other parts. The part of a file comes from its name alone
+(``in_part``), so every file is in exactly one part and the parts together run each test once.
+A new, renamed or removed module changes the part of no other module: the modules that share a
+process stay the same from one pull request to the next. Nothing else about a test changes: the
+marker expression, the options, the worker options of pytest-xdist and the deselected modules
+reach each process as they were given.
 
 The parent joins the JUnit reports of its processes into the one report the command asked for,
 so the skip budget (``scripts/check_skips.py``) and the test times (``scripts/test_times.py``)
 read one report as before. A test that two processes report, and a process that ended normally
-and wrote no report, are errors. The exit status is that of a single run: ``0`` when every
-process passed, ``1`` when a test failed, and the status of the first process that ended any
-other way. After a failure the later processes still run, as the later tests of one process
-would; ``-x`` stops them, and so does an error in the command itself.
+and wrote no report that can be read, are errors. The exit status is that of a single run:
+``0`` when every process passed and ``1`` when a test failed. A process that collected no test
+is passed over. The first process that ended any other way decides the status: its own status
+where pytest defines it, and ``3`` where it does not (a signal ended the process, say). After a
+failure the later processes still run, as the later tests of one process would; ``-x`` stops
+them, and so does an error in the command itself.
 
-``tests/conftest.py`` names this module in ``pytest_plugins``, so every pytest run loads it, the
-isolated sidecar and deep environments included: it imports only the standard library and pytest.
-Without the variable and the option a run is the ordinary single process.
+Some tests assert that a registry of the application is empty, or holds their own entry alone
+(``tests/_gui_harness.py``, ``tests/test_lock.py``, ``tests/test_gui_splash.py``). In one
+process for a whole leg, such a test also failed for what a test of an earlier module had left
+open. A process of a split run holds one part of the modules, so it reads those registries at
+its end (``left_open``): a process that ends with an entry in one of them fails the run.
+
+The variable is for a run of the whole suite. The options that read the record of the last
+run (``--lf``, ``--ff``, ``--sw``, ``--cache-clear``) reach each process and act there on its
+part alone, so they do not select what they select in one process. A person who stops the run
+stops the process that is running a quarter of a second later, before its teardown has ended.
+
+``tests/conftest.py`` names this module in ``pytest_plugins`` where the file is beside it, so
+every pytest run of this repository loads it, the isolated sidecar and deep environments
+included: it imports only the standard library and pytest. Without the variable and the option
+a run is the ordinary single process.
 """
 
 from __future__ import annotations
 
-import functools
 import os
 import re
 import subprocess
@@ -42,6 +57,7 @@ import tempfile
 import time
 import xml.etree.ElementTree as ET
 import zlib
+from collections.abc import Mapping
 from fnmatch import fnmatch
 from pathlib import Path
 
@@ -54,6 +70,17 @@ _PART = re.compile(r"([1-9][0-9]*)/([1-9][0-9]*)")
 _SPLIT = pytest.StashKey[tuple[int, int] | None]()
 #: Options that make pytest print something and run no test: such a command is never split.
 _NO_RUN = ("help", "version", "showfixtures", "show_fixtures_per_test")
+#: The part of a file comes from this text and the name of the file (``in_part``). It is one of
+#: 1,000 numbers, the one that spread the GUI tests of 2026-12-22 most evenly over six parts: the
+#: largest part held a fifth of them. A change of it moves every file, so it stays as it is.
+_SEED = "408"
+#: The registries of the application that are empty when no test left anything open: the
+#: projects that a shell owns, the guard descriptors of the project locks, and the splash screens.
+_REGISTRIES = (
+    ("tether.gui.shell", "_GUI_PROJECT_OWNERS"),
+    ("tether.project.lock", "_ACTIVE_GUARD_FDS"),
+    ("tether.gui.splash", "_LIVE"),
+)
 
 
 def pytest_addoption(parser: pytest.Parser) -> None:
@@ -84,26 +111,16 @@ def is_test_module(name: str, patterns: tuple[str, ...]) -> bool:
     return any(fnmatch(name, pattern) for pattern in patterns)
 
 
-@functools.cache
-def _places(folder: Path, patterns: tuple[str, ...]) -> dict[str, int]:
-    """Return the place of each test module of ``folder``, in the order of the sorted names."""
-    names = sorted(entry.name for entry in os.scandir(folder) if entry.is_file())
-    modules = (name for name in names if is_test_module(name, patterns))
-    return {name: place for place, name in enumerate(modules)}
-
-
-def in_part(path: Path, part: tuple[int, int], patterns: tuple[str, ...]) -> bool:
+def in_part(path: Path, part: tuple[int, int]) -> bool:
     """Return whether the tests of the file ``path`` belong to ``part``, which is ``(I, N)``.
 
-    A test module has the place of its name among the test modules of its folder. Any other
-    file that holds tests (a text file of doctests, say) has a place made from its name alone.
-    Both are the same in every process, so each file belongs to exactly one part.
+    The part comes from the name of the file and ``_SEED``, and from nothing else. So it is the
+    same in every process of a run, and no other file changes it: not the listing of a folder,
+    and not a module that another pull request adds. Two files of one name in two folders are in
+    one part, as they are in one process of an ordinary run.
     """
     index, count = part
-    place = _places(path.parent, patterns).get(path.name)
-    if place is None:
-        place = zlib.crc32(path.name.encode())
-    return place % count == index - 1
+    return zlib.crc32(f"{_SEED}:{path.name}".encode()) % count == index - 1
 
 
 def _patterns(config: pytest.Config) -> tuple[str, ...]:
@@ -120,7 +137,7 @@ def pytest_ignore_collect(collection_path: Path, config: pytest.Config) -> bool 
         return None
     if not is_test_module(collection_path.name, _patterns(config)):
         return None
-    return None if in_part(collection_path, part, _patterns(config)) else True
+    return None if in_part(collection_path, part) else True
 
 
 @pytest.hookimpl(trylast=True)  # after the hooks that read every collected test
@@ -133,12 +150,43 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
     part = part_of(config)
     if part is None:
         return
-    patterns = _patterns(config)
-    others = [item for item in items if not in_part(item.path, part, patterns)]
+    others = [item for item in items if not in_part(item.path, part)]
     if others:
         config.hook.pytest_deselected(items=others)
         left_out = set(others)
         items[:] = [item for item in items if item not in left_out]
+
+
+def left_open(modules: Mapping[str, object] | None = None) -> list[str]:
+    """Name each registry of the application that still holds an entry in this process.
+
+    ``modules`` is ``sys.modules`` by default. A module that the process never imported is not
+    imported here, and it has left nothing open.
+    """
+    loaded = sys.modules if modules is None else modules
+    found = []
+    for module, name in _REGISTRIES:
+        registry = getattr(loaded.get(module), name, None)
+        if registry:
+            found.append(f"{module}.{name} holds {registry!r}")
+    return found
+
+
+@pytest.hookimpl(trylast=True)
+def pytest_sessionfinish(session: pytest.Session) -> None:
+    """Fail a process of a split run that ends with something that one of its tests left open.
+
+    Only a process that would have passed changes its status: a failed test already fails the
+    run. A run of every module in one process is not checked here, and it needs no check: there
+    the tests that read a registry see what each earlier module left.
+    """
+    if part_of(session.config) is None or hasattr(session.config, "workerinput"):
+        return
+    found = left_open()
+    for line in found:
+        _say(f"a test of this process left something open: {line}")
+    if found and session.exitstatus == pytest.ExitCode.OK:
+        session.exitstatus = pytest.ExitCode.TESTS_FAILED
 
 
 def processes(config: pytest.Config, environ: dict[str, str] | None = None) -> int:
@@ -171,30 +219,45 @@ def child_command() -> list[str]:
 _ENDED_NORMALLY = (pytest.ExitCode.OK, pytest.ExitCode.TESTS_FAILED)
 
 
-def merge_reports(parts: list[Path], codes: list[int], report: Path) -> int:
-    """Join the JUnit reports ``parts`` into ``report`` and return the number of its test cases.
+def _suites(part: Path) -> list[ET.Element] | None:
+    """Return the test suites of the report ``part``, or ``None`` where no whole report is there."""
+    try:
+        return list(ET.parse(part).getroot().iter("testsuite"))
+    except (OSError, ET.ParseError):  # absent, or cut short when its process was killed
+        return None
+
+
+def merge_reports(parts: list[Path], codes: list[int], report: Path) -> tuple[int, list[str]]:
+    """Join the JUnit reports ``parts`` into ``report``; return its tests and the failed ones.
 
     ``codes`` holds the exit status of the process of each part. A process that ended in another
-    way than a finished run may have written no report: its status already fails the run. A
-    finished run with no report, and a test that two processes report, are errors, because the
-    one report would then not hold each test once.
+    way than a finished run may have written no whole report: its status already fails the run.
+    A finished run with no report, and a test that two processes report, are errors, because the
+    one report would then not hold each test once. An entry with no class name is not a test: it
+    is an error or a skip of a whole file or folder, which each process that reads the file
+    reports, as does the one entry of an internal error.
     """
     root = ET.Element("testsuites", {"name": "pytest tests"})
     seen: dict[tuple[str, str], Path] = {}
+    failed: list[str] = []
     for part, code in zip(parts, codes, strict=True):
-        if not part.is_file():
+        suites = _suites(part)
+        if suites is None:
             if code in _ENDED_NORMALLY:
                 raise pytest.UsageError(f"a pytest process ended with status {code}, no report")
             continue
-        suites = list(ET.parse(part).getroot().iter("testsuite"))
         for case in (case for suite in suites for case in suite.iter("testcase")):
             key = (case.get("classname", ""), case.get("name", ""))
+            if any(child.tag in ("failure", "error") for child in case):
+                failed.append("::".join(text for text in key if text))
+            if not key[0] or key == ("pytest", "internal"):
+                continue
             if seen.setdefault(key, part) != part:
                 raise pytest.UsageError(f"two pytest processes ran {key[0]}::{key[1]}")
         root.extend(suites)
     report.parent.mkdir(parents=True, exist_ok=True)
     ET.ElementTree(root).write(report, encoding="utf-8", xml_declaration=True)
-    return len(seen)
+    return len(seen), failed
 
 
 def exit_status(codes: list[int]) -> int:
@@ -220,6 +283,18 @@ def _largest_process() -> str:
     return f"; the largest process so far held {gib:.1f} GiB"
 
 
+def _child_arguments(arguments: list[str], added: list[str]) -> list[str]:
+    """Return the arguments of one process: those of the command and the ``added`` options.
+
+    The added options come last, so the report of the part wins over the report of the command.
+    Past a ``--`` pytest reads every argument as a path, so there they go before it.
+    """
+    if "--" not in arguments:
+        return [*arguments, *added]
+    place = arguments.index("--")
+    return [*arguments[:place], *added, *arguments[place:]]
+
+
 def _say(line: str) -> None:
     print(f"[{PROCESSES_ENV}] {line}", flush=True)
 
@@ -228,6 +303,9 @@ def run_parts(config: pytest.Config, count: int) -> int:
     """Run the command of ``config`` as ``count`` pytest processes in turn; return its status."""
     arguments = [str(argument) for argument in config.invocation_params.args]
     report = getattr(config.option, "xmlpath", None)
+    if report:  # pytest expands `~` and variables in the path of its report; so does this one
+        report = os.path.expanduser(os.path.expandvars(report))
+        Path(report).unlink(missing_ok=True)  # an error below must not leave an older report
     environ = {key: value for key, value in os.environ.items() if key != PROCESSES_ENV}
     # `-x` and `--maxfail 1` stop a run at its first failure. A larger `--maxfail` reaches each
     # process as it is, so the run stops no earlier than one process would.
@@ -237,10 +315,11 @@ def run_parts(config: pytest.Config, count: int) -> int:
     began = time.monotonic()
     with tempfile.TemporaryDirectory(prefix="pytest-processes-") as folder:
         for index in range(1, count + 1):
-            command = [*child_command(), *arguments, f"{PART_OPTION}={index}/{count}"]
+            added = [f"{PART_OPTION}={index}/{count}"]
             if report:
                 parts.append(Path(folder) / f"part-{index}.xml")
-                command.append(f"--junitxml={parts[-1]}")
+                added.append(f"--junitxml={parts[-1]}")
+            command = [*child_command(), *_child_arguments(arguments, added)]
             _say(f"process {index} of {count} starts")
             started = time.monotonic()
             try:
@@ -252,15 +331,20 @@ def run_parts(config: pytest.Config, count: int) -> int:
                 interrupted = False
             codes.append(code)
             took = time.monotonic() - started
-            _say(f"process {index} of {count} ended with status {code} after {took:.0f} s")
+            _say(
+                f"process {index} of {count} ended with status {code} after {took:.0f} s"
+                f"{_largest_process()}"
+            )
             if interrupted or code == pytest.ExitCode.USAGE_ERROR:
                 break  # the person stopped the run, or every process would end the same way
             if stop_at_failure and code not in (0, pytest.ExitCode.NO_TESTS_COLLECTED):
                 break
-        cases = merge_reports(parts, codes, Path(report)) if report else None
+        cases, failed = merge_reports(parts, codes, Path(report)) if report else (None, [])
     status = exit_status(codes)
     counted = "" if cases is None else f", {cases} test cases in {report}"
     took = time.monotonic() - began
+    for name in failed:  # the summary of each process is far up in a long log
+        _say(f"failed: {name}")
     _say(
         f"{len(codes)} of {count} processes ran in {took:.0f} s with statuses {codes}{counted}"
         f"{_largest_process()}; the status of the run is {status}"
