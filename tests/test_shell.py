@@ -283,19 +283,19 @@ def _menu_action(shell, menu_title, action_text):
     from pyqtgraph.Qt import QtWidgets
 
     # findChildren, not QAction.menu(): reading the menus through QAction.menu() left
-    # the Hand-off menu's C++ object deleted later in the test ("Internal C++ object
+    # the Process menu's C++ object deleted later in the test ("Internal C++ object
     # already deleted"), so the menu is found by its title among the window's children.
     (menu,) = [m for m in shell.window.findChildren(QtWidgets.QMenu) if m.title() == menu_title]
     actions = {a.text(): a for a in menu.actions()}
     return actions[action_text]
 
 
-def test_curation_menu_shortcuts_action_shows_the_cheatsheet(shell) -> None:
+def test_help_menu_shortcuts_action_shows_the_cheatsheet(shell) -> None:
     # Trigger the menu action itself (not show_cheatsheet()), so a disconnected
     # action fails: the overlay stays hidden and its table stays as built.
     overlay = shell.cheatsheet
     assert not overlay.dialog.isVisible()
-    _menu_action(shell, "&Curation", "Keyboard &shortcuts…").trigger()
+    _menu_action(shell, "&Help", "Keyboard &shortcuts…").trigger()
     assert overlay.dialog.isVisible()
     assert dict(_cheatsheet_cells(overlay)).get("Space") == "Accept trace"
     overlay.dialog.hide()
@@ -496,13 +496,13 @@ def test_handoff_menu_import_action_runs_the_return_leg(make_shell, monkeypatch)
     )
     calls = []
     shell.import_return_leg = lambda smd, *, model_path=None: calls.append((smd, model_path))
-    _menu_action(shell, "&Hand-off", "&Import return leg…").trigger()
+    _menu_action(shell, "&Process", "&Import return leg…").trigger()
     assert calls == [("ret.hdf5", None)]
 
 
 def test_handoff_menu_import_action_without_project_reports(make_shell) -> None:
     shell = make_shell()  # no handoff seam: the handler reports before any picker opens
-    _menu_action(shell, "&Hand-off", "&Import return leg…").trigger()
+    _menu_action(shell, "&Process", "&Import return leg…").trigger()
     assert "load a project" in shell.status_message
 
 

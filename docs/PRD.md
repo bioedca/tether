@@ -713,7 +713,7 @@ Tether **shall** present a multi-movie round-trip browser:
 ### 7.4 FR-IDEALIZE — Idealization (tMAVEN integration)
 
 In-app idealization **shall** be available from the MVP, with **verified tMAVEN parity**, via the embedded
-sidecar, as a fit of the whole project: **Idealize → Idealize project…** (the `I` key) exports the chosen molecules
+sidecar, as a fit of the whole project: **Process → Idealize project…** (the `I` key) exports the chosen molecules
 (the accepted ones, or the accepted ones of one condition) to SMD → runs consensus VB-HMM or ebFRET headless through
 `tmaven.maven.maven_class` → imports states/dwells into a model named for its method. It runs in the background with
 progress and a cancel that leaves the project unchanged, and "Refit stale only" refits a model whose molecules are
