@@ -732,6 +732,7 @@ _DENSITY_PLOTS = frozenset(_BIN_KEYWORDS) - {
 }
 _HEATMAP = "population_time_signal_histogram2d"
 _TDP = "population_transition_density"
+_OVERLAY = "population_model_gaussian_overlay"
 
 # The color that the figure of one series draws it in, for each plot that draws a series in
 # one color. Several series take the colors of ``plot_export.series_style``.
@@ -1296,6 +1297,8 @@ def _name_and_color(
 
     def slot(artist: Any) -> int:
         """Which turn of the color cycle the line style, marker or hatch names (0: none)."""
+        if plot_id == _OVERLAY and str(artist.get_label()).endswith(": model"):
+            return 0  # its dots name no turn, and Matplotlib reports them as "--"
         for get, names in zip(("linestyle", "marker", "hatch"), marks, strict=True):
             mark = getattr(artist, f"get_{get}", lambda: None)()
             if isinstance(mark, str) and mark in names[1:]:
@@ -1315,7 +1318,7 @@ def _name_and_color(
         for artist in artists:
             turn = 0 if shapes else slot(artist)
             left = [k for k in places if k >= at]
-            # Series of the named turn first; a model curve is dotted in every turn.
+            # Series of the named turn first; with none, the series last drawn or the next one.
             left.sort(key=lambda k: bool(turn) and k // cycle % len(marks[0]) != turn)
             for k in left:
                 if _repaint(artist, old[k], series[k].color):

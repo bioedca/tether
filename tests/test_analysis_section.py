@@ -32,11 +32,12 @@ Headless ``pytest-qt`` tests (``QT_QPA_PLATFORM=offscreen``). The section builds
 from __future__ import annotations
 
 import importlib.util
+from dataclasses import replace
 
 import numpy as np
 import pytest
 
-from tether.services.plots import ALL_MOLECULES, PLOTS, PlotSeries
+from tether.services.plots import ALL_MOLECULES, COLOR_PLOTS, PLOTS, PlotSeries
 
 _HAS_QT = all(importlib.util.find_spec(m) is not None for m in ("pyqtgraph", "PySide6"))
 pytestmark = [
@@ -1693,40 +1694,60 @@ def test_the_legend_and_the_plot_use_the_layers_name_and_color(section, dynamic_
     assert to_hex(section.figure.axes[0].patches[0].get_edgecolor()) == "#0072b2"
 
 
-def test_a_color_that_comes_again_colors_only_its_own_layer(section, dynamic_path) -> None:
-    from matplotlib.colors import to_hex
+@pytest.mark.parametrize(
+    "plot_id", sorted(set(COLOR_PLOTS) - {"population_fret_cloud_alpha_shape"})
+)
+def test_a_color_that_comes_again_colors_only_its_own_layer(dynamic_path, plot_id) -> None:
+    from matplotlib.colors import to_rgba_array
 
-    # The fifth layer has the color of the first, with another line style.
-    section.set_project(dynamic_path)
-    for name in "bcde":
-        section.add_series(PlotSeries(name, None))
-    for plot_id in (HISTOGRAM, "population_dwell_times", "population_state_number"):
-        section.set_plot(plot_id)
-        section.set_color(4, None)
-        own = section.outcome.figure
-        section.set_color(4, "#123456")
-        for old_axes, axes in zip(own.axes, section.figure.axes, strict=True):
-            for old, new in zip(
-                [*old_axes.lines, *old_axes.patches], [*axes.lines, *axes.patches], strict=True
-            ):
-                get = "get_color" if hasattr(new, "get_color") else "get_edgecolor"
-                if plot_id == "population_state_number":
-                    get = "get_facecolor"
-                changed = to_hex(getattr(old, get)()) != to_hex(getattr(new, get)())
-                turned = (
-                    getattr(new, "get_linestyle", lambda: "")() == "--"
-                    or getattr(new, "get_marker", lambda: "")() == "s"
-                    or getattr(new, "get_hatch", lambda: None)() == "//"
+    from tether.services.plots import compose_plot
+
+    # The fifth and sixth layers have the colors of the first two, with another line style.
+    layers = [PlotSeries(name, None) for name in "abcdef"]
+
+    def drawn(series) -> list[list[tuple[str, str, str]]]:
+        """The colors of every data artist and of every legend handle, in drawing order."""
+        figure = compose_plot(dynamic_path, plot_id, series, model_name=MODEL).figure
+        groups = []
+        for ax in figure.axes:
+            data = {*ax.lines, *ax.patches, *ax.collections}
+            groups.append([a for a in ax.get_children() if a in data])
+            groups.append(ax.get_legend().legend_handles if ax.get_legend() else [])
+        gets = ("get_color", "get_facecolor", "get_edgecolor")
+        return [
+            [
+                tuple(
+                    str(np.round(to_rgba_array(getattr(a, get)()), 3))
+                    for get in gets
+                    if hasattr(a, get)
                 )
-                assert changed == turned
+                for a in group
+            ]
+            for group in groups
+        ]
+
+    before = drawn(layers)
+    changed = []
+    for k, layer in enumerate(layers):
+        after = drawn([*layers[:k], replace(layer, color="#123456"), *layers[k + 1 :]])
+        changed.append(
+            [
+                [i for i, pair in enumerate(zip(old, new, strict=True)) if pair[0] != pair[1]]
+                for old, new in zip(before, after, strict=True)
+            ]
+        )
+    # Each layer owns the same number of artists, drawn together and in the layers' order.
+    assert any(changed[0])
+    for group in range(len(before)):
+        owned = [layer[group] for layer in changed]
+        assert len({len(own) for own in owned}) == 1, owned
+        assert sum(owned, []) == sorted(set(sum(owned, []))), owned
 
 
 @pytest.mark.parametrize("plot_id", [spec.id for spec in PLOTS])
 def test_every_plot_draws_with_colors_a_name_and_limits(section, dynamic_path, plot_id) -> None:
     from matplotlib.colors import to_hex
     from matplotlib.text import Text
-
-    from tether.services.plots import COLOR_PLOTS
 
     section.set_project(dynamic_path)
     section.set_plot(plot_id)
