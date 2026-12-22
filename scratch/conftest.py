@@ -1,0 +1,358 @@
+# SPDX-FileCopyrightText: 2026 The Tether Authors <bioedca@u.northwestern.edu>
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Repository-wide pytest plumbing: the ``workstation`` tier (ADR-0071) and a private lock dir.
+
+Every test gets its own per-user lock directory (``XDG_STATE_HOME`` and ``LOCALAPPDATA``
+point into its temporary tree), so the identity locks of ADR-0112 never touch the real user
+directory and never leak between tests, its own GUI preferences file
+(``TETHER_PREFERENCES_FILE``, ADR-0122) and its own message log folder (``TETHER_LOG_DIR``,
+#627). ``XDG_CONFIG_HOME`` points there too (and, on macOS, ``HOME``), so the application
+settings of ADR-0095 (the update-check answer and the trace colours) are read from that tree
+and not from the real one. Subprocesses a test starts inherit all of them.
+
+A test marked ``workstation`` needs private laboratory data. It runs in no CI job, on purpose:
+``scripts/workstation/run_private_checks.py`` runs it from a scheduled task on the maintainer's
+workstation (``docs/maintainers/workstation-runner.md``). This file gives such a test:
+
+* the ``private_data`` fixture: file lookup by neutral id (``lab-01``) through
+  ``$TETHER_PRIVATE_DATA``, and a recorder for the summary numbers the result file holds. Without
+  that variable the test skips;
+* a report hook that tells the runner each test's outcome, active only when the runner sets
+  ``$TETHER_WORKSTATION_RECORD``;
+* a collection guard: a ``workstation`` test may carry no other tier marker, because each of
+  those tiers has a CI job that selects on its marker alone (``tests/test_marker_contract.py``).
+
+It also holds the ``section_shell`` fixture of the offscreen GUI harness (#344): a shell parked
+on a named section over a temporary ``.tether``, closed and checked for leaks when the test ends.
+The harness itself is ``tests/_gui_harness.py``.
+
+While a test runs, the garbage collector does not read the heap that earlier tests left, and
+a pass over the whole heap runs only between tests. A modal window that a test leaves open is
+hidden when the test ends (#2118, at ``pytest_runtest_protocol`` below). Where the job asks,
+the pytest-xdist workers of a session work in shifts (``pytest_xdist_make_scheduler`` below).
+
+Every pytest run loads this file, the isolated sidecar and deep environments included, so it
+imports only the standard library and pytest, and it loads the runner module only when a
+``workstation`` test or the runner needs it, and the GUI harness only when a test asks for
+``section_shell``.
+"""
+
+from __future__ import annotations
+
+import functools
+import gc
+import importlib.util
+import os
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+_RUNNER = Path(__file__).resolve().parents[1] / "scripts" / "workstation" / "run_private_checks.py"
+_OTHER_TIERS = ("large", "sidecar", "deep", "bioformats")
+
+
+@functools.cache
+def _runner():
+    spec = importlib.util.spec_from_file_location("tether_run_private_checks", _RUNNER)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.fixture(autouse=True)
+def _private_user_lock_dir(tmp_path_factory: pytest.TempPathFactory, monkeypatch) -> None:
+    state = tmp_path_factory.mktemp("user-state")
+    monkeypatch.setenv("XDG_STATE_HOME", str(state))
+    monkeypatch.setenv("LOCALAPPDATA", str(state))
+    # The GUI's per-user preferences file (#628, ADR-0122) is private to each test too.
+    monkeypatch.setenv("TETHER_PREFERENCES_FILE", str(state / "preferences.json"))
+    # The message log file (#627) is written into that tree too, never the real data folder.
+    monkeypatch.setenv("TETHER_LOG_DIR", str(state / "logs"))
+    # The application settings store (ADR-0095) reads XDG_CONFIG_HOME on Linux and
+    # LOCALAPPDATA on Windows, so a shell a test builds never sees the real consent
+    # answer and never starts a real update check (#248).
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(state))
+    if sys.platform == "darwin":
+        # On macOS the store is under ~/Library/Application Support, which neither
+        # variable above moves; Path.home() reads HOME (Codex review on PR #1186).
+        monkeypatch.setenv("HOME", str(state))
+
+
+@pytest.fixture
+def section_shell(qtbot, tmp_path: Path):
+    """Build shells parked on a section: ``section_shell("analyze")`` (see ``_gui_harness``).
+
+    Each call returns a new ``TetherShell`` showing that section over a writable temporary
+    ``.tether`` (``project=False`` for a bare shell, or a path to open). At the end of the test
+    every shell is closed, and a leaked session lock, event filter or ``_GUI_PROJECT_OWNERS``
+    entry fails its teardown.
+    """
+    from _gui_harness import SectionShells
+
+    shells = SectionShells(qtbot, tmp_path)
+    yield shells
+    shells.close_all()
+
+
+@pytest.hookimpl(tryfirst=True)  # before `-m` deselects, so every collected test is seen
+def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
+    clashes = [
+        item.nodeid
+        for item in items
+        if item.get_closest_marker("workstation")
+        and any(item.get_closest_marker(tier) for tier in _OTHER_TIERS)
+    ]
+    if clashes:
+        raise pytest.UsageError(
+            "a `workstation` test may carry no other tier marker (large, sidecar, deep, "
+            "bioformats), because that tier's CI job would select it; offenders: "
+            + ", ".join(sorted(clashes))
+        )
+
+
+@pytest.fixture
+def private_data(request: pytest.FixtureRequest):
+    """The private data of the workstation runner, or a skip where the runner did not start us."""
+    runner = _runner()
+    root, record = os.environ.get(runner.DATA_ENV), os.environ.get(runner.RECORD_ENV)
+    if not (root and record):  # $TETHER_PRIVATE_DATA alone is a bare pytest, whose output is public
+        pytest.skip(
+            f"needs ${runner.DATA_ENV} and ${runner.RECORD_ENV}: only the workstation runner "
+            "sets both, and it keeps the output of pytest in a local log (ADR-0071)"
+        )
+    return runner.PrivateData(Path(root), request.node.nodeid, Path(record))
+
+
+def pytest_runtest_logreport(report: pytest.TestReport) -> None:
+    record = os.environ.get("TETHER_WORKSTATION_RECORD")
+    if record:
+        _runner().append_record(
+            Path(record),
+            {
+                "nodeid": report.nodeid,
+                "kind": "report",
+                "when": report.when,
+                "outcome": report.outcome,
+                "duration": report.duration,
+            },
+        )
+
+
+#: Set to ``1`` by the macOS and Windows legs of the ``test`` job (#1997). After pytest has
+#: written its report, its summary and its last warnings, the interpreter's own teardown of the
+#: session's heap took 6.5 minutes on macOS and decided whether the job ended inside its limit.
+FAST_EXIT_ENV = "TETHER_PYTEST_FAST_EXIT"
+_SESSION = pytest.StashKey[pytest.Session]()
+
+
+def pytest_sessionstart(session: pytest.Session) -> None:
+    session.config.stash[_SESSION] = session
+
+
+#: A pass of the garbage collector over the whole heap waits this many times as long as the
+#: last one took, so these passes take at most a sixth of a session.
+_FULL_PASS_WAIT = 5
+
+
+class _FullPass:
+    """The last pass over the whole heap: when it ended (``time.monotonic``) and its length."""
+
+    ended = 0.0
+    took = 0.0
+
+
+def _hide_modal_windows_left_open() -> None:
+    """Hide each modal window that is still active when a test ends (#2118).
+
+    A modal window that one test leaves open changes the next test in the process: while
+    ``QApplication.activeModalWidget()`` is set, the application-wide key filter of a shell
+    handles no key. ``tests/test_gui_help_links.py`` leaves the Preferences window so, and the
+    key tests of ``tests/test_shell.py`` fail when they are the next GUI tests of that worker.
+    Which worker gets which tests changes with the time the tests take, so that order must not
+    decide a result.
+
+    The window is hidden and not closed or deleted: ``hide`` sends no close event, and a window
+    deleted before the application is restyled makes Qt read a widget that is gone
+    (``tests/test_gui_theme.py``). The binding is read from ``sys.modules``, so a session with
+    no GUI test imports nothing here.
+    """
+    widgets = sys.modules.get("PySide6.QtWidgets")
+    app = widgets.QApplication.instance() if widgets is not None else None
+    if app is None:
+        return
+    for _ in range(16):  # a window under a window; never an endless loop
+        window = app.activeModalWidget()
+        if window is None:
+            return
+        window.hide()
+
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_runtest_protocol(item: pytest.Item, nextitem: pytest.Item | None):
+    """Let the garbage collector read the heap of earlier tests only between tests (#2118).
+
+    A session keeps much of what its tests made, because a closed shell is not freed (#2095).
+    Late in the Windows leg each of the three workers holds 4 to 7 GiB, which is more than the
+    runner has, so a large part is in the pagefile. A full pass of the cyclic collector reads
+    all of it. There such passes took 12 s to 143 s for 5 to 8 s of computing. A pass starts
+    when the allocation count says so, which can be inside a ``qtbot`` wait or a timed call,
+    and that wait or bound then fails on time the test did not use.
+
+    While a test runs, with its setup and teardown, everything that was alive before it is in
+    the permanent generation (``gc.freeze``). A pass during the test, automatic or asked for,
+    reads only what the test made, so a test still frees its own garbage as before. After the
+    test the heap is unfrozen, and a pass over all of it runs here, on the main thread, where
+    no wait is open and no clock runs. That pass is not repeated before ``_FULL_PASS_WAIT``
+    times its own length has gone by.
+
+    Nothing is kept for good: what an earlier test left is freed by the next of these passes
+    after it becomes garbage, where the collector alone freed it at a moment of its choosing.
+
+    A modal window that the test left open is hidden first (``_hide_modal_windows_left_open``).
+    """
+    gc.freeze()
+    yield
+    _hide_modal_windows_left_open()
+    gc.unfreeze()
+    if time.monotonic() - _FullPass.ended >= _FULL_PASS_WAIT * _FullPass.took:
+        started = time.monotonic()
+        gc.collect()
+        _FullPass.ended = time.monotonic()
+        _FullPass.took = _FullPass.ended - started
+
+
+#: Set to ``2`` by the Windows leg of the ``test`` job (#2118, ADR-0170): the pytest-xdist
+#: workers of a session work in that many shifts, one after the other.
+SHIFTS_ENV = "TETHER_TEST_SHIFTS"
+
+
+@pytest.hookimpl(optionalhook=True, tryfirst=True)  # a hook of pytest-xdist, where it is installed
+def pytest_xdist_make_scheduler(config: pytest.Config, log: object):
+    """Run the pytest-xdist workers of a session in shifts where ``$TETHER_TEST_SHIFTS`` asks.
+
+    A worker keeps much of what its tests made, because a closed shell is not freed (#2095).
+    Three workers that ran the whole Windows leg held 4 to 7 GiB each by its end, more than
+    the 16 GiB of the runner, and whatever then read memory that was in the pagefile stood
+    still: an application-wide restyle for a minute and more, inside a ``qtbot`` wait (#2118).
+    A worker gives its memory back only when its process ends.
+
+    With ``-n 6`` and two shifts, three workers run the tests of every second module and then
+    stop. The other three, which waited with nothing but the collection in memory, run the
+    rest. Each shift is the ``load`` distribution of pytest-xdist, unchanged. It is one
+    session with one report, and which tests run does not change. Other distributions, and a
+    session without the variable, keep the scheduler of pytest-xdist.
+    """
+    asked = os.environ.get(SHIFTS_ENV, "")
+    if not asked or config.getoption("dist", "no") != "load":
+        return None
+    if not asked.isdecimal() or int(asked) < 1:
+        raise pytest.UsageError(f"{SHIFTS_ENV} must be a whole number of shifts: {asked!r}")
+    from xdist.scheduler import LoadScheduling
+
+    class LoadInShifts(LoadScheduling):
+        """The ``load`` distribution with the workers and the test modules in shifts."""
+
+        def __init__(self, config: pytest.Config, log: object = None) -> None:
+            super().__init__(config, log)
+            self._waiting: set = set()  # workers whose shift has not begun
+            self._shifts: list = []  # (workers, tests) of each shift that has not begun
+
+        @property
+        def tests_finished(self) -> bool:
+            return not self._shifts and super().tests_finished
+
+        @property
+        def has_pending(self) -> bool:
+            return bool(self._shifts) or super().has_pending
+
+        def schedule(self) -> None:
+            first = self.collection is None
+            if first:
+                self._waiting = set(self.nodes)  # so the first hand-out below sends nothing
+            super().schedule()
+            if not first or not self.collection:
+                return
+            workers = sorted(self.nodes, key=lambda node: (len(node.gateway.id), node.gateway.id))
+            modules: dict = {}
+            for nodeid in self.collection:
+                modules.setdefault(nodeid.split("::")[0], len(modules))
+            count = min(int(asked), len(workers), len(modules))
+            for shift in range(count):
+                crew = {
+                    worker
+                    for place, worker in enumerate(workers)
+                    if place * count // len(workers) == shift
+                }
+                tests = [
+                    index
+                    for index in self.pending
+                    if modules[self.collection[index].split("::")[0]] % count == shift
+                ]
+                self._shifts.append((crew, tests))
+            del self.pending[:]
+            self._next_shift()
+
+        def _next_shift(self) -> None:
+            crew, tests = self._shifts.pop(0)
+            for node in self.nodes:
+                if node not in self._waiting:
+                    node.shutdown()  # the shift before: run what you hold, then end
+            self._waiting -= crew
+            self.pending[:] = tests
+            for node in crew:
+                if node in self.node2pending:
+                    self.check_schedule(node)
+
+        def check_schedule(self, node, duration: float = 0) -> None:
+            if not self.pending and self._shifts:
+                self._next_shift()
+            super().check_schedule(node, duration)
+
+        def _send_tests(self, node, num: int) -> None:
+            if node not in self._waiting:
+                super()._send_tests(node, num)
+
+    return LoadInShifts(config, log)
+
+
+@pytest.hookimpl(trylast=True)  # after every other plugin's unconfigure, pytest's GC pass included
+def pytest_unconfigure(config: pytest.Config) -> None:
+    """End the process with pytest's exit status where ``$TETHER_PYTEST_FAST_EXIT`` is ``1``.
+
+    Nothing pytest reports is lost: the JUnit report, the summary and the unraisable-exception
+    check are done by now. What is skipped is the interpreter's teardown (the garbage collector
+    over every object the session left, module by module) and the ``atexit`` handlers.
+    """
+    session = config.stash.get(_SESSION, None)
+    # Only a run that ended normally: after a usage or internal error pytest prints the error
+    # once this hook returns, so those keep the ordinary exit.
+    if os.environ.get(FAST_EXIT_ENV) != "1" or session is None:
+        return
+    if session.exitstatus not in (pytest.ExitCode.OK, pytest.ExitCode.TESTS_FAILED):
+        return
+    for stream in (sys.stdout, sys.stderr, sys.__stdout__, sys.__stderr__):
+        try:
+            stream.flush()
+        except (AttributeError, OSError, ValueError):  # a closed or absent stream
+            continue
+    os._exit(int(session.exitstatus))
+
+
+@pytest.hookimpl(trylast=True)  # after the other session-finish hooks, before xdist reports
+def pytest_sessionfinish(session: pytest.Session) -> None:
+    """Save a pytest-xdist worker's coverage data before the worker reports that it finished.
+
+    Once the tests are done, pytest-xdist gives each worker 10 seconds to exit and then kills it.
+    coverage saves a process's data only at exit, and a worker holding a large GUI session took
+    longer than that, so the Linux leg lost its workers' data (#1904, ADR-0170). This acts only
+    in a worker that coverage measures; it reads ``coverage`` from ``sys.modules`` and imports
+    nothing.
+    """
+    if not os.environ.get("PYTEST_XDIST_WORKER"):
+        return
+    coverage = sys.modules.get("coverage")
+    current = coverage.Coverage.current() if coverage is not None else None
+    if current is not None:
+        current.save()

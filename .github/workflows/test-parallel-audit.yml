@@ -160,6 +160,98 @@ jobs:
                               print("   STACK at", s["at"], " < ".join(s["frames"][:9]))
           PY
 
+  shifts:
+    name: shifts (fix, ${{ matrix.rep }})
+    if: inputs.mode == 'shifts'
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        rep: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash -el {0}
+    env:
+      QT_QPA_PLATFORM: offscreen
+      NAPARI_ASYNC: "0"
+      TETHER_REQUIRE_WINDOW_ACTIVATION: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Keep the probe outside the tree
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/plug" "$RUNNER_TEMP/probe"
+          cp tests/_stall_probe.py "$RUNNER_TEMP/plug/_stall_probe.py"
+          cp scratch/conftest.py "$RUNNER_TEMP/plug/conftest.py"
+          cat > "$RUNNER_TEMP/plug/stall_plugin.py" <<'PY'
+          import _stall_probe
+
+
+          def pytest_configure(config):
+              config.pluginmanager.register(_stall_probe.Probe(), "stall-probe")
+          PY
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.fix_sha }}
+      - name: Restore env + install tether
+        uses: ./.github/actions/setup-env
+      - name: Install test tooling
+        run: python -m pip install "pytest==9.1.1" "pytest-qt==4.5.0" "markdown-it-py==4.2.0" "pytest-xdist==3.9.0"
+      - name: Read the modules that run on the Linux leg only
+        id: os_scope
+        run: python scripts/os_scope.py --github-output "$GITHUB_OUTPUT"
+      - name: Run tests
+        id: pytest
+        env:
+          TETHER_PYTEST_FAST_EXIT: "1"
+          TEST_OS_SCOPE_OPTIONS: ${{ steps.os_scope.outputs.options }}
+        run: |
+          git rev-parse HEAD
+          cp "$RUNNER_TEMP/plug/conftest.py" tests/conftest.py
+          git status --short
+          export TETHER_TEST_SHIFTS=2
+          export TETHER_STALL_PROBE="$RUNNER_TEMP/probe"
+          export PYTHONPATH="$RUNNER_TEMP/plug"
+          MARK="not large and not sidecar and not deep and not bioformats and not workstation and not reference_download"
+          started=$(date +%s)
+          status=0
+          pytest -v -p stall_plugin -m "$MARK" --junitxml="$RUNNER_TEMP/junit-1.xml" -n 6 --dist load --max-worker-restart 0 $TEST_OS_SCOPE_OPTIONS || status=1
+          echo "LEG {\"seconds\": $(( $(date +%s) - started )), \"status\": $status}"
+          [ "$status" -eq 0 ]
+      - name: Summarize the probe
+        if: ${{ !cancelled() }}
+        run: |
+          python - "$RUNNER_TEMP/probe" <<'PY'
+          import collections, json, sys
+          from pathlib import Path
+
+          for path in sorted(Path(sys.argv[1]).glob("*.jsonl")):
+              records = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+              print(f"##### {path.name}: {len(records)} records")
+              stacks = collections.defaultdict(list)
+              for r in records:
+                  k = r["k"]
+                  if k == "end":
+                      print("END", json.dumps(r))
+                  elif k == "gc" and r["wall"] >= 1:
+                      print("GC", json.dumps(r))
+                  elif k == "gc" and r["wall"] >= 0.5 and r["gen"] < 2:
+                      print("GCY", json.dumps(r))
+                  elif k == "wait":
+                      print("WAIT", json.dumps(r))
+                  elif k == "test" and (r["wall"] >= 8 or r["n"] % 500 == 0):
+                      print("TEST", json.dumps(r))
+                      if r["wall"] >= 8:
+                          seen = stacks.get(r["id"], [])
+                          step = max(1, len(seen) // 4)
+                          for s in seen[::step][:5]:
+                              print("   STACK at", s["at"], " < ".join(s["frames"][:9]))
+          PY
+
   halves:
     name: halves (fix, ${{ matrix.rep }})
     if: inputs.mode == 'halves'
