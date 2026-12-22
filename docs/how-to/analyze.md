@@ -96,8 +96,8 @@ Point to the figure to read a value. The line under the figure gives what is und
 The settings are under **Layers**. Each change draws the plot again:
 
 - **Bins** sets how many bins the plot has.
-- **Frames shown** sets how long the time axis of the time-vs-signal heatmap is. **Automatic**
-  ends it at the last frame that half of the molecules reach.
+- **Frames shown** sets how many frames the time-vs-signal heatmap counts. **Automatic** ends it
+  at the last frame that half of the molecules reach. **Full length** counts every frame.
 - **X axis** and **Y axis** set the lowest and the highest value the plot shows.
 - **Reset plot settings** gives each setting its default again.
 
@@ -110,6 +110,12 @@ only a few pixels. The plot says so, for example `Smoothed for display (σ = 2 b
 display choice. The line under the figure still gives the number of transitions. Set
 **Smoothing (bins)** to **Off** to see the counts as they are.
 
+When you open the heatmap, it leaves out the later frames, which fewer than half of the molecules
+reach. The plot says where it stops and how many traces continue, for example
+`Cut at 10 s: 10 of 30 traces go on, the longest to 16 s`. So the end of the plot is not the end
+of the signal. N still counts each molecule. Select **Full length** to see every frame. All the
+series of one heatmap have the same time range, so you can compare conditions.
+
 To change how a series looks, select it in **Layers**:
 
 1. Type its name in the box under the list. The legend shows the name.
@@ -118,8 +124,10 @@ To change how a series looks, select it in **Layers**:
 A heatmap, a cloud and the per-condition histograms have colors of their own. They do not use
 the color of the series.
 
-The name, the color, the limits and the smoothing never change the numbers behind the plot. A
-different number of bins counts the same values again. An export records every setting.
+The name, the color, the limits and the smoothing never change the numbers behind the plot. The
+other settings do. A different number of bins counts the same values again. The frames of a
+heatmap that the plot leaves out are also not in an exported data table. An export records every
+setting.
 
 ### Undecided molecules after a finished curation
 

@@ -1470,30 +1470,103 @@ def test_the_defaults_are_the_registered_ones(section, dynamic_path) -> None:
     assert section.settings == {}
 
 
-def test_the_heatmap_ends_where_half_of_the_traces_end(section, dynamic_path, monkeypatch) -> None:
+@pytest.fixture
+def uneven_path(dynamic_path, tmp_path):
+    """The project with traces of 40, 100 and 160 frames, and the keys of each length."""
+    import shutil
+
     from tether.imaging.extract import read_molecules
+    from tether.project.core import Project
+
+    path = tmp_path / "uneven.tether"
+    shutil.copy(dynamic_path, path)
+    keys = [k.decode() for k in read_molecules(path)["molecule_key"]]
+    by_length = {40: keys[:12], 100: keys[12:20], 160: keys[20:]}
+    project = Project.open(path)
+    for length, group in by_length.items():
+        for key in group:
+            project.set_analysis_window(key, 0, length)
+    return path, by_length
+
+
+def _cuts(outcome) -> list[str]:
+    """What each panel of the heatmap says of the frames it leaves out, on one line."""
+    return [
+        "".join(t.get_text() for t in ax.texts if "Cut at" in t.get_text()).replace("\n", " ")
+        for ax in outcome.figure.axes
+        if ax.get_label() != "<colorbar>"
+    ]
+
+
+def test_the_heatmap_says_where_it_is_cut_and_can_show_the_full_length(
+    section, uneven_path, monkeypatch
+) -> None:
     from tether.services import plots
 
-    lengths = [40] * 16 + [160] * 14  # fewer than half of the 30 traces reach frame 160
-
-    def windows(path):
-        rows = read_molecules(path).copy()
-        rows["analysis_window"] = [(0, n) for n in lengths]
-        return rows
-
-    section.set_project(dynamic_path)
+    path, _keys = uneven_path
+    section.set_project(path)
     section.set_plot(HEATMAP)
-    assert section.outcome.settings["time_bins"] == 160
-    assert section.setting_fields["time_bins"].text() == "Automatic (160)"
-    with monkeypatch.context() as patch:
-        patch.setattr("tether.imaging.extract.read_molecules", windows)
-        common = plots._common_frames(dynamic_path, [PlotSeries("a", None)], include_rejected=False)
-        assert common == 40
-        patch.setattr(plots, "HEATMAP_COVERAGE", 0.4)
-        common = plots._common_frames(dynamic_path, [PlotSeries("a", None)], include_rejected=False)
-        assert common == 160
-    section.setting_fields["time_bins"].setValue(50)
-    assert section.outcome.results[0][1].counts.shape[0] == 50
+    frames, full = (section.setting_fields[n] for n in ("time_bins", "full_length"))
+    # 18 of the 30 traces reach frame 100. The later frames are not in the counts, and N stays.
+    cut = section.outcome.results[0][1]
+    assert cut.counts.shape[0] == section.outcome.settings["time_bins"] == 100
+    assert frames.text() == "Automatic (100)" and not full.isChecked()
+    assert _cuts(section.outcome) == [
+        "Cut at frame 100: 10 of 30 traces go on, the longest to frame 160"
+    ]
+
+    full.setChecked(True)
+    whole = section.outcome.results[0][1]
+    assert section.settings == {"time_bins": "full"}
+    assert whole.counts.shape[0] == section.outcome.settings["time_bins"] == 160
+    assert frames.text() == "Full length (160)"
+    assert _cuts(section.outcome) == [""]
+    assert whole.n_molecules == cut.n_molecules == 30
+    np.testing.assert_array_equal(whole.counts[:100], cut.counts)
+    assert whole.counts[100:].sum() == whole.counts.sum() - cut.counts.sum() > 0
+
+    # A number takes the place of the full length, and is a cut like any other.
+    frames.setValue(50)
+    assert not full.isChecked()
+    assert _cuts(section.outcome) == [
+        "Cut at frame 50: 18 of 30 traces go on, the longest to frame 160"
+    ]
+    frames.setValue(0)
+    assert frames.text() == "Automatic (100)"
+    monkeypatch.setattr(plots, "HEATMAP_COVERAGE", 0.8)
+    assert section.refresh().settings["time_bins"] == 40
+
+
+@pytest.mark.parametrize("asked, frames", [(None, 100), ("full", 160), (70, 70)])
+def test_compared_conditions_have_the_same_time_range(uneven_path, asked, frames) -> None:
+    from tether.imaging.extract import read_molecules
+    from tether.services.plots import compose_plot
+
+    path, keys = uneven_path
+    # Half of the first condition ends at frame 40, half of the second at frame 100.
+    short = PlotSeries("short", keys[40][:8] + keys[160][:2])
+    long = PlotSeries("long", keys[40][8:] + keys[100])
+    movies = {m.decode() for m in read_molecules(path)["movie_id"]}
+    settings = {} if asked is None else {"time_bins": asked}
+    for series in ([short, long], [long, short]):
+        outcome = compose_plot(
+            path, HEATMAP, series, settings=settings, frame_times=dict.fromkeys(movies, 0.1)
+        )
+        first, second = (result for _, result in outcome.results)
+        np.testing.assert_array_equal(first.time_edges, second.time_edges)
+        assert first.counts.shape == second.counts.shape
+        assert first.counts.shape[0] == outcome.settings["time_bins"] == frames
+        panels = [ax for ax in outcome.figure.axes if ax.get_label() != "<colorbar>"]
+        assert all(ax.get_xlim() == pytest.approx((0.0, frames / 10)) for ax in panels)
+        # Each panel speaks of its own traces, in the unit of its axis.
+        said = dict(zip([s.label for s in series], _cuts(outcome), strict=True))
+        at = f"Cut at {frames / 10:g} s:"
+        short_goes_on = f"{at} 2 of 10 traces go on, the longest to 16 s"
+        long_goes_on = f"{at} 8 of 12 traces go on, the longest to 10 s"
+        assert said == {
+            "short": "" if asked == "full" else short_goes_on,
+            "long": long_goes_on if asked == 70 else "",
+        }
 
 
 def test_the_tdp_of_a_few_hundred_transitions_covers_a_connected_area(
@@ -1561,6 +1634,20 @@ def test_a_setting_draws_the_plot_again_and_comes_back_with_a_composition(
     assert (section.series[0].label, section.series[0].color) == ("Wild type", "#aa00aa")
     assert section.figure.axes[0].get_xlim() == (0.1, 0.9)
     assert fields["bins"].value() == 30
+
+
+def test_a_composition_keeps_the_full_length_of_the_heatmap(section, uneven_path, tmp_path) -> None:
+    path, _keys = uneven_path
+    section.set_project(path)
+    section.set_plot(HEATMAP)
+    section.setting_fields["full_length"].setChecked(True)
+    out = tmp_path / "c.json"
+    assert section.save_composition(out) is not None, section.notice_text
+    assert section.reset_settings().settings["time_bins"] == 100
+    assert not section.setting_fields["full_length"].isChecked()
+    assert section.open_composition(out) is not None, section.notice_text
+    assert section.setting_fields["full_length"].isChecked()
+    assert section.outcome.settings["time_bins"] == 160
 
 
 def test_a_composition_with_no_setting_and_no_color_keeps_its_old_version(

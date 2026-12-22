@@ -58,8 +58,9 @@ axis of E says which E it shows.
 **Display settings** (#1975). [`compose_plot`][] takes the ``settings`` of the drawing: the
 number of bins, the frames a heatmap shows, the limits of each axis, counts or density, and
 the smoothing of the transition-density plot ([`setting_defaults`][] says which a plot
-takes). A setting that is not given takes the population function's own default, but for two
-display defaults: [`TDP_SMOOTH_BINS`][] and [`HEATMAP_COVERAGE`][]. A
+takes). A setting that is not given takes the population function's own default, but for
+[`TDP_SMOOTH_BINS`][] and [`HEATMAP_COVERAGE`][]. A heatmap counts only the frames it shows,
+the same ones for every series, and states on the figure where it leaves later frames out. A
 [`PlotSeries`][] can have a ``color``, and the legend names each series by its label. The
 colors, the limits and the smoothing are applied to the figure the renderer drew, never to
 the results, so the numbers behind the plot stay those of the population function, and the
@@ -77,6 +78,7 @@ imports the core and Matplotlib only when it runs.
 
 from __future__ import annotations
 
+import contextlib
 import importlib
 import inspect
 import math
@@ -99,6 +101,7 @@ __all__ = [
     "COLOR_PLOTS",
     "EFFICIENCIES",
     "EFFICIENCY_PLOTS",
+    "FULL_LENGTH",
     "HEATMAP_COVERAGE",
     "PLOTS",
     "PRESET_TITLES",
@@ -147,9 +150,13 @@ EFFICIENCIES: tuple[str, ...] = ("apparent", "corrected")
 TDP_SMOOTH_BINS = 2.0
 
 #: The share of a series' molecules that must reach a frame for the time-vs-signal heatmap
-#: to show it (#1975, PRD §11.2): with one half, the time axis ends where half of the traces
-#: have ended. With several series, the one that lasts longest sets the axis.
+#: to count it (#1975, PRD §11.2): with one half, the heatmap ends where half of the traces
+#: have ended. With several series, the one that lasts longest sets the end for all. It is a
+#: cut of the data, not of the view: a later frame is in no bin of the result or of an
+#: exported data table, and the figure says where it was cut and how many traces go on.
 HEATMAP_COVERAGE = 0.5
+#: The value of the setting ``time_bins`` that counts every frame of the longest trace.
+FULL_LENGTH = "full"
 
 #: The highest value of each setting that is a number: a file with a larger one is refused
 #: before it asks for an array that does not fit in memory.
@@ -769,8 +776,8 @@ def setting_defaults(plot_id: str) -> dict[str, Any]:
     """Return the display settings the plot ``plot_id`` takes, each with its default (#1975).
 
     * ``bins`` — how many bins divide [`bin_span`][];
-    * ``time_bins`` — how many frames the time-vs-signal heatmap shows; ``None`` is the
-      common length of the traces ([`HEATMAP_COVERAGE`][]);
+    * ``time_bins`` — how many frames the time-vs-signal heatmap counts, from the first;
+      ``None`` ends it by [`HEATMAP_COVERAGE`][] and [`FULL_LENGTH`][] at the longest trace;
     * ``x_range``, ``y_range`` — the ``(low, high)`` limits of the axes as drawn; ``None``
       is the renderer's own. They cut the view, never the data;
     * ``density`` — draw a probability density (``True``) or counts;
@@ -838,7 +845,7 @@ def check_settings(plot_id: str, settings: Mapping[str, Any]) -> dict[str, Any]:
         elif name == "density":
             if type(value) is not bool:
                 raise ValueError(f"the setting 'density' is true or false, not {value!r}")
-        else:
+        elif name != "time_bins" or value != FULL_LENGTH:
             whole = name != "smooth"
             least, most = (1 if whole else 0), SETTING_LIMITS[name]
             if (whole and type(value) is not int) or not _number(value):
@@ -1159,13 +1166,13 @@ def _series_movies(
     return out
 
 
-def _common_frames(
+def _trace_lengths(
     project: str | PathLike[str], series: Sequence[PlotSeries], *, include_rejected: bool
-) -> int | None:
-    """How many frames [`HEATMAP_COVERAGE`][] of a series' molecules reach, or ``None``.
+) -> list[list[int]]:
+    """Return how many frames each molecule of each series has, longest first.
 
-    The longest over the series. The frames of a molecule are its analysis window, or its
-    frame range when it has none, as the population functions read them.
+    The frames of a molecule are its analysis window, or its frame range when it has none,
+    as the population functions read them.
     """
     from tether.analysis.selection import resolve_selection  # noqa: PLC0415
     from tether.imaging.extract import read_molecules  # noqa: PLC0415
@@ -1180,14 +1187,42 @@ def _common_frames(
         window, frames = row["analysis_window"], row["frame_range"]
         low, high = window if window[1] > window[0] else frames
         lengths.append((_text(row["molecule_key"]), int(high) - int(low)))
-    common = 0
+    out = []
     for entry in series:
         keys = resolve_selection(entry.selection, proj)
         wanted = None if keys is None else set(keys)
-        own = sorted((n for k, n in lengths if wanted is None or k in wanted), reverse=True)
-        if own:
-            common = max(common, own[max(0, math.ceil(HEATMAP_COVERAGE * len(own)) - 1)])
-    return common or None
+        out.append(sorted((n for k, n in lengths if wanted is None or k in wanted), reverse=True))
+    return out
+
+
+def _heatmap_frames(lengths: Sequence[Sequence[int]], asked: int | str | None) -> int:
+    """How many frames every panel of the heatmap counts: ``asked``, or what it stands for."""
+    if isinstance(asked, int):
+        return asked
+    share = 0.0 if asked == FULL_LENGTH else HEATMAP_COVERAGE
+    ends = [own[max(0, math.ceil(share * len(own)) - 1)] for own in lengths if own]
+    return max(ends, default=0) or int(_function_default(_HEATMAP, "time_bins"))
+
+
+def _say_cut(
+    figure: Figure, lengths: Sequence[Sequence[int]], frames: int, dt: float | None
+) -> None:
+    """Say on each heatmap panel where it was cut, and how many of its traces go on (#1975)."""
+
+    def when(n: int) -> str:
+        return f"frame {n}" if dt is None else f"{n * dt:g} s"
+
+    for ax, own in zip(_panel_axes(figure), lengths, strict=True):
+        longer = sum(n > frames for n in own)
+        if longer:
+            ax.annotate(
+                f"Cut at {when(frames)}: {longer} of {len(own)} traces\n"
+                f"go on, the longest to {when(own[0])}",
+                xy=(0.03, 0.03),
+                xycoords="axes fraction",
+                color="white",
+                fontsize=7,
+            )
 
 
 def _smooth_tdp(figure: Figure, results: Sequence[tuple[str, Any]], width: float) -> None:
@@ -1545,12 +1580,12 @@ def compose_plot(
             return PlotOutcome(plot_id, missing=refusal, staleness=staleness)
         warnings = (*warnings, *_frame_warnings(resolved))
     dt = resolved[0].dt if resolved else None
-    if spec.id == _HEATMAP and "time_bins" not in given:
-        try:
-            common = _common_frames(project, series, include_rejected=include_rejected)
-        except (ValueError, KeyError):
-            common = None  # the read of each series below refuses the plot and names the series
-        given["time_bins"] = common or int(_function_default(plot_id, "time_bins"))
+    lengths: list[list[int]] = []
+    if spec.id == _HEATMAP:
+        # An unreadable series is refused below, where the refusal names it.
+        with contextlib.suppress(ValueError, KeyError):
+            lengths = _trace_lengths(project, series, include_rejected=include_rejected)
+        given["time_bins"] = _heatmap_frames(lengths, given.get("time_bins"))
     drawn_with = {**setting_defaults(plot_id), **given}
     words = {"bins": _BIN_KEYWORDS.get(plot_id, ("",))[0]}
     options["keywords"] = {
@@ -1580,6 +1615,8 @@ def compose_plot(
         figure = spec.render(results, **({"dt": dt} if spec.time_keyword else {}))
         if drawn_with.get("smooth"):
             _smooth_tdp(figure, results, drawn_with["smooth"])
+        if lengths:
+            _say_cut(figure, lengths, given["time_bins"], dt)
         _name_and_color(figure, plot_id, series, results)
         _set_limits(figure, drawn_with)
     except (ValueError, KeyError) as exc:

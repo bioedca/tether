@@ -42,16 +42,17 @@ the plot, its layer list and its settings, with no data and no image (#1980).
 
 **Plot settings and values** (#1975). Under the layer list, the settings of the current plot
 ([`setting_defaults`][tether.services.plots.setting_defaults]): the bins, by number or by
-width, the frames a heatmap shows, the limits of each axis, counts or density, and the
-smoothing of the transition-density plot. The Simple detail level shows the bins, the frames
-and the limits; the Expert level shows all, and a setting that was changed shows at both
-([`AnalysisSection.set_detail_level`][]). *Reset plot settings* gives each its default back.
-The selected layer's name can be edited, which the legend shows, and a color chosen for it,
-which each plot of [`COLOR_PLOTS`][tether.services.plots.COLOR_PLOTS] draws it in. Each
-change draws the plot again; a composition keeps them all (version 4), and an export records
-them. Under the figure, the **value line** gives what is under the pointer ([`hover_text`][]):
-the bin and its value on a histogram, the time and E of a heatmap's bin with its count, and
-the two E bins of a transition with their count.
+width, the frames a heatmap counts (or its full length; the figure says where it was cut), the
+limits of each axis, counts or density, and the smoothing of the transition-density plot. The
+Simple detail level shows the bins, the frames and the limits; the Expert level shows all, and
+a setting that was changed shows at both ([`AnalysisSection.set_detail_level`][]). *Reset plot
+settings* gives each its default back. The selected layer's name can be edited, which the
+legend shows, and a color chosen for it, which each plot of
+[`COLOR_PLOTS`][tether.services.plots.COLOR_PLOTS] draws it in. Each change draws the plot
+again; a composition keeps them all (version 4), and an export records them. Under the figure,
+the **value line** gives what is under the pointer ([`hover_text`][]): the bin and its value on
+a histogram, the time and E of a heatmap's bin with its count, and the two E bins of a
+transition with their count.
 
 **Stale fits** (#375, ADR-0124). A plot that reads an idealization model leaves out each
 series' molecules whose fit is stale — whose inputs changed since the fit — by default. Each
@@ -151,6 +152,7 @@ from tether.services.plots import (
     APPARENT_E_PLOTS,
     COLOR_PLOTS,
     EFFICIENCY_PLOTS,
+    FULL_LENGTH,
     PLOTS,
     PRESET_TITLES,
     SETTING_LIMITS,
@@ -284,6 +286,7 @@ _SETTING_LABELS = {
     "bins": "Bins",
     "bin_width": "Bin width",
     "time_bins": "Frames shown",
+    "full_length": "",
     "x_range": "X axis",
     "y_range": "Y axis",
     "density": "Density",
@@ -294,8 +297,9 @@ _SETTING_LABELS = {
 _SETTING_TIPS = {
     "bins": "How many bins the plot counts its values in.",
     "bin_width": "The width of one bin. It is set by changing the number of bins.",
-    "time_bins": "How many frames the heatmap shows. Automatic ends the axis at the frame "
-    "that half of the traces reach.",
+    "time_bins": "How many frames the heatmap counts. Automatic ends it at the frame that half "
+    "of the traces reach. Later frames are left out, and the figure says so.",
+    "full_length": "Count every frame, to the end of the longest trace.",
     "x_range": "The lowest and the highest x the plot shows. The data stay the same.",
     "y_range": "The lowest and the highest y the plot shows. The data stay the same.",
     "density": "Draw a probability density. When it is off, the plot draws counts.",
@@ -990,10 +994,12 @@ class AnalysisSection:
                 pair.addWidget(QtWidgets.QLabel("to"))
                 pair.addWidget(boxes[1], 1)
                 self._setting_fields[name] = tuple(boxes)
-            elif name == "density":
-                field = self._setting_fields[name] = QtWidgets.QCheckBox("Draw a density")
+            elif name in ("density", "full_length"):
+                field = self._setting_fields[name] = QtWidgets.QCheckBox(
+                    "Draw a density" if name == "density" else "Full length"
+                )
                 field.setToolTip(_SETTING_TIPS[name])
-                field.toggled.connect(lambda _c: self._on_setting_edited("density"))
+                field.toggled.connect(lambda _c, n=name: self._on_setting_edited(n))
             else:
                 kind = real if name in ("bin_width", "smooth") else whole
                 low = {"bins": 1, "bin_width": 0.0001}.get(name, 0)
@@ -1284,6 +1290,8 @@ class AnalysisSection:
             )
         elif name == "density":
             value = field.isChecked()
+        elif name == "full_length":
+            name, value = "time_bins", FULL_LENGTH if field.isChecked() else None
         else:
             value = field.value() or (0.0 if name == "smooth" else None)
         try:
@@ -1313,8 +1321,10 @@ class AnalysisSection:
         span = bin_span(self.plot_id)
         if span is not None:
             values["bin_width"] = (span[1] - span[0]) / values["bins"]
+        if "time_bins" in values:
+            values["full_length"] = chosen.get("time_bins") == FULL_LENGTH
         for name, field in self._setting_fields.items():
-            changed = "bins" if name == "bin_width" else name
+            changed = {"bin_width": "bins", "full_length": "time_bins"}.get(name, name)
             self._settings_form.setRowVisible(
                 self._setting_rows[name],
                 name in values
@@ -1326,11 +1336,14 @@ class AnalysisSection:
             shown = self._drawn_limits(name) if len(boxes) == 2 else (values[name],)
             for box, value in zip(boxes, shown, strict=True):
                 blocker = box.blockSignals(True)
-                if name == "density":
+                if name in ("density", "full_length"):
                     box.setChecked(value)
                 elif name == "time_bins":
-                    box.setSpecialValueText(f"Automatic ({value})" if value else "Automatic")
-                    box.setValue(value if name in chosen else 0)
+                    # Zero stands for a length the traces give; the text says which, and how long.
+                    word = "Full length" if value == FULL_LENGTH else "Automatic"
+                    drawn = self._outcome.settings.get(name)
+                    box.setSpecialValueText(f"{word} ({drawn})" if drawn else word)
+                    box.setValue(chosen[name] if type(chosen.get(name)) is int else 0)
                 else:
                     box.setValue(value)
                 box.blockSignals(blocker)
