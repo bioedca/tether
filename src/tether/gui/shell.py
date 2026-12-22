@@ -76,6 +76,7 @@ from __future__ import annotations
 import dataclasses
 import logging
 import os
+import re
 import struct
 from contextlib import suppress
 from pathlib import Path
@@ -234,6 +235,9 @@ _HISTOGRAM_REFRESH_DEBOUNCE_MS = 250
 #: HDF5 refuse the next write's ``r+`` open. It took 0.37 s on 2000 molecules of 2000 frames
 #: with one fit, so it waits for a pause in the curation rather than following each key.
 _READINESS_REFRESH_DEBOUNCE_MS = 1000
+
+#: A whole ``molecule_id``: ``mol-`` and the 32 hexadecimal characters of a UUID.
+_MOLECULE_ID = re.compile(r"mol-[0-9a-f]{32}")
 
 #: File filter for the hand-off SMD / model open+save dialogs (tMAVEN uses HDF5).
 _SMD_FILTER = "tMAVEN SMD (*.hdf5 *.smd);;All files (*)"
@@ -4585,19 +4589,18 @@ class TetherShell:
         """The list row of the ``molecule_key`` or ``molecule_id`` ``text``, whatever its case.
 
         A key can name several rows (§7.10); the first in the order shown is taken. The list
-        holds no ``molecule_id``, so that one is read from the project.
+        holds no ``molecule_id``, so a whole one is looked up in the project.
         """
         wanted = text.casefold()
         for row in self._molecule_view.shown_order():
             if (self._traces[row].molecule_key or "").casefold() == wanted:
                 return row
-        if not wanted or self._project_path is None:
+        if self._project_path is None or not _MOLECULE_ID.fullmatch(wanted):
             return None
-        from tether.imaging.extract import read_molecules
-
-        for store_row, stored in enumerate(read_molecules(self._project_path)["molecule_id"]):
-            if stored.decode().casefold() == wanted:
-                row = self._list_row(store_row)
+        keys = {trace.molecule_key for trace in self._traces if trace.molecule_key}
+        for stored in stored_rows(self._project_path, keys):
+            if stored.molecule_id == wanted:
+                row = self._list_row(stored.row)
                 return None if row < 0 else row
         return None
 

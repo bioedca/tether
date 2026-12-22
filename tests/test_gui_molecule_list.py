@@ -930,15 +930,15 @@ def test_go_to_molecule_takes_an_id_of_the_exported_table(shell, tmp_path) -> No
 @pytest.mark.gui
 @_needs_qt
 def test_go_to_molecule_reports_a_project_it_cannot_read(shell, tmp_path, monkeypatch) -> None:
-    import tether.imaging.extract as extract
+    import tether.gui.shell as shell_module
 
     project, _keys = _store(tmp_path, n=2)
     assert shell.load_project(project.path) is not None
 
-    def fail(_path):
+    def fail(_path, _keys):
         raise OSError("the drive is gone")
 
-    monkeypatch.setattr(extract, "read_molecules", fail)
+    monkeypatch.setattr(shell_module, "stored_rows", fail)
     assert shell.go_to_molecule("mol-" + "0" * 32) is None
     assert shell.status_message == "Go to molecule failed: the drive is gone"
 
