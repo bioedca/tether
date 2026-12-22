@@ -263,7 +263,7 @@ as `open("w", newline="", encoding="utf-8")`:
 | Delimiter | `,` |
 | Quoting | `csv.QUOTE_MINIMAL` with `"`. A cell that contains a comma is quoted, for example a `tags` cell with several tags or a `category` such as `dynamic, folded`. |
 | Line terminator | `\r\n` on **every** platform. It is the default of the `csv` module, not the line ending of the OS. |
-| Header | Exactly one row, the 25 names below. |
+| Header | Exactly one row, the 26 names below. |
 | Rows | One for each exported molecule, in project order. A row is one detected donor spot in one movie, or one imported SMD or `.txt` trace in an analysis-only import. |
 
 **Numbers.** Integer columns go through `int()` and print with no decimal point. Float columns go
