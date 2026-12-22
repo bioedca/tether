@@ -143,6 +143,37 @@ def _two(results, kind):
     return [("WT", wt), ("mutant", mut)]
 
 
+#: The series each shared export draws: the bare wild type, the wild type as a one-series
+#: sequence, and the wild type and the mutant as two series.
+SHARED_FORMS = ("bare", "one", "two")
+
+
+@pytest.fixture(scope="module")
+def exported(results, tmp_path_factory):
+    """``exported(kind, form)``: one export per module of a figure several tests export alike.
+
+    Writing a figure to PDF, SVG and PNG is where these tests spend their time (#1907), and
+    several tests export the very same figure with the very same arguments only to read the
+    files back. Each such export is made once, on first use, into a directory of its own,
+    and every later caller gets the same `PlotExportResult`. The files are read-only for the
+    tests: a test reads them and never writes, moves or deletes one. A test whose figure or
+    arguments differ in any way still draws and exports its own.
+    """
+    base = tmp_path_factory.mktemp("shared-exports")
+    done: dict[tuple[str, str], pe.PlotExportResult] = {}
+
+    def get(kind: str, form: str) -> pe.PlotExportResult:
+        if form not in SHARED_FORMS:
+            raise ValueError(f"no shared export of form {form!r}")
+        if (kind, form) not in done:
+            wt, _ = results[kind]
+            series = {"bare": wt, "one": [("WT", wt)], "two": _two(results, kind)}[form]
+            done[kind, form] = _export(RENDER[kind](series), base / f"{kind}-{form}")
+        return done[kind, form]
+
+    return get
+
+
 def _export(fig, stem, parameters=None):
     return pe.export_figure(
         fig,
@@ -167,10 +198,10 @@ def _panels(fig) -> list:
 
 
 @pytest.mark.parametrize("kind", KINDS)
-def test_a_one_series_sequence_draws_the_bare_figure_byte_for_byte(results, tmp_path, kind):
+def test_a_one_series_sequence_draws_the_bare_figure_byte_for_byte(results, exported, kind):
     wt, _ = results[kind]
-    bare = _export(RENDER[kind](wt), tmp_path / "bare")
-    one = _export(RENDER[kind]([("WT", wt)]), tmp_path / "one")
+    bare = exported(kind, "bare")
+    one = exported(kind, "one")
     for fmt in pe.DEFAULT_PLOT_FORMATS:
         assert bare.paths[fmt].read_bytes() == one.paths[fmt].read_bytes(), fmt
     # The label is not drawn on a one-series figure, but it is recorded.
@@ -202,7 +233,7 @@ def test_a_series_label_starting_with_an_underscore_keeps_its_legend_entry(resul
 
 
 @pytest.mark.parametrize("kind", SMALL_MULTIPLES)
-def test_series_that_cannot_share_an_axis_are_small_multiples(results, tmp_path, kind):
+def test_series_that_cannot_share_an_axis_are_small_multiples(results, exported, kind):
     fig = RENDER[kind](_two(results, kind))
     panels = _panels(fig)
     assert [ax.get_title() for ax in panels] == ["WT", "mutant"]
@@ -213,7 +244,7 @@ def test_series_that_cannot_share_an_axis_are_small_multiples(results, tmp_path,
         meshes = [c for ax in panels for c in ax.collections if isinstance(c, QuadMesh)]
         assert len({(m.norm.vmin, m.norm.vmax) for m in meshes}) == 1
         assert len([ax for ax in fig.axes if ax.get_label() == "<colorbar>"]) == 1
-    display = _sidecar(_export(fig, tmp_path / "sm"))["parameters"]["display"]
+    display = _sidecar(exported(kind, "two"))["parameters"]["display"]
     assert display["series_layout"] == "small_multiples"
 
 
@@ -339,8 +370,10 @@ def test_every_two_cycle_colours_stay_apart_under_colour_vision_deficiency(visio
 
 
 @pytest.mark.parametrize("kind", KINDS)
-def test_re_rendering_a_composition_is_byte_reproducible(results, tmp_path, kind):
-    first = _export(RENDER[kind](_two(results, kind)), tmp_path / "a")
+def test_re_rendering_a_composition_is_byte_reproducible(results, exported, tmp_path, kind):
+    # The first render is the module's shared one, drawn earlier in the session; the
+    # second is drawn here, so the two renders stay two.
+    first = exported(kind, "two")
     second = _export(RENDER[kind](_two(results, kind)), tmp_path / "b")
     for fmt in pe.DEFAULT_PLOT_FORMATS:
         assert first.paths[fmt].read_bytes() == second.paths[fmt].read_bytes(), fmt
@@ -426,8 +459,8 @@ def test_elbow_series_may_probe_different_k(results):
 
 
 @pytest.mark.parametrize("kind", KINDS)
-def test_each_series_parameters_reach_the_provenance_file(results, tmp_path, kind):
-    sidecar = _sidecar(_export(RENDER[kind](_two(results, kind)), tmp_path / "p"))
+def test_each_series_parameters_reach_the_provenance_file(results, exported, kind):
+    sidecar = _sidecar(exported(kind, "two"))
     records = sidecar["parameters"]["series"]
     assert [r["label"] for r in records] == ["WT", "mutant"]
     wt, mut = results[kind]
@@ -437,9 +470,9 @@ def test_each_series_parameters_reach_the_provenance_file(results, tmp_path, kin
         assert record["display"]
 
 
-def test_the_grid_and_counts_of_each_series_are_recorded(results, tmp_path):
+def test_the_grid_and_counts_of_each_series_are_recorded(results, exported):
     wt, mut = results["h1"]
-    sidecar = _sidecar(_export(pe.render_histogram1d(_two(results, "h1")), tmp_path / "h"))
+    sidecar = _sidecar(exported("h1", "two"))
     for record, h in zip(sidecar["parameters"]["series"], (wt, mut), strict=True):
         params = record["parameters"]
         assert params["bin_edges"] == np.asarray(h.bin_edges).tolist()
@@ -453,7 +486,7 @@ def test_the_grid_and_counts_of_each_series_are_recorded(results, tmp_path):
     assert display == {"series_layout": "overlay", "series_cycle": "okabe-ito-4"}
 
 
-def test_the_model_parameters_of_each_series_are_recorded(results, tmp_path):
+def test_the_model_parameters_of_each_series_are_recorded(results, exported, tmp_path):
     # Two overlays that differ only in their model must not leave identical records:
     # the Gaussian means, variances and weights are parameters, the sampled curve is not.
     proj, _ = build_store_with_model(tmp_path, STATES, MEANS)
@@ -471,7 +504,7 @@ def test_the_model_parameters_of_each_series_are_recorded(results, tmp_path):
     assert records[0]["overlay"] != records[1]["overlay"]
     # A dwell fit's rates and amplitudes are recorded; its sampled survival is not.
     dwell = results["dwell"]
-    records = _sidecar(_export(pe.render_dwell_survival(_two(results, "dwell")), tmp_path / "d"))
+    records = _sidecar(exported("dwell", "two"))
     for record, a in zip(records["parameters"]["series"], dwell, strict=True):
         fit = record["parameters"]["fit"]
         for key in ("rates", "amplitudes"):
@@ -644,9 +677,9 @@ def test_a_grid_refusal_tells_apart_values_a_short_form_prints_alike(results):
 
 
 @pytest.mark.parametrize("kind", KINDS)
-def test_a_one_series_record_says_it_is_drawn_as_the_bare_result(results, tmp_path, kind):
+def test_a_one_series_record_says_it_is_drawn_as_the_bare_result(results, exported, kind):
     wt, _ = results[kind]
-    records = _sidecar(_export(RENDER[kind]([("WT", wt)]), tmp_path / "o"))["parameters"]["series"]
+    records = _sidecar(exported(kind, "one"))["parameters"]["series"]
     assert records[0]["display"] == {"as_bare_result": True}
 
 
@@ -660,16 +693,14 @@ def test_unfitted_dwell_series_past_four_differ_by_marker(results, tmp_path):
     assert [r["display"]["marker"] for r in records] == ["o", "o", "o", "o", "s"]
 
 
-def test_clouds_without_a_density_record_no_shared_colour_scale(results, tmp_path):
+def test_clouds_without_a_density_record_no_shared_colour_scale(results, exported, tmp_path):
     wt, mut = results["cloud"]
     bare = [("WT", replace(wt, density=None)), ("mutant", replace(mut, density=None))]
     display = _sidecar(_export(pe.render_raw_fret_cloud(bare), tmp_path / "c"))["parameters"][
         "display"
     ]
     assert display == {"series_layout": "small_multiples"}
-    display = _sidecar(_export(pe.render_raw_fret_cloud(_two(results, "cloud")), tmp_path / "d"))[
-        "parameters"
-    ]["display"]
+    display = _sidecar(exported("cloud", "two"))["parameters"]["display"]
     assert display["series_color_scale"] == "shared"
 
 
@@ -706,7 +737,7 @@ def test_a_named_smoothed_tdp_records_its_interpolation_grid(results, tmp_path):
 # ------------------------------- #1418: a bare successive-frame cloud keeps its provenance
 
 
-def test_a_bare_successive_cloud_writes_its_analysis_provenance(results, tmp_path):
+def test_a_bare_successive_cloud_writes_its_analysis_provenance(results, exported, tmp_path):
     cloud, _ = results["succ"]
     out = pe.export_figure(
         pe.render_successive_frame_cloud(cloud),
@@ -724,15 +755,13 @@ def test_a_bare_successive_cloud_writes_its_analysis_provenance(results, tmp_pat
     keys = analysis["parameters"]["molecule_keys"]
     assert keys == cloud.provenance["parameters"]["molecule_keys"] and keys
     # The same record a one-series sequence writes under its series.
-    (record,) = _sidecar(
-        _export(pe.render_successive_frame_cloud([("WT", cloud)]), tmp_path / "one")
-    )["parameters"]["series"]
+    (record,) = _sidecar(exported("succ", "one"))["parameters"]["series"]
     assert record["analysis"] == analysis
 
 
-def test_a_bare_successive_cloud_draws_the_same_image_with_its_record(results, tmp_path):
+def test_a_bare_successive_cloud_draws_the_same_image_with_its_record(results, exported, tmp_path):
     cloud, _ = results["succ"]
-    recorded = _export(pe.render_successive_frame_cloud(cloud), tmp_path / "a")
+    recorded = exported("succ", "bare")
     unrecorded = pe.render_successive_frame_cloud(cloud)
     delattr(unrecorded, pe._ANALYSIS_ATTR)
     plain = _export(unrecorded, tmp_path / "b")
