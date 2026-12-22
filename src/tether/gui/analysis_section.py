@@ -21,6 +21,14 @@ things:
 
 Each change of the plot, the model, a state or the layer list draws the plot again, once.
 
+**The plot chooser** (#1974). The list of plots has three groups ([`PLOT_GROUPS`][]):
+population, kinetics and quality checks. Each entry shows the plot's name and one line on
+what it shows ([`PLOT_DESCRIPTIONS`][]). An entry whose needs are not met also shows the
+reason in the open list, for example *"Needs an idealization"*, and it can still be chosen:
+the preview then says what to do. The PRD's code of a plot, such as B2, shows only in the
+entry's tooltip at the Expert detail level ([`AnalysisSection.set_detail_level`][]). The
+data of each entry is the registry's ``id``, which a composition stores.
+
 **The default layer and the population line** (#1973). A project with molecules opens with
 one layer, *All molecules*, so the first plot is drawn with no further action; choosing *All
 molecules* from *Add selection* while that untouched default is the only layer keeps it
@@ -118,6 +126,7 @@ canvas on the first draw, so importing this module costs neither. Constructing a
 from __future__ import annotations
 
 import html
+import re
 from dataclasses import dataclass, replace
 from pathlib import Path
 from types import MappingProxyType
@@ -165,6 +174,8 @@ __all__ = [
     "GO_TO_CORRECTIONS_TEXT",
     "NO_SERIES_TEXT",
     "OPEN_COMPOSITION_TIP",
+    "PLOT_DESCRIPTIONS",
+    "PLOT_GROUPS",
     "SAVE_COMPOSITION_TIP",
     "SAVE_COMPOSITION_TITLE",
     "TAG_TITLE",
@@ -219,6 +230,88 @@ _FITTED_ONLY = frozenset(
     spec.id for spec in PLOTS if spec.needs_model and spec.id != "population_model_gaussian_overlay"
 )
 
+#: The groups of the plot chooser, in order, each with its plots by ``id`` (#1974).
+PLOT_GROUPS: Mapping[str, tuple[str, ...]] = MappingProxyType(
+    {
+        "Population": (
+            "population_apparent_e_histogram",
+            "population_apparent_e_histogram_ci",
+            "per_condition_apparent_e_histograms",
+            "population_model_gaussian_overlay",
+            "population_time_signal_histogram2d",
+            "population_state_number",
+        ),
+        "Kinetics": (
+            "population_transition_density",
+            "population_dwell_times",
+            "population_transition_prob_histogram",
+            "population_transition_sync_histogram2d",
+            "population_successive_frame_cloud",
+        ),
+        "Quality checks": (
+            "population_cross_correlation",
+            "population_anticorrelation_events",
+            "population_raw_fret_cloud",
+            "population_fret_cloud_alpha_shape",
+            "population_fret_cloud_state_number_elbow",
+        ),
+    }
+)
+
+#: One line on what each plot shows, by ``id`` (#1974).
+PLOT_DESCRIPTIONS: Mapping[str, str] = MappingProxyType(
+    {
+        "population_apparent_e_histogram": "How often each FRET efficiency occurs, over all frames",
+        "population_apparent_e_histogram_ci": (
+            "The histogram with a confidence band, from resampling the molecules"
+        ),
+        "per_condition_apparent_e_histograms": "One histogram for each condition, on the same axes",
+        "population_model_gaussian_overlay": (
+            "The histogram with the curve of each state of the idealization"
+        ),
+        "population_time_signal_histogram2d": (
+            "FRET efficiency against time, all molecules together"
+        ),
+        "population_state_number": "How many molecules visit one state, two states and so on",
+        "population_transition_density": (
+            "The FRET level before each change of state against the level after it"
+        ),
+        "population_dwell_times": "How long the molecules stay in one state before they leave it",
+        "population_transition_prob_histogram": (
+            "How likely each molecule is to go from one state to another in one frame"
+        ),
+        "population_transition_sync_histogram2d": (
+            "FRET efficiency against time, with the traces lined up at a change of state"
+        ),
+        "population_successive_frame_cloud": (
+            "FRET efficiency in each frame against the next frame, with no idealization"
+        ),
+        "population_cross_correlation": (
+            "How the donor and acceptor signals change together, at each time lag"
+        ),
+        "population_anticorrelation_events": (
+            "When the donor and acceptor signals of each molecule move in opposite directions"
+        ),
+        "population_raw_fret_cloud": "The FRET efficiency of each frame against time, as points",
+        "population_fret_cloud_alpha_shape": "The outline of the raw FRET cloud",
+        "population_fret_cloud_state_number_elbow": (
+            "A rough hint at the number of states, from clusters of the FRET efficiency"
+        ),
+    }
+)
+
+#: The plots of changes between states: a model of one state gives them nothing to draw.
+_TWO_STATE_PLOTS = frozenset(
+    {
+        "population_transition_density",
+        "population_transition_prob_histogram",
+        "population_transition_sync_histogram2d",
+    }
+)
+
+#: The PRD's code at the end of a registry title, such as ``(A2b)`` (#1974).
+_PRD_CODE = re.compile(r"\s*\(([A-Z]\d+[a-z]?)\)$")
+
 #: Why *Remove* is off while a project is open: no series of the layer list is selected.
 NO_SERIES_TEXT = "Not available: no series is selected. Select a series in the layer list first."
 
@@ -262,6 +355,77 @@ STATE_CHOICE_TIP = (
     "Each state of the idealization model by its apparent E level, the mean the model "
     "fitted for it, lowest first. The number in brackets is the state's index."
 )
+
+
+def _name_and_code(title: str) -> tuple[str, str | None]:
+    """Split a registry title into the plot's name and its PRD code, if it has one (#1974)."""
+    match = _PRD_CODE.search(title)
+    return (title, None) if match is None else (title[: match.start()], match.group(1))
+
+
+def _plot_entry_delegate(view: Any, description_role: int, reason_role: int) -> Any:
+    """Build the delegate of the open plot list: the name, what it shows, and its reason."""
+    from pyqtgraph.Qt import QtCore, QtGui, QtWidgets
+
+    from tether.gui import theme
+
+    margin, indent = 4, 14
+    state = QtWidgets.QStyle.StateFlag
+    role = QtGui.QPalette.ColorRole
+
+    class _PlotEntry(QtWidgets.QStyledItemDelegate):
+        def _lines(self, index: Any) -> list[tuple[str, Any]]:
+            """Each line and its palette role (``None``: caution colour); empty for a heading."""
+            description = index.data(description_role)
+            if not description:
+                return []
+            lines = [
+                (index.data(QtCore.Qt.ItemDataRole.DisplayRole), role.Text),
+                (description, role.PlaceholderText),
+            ]
+            reason = index.data(reason_role)
+            return [*lines, (reason, None)] if reason else lines
+
+        def sizeHint(self, option: Any, index: Any) -> Any:  # noqa: N802 - Qt override
+            lines = self._lines(index)
+            if not lines:
+                return super().sizeHint(option, index)
+            metrics = option.fontMetrics
+            width = max(metrics.horizontalAdvance(text) for text, _ in lines)
+            return QtCore.QSize(
+                width + indent + 2 * margin, len(lines) * metrics.height() + 2 * margin
+            )
+
+        def paint(self, painter: Any, option: Any, index: Any) -> None:
+            lines = self._lines(index)
+            if not lines:
+                super().paint(painter, option, index)
+                return
+            row = QtWidgets.QStyleOptionViewItem(option)
+            self.initStyleOption(row, index)
+            row.text = ""  # the style draws the background and the selection only
+            view.style().drawControl(
+                QtWidgets.QStyle.ControlElement.CE_ItemViewItem, row, painter, view
+            )
+            selected = bool(option.state & state.State_Selected)
+            painter.save()
+            painter.setFont(option.font)
+            height = option.fontMetrics.height()
+            box = option.rect.adjusted(margin + indent, margin, -margin, 0)
+            for i, (text, colour) in enumerate(lines):
+                if colour is None and not selected:
+                    painter.setPen(QtGui.QColor(theme.current().state("caution")))
+                else:
+                    shown = role.HighlightedText if selected else colour
+                    painter.setPen(option.palette.color(shown))
+                painter.drawText(
+                    QtCore.QRect(box.left(), box.top() + i * height, box.width(), height),
+                    int(QtCore.Qt.AlignmentFlag.AlignLeft | QtCore.Qt.AlignmentFlag.AlignVCenter),
+                    text,
+                )
+            painter.restore()
+
+    return _PlotEntry(view)
 
 
 def _unique(label: str, taken: set[str]) -> str:
@@ -550,7 +714,7 @@ class AnalysisSection:
         frame_times: Callable[[Path], Mapping[str, float | None]] | None = None,
         go_to_corrections: Callable[[], object] | None = None,
     ) -> None:
-        from pyqtgraph.Qt import QtCore, QtWidgets
+        from pyqtgraph.Qt import QtCore, QtGui, QtWidgets
 
         from tether.gui import about
 
@@ -599,8 +763,33 @@ class AnalysisSection:
 
         form.addWidget(QtWidgets.QLabel("Plot"))
         self._plot_combo = QtWidgets.QComboBox()
-        for spec in PLOTS:
-            self._plot_combo.addItem(spec.title, spec.id)
+        self._plot_combo.setObjectName("analysis-plot")
+        # The codes of the plots show at the Expert detail level only (#1974).
+        self._expert = False
+        # Each entry's data is its registry id; its line and its reason have their own roles.
+        self._description_role = int(QtCore.Qt.ItemDataRole.UserRole) + 1
+        self._reason_role = self._description_role + 1
+        entries = QtGui.QStandardItemModel(self._plot_combo)
+        for group, plot_ids in PLOT_GROUPS.items():
+            heading = QtGui.QStandardItem(group)
+            heading.setFlags(QtCore.Qt.ItemFlag.NoItemFlags)  # a heading cannot be chosen
+            font = heading.font()
+            font.setBold(True)
+            heading.setFont(font)
+            entries.appendRow(heading)
+            for plot_id in plot_ids:
+                entry = QtGui.QStandardItem(_name_and_code(plot_spec(plot_id).title)[0])
+                entry.setEditable(False)
+                entry.setData(plot_id, QtCore.Qt.ItemDataRole.UserRole)
+                entry.setData(PLOT_DESCRIPTIONS[plot_id], self._description_role)
+                entries.appendRow(entry)
+        self._plot_combo.setModel(entries)
+        self._plot_combo.setCurrentIndex(self._plot_combo.findData(PLOTS[0].id))
+        self._plot_combo.setMaxVisibleItems(entries.rowCount())
+        plot_view = self._plot_combo.view()
+        self._plot_combo.setItemDelegate(
+            _plot_entry_delegate(plot_view, self._description_role, self._reason_role)
+        )
         form.addWidget(self._plot_combo)
 
         self._model_label = QtWidgets.QLabel("Idealization model")
@@ -768,8 +957,36 @@ class AnalysisSection:
 
     @property
     def plot_combo(self) -> QtWidgets.QComboBox:
-        """The plot choice: one item per registry entry, its data the entry's ``id``."""
+        """The plot choice: a heading per group, and one item per registry entry (#1974).
+
+        An entry's data is the registry's ``id``; a heading has none and cannot be chosen.
+        """
         return self._plot_combo
+
+    def plot_needs(self, plot_id: str) -> str | None:
+        """Return why the plot ``plot_id`` has nothing to draw yet, or ``None`` (#1974).
+
+        The reason the open plot list shows under the entry: no open project, or, for a plot
+        that reads an idealization, none in the project, none chosen, or one of a single
+        state for a plot of the changes between states.
+        """
+        if self._project is None:
+            return "Needs an open project"
+        if not plot_spec(plot_id).needs_model:
+            return None
+        if self._model_combo.count() == 0:
+            return "Needs an idealization"
+        if self.model_name is None:
+            return "Needs an idealization model, and none is chosen"
+        if plot_id in _TWO_STATE_PLOTS and len(self._state_levels()) == 1:
+            return "Needs an idealization with two states or more"
+        return None
+
+    def set_detail_level(self, level: str) -> None:
+        """Show the PRD code of each plot in its tooltip at the ``"expert"`` level (#1974)."""
+        self._expert = level == "expert"
+        if not self._closed:
+            self._sync_plot_entries()
 
     @property
     def model_combo(self) -> QtWidgets.QComboBox:
@@ -1333,6 +1550,7 @@ class AnalysisSection:
         if self._closed:
             return self._outcome
         self._reload_models(reset_states=False)
+        self._sync_plot_entries()
         spec = plot_spec(self.plot_id)
         states = {name: box.value() for name, box in self._state_boxes.items()}
         self._rule_words, self._rule_left_out = {}, {}
@@ -1505,6 +1723,31 @@ class AnalysisSection:
     def _on_plot_changed(self, _index: int) -> None:
         self._sync_plot_controls()
         self.refresh()
+
+    def _sync_plot_entries(self) -> None:
+        """Write the reason and the tooltip of each entry of the plot list (#1974)."""
+        from pyqtgraph.Qt import QtCore, QtWidgets  # noqa: PLC0415
+
+        combo = self._plot_combo
+        tip_role = QtCore.Qt.ItemDataRole.ToolTipRole
+        for row in range(combo.count()):
+            plot_id = combo.itemData(row)
+            if plot_id is None:
+                continue
+            reason = self.plot_needs(plot_id)
+            lines = [f"{PLOT_DESCRIPTIONS[plot_id]}.", *([f"{reason}."] if reason else [])]
+            tip = " ".join(lines)
+            combo.setItemData(row, reason, self._reason_role)
+            combo.setItemData(row, tip, QtCore.Qt.ItemDataRole.AccessibleDescriptionRole)
+            code = _name_and_code(plot_spec(plot_id).title)[1]
+            if self._expert and code is not None:
+                lines.append(f"PRD code: {code}.")
+            combo.setItemData(row, "\n".join(lines), tip_role)
+        combo.setToolTip(combo.currentData(tip_role))
+        # The open list is as wide as its longest line, not as the narrow control.
+        view = combo.view()
+        bar = view.style().pixelMetric(QtWidgets.QStyle.PixelMetric.PM_ScrollBarExtent)
+        view.setMinimumWidth(view.sizeHintForColumn(0) + bar + 2 * view.frameWidth())
 
     def _sync_plot_controls(self) -> None:
         """Show the model choice and the state boxes only for a plot that reads them."""

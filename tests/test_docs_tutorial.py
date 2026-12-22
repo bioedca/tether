@@ -333,7 +333,7 @@ def test_shell_steps_print_the_lines_the_page_quotes(qtbot, tmp_path, monkeypatc
         # steps: open Analyze, keep the first plot, and add All molecules (#374).
         shell.set_section("analyze")
         section = shell.analysis_section
-        assert section.plot_combo.currentText() == "FRET-efficiency histogram (A1)"
+        assert section.plot_combo.currentText() == "FRET-efficiency histogram"
         assert section.add_button.text() == "Add selection"
         section.add_menu.aboutToShow.emit()
         everything = section.add_menu.actions()[0]
