@@ -23,11 +23,15 @@ jobs:
       fail-fast: false
       matrix:
         variant: [base, freeze]
-        rep: [1, 2, 3, 4]
+        rep: [1, 2, 3]
         include:
-          - variant: split
+          - variant: plain
             rep: 1
-          - variant: split
+          - variant: plain
+            rep: 2
+          - variant: fixonly
+            rep: 1
+          - variant: fixonly
             rep: 2
     runs-on: windows-latest
     defaults:
@@ -55,19 +59,12 @@ jobs:
           TEST_OS_SCOPE_OPTIONS: ${{ steps.os_scope.outputs.options }}
           VARIANT: ${{ matrix.variant }}
         run: |
-          export TETHER_STALL_PROBE="$RUNNER_TEMP/probe"
-          if [ "$VARIANT" = "freeze" ]; then export TETHER_STALL_FIX=freeze; fi
+          if [ "$VARIANT" = "base" ] || [ "$VARIANT" = "freeze" ]; then export TETHER_STALL_PROBE="$RUNNER_TEMP/probe"; fi
+          if [ "$VARIANT" = "freeze" ] || [ "$VARIANT" = "fixonly" ]; then export TETHER_STALL_FIX=freeze; fi
+          mkdir -p "$RUNNER_TEMP/probe"
           MARK="not large and not sidecar and not deep and not bioformats and not workstation and not reference_download"
           status=0
-          if [ "$VARIANT" = "split" ]; then
-            first=$(ls tests/test_*.py | awk '$0 < "tests/test_shell"')
-            second=$(ls tests/test_*.py | awk '$0 >= "tests/test_shell"')
-            pytest -v -m "$MARK" --junitxml="$RUNNER_TEMP/junit-1.xml" -n 3 --dist load --max-worker-restart 0 $TEST_OS_SCOPE_OPTIONS $first || status=1
-            echo "::notice::first part done, status $status"
-            pytest -v -m "$MARK" --junitxml="$RUNNER_TEMP/junit-2.xml" -n 3 --dist load --max-worker-restart 0 $TEST_OS_SCOPE_OPTIONS $second || status=1
-          else
-            pytest -v -m "$MARK" --junitxml="$RUNNER_TEMP/junit-1.xml" -n 3 --dist load --max-worker-restart 0 $TEST_OS_SCOPE_OPTIONS || status=1
-          fi
+          pytest -v -m "$MARK" --junitxml="$RUNNER_TEMP/junit-1.xml" -n 3 --dist load --max-worker-restart 0 $TEST_OS_SCOPE_OPTIONS || status=1
           [ "$status" -eq 0 ]
       - name: Summarize the probe
         if: ${{ !cancelled() }}
@@ -81,16 +78,15 @@ jobs:
               print(f"##### {path.name}: {len(records)} records")
               stacks = collections.defaultdict(list)
               for r in records:
-                  if r["k"] == "stack":
-                      stacks[r["test"]].append(r)
-              for r in records:
                   k = r["k"]
                   if k == "end":
                       print("END", json.dumps(r))
                   elif k == "gc" and r["wall"] >= 1:
                       print("GC", json.dumps(r))
-                  elif k == "gap":
-                      print("GAP", json.dumps(r))
+                  elif k == "gc" and r["wall"] >= 0.5 and r["gen"] < 2:
+                      print("GCY", json.dumps(r))
+                  elif k == "wait":
+                      print("WAIT", json.dumps(r))
                   elif k == "test" and (r["wall"] >= 8 or r["n"] % 500 == 0):
                       print("TEST", json.dumps(r))
                       if r["wall"] >= 8:

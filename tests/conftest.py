@@ -151,6 +151,16 @@ def pytest_configure(config: pytest.Config) -> None:  # SCRATCH, never merged
         config.pluginmanager.register(_stall_probe.Probe(), "stall-probe")
 
 
+@pytest.hookimpl(hookwrapper=True)  # SCRATCH, never merged
+def pytest_runtest_protocol(item: pytest.Item, nextitem: pytest.Item | None):
+    yield
+    if os.environ.get("TETHER_STALL_FIX") == "freeze":
+        import gc
+
+        gc.collect()
+        gc.freeze()
+
+
 @pytest.hookimpl(trylast=True)  # after every other plugin's unconfigure, pytest's GC pass included
 def pytest_unconfigure(config: pytest.Config) -> None:
     """End the process with pytest's exit status where ``$TETHER_PYTEST_FAST_EXIT`` is ``1``.

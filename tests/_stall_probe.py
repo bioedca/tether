@@ -8,7 +8,6 @@ import gc
 import json
 import os
 import sys
-import threading
 import time
 from pathlib import Path
 
@@ -33,9 +32,55 @@ class Probe:
         self.gc_count = [0, 0, 0]
         self.gc_max = 0.0
         self.fix_cost = 0.0
-        self.main = threading.main_thread().ident
         gc.callbacks.append(self._gc)
-        threading.Thread(target=self._sample, name="stall-probe", daemon=True).start()
+        self._wrap_waits()
+
+    def _wrap_waits(self) -> None:
+        """Time each ``qtbot.waitUntil`` and its slowest ``qtbot.wait`` slice."""
+        try:
+            from pytestqt.qtbot import QtBot
+        except ImportError:
+            return
+        probe = self
+        wait, wait_until = QtBot.wait, QtBot.waitUntil
+        slices: list[tuple[float, float, float]] = []
+
+        def timed_wait(bot, ms):
+            w0, c0, g0 = time.perf_counter(), time.process_time(), probe.gc_in_test
+            try:
+                return wait(bot, ms)
+            finally:
+                slices.append(
+                    (time.perf_counter() - w0, time.process_time() - c0, probe.gc_in_test - g0)
+                )
+
+        def timed_wait_until(bot, callback, *, timeout=5000):
+            del slices[:]
+            w0, c0, g0 = time.perf_counter(), time.process_time(), probe.gc_in_test
+            outcome = "ok"
+            try:
+                return wait_until(bot, callback, timeout=timeout)
+            except BaseException:
+                outcome = "raised"
+                raise
+            finally:
+                wall = time.perf_counter() - w0
+                worst = max(slices, default=(0.0, 0.0, 0.0))
+                if wall > 2 or outcome != "ok":
+                    probe.log(
+                        k="wait",
+                        test=probe.current,
+                        limit=timeout / 1000,
+                        outcome=outcome,
+                        wall=round(wall, 2),
+                        cpu=round(time.process_time() - c0, 2),
+                        gc=round(probe.gc_in_test - g0, 2),
+                        slices=len(slices),
+                        worst=[round(x, 2) for x in worst],
+                        **probe.memory(),
+                    )
+
+        QtBot.wait, QtBot.waitUntil = timed_wait, timed_wait_until
 
     def log(self, **record) -> None:
         record["t"] = round(time.time(), 2)
@@ -66,8 +111,15 @@ class Probe:
         self.gc_count[gen] += 1
         self.gc_max = max(self.gc_max, wall)
         if wall > 0.5:
+            frames = []
+            frame = sys._getframe(1)
+            while frame is not None and len(frames) < 10:
+                code = frame.f_code
+                frames.append(f"{Path(code.co_filename).name}:{frame.f_lineno}:{code.co_name}")
+                frame = frame.f_back
             self.log(
                 k="gc",
+                frames=frames,
                 gen=gen,
                 wall=round(wall, 2),
                 cpu=round(time.process_time() - self.gc0[1], 2),
@@ -75,27 +127,6 @@ class Probe:
                 test=self.current,
                 **self.memory(),
             )
-
-    def _sample(self) -> None:
-        last = time.perf_counter()
-        last_stack = 0.0
-        while True:
-            time.sleep(0.5)
-            now = time.perf_counter()
-            if now - last > 2.5:  # this thread could not run: the GIL was held, or the process stood still
-                self.log(k="gap", dur=round(now - last, 2), test=self.current)
-            last = now
-            current, started = self.current, self.started
-            if current is None or now - started < 4 or now - last_stack < 2:
-                continue
-            last_stack = now
-            frame = sys._current_frames().get(self.main)
-            frames = []
-            while frame is not None and len(frames) < 14:
-                code = frame.f_code
-                frames.append(f"{Path(code.co_filename).name}:{frame.f_lineno}:{code.co_name}")
-                frame = frame.f_back
-            self.log(k="stack", test=current, at=round(now - started, 1), frames=frames)
 
     @pytest.hookimpl(hookwrapper=True, tryfirst=True)
     def pytest_runtest_protocol(self, item, nextitem):
@@ -120,11 +151,6 @@ class Probe:
                 dfaults=memory["faults"] - faults0,
                 **memory,
             )
-        if self.fix == "freeze":
-            t0 = time.perf_counter()
-            gc.collect()
-            gc.freeze()
-            self.fix_cost += time.perf_counter() - t0
 
     def pytest_sessionfinish(self, session) -> None:
         info = self.proc.memory_info()
@@ -134,7 +160,6 @@ class Probe:
             gc_total=[round(x, 1) for x in self.gc_total],
             gc_count=self.gc_count,
             gc_max=round(self.gc_max, 2),
-            fix_cost=round(self.fix_cost, 1),
             peak=round(getattr(info, "peak_wset", info.rss) / 2**30, 2),
             **self.memory(),
         )
