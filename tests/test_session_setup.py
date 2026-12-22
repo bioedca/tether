@@ -3,7 +3,8 @@
 """What ``tests/conftest.py`` does between two tests of a session (#2118).
 
 It lets the garbage collector read the session's heap only there, and it hides a modal window
-that a test left open.
+that a test left open. It also runs the pytest-xdist workers of a session in shifts where the
+job asks.
 
 Each test here runs pytest on a small directory that holds a copy of that file, so the hook
 is the one every session loads, and the checks do not depend on what this session holds. In
@@ -83,6 +84,7 @@ def test_1_leaves_one_cycle_alive_and_drops_another():
     DROPPED.append(weakref.ref(KEPT[0]))
     DROPPED.append(weakref.ref(Thing()))
     assert DROPPED[1]() is not None
+    conftest._FullPass.took = 0.0  # a pass over the whole heap is due after this test
 
 
 def test_2_the_dropped_cycle_is_freed_and_this_test_drops_the_one_test_1_kept():
@@ -96,6 +98,25 @@ def test_2_the_dropped_cycle_is_freed_and_this_test_drops_the_one_test_1_kept():
 
 def test_3_a_cycle_that_became_garbage_after_its_test_is_freed_by_the_next_pass():
     assert DROPPED[0]() is None
+"""
+)
+
+_BEFORE_THE_FIRST_TEST = (
+    _HEAD
+    + """
+
+def test_1_a_pass_ran_before_the_first_test_of_the_process():
+    assert len(FULL_PASSES) == 1
+    SEEN.append(len(FULL_PASSES))
+    conftest._FullPass.took = 3600.0  # no pass is due after this test
+
+
+def test_2_no_pass_ran_before_a_later_test():
+    assert len(FULL_PASSES) == SEEN[0]
+
+
+def test_3_nor_before_this_one():
+    assert len(FULL_PASSES) == SEEN[0]
 """
 )
 
@@ -157,6 +178,41 @@ def test_3_no_modal_window_is_active_again():
     assert all(shiboken6.isValid(kept) for kept in KEPT)
 """
 
+#: A plugin of the controller: it writes the name of each worker that has ended.
+_WORKERS_THAT_ENDED = """
+from pathlib import Path
+
+import pytest
+
+ENDED = Path(__file__).with_name("ended.txt")
+
+
+@pytest.hookimpl(optionalhook=True)
+def pytest_testnodedown(node, error):
+    with ENDED.open("a", encoding="utf-8") as out:
+        out.write(node.gateway.id + "\\n")
+"""
+
+#: One module of the session in shifts. Each test writes its module and its worker.
+_A_MODULE_IN_SHIFTS = """
+import os
+from pathlib import Path
+
+import pytest
+
+HERE = Path(__file__).parent
+WORKER = os.environ["PYTEST_XDIST_WORKER"]
+SHIFTS = os.environ.get("TETHER_TEST_SHIFTS")
+
+
+@pytest.mark.parametrize("number", range(12))
+def test_it(number):
+    if SHIFTS and WORKER in ("gw2", "gw3"):  # the workers of the first shift have ended
+        assert {"gw0", "gw1"} <= set((HERE / "ended.txt").read_text("utf-8").split())
+    with (HERE / f"ran-{WORKER}.txt").open("a", encoding="utf-8") as out:
+        out.write(f"{Path(__file__).stem} {number}\\n")
+"""
+
 
 def _run(tmp_path: Path, source: str) -> subprocess.CompletedProcess:
     (tmp_path / "conftest.py").write_bytes(_CONFTEST.read_bytes())
@@ -172,6 +228,7 @@ def _run(tmp_path: Path, source: str) -> subprocess.CompletedProcess:
     [
         pytest.param(_DURING_A_TEST, id="a test does not read the heap of earlier tests"),
         pytest.param(_BETWEEN_TESTS, id="late garbage is freed between tests"),
+        pytest.param(_BEFORE_THE_FIRST_TEST, id="the first test has a pass before it"),
         pytest.param(_NOT_AT_ONCE, id="a long pass is not repeated at once"),
     ],
 )
@@ -186,3 +243,58 @@ def test_a_modal_window_that_a_test_left_open_is_hidden_and_not_deleted(tmp_path
     proc = _run(tmp_path, _A_MODAL_WINDOW_LEFT_OPEN)
     assert proc.returncode == pytest.ExitCode.OK, proc.stdout + proc.stderr
     assert "3 passed" in proc.stdout
+
+
+def _ran(tmp_path: Path) -> dict[str, set[str]]:
+    """The workers that ran the tests of each inner module."""
+    ran: dict[str, set[str]] = {}
+    for path in tmp_path.glob("ran-*.txt"):
+        worker = path.stem.removeprefix("ran-")
+        for line in path.read_text(encoding="utf-8").splitlines():
+            ran.setdefault(line.split()[0], set()).add(worker)
+    return ran
+
+
+def _run_in_workers(tmp_path: Path, shifts: str) -> subprocess.CompletedProcess:
+    (tmp_path / "conftest.py").write_bytes(_CONFTEST.read_bytes())
+    (tmp_path / "pytest.ini").write_text("[pytest]\n", encoding="utf-8")
+    (tmp_path / "ended_workers.py").write_text(_WORKERS_THAT_ENDED, encoding="utf-8")
+    for name in "abcd":
+        (tmp_path / f"test_{name}.py").write_text(_A_MODULE_IN_SHIFTS, encoding="utf-8")
+    cmd = [sys.executable, "-m", "pytest", "-p", "no:cacheprovider", "-p", "ended_workers", "-v"]
+    cmd += ["-n", "4", "--dist", "load", "--max-worker-restart", "0", str(tmp_path)]
+    env = {**os.environ, "TETHER_TEST_SHIFTS": shifts}
+    return subprocess.run(cmd, cwd=tmp_path, env=env, capture_output=True, text=True, timeout=600)
+
+
+def test_two_shifts_give_each_half_of_the_modules_to_its_own_workers(tmp_path) -> None:
+    pytest.importorskip("xdist")
+    proc = _run_in_workers(tmp_path, "2")
+    assert proc.returncode == pytest.ExitCode.OK, proc.stdout + proc.stderr
+    assert "48 passed" in proc.stdout
+    assert "scheduling tests via LoadInShifts" in proc.stdout
+    ran = _ran(tmp_path)
+    # The modules in the order pytest collects them: every second one is in the same shift.
+    assert ran["test_a"] | ran["test_c"] <= {"gw0", "gw1"}, ran
+    assert ran["test_b"] | ran["test_d"] <= {"gw2", "gw3"}, ran
+    lines = [
+        line
+        for path in tmp_path.glob("ran-*.txt")
+        for line in path.read_text(encoding="utf-8").splitlines()
+    ]
+    assert sorted(lines) == sorted(f"test_{name} {n}" for name in "abcd" for n in range(12))
+
+
+def test_without_the_variable_the_scheduler_is_the_one_of_pytest_xdist(tmp_path) -> None:
+    pytest.importorskip("xdist")
+    proc = _run_in_workers(tmp_path, "")
+    assert proc.returncode == pytest.ExitCode.OK, proc.stdout + proc.stderr
+    assert "48 passed" in proc.stdout
+    assert "scheduling tests via LoadScheduling" in proc.stdout
+
+
+def test_a_number_of_shifts_that_is_no_number_stops_the_session(tmp_path) -> None:
+    pytest.importorskip("xdist")
+    proc = _run_in_workers(tmp_path, "two")
+    assert proc.returncode != pytest.ExitCode.OK
+    assert "TETHER_TEST_SHIFTS must be a whole number of shifts" in proc.stdout + proc.stderr
