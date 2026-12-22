@@ -4,9 +4,12 @@
 
 from __future__ import annotations
 
+import ast
 import importlib.util
+import re
 import threading
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -639,6 +642,35 @@ def test_an_empty_state_is_a_line_and_at_most_one_action(qtbot) -> None:
 # --- the four messages the issue names ------------------------------------------------------
 
 
+def test_the_extraction_page_says_that_no_preview_has_run(qtbot) -> None:
+    from tether.gui.extraction import NO_PREVIEW_TEXT, ExtractionSection
+
+    section = ExtractionSection(status=lambda _text: None, open_project=lambda path: path)
+    qtbot.addWidget(section.widget)
+    try:
+        empty = section._no_preview
+        assert empty.text == NO_PREVIEW_TEXT and empty.button is None
+        # A preview that ran takes its place, whatever its stages gave.
+        section._show_stages(SimpleNamespace(stage=lambda _name: None))
+        assert empty.text is None
+        section._show_stages(None)
+        assert empty.text == NO_PREVIEW_TEXT
+    finally:
+        section.close()
+
+
+def test_the_import_refusal_has_the_readers_words_in_its_details_only() -> None:
+    from tether.gui.import_page import Refusal, refusal_text
+
+    cause = "/data/a.tif is not memory-mappable; (the reference movie format, PRD Appendix A)."
+    message = refusal_text(0, [Refusal("a.tif", "a.tif: Tether cannot read it.", cause, True)])
+    assert isinstance(message, RefusalMessage) and message.details == (cause,)
+    what, why, todo = message.text.split("\nWhy: ")[0], message.why, message.todo
+    assert what == "1 file(s) not added:\n• a.tif: Tether cannot read it."
+    assert "memory-mappable" not in message.text and "PRD" not in message.text
+    assert why.startswith("Tether reads a movie in place") and todo.startswith("open a.tif in Fiji")
+
+
 def test_the_sidecar_refusal_names_no_variable_and_logs_the_cause(shell) -> None:
     from pyqtgraph.Qt import QtWidgets
 
@@ -657,3 +689,82 @@ def test_the_sidecar_refusal_names_no_variable_and_logs_the_cause(shell) -> None
     assert "TETHER_" not in label.text() and "sidecar_python" not in label.text()
     assert cause in _log_text(shell)
     dialog.dialog.close()
+
+
+# --- no developer word in a message of the window --------------------------------------------
+
+_GUI = Path(messages.__file__).parent
+
+#: Names that no string of the window may hold, whatever the string is for.
+_NAMES = re.compile(r"compute_features|sidecar_python=|PRD Appendix")
+#: A name in capitals with an underscore, such as an environment variable or a state name.
+_CAPITALS = re.compile(r"\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+\b")
+
+#: The messages that still name one. The issue that owns the page converts each (#1924 leaves
+#: them out of its scope). Remove an entry when its message is converted; add none.
+_STILL_NAMED = {
+    ("corrections.py", "CALIBRATION_BLOCKED"),
+    ("corrections.py", "BLEEDTHROUGH_REQUIRED"),
+    ("factor_review.py", "CALIBRATION_APPROVED"),
+    ("shell.py", "ANALYSIS_READY"),
+    ("shell.py", "CORRECTED_REVIEW"),
+}
+#: Strings with a space that are not messages: an error for a caller, and a script.
+_NOT_SHOWN = {("curation.py", "ASSIGN_CATEGORY"), ("curation.py", "CLEAR_CATEGORY")}
+_NOT_SHOWN |= {("update_handoff.py", "TETHER_LNK")}
+
+
+def _strings(source: str) -> list[str]:
+    """Every string of a module but its docstrings; an f-string is one, a value in it ``{}``."""
+    tree = ast.parse(source)
+    skipped: set[int] = set()
+    found = []
+    for node in ast.walk(tree):  # a parent comes before its children
+        if isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant):
+            skipped.add(id(node.value))
+        elif isinstance(node, ast.JoinedStr):
+            parts = [v for v in node.values if isinstance(v, ast.Constant)]
+            skipped.update(id(v) for v in parts)
+            found.append(
+                "".join(str(v.value) if isinstance(v, ast.Constant) else "{}" for v in node.values)
+            )
+        elif isinstance(getattr(node, "value", None), str) and id(node) not in skipped:
+            found.append(node.value)
+    return found
+
+
+def _developer_words(source: str) -> set[str]:
+    """The developer words in the strings of a module that a user can read.
+
+    A name in capitals counts only in a string with a space: a string that is a name alone is
+    a key, a state or an environment variable that the code compares, not a message.
+    """
+    words: set[str] = set()
+    for text in _strings(source):
+        words.update(_NAMES.findall(text))
+        if re.search(r"\s", text.strip()):
+            words.update(_CAPITALS.findall(text))
+    return words
+
+
+def test_the_check_finds_a_developer_word_in_a_message() -> None:
+    for bad, word in (
+        ('x = "no values (run compute_features on it)"', "compute_features"),
+        ('x = f"{y}: pass sidecar_python= or set TETHER_{z}"', "sidecar_python="),
+        ('x = f"{y}: set TETHER_SIDECAR_PYTHON"', "TETHER_SIDECAR_PYTHON"),
+        ('x = "the movie format, " "PRD Appendix A"', "PRD Appendix"),
+    ):
+        assert word in _developer_words(bad), bad
+    good = '"""Run compute_features (PRD Appendix A)."""\n__all__ = ["LOG_DIR_ENV"]\nx = "Press OK"'
+    assert _developer_words(good) == set()
+
+
+def test_no_message_of_the_window_names_a_developer_word() -> None:
+    found = {
+        (path.relative_to(_GUI).as_posix(), word)
+        for path in sorted(_GUI.rglob("*.py"))
+        for word in _developer_words(path.read_text(encoding="utf-8"))
+    }
+    allowed = _STILL_NAMED | _NOT_SHOWN
+    assert found - allowed == set(), "say it in the user's words (rule 11 of the writing guide)"
+    assert allowed - found == set(), "converted: remove the entry"

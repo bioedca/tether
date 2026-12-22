@@ -375,8 +375,17 @@ def test_no_feature_values_says_why(qtbot, shell, tmp_path) -> None:
     assert result is not None and result.results == ()
     assert "no feature values" in shell.similar_panel.header
     assert shell.similar_panel.rows() == []
-    assert shell.status_message.startswith("Find similar: no result: ")
-    # Plain words, and the action that fills them (#1967).
+    # What happened, why, and what to do next (#1924), with the action that does it (#1967).
+    what, why, todo = shell.similar_panel.header.splitlines()
+    assert what.startswith("No traces like ") and what.endswith(" in its movie.")
+    assert why == "Why: the project has no feature values yet."
+    assert todo == "What to do: press Compute now to compute them."
+    assert shell.status_message == (
+        f"Find similar: {what} The project has no feature values yet. "
+        "Press Compute now to compute them."
+    )
+    # The function's name is in the details of the message, for the log.
+    assert "compute_features" in shell.messages.latest.details[0]
     assert "compute_features" not in shell.similar_panel.header
     assert "compute_features" not in shell.status_message
     assert "Compute now" in shell.similar_panel.header
@@ -572,13 +581,31 @@ def test_a_recipe_can_name_the_command(tmp_path) -> None:
     assert step.request == request
 
 
-def test_a_ranking_reason_names_no_python_function() -> None:
-    from tether.gui.ranker_panel import plain_reason
+def test_a_ranking_reason_names_no_python_function(tmp_path) -> None:
+    """The services give the reason in plain words and the technical cause apart (#1924)."""
+    import h5py
 
-    assert plain_reason("the project has no feature values (run compute_features on it)") == (
-        "the project has no feature values (press Compute now)"
-    )
-    assert plain_reason("the molecule has no condition") == "the molecule has no condition"
+    from tether.services.ranking import read_presort, similar_traces
+
+    project, _ = _store(tmp_path, features=False)
+    for read in (read_presort(project.path), similar_traces(project.path, 0)):
+        assert read.reason == "the project has no feature values" and read.needs_values
+        assert "compute_features" in read.detail and not read.detail.startswith(("'", '"'))
+
+    from tether.project.features import compute_features
+
+    compute_features(project)
+    assert similar_traces(project.path, 0).needs_values is False
+    with h5py.File(project.path, "r+") as f:  # a feature row of a molecule that is gone
+        table = f["features"]["table"]
+        row = table[0]
+        row["molecule_id"] = "gone"
+        table[0] = row
+    read = read_presort(project.path)
+    assert read.reason == "the feature values do not match the molecules of the project"
+    assert read.needs_values and "Run compute_features again" in read.detail
+    gone = similar_traces(project.path, 0)
+    assert gone.reason == "the molecule has no feature values" and gone.needs_values
 
 
 def test_the_coverage_says_how_many_molecules_lack_values(tmp_path) -> None:
