@@ -848,9 +848,9 @@ def test_bare_shell_analysis_section_says_a_project_is_needed(shell) -> None:
 
 
 def test_analyze_has_no_analysis_menu_and_shows_the_plot_builder(shell) -> None:
-    # The one-action &Analysis menu is replaced by the section (#374): Analyze declares no
-    # menu, and its page is the plot builder.
-    assert shell.section_menus("analyze") == []
+    # The one-action &Analysis menu is replaced by the section (#374): its page is the plot
+    # builder, and its one menu is Idealize (#1978).
+    assert [menu.title() for menu in shell.section_menus("analyze")] == ["I&dealize"]
     menu_titles = [a.text() for a in shell.window.menuBar().actions()]
     assert "&Analysis" not in menu_titles
     assert not hasattr(shell, "show_histogram")
