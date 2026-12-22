@@ -109,7 +109,7 @@ each molecule already carries. Run it after the factors are estimated, or after 
 
 1. Open the project in the desktop application.
 2. Go to the **Curate and correct** section.
-3. Choose **Corrections → Run correction pass…**.
+3. Choose **Process → Run correction pass…**.
 4. To keep every molecule at apparent E on purpose, select **Apparent E only**.
 5. Select **OK**.
 
@@ -228,7 +228,7 @@ project can tell a supplied factor from an estimated one.
 ## 4. Confirm and approve the factors in the application
 
 The **Factor review** dock of **Curate and correct** is a tab beside the Browser. Choose
-**Corrections → Review factors** to bring it to the front. It has three pages, and each shows
+**Process → Review factors** to bring it to the front. It has three pages, and each shows
 the evidence for one decision. The list at its top picks the page. The page of the project's
 correction state opens by itself.
 

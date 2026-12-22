@@ -57,7 +57,7 @@ The keymap is the user's (#635): the shell starts with the keymap saved at
 ``keymap_file`` (``tether-gui`` passes
 [`default_keymap_path`][tether.gui.curation.default_keymap_path]), falling back to the
 defaults with one status message when that file cannot be used, and
-**Curation → Edit keyboard shortcuts…** opens the
+**Help → Edit keyboard shortcuts…** opens the
 [`KeymapEditor`][tether.gui.keymap_editor.KeymapEditor], whose Save puts the new keys in
 effect at once and writes the file.
 
@@ -93,6 +93,7 @@ from tether.gui.curation import (
     CurationHandlers,
     Keymap,
     KeymapError,
+    action_description,
 )
 from tether.gui.requirements import PROJECT_OPEN, RequirementGate
 from tether.gui.sections import (
@@ -164,7 +165,7 @@ if TYPE_CHECKING:
     OverlapSeam = Callable[[str], OverlapInfo | None]
 
     class HandoffSeam(Protocol):
-        """The store hand-off operations the shell's ``&Hand-off`` menu drives.
+        """The store hand-off operations the shell's ``&Process`` menu drives.
 
         [`make_store_handoff`][] is the store-backed default; a test can inject a
         fake so the menu wiring is exercised without an on-disk ``.tether``.
@@ -843,7 +844,7 @@ class TetherShell:
     ``-``/``=``/``[``/``]``, ``R``, ``P``, #359) for the selected molecule when that
     lock is available,
     falls back to read-only browsing otherwise, reports deferred commands explicitly
-    unavailable, and exposes the dialogs. The ``I`` key and **Idealize → Idealize
+    unavailable, and exposes the dialogs. The ``I`` key and **Process → Idealize
     project…** open the whole-project fit ([`show_idealize_dialog`][], #625); the fit
     runs through the injected ``idealizer`` seam ([`make_store_idealizer`][] wires the
     store-backed ``idealize`` command) with progress and cancel, and the step line of the
@@ -852,7 +853,7 @@ class TetherShell:
     molecule's cached patch + nearest-neighbour distance, refreshed on selection
     (§7.3). The trace dock and the Browser belong to the Curate and correct section,
     one of the sections [`set_section`][] switches between (#341); the curation keys and
-    the Curation, Hand-off and Conditions menus act only there (#342). After a stored
+    the Curation and Process menus act only there (#342). After a stored
     accept or reject the next listed molecule is selected, so one key both decides
     and moves on; ``advance_after_curation=False`` keeps the selection in place
     instead. ``keymap_file`` is where the curation keymap is loaded from at start and
@@ -998,7 +999,7 @@ class TetherShell:
         # The open "Threshold-reject…" dialog (#643), retained while it shows, or None.
         self._threshold_dialog: Any | None = None
         # The standalone-tMAVEN hand-off seam (export + return-leg import). None (no
-        # project) makes the &Hand-off menu report that a project must be loaded;
+        # project) makes the &Process menu report that a project must be loaded;
         # make_store_handoff(project) wires the real tether.project.handoff pipeline.
         self._handoff = handoff
         # The page of the Analyze section (#374): the plot registry, the layer list and
@@ -1064,7 +1065,7 @@ class TetherShell:
         self._frame_link: Any | None = None
         self._frame_link_enabled = True
         # The condition-validation seam: the .tether Project whose provisional
-        # per-molecule condition_ids the &Conditions menu confirms/corrects (§7.6).
+        # per-molecule condition_ids the &Process menu's Conditions confirms/corrects (§7.6).
         # None (no project) makes the menu report that a project must be loaded; a real
         # Project wires ConditionValidationDialog over the headless re-key core (§5.1).
         self._conditions = conditions
@@ -1444,6 +1445,9 @@ class TetherShell:
         # share, so a section that shows again gets its own widths back.
         self._fitted_sections: dict[str, dict[Any, int]] | None = {}
         self._section: str = _DEFAULT_SECTION
+        # The menu entries that a curation key runs too, each with its command (#1932): their
+        # texts show the current key.
+        self._key_actions: list[tuple[Any, Command]] = []
         # The menus of each section (#342), filled when the menu bar is built below.
         self._section_menus: dict[str, list[Any]] = {s.id: [] for s in self._shown_sections}
         # The help (#1938): the ? of each section on the section bar, filled with the View
@@ -1581,6 +1585,10 @@ class TetherShell:
         # one has a modifier, so none shadows a bare curation key (§7.3).
         std = QtGui.QKeySequence.StandardKey
         self._file_menu = self._window.menuBar().addMenu("&File")
+        # The two ways into a project that the start page offers too (#1932): a movie, which
+        # goes to Prepare, and the import wizard.
+        self._act_new_project = self._file_menu.addAction("Ne&w project from a movie…")
+        self._act_new_project.triggered.connect(lambda: self.new_project_from_movie())
         self._act_open_project = self._file_menu.addAction("&Open project…")
         _set_standard_shortcuts(self._act_open_project, std.Open, "Ctrl+O")
         self._act_open_project.triggered.connect(self._open_project_dialog)
@@ -1594,6 +1602,8 @@ class TetherShell:
         self._file_menu.insertMenu(self._act_close_project, self._recent_menu)
         self._recent_menu.aboutToShow.connect(self._sync_recent_menu)
         self._sync_recent_menu()
+        self._act_import_analysis = self._file_menu.addAction("&Import existing analysis…")
+        self._act_import_analysis.triggered.connect(lambda: self.import_deeplasi_bundle())
         # Save as recipe (#899): the requests of the open project's completed jobs, as a
         # recipe file that `tether run` runs again on a new copy of the inputs.
         self._act_save_recipe = self._file_menu.addAction("Save as &recipe…")
@@ -1753,7 +1763,7 @@ class TetherShell:
         self._sync_trace_colors_menu()
 
         # Help menu (#629): the installed version's documentation, the shortcut
-        # cheat-sheet (the same action as Curation's), the log folder once a log
+        # cheat-sheet and the shortcut editor (#635), the log folder once a log
         # exists, and the About box with the build a bug report needs.
         self._help_menu = self._window.menuBar().addMenu("&Help")
         # F1 opens the guide of what has the focus (#1938); Documentation opens the start.
@@ -1762,7 +1772,10 @@ class TetherShell:
         self._act_page_help.triggered.connect(self.open_page_help)
         self._act_documentation = self._help_menu.addAction("&Documentation")
         self._act_documentation.triggered.connect(self.open_documentation)
-        self._help_menu.addAction(self._act_shortcuts)
+        self._act_shortcuts = self._help_menu.addAction("Keyboard &shortcuts…")
+        self._act_shortcuts.triggered.connect(self.show_cheatsheet)
+        self._act_edit_shortcuts = self._help_menu.addAction("&Edit keyboard shortcuts…")
+        self._act_edit_shortcuts.triggered.connect(self.show_keymap_editor)
         self._act_log_folder = self._help_menu.addAction("Open &log folder")
         self._act_log_folder.triggered.connect(self.open_log_folder)
         self._help_menu.aboutToShow.connect(self._sync_help_menu)
@@ -1772,6 +1785,10 @@ class TetherShell:
         self._act_about.triggered.connect(self.show_about)
         self._about: Any | None = None
         self._sync_help_menu()
+        # Each menu action is named after its attribute: _act_hand_off is "hand-off" (#1932).
+        for name, action in vars(self).items():
+            if name.startswith("_act_") and not action.objectName():
+                action.setObjectName(name.removeprefix("_act_").replace("_", "-"))
 
         # Interface icons (#677): each menu item that has an icon in the brand kit
         # shows it beside its text (never instead of it), in the active theme.
@@ -2172,7 +2189,7 @@ class TetherShell:
         stamped into it), so each declares ``writes_project=True``, as Curate and correct does.
 
         Each section also declares its menus (#342): Import and Calibration (#353) in
-        Prepare; Curation, Hand-off and Conditions in Curate and correct. Analyze has no
+        Prepare; Curation and Process (#1932) in Curate and correct. Analyze has no
         menu: its page is the plot builder (#374), which replaced the one-action Analysis
         menu. Only Curate and correct declares the curation keymap scope, so the curation
         keys act only there.
@@ -2242,24 +2259,9 @@ class TetherShell:
                             populate=lambda _host, menu: self._populate_curation_menu(menu),
                         ),
                         MenuSpec(
-                            id="hand-off",
-                            title="&Hand-off",
-                            populate=lambda _host, menu: self._populate_handoff_menu(menu),
-                        ),
-                        MenuSpec(
-                            id="conditions",
-                            title="&Conditions",
-                            populate=lambda _host, menu: self._populate_conditions_menu(menu),
-                        ),
-                        MenuSpec(
-                            id="corrections",
-                            title="Co&rrections",
-                            populate=lambda _host, menu: self._populate_corrections_menu(menu),
-                        ),
-                        MenuSpec(
-                            id="idealize",
-                            title="I&dealize",
-                            populate=lambda _host, menu: self._populate_idealize_menu(menu),
+                            id="process",
+                            title="&Process",
+                            populate=lambda _host, menu: self._populate_process_menu(menu),
                         ),
                     ),
                     keymap_scope=CURATION_SCOPE,
@@ -2714,33 +2716,74 @@ class TetherShell:
         self._act_extract_with_map = menu.addAction("&Extract a movie with the channel map…")
         self._act_extract_with_map.triggered.connect(self._channel_map.extract_with_map_dialog)
 
+    def _add_key_action(
+        self, menu: Any, text: str, action: CurationAction, arg: int | None = None
+    ) -> Any:
+        """Add an entry that dispatches a curation command, as the command's key does (#1932).
+
+        The entry needs traces, and its tooltip says so. It offers no **Go to this step** of
+        its own, since that item would come again after each of these entries.
+        """
+        command = Command(action, arg)
+        entry = menu.addAction(text)
+        entry.triggered.connect(lambda: self._controller.dispatch(command))
+        self._key_actions.append((entry, command))
+        menu.removeAction(self.require(entry, "traces").go_action)
+        return entry
+
+    def _sync_menu_keys(self) -> None:
+        """Show the current key of each curation command beside its menu entry (#1932).
+
+        The key is text after a tab, which a menu draws in its shortcut column. It is no
+        ``QAction`` shortcut: that one would take the key before the event filter does, in a
+        text field too (§7.3). A command with more than one key shows the first.
+        """
+        from tether.gui.keymap_editor import chord_label
+
+        for entry, command in self._key_actions:
+            text = entry.text().partition("\t")[0]
+            chords = sorted(self._keymap.chords_for(command), key=lambda c: (c[1], c[0]))
+            entry.setText(f"{text}\t{chord_label(*chords[0])}" if chords else text)
+
+    def _sync_category_menu(self) -> None:
+        """Name the category that each entry assigns to the selected molecule (#1932)."""
+        names = self.category_names()
+        for entry, command in self._category_entries:
+            entry.setText(action_description(command, names).replace("&", "&&"))
+        self._sync_menu_keys()
+
     def _populate_curation_menu(self, menu: Any) -> None:
-        """Curate and correct's Curation menu: the cheat-sheet and the overflow picker."""
-        self._act_shortcuts = menu.addAction("Keyboard &shortcuts…")
-        self._act_shortcuts.triggered.connect(self.show_cheatsheet)
-        self._act_edit_shortcuts = menu.addAction("&Edit keyboard shortcuts…")
-        self._act_edit_shortcuts.triggered.connect(self.show_keymap_editor)
+        """Curate and correct's Curation menu, in groups (#1932).
+
+        The groups are: decide, navigate, analysis window, view, movie and finish. Each
+        command of the keymap has an entry that shows its key; the project fit's is in the
+        Process menu.
+        """
+        # Decide.
+        self._act_accept = self._add_key_action(menu, "&Accept", CurationAction.ACCEPT)
+        self._act_reject = self._add_key_action(menu, "Re&ject", CurationAction.REJECT)
+        self._act_clear_decision = self._add_key_action(
+            menu, "Clear decision (un-reject)", CurationAction.UNREJECT
+        )
+        self._category_menu = menu.addMenu("Assign category")
+        self._category_entries: list[tuple[Any, Command]] = []
+        for slot in range(1, CATEGORY_SLOTS + 1):
+            command = Command(CurationAction.ASSIGN_CATEGORY, slot)
+            entry = self._add_key_action(
+                self._category_menu, action_description(command), command.action, slot
+            )
+            entry.setObjectName(f"assign-category-{slot}")
+            self._category_entries.append((entry, command))
+        self._category_menu.aboutToShow.connect(self._sync_category_menu)
+        self._category_menu.addSeparator()
+        self._act_clear_category = self._add_key_action(
+            self._category_menu, "&Clear category", CurationAction.CLEAR_CATEGORY
+        )
         self._act_assign_category = menu.addAction("Assign category (&overflow)…")
         self._act_assign_category.triggered.connect(self.show_overflow_picker)
         self._act_edit_categories = menu.addAction("&Categories…")
         self._act_edit_categories.triggered.connect(lambda: self.show_category_editor())
         self.require(self._act_edit_categories, "traces")
-        self._act_reconcile_generation = menu.addAction("Reconcile trace &generations…")
-        self._act_reconcile_generation.triggered.connect(self.show_generation_reconcile)
-        # A navigation action (#630): it selects a row and never reorders the list (§7.5).
-        # Its key is the curation key U (the keymap's, so it acts only in this section);
-        # a section menu action carries no shortcut of its own.
-        self._act_next_undecided = menu.addAction("Next &undecided molecule")
-        self._act_next_undecided.triggered.connect(self.select_next_undecided)
-        self.require(self._act_next_undecided, "traces")
-        # Finish curation (#1927, ADR-0171): the open movie's curation is finished for now,
-        # with a rule for its undecided molecules; Reopen curation returns it to curation.
-        self._act_finish_curation = menu.addAction("F&inish curation…")
-        self._act_finish_curation.triggered.connect(lambda: self.finish_curation())
-        self.require(self._act_finish_curation, "traces")
-        self._act_reopen_curation = menu.addAction("Reo&pen curation")
-        self._act_reopen_curation.triggered.connect(lambda: self.reopen_curation())
-        self.require(self._act_reopen_curation, "traces")
         # The opt-in threshold reject (#643): the dialog of the selected molecule's movie.
         self._act_threshold_reject = menu.addAction("&Threshold-reject…")
         self._act_threshold_reject.triggered.connect(lambda: self.show_threshold_reject())
@@ -2748,6 +2791,31 @@ class TetherShell:
             self.require(
                 self._act_threshold_reject, "traces", rule=self._threshold_reject_unavailable
             )
+        )
+        # Navigate. No entry of this group reorders the list (§7.5).
+        menu.addSeparator()
+        self._act_next = self._add_key_action(menu, "Ne&xt trace", CurationAction.NEXT)
+        self._act_previous = self._add_key_action(menu, "Previous trac&e", CurationAction.PREV)
+        # A navigation action (#630): it selects a row. Its key is the curation key U (the
+        # keymap's, so it acts only in this section).
+        self._act_next_undecided = menu.addAction("Next &undecided molecule")
+        self._act_next_undecided.triggered.connect(self.select_next_undecided)
+        self.require(self._act_next_undecided, "traces")
+        # The active-learning cue (#642): it selects a badged row. Its key is N.
+        self._act_go_recommended = menu.addAction("Go to &recommended")
+        self._act_go_recommended.triggered.connect(self.select_next_recommended)
+        self._recommend_gates.append(
+            self.require(self._act_go_recommended, "traces", rule=self._recommend_unavailable)
+        )
+        # A search beside the list (#641). Its key is the curation key F.
+        self._act_find_similar = menu.addAction("Find &similar traces")
+        self._act_find_similar.triggered.connect(lambda: self.find_similar())
+        self.require(self._act_find_similar, "traces")
+        self._act_jump = self._add_key_action(menu, "Jump to movie spot", CurationAction.JUMP)
+        # The analysis window.
+        menu.addSeparator()
+        self._act_photobleach = self._add_key_action(
+            menu, "Mark photo&bleach", CurationAction.PHOTOBLEACH
         )
         # The P key over the selected molecule's movie (#1959): one service command, one undo.
         self._act_mark_photobleach = menu.addAction("Mark &photobleach for all molecules")
@@ -2757,18 +2825,18 @@ class TetherShell:
             "does; windows you set are kept"
         )
         self.require(self._act_mark_photobleach, "traces")
-        # A search beside the list (#641): it never reorders the list either. Its key is
-        # the curation key F.
-        self._act_find_similar = menu.addAction("Find &similar traces")
-        self._act_find_similar.triggered.connect(lambda: self.find_similar())
-        self.require(self._act_find_similar, "traces")
-        # The active-learning cue (#642): it selects a badged row and never reorders the
-        # list either. Its key is the curation key N.
-        self._act_go_recommended = menu.addAction("Go to &recommended")
-        self._act_go_recommended.triggered.connect(self.select_next_recommended)
-        self._recommend_gates.append(
-            self.require(self._act_go_recommended, "traces", rule=self._recommend_unavailable)
+        self._act_reset_window = self._add_key_action(
+            menu, "Reset analysis &window", CurationAction.RESET_WINDOW
         )
+        window_menu = menu.addMenu("Move a&nalysis window")
+        for action in CurationAction:
+            if action.value.startswith("window_"):
+                entry = self._add_key_action(
+                    window_menu, action_description(Command(action)), action
+                )
+                entry.setObjectName(action.value.replace("_", "-"))
+        # The view of the traces.
+        menu.addSeparator()
         # The way back from a zoom or a pan of the trace plots (#1957). Its key is the
         # curation key Home; the trace panel has a Reset view button too.
         self._act_reset_view = menu.addAction("Reset trace &view")
@@ -2781,6 +2849,8 @@ class TetherShell:
         self._act_show_idealized.setChecked(self._trace_dock.idealization_shown)
         self._act_show_idealized.toggled.connect(self._set_idealized_shown)
         self.require(self._act_show_idealized, "traces")
+        self._act_grid = self._add_key_action(menu, "Show or hide t&he grid", CurationAction.GRID)
+        # The movie.
         menu.addSeparator()
         # Synchronized scrubbing (#366): on unless the user turns it off here.
         self._act_link_frames = menu.addAction("&Link trace and movie frames")
@@ -2797,9 +2867,43 @@ class TetherShell:
         self._act_locate_movie_folder.triggered.connect(self._locate_movie_folder_dialog)
         self._act_download_movie = menu.addAction("&Download and open movie…")
         self._act_download_movie.triggered.connect(self._download_movie_dialog)
+        # Finish curation (#1927, ADR-0171): the open movie's curation is finished for now,
+        # with a rule for its undecided molecules; Reopen curation returns it to curation.
+        menu.addSeparator()
+        self._act_finish_curation = menu.addAction("F&inish curation…")
+        self._act_finish_curation.triggered.connect(lambda: self.finish_curation())
+        self.require(self._act_finish_curation, "traces")
+        self._act_reopen_curation = menu.addAction("Reo&pen curation")
+        self._act_reopen_curation.triggered.connect(lambda: self.reopen_curation())
+        self.require(self._act_reopen_curation, "traces")
+        self._act_reconcile_generation = menu.addAction("Reconcile trace &generations…")
+        self._act_reconcile_generation.triggered.connect(self.show_generation_reconcile)
+        # The entries above that keep their own slot show the key of their command too.
+        self._key_actions += [
+            (self._act_next_undecided, Command(CurationAction.NEXT_UNDECIDED)),
+            (self._act_go_recommended, Command(CurationAction.NEXT_RECOMMENDED)),
+            (self._act_find_similar, Command(CurationAction.FIND_SIMILAR)),
+            (self._act_reset_view, Command(CurationAction.RESET_VIEW)),
+            (self._act_show_idealized, Command(CurationAction.TOGGLE_IDEALIZED)),
+        ]
+        self._sync_menu_keys()
+
+    def _populate_process_menu(self, menu: Any) -> None:
+        """Curate and correct's Process menu (#1932): the steps on the project's traces.
+
+        One group each: the conditions, the corrections, the project fit and the tMAVEN
+        round trip.
+        """
+        self._populate_conditions_menu(menu)
+        menu.addSeparator()
+        self._populate_corrections_menu(menu)
+        menu.addSeparator()
+        self._populate_idealize_menu(menu)
+        menu.addSeparator()
+        self._populate_handoff_menu(menu)
 
     def _populate_handoff_menu(self, menu: Any) -> None:
-        """Curate and correct's Hand-off menu: the standalone-tMAVEN round trip (§7.4).
+        """The hand-off entries of the Process menu: the standalone-tMAVEN round trip (§7.4).
 
         It exports the selection as an SMD, and re-imports a returning SMD (+ optional
         model) through the per-trace reconcile prompt.
@@ -2811,7 +2915,7 @@ class TetherShell:
         self._act_import.triggered.connect(self._import_dialog)
 
     def _populate_conditions_menu(self, menu: Any) -> None:
-        """Curate and correct's Conditions menu: the M4 annotation step (§5.1/§7.6).
+        """The conditions entry of the Process menu: the M4 annotation step (§5.1/§7.6).
 
         It confirms or corrects the provisional per-molecule condition_id, with the
         transactional re-key and the human-confirmed merge.
@@ -2821,7 +2925,7 @@ class TetherShell:
         self._act_validate_conditions.triggered.connect(self._validate_conditions_dialog)
 
     def _populate_corrections_menu(self, menu: Any) -> None:
-        """Curate and correct's Corrections menu: run the correction pass (#360, §7.2).
+        """The corrections entries of the Process menu: run the correction pass (#360, §7.2).
 
         The action is enabled from the project's correction state (G03), read each time
         the menu opens; a disabled action says why in its tooltip.
@@ -2838,7 +2942,7 @@ class TetherShell:
         menu.aboutToShow.connect(self.sync_correction_controls)
 
     def _populate_idealize_menu(self, menu: Any) -> None:
-        """Curate and correct's Idealize menu: the whole-project fit (#625, §7.4).
+        """The idealization entry of the Process menu: the whole-project fit (#625, §7.4).
 
         Its one action opens the "Idealize project…" dialog, as the ``I`` key does; the
         key is the curation keymap's, so the action carries no shortcut of its own.
@@ -2849,10 +2953,12 @@ class TetherShell:
         # A fit needs extracted traces; a busy or read-only window says why on the status
         # line when the action is chosen, as the I key does.
         self.require(self._act_idealize_project, "traces")
+        self._key_actions.append((self._act_idealize_project, Command(CurationAction.IDEALIZE)))
+        self._sync_menu_keys()
 
     @property
     def idealize_project_action(self) -> Any:
-        """The **Idealize → Idealize project…** action."""
+        """The **Process → Idealize project…** action."""
         return self._act_idealize_project
 
     @property
@@ -6417,6 +6523,7 @@ class TetherShell:
         self._act_validate_conditions.setEnabled(enabled)
         self._act_merge_labels.setEnabled(enabled and self._curation_project is not None)
         self._act_import_deeplasi.setEnabled(self._idealize_future is None)
+        self._act_import_analysis.setEnabled(self._idealize_future is None)
         self._manual_factor_gate.recheck()
         if self._finish_review_gate is not None:
             self._finish_review_gate.recheck()
@@ -6448,8 +6555,8 @@ class TetherShell:
 
         Re-wires the running shell's store-backed seams onto ``path`` — the whole-project
         fit (``I``), the Analyze section's plots (#374), the standalone-tMAVEN
-        hand-off (``&Hand-off``), the per-molecule overlap view, and the ``&Conditions``
-        validation target — then loads the store's molecules into the browser + trace
+        hand-off, the per-molecule overlap view, and the **Conditions…** validation
+        target — then loads the store's molecules into the browser + trace
         dock ([`set_molecules`][]). This is the general store↔shell hookup (the
         M2-deferred capability, reusable beyond legacy): a wizard-produced project
         ([`import_deeplasi_bundle`][]) or any extracted ``.tether`` opens live without
@@ -7797,6 +7904,7 @@ class TetherShell:
         """
         self._keymap.bindings = dict(keymap.bindings)
         self._cheatsheet.refresh()
+        self._sync_menu_keys()
         if self._keymap_file is None:
             self._status("Keyboard shortcuts changed for this session (no keymap file to save to)")
             return False
@@ -7887,7 +7995,7 @@ class TetherShell:
 
     @property
     def handoff_menu(self) -> QtWidgets.QMenu:
-        """The ``&Hand-off`` menu (export + return-leg import)."""
+        """The ``&Process`` menu, which holds the hand-off and the return-leg import."""
         return self._handoff_menu
 
     def hand_off_to_tmaven(
@@ -8220,7 +8328,7 @@ class TetherShell:
 
     @property
     def conditions_menu(self) -> QtWidgets.QMenu:
-        """The ``&Conditions`` menu (condition validation / confirm-correct / merge)."""
+        """The ``&Process`` menu, which holds **Conditions…** (validate, correct, merge)."""
         return self._conditions_menu
 
     def _reject_active_conditions_dialog(self) -> None:
@@ -8279,12 +8387,12 @@ class TetherShell:
 
     @property
     def corrections_menu(self) -> QtWidgets.QMenu:
-        """The ``Co&rrections`` menu of the Curate and correct section (#360)."""
+        """The ``&Process`` menu, which holds the corrections entries (#360)."""
         return self._corrections_menu
 
     @property
     def correction_pass_action(self) -> Any:
-        """The **Run correction pass…** action of the Corrections menu (#360)."""
+        """The **Run correction pass…** action of the Process menu (#360)."""
         return self._act_correction_pass
 
     @property
@@ -8355,7 +8463,7 @@ class TetherShell:
     def sync_correction_controls(self) -> None:
         """Enable **Run correction pass…** from the correction state, with the reason if not.
 
-        The Corrections menu calls this each time it opens; its gate also follows each read of
+        The Process menu calls this each time it opens; its gate also follows each read of
         the readiness.
         """
         self._correction_pass_gate.recheck()
@@ -8836,7 +8944,7 @@ class TetherShell:
         return self._factor_review.widget
 
     def show_factor_review(self) -> None:
-        """Bring the Factor review dock to the front (Corrections → Review factors, #930)."""
+        """Bring the Factor review dock to the front (Process → Review factors, #930)."""
         self._factor_review_dock.show()
         self._factor_review_dock.raise_()
 
@@ -10973,7 +11081,7 @@ class TetherShell:
         return None
 
     def show_idealize_dialog(self) -> Any | None:
-        """Open "Idealize project…" (``I``, **Idealize** menu, #625); return the dialog.
+        """Open "Idealize project…" (``I``, **Process** menu, #625); return the dialog.
 
         The dialog ([`IdealizeProjectDialog`][tether.gui.idealize_project.IdealizeProjectDialog])
         shows non-modal over the window, with the facts of the open project read now and the
@@ -11746,7 +11854,7 @@ def launch() -> None:  # pragma: no cover - interactive smoke entry point
             )
         )
 
-    # A tiny on-disk demo project so the &Conditions menu opens a populated dialog for
+    # A tiny on-disk demo project so Process → Conditions… opens a populated dialog for
     # the live smoke: two acquisitions of one condition (T-box) across two files + a
     # near-miss (Tbox), left unsynced so the rows show as «dangling» until the curator
     # clicks "Use the names from the file names" or names one via "Name this condition…".

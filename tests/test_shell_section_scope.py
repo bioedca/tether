@@ -78,10 +78,7 @@ def test_each_section_has_the_menus_its_specs_declare(shell) -> None:
     ]
     assert [_plain(m.title()) for m in shell.section_menus("curate")] == [
         "Curation",
-        "Hand-off",
-        "Conditions",
-        "Corrections",
-        "Idealize",
+        "Process",
     ]
     # The Analyze section's plots live on its page, so it has no menu of its own (#374).
     assert shell.section_menus("analyze") == []
@@ -151,10 +148,7 @@ def test_the_shell_opens_with_the_curate_menus(shell) -> None:
         "File",
         "Edit",
         "Curation",
-        "Hand-off",
-        "Conditions",
-        "Corrections",
-        "Idealize",
+        "Process",
         "View",
         "Help",
     ]
@@ -174,6 +168,124 @@ def test_the_help_menu_keeps_the_shortcuts_item_in_every_section(shell) -> None:
         shell.set_section(section_id)
         help_items = [_plain(a.text()) for a in shell.help_menu.actions() if a.isVisible()]
         assert "Keyboard shortcuts…" in help_items
+        assert "Edit keyboard shortcuts…" in help_items
+
+
+# --- the menus of Curate (#1932) --------------------------------------------
+
+#: The actions of Curate's five menus before #1932 merged them (main at 228490a). Each keeps
+#: a place on the menu bar; the two shortcut entries are in Help.
+_CURATE_ACTIONS_BEFORE = frozenset(
+    {
+        # Curation
+        "shortcuts",
+        "edit-shortcuts",
+        "assign-category",
+        "edit-categories",
+        "reconcile-generation",
+        "next-undecided",
+        "finish-curation",
+        "reopen-curation",
+        "threshold-reject",
+        "mark-photobleach",
+        "find-similar",
+        "go-recommended",
+        "reset-view",
+        "show-idealized",
+        "link-frames",
+        "locate-movie",
+        "locate-movie-folder",
+        "download-movie",
+        # Hand-off, Conditions, Corrections, Idealize
+        "hand-off",
+        "import",
+        "validate-conditions",
+        "correction-pass",
+        "factor-review",
+        "idealize-project",
+    }
+)
+
+
+def _entries(menu) -> list:
+    """The commands of ``menu`` and of its submenus; a separator is none."""
+    from pyqtgraph.Qt import QtWidgets
+
+    submenus = {m.menuAction(): m for m in menu.findChildren(QtWidgets.QMenu)}
+    found = []
+    for action in menu.actions():
+        if action in submenus:
+            found += _entries(submenus[action])
+        elif not action.isSeparator():
+            found.append(action)
+    return found
+
+
+def _key_texts(shell) -> dict:
+    """Each curation command that a menu entry runs, with the key text of that entry."""
+    return {command: entry.text().partition("\t")[2] for entry, command in shell._key_actions}
+
+
+def test_no_menu_of_curate_is_tiny_and_every_earlier_action_is_reachable(shell) -> None:
+    assert shell.section == "curate"
+    for menu in shell.section_menus("curate"):
+        assert len([a for a in menu.actions() if a.isVisible() and not a.isSeparator()]) >= 3
+    menus = [shell.file_menu, *shell.section_menus("curate"), shell.help_menu]
+    names = [a.objectName() for menu in menus for a in _entries(menu)]
+    assert set(names) >= _CURATE_ACTIONS_BEFORE
+    assert names.count("shortcuts") == names.count("edit-shortcuts") == 1  # in Help only
+
+
+def test_each_curation_key_has_a_menu_entry_that_shows_it(shell) -> None:
+    from tether.gui.curation import Command, CurationAction
+    from tether.gui.keymap_editor import chord_label
+
+    reachable = [a for menu in shell.section_menus("curate") for a in _entries(menu)]
+    assert all(entry in reachable for entry, _command in shell._key_actions)
+    shown = _key_texts(shell)
+    # C and V are reserved and do nothing, so they have no entry.
+    commands = set(shell.keymap.bindings.values()) - {Command(CurationAction.RESERVED)}
+    assert commands <= set(shown)
+    for command in commands:
+        labels = {chord_label(*chord) for chord in shell.keymap.chords_for(command)}
+        assert shown[command] in labels, command
+    assert shown[Command(CurationAction.UNREJECT)] == ""  # a command with no key shows none
+
+
+def test_the_menu_key_follows_a_rebinding_in_the_shortcut_editor(shell, qtbot) -> None:
+    from pyqtgraph.Qt import QtCore
+
+    from tether.gui.curation import Command, CurationAction
+
+    before = _key_texts(shell)
+    shell._act_edit_shortcuts.trigger()
+    editor = shell._keymap_editor
+    for command, key in (
+        (Command(CurationAction.ACCEPT), QtCore.Qt.Key.Key_A),
+        (Command(CurationAction.IDEALIZE), QtCore.Qt.Key.Key_F6),
+    ):
+        editor.select(command)
+        qtbot.keyClick(editor.capture_field, key)
+        editor.assign_button.click()
+    assert _key_texts(shell) == before  # nothing changes before Save
+    editor.save()
+    assert _key_texts(shell) == {
+        **before,
+        Command(CurationAction.ACCEPT): "A",
+        Command(CurationAction.IDEALIZE): "F6",
+    }
+
+
+def test_the_category_entries_name_the_categories_of_the_selected_molecule(
+    shell, monkeypatch
+) -> None:
+    monkeypatch.setattr(shell, "category_names", lambda: {1: "bound", 2: "A&B"})
+    shell._category_menu.aboutToShow.emit()
+    assert [entry.text() for entry, _command in shell._category_entries][:3] == [
+        "Assign category 1 (bound)\t1",
+        "Assign category 2 (A&&B)\t2",
+        "Assign category 3 (not in the list)\t3",
+    ]
 
 
 # --- the curation keymap is scoped to Curate and correct -------------------
