@@ -160,6 +160,135 @@ jobs:
                               print("   STACK at", s["at"], " < ".join(s["frames"][:9]))
           PY
 
+  halves:
+    name: halves (fix, ${{ matrix.rep }})
+    if: inputs.mode == 'halves'
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        rep: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash -el {0}
+    env:
+      QT_QPA_PLATFORM: offscreen
+      NAPARI_ASYNC: "0"
+      TETHER_REQUIRE_WINDOW_ACTIVATION: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Keep the probe outside the tree
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/plug" "$RUNNER_TEMP/probe"
+          cp tests/_stall_probe.py "$RUNNER_TEMP/plug/_stall_probe.py"
+          cat > "$RUNNER_TEMP/plug/stall_plugin.py" <<'PY'
+          import os
+          import zlib
+
+          import _stall_probe
+
+
+          def pytest_configure(config):
+              config.pluginmanager.register(_stall_probe.Probe(), "stall-probe")
+
+
+          def pytest_collection_modifyitems(config, items):
+              half = os.environ.get("TETHER_HALF")
+              if not half:
+                  return
+              keep, drop = [], []
+              for item in items:
+                  module = item.nodeid.split("::")[0]
+                  (keep if zlib.crc32(module.encode()) % 2 == int(half) else drop).append(item)
+              items[:] = keep
+              config.hook.pytest_deselected(items=drop)
+          PY
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.fix_sha }}
+      - name: Restore env + install tether
+        uses: ./.github/actions/setup-env
+      - name: Install test tooling
+        run: python -m pip install "pytest==9.1.1" "pytest-qt==4.5.0" "markdown-it-py==4.2.0" "pytest-xdist==3.9.0"
+      - name: Read the modules that run on the Linux leg only
+        id: os_scope
+        run: python scripts/os_scope.py --github-output "$GITHUB_OUTPUT"
+      - name: Run tests
+        id: pytest
+        env:
+          TETHER_PYTEST_FAST_EXIT: "1"
+          TEST_OS_SCOPE_OPTIONS: ${{ steps.os_scope.outputs.options }}
+        run: |
+          git rev-parse HEAD
+          export TETHER_STALL_PROBE="$RUNNER_TEMP/probe"
+          export PYTHONPATH="$RUNNER_TEMP/plug"
+          MARK="not large and not sidecar and not deep and not bioformats and not workstation and not reference_download"
+          started=$(date +%s)
+          status=0
+          for half in 0 1; do
+            part=$(date +%s)
+            TETHER_HALF=$half pytest -v -p stall_plugin -m "$MARK" --junitxml="$RUNNER_TEMP/junit-$half.xml" -n 3 --dist load --max-worker-restart 0 $TEST_OS_SCOPE_OPTIONS || status=1
+            echo "PART {\"half\": $half, \"seconds\": $(( $(date +%s) - part ))}"
+          done
+          echo "LEG {\"seconds\": $(( $(date +%s) - started )), \"status\": $status}"
+          [ "$status" -eq 0 ]
+      - name: Summarize the reports
+        if: ${{ !cancelled() }}
+        run: |
+          python - "$RUNNER_TEMP/junit-0.xml" "$RUNNER_TEMP/junit-1.xml" <<'PY'
+          import json, sys
+          import xml.etree.ElementTree as ET
+
+          cases = [case for path in sys.argv[1:] for case in ET.parse(path).getroot().iter("testcase")]
+          counts = {"tests": len(cases), "failed": 0, "skipped": 0}
+          for case in cases:
+              name = case.get("classname", "") + "::" + case.get("name", "")
+              seconds = float(case.get("time") or 0)
+              bad = [child.tag for child in case if child.tag in ("failure", "error")]
+              if bad:
+                  counts["failed"] += 1
+                  print("BAD", json.dumps({"id": name, "s": seconds, "kind": bad[0]}))
+              if any(child.tag == "skipped" for child in case):
+                  counts["skipped"] += 1
+              if seconds >= 5:
+                  print("SLOW", json.dumps({"id": name, "s": round(seconds, 1)}))
+          print("COUNTS", json.dumps(counts))
+          PY
+      - name: Summarize the probe
+        if: ${{ !cancelled() }}
+        run: |
+          python - "$RUNNER_TEMP/probe" <<'PY'
+          import collections, json, sys
+          from pathlib import Path
+
+          for path in sorted(Path(sys.argv[1]).glob("*.jsonl")):
+              records = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+              print(f"##### {path.name}: {len(records)} records")
+              stacks = collections.defaultdict(list)
+              for r in records:
+                  k = r["k"]
+                  if k == "end":
+                      print("END", json.dumps(r))
+                  elif k == "gc" and r["wall"] >= 1:
+                      print("GC", json.dumps(r))
+                  elif k == "gc" and r["wall"] >= 0.5 and r["gen"] < 2:
+                      print("GCY", json.dumps(r))
+                  elif k == "wait":
+                      print("WAIT", json.dumps(r))
+                  elif k == "test" and (r["wall"] >= 8 or r["n"] % 500 == 0):
+                      print("TEST", json.dumps(r))
+                      if r["wall"] >= 8:
+                          seen = stacks.get(r["id"], [])
+                          step = max(1, len(seen) // 4)
+                          for s in seen[::step][:5]:
+                              print("   STACK at", s["at"], " < ".join(s["frames"][:9]))
+          PY
+
   leg:
     name: leg (${{ matrix.variant }}, ${{ matrix.rep }})
     if: inputs.mode == 'legs'
