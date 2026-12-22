@@ -652,8 +652,14 @@ def test_the_sidecar_tests_fail_rather_than_skip_where_the_job_requires_them() -
 #: fails the leg. They change how the tests are scheduled and nothing about which tests run. They
 #: reach the non-Linux command through the step's ``TEST_WORKER_OPTIONS``, set on Windows alone:
 #: Linux has none until #2037 is fixed, and macOS none until #2007 is fixed.
-_MATRIX_WORKERS = r"-n [1-9][0-9]* --dist load --max-worker-restart 0"
-_WORKERS_ON_WINDOWS = r"\$\{\{ runner\.os == 'Windows' && '(" + _MATRIX_WORKERS + r")' \|\| '' \}\}"
+_MATRIX_WORKERS = r"-n ([1-9][0-9]*) --dist load --max-worker-restart 0"
+_WORKERS_ON_WINDOWS = r"\$\{\{ runner\.os == 'Windows' && '" + _MATRIX_WORKERS + r"' \|\| '' \}\}"
+#: The worker processes work in shifts, one after the other (#2118, the amendment of ADR-0170):
+#: a worker ends when its shift is done, which gives back the memory its tests left. The step's
+#: ``TETHER_TEST_SHIFTS`` gives the number of shifts to ``tests/conftest.py``, on Windows alone,
+#: and the worker count is that many times the three workers that run at a time.
+_SHIFTS_ON_WINDOWS = r"\$\{\{ runner\.os == 'Windows' && '([2-9])' \|\| '' \}\}"
+_WORKERS_AT_A_TIME = 3
 #: The deselection of the modules that run on the Linux leg only (#1905, ADR-0172): one step,
 #: off on Linux, writes the options from ``tests/os_scope.toml`` and nothing else does, so the
 #: macOS and Windows legs can deselect no module that the list does not hold.
@@ -680,8 +686,15 @@ def _assert_the_required_matrix(path: Path) -> None:
     assert match, f"the matrix step must keep its Linux/other two-line form: {lines}"
     expression, report = match.groups()
     options = str((step.get("env") or {}).get("TEST_WORKER_OPTIONS"))
-    assert re.fullmatch(_WORKERS_ON_WINDOWS, options), (
+    workers = re.fullmatch(_WORKERS_ON_WINDOWS, options)
+    assert workers, (
         f"TEST_WORKER_OPTIONS must give the worker options to the Windows leg alone: {options!r}"
+    )
+    asked = str((step.get("env") or {}).get("TETHER_TEST_SHIFTS"))
+    shifts = re.fullmatch(_SHIFTS_ON_WINDOWS, asked)
+    assert shifts, f"TETHER_TEST_SHIFTS must give the shifts to the Windows leg alone: {asked!r}"
+    assert int(workers.group(1)) == _WORKERS_AT_A_TIME * int(shifts.group(1)), (
+        f"each shift must have {_WORKERS_AT_A_TIME} workers: {options!r} in {asked!r} shifts"
     )
     scope = str((step.get("env") or {}).get("TEST_OS_SCOPE_OPTIONS"))
     assert scope == _OS_SCOPE_OPTIONS, f"TEST_OS_SCOPE_OPTIONS must come from the list: {scope!r}"
@@ -727,7 +740,8 @@ def test_the_required_matrix_runs_every_test_but_the_tier_markers() -> None:
 
 
 _WORKERS_IN_CI = " $TEST_WORKER_OPTIONS"
-_OPTIONS_IN_CI = "'-n 3 --dist load --max-worker-restart 0'"
+_OPTIONS_IN_CI = "'-n 9 --dist load --max-worker-restart 0'"
+_SHIFTS_IN_CI = "TETHER_TEST_SHIFTS: ${{ runner.os == 'Windows' && '3' || '' }}"
 _REPORT_IN_CI = ' --junitxml="$RUNNER_TEMP/pytest-junit.xml"'
 
 
@@ -737,16 +751,24 @@ _REPORT_IN_CI = ' --junitxml="$RUNNER_TEMP/pytest-junit.xml"'
         # A worker run that only collects: every test "passes" and none runs.
         (_WORKERS_IN_CI, _WORKERS_IN_CI + " --collect-only", -1),
         (_REPORT_IN_CI, _REPORT_IN_CI + " --collect-only", 1),
-        (_OPTIONS_IN_CI, "'--collect-only -n 3 --dist load --max-worker-restart 0'", 1),
+        (_OPTIONS_IN_CI, "'--collect-only -n 9 --dist load --max-worker-restart 0'", 1),
         (_WORKERS_IN_CI, _WORKERS_IN_CI + " -k not_slow", -1),
         (_WORKERS_IN_CI, _WORKERS_IN_CI + " || true", -1),
         # The worker options themselves.
-        ("'-n 3 ", "'-n 0 ", -1),
-        ("'-n 3 ", "'-n auto ", -1),
+        ("'-n 9 ", "'-n 0 ", -1),
+        ("'-n 9 ", "'-n auto ", -1),
         ("--dist load", "--dist loadfile", -1),
         ("--max-worker-restart 0", "--max-worker-restart 2", -1),
         (_WORKERS_IN_CI, "", 1),
         (_OPTIONS_IN_CI, _OPTIONS_IN_CI + " -k not_slow", 1),
+        # The shifts: more or fewer than three workers at a time, one shift, none, every leg.
+        ("'-n 9 ", "'-n 3 ", -1),
+        ("'-n 9 ", "'-n 8 ", -1),
+        ("&& '3' || ''", "&& '2' || ''", 1),
+        ("&& '3' || ''", "&& '1' || ''", 1),
+        (_SHIFTS_IN_CI, "", 1),
+        (_SHIFTS_IN_CI, "TETHER_TEST_SHIFTS: '3'", 1),
+        (_SHIFTS_IN_CI, _SHIFTS_IN_CI.replace("== 'Windows'", "!= 'Linux'"), 1),
         # The Linux leg in workers before #2037 is fixed.
         (_REPORT_IN_CI, _REPORT_IN_CI + _WORKERS_IN_CI, 1),
         (_REPORT_IN_CI, _REPORT_IN_CI + " -n 3 --dist load --max-worker-restart 0", 1),
