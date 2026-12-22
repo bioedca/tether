@@ -1753,6 +1753,46 @@ def test_every_plot_draws_with_colors_a_name_and_limits(section, dynamic_path, p
     assert section.figure.axes[0].get_xlim() == pytest.approx((low, (low + high) / 2))
 
 
+def test_the_y_limits_of_a_dwell_time_plot_leave_its_residuals_alone(section, dynamic_path) -> None:
+    section.set_project(dynamic_path)
+    section.set_plot("population_dwell_times")
+    data, residuals = section.figure.axes[:2]
+    assert residuals.get_ylabel() == "Resid."
+    before = residuals.get_ylim()
+    assert section.set_setting("y_range", (0.01, 0.5)).drawn
+    data, residuals = section.figure.axes[:2]
+    assert data.get_ylim() == (0.01, 0.5)
+    assert residuals.get_ylim() == before
+
+
+def test_a_setting_a_color_or_a_layer_that_cannot_be_drawn_is_refused_with_its_reason(
+    dynamic_path, tmp_path
+) -> None:
+    from tether.services import RequestRefused, SaveCompositionRequest, run
+    from tether.services.plots import compose_plot
+
+    class Unreadable:
+        def molecule_keys_in(self, _project):
+            raise ValueError("its rule cannot be read")
+
+    outcome = compose_plot(dynamic_path, HEATMAP, [PlotSeries("bad", Unreadable())])
+    assert outcome.missing.endswith("cannot be drawn for 'bad': its rule cannot be read")
+    with pytest.raises(ValueError, match="a series color is #rrggbb, not 'red'"):
+        PlotSeries("red", None, color="red")
+    target = tmp_path / "plot.json"
+    with pytest.raises(RequestRefused, match="'bins=many' is not NAME=JSON"):
+        run(
+            SaveCompositionRequest(
+                path=str(target),
+                project=str(dynamic_path),
+                plot=HISTOGRAM,
+                series=("all",),
+                settings=("bins=many",),
+            )
+        )
+    assert not target.exists()
+
+
 def test_the_detail_level_shows_the_common_settings_or_all(section, dynamic_path) -> None:
     assert section.shown_settings == []  # no project: nothing to set
     section.set_project(dynamic_path)

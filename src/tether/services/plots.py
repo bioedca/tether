@@ -1545,9 +1545,8 @@ def compose_plot(
     if spec.id == _HEATMAP and "time_bins" not in given:
         try:
             common = _common_frames(project, series, include_rejected=include_rejected)
-        except (ValueError, KeyError) as exc:
-            reason = exc.args[0] if exc.args else type(exc).__name__
-            return PlotOutcome(plot_id, missing=f"{spec.title} cannot be drawn: {reason}")
+        except (ValueError, KeyError):
+            common = None  # the read of each series below refuses the plot and names the series
         given["time_bins"] = common or int(_function_default(plot_id, "time_bins"))
     drawn_with = {**setting_defaults(plot_id), **given}
     words = {"bins": _BIN_KEYWORDS.get(plot_id, ("",))[0]}
