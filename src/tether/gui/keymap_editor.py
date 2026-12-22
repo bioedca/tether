@@ -67,7 +67,9 @@ def fit_to_table(dialog: QtWidgets.QDialog, table: QtWidgets.QTableWidget) -> Qt
     size = dialog.sizeHint()
     size.setWidth(size.width() + style.pixelMetric(metric.PM_ScrollBarExtent))
     size.setHeight(max(size.height(), dialog.heightForWidth(size.width())))
-    free = (dialog.parentWidget() or dialog).screen().availableSize()
+    # Before the first show only the parent has a screen; the user can move the dialog after it.
+    placed = dialog if dialog.windowHandle() is not None else dialog.parentWidget() or dialog
+    free = placed.screen().availableSize()
     free.setHeight(free.height() - style.pixelMetric(metric.PM_TitleBarHeight))
     dialog.resize(size.boundedTo(free))
     return dialog.size()

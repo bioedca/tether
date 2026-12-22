@@ -510,6 +510,28 @@ def test_a_shortcut_dialog_stays_on_a_small_screen(launch, qapp, monkeypatch, na
 
 @pytest.mark.gui
 @_needs_qt
+def test_a_sheet_moved_to_a_small_screen_stays_on_it(launch, qapp, monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    from pyqtgraph.Qt import QtCore
+
+    _set_screen(monkeypatch, 1920, 1080)
+    shell = launch()
+    shell.set_section("analyze")
+    dialog, table = _shortcut_dialog(shell, "sheet")
+    # The user moves the sheet to a second, smaller screen; the window stays on the first.
+    small = SimpleNamespace(availableSize=lambda: QtCore.QSize(700, 400))
+    monkeypatch.setattr(dialog, "screen", lambda: small, raising=False)
+    dialog.close()
+    shell.set_section("curate")
+    dialog, table = _shortcut_dialog(shell, "sheet")
+    qapp.processEvents()
+    assert dialog.height() < 400
+    assert table.verticalScrollBar().maximum() > 0
+
+
+@pytest.mark.gui
+@_needs_qt
 def test_the_sheet_keeps_only_a_size_the_user_gave_it(launch, qapp, monkeypatch) -> None:
     _set_screen(monkeypatch, 1920, 1080)
     shell = launch()
