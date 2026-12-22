@@ -48,6 +48,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from tether.gui.messages import Place, RefusalMessage, show_refusal
 from tether.services.idealize import METHODS as IDEALIZE_METHODS
 from tether.services.idealize import FitFacts, accepted_keys, read_fit_facts
 
@@ -65,6 +66,7 @@ if TYPE_CHECKING:
 __all__ = [
     "METHOD_LABELS",
     "SIDECAR_MISSING",
+    "SIDECAR_REFUSAL",
     "SIDECAR_REMEDY",
     "FitProgress",
     "IdealizeProjectDialog",
@@ -95,12 +97,16 @@ SIDECAR_REMEDY = (
     "Choose its Python with Locate… in the Idealize project dialog, or see the install guide."
 )
 
-#: The dialog's message when the sidecar cannot be found (#1971).
-SIDECAR_MISSING = (
-    "Tether cannot find the sidecar, the separate environment that every fit runs in. "
-    "An installer sets it up in its envs/sidecar folder. Choose its Python with Locate…, "
-    "or see the install guide."
+#: The dialog's refusal when the sidecar cannot be found (#1971, #1924).
+SIDECAR_REFUSAL = RefusalMessage(
+    "Tether cannot find the sidecar, the separate environment that every fit runs in",
+    "its Python is not in the envs/sidecar folder, where an installer puts it, and no other "
+    "place that Tether looks in has one",
+    "choose its Python with Locate…, or see the install guide",
 )
+
+#: The text of [`SIDECAR_REFUSAL`][], as the dialog shows it.
+SIDECAR_MISSING = SIDECAR_REFUSAL.text
 
 #: The page of the documentation that the dialog's install-guide link opens.
 INSTALL_GUIDE = "docs/install.md"
@@ -266,7 +272,8 @@ def fit_refusal(
     counts the undecided molecules a finished curation keeps (#1927), which a fit takes too.
     """
     if facts.sidecar_problem is not None:
-        # The detail names an environment variable and a keyword argument: not shown (#1971).
+        # The detail names an environment variable and a keyword argument: the dialog writes
+        # it to the log and does not show it (#1971, #1924).
         return SIDECAR_MISSING
     if fit.stale_only:
         model = facts.models.get(fit.method)
@@ -1080,7 +1087,15 @@ class IdealizeProjectDialog:
         self._scope_note.setText("" if stale_only else scope_note(rule, fit.include_rejected))
         self._scope_note.setVisible(not stale_only)
         refusal = fit_refusal(fit, facts, self._rejected_counts, self._kept_counts)
-        self._reason.setText(refusal or "")
+        problem = facts.sidecar_problem
+        if problem is not None:
+            show_refusal(
+                dataclasses.replace(SIDECAR_REFUSAL, details=(problem,)),
+                Place.INLINE,
+                self._reason,
+            )
+        else:
+            self._reason.setText(refusal or "")
         self._ok.setEnabled(refusal is None)
         self._show_state()
 

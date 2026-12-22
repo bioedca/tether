@@ -132,6 +132,37 @@ The [Validation & benchmarks](../validation.md) page shows evidence, so it can n
 A test in `tests/test_docs_nav_audience.py` checks each item of the list above except the issue
 numbers.
 
+## Rule 11. Messages in the application window
+
+This rule is for the text of the application, not for a documentation page. Obey it when you
+write a refusal: a message that says Tether did not do what the user asked.
+
+- Write three parts, in this order: what happened, why, and what to do next.
+- Use words that the user sees in the window. Name the control to press.
+- Put an identifier, a function name, an environment variable or a section of the product
+  specification in the details. The details go to the log.
+
+A good example:
+
+```text
+No traces like mol-12 in its movie.
+Why: the project has no feature values yet.
+What to do: press Compute now to compute them.
+```
+
+A bad example, because it names a Python function and not a control:
+
+```text
+No traces like mol-12: the project has no feature values (run compute_features on it).
+```
+
+An empty page shows one line of text and at most one action.
+
+The module `src/tether/gui/messages.py` has a helper for each. `RefusalMessage` holds the three
+parts and the details. `show_refusal` shows them on the page, in the status bar or in a dialog,
+and writes them to the log. `EmptyState` is the widget for an empty page.
+A test in `tests/test_gui_messages.py` fails when a message names a developer word.
+
 ## The style budget
 
 The test `tests/test_docs_style_budget.py` counts four things on each nav page and on

@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 from tether.gui import messages
-from tether.gui.messages import Level, classify
+from tether.gui.messages import EmptyState, Level, Place, RefusalMessage, classify, show_refusal
 
 pytest.importorskip("h5py")
 
@@ -536,3 +536,124 @@ def test_add_movies_lists_each_refused_file_in_the_panel(qapp, qtbot, tmp_path) 
     finally:
         page.close()
         center.close()
+
+
+# --- refusals and empty states (#1924) -----------------------------------------------------
+
+_REFUSAL = RefusalMessage(
+    "No traces like mol-1 in its movie",
+    "the project has no feature values",
+    "press Compute now to compute them",
+    details=("no /features/table in a.tether (run compute_features first)",),
+)
+
+
+def _log_text(shell) -> str:
+    return shell.messages.log_file.read_text(encoding="utf-8")
+
+
+def test_a_refusal_says_what_why_and_what_to_do() -> None:
+    assert _REFUSAL.text.splitlines() == [
+        "No traces like mol-1 in its movie.",
+        "Why: the project has no feature values.",
+        "What to do: press Compute now to compute them.",
+    ]
+    assert _REFUSAL.line == (
+        "No traces like mol-1 in its movie. The project has no feature values. "
+        "Press Compute now to compute them."
+    )
+    assert "compute_features" not in _REFUSAL.text + _REFUSAL.line
+    for parts in (("", "b", "c"), ("a", " ", "c"), ("a", "b", "")):
+        with pytest.raises(ValueError, match="what to do next"):
+            RefusalMessage(*parts)
+
+
+def test_an_inline_refusal_shows_on_the_page_and_is_logged_whole_once(shell) -> None:
+    from pyqtgraph.Qt import QtWidgets
+
+    # A label of a dialog: the log is that of the window the dialog belongs to.
+    dialog = QtWidgets.QDialog(shell.window)
+    label = QtWidgets.QLabel(dialog)
+    before = len(shell.messages.history)
+    for _again in range(2):
+        assert show_refusal(_REFUSAL, Place.INLINE, label) is None
+    assert label.text() == _REFUSAL.text and label.wordWrap()
+    assert len(shell.messages.history) == before  # the status bar and the panel keep theirs
+    log = _log_text(shell)
+    assert log.count(_REFUSAL.line) == 1 and log.count(_REFUSAL.details[0]) == 1
+    # With no window there is no log, and the page still shows it.
+    alone = QtWidgets.QLabel()
+    show_refusal(_REFUSAL, Place.INLINE, alone)
+    assert alone.text() == _REFUSAL.text
+
+
+def test_a_banner_refusal_is_held_in_the_status_bar_with_its_details(shell) -> None:
+    show_refusal(_REFUSAL, Place.BANNER, shell.window, source="Find similar")
+    message = shell.messages.sticky
+    assert message is shell.messages.latest and message.level is Level.WARNING
+    assert message.text == f"Find similar: {_REFUSAL.line}"
+    assert message.details == _REFUSAL.details
+    assert _REFUSAL.details[0] in _log_text(shell)
+    shell.messages.acknowledge()
+    show_refusal(_REFUSAL, Place.BANNER, shell.window, level=Level.INFO)
+    assert shell.messages.latest.text == _REFUSAL.line and shell.messages.sticky is None
+
+
+def test_a_dialog_refusal_shows_the_cause_under_its_details(shell, qtbot) -> None:
+    box = show_refusal(_REFUSAL, Place.DIALOG, shell.window)
+    try:
+        assert box.isVisible()  # open, and the call did not wait for it
+        assert box.text() == "No traces like mol-1 in its movie."
+        assert box.informativeText() == _REFUSAL.reason
+        assert box.detailedText() == _REFUSAL.details[0]
+        assert "compute_features" not in box.text() + box.informativeText()
+        assert _REFUSAL.line in _log_text(shell)
+    finally:
+        box.close()
+
+
+def test_an_empty_state_is_a_line_and_at_most_one_action(qtbot) -> None:
+    from pyqtgraph.Qt import QtCore, QtWidgets
+
+    pressed: list[int] = []
+    empty = EmptyState("Traces", ("Compute now", lambda: pressed.append(1)), takes_focus=False)
+    qtbot.addWidget(empty.widget)
+    assert empty.text is None and empty.widget.isHidden()
+    empty.show("No traces yet.")
+    assert empty.text == "No traces yet."
+    assert [b.text() for b in empty.widget.findChildren(QtWidgets.QPushButton)] == ["Compute now"]
+    assert empty.button.accessibleName() == "Compute now"
+    assert empty.button.focusPolicy() == QtCore.Qt.FocusPolicy.NoFocus
+    empty.button.click()
+    assert pressed == [1]
+    empty.show("Nothing to compute.", offer=False)
+    assert empty.button.isHidden()
+    empty.hide()
+    assert empty.text is None
+    plain = EmptyState("Stages")
+    qtbot.addWidget(plain.widget)
+    plain.show("No preview has run.")
+    assert plain.button is None and plain.text == "No preview has run."
+
+
+# --- the four messages the issue names ------------------------------------------------------
+
+
+def test_the_sidecar_refusal_names_no_variable_and_logs_the_cause(shell) -> None:
+    from pyqtgraph.Qt import QtWidgets
+
+    from tether.gui.idealize_project import IdealizeProjectDialog
+    from tether.services.idealize import FitFacts
+
+    cause = "no sidecar interpreter: pass sidecar_python= or set TETHER_SIDECAR_PYTHON"
+    facts = FitFacts(
+        conditions=("A",), accepted={None: 1, "A": 1}, models={}, sidecar_problem=cause
+    )
+    dialog = IdealizeProjectDialog(facts, parent=shell.window)
+    label = dialog.dialog.findChild(QtWidgets.QLabel, "idealize-project-reason")
+    what, why, todo = label.text().splitlines()
+    assert what.startswith("Tether cannot find the sidecar")
+    assert why.startswith("Why: ") and todo.startswith("What to do: choose its Python with Locate…")
+    assert "TETHER_" not in label.text() and "sidecar_python" not in label.text()
+    assert cause in _log_text(shell)
+    dialog.dialog.close()
