@@ -57,7 +57,8 @@ name and a **Cancel** button. A cancelled export writes nothing. Changes to the 
 as a curation decision, wait until the export ends.
 
 When it ends, the status bar names the count and the file, for example
-`Exported 412 molecule(s) -> molecules.csv`. When the export function refuses, the status bar
+`Exported 412 molecule(s) -> molecules.csv`. Click **Open folder** beside it to open the folder
+of the file. The button stays until the next message. When the export function refuses, the status bar
 shows its message after the name of the export, for example
 `Export the traces for Deep-LASI failed: no molecules selected to export (…)`.
 [An export stops with a message](../troubleshooting.md#an-export-stops-with-a-message) lists
@@ -108,6 +109,10 @@ print(f"{result.n_molecules} rows -> {result.path}")
 ```
 
 There, `include_rejected=False` leaves the rejected molecules out.
+
+The `display_name` column gives each molecule the name that the molecule list shows, such as
+`mol-7`. To look at an outlier of the table in the application, open the project and go to
+**Curate**. Type the name in **Go to molecule** and press Enter.
 
 Two columns need care when you read the file:
 

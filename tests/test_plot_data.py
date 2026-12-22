@@ -83,7 +83,14 @@ def _fitted_dwell(dt: float = 1.0) -> DwellTimeAnalysis:
     )
 
 
-def _export(fig, stem, *, data_csv=True, parameters=None, formats=pe.DEFAULT_PLOT_FORMATS):
+#: The figure formats a table test writes. The tables do not depend on the figure files, and
+#: writing a figure to PDF and SVG is where these tests spent their time (#1907), so a test that
+#: reads only the tables or the provenance file writes PNG alone. The test that the figure files
+#: are the same bytes with or without the tables still writes all three formats.
+TABLE_TEST_FORMATS = ("png",)
+
+
+def _export(fig, stem, *, data_csv=True, parameters=None, formats=TABLE_TEST_FORMATS):
     return pe.export_figure(
         fig,
         stem,
@@ -467,8 +474,11 @@ def test_the_figure_files_are_unchanged_by_the_option(results, tmp_path, kind):
     result = results[kind][0]
     (tmp_path / "without").mkdir()
     (tmp_path / "with").mkdir()
-    without = _export(RENDER[kind](result), tmp_path / "without" / kind, data_csv=False)
-    with_data = _export(RENDER[kind](result), tmp_path / "with" / kind)
+    every = pe.DEFAULT_PLOT_FORMATS
+    without = _export(
+        RENDER[kind](result), tmp_path / "without" / kind, data_csv=False, formats=every
+    )
+    with_data = _export(RENDER[kind](result), tmp_path / "with" / kind, formats=every)
     assert without.data_paths == {}
     for fmt in pe.DEFAULT_PLOT_FORMATS:
         assert with_data.paths[fmt].read_bytes() == without.paths[fmt].read_bytes(), fmt
