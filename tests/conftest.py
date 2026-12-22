@@ -144,6 +144,13 @@ def pytest_sessionstart(session: pytest.Session) -> None:
     session.config.stash[_SESSION] = session
 
 
+def pytest_configure(config: pytest.Config) -> None:  # SCRATCH, never merged
+    if os.environ.get("TETHER_STALL_PROBE"):
+        import _stall_probe
+
+        config.pluginmanager.register(_stall_probe.Probe(), "stall-probe")
+
+
 @pytest.hookimpl(trylast=True)  # after every other plugin's unconfigure, pytest's GC pass included
 def pytest_unconfigure(config: pytest.Config) -> None:
     """End the process with pytest's exit status where ``$TETHER_PYTEST_FAST_EXIT`` is ``1``.
