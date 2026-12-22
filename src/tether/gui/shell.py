@@ -1849,6 +1849,10 @@ class TetherShell:
         self._window.statusBar().addPermanentWidget(self._jobs_indicator)
         self._messages.subscribe(lambda message: self._jobs.note_line(message.text))
 
+        # No project is open yet, so the project docks hide now (#1931): shown, they would hold
+        # the window larger than the size it is given below.
+        self._sync_start_page()
+        self._window.layout().activate()
         # The stored layout, last: every dock built at startup exists by now (#628).
         self._restore_layout()
 
@@ -1856,7 +1860,6 @@ class TetherShell:
         # curation key, since no project is open yet and there is nothing to accept (#1931).
         startup_level = Level.WARNING if self._keymap_error is not None else Level.INFO
         self._messages.post(self._keymap_error or _READY_TEXT, startup_level)
-        self._sync_start_page()
 
     # --- accessors -----------------------------------------------------------
 

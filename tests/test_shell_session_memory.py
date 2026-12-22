@@ -317,6 +317,23 @@ def test_a_dock_hidden_only_by_its_section_shows_on_the_next_launch(launch, tmp_
     assert not second.browser_dock.isHidden()
 
 
+def test_a_window_made_low_with_no_project_open_keeps_its_size(launch, qapp) -> None:
+    """The project docks are hidden before the stored size is restored (#1931): shown, they
+    need a higher window, and Qt would enlarge it."""
+    first = launch()
+    first.show()
+    _settle(qapp)
+    first.window.resize(first.window.minimumSizeHint())
+    _settle(qapp)
+    stored = first.window.size()
+    first.close()
+
+    second = launch()
+    second.show()
+    _settle(qapp)
+    assert second.window.size() == stored
+
+
 @pytest.mark.parametrize("project_at_close", [True, False], ids=["open", "closed"])
 def test_hiding_the_project_docks_does_not_change_the_stored_layout(
     launch, tmp_path, qapp, project_at_close
