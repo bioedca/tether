@@ -76,6 +76,9 @@ uses the trace colors of Light or Dark.
   accent color. In the other themes it has a color of the palette.
 - **The plots.** The background, the axes, the grid and the labels of each plot take the
   colors of the theme. No plot has a black background in the light theme.
+- **The Analyze preview.** The background, the text and the axes of the figure take the colors
+  of the theme. The colors of the data do not change. In a light theme, the plot area stays white
+  ([ADR-0174](../adr/0174-the-analyze-preview-is-drawn-in-the-colors-of-the-window-theme-and-an-export-is-not.md)).
 - **The movie viewer.** The napari viewer uses its own `light` or `dark` theme. The area around
   the image has the window color of the Tether theme.
 - **Section titles.** Section titles use Red Hat Display. Body text, tables and numbers
