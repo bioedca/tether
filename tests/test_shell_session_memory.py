@@ -559,6 +559,10 @@ def _needed_width(shell, dock) -> int:
     if dock is shell._overlap_dock_widget:
         # Its image is no control: it is drawn whole at any width (#1954).
         need = max(label.sizeHint().width() for label in dock.findChildren(QtWidgets.QLabel))
+    elif dock is shell._ranker_dock:
+        # Its text wraps, and it shows whole in a narrower dock (the test of the Ranker's text
+        # below); its buttons do not, and Qt's minimum holds them (#1954).
+        need = dock.minimumSizeHint().width()
     titles = {dock.windowTitle()} | {
         d.windowTitle() for d in shell.window.tabifiedDockWidgets(dock)
     }
