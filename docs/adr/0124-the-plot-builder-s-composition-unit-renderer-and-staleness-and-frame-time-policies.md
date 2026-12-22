@@ -191,7 +191,7 @@ The builder's save and open (#1438) need a file form of a whole composition, whi
 above does not fix. It is this:
 
 - A composition file is one JSON object with exactly six keys: `format`
-  (`"tether-plot-composition"`), `version` (an integer, `1`, `2` or `3`), `plot` (the `id` of a registry
+  (`"tether-plot-composition"`), `version` (an integer, `1` to `4`), `plot` (the `id` of a registry
   entry), `project_path` (the resolved project the plot reads), `series` and `parameters`. It
   holds no trace data. `series` is the layer list in drawing order; each entry is `label` and
   `selection`: the `SavedSelection` form above, or `null` for every molecule of the project.
@@ -221,6 +221,15 @@ above does not fix. It is this:
   state does not allow the corrected view, `open-composition` says why and the builder refuses
   to open it, never drawing apparent E in its place. On the command line the option is
   `--efficiency`.
+- **Version 4 (amended 2026-12-22, #1975)** keeps the display settings and the layer colors:
+  `parameters` gains `settings`, an object with the settings the user changed from their defaults
+  (`bins`, `time_bins`, `x_range`, `y_range`, `density` and `smooth`, those the plot takes), and
+  each `series` entry gains `color`, `#rrggbb` or `null` for the renderer's own. A save writes
+  version 4 only for a composition with a changed setting or a chosen color. A file of version 1
+  to 3 has neither and reads as the defaults, which are the reader's own: a composition does not
+  record a default it was drawn with. A setting the plot does not take, or a value out of its
+  range, refuses the file. The command line has no option for a setting or a color; it opens and
+  lists such a file.
 - Opening checks each series against the project: a series whose project cannot be found, or
   that names a molecule the project does not have, is named with what is missing and is left
   out of the layer list. It is never drawn from a guess. The builder reads one project, so a

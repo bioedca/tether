@@ -1103,6 +1103,9 @@ class TetherShell:
         )
         # The Curate movie viewer follows the level too (#1949).
         self._detail.changed.connect(self._level_movie_panel)
+        # So do the settings of the plots in Analyze (#1975).
+        self._analysis_section.set_detail_level(self._detail.level)
+        self._detail.changed.connect(self._analysis_section.set_detail_level)
         self._preferences_dialog: Any | None = None
 
         self._window = QtWidgets.QMainWindow()

@@ -55,6 +55,16 @@ a value of E draws apparent E ([`APPARENT_E_PLOTS`][]), and the Analyze section 
 apparent-E warning above it, but not above a histogram drawn in corrected E (#1784). Each
 axis of E says which E it shows.
 
+**Display settings** (#1975). [`compose_plot`][] takes the ``settings`` of the drawing: the
+number of bins, the frames a heatmap shows, the limits of each axis, counts or density, and
+the smoothing of the transition-density plot ([`setting_defaults`][] says which a plot
+takes). A setting that is not given takes the population function's own default, but for two
+display defaults: [`TDP_SMOOTH_BINS`][] and [`HEATMAP_COVERAGE`][]. A
+[`PlotSeries`][] can have a ``color``, and the legend names each series by its label. The
+colors, the limits and the smoothing are applied to the figure the renderer drew, never to
+the results, so the numbers behind the plot stay those of the population function, and the
+figure records them for an export's provenance.
+
 A plot whose prerequisites are missing — no series, no idealization model, a state the
 model does not have — is not drawn: [`compose_plot`][] returns a [`PlotOutcome`][] whose
 ``missing`` names what is missing, and the section shows that text in place of a figure. It
@@ -67,6 +77,10 @@ imports the core and Matplotlib only when it runs.
 
 from __future__ import annotations
 
+import importlib
+import inspect
+import math
+import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
@@ -82,11 +96,15 @@ if TYPE_CHECKING:
 __all__ = [
     "ALL_MOLECULES",
     "APPARENT_E_PLOTS",
+    "COLOR_PLOTS",
     "EFFICIENCIES",
     "EFFICIENCY_PLOTS",
+    "HEATMAP_COVERAGE",
     "PLOTS",
     "PRESET_TITLES",
+    "SETTING_LIMITS",
     "STALE_REASON",
+    "TDP_SMOOTH_BINS",
     "TIME_PLOTS",
     "PlotOutcome",
     "PlotSeries",
@@ -94,11 +112,14 @@ __all__ = [
     "PopulationRow",
     "SeriesFrameTime",
     "SeriesStaleness",
+    "bin_span",
+    "check_settings",
     "compose_plot",
     "idealization_models",
     "plot_spec",
     "population_rows",
     "selection_presets",
+    "setting_defaults",
     "state_levels",
     "value_selections",
 ]
@@ -118,6 +139,20 @@ STALE_REASON = "inputs changed since the fit"
 
 #: The FRET efficiencies a plot can be drawn in (#362): the two analysis modes of PRD §7.2.
 EFFICIENCIES: tuple[str, ...] = ("apparent", "corrected")
+
+#: The Gaussian width, in E bins on both axes, that smooths the transition-density plot as
+#: it is drawn (#1975, PRD §11.2). A display choice: the plot says so, and the counts of the
+#: result and of an exported data table stay the unsmoothed ones. ``0`` draws the counts.
+TDP_SMOOTH_BINS = 2.0
+
+#: The share of a series' molecules that must reach a frame for the time-vs-signal heatmap
+#: to show it (#1975, PRD §11.2): with one half, the time axis ends where half of the traces
+#: have ended. With several series, the one that lasts longest sets the axis.
+HEATMAP_COVERAGE = 0.5
+
+#: The highest value of each setting that is a number: a file with a larger one is refused
+#: before it asks for an array that does not fit in memory.
+SETTING_LIMITS: Mapping[str, float] = {"bins": 1000, "time_bins": 100_000, "smooth": 20}
 
 # The state options a plot can take, with the value the section starts from.
 _STATE_DEFAULTS: Mapping[str, int] = {"state": 0, "init_state": 0, "final_state": 1}
@@ -166,17 +201,23 @@ class PlotSeries:
     [`SavedSelection`][tether.analysis.saved_selection.SavedSelection] or an analysis-set
     version (#934) names its own. ``include_stale`` is the explicit opt-out of a plot that
     reads a model: ``False`` (the default) leaves the series' stale fits out, ``True`` keeps
-    them, and an export records which (ADR-0124).
+    them, and an export records which (ADR-0124). ``color`` is the ``#rrggbb`` color a plot
+    of [`COLOR_PLOTS`][] draws the series in, or ``None`` for the renderer's own (#1975).
     """
 
     label: str
     selection: MoleculeSelection | None = None
     include_stale: bool = False
+    color: str | None = None
 
     def __post_init__(self) -> None:
-        """Refuse an empty label: the renderer names each series by it."""
+        """Refuse an empty label, which names the series, and a color that is not #rrggbb."""
         if not isinstance(self.label, str) or not self.label.strip():
             raise ValueError("a series needs a non-empty label")
+        if self.color is not None:
+            if not isinstance(self.color, str) or not re.fullmatch("#[0-9a-fA-F]{6}", self.color):
+                raise ValueError(f"a series color is #rrggbb, not {self.color!r}")
+            object.__setattr__(self, "color", self.color.lower())
 
 
 @dataclass(frozen=True)
@@ -265,7 +306,8 @@ class PlotOutcome:
     model-Gaussian overlay drawn over a cohort with stale members, and a time plot drawn in
     frames for want of a verified frame time. ``frame_times`` holds one [`SeriesFrameTime`][]
     per series, in the same order, when the plot is one of [`TIME_PLOTS`][], and is empty
-    otherwise.
+    otherwise. ``settings`` holds the display settings the figure was drawn with, the
+    defaults included ([`setting_defaults`][], #1975).
     """
 
     plot_id: str
@@ -276,6 +318,7 @@ class PlotOutcome:
     warnings: tuple[str, ...] = ()
     frame_times: tuple[SeriesFrameTime, ...] = ()
     include_rejected: bool = False
+    settings: Mapping[str, Any] = field(default_factory=dict)
 
     @property
     def drawn(self) -> bool:
@@ -337,6 +380,7 @@ def _call(name: str, time_keyword: str | None = None) -> Callable[..., Any]:
         *,
         dt: float | None = None,
         include_rejected: bool = False,
+        keywords: Mapping[str, Any] | None = None,
         **_: Any,
     ) -> Any:
         return getattr(_analysis(), name)(
@@ -344,6 +388,7 @@ def _call(name: str, time_keyword: str | None = None) -> Callable[..., Any]:
             molecule_keys=selection,
             include_rejected=include_rejected,
             **_time(time_keyword, dt),
+            **(keywords or {}),
         )
 
     return compute
@@ -358,6 +403,7 @@ def _call_efficiency(name: str) -> Callable[..., Any]:
         *,
         efficiency: str = "apparent",
         include_rejected: bool = False,
+        keywords: Mapping[str, Any] | None = None,
         **_: Any,
     ) -> Any:
         return getattr(_analysis(), name)(
@@ -365,6 +411,7 @@ def _call_efficiency(name: str) -> Callable[..., Any]:
             molecule_keys=selection,
             efficiency=efficiency,
             include_rejected=include_rejected,
+            **(keywords or {}),
         )
 
     return compute
@@ -381,6 +428,7 @@ def _call_model(name: str, time_keyword: str | None = None) -> Callable[..., Any
         include_stale: bool,
         dt: float | None = None,
         include_rejected: bool = False,
+        keywords: Mapping[str, Any] | None = None,
         **_: Any,
     ) -> Any:
         return getattr(_analysis(), name)(
@@ -390,6 +438,7 @@ def _call_model(name: str, time_keyword: str | None = None) -> Callable[..., Any
             include_stale=include_stale,
             include_rejected=include_rejected,
             **_time(time_keyword, dt),
+            **(keywords or {}),
         )
 
     return compute
@@ -426,6 +475,7 @@ def _transition_prob(
     final_state: int,
     include_stale: bool,
     include_rejected: bool = False,
+    keywords: Mapping[str, Any] | None = None,
     **_: Any,
 ) -> Any:
     return _analysis().population_transition_prob_histogram(
@@ -436,6 +486,7 @@ def _transition_prob(
         molecule_keys=selection,
         include_stale=include_stale,
         include_rejected=include_rejected,
+        **(keywords or {}),
     )
 
 
@@ -472,12 +523,13 @@ def _gaussian_overlay(
     model_name: str,
     include_stale: bool,
     include_rejected: bool = False,
+    keywords: Mapping[str, Any] | None = None,
     **_: Any,
 ) -> Any:
     analysis = _analysis()
     keys = selection if include_stale else _without_stale(project, model_name, selection)
     histogram = analysis.population_apparent_e_histogram(
-        project, molecule_keys=keys, include_rejected=include_rejected
+        project, molecule_keys=keys, include_rejected=include_rejected, **(keywords or {})
     )
     overlay = analysis.population_model_gaussian_overlay(
         project,
@@ -655,6 +707,134 @@ APPARENT_E_PLOTS: frozenset[str] = frozenset(
         "population_dwell_times",
     }
 )
+
+
+# The keyword that each plot's population function (the histogram's, under the model
+# Gaussians) takes for the number of bins, and the one for the range they divide.
+_E_BINS = ("bins", "value_range")
+_SIGNAL_BINS = ("signal_bins", "signal_range")
+_BIN_KEYWORDS: Mapping[str, tuple[str, str]] = {
+    "population_apparent_e_histogram": _E_BINS,
+    "population_apparent_e_histogram_ci": _E_BINS,
+    "per_condition_apparent_e_histograms": _E_BINS,
+    "population_model_gaussian_overlay": _E_BINS,
+    "population_time_signal_histogram2d": _SIGNAL_BINS,
+    "population_transition_sync_histogram2d": _SIGNAL_BINS,
+    "population_transition_density": _SIGNAL_BINS,
+    "population_transition_prob_histogram": ("prob_bins", "prob_range"),
+}
+# The plots drawn as counts or as a density. The model Gaussians and the kernel density of
+# the transition probabilities are densities, so their histograms stay densities.
+_DENSITY_PLOTS = frozenset(_BIN_KEYWORDS) - {
+    "population_model_gaussian_overlay",
+    "population_transition_prob_histogram",
+}
+_HEATMAP = "population_time_signal_histogram2d"
+_TDP = "population_transition_density"
+
+# The color that the figure of one series draws it in, for each plot that draws a series in
+# one color. Several series take the colors of ``plot_export.series_style``.
+_ONE_SERIES_COLORS: Mapping[str, str] = {
+    "population_apparent_e_histogram": "#4c72b0",
+    "population_apparent_e_histogram_ci": "#4c72b0",
+    "population_model_gaussian_overlay": "#4c72b0",
+    "population_cross_correlation": "#4c72b0",
+    "population_fret_cloud_state_number_elbow": "#4c72b0",
+    "population_fret_cloud_alpha_shape": "#000000",
+    "population_dwell_times": "#4c72b0",
+    "population_transition_prob_histogram": "#55a868",
+    "population_state_number": "#8172b3",
+}
+#: The plots that draw each series in one color, which ``PlotSeries.color`` sets (#1975).
+#: Every other plot colors by density, by condition or by event.
+COLOR_PLOTS: frozenset[str] = frozenset(_ONE_SERIES_COLORS)
+
+# What the figure of one series calls it in its legend; the series' label takes its place.
+_ONE_SERIES_NAMES = frozenset({"histogram", "survival", "RMSE"})
+
+
+def _function_default(plot_id: str, keyword: str) -> Any:
+    """Return the default of ``keyword`` in the population function behind the plot ``plot_id``."""
+    modules = {_TDP: "tdp", "population_transition_prob_histogram": "transition_prob"}
+    module = importlib.import_module(f"tether.analysis.{modules.get(plot_id, 'histogram')}")
+    name = plot_id
+    if plot_id == "population_model_gaussian_overlay":
+        name = "population_apparent_e_histogram"
+    return inspect.signature(getattr(module, name)).parameters[keyword].default
+
+
+def setting_defaults(plot_id: str) -> dict[str, Any]:
+    """Return the display settings the plot ``plot_id`` takes, each with its default (#1975).
+
+    * ``bins`` — how many bins divide [`bin_span`][];
+    * ``time_bins`` — how many frames the time-vs-signal heatmap shows; ``None`` is the
+      common length of the traces ([`HEATMAP_COVERAGE`][]);
+    * ``x_range``, ``y_range`` — the ``(low, high)`` limits of the axes as drawn; ``None``
+      is the renderer's own. They cut the view, never the data;
+    * ``density`` — draw a probability density (``True``) or counts;
+    * ``smooth`` — the Gaussian width, in bins, of the transition-density plot as drawn
+      ([`TDP_SMOOTH_BINS`][]); ``0`` draws the counts.
+    """
+    plot_spec(plot_id)
+    defaults: dict[str, Any] = {}
+    if plot_id in _BIN_KEYWORDS:
+        defaults["bins"] = int(_function_default(plot_id, _BIN_KEYWORDS[plot_id][0]))
+    if plot_id == _HEATMAP:
+        defaults["time_bins"] = None
+    defaults.update(x_range=None, y_range=None)
+    if plot_id in _DENSITY_PLOTS:
+        defaults["density"] = bool(_function_default(plot_id, "density"))
+    if plot_id == _TDP:
+        defaults["smooth"] = TDP_SMOOTH_BINS
+    return defaults
+
+
+def bin_span(plot_id: str) -> tuple[float, float] | None:
+    """Return the range that the bins of ``plot_id`` divide, or ``None`` if it has no bins."""
+    if plot_id not in _BIN_KEYWORDS:
+        return None
+    low, high = _function_default(plot_id, _BIN_KEYWORDS[plot_id][1])
+    return float(low), float(high)
+
+
+def _number(value: object) -> bool:
+    return isinstance(value, int | float) and type(value) is not bool and math.isfinite(value)
+
+
+def check_settings(plot_id: str, settings: Mapping[str, Any]) -> dict[str, Any]:
+    """Return ``settings`` with each range as a tuple of floats, or raise `ValueError`.
+
+    A setting the plot does not take, or a value that is not one it can be, is refused with
+    the reason. Only the settings given come back; [`setting_defaults`][] has the others.
+    """
+    title = plot_spec(plot_id).title
+    known = setting_defaults(plot_id)
+    checked: dict[str, Any] = {}
+    for name, value in settings.items():
+        if name not in known:
+            raise ValueError(f"{title} takes no setting {name!r}")
+        if name in ("x_range", "y_range"):
+            if (
+                not isinstance(value, list | tuple)
+                or len(value) != 2
+                or not all(map(_number, value))
+                or not value[0] < value[1]
+            ):
+                raise ValueError(f"the setting {name!r} is a low and a higher limit, not {value!r}")
+            value = (float(value[0]), float(value[1]))
+        elif name == "density":
+            if type(value) is not bool:
+                raise ValueError(f"the setting 'density' is true or false, not {value!r}")
+        else:
+            whole = name != "smooth"
+            least, most = (1 if whole else 0), SETTING_LIMITS[name]
+            if (whole and type(value) is not int) or not _number(value):
+                raise ValueError(f"the setting {name!r} is a number, not {value!r}")
+            if not least <= value <= most:
+                raise ValueError(f"the setting {name!r} is {least} to {most:g}, not {value!r}")
+            value = value if whole else float(value)
+        checked[name] = value
+    return checked
 
 
 def plot_spec(plot_id: str) -> PlotSpec:
@@ -966,6 +1146,179 @@ def _series_movies(
     return out
 
 
+def _common_frames(
+    project: str | PathLike[str], series: Sequence[PlotSeries], *, include_rejected: bool
+) -> int | None:
+    """How many frames [`HEATMAP_COVERAGE`][] of a series' molecules reach, or ``None``.
+
+    The longest over the series. The frames of a molecule are its analysis window, or its
+    frame range when it has none, as the population functions read them.
+    """
+    from tether.analysis.selection import resolve_selection  # noqa: PLC0415
+    from tether.imaging.extract import read_molecules  # noqa: PLC0415
+    from tether.project.core import Project  # noqa: PLC0415
+    from tether.project.labels import curation_filter_mask  # noqa: PLC0415
+
+    proj = Project.open(project)
+    molecules = read_molecules(proj.path)
+    molecules = molecules[curation_filter_mask(molecules, include_rejected=include_rejected)]
+    lengths: list[tuple[str, int]] = []
+    for row in molecules:
+        window, frames = row["analysis_window"], row["frame_range"]
+        low, high = window if window[1] > window[0] else frames
+        lengths.append((_text(row["molecule_key"]), int(high) - int(low)))
+    common = 0
+    for entry in series:
+        keys = resolve_selection(entry.selection, proj)
+        wanted = None if keys is None else set(keys)
+        own = sorted((n for k, n in lengths if wanted is None or k in wanted), reverse=True)
+        if own:
+            common = max(common, own[max(0, math.ceil(HEATMAP_COVERAGE * len(own)) - 1)])
+    return common or None
+
+
+def _smooth_tdp(figure: Figure, results: Sequence[tuple[str, Any]], width: float) -> None:
+    """Draw the transition-density panels smoothed over ``width`` bins, and say so on each.
+
+    Only the drawn image changes. The result, and the data table an export writes from it,
+    keep the binned counts.
+    """
+    import numpy as np  # noqa: PLC0415
+
+    from tether.analysis.tdp import smooth_transition_density  # noqa: PLC0415
+
+    export = _plot_export()
+    smooth = (width, width)
+    drawn = [
+        smooth_transition_density(r, smooth=smooth, interp_res=0, normalize=False).values
+        for _, r in results
+    ]
+    pooled = np.concatenate([values.ravel() for values in drawn])
+    norm = export._tdp_norm(pooled, export.DEFAULT_TDP_COLOR_SCALE, smoothed=True)
+    for ax, values in zip(_panel_axes(figure), drawn, strict=True):
+        mesh = ax.collections[0]
+        mesh.set_array(values.T)
+        mesh.set_norm(norm)
+        if mesh.colorbar is not None:
+            mesh.colorbar.set_label(
+                "Smoothed density" if results[0][1].density else "Smoothed counts"
+            )
+        ax.annotate(
+            f"Smoothed for display (σ = {width:g} bins)",
+            xy=(0.03, 0.03),
+            xycoords="axes fraction",
+            color="white",
+            fontsize=7,
+        )
+    export._set_display(
+        figure, smoothing={"smooth": list(smooth), "interp_res": 0, "normalized": False}
+    )
+
+
+def _panel_axes(figure: Figure) -> list[Any]:
+    """Return the axes of ``figure`` that hold data: every one but a color bar."""
+    return [ax for ax in figure.axes if ax.get_label() != "<colorbar>"]
+
+
+def _set_limits(figure: Figure, settings: Mapping[str, Any]) -> None:
+    """Set the limits of each data panel; the residuals under a dwell fit keep their own y."""
+    for name, axis in (("x_range", "x"), ("y_range", "y")):
+        limits = settings.get(name)
+        if limits is None:
+            continue
+        for ax in _panel_axes(figure):
+            if axis == "y" and ax.get_ylabel() == "Resid.":
+                continue
+            if getattr(ax, f"get_{axis}scale")() == "log" and limits[0] <= 0:
+                raise ValueError(f"its {axis} axis is logarithmic, so its low limit is above 0")
+            getattr(ax, f"set_{axis}lim")(*limits)
+
+
+def _repaint(artist: Any, old: str, new: str | None) -> bool:
+    """Draw in ``new`` what ``artist`` draws in ``old``; say whether it draws in ``old``."""
+    from matplotlib.colors import to_rgb, to_rgba_array  # noqa: PLC0415
+
+    found = False
+    for prop in ("color", "facecolor", "edgecolor", "markeredgecolor", "markerfacecolor"):
+        getter = getattr(artist, f"get_{prop}", None)
+        if getter is None:
+            continue
+        colors = to_rgba_array(getter())
+        if len(colors) and tuple(colors[0][:3]) == to_rgb(old) and colors[0][3] > 0:
+            found = True
+            if new is not None:
+                getattr(artist, f"set_{prop}")(new)
+    return found
+
+
+def _name_and_color(
+    figure: Figure, plot_id: str, series: Sequence[PlotSeries], results: Sequence[tuple[str, Any]]
+) -> None:
+    """Give each series its chosen color, and one series alone its label in the legend.
+
+    A renderer draws the series in order, each in the color of its place, so an artist
+    belongs to the next series of that color. From the fifth series on, a color comes
+    again with another line style, marker or hatch, which tells the two apart; the lines of
+    an alpha shape carry no such name, but an empty shape, which draws nothing, is known.
+    """
+    export = _plot_export()
+    one = len(series) == 1
+    axes = _panel_axes(figure)
+    legends = [ax.get_legend() for ax in axes if ax.get_legend() is not None]
+    if one:
+        label = export._drawn(series[0].label)
+        for ax in axes:
+            for artist in ax.get_children():
+                if artist.get_label() in _ONE_SERIES_NAMES:
+                    artist.set_label(label)
+        for legend in legends:
+            for text in legend.get_texts():
+                if text.get_text() in _ONE_SERIES_NAMES:
+                    text.set_text(label)
+            if plot_id == "population_dwell_times":
+                legend.set_bbox_to_anchor((1.0, 0.93))  # under the rate, which a label can reach
+    if plot_id not in COLOR_PLOTS or all(entry.color is None for entry in series):
+        return
+    cycle = len(export.SERIES_COLORS)
+    marks = (export.SERIES_LINESTYLES, export._SERIES_MARKERS, export._SERIES_HATCHES)
+
+    def slot(artist: Any) -> int:
+        """Which turn of the color cycle the line style, marker or hatch names (0: none)."""
+        for get, names in zip(("linestyle", "marker", "hatch"), marks, strict=True):
+            mark = getattr(artist, f"get_{get}", lambda: None)()
+            if isinstance(mark, str) and mark in names[1:]:
+                return names.index(mark)
+        return 0
+
+    old = [
+        _ONE_SERIES_COLORS[plot_id] if one else export.series_style(k).color
+        for k in range(len(series))
+    ]
+    shapes = plot_id == "population_fret_cloud_alpha_shape"
+    places = [k for k, (_, r) in enumerate(results) if not (shapes and r.is_empty)]
+    # The data artists in drawing order: never a spine, a title or a note, which are black too.
+    data = [
+        [a for a in ax.get_children() if a in {*ax.lines, *ax.patches, *ax.collections}]
+        for ax in axes
+    ]
+    for artists in data + [g.legend_handles for g in legends]:
+        at = 0
+        for artist in artists:
+            turn = 0 if shapes else slot(artist)
+            left = [k for k in places if k >= at]
+            # Series of the named turn first; a model curve is dotted in every turn.
+            left.sort(key=lambda k: bool(turn) and k // cycle % len(marks[0]) != turn)
+            for k in left:
+                if _repaint(artist, old[k], series[k].color):
+                    at = k
+                    break
+    records = [dict(record) for record in getattr(figure, export._SERIES_ATTR)]
+    for record, entry in zip(records, series, strict=True):
+        if entry.color is not None:
+            record["display"] = {**record["display"], "color": entry.color}
+    setattr(figure, export._SERIES_ATTR, records)
+
+
 def _seconds(dt: float | None) -> str:
     return "no verified frame time" if dt is None else f"{dt:g} s per frame"
 
@@ -1080,8 +1433,15 @@ def compose_plot(
     frame_times: Mapping[str, float | None] | None = None,
     efficiency: str = "apparent",
     include_rejected: bool = False,
+    settings: Mapping[str, Any] | None = None,
 ) -> PlotOutcome:
     """Draw the plot ``plot_id`` over ``series``, or say what it needs first.
+
+    ``settings`` are the display settings to draw with, by name (#1975); one that is not
+    given takes its default ([`setting_defaults`][]). The outcome's ``settings`` holds them
+    all, and the figure records them for an export under ``display``. The colors and the
+    labels of the series, the limits of the axes and the smoothing change the figure only,
+    never ``results``.
 
     ``include_rejected`` draws the molecules that curation rejected too: the Curate
     section's "Exclude rejected" toggle turned off (#643). It is passed to each population
@@ -1115,9 +1475,11 @@ def compose_plot(
     ``ValueError`` or ``KeyError`` that the population function or the renderer refused with —
     rather than a figure; a refusal after the stale counts were made still carries them in
     ``staleness``. Raises `KeyError` for a ``plot_id`` that is not in [`PLOTS`][], and
-    `ValueError` for an ``efficiency`` that is not one of [`EFFICIENCIES`][].
+    `ValueError` for an ``efficiency`` that is not one of [`EFFICIENCIES`][] or a setting
+    that [`check_settings`][] refuses.
     """
     spec = plot_spec(plot_id)
+    given = check_settings(plot_id, settings) if settings else {}
     if efficiency not in EFFICIENCIES:
         raise ValueError(f"efficiency must be one of {list(EFFICIENCIES)}, got {efficiency!r}")
     if project is None:
@@ -1171,6 +1533,20 @@ def compose_plot(
             return PlotOutcome(plot_id, missing=refusal, staleness=staleness)
         warnings = (*warnings, *_frame_warnings(resolved))
     dt = resolved[0].dt if resolved else None
+    if spec.id == _HEATMAP and "time_bins" not in given:
+        try:
+            common = _common_frames(project, series, include_rejected=include_rejected)
+        except (ValueError, KeyError) as exc:
+            reason = exc.args[0] if exc.args else type(exc).__name__
+            return PlotOutcome(plot_id, missing=f"{spec.title} cannot be drawn: {reason}")
+        given["time_bins"] = common or int(_function_default(plot_id, "time_bins"))
+    drawn_with = {**setting_defaults(plot_id), **given}
+    words = {"bins": _BIN_KEYWORDS.get(plot_id, ("",))[0]}
+    options["keywords"] = {
+        words.get(name, name): value
+        for name, value in given.items()
+        if name in ("bins", "time_bins", "density")
+    }
     results: list[tuple[str, Any]] = []
     for entry in series:
         extra: dict[str, Any] = {"include_stale": entry.include_stale} if spec.needs_model else {}
@@ -1191,6 +1567,10 @@ def compose_plot(
             )
     try:
         figure = spec.render(results, **({"dt": dt} if spec.time_keyword else {}))
+        if drawn_with.get("smooth"):
+            _smooth_tdp(figure, results, drawn_with["smooth"])
+        _name_and_color(figure, plot_id, series, results)
+        _set_limits(figure, drawn_with)
     except (ValueError, KeyError) as exc:
         reason = exc.args[0] if exc.args else type(exc).__name__
         return PlotOutcome(
@@ -1198,6 +1578,10 @@ def compose_plot(
         )
     if dt == 1.0:
         _label_seconds(figure)
+    _plot_export()._set_display(
+        figure,
+        settings={k: list(v) if isinstance(v, tuple) else v for k, v in drawn_with.items()},
+    )
     return PlotOutcome(
         plot_id,
         figure=figure,
@@ -1206,4 +1590,5 @@ def compose_plot(
         warnings=warnings,
         frame_times=resolved,
         include_rejected=include_rejected,
+        settings=drawn_with,
     )
