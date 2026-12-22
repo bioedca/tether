@@ -118,10 +118,10 @@ above the figure names both, for example:
 Plot now uses model ebhmm (previously vbconhmm).
 ```
 
-A figure that you saved before the fit shows the earlier model. Its counts can be equal to those
-of the new figure, so look at the model before you compare two figures. The line stays until you
-choose another model in **Idealization model**. A fit from an **Idealize** menu does not change
-the model of the plot.
+A figure that you saved before the fit shows the earlier model. The counts of the two figures can
+be equal. Look at the model before you compare them. The line stays until you choose another
+model in **Idealization model**. A fit from an **Idealize** menu does not change the model of the
+plot.
 
 ### The states of the dwell-time plot
 
