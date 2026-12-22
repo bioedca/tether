@@ -316,6 +316,7 @@ column disagrees with this table.
 |---|---|---|---|
 | `molecule_id` | string | Unitless identity: a stable UUID for each row, `mol-` and 32 hex characters. Unique within a project file. | The stored string is empty |
 | `molecule_key` | string | Unitless identity: the 64-character lowercase hex SHA-256 of `"{movie_sha256}\|{qx}\|{qy}"`, or of other inputs in an analysis-only import (note 1). The cross-file join key, **not unique**. | The stored string is empty |
+| `display_name` | string | Unitless: the name in the application's molecule list, `mol-` and the zero-based row of the molecule in the project file, for example `mol-7` (note 10). | Never |
 | `movie_id` | string | Unitless identity of the source `/movies` row, for example `mov-1`. `""` in an analysis-only project, which has no linked movie (note 2). | No movie is linked |
 | `source_filename` | string | The filename that `tether.io.filename.parse_filename` parsed the provenance of the row from (note 2). It is the source **movie**, or the imported **SMD or `.txt`** file. | The stored string is empty |
 | `condition_id` | string | Unitless condition key, for example `cond-353fd5a76531`. | The stored string is empty |
@@ -367,6 +368,10 @@ column disagrees with this table.
    window of `n_finite_frames`, `mean_apparent_e` and `median_apparent_e`. These two columns exist
    so that the reported analysis window always matches the range that those three columns cover.
 9. `apparent_fret` deliberately leaves a noisy out-of-range value alone.
+10. **Version note.** Tether 0.0.1 development builds before this column wrote a table without
+    `display_name`. The other columns keep their names, order and values, so read the columns by
+    name, not by position. The name holds inside one project file only. A subset `.tether`
+    numbers its molecules anew, so match rows across files by `molecule_id`.
 
 **How the E summary is computed.** For each row, Tether calls `apparent_fret(donor[i, lo:hi],
 acceptor[i, lo:hi])` over the resolved analysis window `[lo, hi)`, on the layer that

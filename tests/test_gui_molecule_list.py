@@ -902,8 +902,45 @@ def test_go_to_molecule_takes_a_number_or_a_name(shell, qtbot, tmp_path) -> None
     assert shell.status_message.endswith("; the filter now shows all molecules")
 
     assert shell.go_to_molecule("mol-99") is None
-    assert shell.status_message == "Go to molecule: no molecule is named 'mol-99'"
+    assert shell.status_message == "Go to molecule: no molecule has the name or id 'mol-99'"
     assert shell.molecule_list.currentRow() == 11
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_go_to_molecule_takes_an_id_of_the_exported_table(shell, tmp_path) -> None:
+    from tether.imaging.extract import read_molecules
+
+    project, keys = _store(tmp_path, n=6)
+    ids = [value.decode() for value in read_molecules(project.path)["molecule_id"]]
+    assert shell.load_project(project.path) is not None
+
+    assert shell.go_to_molecule(keys[4]) == 4  # a molecule_key
+    assert shell.go_to_molecule(ids[2]) == 2  # a molecule_id
+    assert shell.go_to_molecule(f" {ids[5].upper()} ") == 5  # whatever its case or spaces
+    assert shell.go_to_molecule(ids[1][:-1]) is None  # a part of an id names nothing
+
+    # In another list order the id still selects its own molecule.
+    shell._apply_list_order([5, 4, 3, 2, 1, 0])
+    row = shell.go_to_molecule(ids[1])
+    assert shell.list_store_rows[row] == 1
+    assert shell.molecule_list.currentRow() == row
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_go_to_molecule_reports_a_project_it_cannot_read(shell, tmp_path, monkeypatch) -> None:
+    import tether.imaging.extract as extract
+
+    project, _keys = _store(tmp_path, n=2)
+    assert shell.load_project(project.path) is not None
+
+    def fail(_path):
+        raise OSError("the drive is gone")
+
+    monkeypatch.setattr(extract, "read_molecules", fail)
+    assert shell.go_to_molecule("mol-" + "0" * 32) is None
+    assert shell.status_message == "Go to molecule failed: the drive is gone"
 
 
 @pytest.mark.gui

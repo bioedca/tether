@@ -399,6 +399,7 @@ def test_export_molecule_table_csv_writes_every_column_in_order(tmp_path):
         expected = {
             "molecule_id": _to_text(stored["molecule_id"][i]),
             "molecule_key": keys[i],
+            "display_name": f"mol-{i}",
             "movie_id": _to_text(stored["movie_id"][i]),
             "source_filename": _to_text(stored["source_filename"][i]),
             "condition_id_provisional": _to_text(stored["condition_id_provisional"][i]),

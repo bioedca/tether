@@ -4555,8 +4555,9 @@ class TetherShell:
         self._status(f"Molecule list {view.order_text()}; Next and Previous follow this order")
 
     def go_to_molecule(self, text: str) -> int | None:
-        """Select the molecule that **Go to molecule** names: a number or a name (#1928).
+        """Select the molecule that **Go to molecule** names: a number, a name or an id (#1928).
 
+        An id is the ``molecule_id`` or the ``molecule_key`` of the exported table (#1979).
         Returns its list row. A molecule the filter hides is shown by showing all molecules
         first, as a selection from outside the list is. The status says when none matches.
         """
@@ -4568,11 +4569,37 @@ class TetherShell:
             return None
         row = self._molecule_view.find_row(text)
         if row is None:
-            self._status(f"Go to molecule: no molecule is named {text!r}", Level.WARNING)
+            try:
+                row = self._row_of_id(text)
+            except Exception as exc:  # noqa: BLE001 - keep the GUI alive and surface the failure
+                self._status(f"Go to molecule failed: {exc}")
+                return None
+        if row is None:
+            self._status(f"Go to molecule: no molecule has the name or id {text!r}", Level.WARNING)
             return None
         self._select_shown(row)
         self._molecule_list.setFocus()
         return row
+
+    def _row_of_id(self, text: str) -> int | None:
+        """The list row of the ``molecule_key`` or ``molecule_id`` ``text``, whatever its case.
+
+        A key can name several rows (§7.10); the first in the order shown is taken. The list
+        holds no ``molecule_id``, so that one is read from the project.
+        """
+        wanted = text.casefold()
+        for row in self._molecule_view.shown_order():
+            if (self._traces[row].molecule_key or "").casefold() == wanted:
+                return row
+        if not wanted or self._project_path is None:
+            return None
+        from tether.imaging.extract import read_molecules
+
+        for store_row, stored in enumerate(read_molecules(self._project_path)["molecule_id"]):
+            if stored.decode().casefold() == wanted:
+                row = self._list_row(store_row)
+                return None if row < 0 else row
+        return None
 
     def _remember_molecule_columns(self, shown: tuple[str, ...], widths: dict[str, int]) -> None:
         """Keep the molecule table's shown columns and widths for the next launch."""
@@ -8144,8 +8171,8 @@ class TetherShell:
         return started is not None
 
     def _finish_export(self, outcome: TaskOutcome) -> None:
-        """Report a finished export on the main thread."""
-        from tether.gui.exports import TITLES
+        """Report a finished export on the main thread; its result offers **Open folder**."""
+        from tether.gui.exports import OPEN_FOLDER, TITLES
         from tether.gui.messages import Level
         from tether.gui.tasks import TaskState
         from tether.services.exports import error_text, export_message
@@ -8159,7 +8186,20 @@ class TetherShell:
         elif outcome.state is not TaskState.DONE:
             self._status(f"{title} failed: {error_text(outcome.error)}", Level.ERROR)
         else:
-            self._status(export_message(outcome.value))
+            written = outcome.value.path
+            self._messages.post(
+                export_message(outcome.value),
+                Level.INFO,
+                action=(OPEN_FOLDER, lambda: self.open_export_folder(written)),
+            )
+
+    def open_export_folder(self, written: str | os.PathLike[str]) -> bool:
+        """Open the folder of the exported file ``written``: **Open folder** (#1979)."""
+        from tether.gui.exports import open_export_folder
+
+        opened, folder = open_export_folder(written)
+        self._status(f"Opened {folder}" if opened else f"Could not open {folder}")
+        return opened
 
     def _save_recipe_dialog(self) -> None:
         """Menu entry: choose where the recipe goes, then [`save_recipe`][]."""
